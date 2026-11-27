@@ -5783,7 +5783,11 @@ an administrator that way. The MCP routes already refused a foreign `Origin`;
 the REST API did not. Now one function, `originGuard`, in
 `internal/server/origin_guard.go`, built on the same `originPolicy` as before,
 is installed in front of `/api/` (in `buildRouter`, before authentication) and
-replaces `requireMCPOrigin` in `ProtectMCP`. Its rule, for every request:
+replaces `requireMCPOrigin` in `ProtectMCP`. H6's OAuth endpoints on the root
+mux (`/oauth/*`, `/.well-known/*`) sit outside it by design: they read no
+session cookie, and are called cross-origin by the clients they exist for (an
+H6 route that did read the cookie would be H6's to guard). Its rule, for every request it
+covers:
 
 - An `Origin` header, if present, must be exactly `BASE_URL`'s origin, compared
   as the MCP check always compared it (scheme, host and port; one header; no
@@ -5888,9 +5892,12 @@ asking the router which methods match the path, one line per method as before
 are unchanged.
 
 **Cache and transport headers (C-10).** `Cache-Control: no-store` on every
-`/api/` and `/mcp` response unless the handler sets its own, and HSTS when
-`BASE_URL` is `https` on every response, the SPA shell's included (Other
-protections). The default is set on the header before the handler runs, as the
+`/api/`, `/mcp` and `/oauth/` response unless the handler sets its own, and HSTS
+when `BASE_URL` is `https` on every response, the SPA shell's included (Other
+protections). One constructor, `securityHeaders(baseURL string)
+func(http.Handler) http.Handler`, used by `buildRouter`, `ProtectMCP`, the SPA
+handler and H6's root-mux endpoints alike; a route that needs a different
+content security policy sets its own header, as the logo does. The default is set on the header before the handler runs, as the
 CSP default is, and a handler that wants another overwrites it; there is no
 wrapping response writer, which would have to forward `Flush` or break the SSE
 stream. The responses this exists for carry a secret or a session: sign-in,
@@ -6292,16 +6299,13 @@ Rulings this package makes on machine access:
 
 #### OAuth token endpoint (C-09)
 
-`POST /auth/oauth/token` is usable by standard client-credentials libraries,
-and is shaped so the authorization-code grant of H6 is an added case, not a
-rewrite:
+`POST /auth/oauth/token` is usable by standard client-credentials libraries.
+It stays the client-credentials endpoint and nothing else: H6's user-consented
+tokens are issued by H6's own endpoint, `/oauth/token` on the root mux (public
+clients, RFC 6749's error shape, its own CORS), not by new cases here.
 
-- The handler reads the body (form or JSON), then dispatches on `grant_type`.
-  Today the only case is `client_credentials`; any other value is `400
-  unsupported_grant_type`. H6 adds `authorization_code` (with PKCE, for public
-  clients that hold no secret) and `refresh_token` as further cases, with their
-  own client rules; nothing below assumes a client always has a secret except
-  inside the `client_credentials` case.
+- `grant_type` must be `client_credentials`; any other value is `400
+  unsupported_grant_type`, as now.
 - The body may be `application/x-www-form-urlencoded` (what RFC 6749 and every
   library send) or `application/json` (what 1.2 documented); anything else is
   `415`. A confidential client may authenticate with HTTP Basic
@@ -6322,9 +6326,11 @@ rewrite:
   with a key that never leaves this server and is verified only by it; `iss`
   and `aud` would guard against a second service sharing `JWT_SECRET`, which is
   not a supported topology, and revocation is already the client lookup plus
-  the `sv` claim on every request. H6 decides its own claims for the tokens it
-  issues; `BearerAuth` tells the two kinds apart by a claim of their own, not
-  by the absence of these.
+  the `sv` claim on every request. H6 decides its own claims for the tokens its
+  endpoint issues; `BearerAuth` tells the two kinds apart by a claim of their
+  own, not by the absence of these. The house error envelope and
+  `allowOrRefuse` stay as they are; the RFC 6749-shaped error and 429 writer
+  that H6's endpoints need is H6's, beside them.
 - **No failure limit.** Client secrets are 256 random bits compared through
   SHA-256, so guessing is not the threat, and a bucket keyed on the address (or
   on the client id, which anyone can send) would let one caller stop every
@@ -6352,8 +6358,9 @@ rewrite:
   `HEAD` or `OPTIONS`, and every MCP `POST`, counts against
   `actor:user:<user id>`: `ACTOR_RATE_LIMIT_PER_MINUTE` a minute, default 300,
   `0` off. One bucket per account, whatever it came in on (session, any of its
-  API keys, an OAuth token acting as it), shared by REST and MCP, so twenty-five
-  keys are not twenty-five budgets; an OAuth client's service user is its own
+  API keys, any OAuth connection of H6 acting as it: there is no per-key or
+  per-connection bucket), shared by REST and MCP, so twenty-five keys or twenty
+  connections are not twenty-five or twenty budgets; an OAuth client's service user is its own
   account. It counts only callers who are fully signed in (a session that has
   passed its second factor and owes no password change, or a machine
   credential): in `ProtectMCP` it sits after `RequireMFA`, and in
