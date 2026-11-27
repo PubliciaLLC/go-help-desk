@@ -129,27 +129,30 @@ func (s *Service) Register(ctx context.Context, in RegistrationInput) (Client, b
 	}
 
 	hash := MetadataHash(name, in.RedirectURIs, swID, swVer)
-	if c, err := s.store.GetPublicClientByMetadataHash(ctx, hash); err == nil {
-		return c, false, nil
-	} else if !errors.Is(err, ErrNotFound) {
+	c, found, err := s.store.ClientByMetadataHash(ctx, hash)
+	if err != nil {
 		return Client{}, false, fmt.Errorf("finding client: %w", err)
+	}
+	if found {
+		return c, false, nil
 	}
 
 	clientID, err := NewClientID()
 	if err != nil {
 		return Client{}, false, err
 	}
+	// Outside a transaction: a unique violation aborts one.
 	nc := NewClient{
 		ID: uuid.New(), ClientID: clientID, MetadataHash: hash, Name: name,
 		RedirectURIs: in.RedirectURIs, SoftwareID: swID, SoftwareVersion: swVer,
 	}
-	inserted, err := s.store.InsertPublicClientUnderCap(ctx, nc, MaxUnusedClients)
+	inserted, err := s.store.InsertClient(ctx, nc, MaxUnusedClients)
 	switch {
 	case errors.Is(err, ErrClientExists):
 		// A concurrent identical registration won: it is the client.
-		c, err := s.store.GetPublicClientByMetadataHash(ctx, hash)
-		if err != nil {
-			return Client{}, false, fmt.Errorf("finding client after a concurrent registration: %w", err)
+		c, found, err := s.store.ClientByMetadataHash(ctx, hash)
+		if err != nil || !found {
+			return Client{}, false, fmt.Errorf("finding client after a concurrent registration: %w", errors.Join(err, ErrClientExists))
 		}
 		return c, false, nil
 	case err != nil:
@@ -157,9 +160,9 @@ func (s *Service) Register(ctx context.Context, in RegistrationInput) (Client, b
 	case !inserted:
 		return Client{}, false, ErrClientCap
 	}
-	c, err := s.store.GetPublicClientByMetadataHash(ctx, hash)
-	if err != nil {
-		return Client{}, false, fmt.Errorf("reading registered client: %w", err)
+	c, found, err = s.store.ClientByMetadataHash(ctx, hash)
+	if err != nil || !found {
+		return Client{}, false, fmt.Errorf("reading registered client: %w", errors.Join(err, ErrNotFound))
 	}
 	return c, true, nil
 }
@@ -178,12 +181,12 @@ func softwareField(v *string) (*string, error) {
 
 // Client finds a registered app by its public client id (ErrUnknownClient).
 func (s *Service) Client(ctx context.Context, clientID string) (Client, error) {
-	c, err := s.store.GetPublicClientByClientID(ctx, clientID)
-	if errors.Is(err, ErrNotFound) {
-		return Client{}, ErrUnknownClient
-	}
+	c, found, err := s.store.ClientByClientID(ctx, clientID)
 	if err != nil {
 		return Client{}, fmt.Errorf("finding client: %w", err)
+	}
+	if !found {
+		return Client{}, ErrUnknownClient
 	}
 	return c, nil
 }
@@ -240,12 +243,12 @@ func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeRe
 	if in.ClientID == "" {
 		return page(PageUnknownApp)
 	}
-	c, err := s.store.GetPublicClientByClientID(ctx, in.ClientID)
-	if errors.Is(err, ErrNotFound) {
-		return page(PageUnknownApp)
-	}
+	c, found, err := s.store.ClientByClientID(ctx, in.ClientID)
 	if err != nil {
 		return AuthorizeResult{}, fmt.Errorf("finding client: %w", err)
+	}
+	if !found {
+		return page(PageUnknownApp)
 	}
 
 	target, ok := s.resolveRedirect(c, in.RedirectURI, in.Allow)
@@ -322,7 +325,7 @@ func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeRe
 }
 
 func (s *Service) storeRequest(ctx context.Context, r NewRequest, kind ResultKind, handle, binding string) (AuthorizeResult, error) {
-	ok, err := s.store.InsertAuthorizationRequestUnderCaps(ctx, r, MaxPendingPerClient, MaxPendingTotal)
+	ok, err := s.store.InsertRequest(ctx, r, MaxPendingPerClient, MaxPendingTotal)
 	if err != nil {
 		return AuthorizeResult{}, fmt.Errorf("storing authorization request: %w", err)
 	}
@@ -370,14 +373,14 @@ type View struct {
 // found".
 func findRequest(ctx context.Context, st Store, handle, binding string) (Request, error) {
 	hh := HashSecret(handle)
-	r, err := st.GetConnectRequest(ctx, hh, HashSecret(binding))
-	if err == nil {
-		return r, nil
-	}
-	if !errors.Is(err, ErrNotFound) {
+	r, found, err := st.ConnectRequest(ctx, hh, HashSecret(binding))
+	if err != nil {
 		return Request{}, fmt.Errorf("reading authorization request: %w", err)
 	}
-	return Request{}, whyNoRequest(ctx, st, hh)
+	if !found {
+		return Request{}, whyNoRequest(ctx, st, hh)
+	}
+	return requestOf(r), nil
 }
 
 // whyNoRequest is why a request could not be used: ErrOtherBrowser when the handle is
@@ -449,13 +452,14 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (string, error) 
 	}
 	var redirect string
 	err = s.atomic.InTx(ctx, func(st Store, au audit.Store) error {
-		role, err := st.LockUserForGrant(ctx, in.UserID)
-		if errors.Is(err, ErrNotFound) {
-			return ErrUserNotEligible
-		}
+		locked, found, err := st.LockUser(ctx, in.UserID)
 		if err != nil {
 			return fmt.Errorf("locking person: %w", err)
 		}
+		if !found {
+			return ErrUserNotEligible
+		}
+		role := user.Role(locked.Role)
 		r, err := findRequest(ctx, st, in.Handle, in.Binding)
 		if err != nil {
 			return err
@@ -493,14 +497,14 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (string, error) 
 			ID: uuid.New(), UserID: in.UserID, ClientRowID: r.Client.ID, Scopes: chosen,
 			Resource: r.Resource, ExpiresAt: now.Add(GrantTTL),
 		}
-		ok, err := st.InsertGrantUnderCap(ctx, g, MaxGrantsPerUser)
+		ok, err := st.InsertGrant(ctx, g, MaxGrantsPerUser)
 		if err != nil {
 			return fmt.Errorf("creating connection: %w", err)
 		}
 		if !ok {
 			return ErrTooManyConnections
 		}
-		ok, err = st.ApproveAuthorizationRequest(ctx, Approval{
+		ok, err = st.ApproveRequest(ctx, Approval{
 			HandleHash: HashSecret(in.Handle), BindingHash: HashSecret(in.Binding),
 			UserID: in.UserID, GrantID: g.ID, Scopes: chosen,
 			CodeHash: codeHash, CodeExpiresAt: now.Add(CodeTTL),
@@ -567,12 +571,12 @@ func contains(set []string, v string) bool {
 // ErrRequestNotFound, ErrOtherBrowser.
 func (s *Service) Deny(ctx context.Context, handle, binding string) (string, error) {
 	hh := HashSecret(handle)
-	d, err := s.store.DeleteConnectRequest(ctx, hh, HashSecret(binding))
-	if errors.Is(err, ErrNotFound) {
-		return "", whyNoRequest(ctx, s.store, hh)
-	}
+	d, found, err := s.store.DeleteConnectRequest(ctx, hh, HashSecret(binding))
 	if err != nil {
 		return "", fmt.Errorf("denying request: %w", err)
+	}
+	if !found {
+		return "", whyNoRequest(ctx, s.store, hh)
 	}
 	p := url.Values{"error": {"access_denied"}, "iss": {s.issuer}}
 	if d.State != nil {
@@ -582,18 +586,19 @@ func (s *Service) Deny(ctx context.Context, handle, binding string) (string, err
 }
 
 // LookupToken finds the live access token raw and its owner, for the request
-// that presented it. A string that is not an access token, an unknown one and
-// an expired one are all ErrNotFound.
-func (s *Service) LookupToken(ctx context.Context, raw string) (TokenInfo, error) {
+// that presented it. A string that is not an access token, an unknown one, an
+// expired one, and one whose owner is disabled, deleted or a service account
+// are all ErrNotFound: the Service decides, so no caller can forget to.
+func (s *Service) LookupToken(ctx context.Context, raw string) (TokenOwner, error) {
 	if !strings.HasPrefix(raw, AccessPrefix) {
-		return TokenInfo{}, ErrNotFound
+		return TokenOwner{}, ErrNotFound
 	}
-	t, err := s.store.LookupConnectionToken(ctx, HashSecret(raw))
+	t, found, err := s.store.LookupToken(ctx, HashSecret(raw))
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			return TokenInfo{}, ErrNotFound
-		}
-		return TokenInfo{}, fmt.Errorf("looking up token: %w", err)
+		return TokenOwner{}, fmt.Errorf("looking up token: %w", err)
+	}
+	if !found || t.Disabled || t.Deleted || t.ServiceAccount {
+		return TokenOwner{}, ErrNotFound
 	}
 	return t, nil
 }

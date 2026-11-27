@@ -181,12 +181,12 @@ type missFirstHash struct {
 	missed bool
 }
 
-func (m *missFirstHash) GetPublicClientByMetadataHash(ctx context.Context, h string) (Client, error) {
+func (m *missFirstHash) ClientByMetadataHash(ctx context.Context, h string) (Client, bool, error) {
 	if !m.missed {
 		m.missed = true
-		return Client{}, ErrNotFound
+		return Client{}, false, nil
 	}
-	return m.fake.GetPublicClientByMetadataHash(ctx, h)
+	return m.fake.ClientByMetadataHash(ctx, h)
 }
 
 func TestRegister_Refusals(t *testing.T) {
@@ -282,7 +282,7 @@ func TestRegister_LimitsAndCap(t *testing.T) {
 }
 
 func TestRegister_StoreFaults(t *testing.T) {
-	for _, m := range []string{"GetPublicClientByMetadataHash", "InsertPublicClientUnderCap"} {
+	for _, m := range []string{"ClientByMetadataHash", "InsertClient"} {
 		e := newEnv(t)
 		e.f.fail[m] = errFault
 		if _, _, err := e.svc.Register(ctx, RegistrationInput{RedirectURIs: []string{webRedirect}}); !errors.Is(err, errFault) {
@@ -563,7 +563,7 @@ func TestAuthorize_PendingCaps(t *testing.T) {
 func TestAuthorize_StoreFault(t *testing.T) {
 	e := newEnv(t)
 	c := e.register("Claude", webRedirect)
-	e.f.fail["InsertAuthorizationRequestUnderCaps"] = errFault
+	e.f.fail["InsertRequest"] = errFault
 	if _, err := e.svc.Authorize(ctx, authParams(c, webRedirect)); !errors.Is(err, errFault) {
 		t.Errorf("err = %v", err)
 	}
@@ -697,8 +697,8 @@ func TestApprove_LocksThePersonFirst(t *testing.T) {
 	if _, err := e.svc.Approve(ctx, ApproveInput{Handle: r.Handle, Binding: r.Binding, UserID: e.user.id, ShownRole: user.RoleUser, Scopes: []string{"tickets:read"}}); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.f.calls) == 0 || e.f.calls[0] != "LockUserForGrant" {
-		t.Errorf("calls = %v: LockUserForGrant must be the first statement", e.f.calls)
+	if len(e.f.calls) == 0 || e.f.calls[0] != "LockUser" {
+		t.Errorf("calls = %v: LockUser must be the first statement", e.f.calls)
 	}
 }
 
@@ -999,7 +999,7 @@ func TestLookupToken(t *testing.T) {
 		t.Fatalf("outcome = %v", out)
 	}
 	info, err := e.svc.LookupToken(ctx, pair.Access)
-	if err != nil || info.UserID != e.user.id || info.Role != user.RoleUser || strings.Join(info.Scopes, " ") != "tickets:read tickets:write" ||
+	if err != nil || info.UserID != e.user.id || info.Role != string(user.RoleUser) || strings.Join(info.Scopes, " ") != "tickets:read tickets:write" ||
 		info.Resource != testIssuer+"/mcp" || info.GrantID != e.onlyGrant().id {
 		t.Fatalf("info = %+v err=%v", info, err)
 	}
@@ -1021,7 +1021,7 @@ func TestLookupToken(t *testing.T) {
 	if err := e.svc.Touch(ctx, info.GrantID); err != nil || e.onlyGrant().lastUsedAt == nil {
 		t.Errorf("touch: %v", err)
 	}
-	e.f.fail["LookupConnectionToken"] = errFault
+	e.f.fail["LookupToken"] = errFault
 	if _, err := e.svc.LookupToken(ctx, pair.Access); !errors.Is(err, errFault) {
 		t.Errorf("a store fault is not a miss: %v", err)
 	}
@@ -1068,14 +1068,14 @@ func TestCleanup_RunsEveryStatement(t *testing.T) {
 	if err := e.svc.Cleanup(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"CleanupAuthorizationRequests", "CleanupTokens", "CleanupGrants", "CleanupPublicClients"}
+	want := []string{"CleanupRequests", "CleanupTokens", "CleanupGrants", "CleanupClients"}
 	if strings.Join(e.f.calls, ",") != strings.Join(want, ",") {
 		t.Errorf("calls = %v", e.f.calls)
 	}
 }
 
 func TestCleanup_OneFailureDoesNotStopTheRest(t *testing.T) {
-	for _, failing := range []string{"CleanupAuthorizationRequests", "CleanupTokens", "CleanupGrants", "CleanupPublicClients"} {
+	for _, failing := range []string{"CleanupRequests", "CleanupTokens", "CleanupGrants", "CleanupClients"} {
 		t.Run(failing, func(t *testing.T) {
 			e := newEnv(t)
 			e.f.fail[failing] = errFault
@@ -1099,5 +1099,23 @@ func TestCleanup_OneFailureDoesNotStopTheRest(t *testing.T) {
 	var multi interface{ Unwrap() []error }
 	if !errors.As(err, &multi) || len(multi.Unwrap()) != 2 {
 		t.Errorf("err = %v: want both failures kept", err)
+	}
+}
+
+func TestConnectionToken_OwnerStateDecidedByService(t *testing.T) {
+	cases := map[string]func(*fakeUser){
+		"disabled":        func(u *fakeUser) { u.disabled = true },
+		"deleted":         func(u *fakeUser) { n := time.Now(); u.deleted = &n },
+		"service account": func(u *fakeUser) { u.service = true },
+	}
+	for name, mod := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			pair, _ := e.exchange(e.approved(webRedirect, ""))
+			mod(e.user)
+			if _, err := e.svc.LookupToken(ctx, pair.Access); !errors.Is(err, ErrNotFound) {
+				t.Errorf("err = %v", err)
+			}
+		})
 	}
 }

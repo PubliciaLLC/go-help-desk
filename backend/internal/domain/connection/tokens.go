@@ -44,23 +44,23 @@ func (s *Service) Exchange(ctx context.Context, in ExchangeInput) (TokenPair, Ou
 		pair, out = TokenPair{}, Refused
 		now := s.now()
 		codeHash := HashSecret(in.Code)
-		sp, err := st.SpendAuthorizationCode(ctx, codeHash)
-		if errors.Is(err, ErrNotFound) {
-			grantID, err := st.ReplayedCodeGrant(ctx, codeHash)
-			if errors.Is(err, ErrNotFound) {
-				return nil // never issued, or its connection is gone: Refused
-			}
+		sp, spent, err := st.SpendCode(ctx, codeHash)
+		if err != nil {
+			return fmt.Errorf("spending code: %w", err)
+		}
+		if !spent {
+			grantID, replay, err := st.ReplayedCodeGrant(ctx, codeHash)
 			if err != nil {
 				return fmt.Errorf("checking for a replayed code: %w", err)
+			}
+			if !replay {
+				return nil // never issued, or its connection is gone: Refused
 			}
 			replayed, err := s.revokeReplay(ctx, st, au, grantID, now, ReasonCodeReplayed)
 			if replayed {
 				out = Replayed
 			}
 			return err
-		}
-		if err != nil {
-			return fmt.Errorf("spending code: %w", err)
 		}
 
 		// The spend stands whatever the rest says.
@@ -80,8 +80,8 @@ func (s *Service) Exchange(ctx context.Context, in ExchangeInput) (TokenPair, Ou
 		}
 		accessExp, refreshExp := now.Add(AccessTTL), now.Add(RefreshTTL)
 		for _, t := range []NewToken{
-			{Hash: accessHash, GrantID: sp.GrantID, Kind: KindAccess, Scopes: sp.Scopes, ExpiresAt: accessExp},
-			{Hash: refreshHash, GrantID: sp.GrantID, Kind: KindRefresh, Scopes: sp.Scopes, ExpiresAt: refreshExp},
+			{TokenHash: accessHash, GrantID: sp.GrantID, Kind: string(KindAccess), Scopes: sp.Scopes, ExpiresAt: accessExp},
+			{TokenHash: refreshHash, GrantID: sp.GrantID, Kind: string(KindRefresh), Scopes: sp.Scopes, ExpiresAt: refreshExp},
 		} {
 			if err := st.InsertToken(ctx, t); err != nil {
 				return err // ErrGrantGone is turned into Refused below
@@ -135,29 +135,30 @@ func (s *Service) Refresh(ctx context.Context, in RefreshInput) (TokenPair, Outc
 		pair, out = TokenPair{}, Refused
 		now := s.now()
 		tokenHash := HashSecret(in.RefreshToken)
-		sp, err := st.SpendRefreshToken(ctx, tokenHash, in.ClientID)
-		if errors.Is(err, ErrNotFound) {
-			grantID, usedAt, err := st.SpentRefreshToken(ctx, tokenHash)
-			if errors.Is(err, ErrNotFound) {
-				return nil // unknown, expired, another app's or not yet spent: Refused
-			}
+		sp, spent, err := st.SpendRefresh(ctx, tokenHash, in.ClientID)
+		if err != nil {
+			return fmt.Errorf("spending refresh token: %w", err)
+		}
+		if !spent {
+			prior, was, err := st.SpentRefresh(ctx, tokenHash)
 			if err != nil {
 				return fmt.Errorf("checking for a reused refresh token: %w", err)
 			}
-			if now.Sub(usedAt) <= RefreshGrace {
+			if !was {
+				return nil // unknown, expired, another app's or not yet spent: Refused
+			}
+			if now.Sub(prior.UsedAt) <= RefreshGrace {
 				out = InGrace
 				return nil
 			}
-			replayed, err := s.revokeReplay(ctx, st, au, grantID, now, ReasonRefreshReused)
+			replayed, err := s.revokeReplay(ctx, st, au, prior.GrantID, now, ReasonRefreshReused)
 			if replayed {
 				out = Replayed
 			}
 			return err
 		}
-		if err != nil {
-			return fmt.Errorf("spending refresh token: %w", err)
-		}
-		if sp.Disabled || sp.DeletedAt != nil || sp.ServiceAccount {
+		// The owner's state comes back unfiltered, and this is where it is judged.
+		if sp.Disabled || sp.Deleted || sp.ServiceAccount {
 			return nil
 		}
 		scopes := sp.Scopes
@@ -181,8 +182,8 @@ func (s *Service) Refresh(ctx context.Context, in RefreshInput) (TokenPair, Outc
 		accessExp := capAt(now.Add(AccessTTL), sp.ExpiresAt)
 		refreshExp := capAt(now.Add(RefreshTTL), sp.ExpiresAt)
 		for _, t := range []NewToken{
-			{Hash: accessHash, GrantID: sp.GrantID, Kind: KindAccess, Scopes: scopes, ExpiresAt: accessExp},
-			{Hash: refreshHash, GrantID: sp.GrantID, Kind: KindRefresh, Scopes: sp.Scopes, ExpiresAt: refreshExp},
+			{TokenHash: accessHash, GrantID: sp.GrantID, Kind: string(KindAccess), Scopes: scopes, ExpiresAt: accessExp},
+			{TokenHash: refreshHash, GrantID: sp.GrantID, Kind: string(KindRefresh), Scopes: sp.Scopes, ExpiresAt: refreshExp},
 		} {
 			if err := st.InsertToken(ctx, t); err != nil {
 				return err
@@ -215,17 +216,18 @@ func (s *Service) tokenResult(pair TokenPair, out Outcome, err error, what strin
 // It reports whether a connection was deleted: if it is already gone the
 // presented secret is simply refused.
 func (s *Service) revokeReplay(ctx context.Context, st Store, au audit.Store, grantID uuid.UUID, now time.Time, reason string) (bool, error) {
-	g, err := st.GetGrantWithClient(ctx, grantID)
-	if errors.Is(err, ErrNotFound) {
-		return false, nil
-	}
+	row, found, err := st.GrantWithClient(ctx, grantID)
 	if err != nil {
 		return false, fmt.Errorf("reading connection: %w", err)
 	}
-	if _, err := st.DeleteGrant(ctx, grantID); errors.Is(err, ErrNotFound) {
+	if !found {
 		return false, nil
-	} else if err != nil {
+	}
+	g := grantOf(row)
+	if _, deleted, err := st.DeleteGrant(ctx, grantID); err != nil {
 		return false, fmt.Errorf("deleting connection: %w", err)
+	} else if !deleted {
+		return false, nil
 	}
 	var e audit.Entry
 	switch reason {
@@ -246,24 +248,25 @@ func (s *Service) revokeReplay(ctx context.Context, st Store, au audit.Store, gr
 // and says nothing.
 func (s *Service) Revoke(ctx context.Context, clientID, token string) error {
 	return s.atomic.InTx(ctx, func(st Store, au audit.Store) error {
-		grantID, err := st.GrantByTokenAndClient(ctx, HashSecret(token), clientID)
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
+		grantID, found, err := st.GrantByTokenAndClient(ctx, HashSecret(token), clientID)
 		if err != nil {
 			return fmt.Errorf("finding connection: %w", err)
 		}
-		g, err := st.GetGrantWithClient(ctx, grantID)
-		if errors.Is(err, ErrNotFound) {
+		if !found {
 			return nil
 		}
+		row, found, err := st.GrantWithClient(ctx, grantID)
 		if err != nil {
 			return fmt.Errorf("reading connection: %w", err)
 		}
-		if _, err := st.DeleteGrant(ctx, grantID); errors.Is(err, ErrNotFound) {
+		if !found {
 			return nil
-		} else if err != nil {
+		}
+		g := grantOf(row)
+		if _, deleted, err := st.DeleteGrant(ctx, grantID); err != nil {
 			return fmt.Errorf("deleting connection: %w", err)
+		} else if !deleted {
+			return nil
 		}
 		if err := au.Create(ctx, clientRevokedEntry(s.now(), g)); err != nil {
 			return fmt.Errorf("auditing revocation: %w", err)

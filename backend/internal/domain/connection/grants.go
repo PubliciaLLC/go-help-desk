@@ -8,13 +8,18 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // ListForUser is a person's connections, newest first.
 func (s *Service) ListForUser(ctx context.Context, userID uuid.UUID) ([]Grant, error) {
-	gs, err := s.store.ListGrantsForUser(ctx, userID)
+	rows, err := s.store.ListGrantsForUser(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("listing connections: %w", err)
+	}
+	gs := make([]Grant, len(rows))
+	for i, r := range rows {
+		gs[i] = grantOf(r)
 	}
 	return gs, nil
 }
@@ -22,9 +27,15 @@ func (s *Service) ListForUser(ctx context.Context, userID uuid.UUID) ([]Grant, e
 // ListAll is the administrator's list with each owner, optionally of one app
 // (clientRowID), and the total for paging.
 func (s *Service) ListAll(ctx context.Context, clientRowID *uuid.UUID, limit, offset int) ([]GrantWithOwner, int, error) {
-	gs, total, err := s.store.ListGrants(ctx, clientRowID, limit, offset)
+	rows, total, err := s.store.ListGrants(ctx, clientRowID, limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("listing connections: %w", err)
+	}
+	gs := make([]GrantWithOwner, len(rows))
+	for i, r := range rows {
+		gs[i] = GrantWithOwner{Grant: grantOf(r), Owner: Owner{
+			ID: r.UserID, DisplayName: r.OwnerDisplayName, Email: r.OwnerEmail, Role: user.Role(r.OwnerRole),
+		}}
 	}
 	return gs, total, nil
 }
@@ -46,21 +57,18 @@ func (s *Service) RevokeOne(ctx context.Context, actorID, ownerID, grantID uuid.
 		return err
 	}
 	return s.atomic.InTx(ctx, func(st Store, au audit.Store) error {
-		g, err := st.GetGrantWithClient(ctx, grantID)
+		row, found, err := st.GrantWithClient(ctx, grantID)
 		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return ErrNotFound
-			}
 			return fmt.Errorf("reading connection: %w", err)
 		}
-		if g.UserID != ownerID {
+		if !found || row.UserID != ownerID {
 			return ErrNotFound
 		}
-		if _, err := st.DeleteGrantForUser(ctx, grantID, ownerID); err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return ErrNotFound
-			}
+		g := grantOf(row)
+		if _, deleted, err := st.DeleteGrantForUser(ctx, grantID, ownerID); err != nil {
 			return fmt.Errorf("deleting connection: %w", err)
+		} else if !deleted {
+			return ErrNotFound
 		}
 		if err := au.Create(ctx, revokedEntry(s.now(), actorID, grantID, stateOf(g), reason)); err != nil {
 			return fmt.Errorf("auditing revocation: %w", err)
@@ -111,7 +119,7 @@ func (s *Service) RevokeAllForClient(ctx context.Context, actorID, clientRowID u
 		if len(first) == 0 {
 			return nil
 		}
-		client := first[0].Client
+		client := clientOf(first[0])
 		gone, err := st.DeleteGrantsForClient(ctx, clientRowID)
 		if err != nil {
 			return fmt.Errorf("deleting connections: %w", err)
@@ -166,10 +174,10 @@ func (s *Service) Cleanup(ctx context.Context) error {
 		name string
 		run  func(context.Context) (int64, error)
 	}{
-		{"authorization requests", s.store.CleanupAuthorizationRequests},
+		{"authorization requests", s.store.CleanupRequests},
 		{"tokens", s.store.CleanupTokens},
 		{"connections", s.store.CleanupGrants},
-		{"clients", s.store.CleanupPublicClients},
+		{"clients", s.store.CleanupClients},
 	} {
 		if _, err := step.run(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("cleaning up %s: %w", step.name, err))

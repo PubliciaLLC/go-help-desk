@@ -225,7 +225,7 @@ func TestToken_GrantDeletedConcurrentlyIsInvalidGrant(t *testing.T) {
 }
 
 func TestToken_StoreFaultRollsBack(t *testing.T) {
-	for _, m := range []string{"SpendAuthorizationCode", "InsertToken", "MarkClientRedeemed", "TouchGrant"} {
+	for _, m := range []string{"SpendCode", "InsertToken", "MarkClientRedeemed", "TouchGrant"} {
 		t.Run(m, func(t *testing.T) {
 			e := newEnv(t)
 			done := e.approved(webRedirect, "")

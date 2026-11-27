@@ -12,16 +12,18 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// Errors the Store returns, and the Service passes on or turns into its own.
+// Errors of the Store and the Service. A "no such row" is a false result of a
+// Store method, never an error; ErrNotFound is the Service's own.
 var (
-	// ErrNotFound: the statement matched no row. Every "read one" and
-	// "delete one" below says it this way, never with a zero value.
+	// ErrNotFound: the connection or token the Service was asked about is not
+	// there, or is not the caller's to see.
 	ErrNotFound = errors.New("not found")
-	// ErrClientExists: InsertPublicClientUnderCap hit the unique index on
-	// metadata_hash, so an identical registration won a race.
+	// ErrClientExists: InsertClient hit the unique index on metadata_hash, so an
+	// identical registration won a race.
 	ErrClientExists = errors.New("client already registered")
 	// ErrGrantGone: InsertToken violated the foreign key to oauth_grants
-	// (SQLSTATE 23503): the connection was deleted under the transaction.
+	// (SQLSTATE 23503): the connection was deleted under the transaction. The
+	// failed statement aborts it, so it is returned out of the InTx function.
 	ErrGrantGone = errors.New("connection no longer exists")
 )
 
@@ -122,36 +124,70 @@ const (
 	KindRefresh TokenKind = "refresh"
 )
 
-// Values the Service writes. IDs are made by the Service, so a test can see
-// them; every hash is the SHA-256 (hex) of the secret and no secret is ever
-// passed to the store.
+// The row types below are what the Store reads and writes, one set per
+// statement of the contract's 3.2. Every hash is the SHA-256 (hex) of a secret;
+// no secret is ever passed to the store. Roles are strings, as the column is.
 
-// NewClient is a client to insert.
+// NewClient is a registration to insert. MetadataHash is the deduplication key.
 type NewClient struct {
-	ID              uuid.UUID
-	ClientID        string
-	MetadataHash    string
-	Name            *string
-	RedirectURIs    []string
-	SoftwareID      *string
-	SoftwareVersion *string
+	ID                          uuid.UUID
+	ClientID                    string
+	MetadataHash                string
+	Name                        *string
+	RedirectURIs                []string
+	SoftwareID, SoftwareVersion *string
 }
 
-// NewRequest is a pending or an error request to insert. For an error request
-// ErrorCode is set and CodeChallenge, Scopes and Resource are nil.
+// NewRequest is a pending or error authorization request. An error request has
+// ErrorCode and no CodeChallenge, Scopes or Resource; a pending one has all
+// three and no ErrorCode.
 type NewRequest struct {
-	ID            uuid.UUID
-	HandleHash    string
-	BindingHash   string
-	ClientRowID   uuid.UUID
-	RedirectURI   string
-	RedirectSent  bool
-	State         *string
-	ErrorCode     *string
-	CodeChallenge *string
-	Scopes        []string
-	Resource      *string
-	ExpiresAt     time.Time
+	ID                      uuid.UUID
+	HandleHash, BindingHash string
+	ClientRowID             uuid.UUID
+	RedirectURI             string
+	RedirectSent            bool
+	State, ErrorCode        *string
+	CodeChallenge, Resource *string
+	Scopes                  []string
+	ExpiresAt               time.Time
+}
+
+// ConnectRequest is the consent page's read: a live request with the facts
+// about its client the page shows.
+type ConnectRequest struct {
+	ID                      uuid.UUID
+	ClientRowID             uuid.UUID
+	PublicClientID          string
+	ClientName              *string
+	RedirectURIs            []string
+	RedirectURI             string
+	RedirectSent            bool
+	State, ErrorCode        *string
+	CodeChallenge, Resource *string
+	Scopes                  []string
+	ExpiresAt               time.Time
+}
+
+// ReturnTarget is where a denied or dismissed request sends the person back.
+type ReturnTarget struct {
+	RedirectURI string
+	State       *string
+}
+
+// Approval turns a pending request into one holding a code.
+type Approval struct {
+	HandleHash, BindingHash string
+	UserID, GrantID         uuid.UUID
+	Scopes                  []string
+	CodeHash                string
+	CodeExpiresAt           time.Time
+}
+
+// LockedUser is the person an approval is for, read FOR UPDATE.
+type LockedUser struct {
+	ID   uuid.UUID
+	Role string
 }
 
 // NewGrant is a connection to insert.
@@ -162,177 +198,179 @@ type NewGrant struct {
 	ExpiresAt               time.Time
 }
 
-// NewToken is an access or refresh token to insert.
+// DeletedGrant is what a delete of connections returns, for the audit entries.
+// Every field is filled.
+type DeletedGrant struct {
+	ID, UserID, ClientRowID uuid.UUID
+	Scopes                  []string
+}
+
+// SpentCode is what spending an authorization code returns: the connection it
+// belongs to and what the token request is checked against.
+type SpentCode struct {
+	GrantID, UserID uuid.UUID
+	RedirectURI     string
+	RedirectSent    bool
+	CodeChallenge   string
+	Resource        string
+	Scopes          []string
+	PublicClientID  string
+	ClientRowID     uuid.UUID
+}
+
+// NewToken is an access or refresh token to insert; TokenHash is the SHA-256
+// of the token, hex.
 type NewToken struct {
-	Hash      string
+	TokenHash string
 	GrantID   uuid.UUID
-	Kind      TokenKind
+	Kind      string // "access" | "refresh"
 	Scopes    []string
 	ExpiresAt time.Time
 }
 
-// Approval is what ApproveAuthorizationRequest writes on the request row.
-type Approval struct {
-	HandleHash, BindingHash string
-	UserID, GrantID         uuid.UUID
-	Scopes                  []string
-	CodeHash                string
-	CodeExpiresAt           time.Time
-}
-
-// Values the Store returns.
-
-// DeniedRequest is what DeleteConnectRequest returns: where the refusal goes.
-type DeniedRequest struct {
-	RedirectURI string
-	State       *string
-}
-
-// DeletedGrant is a connection a DELETE removed. A statement fills only the
-// columns its RETURNING lists; the rest stay zero.
-type DeletedGrant struct {
-	ID          uuid.UUID
-	UserID      uuid.UUID
-	ClientRowID uuid.UUID
-	Scopes      []string
-}
-
-// SpentCode is what SpendAuthorizationCode returns for the code it just spent.
-type SpentCode struct {
-	GrantID        uuid.UUID
-	UserID         uuid.UUID
-	RedirectURI    string
-	RedirectSent   bool
-	CodeChallenge  string
-	Resource       string
-	Scopes         []string
-	PublicClientID string // the client's "ghd_pc_..." id
-	ClientRowID    uuid.UUID
-}
-
-// SpentRefresh is what SpendRefreshToken returns for the token it just spent,
-// with the connection's expiry and its owner's state.
+// SpentRefresh is a refresh token just spent, with the connection and owner
+// facts the refresh checks need. Disabled, Deleted and ServiceAccount are
+// reported, not filtered: the Service refuses.
 type SpentRefresh struct {
+	GrantID, UserID uuid.UUID
+	Scopes          []string // the connection's
+	Resource        string
+	ExpiresAt       time.Time // the connection's
+	Disabled        bool
+	Deleted         bool
+	ServiceAccount  bool
+}
+
+// PriorRefresh is a refresh token that was already spent. UsedAt decides
+// between the grace window and reuse.
+type PriorRefresh struct {
+	GrantID uuid.UUID
+	UsedAt  time.Time
+}
+
+// TokenOwner is what an access token resolves to: the connection, the token's
+// scopes and the owner's current state, unfiltered.
+type TokenOwner struct {
 	GrantID        uuid.UUID
-	UserID         uuid.UUID
-	Scopes         []string
+	Scopes         []string // the token's
 	Resource       string
-	ExpiresAt      time.Time // the connection's
+	LastUsedAt     *time.Time // the connection's
+	UserID         uuid.UUID
+	Role           string
 	Disabled       bool
-	DeletedAt      *time.Time
+	Deleted        bool
 	ServiceAccount bool
 }
 
-// TokenInfo is what LookupConnectionToken returns for a live access token.
-type TokenInfo struct {
-	GrantID        uuid.UUID
-	Scopes         []string
-	Resource       string
-	LastUsedAt     *time.Time
-	UserID         uuid.UUID
-	Role           user.Role
-	Disabled       bool
-	DeletedAt      *time.Time
-	ServiceAccount bool
+// GrantRow is a connection with its app. The Owner fields are filled by
+// ListGrants only (the admin view); Resource by GrantWithClient only.
+type GrantRow struct {
+	ID, UserID, ClientRowID     uuid.UUID
+	Scopes                      []string
+	Resource                    string
+	CreatedAt, ExpiresAt        time.Time
+	LastUsedAt                  *time.Time
+	ClientName                  *string
+	RedirectURIs                []string
+	SoftwareID, SoftwareVersion *string
+	OwnerDisplayName            string
+	OwnerEmail                  string
+	OwnerRole                   string
 }
 
 // Store is what the Service needs from storage: one method per statement of
-// queries/oauth_connections.sql (the contract's 3.2), named for it. A method
-// that reads or deletes one row returns ErrNotFound when there is none.
-//
-// "Now" in a statement is the database's. The Service computes only the
-// instants it writes (expiries); whether a row is live is the statement's call.
+// queries/oauth_connections.sql (the contract's 3.2). A bool result false means
+// "no such row" (or, for the Insert methods, "a cap was reached"); it is never
+// an error. "Now" in a statement is the database's: the Service computes only
+// the instants it writes (expiries), and whether a row is live is the
+// statement's call.
 type Store interface {
-	// GetPublicClientByMetadataHash and GetPublicClientByClientID return
-	// ErrNotFound for no row.
-	GetPublicClientByMetadataHash(ctx context.Context, hash string) (Client, error)
-	GetPublicClientByClientID(ctx context.Context, clientID string) (Client, error)
-	// InsertPublicClientUnderCap reports whether a row was written: false when
-	// maxUnused never-used clients exist. A unique violation on metadata_hash
-	// is ErrClientExists (a concurrent identical registration won).
-	InsertPublicClientUnderCap(ctx context.Context, c NewClient, maxUnused int) (bool, error)
+	// Clients.
+	ClientByMetadataHash(ctx context.Context, hash string) (Client, bool, error)
+	ClientByClientID(ctx context.Context, clientID string) (Client, bool, error)
+	// InsertClient reports false when maxUnused never-used clients exist. A
+	// unique violation on metadata_hash is ErrClientExists. It aborts a
+	// transaction, so the Service calls it outside one.
+	InsertClient(ctx context.Context, c NewClient, maxUnused int) (bool, error)
 	MarkClientUsed(ctx context.Context, clientRowID uuid.UUID) error
 	MarkClientRedeemed(ctx context.Context, clientRowID uuid.UUID) error
+	ClientFirstSeen(ctx context.Context, clientRowID uuid.UUID) (bool, error)
 
-	// InsertAuthorizationRequestUnderCaps reports whether a row was written:
-	// false when the client holds maxPerClient live requests or maxTotal are
-	// live in all. It is the one statement for pending and error requests.
-	InsertAuthorizationRequestUnderCaps(ctx context.Context, r NewRequest, maxPerClient, maxTotal int) (bool, error)
-	// GetConnectRequest returns a live request (pending or error) by handle
-	// and binding hash, with its client's id, name and redirect URIs.
-	GetConnectRequest(ctx context.Context, handleHash, bindingHash string) (Request, error)
+	// Authorization requests.
+	// InsertRequest reports false when the client holds maxPerClient live
+	// requests or maxTotal are live in all. It is the one statement for pending
+	// and error requests.
+	InsertRequest(ctx context.Context, r NewRequest, maxPerClient, maxTotal int) (bool, error)
+	// ConnectRequest returns a live, unapproved request (pending or error) by
+	// handle and binding hash.
+	ConnectRequest(ctx context.Context, handleHash, bindingHash string) (ConnectRequest, bool, error)
 	// RequestHandleExists: a live, unapproved request has this handle hash,
 	// whatever its binding.
 	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
-	// ClientFirstSeen: no connection of any person holds this client.
-	ClientFirstSeen(ctx context.Context, clientRowID uuid.UUID) (bool, error)
-	CountGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) (int64, error)
-
-	// LockUserForGrant is the first statement of the approval transaction. It
-	// returns the person's role, or ErrNotFound when they are deleted,
-	// disabled or a service account.
-	LockUserForGrant(ctx context.Context, userID uuid.UUID) (user.Role, error)
-	// DeleteGrantsForUserClient returns ID and Scopes of what it deleted.
-	DeleteGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) ([]DeletedGrant, error)
-	// InsertGrantUnderCap reports whether a row was written: false when the
-	// person holds maxGrants connections.
-	InsertGrantUnderCap(ctx context.Context, g NewGrant, maxGrants int) (bool, error)
-	// ApproveAuthorizationRequest reports whether the request was live,
-	// unapproved, not an error request and matched handle and binding.
-	ApproveAuthorizationRequest(ctx context.Context, a Approval) (bool, error)
 	// DeleteConnectRequest deletes an unapproved request (deny, dismissing an
 	// error request) and returns what the redirect needs.
-	DeleteConnectRequest(ctx context.Context, handleHash, bindingHash string) (DeniedRequest, error)
+	DeleteConnectRequest(ctx context.Context, handleHash, bindingHash string) (ReturnTarget, bool, error)
+	// ApproveRequest reports whether the request was live, unapproved, not an
+	// error request and matched handle and binding.
+	ApproveRequest(ctx context.Context, a Approval) (bool, error)
 
-	// SpendAuthorizationCode marks an unused, unexpired code used and returns
-	// what the exchange checks; ErrNotFound when it cannot.
-	SpendAuthorizationCode(ctx context.Context, codeHash string) (SpentCode, error)
-	// ReplayedCodeGrant returns the connection a spent code produced;
-	// ErrNotFound when the code was never spent or its connection is gone.
-	ReplayedCodeGrant(ctx context.Context, codeHash string) (uuid.UUID, error)
-	// InsertToken returns ErrGrantGone for SQLSTATE 23503.
+	// The approval transaction.
+	// LockUser is its first statement. False: no such person, or disabled,
+	// deleted or a service account.
+	LockUser(ctx context.Context, userID uuid.UUID) (LockedUser, bool, error)
+	CountGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) (int, error)
+	DeleteGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) ([]DeletedGrant, error)
+	// InsertGrant reports false when the person holds maxGrants connections.
+	InsertGrant(ctx context.Context, g NewGrant, maxGrants int) (bool, error)
+
+	// Tokens.
+	// SpendCode marks an unused, unexpired code of a live connection used.
+	SpendCode(ctx context.Context, codeHash string) (SpentCode, bool, error)
+	// ReplayedCodeGrant returns the connection a spent code produced; false
+	// when the code was never spent or its connection is gone.
+	ReplayedCodeGrant(ctx context.Context, codeHash string) (uuid.UUID, bool, error)
+	// InsertToken returns ErrGrantGone for SQLSTATE 23503. That aborts the
+	// transaction, so the Service returns it out of the InTx function.
 	InsertToken(ctx context.Context, t NewToken) error
-	// SpendRefreshToken marks an unused, unexpired refresh token of a live
-	// connection of this client used. ErrNotFound when it cannot.
-	SpendRefreshToken(ctx context.Context, tokenHash, publicClientID string) (SpentRefresh, error)
-	// SpentRefreshToken finds a refresh token that was already spent: its
-	// connection and when. ErrNotFound for a token never spent or unknown.
-	SpentRefreshToken(ctx context.Context, tokenHash string) (grantID uuid.UUID, usedAt time.Time, err error)
-	// LookupConnectionToken returns a live access token of a live connection
-	// with its owner's state; ErrNotFound otherwise.
-	LookupConnectionToken(ctx context.Context, tokenHash string) (TokenInfo, error)
+	// SpendRefresh marks an unused, unexpired refresh token of a live
+	// connection of this client used. The owner's state comes back unfiltered.
+	SpendRefresh(ctx context.Context, tokenHash, publicClientID string) (SpentRefresh, bool, error)
+	// SpentRefresh finds a refresh token that was already spent.
+	SpentRefresh(ctx context.Context, tokenHash string) (PriorRefresh, bool, error)
+	// LookupToken returns a live access token of a live connection with its
+	// owner's state, unfiltered.
+	LookupToken(ctx context.Context, tokenHash string) (TokenOwner, bool, error)
 	TouchGrant(ctx context.Context, grantID uuid.UUID) error
 	// GrantByTokenAndClient finds the connection a token of either kind
-	// belongs to, when it is this client's; ErrNotFound otherwise.
-	GrantByTokenAndClient(ctx context.Context, tokenHash, publicClientID string) (uuid.UUID, error)
+	// belongs to, when it is this client's.
+	GrantByTokenAndClient(ctx context.Context, tokenHash, publicClientID string) (uuid.UUID, bool, error)
 
-	GetGrantWithClient(ctx context.Context, grantID uuid.UUID) (Grant, error)
-	// DeleteGrant fills ID, UserID, ClientRowID and Scopes.
-	DeleteGrant(ctx context.Context, grantID uuid.UUID) (DeletedGrant, error)
-	// DeleteGrantForUser fills ID, ClientRowID and Scopes (the owner is the
-	// argument). ErrNotFound for someone else's connection.
-	DeleteGrantForUser(ctx context.Context, grantID, userID uuid.UUID) (DeletedGrant, error)
-	// DeleteGrantsForUser fills ID, ClientRowID and Scopes.
+	// Connections.
+	GrantWithClient(ctx context.Context, grantID uuid.UUID) (GrantRow, bool, error)
+	ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]GrantRow, error)
+	// ListGrants is the administrator's list: clientRowID nil lists all. It
+	// returns the page and the total (0 for a page past the end).
+	ListGrants(ctx context.Context, clientRowID *uuid.UUID, limit, offset int) ([]GrantRow, int, error)
+	DeleteGrant(ctx context.Context, grantID uuid.UUID) (DeletedGrant, bool, error)
+	// DeleteGrantForUser is false for somebody else's connection.
+	DeleteGrantForUser(ctx context.Context, grantID, userID uuid.UUID) (DeletedGrant, bool, error)
 	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeletedGrant, error)
-	// DeleteGrantsForClient fills ID, UserID and Scopes.
 	DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID) ([]DeletedGrant, error)
 	DeleteAllGrants(ctx context.Context) (int64, error)
-	ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]Grant, error)
-	// ListGrants is the administrator's list: clientRowID nil lists all. It
-	// returns the page and the total.
-	ListGrants(ctx context.Context, clientRowID *uuid.UUID, limit, offset int) ([]GrantWithOwner, int, error)
 
-	CleanupAuthorizationRequests(ctx context.Context) (int64, error)
+	// Cleanup.
+	CleanupRequests(ctx context.Context) (int64, error)
 	CleanupTokens(ctx context.Context) (int64, error)
 	CleanupGrants(ctx context.Context) (int64, error)
-	CleanupPublicClients(ctx context.Context) (int64, error)
+	CleanupClients(ctx context.Context) (int64, error)
 }
 
 // Atomic runs fn against a Store and an audit.Store bound to one transaction,
 // committing when fn returns nil and rolling back otherwise. Both are handed
 // out because an audit entry committed apart from the change it describes is
 // not an audit trail. A token-endpoint operation returns nil from fn for every
-// Outcome, so a spend commits; only an error rolls back.
+// Outcome, so a spend commits; only an error rolls back. fn may run again after
+// a rolled-back attempt (a deadlock), so it keeps nothing from one.
 type Atomic interface {
 	InTx(ctx context.Context, fn func(Store, audit.Store) error) error
 }
@@ -340,3 +378,30 @@ type Atomic interface {
 // scopeText is how an audit entry spells scopes: one string, because the audit
 // view drops arrays.
 func scopeText(scopes []string) string { return strings.Join(scopes, ",") }
+
+func clientOf(row GrantRow) Client {
+	return Client{ID: row.ClientRowID, Name: row.ClientName, RedirectURIs: row.RedirectURIs, SoftwareID: row.SoftwareID, SoftwareVersion: row.SoftwareVersion}
+}
+
+func grantOf(r GrantRow) Grant {
+	return Grant{
+		ID: r.ID, UserID: r.UserID, Client: clientOf(r), Scopes: r.Scopes, Resource: r.Resource,
+		CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, LastUsedAt: r.LastUsedAt,
+	}
+}
+
+func requestOf(r ConnectRequest) Request {
+	out := Request{
+		ID:          r.ID,
+		Client:      Client{ID: r.ClientRowID, ClientID: r.PublicClientID, Name: r.ClientName, RedirectURIs: r.RedirectURIs},
+		RedirectURI: r.RedirectURI, State: r.State, RedirectSent: r.RedirectSent,
+		Scopes: r.Scopes, ErrorCode: r.ErrorCode, ExpiresAt: r.ExpiresAt,
+	}
+	if r.CodeChallenge != nil {
+		out.CodeChallenge = *r.CodeChallenge
+	}
+	if r.Resource != nil {
+		out.Resource = *r.Resource
+	}
+	return out
+}

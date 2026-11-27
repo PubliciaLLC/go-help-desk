@@ -161,32 +161,32 @@ func (f *fake) addUser(role user.Role) *fakeUser {
 
 func (f *fake) live(t time.Time) bool { return t.After(f.now) }
 
-func (f *fake) GetPublicClientByMetadataHash(_ context.Context, hash string) (Client, error) {
-	if err := f.enter("GetPublicClientByMetadataHash"); err != nil {
-		return Client{}, err
+func (f *fake) ClientByMetadataHash(_ context.Context, hash string) (Client, bool, error) {
+	if err := f.enter("ClientByMetadataHash"); err != nil {
+		return Client{}, false, err
 	}
 	for _, c := range f.s.clients {
 		if c.metadataHash == hash {
-			return c.Client, nil
+			return c.Client, true, nil
 		}
 	}
-	return Client{}, ErrNotFound
+	return Client{}, false, nil
 }
 
-func (f *fake) GetPublicClientByClientID(_ context.Context, clientID string) (Client, error) {
-	if err := f.enter("GetPublicClientByClientID"); err != nil {
-		return Client{}, err
+func (f *fake) ClientByClientID(_ context.Context, clientID string) (Client, bool, error) {
+	if err := f.enter("ClientByClientID"); err != nil {
+		return Client{}, false, err
 	}
 	for _, c := range f.s.clients {
 		if c.ClientID == clientID {
-			return c.Client, nil
+			return c.Client, true, nil
 		}
 	}
-	return Client{}, ErrNotFound
+	return Client{}, false, nil
 }
 
-func (f *fake) InsertPublicClientUnderCap(_ context.Context, c NewClient, maxUnused int) (bool, error) {
-	if err := f.enter("InsertPublicClientUnderCap"); err != nil {
+func (f *fake) InsertClient(_ context.Context, c NewClient, maxUnused int) (bool, error) {
+	if err := f.enter("InsertClient"); err != nil {
 		return false, err
 	}
 	unused := 0
@@ -233,8 +233,8 @@ func (f *fake) MarkClientRedeemed(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (f *fake) InsertAuthorizationRequestUnderCaps(_ context.Context, r NewRequest, maxPerClient, maxTotal int) (bool, error) {
-	if err := f.enter("InsertAuthorizationRequestUnderCaps"); err != nil {
+func (f *fake) InsertRequest(_ context.Context, r NewRequest, maxPerClient, maxTotal int) (bool, error) {
+	if err := f.enter("InsertRequest"); err != nil {
 		return false, err
 	}
 	perClient, total := 0, 0
@@ -257,28 +257,21 @@ func (f *fake) InsertAuthorizationRequestUnderCaps(_ context.Context, r NewReque
 	return true, nil
 }
 
-func (f *fake) GetConnectRequest(_ context.Context, handleHash, bindingHash string) (Request, error) {
-	if err := f.enter("GetConnectRequest"); err != nil {
-		return Request{}, err
+func (f *fake) ConnectRequest(_ context.Context, handleHash, bindingHash string) (ConnectRequest, bool, error) {
+	if err := f.enter("ConnectRequest"); err != nil {
+		return ConnectRequest{}, false, err
 	}
 	for _, r := range f.s.requests {
 		if r.handleHash == handleHash && r.bindingHash == bindingHash && r.userID == nil && f.live(r.expiresAt) {
 			c := f.s.clients[r.clientID].Client
-			out := Request{
-				ID: r.id, Client: Client{ID: c.ID, ClientID: c.ClientID, Name: c.Name, RedirectURIs: c.RedirectURIs},
-				RedirectURI: r.redirectURI, State: r.state, RedirectSent: r.redirectSent,
-				Scopes: r.scopes, ErrorCode: r.errorCode, ExpiresAt: r.expiresAt,
-			}
-			if r.challenge != nil {
-				out.CodeChallenge = *r.challenge
-			}
-			if r.resource != nil {
-				out.Resource = *r.resource
-			}
-			return out, nil
+			return ConnectRequest{
+				ID: r.id, ClientRowID: c.ID, PublicClientID: c.ClientID, ClientName: c.Name, RedirectURIs: c.RedirectURIs,
+				RedirectURI: r.redirectURI, RedirectSent: r.redirectSent, State: r.state, ErrorCode: r.errorCode,
+				CodeChallenge: r.challenge, Resource: r.resource, Scopes: r.scopes, ExpiresAt: r.expiresAt,
+			}, true, nil
 		}
 	}
-	return Request{}, ErrNotFound
+	return ConnectRequest{}, false, nil
 }
 
 func (f *fake) RequestHandleExists(_ context.Context, handleHash string) (bool, error) {
@@ -305,11 +298,11 @@ func (f *fake) ClientFirstSeen(_ context.Context, clientRowID uuid.UUID) (bool, 
 	return true, nil
 }
 
-func (f *fake) CountGrantsForUserClient(_ context.Context, userID, clientRowID uuid.UUID) (int64, error) {
+func (f *fake) CountGrantsForUserClient(_ context.Context, userID, clientRowID uuid.UUID) (int, error) {
 	if err := f.enter("CountGrantsForUserClient"); err != nil {
 		return 0, err
 	}
-	var n int64
+	n := 0
 	for _, g := range f.s.grants {
 		if g.userID == userID && g.clientID == clientRowID {
 			n++
@@ -318,15 +311,15 @@ func (f *fake) CountGrantsForUserClient(_ context.Context, userID, clientRowID u
 	return n, nil
 }
 
-func (f *fake) LockUserForGrant(_ context.Context, id uuid.UUID) (user.Role, error) {
-	if err := f.enter("LockUserForGrant"); err != nil {
-		return "", err
+func (f *fake) LockUser(_ context.Context, id uuid.UUID) (LockedUser, bool, error) {
+	if err := f.enter("LockUser"); err != nil {
+		return LockedUser{}, false, err
 	}
 	u := f.s.users[id]
 	if u == nil || u.deleted != nil || u.disabled || u.service {
-		return "", ErrNotFound
+		return LockedUser{}, false, nil
 	}
-	return u.role, nil
+	return LockedUser{ID: u.id, Role: string(u.role)}, true, nil
 }
 
 func (f *fake) deleteWhere(match func(*fakeGrant) bool) []DeletedGrant {
@@ -358,8 +351,8 @@ func (f *fake) DeleteGrantsForUserClient(_ context.Context, userID, clientRowID 
 	return f.deleteWhere(func(g *fakeGrant) bool { return g.userID == userID && g.clientID == clientRowID }), nil
 }
 
-func (f *fake) InsertGrantUnderCap(_ context.Context, g NewGrant, maxGrants int) (bool, error) {
-	if err := f.enter("InsertGrantUnderCap"); err != nil {
+func (f *fake) InsertGrant(_ context.Context, g NewGrant, maxGrants int) (bool, error) {
+	if err := f.enter("InsertGrant"); err != nil {
 		return false, err
 	}
 	n := 0
@@ -378,8 +371,8 @@ func (f *fake) InsertGrantUnderCap(_ context.Context, g NewGrant, maxGrants int)
 	return true, nil
 }
 
-func (f *fake) ApproveAuthorizationRequest(_ context.Context, a Approval) (bool, error) {
-	if err := f.enter("ApproveAuthorizationRequest"); err != nil {
+func (f *fake) ApproveRequest(_ context.Context, a Approval) (bool, error) {
+	if err := f.enter("ApproveRequest"); err != nil {
 		return false, err
 	}
 	for _, r := range f.s.requests {
@@ -393,22 +386,22 @@ func (f *fake) ApproveAuthorizationRequest(_ context.Context, a Approval) (bool,
 	return false, nil
 }
 
-func (f *fake) DeleteConnectRequest(_ context.Context, handleHash, bindingHash string) (DeniedRequest, error) {
+func (f *fake) DeleteConnectRequest(_ context.Context, handleHash, bindingHash string) (ReturnTarget, bool, error) {
 	if err := f.enter("DeleteConnectRequest"); err != nil {
-		return DeniedRequest{}, err
+		return ReturnTarget{}, false, err
 	}
 	for id, r := range f.s.requests {
 		if r.handleHash == handleHash && r.bindingHash == bindingHash && r.userID == nil && f.live(r.expiresAt) {
 			delete(f.s.requests, id)
-			return DeniedRequest{RedirectURI: r.redirectURI, State: r.state}, nil
+			return ReturnTarget{RedirectURI: r.redirectURI, State: r.state}, true, nil
 		}
 	}
-	return DeniedRequest{}, ErrNotFound
+	return ReturnTarget{}, false, nil
 }
 
-func (f *fake) SpendAuthorizationCode(_ context.Context, codeHash string) (SpentCode, error) {
-	if err := f.enter("SpendAuthorizationCode"); err != nil {
-		return SpentCode{}, err
+func (f *fake) SpendCode(_ context.Context, codeHash string) (SpentCode, bool, error) {
+	if err := f.enter("SpendCode"); err != nil {
+		return SpentCode{}, false, err
 	}
 	for _, r := range f.s.requests {
 		if r.codeHash == nil || *r.codeHash != codeHash || r.codeUsed != nil || !f.live(*r.codeExpires) {
@@ -425,21 +418,21 @@ func (f *fake) SpendAuthorizationCode(_ context.Context, codeHash string) (Spent
 			GrantID: g.id, UserID: *r.userID, RedirectURI: r.redirectURI, RedirectSent: r.redirectSent,
 			CodeChallenge: *r.challenge, Resource: *r.resource, Scopes: r.scopes,
 			PublicClientID: c.ClientID, ClientRowID: c.ID,
-		}, nil
+		}, true, nil
 	}
-	return SpentCode{}, ErrNotFound
+	return SpentCode{}, false, nil
 }
 
-func (f *fake) ReplayedCodeGrant(_ context.Context, codeHash string) (uuid.UUID, error) {
+func (f *fake) ReplayedCodeGrant(_ context.Context, codeHash string) (uuid.UUID, bool, error) {
 	if err := f.enter("ReplayedCodeGrant"); err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, false, err
 	}
 	for _, r := range f.s.requests {
 		if r.codeHash != nil && *r.codeHash == codeHash && r.codeUsed != nil && r.grantID != nil {
-			return *r.grantID, nil
+			return *r.grantID, true, nil
 		}
 	}
-	return uuid.Nil, ErrNotFound
+	return uuid.Nil, false, nil
 }
 
 func (f *fake) InsertToken(_ context.Context, t NewToken) error {
@@ -449,59 +442,59 @@ func (f *fake) InsertToken(_ context.Context, t NewToken) error {
 	if f.s.grants[t.GrantID] == nil {
 		return ErrGrantGone
 	}
-	f.s.tokens[t.Hash] = &fakeToken{hash: t.Hash, grantID: t.GrantID, kind: t.Kind, scopes: t.Scopes, expiresAt: t.ExpiresAt}
+	f.s.tokens[t.TokenHash] = &fakeToken{hash: t.TokenHash, grantID: t.GrantID, kind: TokenKind(t.Kind), scopes: t.Scopes, expiresAt: t.ExpiresAt}
 	return nil
 }
 
-func (f *fake) SpendRefreshToken(_ context.Context, tokenHash, publicClientID string) (SpentRefresh, error) {
-	if err := f.enter("SpendRefreshToken"); err != nil {
-		return SpentRefresh{}, err
+func (f *fake) SpendRefresh(_ context.Context, tokenHash, publicClientID string) (SpentRefresh, bool, error) {
+	if err := f.enter("SpendRefresh"); err != nil {
+		return SpentRefresh{}, false, err
 	}
 	t := f.s.tokens[tokenHash]
 	if t == nil || t.kind != KindRefresh || t.usedAt != nil || !f.live(t.expiresAt) {
-		return SpentRefresh{}, ErrNotFound
+		return SpentRefresh{}, false, nil
 	}
 	g := f.s.grants[t.grantID]
 	if g == nil || !f.live(g.expiresAt) || f.s.clients[g.clientID].ClientID != publicClientID {
-		return SpentRefresh{}, ErrNotFound
+		return SpentRefresh{}, false, nil
 	}
 	u := f.s.users[g.userID]
 	now := f.now
 	t.usedAt = &now
 	return SpentRefresh{
 		GrantID: g.id, UserID: g.userID, Scopes: g.scopes, Resource: g.resource, ExpiresAt: g.expiresAt,
-		Disabled: u.disabled, DeletedAt: u.deleted, ServiceAccount: u.service,
-	}, nil
+		Disabled: u.disabled, Deleted: u.deleted != nil, ServiceAccount: u.service,
+	}, true, nil
 }
 
-func (f *fake) SpentRefreshToken(_ context.Context, tokenHash string) (uuid.UUID, time.Time, error) {
-	if err := f.enter("SpentRefreshToken"); err != nil {
-		return uuid.Nil, time.Time{}, err
+func (f *fake) SpentRefresh(_ context.Context, tokenHash string) (PriorRefresh, bool, error) {
+	if err := f.enter("SpentRefresh"); err != nil {
+		return PriorRefresh{}, false, err
 	}
 	t := f.s.tokens[tokenHash]
 	if t == nil || t.kind != KindRefresh || t.usedAt == nil {
-		return uuid.Nil, time.Time{}, ErrNotFound
+		return PriorRefresh{}, false, nil
 	}
-	return t.grantID, *t.usedAt, nil
+	return PriorRefresh{GrantID: t.grantID, UsedAt: *t.usedAt}, true, nil
 }
 
-func (f *fake) LookupConnectionToken(_ context.Context, tokenHash string) (TokenInfo, error) {
-	if err := f.enter("LookupConnectionToken"); err != nil {
-		return TokenInfo{}, err
+func (f *fake) LookupToken(_ context.Context, tokenHash string) (TokenOwner, bool, error) {
+	if err := f.enter("LookupToken"); err != nil {
+		return TokenOwner{}, false, err
 	}
 	t := f.s.tokens[tokenHash]
 	if t == nil || t.kind != KindAccess || !f.live(t.expiresAt) {
-		return TokenInfo{}, ErrNotFound
+		return TokenOwner{}, false, nil
 	}
 	g := f.s.grants[t.grantID]
 	if g == nil || !f.live(g.expiresAt) {
-		return TokenInfo{}, ErrNotFound
+		return TokenOwner{}, false, nil
 	}
 	u := f.s.users[g.userID]
-	return TokenInfo{
+	return TokenOwner{
 		GrantID: g.id, Scopes: t.scopes, Resource: g.resource, LastUsedAt: g.lastUsedAt, UserID: u.id,
-		Role: u.role, Disabled: u.disabled, DeletedAt: u.deleted, ServiceAccount: u.service,
-	}, nil
+		Role: string(u.role), Disabled: u.disabled, Deleted: u.deleted != nil, ServiceAccount: u.service,
+	}, true, nil
 }
 
 func (f *fake) TouchGrant(_ context.Context, id uuid.UUID) error {
@@ -515,61 +508,61 @@ func (f *fake) TouchGrant(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (f *fake) GrantByTokenAndClient(_ context.Context, tokenHash, publicClientID string) (uuid.UUID, error) {
+func (f *fake) GrantByTokenAndClient(_ context.Context, tokenHash, publicClientID string) (uuid.UUID, bool, error) {
 	if err := f.enter("GrantByTokenAndClient"); err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, false, err
 	}
 	t := f.s.tokens[tokenHash]
 	if t == nil {
-		return uuid.Nil, ErrNotFound
+		return uuid.Nil, false, nil
 	}
 	g := f.s.grants[t.grantID]
 	if g == nil || f.s.clients[g.clientID].ClientID != publicClientID {
-		return uuid.Nil, ErrNotFound
+		return uuid.Nil, false, nil
 	}
-	return g.id, nil
+	return g.id, true, nil
 }
 
-func (f *fake) grantOut(g *fakeGrant) Grant {
+func (f *fake) grantRow(g *fakeGrant) GrantRow {
 	c := f.s.clients[g.clientID].Client
-	return Grant{
-		ID: g.id, UserID: g.userID, Scopes: g.scopes, Resource: g.resource, CreatedAt: g.createdAt,
+	return GrantRow{
+		ID: g.id, UserID: g.userID, ClientRowID: c.ID, Scopes: g.scopes, Resource: g.resource, CreatedAt: g.createdAt,
 		ExpiresAt: g.expiresAt, LastUsedAt: g.lastUsedAt,
-		Client: Client{ID: c.ID, Name: c.Name, RedirectURIs: c.RedirectURIs, SoftwareID: c.SoftwareID, SoftwareVersion: c.SoftwareVersion},
+		ClientName: c.Name, RedirectURIs: c.RedirectURIs, SoftwareID: c.SoftwareID, SoftwareVersion: c.SoftwareVersion,
 	}
 }
 
-func (f *fake) GetGrantWithClient(_ context.Context, id uuid.UUID) (Grant, error) {
-	if err := f.enter("GetGrantWithClient"); err != nil {
-		return Grant{}, err
+func (f *fake) GrantWithClient(_ context.Context, id uuid.UUID) (GrantRow, bool, error) {
+	if err := f.enter("GrantWithClient"); err != nil {
+		return GrantRow{}, false, err
 	}
 	g := f.s.grants[id]
 	if g == nil {
-		return Grant{}, ErrNotFound
+		return GrantRow{}, false, nil
 	}
-	return f.grantOut(g), nil
+	return f.grantRow(g), true, nil
 }
 
-func (f *fake) DeleteGrant(_ context.Context, id uuid.UUID) (DeletedGrant, error) {
+func (f *fake) DeleteGrant(_ context.Context, id uuid.UUID) (DeletedGrant, bool, error) {
 	if err := f.enter("DeleteGrant"); err != nil {
-		return DeletedGrant{}, err
+		return DeletedGrant{}, false, err
 	}
 	d := f.deleteWhere(func(g *fakeGrant) bool { return g.id == id })
 	if len(d) == 0 {
-		return DeletedGrant{}, ErrNotFound
+		return DeletedGrant{}, false, nil
 	}
-	return d[0], nil
+	return d[0], true, nil
 }
 
-func (f *fake) DeleteGrantForUser(_ context.Context, id, userID uuid.UUID) (DeletedGrant, error) {
+func (f *fake) DeleteGrantForUser(_ context.Context, id, userID uuid.UUID) (DeletedGrant, bool, error) {
 	if err := f.enter("DeleteGrantForUser"); err != nil {
-		return DeletedGrant{}, err
+		return DeletedGrant{}, false, err
 	}
 	d := f.deleteWhere(func(g *fakeGrant) bool { return g.id == id && g.userID == userID })
 	if len(d) == 0 {
-		return DeletedGrant{}, ErrNotFound
+		return DeletedGrant{}, false, nil
 	}
-	return d[0], nil
+	return d[0], true, nil
 }
 
 func (f *fake) DeleteGrantsForUser(_ context.Context, userID uuid.UUID) ([]DeletedGrant, error) {
@@ -604,18 +597,18 @@ func (f *fake) sortedGrants(match func(*fakeGrant) bool) []*fakeGrant {
 	return gs
 }
 
-func (f *fake) ListGrantsForUser(_ context.Context, userID uuid.UUID) ([]Grant, error) {
+func (f *fake) ListGrantsForUser(_ context.Context, userID uuid.UUID) ([]GrantRow, error) {
 	if err := f.enter("ListGrantsForUser"); err != nil {
 		return nil, err
 	}
-	var out []Grant
+	var out []GrantRow
 	for _, g := range f.sortedGrants(func(g *fakeGrant) bool { return g.userID == userID }) {
-		out = append(out, f.grantOut(g))
+		out = append(out, f.grantRow(g))
 	}
 	return out, nil
 }
 
-func (f *fake) ListGrants(_ context.Context, clientRowID *uuid.UUID, limit, offset int) ([]GrantWithOwner, int, error) {
+func (f *fake) ListGrants(_ context.Context, clientRowID *uuid.UUID, limit, offset int) ([]GrantRow, int, error) {
 	if err := f.enter("ListGrants"); err != nil {
 		return nil, 0, err
 	}
@@ -628,10 +621,16 @@ func (f *fake) ListGrants(_ context.Context, clientRowID *uuid.UUID, limit, offs
 	if limit < len(gs) {
 		gs = gs[:limit]
 	}
-	var out []GrantWithOwner
+	var out []GrantRow
 	for _, g := range gs {
 		u := f.s.users[g.userID]
-		out = append(out, GrantWithOwner{Grant: f.grantOut(g), Owner: Owner{ID: u.id, DisplayName: u.name, Email: u.email, Role: u.role}})
+		r := f.grantRow(g)
+		r.Resource = ""
+		r.OwnerDisplayName, r.OwnerEmail, r.OwnerRole = u.name, u.email, string(u.role)
+		out = append(out, r)
+	}
+	if len(out) == 0 {
+		total = 0 // a page past the end reports no total, as the SQL's window does
 	}
 	return out, total, nil
 }
@@ -643,14 +642,10 @@ func (f *fake) cleanup(name string) (int64, error) {
 	return 0, nil
 }
 
-func (f *fake) CleanupAuthorizationRequests(context.Context) (int64, error) {
-	return f.cleanup("CleanupAuthorizationRequests")
-}
-func (f *fake) CleanupTokens(context.Context) (int64, error) { return f.cleanup("CleanupTokens") }
-func (f *fake) CleanupGrants(context.Context) (int64, error) { return f.cleanup("CleanupGrants") }
-func (f *fake) CleanupPublicClients(context.Context) (int64, error) {
-	return f.cleanup("CleanupPublicClients")
-}
+func (f *fake) CleanupRequests(context.Context) (int64, error) { return f.cleanup("CleanupRequests") }
+func (f *fake) CleanupTokens(context.Context) (int64, error)   { return f.cleanup("CleanupTokens") }
+func (f *fake) CleanupGrants(context.Context) (int64, error)   { return f.cleanup("CleanupGrants") }
+func (f *fake) CleanupClients(context.Context) (int64, error)  { return f.cleanup("CleanupClients") }
 
 var (
 	_ Store  = (*fake)(nil)
