@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
+	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -227,7 +228,7 @@ func RequireScope(required auth.Scope) func(http.Handler) http.Handler {
 				// No actor at all is RequireRole's to answer, not ours; saying
 				// "insufficient scope" to an anonymous caller would tell them
 				// the route exists and misname why they were refused.
-				http.Error(w, `{"error":{"code":"unauthorized","message":"authentication required"}}`, http.StatusUnauthorized)
+				apierr.Write(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 				return
 			}
 			if !a.Machine {
@@ -235,11 +236,8 @@ func RequireScope(required auth.Scope) func(http.Handler) http.Handler {
 				return
 			}
 			if !auth.Allows(a.Scopes, required) {
-				// The scope name is from a fixed vocabulary with no quotes or
-				// backslashes, so it cannot break the JSON literal.
-				http.Error(w, fmt.Sprintf(
-					`{"error":{"code":"insufficient_scope","message":"this credential does not carry the %s scope"}}`,
-					required), http.StatusForbidden)
+				apierr.Write(w, http.StatusForbidden, "insufficient_scope",
+					fmt.Sprintf("this credential does not carry the %s scope", required))
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -265,11 +263,11 @@ func DenyMachineCredentials(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := GetActor(r)
 		if a == nil {
-			http.Error(w, `{"error":{"code":"unauthorized","message":"authentication required"}}`, http.StatusUnauthorized)
+			apierr.Write(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 			return
 		}
 		if a.Machine {
-			http.Error(w, `{"error":{"code":"session_required","message":"this action requires a signed-in session, not an API key or OAuth client"}}`, http.StatusForbidden)
+			apierr.Write(w, http.StatusForbidden, "session_required", "this action requires a signed-in session, not an API key or OAuth client")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -384,11 +382,11 @@ func RequireRole(roles ...user.Role) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			a := GetActor(r)
 			if a == nil {
-				http.Error(w, `{"error":{"code":"unauthorized","message":"authentication required"}}`, http.StatusUnauthorized)
+				apierr.Write(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 				return
 			}
 			if _, ok := allowed[a.Role]; !ok {
-				http.Error(w, `{"error":{"code":"forbidden","message":"insufficient permissions"}}`, http.StatusForbidden)
+				apierr.Write(w, http.StatusForbidden, "forbidden", "insufficient permissions")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -396,7 +394,11 @@ func RequireRole(roles ...user.Role) func(http.Handler) http.Handler {
 	}
 }
 
-const passwordChangeRequired = `{"error":{"code":"password_change_required","message":"the password must be changed before anything else"}}`
+// writePasswordChangeRequired is the refusal for a session that still owes the
+// password change.
+func writePasswordChangeRequired(w http.ResponseWriter) {
+	apierr.Write(w, http.StatusForbidden, "password_change_required", "the password must be changed before anything else")
+}
 
 // RequirePasswordCurrent refuses a session that still owes the password change
 // the server console's unlock command imposed (#497). It is for the routes
@@ -405,7 +407,7 @@ const passwordChangeRequired = `{"error":{"code":"password_change_required","mes
 func RequirePasswordCurrent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if a := GetActor(r); a != nil && a.MustChangePassword {
-			http.Error(w, passwordChangeRequired, http.StatusForbidden)
+			writePasswordChangeRequired(w)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -446,7 +448,7 @@ func RequireMFAOrPasswordChange(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := GetActor(r)
 		if a == nil || !(a.MFAPassed || a.PasswordChangeNeedsNoFactor || a.owesFirstKeyWithFactor()) {
-			http.Error(w, `{"error":{"code":"mfa_required","message":"MFA verification required"}}`, http.StatusForbidden)
+			apierr.Write(w, http.StatusForbidden, "mfa_required", "MFA verification required")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -459,11 +461,11 @@ func RequireMFA(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := GetActor(r)
 		if a != nil && a.MustChangePassword {
-			http.Error(w, passwordChangeRequired, http.StatusForbidden)
+			writePasswordChangeRequired(w)
 			return
 		}
 		if a == nil || !a.MFAPassed {
-			http.Error(w, `{"error":{"code":"mfa_required","message":"MFA verification required"}}`, http.StatusForbidden)
+			apierr.Write(w, http.StatusForbidden, "mfa_required", "MFA verification required")
 			return
 		}
 		next.ServeHTTP(w, r)
