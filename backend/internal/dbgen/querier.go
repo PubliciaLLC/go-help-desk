@@ -44,6 +44,7 @@ type Querier interface {
 	AnyAttachmentExists(ctx context.Context) (bool, error)
 	// ── Usage ─────────────────────────────────────────────────────────────────────
 	AnyCustomFieldValue(ctx context.Context, fieldDefID uuid.UUID) (bool, error)
+	ApproveAuthorizationRequest(ctx context.Context, arg ApproveAuthorizationRequestParams) (int64, error)
 	// Which level of a classification being NEWLY picked is archived: 'category',
 	// 'type', 'item', or '' when none is. Highest level first, so a ticket aimed at
 	// an archived category is told about the category, not the type under it.
@@ -110,6 +111,10 @@ type Querier interface {
 	// chosen when the table is estimated at about one row, which is the outbox's
 	// usual state (measured at default planner settings).
 	ClaimNotifications(ctx context.Context, arg ClaimNotificationsParams) ([]ClaimNotificationsRow, error)
+	CleanupAuthorizationRequests(ctx context.Context) (int64, error)
+	CleanupGrants(ctx context.Context) (int64, error)
+	CleanupPublicClients(ctx context.Context) (int64, error)
+	CleanupTokens(ctx context.Context) (int64, error)
 	// Clears EVERY second factor an account holds and ends every session it has
 	// open, as one statement. Returns how many users matched (0 or 1) and how many
 	// passkeys went.
@@ -143,6 +148,7 @@ type Querier interface {
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
 	// prior failed attempts once the user authenticates successfully.
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
+	ClientFirstSeen(ctx context.Context, clientID uuid.UUID) (bool, error)
 	// Every row, including disabled and soft-deleted accounts.
 	//
 	// This is what gates /setup, and the filtered count above is why it had to
@@ -164,6 +170,7 @@ type Querier interface {
 	CountAuditLog(ctx context.Context, arg CountAuditLogParams) (int64, error)
 	CountCustomFieldValues(ctx context.Context, fieldDefID uuid.UUID) (int64, error)
 	CountCustomFieldValuesByValue(ctx context.Context, fieldDefID uuid.UUID) ([]CountCustomFieldValuesByValueRow, error)
+	CountGrantsForUserClient(ctx context.Context, arg CountGrantsForUserClientParams) (int64, error)
 	// Only what a guest uploaded: staff and reporter files do not count toward the
 	// guest cap (#445).
 	CountGuestAttachments(ctx context.Context, ticketID uuid.UUID) (int64, error)
@@ -296,6 +303,7 @@ type Querier interface {
 	// Every key a user owns, for an administrator's password reset that asks to
 	// revoke them too (#450). Returns how many, which the audit entry records.
 	DeleteAllAPIKeysForUser(ctx context.Context, userID uuid.UUID) (int64, error)
+	DeleteAllGrants(ctx context.Context) (int64, error)
 	DeleteAttachment(ctx context.Context, id uuid.UUID) error
 	// The retention sweep's hard delete, one batch (#629). No archive table — see
 	// audit.Store's own comment on DeleteOlderThan for why. Oldest first, so the
@@ -324,6 +332,8 @@ type Querier interface {
 	// administrator; NULL when there is none. The path text matches
 	// GetAssignmentScopePath.
 	DeleteCategory(ctx context.Context, arg DeleteCategoryParams) (int64, error)
+	// Deny, and dismissing an error request. Returns what the redirect needs.
+	DeleteConnectRequest(ctx context.Context, arg DeleteConnectRequestParams) (DeleteConnectRequestRow, error)
 	DeleteCustomFieldAssignment(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteCustomFieldValue(ctx context.Context, arg DeleteCustomFieldValueParams) error
 	DeleteEmailTemplateOverride(ctx context.Context, name string) error
@@ -356,6 +366,12 @@ type Querier interface {
 	DeleteExpiredRateLimits(ctx context.Context, arg DeleteExpiredRateLimitsParams) (int64, error)
 	DeleteExpiredSessions(ctx context.Context) (int64, error)
 	DeleteFailedNotificationsBefore(ctx context.Context, failedAt sql.NullTime) (int64, error)
+	DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow, error)
+	DeleteGrantForUser(ctx context.Context, arg DeleteGrantForUserParams) (DeleteGrantForUserRow, error)
+	DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID) ([]DeleteGrantsForClientRow, error)
+	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeleteGrantsForUserRow, error)
+	// "Also disconnect my older connections to this app".
+	DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrantsForUserClientParams) ([]DeleteGrantsForUserClientRow, error)
 	DeleteGroup(ctx context.Context, id uuid.UUID) (int64, error)
 	// Rotation: remove what the ticket has, then insert a replacement in the same
 	// transaction. Used only for a ticket that is not Closed — closing no longer
@@ -513,6 +529,8 @@ type Querier interface {
 	// The audit view's name lookup (1.3.0): one statement for every id on a page,
 	// never one per id. An id with no row is simply absent from the result.
 	GetCategoryNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetCategoryNamesByIDsRow, error)
+	// The consent page's read: a live request (pending or error), by handle and binding.
+	GetConnectRequest(ctx context.Context, arg GetConnectRequestParams) (GetConnectRequestRow, error)
 	// The ticket's current record, locked for the duration of a re-match.
 	GetCurrentSLARecordForUpdate(ctx context.Context, ticketID uuid.UUID) (SlaRecord, error)
 	GetCustomFieldAssignment(ctx context.Context, id uuid.UUID) (CustomFieldAssignment, error)
@@ -520,6 +538,7 @@ type Querier interface {
 	GetCustomFieldAssignmentForUpdate(ctx context.Context, id uuid.UUID) (CustomFieldAssignment, error)
 	GetCustomFieldDef(ctx context.Context, id uuid.UUID) (CustomFieldDef, error)
 	GetEmailTemplateOverrides(ctx context.Context, names []string) ([]EmailTemplateOverride, error)
+	GetGrantWithClient(ctx context.Context, id uuid.UUID) (GetGrantWithClientRow, error)
 	GetGroup(ctx context.Context, id uuid.UUID) (Group, error)
 	GetInstanceSecret(ctx context.Context, name string) ([]byte, error)
 	GetItem(ctx context.Context, id uuid.UUID) (Item, error)
@@ -554,6 +573,8 @@ type Querier interface {
 	// and a deleted account has none to show.
 	GetPlacementNames(ctx context.Context, arg GetPlacementNamesParams) (GetPlacementNamesRow, error)
 	GetPlugin(ctx context.Context, id string) (Plugin, error)
+	GetPublicClientByClientID(ctx context.Context, clientID string) (OauthPublicClient, error)
+	GetPublicClientByMetadataHash(ctx context.Context, metadataHash string) (OauthPublicClient, error)
 	// The count in a key's live window, without counting an attempt. No row back
 	// (never used, or its window has ended) means nothing has been spent.
 	GetRateLimitCount(ctx context.Context, arg GetRateLimitCountParams) (int32, error)
@@ -694,7 +715,18 @@ type Querier interface {
 	// "before". FOR UPDATE so two edits cannot both claim the same before.
 	GetWebhookConfigForUpdate(ctx context.Context, id uuid.UUID) (WebhookConfig, error)
 	GetWebhookDeliveryEvent(ctx context.Context, arg GetWebhookDeliveryEventParams) (json.RawMessage, error)
+	GrantByTokenAndClient(ctx context.Context, arg GrantByTokenAndClientParams) (uuid.UUID, error)
+	// Pending and error requests alike. 0 rows: max_per_client live requests for
+	// this client, or max_total in all (rate_limited page).
+	InsertAuthorizationRequestUnderCaps(ctx context.Context, arg InsertAuthorizationRequestUnderCapsParams) (int64, error)
+	// After LockUserForGrant (and any DeleteGrantsForUserClient) in the same
+	// transaction. 0 rows: the person holds max_grants connections.
+	InsertGrantUnderCap(ctx context.Context, arg InsertGrantUnderCapParams) (int64, error)
 	InsertInstanceSecretIfAbsent(ctx context.Context, arg InsertInstanceSecretIfAbsentParams) error
+	// 0 rows: max_unused never-used clients exist. Concurrent inserts can pass at
+	// max-1: a growth cap, not a control. A unique violation on metadata_hash: a
+	// concurrent identical registration won; re-read by hash.
+	InsertPublicClientUnderCap(ctx context.Context, arg InsertPublicClientUnderCapParams) (int64, error)
 	// A record started by a re-match: its own id, an explicit clock start (NULL
 	// reads as the ticket's creation) and the ticket's pause total as of that
 	// start. A staff re-match also carries the old record's facts onto it, so a
@@ -702,6 +734,7 @@ type Querier interface {
 	// (#670) are carried like the breach stamps, so a crossing already announced is
 	// not announced again.
 	InsertSLARecord(ctx context.Context, arg InsertSLARecordParams) error
+	InsertToken(ctx context.Context, arg InsertTokenParams) error
 	// Whether a group can be given a ticket. An unknown id used to reach the
 	// foreign key and answer 500 for what is a caller's typo.
 	IsAssignableGroup(ctx context.Context, id uuid.UUID) (bool, error)
@@ -822,6 +855,9 @@ type Querier interface {
 	ListCustomFieldValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]ListCustomFieldValuesForTicketRow, error)
 	ListEmailTemplateOverrides(ctx context.Context) ([]EmailTemplateOverride, error)
 	ListEnabledWebhookConfigs(ctx context.Context) ([]WebhookConfig, error)
+	// Admin org view; client NULL lists all.
+	ListGrants(ctx context.Context, arg ListGrantsParams) ([]ListGrantsRow, error)
+	ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]ListGrantsForUserRow, error)
 	ListGroupMembers(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error)
 	ListGroupScopes(ctx context.Context, groupID uuid.UUID) ([]GroupScope, error)
 	ListGroups(ctx context.Context) ([]Group, error)
@@ -1070,6 +1106,9 @@ type Querier interface {
 	//
 	// No row for a deleted account: there is nothing to write a factor onto.
 	LockUserForFactorWrite(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// First statement of the approval transaction.
+	LockUserForGrant(ctx context.Context, id uuid.UUID) (LockUserForGrantRow, error)
+	LookupConnectionToken(ctx context.Context, tokenHash string) (LookupConnectionTokenRow, error)
 	// The same lookup by id (the ticket list's requester chip after a reload).
 	// Carries the same three exclusions as LookupRequesters, in the query, so an
 	// id that names a disabled, deleted or service account is no different from
@@ -1084,6 +1123,8 @@ type Querier interface {
 	// admin search had to be paged and filtered in the caller. display_name, id is
 	// a total order, so an account is neither repeated nor missed.
 	LookupRequesters(ctx context.Context, q_ string) ([]User, error)
+	MarkClientRedeemed(ctx context.Context, id uuid.UUID) error
+	MarkClientUsed(ctx context.Context, id uuid.UUID) error
 	// A queued retry was dropped: its entry stops saying "retrying" (#499). Only a
 	// retrying entry changes, so a finished result stays a fact and a drop with no
 	// earlier entry marks nothing. attempts is left alone: a drop is not an attempt.
@@ -1185,6 +1226,7 @@ type Querier interface {
 	// Position n (from 1) becomes the field's number. Only rows whose number
 	// changes are written.
 	ReorderCustomFieldDefs(ctx context.Context, ids []uuid.UUID) error
+	ReplayedCodeGrant(ctx context.Context, codeHash sql.NullString) (uuid.NullUUID, error)
 	// One snippet per ticket: its newest matching reply the viewer may read. The
 	// second half of reply search; the first is the reply_hits CTE in
 	// ListTicketsFiltered, and both take the same include_internal.
@@ -1214,6 +1256,8 @@ type Querier interface {
 	// indisvalid is false for the index a failed CREATE INDEX CONCURRENTLY leaves
 	// behind, which still exists under its name and must not count.
 	ReplySearchReady(ctx context.Context) (bool, error)
+	// Tells "other browser" (handle live, binding wrong) from "not found".
+	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
 	// Clears a key's budget, after a successful sign-in.
 	ResetRateLimit(ctx context.Context, key string) error
 	RestoreTag(ctx context.Context, id uuid.UUID) (int64, error)
@@ -1389,10 +1433,15 @@ type Querier interface {
 	// Never a service user (#420): it goes when its OAuth client does, in
 	// DeleteOAuthClient. Deleting it alone would leave the client listed and dead.
 	SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	SpendAuthorizationCode(ctx context.Context, codeHash sql.NullString) (SpendAuthorizationCodeRow, error)
+	SpendRefreshToken(ctx context.Context, arg SpendRefreshTokenParams) (SpendRefreshTokenRow, error)
 	// One row affected: this is the cookie's first use. Zero: it was spent before.
 	// ON CONFLICT rather than SELECT-then-INSERT, so that two concurrent requests
 	// carrying the same cookie cannot both see "not spent" (#337).
 	SpendSAMLHandover(ctx context.Context, tokenHash []byte) (int64, error)
+	// After SpendRefreshToken found nothing: a rotated token presented again.
+	// used_at decides between the grace window and reuse.
+	SpentRefreshToken(ctx context.Context, tokenHash string) (SpentRefreshTokenRow, error)
 	// Deprecated (#670): it reports rows affected, which is 1 whenever the record is
 	// current, even when every column was already set, so a caller cannot tell what
 	// it newly stamped and cannot announce only that. StampSLACrossings below
@@ -1474,6 +1523,7 @@ type Querier interface {
 	// is only ever a parameter of AT TIME ZONE; a name Postgres does not know fails
 	// with SQLSTATE 22023, which localToday has normally reported already.
 	TicketVolumeByDay(ctx context.Context, arg TicketVolumeByDayParams) ([]TicketVolumeByDayRow, error)
+	TouchGrant(ctx context.Context, id uuid.UUID) error
 	// First use stamps the row. Separate from the lookup so a read of the ticket
 	// is not also a write on the hot path when the column is already set.
 	TouchGuestAccessToken(ctx context.Context, tokenHash string) error

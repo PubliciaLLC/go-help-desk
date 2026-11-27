@@ -1,0 +1,185 @@
+-- name: GetPublicClientByMetadataHash :one
+SELECT * FROM oauth_public_clients WHERE metadata_hash = $1;
+
+-- name: GetPublicClientByClientID :one
+SELECT * FROM oauth_public_clients WHERE client_id = $1;
+
+-- name: InsertPublicClientUnderCap :execrows
+-- 0 rows: max_unused never-used clients exist. Concurrent inserts can pass at
+-- max-1: a growth cap, not a control. A unique violation on metadata_hash: a
+-- concurrent identical registration won; re-read by hash.
+INSERT INTO oauth_public_clients (id, client_id, metadata_hash, client_name, redirect_uris, software_id, software_version)
+SELECT $1, $2, $3, $4, $5, $6, $7
+WHERE (SELECT count(*) FROM oauth_public_clients WHERE last_used_at IS NULL) < sqlc.arg(max_unused)::int;
+
+-- name: MarkClientUsed :exec
+UPDATE oauth_public_clients SET last_used_at = now() WHERE id = $1;
+
+-- name: MarkClientRedeemed :exec
+UPDATE oauth_public_clients SET last_used_at = now(), redeemed_at = COALESCE(redeemed_at, now()) WHERE id = $1;
+
+-- name: InsertAuthorizationRequestUnderCaps :execrows
+-- Pending and error requests alike. 0 rows: max_per_client live requests for
+-- this client, or max_total in all (rate_limited page).
+INSERT INTO oauth_authorization_requests
+    (id, handle_hash, binding_hash, client_id, redirect_uri, redirect_sent, state, error_code,
+     code_challenge, scopes, resource, expires_at)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+WHERE (SELECT count(*) FROM oauth_authorization_requests
+       WHERE client_id = $4 AND expires_at > now()) < sqlc.arg(max_per_client)::int
+  AND (SELECT count(*) FROM oauth_authorization_requests
+       WHERE expires_at > now()) < sqlc.arg(max_total)::int;
+
+-- name: GetConnectRequest :one
+-- The consent page's read: a live request (pending or error), by handle and binding.
+SELECT r.*, c.client_id AS public_client_id, c.client_name, c.redirect_uris
+FROM oauth_authorization_requests r
+JOIN oauth_public_clients c ON c.id = r.client_id
+WHERE r.handle_hash = $1 AND r.binding_hash = $2 AND r.user_id IS NULL AND r.expires_at > now();
+
+-- name: RequestHandleExists :one
+-- Tells "other browser" (handle live, binding wrong) from "not found".
+SELECT EXISTS (SELECT 1 FROM oauth_authorization_requests
+               WHERE handle_hash = $1 AND user_id IS NULL AND expires_at > now());
+
+-- name: ClientFirstSeen :one
+SELECT NOT EXISTS (SELECT 1 FROM oauth_grants WHERE client_id = $1);
+
+-- name: CountGrantsForUserClient :one
+SELECT count(*) FROM oauth_grants WHERE user_id = $1 AND client_id = $2;
+
+-- name: LockUserForGrant :one
+-- First statement of the approval transaction.
+SELECT id, role FROM users
+WHERE id = $1 AND deleted_at IS NULL AND NOT disabled AND NOT service_account
+FOR UPDATE;
+
+-- name: DeleteGrantsForUserClient :many
+-- "Also disconnect my older connections to this app".
+DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id, scopes;
+
+-- name: InsertGrantUnderCap :execrows
+-- After LockUserForGrant (and any DeleteGrantsForUserClient) in the same
+-- transaction. 0 rows: the person holds max_grants connections.
+INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, expires_at)
+SELECT $1, $2, $3, $4, $5, $6
+WHERE (SELECT count(*) FROM oauth_grants g WHERE g.user_id = $2) < sqlc.arg(max_grants)::int;
+
+-- name: ApproveAuthorizationRequest :execrows
+UPDATE oauth_authorization_requests
+SET user_id = $3, grant_id = $4, scopes = $5, code_hash = $6, code_expires_at = $7
+WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND error_code IS NULL AND expires_at > now();
+
+-- name: DeleteConnectRequest :one
+-- Deny, and dismissing an error request. Returns what the redirect needs.
+DELETE FROM oauth_authorization_requests
+WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND expires_at > now()
+RETURNING redirect_uri, state;
+
+-- name: SpendAuthorizationCode :one
+UPDATE oauth_authorization_requests r
+SET code_used_at = now()
+FROM oauth_grants g, oauth_public_clients c
+WHERE r.code_hash = $1 AND r.code_used_at IS NULL AND r.code_expires_at > now()
+  AND g.id = r.grant_id AND c.id = r.client_id
+RETURNING r.grant_id, r.user_id, r.redirect_uri, r.redirect_sent, r.code_challenge, r.resource, r.scopes,
+          c.client_id AS public_client_id, c.id AS client_row_id;
+
+-- name: ReplayedCodeGrant :one
+SELECT grant_id FROM oauth_authorization_requests WHERE code_hash = $1 AND code_used_at IS NOT NULL;
+
+-- name: InsertToken :exec
+INSERT INTO oauth_tokens (token_hash, grant_id, kind, scopes, expires_at) VALUES ($1, $2, $3, $4, $5);
+
+-- name: SpendRefreshToken :one
+UPDATE oauth_tokens t
+SET used_at = now()
+FROM oauth_grants g, oauth_public_clients c, users u
+WHERE t.token_hash = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.expires_at > now()
+  AND g.id = t.grant_id AND g.expires_at > now()
+  AND c.id = g.client_id AND c.client_id = sqlc.arg(public_client_id)
+  AND u.id = g.user_id
+RETURNING g.id AS grant_id, g.user_id, g.scopes, g.resource, g.expires_at,
+          u.disabled, u.deleted_at, u.service_account;
+
+-- name: SpentRefreshToken :one
+-- After SpendRefreshToken found nothing: a rotated token presented again.
+-- used_at decides between the grace window and reuse.
+SELECT grant_id, used_at FROM oauth_tokens
+WHERE token_hash = $1 AND kind = 'refresh' AND used_at IS NOT NULL;
+
+-- name: LookupConnectionToken :one
+SELECT g.id AS grant_id, t.scopes, g.resource, g.last_used_at,
+       u.id AS user_id, u.role, u.disabled, u.deleted_at, u.service_account
+FROM oauth_tokens t
+JOIN oauth_grants g ON g.id = t.grant_id
+JOIN users u ON u.id = g.user_id
+WHERE t.token_hash = $1 AND t.kind = 'access' AND t.expires_at > now() AND g.expires_at > now();
+
+-- name: TouchGrant :exec
+UPDATE oauth_grants SET last_used_at = now() WHERE id = $1;
+
+-- name: GrantByTokenAndClient :one
+SELECT g.id FROM oauth_tokens t
+JOIN oauth_grants g ON g.id = t.grant_id
+JOIN oauth_public_clients c ON c.id = g.client_id
+WHERE t.token_hash = $1 AND c.client_id = $2;
+
+-- name: GetGrantWithClient :one
+SELECT g.*, c.client_name, c.redirect_uris, c.software_id, c.software_version
+FROM oauth_grants g JOIN oauth_public_clients c ON c.id = g.client_id WHERE g.id = $1;
+
+-- name: DeleteGrant :one
+DELETE FROM oauth_grants WHERE id = $1 RETURNING id, user_id, client_id, scopes;
+
+-- name: DeleteGrantForUser :one
+DELETE FROM oauth_grants WHERE id = $1 AND user_id = $2 RETURNING id, client_id, scopes;
+
+-- name: DeleteGrantsForUser :many
+DELETE FROM oauth_grants WHERE user_id = $1 RETURNING id, client_id, scopes;
+
+-- name: DeleteGrantsForClient :many
+DELETE FROM oauth_grants WHERE client_id = $1 RETURNING id, user_id, scopes;
+
+-- name: DeleteAllGrants :execrows
+DELETE FROM oauth_grants;
+
+-- name: ListGrantsForUser :many
+SELECT g.id, g.scopes, g.created_at, g.expires_at, g.last_used_at,
+       c.id AS client_row_id, c.client_name, c.redirect_uris, c.software_id, c.software_version
+FROM oauth_grants g JOIN oauth_public_clients c ON c.id = g.client_id
+WHERE g.user_id = $1 ORDER BY g.created_at DESC;
+
+-- name: ListGrants :many
+-- Admin org view; client NULL lists all.
+SELECT g.id, g.scopes, g.created_at, g.expires_at, g.last_used_at,
+       c.id AS client_row_id, c.client_name, c.redirect_uris, c.software_id, c.software_version,
+       u.id AS owner_user_id, u.display_name, u.email, u.role,
+       count(*) OVER () AS total
+FROM oauth_grants g
+JOIN oauth_public_clients c ON c.id = g.client_id
+JOIN users u ON u.id = g.user_id
+WHERE (sqlc.narg(client_row_id)::uuid IS NULL OR g.client_id = sqlc.narg(client_row_id))
+ORDER BY c.client_name NULLS LAST, g.created_at DESC
+LIMIT $1 OFFSET $2;
+
+-- name: CleanupAuthorizationRequests :execrows
+DELETE FROM oauth_authorization_requests WHERE created_at < now() - interval '1 day';
+
+-- name: CleanupTokens :execrows
+DELETE FROM oauth_tokens WHERE expires_at < now();
+
+-- name: CleanupGrants :execrows
+DELETE FROM oauth_grants g
+WHERE g.expires_at < now()
+   OR (g.created_at < now() - interval '1 hour'
+       AND NOT EXISTS (SELECT 1 FROM oauth_tokens t
+                       WHERE t.grant_id = g.id AND t.kind = 'refresh'
+                         AND t.used_at IS NULL AND t.expires_at > now()));
+
+-- name: CleanupPublicClients :execrows
+DELETE FROM oauth_public_clients c
+WHERE NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM oauth_authorization_requests r WHERE r.client_id = c.id AND r.expires_at > now())
+  AND ((c.last_used_at IS NULL AND c.created_at < now() - interval '24 hours')
+       OR COALESCE(c.last_used_at, c.created_at) < now() - interval '30 days');
