@@ -3,6 +3,7 @@ package tag
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -49,7 +50,7 @@ func (s *Service) Search(ctx context.Context, prefix string) ([]Tag, error) {
 func (s *Service) Resolve(ctx context.Context, rawName string) (Tag, error) {
 	name := strings.ToLower(strings.TrimSpace(rawName))
 	if name == "" {
-		return Tag{}, errors.New("tag name must not be empty")
+		return Tag{}, fmt.Errorf("%w: tag name must not be empty", ErrValidation)
 	}
 
 	existing, err := s.store.GetByName(ctx, name)
