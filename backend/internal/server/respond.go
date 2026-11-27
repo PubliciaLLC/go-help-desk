@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -33,7 +34,8 @@ func JSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// errResponse is the standard error envelope returned by the API.
+// errResponse is the standard error envelope returned by the API. apierr
+// writes it; this is the same shape for code that reads one back.
 type errResponse struct {
 	Error struct {
 		Code    string `json:"code"`
@@ -41,12 +43,10 @@ type errResponse struct {
 	} `json:"error"`
 }
 
-// Error writes a JSON error response.
+// Error writes a JSON error response. It is apierr.Write, kept under the name
+// every handler already uses.
 func Error(w http.ResponseWriter, status int, code, message string) {
-	var body errResponse
-	body.Error.Code = code
-	body.Error.Message = message
-	JSON(w, status, body)
+	apierr.Write(w, status, code, message)
 }
 
 // DecodeJSON reads and decodes JSON from r.Body into dst.
@@ -61,6 +61,19 @@ const maxJSONBody = 1 << 20 // 1 MiB
 
 func DecodeJSON(r *http.Request, dst any) error {
 	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxJSONBody)).Decode(dst)
+}
+
+// decodeFailed answers a DecodeJSON that returned err. A body over maxJSONBody
+// is 413 request_too_large: the caller sent too much, which is not the same
+// mistake as sending something that is not JSON. Anything else is 400 with the
+// call site's own code and message, which this does not change.
+func decodeFailed(w http.ResponseWriter, err error, code, message string) {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		Error(w, http.StatusRequestEntityTooLarge, "request_too_large", "the request body is larger than 1 MiB")
+		return
+	}
+	Error(w, http.StatusBadRequest, code, message)
 }
 
 // handleError maps common sentinel errors to HTTP status codes.
@@ -96,7 +109,7 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusBadRequest, "invalid_format", err.Error())
 		return
 	}
-	if errors.Is(err, ticket.ErrValidation) {
+	if errors.Is(err, ticket.ErrValidation) || errors.Is(err, tag.ErrValidation) {
 		Error(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}

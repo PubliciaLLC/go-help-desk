@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -305,6 +306,7 @@ type Server struct {
 	passkeyStore    webauthn.Store
 	groups          *group.Service
 	tags            *tag.Service
+	probe           *chi.Mux // every route flat, for the Allow header of a 405 (see routeProbe)
 	adminSvc        *admin.Service
 	customFields    *customfield.Service
 	slaPolicies     *sla.Service
@@ -665,6 +667,61 @@ type SessionStore interface {
 	SpendSAMLHandover(ctx context.Context, signedInput string) (bool, error)
 }
 
+// apiNotFound is the router's 404.
+func apiNotFound(w http.ResponseWriter, _ *http.Request) {
+	Error(w, http.StatusNotFound, "not_found", "no such route")
+}
+
+// allowedMethods are the methods methodNotAllowed looks for, in the order it
+// lists them.
+var allowedMethods = []string{
+	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+	http.MethodPatch, http.MethodDelete, http.MethodOptions,
+}
+
+// routeProbe is every route of root laid flat in one router, so "which methods
+// does this path answer" is one lookup per method. chi's own Find cannot be
+// asked that of the real router: across a Mount it hands back the mount's
+// pattern when the sub-router has no such method, so a path under /tickets
+// seems to answer every method.
+func routeProbe(root chi.Routes) *chi.Mux {
+	probe := chi.NewRouter()
+	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	add := func(method, route string) {
+		if method == "*" {
+			probe.Handle(route, noop)
+		} else {
+			probe.Method(method, route, noop)
+		}
+	}
+	// A sub-router's root route is "/", which a mount also answers without the
+	// slash (/api/v1/tickets and /api/v1/tickets/), so both are laid down.
+	_ = chi.Walk(root, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		add(method, route)
+		if len(route) > 1 && strings.HasSuffix(route, "/") {
+			add(method, strings.TrimSuffix(route, "/"))
+		}
+		return nil
+	})
+	return probe
+}
+
+// methodNotAllowed is the router's 405. chi's own handler writes an Allow
+// header and an empty body; a custom handler is given neither the allowed
+// methods nor a way to ask, so they are found by trying each method against
+// routeProbe. One Allow line per method, as chi writes it, so a client reading
+// every line sees what it saw before.
+func (s *Server) methodNotAllowed(w http.ResponseWriter, r *http.Request) {
+	if s.probe != nil {
+		for _, m := range allowedMethods {
+			if s.probe.Match(chi.NewRouteContext(), m, r.URL.Path) {
+				w.Header().Add("Allow", m)
+			}
+		}
+	}
+	Error(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+}
+
 func (s *Server) buildRouter() *chi.Mux {
 	r := chi.NewRouter()
 	// chimw.RealIP is deliberately NOT installed. It overwrites RemoteAddr
@@ -688,6 +745,15 @@ func (s *Server) buildRouter() *chi.Mux {
 	r.Use(authmw.SessionAuth(s.sessions))
 	r.Use(authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook()))
 	r.Use(authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser))
+
+	// An unknown path and a wrong method answer in the API's JSON envelope,
+	// not chi's plain-text "404 page not found" and empty 405. Set here, on the
+	// root and before any Route or Mount: chi copies them into a sub-router
+	// only if they exist when the sub-router is mounted, and a sub-router
+	// without them answers in plain text. main.go sends only /api/ and /health
+	// to this router, so the SPA's own 404 handling is not affected.
+	r.NotFound(apiNotFound)
+	r.MethodNotAllowed(s.methodNotAllowed)
 
 	// Health check — no auth required.
 	r.Get("/health", s.handleHealth)
@@ -778,6 +844,7 @@ func (s *Server) buildRouter() *chi.Mux {
 		r.Mount("/me", s.meRouter())
 	})
 
+	s.probe = routeProbe(r)
 	return r
 }
 

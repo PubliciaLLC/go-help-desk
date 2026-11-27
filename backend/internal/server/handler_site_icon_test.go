@@ -725,10 +725,18 @@ func TestSiteIconRoutes_Unknown(t *testing.T) {
 	h.uploadIcon(t, newIconUpload(iconPNG(t, iconDisc(600)))).Body.Close()
 
 	t.Run("a name that is not served", func(t *testing.T) {
-		for _, n := range []string{"master.png", "foo.png", "favicon-48.png", "..%2Fx", "%2e%2e%2fmaster.png", "icon-192.PNG", "icon-192.png%00", ""} {
+		for _, n := range []string{"master.png", "foo.png", "favicon-48.png", "..%2Fx", "%2e%2e%2fmaster.png", "icon-192.PNG", "icon-192.png%00"} {
 			check(t, "/api/v1/branding/icons/"+n)
 		}
-		check(t, "/api/v1/branding/icons/../icons/master.png")
+		// No name at all, or a slash in it, matches no route, so it is the
+		// router's 404: the JSON envelope like every other unknown path under
+		// /api/ (C-11), not the icon handler's plain-text one.
+		for _, path := range []string{"/api/v1/branding/icons/", "/api/v1/branding/icons/../icons/master.png"} {
+			res := h.publicGet(path)
+			res.Body.Close()
+			require.Equal(t, http.StatusNotFound, res.StatusCode, path)
+			require.Equal(t, "application/json", res.Header.Get("Content-Type"), path)
+		}
 	})
 	t.Run("served once something is stored", func(t *testing.T) {
 		for _, n := range siteicon.Served {

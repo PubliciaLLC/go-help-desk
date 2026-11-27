@@ -12,19 +12,24 @@ info:
     Conventions that hold for every operation except where an operation says
     otherwise, so they are not repeated on each:
 
-    - Every JSON request body is read with a 1 MiB cap, and unknown fields are
-      ignored. A body that is not JSON, or is over the cap, answers 400.
-    - Every error from a handler is the envelope in components.schemas.Error,
-      served as application/json. Refusals produced by the authentication
-      middleware (401 unauthorized, 403 forbidden / mfa_required /
-      password_change_required / insufficient_scope / session_required) carry the same envelope but are
-      served as text/plain; charset=utf-8.
+    - Every JSON request body is read with a 1 MiB cap. A body over the cap
+      answers 413 request_too_large (components.responses.PayloadTooLarge), and
+      a body that is not JSON answers 400. A JSON body sent under another
+      Content-Type answers 415 unsupported_media_type
+      (components.responses.UnsupportedMediaType).
+    - Every HTTP-level error under /api/ is the one envelope in
+      components.schemas.Error, served as application/json: a handler's, the
+      authentication middleware's (401 unauthorized, 403 forbidden /
+      mfa_required / password_change_required / insufficient_scope /
+      session_required) and the router's (404 not_found, 405
+      method_not_allowed). A JSON-RPC error inside an MCP tool result is MCP's
+      own shape and is not this.
     - Any operation may answer 500 internal_error ("an internal error
       occurred"); it is listed only where a handler has a 5xx of its own. A
       handler that panics is answered the same way (the panic is logged, never
       sent), unless the response had already begun.
-    - An unknown path is 404 with the plain-text body "404 page not found",
-      and a known path with the wrong method is 405, but only for a caller
+    - An unknown path is 404 not_found ("no such route"), and a known path
+      with the wrong method is 405 method_not_allowed, but only for a caller
       that the enclosing group of routes admits. Under /api/v1/admin,
       /api/v1/tickets, /api/v1/me and /api/v1/groups the group's own checks
       run first, so a caller it does not admit gets that group's 401 or 403
@@ -2187,6 +2192,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           description: The tag could not be created or read back (internal_error).
           content:
@@ -5734,9 +5743,8 @@ paths:
         201 with the Tag.
         A tag that has been deactivated cannot be added by anyone, administrators
         included. The answer is 403 tag_deleted; an administrator must restore
-        the tag first. An empty name
-        is refused by the domain but answers 500 add_failed in this route, not
-        400. The path id is a UUID or a tracking number.
+        the tag first. An empty or blank name is 400 bad_request. The path id is
+        a UUID or a tracking number.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -5771,7 +5779,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Tag'
         '400':
-          description: "`invalid_body`: the body is not valid JSON."
+          description: "`invalid_body`: the body is not valid JSON. `bad_request`: the name is empty or blank."
           content:
             application/json:
               schema:
@@ -5791,8 +5799,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/TicketNotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
-          description: "`add_failed`: the tag could not be attached. Also the answer for an empty name, whose message says the name must not be empty."
+          description: "`internal_error`: the tag could not be attached."
           content:
             application/json:
               schema:
@@ -14366,21 +14378,31 @@ components:
     Unauthorized:
       description: |
         No credential, or one that did not authenticate (unknown, expired,
-        owner disabled): `unauthorized`. Written by the auth middleware, so
-        served as text/plain with the JSON envelope as its body.
+        owner disabled): `unauthorized`. Written by the auth middleware, in the
+        same JSON envelope as every other error.
       content:
-        text/plain:
+        application/json:
           schema: {$ref: '#/components/schemas/Error'}
     Forbidden:
       description: |
-        Refused by the auth middleware, as text/plain with the JSON envelope:
+        Refused by the auth middleware, in the JSON envelope:
         `forbidden` (role not in x-ghd-roles), `mfa_required` (session has not
         passed its second factor; only when x-ghd-mfa is true),
         `insufficient_scope` (machine credential lacks the scope in this
         operation's security requirement), `session_required` (machine
         credential on a session-only operation).
       content:
-        text/plain:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    PayloadTooLarge:
+      description: The JSON request body is over the 1 MiB cap (`request_too_large`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    UnsupportedMediaType:
+      description: A JSON request body was sent under a Content-Type other than application/json (`unsupported_media_type`).
+      content:
+        application/json:
           schema: {$ref: '#/components/schemas/Error'}
     BadRequest:
       description: Malformed body, path id or query value (`bad_request`, `invalid_id`, `invalid_body` and similar).
