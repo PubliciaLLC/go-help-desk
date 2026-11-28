@@ -697,7 +697,10 @@ func run() error {
 	// own goroutine, like the rate-limit sweep above and unlike the session
 	// ticker, whose `continue` can starve what comes after it. Expiry is
 	// enforced when a row is read, so this is housekeeping.
-	go runConnectionCleanup(sweepCtx, slog.Default(), connectionCleanupEvery, connectionSvc)
+	go runConnectionCleanup(sweepCtx, slog.Default(), connectionCleanupEvery, connectionCleanupTimeout, connectionSvc)
+
+	// Say what the OAuth rate limits are keyed by, once, when connections are on.
+	srv.LogConnectionsNotice(ctx, slog.Default())
 
 	// The audit-log retention sweep (#129, #331): see runAuditRetention.
 	emitAuditRetentionLog(slog.Default(), adminSvc.AuditRetentionDays(sweepCtx))
@@ -785,15 +788,22 @@ func appEnvNotice(set bool) (string, bool) {
 // a setting.
 const connectionCleanupEvery = 10 * time.Minute
 
+// connectionCleanupTimeout is the most one cleanup pass may take. A statement
+// that hangs must not stop the housekeeping for good: the pass is cut off and
+// the next tick runs again.
+const connectionCleanupTimeout = 2 * time.Minute
+
 // connectionCleaner is what runConnectionCleanup needs of connection.Service.
 type connectionCleaner interface {
 	Cleanup(ctx context.Context) error
 }
 
-// runConnectionCleanup calls Cleanup every `every` until ctx is done. Cleanup
-// runs each of its statements whatever the others do and returns the failures
-// joined; each one is logged at WARN on its own so the log names the statement.
-func runConnectionCleanup(ctx context.Context, log *slog.Logger, every time.Duration, c connectionCleaner) {
+// runConnectionCleanup calls Cleanup every `every` until ctx is done, with no
+// run at start: the first pass is one interval after boot. Each pass gets
+// `timeout` and no more. Cleanup runs each of its statements whatever the
+// others do and returns the failures joined; each one is logged at WARN on its
+// own so the log names the statement.
+func runConnectionCleanup(ctx context.Context, log *slog.Logger, every, timeout time.Duration, c connectionCleaner) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -801,7 +811,9 @@ func runConnectionCleanup(ctx context.Context, log *slog.Logger, every time.Dura
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			err := c.Cleanup(ctx)
+			runCtx, cancel := context.WithTimeout(ctx, timeout)
+			err := c.Cleanup(runCtx)
+			cancel()
 			if err == nil {
 				continue
 			}
