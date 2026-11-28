@@ -9,10 +9,13 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/safehttp"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -122,14 +125,15 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		owner = ownerOfKey{id: target.ID, role: target.Role}
 	}
 
-	if !checkKeyScopes(w, body.Scopes, owner.role) {
+	scopes, ok := checkKeyScopes(w, body.Scopes, owner.role)
+	if !ok {
 		return
 	}
 	expiresAt, ok := s.checkKeyExpiry(w, r.Context(), body.ExpiresAt)
 	if !ok {
 		return
 	}
-	s.issueAPIKey(w, r, owner, body.Name, body.Scopes, expiresAt)
+	s.issueAPIKey(w, r, owner, body.Name, scopes, expiresAt)
 }
 
 // ownerOfKey is who a key will act as. The role is what limits its scopes.
@@ -138,9 +142,55 @@ type ownerOfKey struct {
 	role user.Role
 }
 
+// maxCredentialNameRunes is how long a key's, client's or hook's name may be.
+// Counted in characters, not bytes: a name in any script gets the same room.
+const maxCredentialNameRunes = 100
+
+// validateCredentialName is the one rule for what a credential is called (C-13):
+// trimmed, one to maxCredentialNameRunes characters, no control character
+// anywhere (a newline or an escape sequence in a name is a line of forged log or
+// a mangled terminal for whoever lists it). It returns the name to store.
+func validateCredentialName(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	// A cheap bound first: a megabyte of name is refused without being walked.
+	if name == "" || len(name) > maxCredentialNameRunes*utf8.UTFMax {
+		return "", false
+	}
+	if utf8.RuneCountInString(name) > maxCredentialNameRunes {
+		return "", false
+	}
+	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return "", false
+	}
+	return name, true
+}
+
+// invalidName writes the refusal validateCredentialName's callers share.
+func invalidName(w http.ResponseWriter) {
+	Error(w, http.StatusBadRequest, "invalid_name",
+		"name must be 1 to "+strconv.Itoa(maxCredentialNameRunes)+" characters, with no control characters")
+}
+
+// dedupeScopes drops repeats, keeping the first of each and the order given. A
+// scope listed twice is stored twice and shown twice, and means nothing more.
+func dedupeScopes(scopes []string) []string {
+	seen := make(map[string]struct{}, len(scopes))
+	out := make([]string, 0, len(scopes))
+	for _, s := range scopes {
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
+
 // checkKeyScopes validates the scopes both key-creating routes accept, writing
-// the refusal and returning false when they are not acceptable.
-func checkKeyScopes(w http.ResponseWriter, scopes []string, ownerRole user.Role) bool {
+// the refusal and returning false when they are not acceptable. It returns the
+// list to store: the one given, without repeats.
+func checkKeyScopes(w http.ResponseWriter, scopes []string, ownerRole user.Role) ([]string, bool) {
+	scopes = dedupeScopes(scopes)
 	// Required, not defaulted. With deny-by-default an empty list produces a
 	// credential that can do nothing, and the caller would not find out until
 	// the integration started returning 403. Omitting the field used to reach
@@ -150,14 +200,14 @@ func checkKeyScopes(w http.ResponseWriter, scopes []string, ownerRole user.Role)
 		Error(w, http.StatusBadRequest, "scopes_required",
 			"scopes is required: a credential with no scopes is refused on every route. "+
 				"See GET /api/v1/admin/scopes for the available scopes.")
-		return false
+		return nil, false
 	}
 	// Reject unknown scopes at creation. Unrecognised entries are ignored at
 	// enforcement time, so without this a typo produces a credential that
 	// looks restricted, is accepted, and quietly grants less than intended.
 	if err := auth.ValidateScopes(scopes); err != nil {
 		Error(w, http.StatusBadRequest, "invalid_scope", err.Error())
-		return false
+		return nil, false
 	}
 	// A key acts at its owner's role, so a scope that role has no route for
 	// can only mislead: it looks like access the key does not have (#450).
@@ -165,9 +215,9 @@ func checkKeyScopes(w http.ResponseWriter, scopes []string, ownerRole user.Role)
 	// key for a requester is limited by what a requester can do.
 	if err := auth.WithinRole(string(ownerRole), scopes); err != nil {
 		Error(w, http.StatusBadRequest, "invalid_scope", err.Error())
-		return false
+		return nil, false
 	}
-	return true
+	return scopes, true
 }
 
 // checkKeyExpiry validates the expiry both routes accept: readable, in the
@@ -241,6 +291,11 @@ func beyondLimit(years int, expiresAt *time.Time, now time.Time) bool {
 // issueAPIKey stores a validated key for owner, audits it, and answers 201 with
 // the raw token, which is shown once and never again.
 func (s *Server) issueAPIKey(w http.ResponseWriter, r *http.Request, owner ownerOfKey, name string, scopes []string, expiresAt *time.Time) {
+	name, ok := validateCredentialName(name)
+	if !ok {
+		invalidName(w)
+		return
+	}
 	a := authmw.GetActor(r)
 	raw, _, err := auth.GenerateToken()
 	if err != nil {
@@ -438,23 +493,18 @@ func (s *Server) handleCreateOAuthClient(w http.ResponseWriter, r *http.Request)
 	if !decodeJSON(w, r, &body) {
 		return
 	}
+	name, ok := validateCredentialName(body.Name)
+	if !ok {
+		invalidName(w)
+		return
+	}
 	// Required for the same reason as on API keys: with deny-by-default an
 	// empty list creates a client that can do nothing, and omitting the field
-	// reached the database as NULL and returned an opaque 500.
-	if len(body.Scopes) == 0 {
-		Error(w, http.StatusBadRequest, "scopes_required",
-			"scopes is required: a credential with no scopes is refused on every route. "+
-				"See GET /api/v1/admin/scopes for the available scopes.")
-		return
-	}
-	if err := auth.ValidateScopes(body.Scopes); err != nil {
-		Error(w, http.StatusBadRequest, "invalid_scope", err.Error())
-		return
-	}
-	// The client acts as its service user, which is made staff (see
-	// CreateOAuthClient); same ceiling as a key owned by staff (#450).
-	if err := auth.WithinRole(string(user.RoleStaff), body.Scopes); err != nil {
-		Error(w, http.StatusBadRequest, "invalid_scope", err.Error())
+	// reached the database as NULL and returned an opaque 500. The client acts
+	// as its service user, which is made staff (see CreateOAuthClient); same
+	// ceiling as a key owned by staff (#450).
+	scopes, ok := checkKeyScopes(w, body.Scopes, user.RoleStaff)
+	if !ok {
 		return
 	}
 	// Only a signed-in person reaches this route (routes.go): keys can't make
@@ -473,8 +523,8 @@ func (s *Server) handleCreateOAuthClient(w http.ResponseWriter, r *http.Request)
 		ID:           uuid.New(),
 		ClientID:     clientIDRaw[:16],
 		HashedSecret: hashed,
-		Name:         body.Name,
-		Scopes:       body.Scopes,
+		Name:         name,
+		Scopes:       scopes,
 		CreatedAt:    time.Now(),
 		UserID:       uuid.New(), // its service user, created in the same statement
 	}
@@ -547,7 +597,69 @@ func (s *Server) handleListWebhooks(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, webhooks)
+	full := !isMachine(r)
+	out := make([]webhookView, len(webhooks)) // [] and not null: "no hooks" is an answer
+	for i, wh := range webhooks {
+		out[i] = newWebhookView(wh, full)
+	}
+	JSON(w, http.StatusOK, out)
+}
+
+// webhookView is a hook as every webhook response shows it: the stored hook's
+// own JSON fields, plus url_masked. A Slack, Teams or Discord address is itself
+// the credential (anyone holding it can post to the channel), so a key never
+// reads it whole (C-08, DE-7): url is there for a signed-in session, which is
+// what the Webhooks page shows an administrator, and absent otherwise. The
+// outer URL field hides the embedded one of the same JSON name, and omitempty
+// drops it when it is empty.
+type webhookView struct {
+	authstore.WebhookConfig
+	URL       string `json:"url,omitempty"`
+	URLMasked string `json:"url_masked"`
+}
+
+// newWebhookView builds the view; full says whether the caller may read the
+// address. The secret is never in it: WebhookConfig does not marshal it.
+func newWebhookView(wh authstore.WebhookConfig, full bool) webhookView {
+	v := webhookView{WebhookConfig: wh, URLMasked: maskWebhookURL(wh.URL)}
+	if full {
+		v.URL = wh.URL
+	}
+	return v
+}
+
+// maskWebhookURL is what a key may read of an address: scheme, host and port,
+// and "/…" when a path, query or fragment follows. Userinfo is dropped. An
+// address that does not parse into a host says nothing at all, rather than
+// echoing what it could not read.
+func maskWebhookURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	masked := u.Scheme + "://" + u.Host
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		masked += "/…"
+	}
+	return masked
+}
+
+// minWebhookSecretRunes is the shortest signing secret a hook may be given:
+// counted in characters, not bytes, so a passphrase in any script gets the same
+// floor. A secret stored before the floor keeps working (the security warnings
+// name it), and a blank one is not short: it clears (update) or means unsigned
+// (create).
+const minWebhookSecretRunes = 16
+
+// checkWebhookSecret writes 400 secret_too_short and returns false for a
+// non-blank secret under the floor.
+func checkWebhookSecret(w http.ResponseWriter, secret string) bool {
+	if secret != "" && utf8.RuneCountInString(secret) < minWebhookSecretRunes {
+		Error(w, http.StatusBadRequest, "secret_too_short",
+			"a signing secret must be at least "+strconv.Itoa(minWebhookSecretRunes)+" characters")
+		return false
+	}
+	return true
 }
 
 // validPayloadFormat reports whether v is empty (defaults to raw) or one of
@@ -733,6 +845,15 @@ func (s *Server) checkFilter(w http.ResponseWriter, ctx context.Context, raw jso
 }
 
 func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
+	// A hook is a standing channel that sends ticket data out and outlives the
+	// session or key that made it, so only a person makes one, and one who has
+	// just proved it is them (C-08, owner decision 2026-11-26). The route says
+	// the same (DenyMachineCredentials, RequireRecentAuth); asked again here so
+	// the rule does not rest on the route table alone. A machine credential is
+	// answered 403 session_required, a stale session 403 reauth_required.
+	if !authmw.RecentAuthOrRefuse(w, r, time.Now) {
+		return
+	}
 	var body struct {
 		URL           string          `json:"url"`
 		Events        []string        `json:"events"`
@@ -754,6 +875,9 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	// can resolve somewhere else by delivery time.
 	if err := safehttp.ValidateURL(body.URL); err != nil {
 		Error(w, http.StatusBadRequest, "invalid_url", err.Error())
+		return
+	}
+	if !checkWebhookSecret(w, body.Secret) {
 		return
 	}
 	if !validPayloadFormat(body.PayloadFormat) {
@@ -781,7 +905,8 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		enabled = *body.Enabled
 	}
 	wh := authstore.WebhookConfig{
-		APIKeyID:      callingKey(r),
+		// No APIKeyID: only a session reaches here, and a hook made in a
+		// session is tied to no key.
 		ID:            uuid.New(),
 		URL:           body.URL,
 		Events:        body.Events,
@@ -795,10 +920,19 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusCreated, wh)
+	JSON(w, http.StatusCreated, newWebhookView(wh, true))
 }
 
 func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
+	// Editing a hook is a person's act (C-08): a key that could re-point or
+	// re-sign one could leave a channel behind that outlives it. The route
+	// refuses machine credentials as well; this keeps the handler safe without
+	// it, and says the same thing.
+	if isMachine(r) {
+		Error(w, http.StatusForbidden, "session_required",
+			"an API key or OAuth client cannot change a webhook; this requires a signed-in session")
+		return
+	}
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		Error(w, http.StatusBadRequest, "bad_request", "invalid ID")
@@ -807,14 +941,6 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	existing, err := s.authStore.GetWebhook(r.Context(), id)
 	if err != nil {
 		handleError(w, err)
-		return
-	}
-	// A paused hook is lifted by a person (POST .../reapprove), not by editing.
-	// A key re-pointing it would tie it to itself and so un-pause it with
-	// nobody having looked, which is the approval this exists to require.
-	if existing.Paused && callingKey(r) != nil {
-		Error(w, http.StatusForbidden, "webhook_paused",
-			"this webhook is paused because its API key, or that key's owner, is no longer active; a signed-in administrator must re-approve it before it can be edited with a key")
 		return
 	}
 	var body struct {
@@ -828,12 +954,14 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	// Who last pointed the hook (#450): a key that changes the URL owns the
-	// destination from then on, and the hook dies with the key; a signed-in
-	// administrator who changes it takes it over. Anything else leaves the link
-	// as it was, so a key editing the events of a session-made hook does not
-	// tie it.
+	// Re-pointing a hook opens a channel to a new destination, so it asks for a
+	// fresh proof; an edit that leaves the address alone (or sends the one it
+	// has) does not. Before anything is written, and before the address is
+	// judged, so a stale session learns nothing about it.
 	repointed := body.URL != nil && *body.URL != existing.URL
+	if repointed && !authmw.RecentAuthOrRefuse(w, r, time.Now) {
+		return
+	}
 	if body.URL != nil {
 		// Checked here for the same reason as on create, and it was missing:
 		// an existing hook could be repointed at a private address and accepted
@@ -847,8 +975,12 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 		existing.URL = *body.URL
 	}
+	// A person who chooses the destination approves it, so the hook is no
+	// longer tied to whichever key made it before (a hook a key made before
+	// 1.3.0 keeps that tie until here, or until it is re-approved). Any other
+	// edit leaves the link as it was.
 	if repointed {
-		existing.APIKeyID = callingKey(r)
+		existing.APIKeyID = nil
 	}
 	if body.Events != nil {
 		// Validated only when sent, like url above: a PATCH of {"enabled":
@@ -859,6 +991,12 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		existing.Events = body.Events
 	}
 	if body.Secret != nil {
+		// A blank secret clears it (by design, see DESIGN); anything else is
+		// held to the floor, and a shorter secret stored earlier is not
+		// re-judged by an edit that does not touch it.
+		if !checkWebhookSecret(w, *body.Secret) {
+			return
+		}
 		existing.Secret = *body.Secret
 	}
 	if body.Enabled != nil {
@@ -901,17 +1039,7 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, saved)
-}
-
-// callingKey is the API key making this request, or nil for a session. An
-// OAuth client is not a key and never reaches the webhook routes.
-func callingKey(r *http.Request) *uuid.UUID {
-	if a := authmw.GetActor(r); a != nil && a.APIKeyID != uuid.Nil {
-		id := a.APIKeyID
-		return &id
-	}
-	return nil
+	JSON(w, http.StatusOK, newWebhookView(saved, true))
 }
 
 // handleReapproveWebhook lets a signed-in administrator vouch for a hook that

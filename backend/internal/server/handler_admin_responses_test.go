@@ -80,7 +80,7 @@ func TestWebhookPatch_UrlChangeDoesNotEchoStaleLastDelivery(t *testing.T) {
 	require.NoError(t, h.authStore.RecordWebhookDelivery(ctx, hook.ID, hook.URL,
 		authstore.WebhookDelivery{At: time.Now().UTC(), Status: 500, Error: "http_status"}))
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
 		map[string]any{"url": "https://example.com/new"})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	got := respMap(t, res)
@@ -90,7 +90,7 @@ func TestWebhookPatch_UrlChangeDoesNotEchoStaleLastDelivery(t *testing.T) {
 	// Not touching the URL keeps the result.
 	require.NoError(t, h.authStore.RecordWebhookDelivery(ctx, hook.ID, "https://example.com/new",
 		authstore.WebhookDelivery{At: time.Now().UTC(), Status: 200}))
-	res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
+	res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
 		map[string]any{"enabled": false})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	got = respMap(t, res)

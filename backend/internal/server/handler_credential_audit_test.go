@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 )
 
@@ -252,24 +254,24 @@ func TestWebhookAudit_FilterIsRecordedAsIDsOnly(t *testing.T) {
 	require.Equal(t, false, es[0].After["signed"])
 }
 
-// A webhook made with an API key is attributed to the key's owner, the same
-// actor the key-issue entries and the custom-field entries use for a key.
+// A webhook changed with an API key is attributed to the key's owner, the same
+// actor the key-issue entries and the custom-field entries use for a key. Since
+// 1.3.0 a key can only delete a hook (C-08), so that is the change the entry
+// records here; the hook is one a key made before the upgrade.
 func TestWebhookAudit_AKeyIsAttributedToItsOwner(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	raw, _ := h.mintAdminKey(t, "webhooks:write")
-	do := func(method, path string, body any) *http.Response { return keyDo(t, h, raw, method, path, body) }
+	raw, keyID := h.mintAdminKey(t, "webhooks:write")
+	id := h.seedHookWithURL(t, "https://example.com/hook", &keyID)
 
-	id := h.createHook(t, do, map[string]any{"url": "https://example.com/hook", "events": []string{"*"}})
-	es := h.entriesFor(t, "webhook", id)
-	require.Len(t, es, 1)
-	require.NotNil(t, es[0].ActorID)
-	require.Equal(t, h.adminID, *es[0].ActorID)
-
-	res := do(http.MethodDelete, hooksPath+"/"+id.String(), nil)
+	res := keyDo(t, h, raw, http.MethodDelete, hooksPath+"/"+id.String(), nil)
 	res.Body.Close()
 	require.Equal(t, http.StatusNoContent, res.StatusCode)
-	require.Equal(t, "webhook_deleted", h.entriesFor(t, "webhook", id)[0].Action)
+	es := h.entriesFor(t, "webhook", id)
+	require.Len(t, es, 1)
+	require.Equal(t, "webhook_deleted", es[0].Action)
+	require.NotNil(t, es[0].ActorID)
+	require.Equal(t, h.adminID, *es[0].ActorID)
 }
 
 func TestWebhookAudit_RefusedRequestsWriteNothing(t *testing.T) {
@@ -339,9 +341,12 @@ func TestCredentialAudit_TheAuditViewShowsTheEntries(t *testing.T) {
 func TestWebhookAudit_Reapprove(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	raw, _ := h.mintAdminKey(t, "webhooks:write")
-	id := h.createHook(t, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) },
-		map[string]any{"url": hookURL, "events": []string{"ticket.created"}, "secret": hookSigSecret})
+	_, keyID := h.mintAdminKey(t, "webhooks:write")
+	id := uuid.New()
+	require.NoError(t, h.authStore.CreateWebhook(context.Background(), authstore.WebhookConfig{
+		ID: id, URL: hookURL, Events: []string{"ticket.created"}, Secret: hookSigSecret, Enabled: true,
+		CreatedAt: time.Now(), APIKeyID: &keyID, // made by a key, before 1.3.0
+	}))
 	admin := h.session(t, asAdmin)
 
 	res := h.doSession(t, admin, http.MethodPost, hooksPath+"/"+id.String()+"/reapprove", nil)
@@ -349,7 +354,7 @@ func TestWebhookAudit_Reapprove(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, res.StatusCode)
 
 	es := h.entriesFor(t, "webhook", id)
-	require.Len(t, es, 2)
+	require.Len(t, es, 1, "the seeded hook has no create entry")
 	require.Equal(t, "webhook_reapproved", es[0].Action)
 	require.NotNil(t, es[0].ActorID)
 	require.Equal(t, h.adminID, *es[0].ActorID, "the signed-in administrator who vouched for it")

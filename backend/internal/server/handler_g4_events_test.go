@@ -242,7 +242,7 @@ func TestWebhookCreate_AcceptsTheNewNamesAlongsideAllEvents(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
 		"url": "https://example.com/hook", "events": []string{"*", "ticket.followed", "ticket.unfollowed"}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)

@@ -20,7 +20,7 @@ func TestWebhookCreate_DefaultsPayloadFormatToRaw(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
 		map[string]any{"url": "https://example.com/hook", "events": []string{"ticket.created"}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
@@ -41,7 +41,7 @@ func TestWebhookCreate_AcceptsAKnownPayloadFormat(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
 		map[string]any{"url": "https://example.com/hook", "events": []string{"ticket.created"}, "payload_format": "slack"})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
@@ -62,7 +62,7 @@ func TestWebhookCreate_RejectsAnUnknownPayloadFormat(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
 		map[string]any{"url": "https://example.com/hook", "events": []string{"ticket.created"}, "payload_format": "xml"})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusBadRequest, res.StatusCode)
@@ -79,7 +79,7 @@ func TestWebhookUpdate_ChangesPayloadFormat(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"payload_format": "discord"})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
@@ -94,7 +94,7 @@ func TestWebhookUpdate_RejectsAnUnknownPayloadFormat(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"payload_format": "xml"})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusBadRequest, res.StatusCode)
@@ -119,7 +119,7 @@ func TestWebhookUpdate_OtherFieldsAreNotGatedOnPayloadFormat(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"enabled": false})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
@@ -136,7 +136,7 @@ func TestWebhookCreate_RejectsWithoutEvents(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
 		map[string]any{"url": "https://example.com/hook"})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusBadRequest, res.StatusCode)
@@ -152,7 +152,7 @@ func TestWebhookCreate_RejectsWithEmptyEvents(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
 		map[string]any{"url": "https://example.com/hook", "events": []string{}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusBadRequest, res.StatusCode)
@@ -168,7 +168,7 @@ func TestWebhookCreate_AcceptsWithNonEmptyEvents(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
 		map[string]any{"url": "https://example.com/hook", "events": []string{"ticket.created"}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
@@ -186,7 +186,7 @@ func TestWebhookUpdate_OmittingEventsDoesNotChangeIt(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"enabled": false})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
@@ -202,7 +202,7 @@ func TestWebhookUpdate_RejectsWithEmptyEvents(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"events": []string{}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusBadRequest, res.StatusCode)
@@ -238,7 +238,7 @@ func TestWebhookCreate_RejectsUnknownEventName(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
+			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
 				map[string]any{"url": "https://example.com/hook", "events": tc.events})
 			defer res.Body.Close()
 			require.Equal(t, http.StatusBadRequest, res.StatusCode)
@@ -272,7 +272,7 @@ func TestWebhookCreate_AcceptsEveryKnownEventName(t *testing.T) {
 	defer cleanup()
 
 	// Test with "*"
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
 		map[string]any{"url": "https://example.com/hook1", "events": []string{"*"}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
@@ -289,7 +289,7 @@ func TestWebhookCreate_AcceptsEveryKnownEventName(t *testing.T) {
 		eventNames = append(eventNames, string(evt))
 	}
 
-	res = h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
+	res = h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
 		map[string]any{"url": "https://example.com/hook2", "events": eventNames})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
@@ -306,7 +306,7 @@ func TestWebhookUpdate_RejectsUnknownEventName(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"events": []string{"ticket.creatd"}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusBadRequest, res.StatusCode)
@@ -330,7 +330,7 @@ func TestWebhookUpdate_AcceptsKnownEventNames(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"events": []string{"ticket.closed", "*"}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)

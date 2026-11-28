@@ -16,9 +16,10 @@ import (
 )
 
 // A webhook a key made, or last re-pointed, stops firing when that key is
-// revoked or expires (CTO, 2026-10-16). A key may still create and edit
-// webhooks, but a destination chosen by a credential that is gone must not
-// keep receiving ticket data. Judged at delivery time from the key's own row,
+// revoked or expires (CTO, 2026-10-16). Since 1.3.0 a key can no longer create
+// or edit a hook (C-08), so these tests seed the hooks keys made before the
+// upgrade straight into the store, tied to their key; a destination chosen by a
+// credential that is gone must still not keep receiving ticket data. Judged at delivery time from the key's own row,
 // so expiry needs no sweeper. Only a signed-in administrator re-approves one.
 
 const hooksPath = "/api/v1/admin/webhooks"
@@ -75,8 +76,8 @@ func (h *harness) firing(t *testing.T, id uuid.UUID) bool {
 func TestWebhookKeyPause_ARevokedKeysWebhookStopsFiring(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	raw, keyID := h.mintAdminKey(t, "webhooks:write", "webhooks:read")
-	id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) })
+	_, keyID := h.mintAdminKey(t, "webhooks:write", "webhooks:read")
+	id := h.seedHookWithURL(t, "https://example.com/hook", &keyID)
 
 	require.NotNil(t, h.hook(t, id).APIKeyID)
 	require.Equal(t, keyID, *h.hook(t, id).APIKeyID, "tied to the key that made it")
@@ -93,8 +94,8 @@ func TestWebhookKeyPause_ARevokedKeysWebhookStopsFiring(t *testing.T) {
 func TestWebhookKeyPause_AnExpiredKeysWebhookStopsFiring(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	raw, keyID := h.mintAdminKey(t, "webhooks:write")
-	id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) })
+	_, keyID := h.mintAdminKey(t, "webhooks:write")
+	id := h.seedHookWithURL(t, "https://example.com/hook", &keyID)
 	require.True(t, h.firing(t, id))
 
 	// Time passes: no job runs, the key's own expiry is all there is.
@@ -105,7 +106,10 @@ func TestWebhookKeyPause_AnExpiredKeysWebhookStopsFiring(t *testing.T) {
 	require.False(t, h.firing(t, id), "an expired key is treated like a revoked one")
 }
 
-func TestWebhookKeyPause_AKeyRepointingASessionMadeWebhookTiesItToThatKey(t *testing.T) {
+// Since 1.3.0 a key cannot edit a hook at all, so it can no longer tie a
+// session-made hook to itself (the tie made the hook die with the key). The
+// refusal is the whole rule now: the link stays as it was.
+func TestWebhookKeyPause_AKeyCannotTieASessionMadeWebhookToItself(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	id := createHookWith(t, h, func(m, p string, b any) *http.Response {
@@ -113,30 +117,25 @@ func TestWebhookKeyPause_AKeyRepointingASessionMadeWebhookTiesItToThatKey(t *tes
 	})
 	require.Nil(t, h.hook(t, id).APIKeyID, "made in a session: no key")
 
-	raw, keyID := h.mintAdminKey(t, "webhooks:write")
-
-	t.Run("a change that is not the address leaves it alone", func(t *testing.T) {
-		res := keyDo(t, h, raw, http.MethodPatch, hooksPath+"/"+id.String(), map[string]any{"events": []string{"ticket.created"}})
-		res.Body.Close()
-		require.Equal(t, http.StatusOK, res.StatusCode)
-		require.Nil(t, h.hook(t, id).APIKeyID)
-	})
-	t.Run("re-pointing it ties it", func(t *testing.T) {
-		res := keyDo(t, h, raw, http.MethodPatch, hooksPath+"/"+id.String(), map[string]any{"url": "https://example.com/elsewhere"})
-		res.Body.Close()
-		require.Equal(t, http.StatusOK, res.StatusCode)
-		require.NotNil(t, h.hook(t, id).APIKeyID)
-		require.Equal(t, keyID, *h.hook(t, id).APIKeyID)
-		require.NoError(t, h.authStore.Delete(context.Background(), keyID))
-		require.False(t, h.firing(t, id), "and it dies with the key")
-	})
+	raw, _ := h.mintAdminKey(t, "webhooks:write")
+	for name, body := range map[string]map[string]any{
+		"a change that is not the address": {"events": []string{"ticket.created"}},
+		"re-pointing it":                   {"url": "https://example.com/elsewhere"},
+	} {
+		res := keyDo(t, h, raw, http.MethodPatch, hooksPath+"/"+id.String(), body)
+		b := readAll(t, res)
+		require.Equal(t, http.StatusForbidden, res.StatusCode, "%s: %s", name, b)
+		require.Equal(t, "session_required", errCode(t, b), name)
+		require.Nil(t, h.hook(t, id).APIKeyID, "%s: still tied to no key", name)
+	}
+	require.Equal(t, "https://example.com/hook", h.hook(t, id).URL)
 }
 
 func TestWebhookKeyPause_ASessionReapprovesAndItFiresAgain(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	raw, keyID := h.mintAdminKey(t, "webhooks:write")
-	id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) })
+	_, keyID := h.mintAdminKey(t, "webhooks:write")
+	id := h.seedHookWithURL(t, "https://example.com/hook", &keyID)
 	require.NoError(t, h.authStore.Delete(context.Background(), keyID))
 	require.False(t, h.firing(t, id))
 
@@ -153,8 +152,8 @@ func TestWebhookKeyPause_ASessionReapprovesAndItFiresAgain(t *testing.T) {
 func TestWebhookKeyPause_ASessionEditingTheAddressTakesItOver(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	raw, keyID := h.mintAdminKey(t, "webhooks:write")
-	id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) })
+	_, keyID := h.mintAdminKey(t, "webhooks:write")
+	id := h.seedHookWithURL(t, "https://example.com/hook", &keyID)
 
 	res := h.doSession(t, h.session(t, asAdmin), http.MethodPatch, hooksPath+"/"+id.String(),
 		map[string]any{"url": "https://example.com/chosen-by-a-person"})
@@ -168,8 +167,8 @@ func TestWebhookKeyPause_ASessionEditingTheAddressTakesItOver(t *testing.T) {
 func TestWebhookKeyPause_AKeyCannotReapprove(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	raw, keyID := h.mintAdminKey(t, "webhooks:write")
-	id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) })
+	_, keyID := h.mintAdminKey(t, "webhooks:write")
+	id := h.seedHookWithURL(t, "https://example.com/hook", &keyID)
 	// A different live key tries; the paused hook's own key is gone.
 	require.NoError(t, h.authStore.Delete(context.Background(), keyID))
 
@@ -202,8 +201,8 @@ func TestWebhookKeyPause_ASessionMadeWebhookIsUnaffectedByAnyKey(t *testing.T) {
 func TestWebhookKeyPause_TheListSaysWhyItIsPaused(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	raw, keyID := h.mintAdminKey(t, "webhooks:write")
-	id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) })
+	_, keyID := h.mintAdminKey(t, "webhooks:write")
+	id := h.seedHookWithURL(t, "https://example.com/hook", &keyID)
 	require.NoError(t, h.authStore.Delete(context.Background(), keyID))
 
 	res := h.doAsAdmin(t, http.MethodGet, hooksPath, nil)
@@ -277,7 +276,7 @@ func TestWebhookKeyPause_FailsClosedWhateverEndsTheKey(t *testing.T) {
 				ID: keyID, Name: "k", HashedToken: auth.HashToken(raw), UserID: owner.ID,
 				Scopes: []string{"webhooks:write", "webhooks:read"}, ExpiresAt: &future, CreatedAt: time.Now(),
 			}, user.RoleAdmin))
-			id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) })
+			id := h.seedHookWithURL(t, "https://example.com/hook", &keyID)
 			require.True(t, h.firing(t, id), "fires while its key is live")
 
 			tc.end(t, h, keyID, owner.ID)
@@ -305,13 +304,14 @@ func TestWebhookKeyPause_TheLinkHasNoForeignKey(t *testing.T) {
 
 // A key cannot lift a pause by editing the hook. Re-pointing a paused hook
 // would tie it to the editing key and so un-pause it without a person having
-// looked at it; keys are refused any edit of a paused hook until a signed-in
+// looked at it; keys are refused any edit of any hook (session_required, since
+// 1.3.0, which replaced webhook_paused for them) until a signed-in
 // administrator re-approves it. (Deleting it stays open to a key.)
 func TestWebhookKeyPause_AKeyCannotUnpauseAHookByEditingIt(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	rawA, keyA := h.mintAdminKey(t, "webhooks:write")
-	id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, rawA, m, p, b) })
+	_, keyA := h.mintAdminKey(t, "webhooks:write")
+	id := h.seedHookWithURL(t, "https://example.com/hook", &keyA)
 	require.NoError(t, h.authStore.Delete(context.Background(), keyA))
 	rawB, _ := h.mintAdminKey(t, "webhooks:write")
 
@@ -323,7 +323,7 @@ func TestWebhookKeyPause_AKeyCannotUnpauseAHookByEditingIt(t *testing.T) {
 		res := keyDo(t, h, rawB, http.MethodPatch, hooksPath+"/"+id.String(), body)
 		b := readAll(t, res)
 		require.Equal(t, http.StatusForbidden, res.StatusCode, "%s: %s", name, b)
-		require.Equal(t, "webhook_paused", errCode(t, b), name)
+		require.Equal(t, "session_required", errCode(t, b), name)
 	}
 	require.True(t, h.hook(t, id).Paused, "still paused")
 	require.False(t, h.firing(t, id))
@@ -337,8 +337,8 @@ func TestWebhookKeyPause_AKeyCannotUnpauseAHookByEditingIt(t *testing.T) {
 func TestWebhookKeyPause_ASessionEditOtherThanTheAddressKeepsItPaused(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	raw, keyID := h.mintAdminKey(t, "webhooks:write")
-	id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) })
+	_, keyID := h.mintAdminKey(t, "webhooks:write")
+	id := h.seedHookWithURL(t, "https://example.com/hook", &keyID)
 	require.NoError(t, h.authStore.Delete(context.Background(), keyID))
 
 	for _, body := range []map[string]any{

@@ -101,14 +101,15 @@ func (s *Server) handleCreateMyAPIKey(w http.ResponseWriter, r *http.Request) {
 			"user_id is not accepted here: this route issues a key for you. An administrator can issue one for someone else at POST /api/v1/admin/api-keys")
 		return
 	}
-	if !checkKeyScopes(w, body.Scopes, a.Role) {
+	scopes, ok := checkKeyScopes(w, body.Scopes, a.Role)
+	if !ok {
 		return
 	}
 	expiresAt, ok := s.checkKeyExpiry(w, r.Context(), body.ExpiresAt)
 	if !ok {
 		return
 	}
-	s.issueAPIKey(w, r, ownerOfKey{id: a.UserID, role: a.Role}, body.Name, body.Scopes, expiresAt)
+	s.issueAPIKey(w, r, ownerOfKey{id: a.UserID, role: a.Role}, body.Name, scopes, expiresAt)
 }
 
 func (s *Server) handleDeleteMyAPIKey(w http.ResponseWriter, r *http.Request) {

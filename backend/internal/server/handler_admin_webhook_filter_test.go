@@ -77,7 +77,7 @@ func TestWebhookCreate_StoresTheFilter(t *testing.T) {
 		GroupIDs:    []uuid.UUID{grp.ID},
 		Invert:      true,
 	}
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
 		"url": "https://example.com/hook", "events": []string{"*"}, "filter": want,
 	})
 	defer res.Body.Close()
@@ -111,7 +111,7 @@ func TestWebhookCreate_WithoutAFilterHasAnEmptyOne(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
 
-			res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", tc.body)
+			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", tc.body)
 			defer res.Body.Close()
 			require.Equal(t, http.StatusCreated, res.StatusCode)
 
@@ -133,7 +133,7 @@ func TestWebhookCreate_RefusesABadFilter(t *testing.T) {
 			before, err := h.authStore.ListWebhooks(ctx)
 			require.NoError(t, err)
 
-			res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
+			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
 				"url": "https://example.com/hook", "events": []string{"*"}, "filter": tc.filter,
 			})
 			defer res.Body.Close()
@@ -152,7 +152,7 @@ func TestWebhookCreate_FilterIsCheckedAfterTheOtherFields(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
 		"url": "not a url", "events": []string{"*"},
 		"filter": map[string]any{"priorities": []string{"urgent"}},
 	})
@@ -174,7 +174,7 @@ func TestWebhookUpdate_ReplacesTheFilter(t *testing.T) {
 	}
 	require.NoError(t, h.authStore.UpdateWebhook(ctx, stored))
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"filter": map[string]any{"priorities": []string{"high"}}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
@@ -197,7 +197,7 @@ func TestWebhookUpdate_OmittingTheFilterKeepsIt(t *testing.T) {
 	stored.Filter = want
 	require.NoError(t, h.authStore.UpdateWebhook(ctx, stored))
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"enabled": false})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
@@ -218,7 +218,7 @@ func TestWebhookUpdate_NullFilterClearsIt(t *testing.T) {
 	stored.Filter = notification.WebhookFilter{Priorities: []string{"critical"}}
 	require.NoError(t, h.authStore.UpdateWebhook(ctx, stored))
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"filter": nil})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
@@ -238,7 +238,7 @@ func TestWebhookUpdate_RefusesABadFilter(t *testing.T) {
 			before, err := h.authStore.GetWebhook(ctx, id)
 			require.NoError(t, err)
 
-			res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+			res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 				map[string]any{"url": "https://example.com/other", "filter": tc.filter})
 			defer res.Body.Close()
 			require.Equal(t, http.StatusBadRequest, res.StatusCode)
@@ -268,7 +268,7 @@ func TestWebhookUpdate_OtherFieldsAreNotGatedOnTheFilter(t *testing.T) {
 	_, err = h.ticketSvc.DeleteGroup(ctx, nil, grp.ID)
 	require.NoError(t, err)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"enabled": false})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
@@ -315,7 +315,7 @@ func TestWebhookCreate_AcceptsAnInactiveCategory(t *testing.T) {
 	cat.Active = false
 	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
 		"url": "https://example.com/hook", "events": []string{"*"},
 		"filter": map[string]any{"category_ids": []uuid.UUID{cat.ID}},
 	})
@@ -346,7 +346,7 @@ func TestWebhookUpdate_RefusesAFilterNamingADeletedCategoryOrGroup(t *testing.T)
 		{map[string]any{"category_ids": []uuid.UUID{cat.ID}}, "unknown_filter_category"},
 		{map[string]any{"group_ids": []uuid.UUID{grp.ID}}, "unknown_filter_group"},
 	} {
-		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+		res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 			map[string]any{"filter": tc.filter})
 		require.Equal(t, http.StatusBadRequest, res.StatusCode)
 		require.Equal(t, tc.code, filterRefusalCode(t, res))
@@ -374,7 +374,7 @@ func TestWebhookFilter_RefusalOrder(t *testing.T) {
 		{"type before item", map[string]any{"type_ids": unknown, "item_ids": unknown}, "unknown_filter_type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
+			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
 				"url": "https://example.com/hook", "events": []string{"*"}, "filter": tc.filter,
 			})
 			defer res.Body.Close()
@@ -391,7 +391,7 @@ func TestWebhookUpdate_FilterIsCheckedAfterTheOtherFields(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(), map[string]any{
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(), map[string]any{
 		"url": "not a url", "filter": map[string]any{"priorities": []string{"urgent"}},
 	})
 	defer res.Body.Close()

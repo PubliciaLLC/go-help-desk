@@ -126,7 +126,7 @@ func TestWebhookCreate_ResponseHasNullLastDelivery(t *testing.T) {
 		"events": []string{"ticket.created"},
 	}
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", body)
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", body)
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 
