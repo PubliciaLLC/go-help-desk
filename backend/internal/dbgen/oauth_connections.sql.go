@@ -48,9 +48,14 @@ func (q *Queries) ApproveAuthorizationRequest(ctx context.Context, arg ApproveAu
 }
 
 const cleanupAuthorizationRequests = `-- name: CleanupAuthorizationRequests :execrows
-DELETE FROM oauth_authorization_requests WHERE created_at < now() - interval '1 day'
+DELETE FROM oauth_authorization_requests
+WHERE created_at < now() - interval '1 day'
+   OR (user_id IS NULL AND expires_at < now())
 `
 
+// Anything over a day old (an approved request keeps its row that long: a code
+// presented again is how a replay is told from an unknown code), and a request
+// nobody approved once it has expired.
 func (q *Queries) CleanupAuthorizationRequests(ctx context.Context) (int64, error) {
 	result, err := q.db.ExecContext(ctx, cleanupAuthorizationRequests)
 	if err != nil {
@@ -678,7 +683,7 @@ FROM oauth_grants g
 JOIN oauth_public_clients c ON c.id = g.client_id
 JOIN users u ON u.id = g.user_id
 WHERE ($3::uuid IS NULL OR g.client_id = $3)
-ORDER BY c.client_name NULLS LAST, g.created_at DESC
+ORDER BY c.client_name NULLS LAST, g.created_at DESC, g.id
 LIMIT $1 OFFSET $2
 `
 
@@ -750,7 +755,7 @@ const listGrantsForUser = `-- name: ListGrantsForUser :many
 SELECT g.id, g.scopes, g.created_at, g.expires_at, g.last_used_at,
        c.id AS client_row_id, c.client_name, c.redirect_uris, c.software_id, c.software_version
 FROM oauth_grants g JOIN oauth_public_clients c ON c.id = g.client_id
-WHERE g.user_id = $1 ORDER BY g.created_at DESC
+WHERE g.user_id = $1 ORDER BY g.created_at DESC, g.id
 `
 
 type ListGrantsForUserRow struct {
@@ -899,9 +904,13 @@ func (q *Queries) LookupConnectionToken(ctx context.Context, tokenHash string) (
 }
 
 const markClientUsed = `-- name: MarkClientUsed :exec
-UPDATE oauth_public_clients SET last_used_at = now() WHERE id = $1
+UPDATE oauth_public_clients SET last_used_at = now()
+WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 hour')
 `
 
+// Throttled: an app's one shared row is written on every approval and exchange
+// in the organisation, so a use within the hour of the last one changes nothing.
+// "Never used" (NULL) still becomes used at once.
 func (q *Queries) MarkClientUsed(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.ExecContext(ctx, markClientUsed, id)
 	return err

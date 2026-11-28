@@ -27,7 +27,11 @@ INSERT INTO oauth_public_clients (id, client_id, metadata_hash, client_name, red
 VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: MarkClientUsed :exec
-UPDATE oauth_public_clients SET last_used_at = now() WHERE id = $1;
+-- Throttled: an app's one shared row is written on every approval and exchange
+-- in the organisation, so a use within the hour of the last one changes nothing.
+-- "Never used" (NULL) still becomes used at once.
+UPDATE oauth_public_clients SET last_used_at = now()
+WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 hour');
 
 -- name: InsertAuthorizationRequestUnderCaps :execrows
 -- Pending and error requests alike. 0 rows (the rate_limited page): this
@@ -203,7 +207,7 @@ DELETE FROM oauth_grants;
 SELECT g.id, g.scopes, g.created_at, g.expires_at, g.last_used_at,
        c.id AS client_row_id, c.client_name, c.redirect_uris, c.software_id, c.software_version
 FROM oauth_grants g JOIN oauth_public_clients c ON c.id = g.client_id
-WHERE g.user_id = $1 ORDER BY g.created_at DESC;
+WHERE g.user_id = $1 ORDER BY g.created_at DESC, g.id;
 
 -- name: ListGrants :many
 -- Admin org view; client NULL lists all.
@@ -215,11 +219,16 @@ FROM oauth_grants g
 JOIN oauth_public_clients c ON c.id = g.client_id
 JOIN users u ON u.id = g.user_id
 WHERE (sqlc.narg(client_row_id)::uuid IS NULL OR g.client_id = sqlc.narg(client_row_id))
-ORDER BY c.client_name NULLS LAST, g.created_at DESC
+ORDER BY c.client_name NULLS LAST, g.created_at DESC, g.id
 LIMIT $1 OFFSET $2;
 
 -- name: CleanupAuthorizationRequests :execrows
-DELETE FROM oauth_authorization_requests WHERE created_at < now() - interval '1 day';
+-- Anything over a day old (an approved request keeps its row that long: a code
+-- presented again is how a replay is told from an unknown code), and a request
+-- nobody approved once it has expired.
+DELETE FROM oauth_authorization_requests
+WHERE created_at < now() - interval '1 day'
+   OR (user_id IS NULL AND expires_at < now());
 
 -- name: CleanupTokens :execrows
 DELETE FROM oauth_tokens WHERE expires_at < now();

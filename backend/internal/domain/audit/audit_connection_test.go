@@ -13,7 +13,7 @@ func TestAuditRedact_ConnectionFieldsShown(t *testing.T) {
 	entry := map[string]any{
 		"client_name": "Claude", "redirect_host": "claude.ai", "redirect_kind": "web",
 		"scopes": "tickets:read,tickets:write", "owner_user_id": "8f6e1a52-0c4b-4b1e-9d57-3b0a2c9d6f10",
-		"reason": "refresh_reused", "connections_revoked": int64(3),
+		"connection_reason": "refresh_reused", "connections_revoked": int64(3),
 	}
 	got, _ := Redact(entry, nil)
 	for k, v := range entry {
@@ -53,14 +53,14 @@ func TestAuditRedact_NoTokenLikeValue(t *testing.T) {
 		"code": "abc", "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", "verifier": "v",
 		"handle": "h", "binding": "b", "code_challenge": "c", "client_id": "ghd_pc_00000000000000000000000000000000",
 		// Allow-listed names still show their value, so a writer must not put one here.
-		"client_name": "Claude", "reason": "client",
+		"client_name": "Claude", "connection_reason": "client",
 	}
 	before, after := Redact(entry, entry)
 	for _, m := range []map[string]any{before, after} {
 		for k, v := range m {
 			s, _ := v.(string)
 			switch k {
-			case "client_name", "reason":
+			case "client_name", "connection_reason":
 			default:
 				if s != redactedPlaceholder {
 					t.Errorf("%s is shown as %v", k, v)
@@ -80,7 +80,7 @@ func TestSearchableKeys_ConnectionFields(t *testing.T) {
 	for _, k := range SearchableKeys() {
 		have[k] = true
 	}
-	for _, k := range []string{"client_name", "redirect_host", "redirect_kind", "scopes", "owner_user_id", "reason", "connections_revoked"} {
+	for _, k := range []string{"client_name", "redirect_host", "redirect_kind", "scopes", "owner_user_id", "connection_reason", "connections_revoked"} {
 		if !have[k] {
 			t.Errorf("%q is not searchable", k)
 		}

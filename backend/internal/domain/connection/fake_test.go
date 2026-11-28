@@ -624,14 +624,37 @@ func (f *fake) DeleteAllGrants(_ context.Context) (int64, error) {
 	return int64(len(f.deleteWhere(func(*fakeGrant) bool { return true }))), nil
 }
 
-func (f *fake) sortedGrants(match func(*fakeGrant) bool) []*fakeGrant {
+// sortedGrants is the SQL's order: newest first, then by id. byApp puts the
+// admin list's client name first (a client without one last), as the SQL does.
+func (f *fake) sortedGrants(match func(*fakeGrant) bool, byApp bool) []*fakeGrant {
 	var gs []*fakeGrant
 	for _, g := range f.s.grants {
 		if match(g) {
 			gs = append(gs, g)
 		}
 	}
-	sort.Slice(gs, func(i, j int) bool { return gs[i].createdAt.After(gs[j].createdAt) })
+	name := func(g *fakeGrant) (string, bool) {
+		if n := f.s.clients[g.clientID].Name; n != nil {
+			return *n, true
+		}
+		return "", false
+	}
+	sort.Slice(gs, func(i, j int) bool {
+		if byApp {
+			ni, oki := name(gs[i])
+			nj, okj := name(gs[j])
+			if oki != okj {
+				return oki // NULLS LAST
+			}
+			if ni != nj {
+				return ni < nj
+			}
+		}
+		if !gs[i].createdAt.Equal(gs[j].createdAt) {
+			return gs[i].createdAt.After(gs[j].createdAt)
+		}
+		return gs[i].id.String() < gs[j].id.String()
+	})
 	return gs
 }
 
@@ -640,7 +663,7 @@ func (f *fake) ListGrantsForUser(_ context.Context, userID uuid.UUID) ([]GrantRo
 		return nil, err
 	}
 	var out []GrantRow
-	for _, g := range f.sortedGrants(func(g *fakeGrant) bool { return g.userID == userID }) {
+	for _, g := range f.sortedGrants(func(g *fakeGrant) bool { return g.userID == userID }, false) {
 		out = append(out, f.grantRow(g))
 	}
 	return out, nil
@@ -650,7 +673,7 @@ func (f *fake) ListGrants(_ context.Context, clientRowID *uuid.UUID, limit, offs
 	if err := f.enter("ListGrants"); err != nil {
 		return nil, 0, err
 	}
-	gs := f.sortedGrants(func(g *fakeGrant) bool { return clientRowID == nil || g.clientID == *clientRowID })
+	gs := f.sortedGrants(func(g *fakeGrant) bool { return clientRowID == nil || g.clientID == *clientRowID }, true)
 	total := len(gs)
 	if offset > len(gs) {
 		offset = len(gs)

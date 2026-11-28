@@ -94,7 +94,7 @@ func TestCode_ReplayRevokesConnection(t *testing.T) {
 	}
 	a := e.f.s.audit[0]
 	if a.EntityType != "oauth_grant" || a.Action != "connection_revoked" || a.EntityID != grantID ||
-		a.ActorID != nil || a.Before["reason"] != "code_replayed" || a.Before["client_name"] != "Claude" {
+		a.ActorID != nil || a.Before["connection_reason"] != "code_replayed" || a.Before["client_name"] != "Claude" {
 		t.Errorf("entry = %+v", a)
 	}
 }
@@ -365,7 +365,7 @@ func TestRefresh_ReuseAfterGraceRevokes(t *testing.T) {
 		t.Fatalf("audit = %v", e.auditActions())
 	}
 	a := e.f.s.audit[0]
-	if a.Action != "connection_revoked" || a.EntityID != grantID || a.ActorID != nil || a.Before["reason"] != "refresh_reused" {
+	if a.Action != "connection_revoked" || a.EntityID != grantID || a.ActorID != nil || a.Before["connection_reason"] != "refresh_reused" {
 		t.Errorf("entry = %+v", a)
 	}
 	// After it the token is just unknown.
@@ -534,7 +534,7 @@ func TestRevoke_DeletesTheConnection(t *testing.T) {
 				t.Fatalf("audit = %v", e.auditActions())
 			}
 			a := e.f.s.audit[0]
-			if a.Action != "connection_revoked" || a.EntityID != grantID || a.ActorID != nil || a.Before["reason"] != "client" {
+			if a.Action != "connection_revoked" || a.EntityID != grantID || a.ActorID != nil || a.Before["connection_reason"] != "client" {
 				t.Errorf("entry = %+v", a)
 			}
 		})
@@ -630,10 +630,10 @@ func TestRevokeOne(t *testing.T) {
 	}
 	a := e.f.s.audit[0]
 	if a.EntityType != "oauth_grant" || a.Action != "connection_revoked" || a.EntityID != mine || *a.ActorID != e.user.id ||
-		a.Before["reason"] != "owner" || a.Before["owner_user_id"] != e.user.id.String() || a.Before["redirect_host"] != "claude.ai" {
+		a.Before["connection_reason"] != "owner" || a.Before["owner_user_id"] != e.user.id.String() || a.Before["redirect_host"] != "claude.ai" {
 		t.Errorf("owner entry = %+v", a)
 	}
-	if b := e.f.s.audit[1]; *b.ActorID != admin.id || b.Before["reason"] != "admin" || b.Before["owner_user_id"] != other.id.String() {
+	if b := e.f.s.audit[1]; *b.ActorID != admin.id || b.Before["connection_reason"] != "admin" || b.Before["owner_user_id"] != other.id.String() {
 		t.Errorf("admin entry = %+v", b)
 	}
 }
@@ -659,7 +659,7 @@ func TestRevokeAllForUser(t *testing.T) {
 	}
 	a := e.f.s.audit[0]
 	if a.EntityType != "user" || a.Action != "connections_revoked" || a.EntityID != e.user.id ||
-		a.After["connections_revoked"] != int64(2) || a.After["reason"] != "owner" {
+		a.After["connections_revoked"] != int64(2) || a.After["connection_reason"] != "owner" {
 		t.Errorf("entry = %+v", a)
 	}
 
@@ -695,7 +695,7 @@ func TestRevokeAllForClient(t *testing.T) {
 	}
 	seen := map[uuid.UUID]uuid.UUID{}
 	for _, a := range e.f.s.audit {
-		if a.Action != "connection_revoked" || *a.ActorID != admin.id || a.Before["reason"] != "admin_app" ||
+		if a.Action != "connection_revoked" || *a.ActorID != admin.id || a.Before["connection_reason"] != "admin_app" ||
 			a.Before["client_name"] != "Claude" || a.Before["redirect_host"] != "claude.ai" {
 			t.Errorf("entry = %+v", a)
 		}
@@ -883,7 +883,7 @@ func TestRevokeAllForUser_OwnerSignOut(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
-	if len(e.f.s.audit) != 1 || e.f.s.audit[0].After["reason"] != "owner_sign_out" {
+	if len(e.f.s.audit) != 1 || e.f.s.audit[0].After["connection_reason"] != "owner_sign_out" {
 		t.Errorf("audit = %+v", e.f.s.audit)
 	}
 	if ReasonOwnerSignOut != "owner_sign_out" {

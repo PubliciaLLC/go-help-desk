@@ -110,7 +110,9 @@ type Redirect struct {
 //   - https://host[:port]/path[?query]: kind web. The host must not be the
 //     help desk's own (ownHost, compared without port or case).
 //   - http://127.0.0.1, http://[::1] or http://localhost, any port: kind
-//     loopback.
+//     loopback. When the help desk itself runs on a loopback address (a dev
+//     setup), ownHost carries its port and a loopback URI on that same port is
+//     refused: it is the help desk, not an app on the person's computer.
 //   - Anything else, private-use schemes and plain http on other hosts
 //     included, is refused.
 func ParseRedirect(raw, ownHost string) (Redirect, error) {
@@ -160,9 +162,30 @@ func ParseRedirect(raw, ownHost string) (Redirect, error) {
 		if host != "localhost" && host != "127.0.0.1" && host != "::1" {
 			return bad("plain http is for loopback only")
 		}
+		if isLoopbackHost(hostnameOf(ownHost)) && effectivePort(u.Port()) == effectivePort(portOf(ownHost)) {
+			return bad("the help desk's own address") // a dev help desk on http://localhost:8080
+		}
 		return Redirect{Raw: raw, Kind: RedirectLoopback, Host: "localhost"}, nil
 	}
 	return bad("scheme")
+}
+
+func isLoopbackHost(h string) bool { return h == "localhost" || h == "127.0.0.1" || h == "::1" }
+
+// portOf is the port of a "host:port" string, "" when there is none.
+func portOf(h string) string {
+	if _, port, err := net.SplitHostPort(strings.TrimSpace(h)); err == nil {
+		return port
+	}
+	return ""
+}
+
+// effectivePort is port, or 80, the port of plain http, when it is absent.
+func effectivePort(p string) string {
+	if p == "" {
+		return "80"
+	}
+	return p
 }
 
 // authorityOf is the part of raw between "//" and the first "/" or "?".

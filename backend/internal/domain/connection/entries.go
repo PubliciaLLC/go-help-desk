@@ -65,7 +65,7 @@ func approvedEntry(at time.Time, actor, grantID uuid.UUID, state map[string]any)
 // owner replacing an older connection of the same app. The entry is the
 // connection as it was, in Before, and the reason beside it.
 func revokedEntry(at time.Time, actor, grantID uuid.UUID, state map[string]any, reason string) audit.Entry {
-	state["reason"] = reason
+	state["connection_reason"] = reason
 	return audit.Entry{
 		ID: uuid.New(), ActorID: &actor, EntityType: EntityGrant, EntityID: grantID,
 		Action: ActionRevoked, Before: state, CreatedAt: at,
@@ -80,7 +80,7 @@ func revokedEntry(at time.Time, actor, grantID uuid.UUID, state map[string]any, 
 // clientRevokedEntry: the app revoked its own connection at /oauth/revoke.
 func clientRevokedEntry(at time.Time, g Grant) audit.Entry {
 	state := stateOf(g)
-	state["reason"] = ReasonClient
+	state["connection_reason"] = ReasonClient
 	return audit.Entry{
 		ID: uuid.New(), EntityType: EntityGrant, EntityID: g.ID,
 		Action: ActionRevoked, Before: state, CreatedAt: at,
@@ -90,7 +90,7 @@ func clientRevokedEntry(at time.Time, g Grant) audit.Entry {
 // refreshReusedEntry: a refresh token was presented again after its grace.
 func refreshReusedEntry(at time.Time, g Grant) audit.Entry {
 	state := stateOf(g)
-	state["reason"] = ReasonRefreshReused
+	state["connection_reason"] = ReasonRefreshReused
 	return audit.Entry{
 		ID: uuid.New(), EntityType: EntityGrant, EntityID: g.ID,
 		Action: ActionRevoked, Before: state, CreatedAt: at,
@@ -100,7 +100,7 @@ func refreshReusedEntry(at time.Time, g Grant) audit.Entry {
 // codeReplayedEntry: an authorization code was presented a second time.
 func codeReplayedEntry(at time.Time, g Grant) audit.Entry {
 	state := stateOf(g)
-	state["reason"] = ReasonCodeReplayed
+	state["connection_reason"] = ReasonCodeReplayed
 	return audit.Entry{
 		ID: uuid.New(), EntityType: EntityGrant, EntityID: g.ID,
 		Action: ActionRevoked, Before: state, CreatedAt: at,
@@ -112,7 +112,7 @@ func codeReplayedEntry(at time.Time, g Grant) audit.Entry {
 func userRevokedEntry(at time.Time, actor, owner uuid.UUID, n int64, reason string) audit.Entry {
 	return audit.Entry{
 		ID: uuid.New(), ActorID: &actor, EntityType: EntityUser, EntityID: owner,
-		Action: ActionUserRevoked, After: map[string]any{"connections_revoked": n, "reason": reason},
+		Action: ActionUserRevoked, After: map[string]any{"connections_revoked": n, "connection_reason": reason},
 		CreatedAt: at,
 	}
 }

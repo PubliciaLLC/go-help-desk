@@ -407,7 +407,7 @@ func TestService_RevokePathsOverTheRealStore(t *testing.T) {
 		require.Equal(t, 1, entries(connection.EntityUser, connection.ActionUserRevoked), "one entry for the lot")
 		var reason string
 		require.NoError(t, r.db.SQL.QueryRowContext(ctx,
-			`SELECT after->>'reason' FROM audit_log WHERE action = $1 ORDER BY created_at DESC LIMIT 1`, connection.ActionUserRevoked).Scan(&reason))
+			`SELECT after->>'connection_reason' FROM audit_log WHERE action = $1 ORDER BY created_at DESC LIMIT 1`, connection.ActionUserRevoked).Scan(&reason))
 		require.Equal(t, connection.ReasonOwnerSignOut, reason)
 	})
 

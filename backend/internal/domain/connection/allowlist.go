@@ -114,6 +114,9 @@ func (a AllowList) Admits(r Redirect) bool {
 		}
 		return a.underPrefix(r.Raw)
 	}
+	// A bare host entry admits the host on any port (r.Host is the hostname only):
+	// that is what "a host" means here, and it is documented. An exact URI or a
+	// prefix is how an administrator names a port.
 	return slices.Contains(a.hosts, r.Host) || slices.Contains(a.exact, r.Raw) || a.underPrefix(r.Raw)
 }
 

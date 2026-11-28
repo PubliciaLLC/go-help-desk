@@ -356,12 +356,14 @@ var shownKeys = map[string]bool{
 	// it called itself (client_name, above), where the browser returns (the host
 	// of the redirect URI and whether it is a web address or an app on the
 	// person's computer), the scopes and owner (above) and why it ended (a fixed
-	// vocabulary: owner, admin, admin_app, client, refresh_reused, code_replayed,
-	// replaced, role_change, ...). connections_revoked is how many went at once.
-	// No token, code, verifier, handle or hash is ever written, and no key that
-	// could carry one is allow-listed.
+	// vocabulary: owner, owner_sign_out, admin, admin_app, client, refresh_reused,
+	// code_replayed, replaced, role_change, ...). connections_revoked is how many
+	// went at once. No token, code, verifier, handle or hash is ever written, and
+	// no key that could carry one is allow-listed.
 	// Shown for EVERY entity type, so no other writer may reuse these key names.
-	"redirecthost": true, "redirectkind": true, "reason": true, "connectionsrevoked": true,
+	// The reason's key is connection_reason, not the bare "reason": no other
+	// writer's key can collide with it.
+	"redirecthost": true, "redirectkind": true, "connectionreason": true, "connectionsrevoked": true,
 }
 
 // Redact returns copies of before/after showing only allow-listed keys

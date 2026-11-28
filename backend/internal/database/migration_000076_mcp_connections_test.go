@@ -112,44 +112,55 @@ func TestMigration076_MCPConnections(t *testing.T) {
 	})
 
 	reqID := uuid.New()
-	const insertRequest = `INSERT INTO oauth_authorization_requests
+	// The handle, binding and code columns hold SHA-256 hex, whatever the test says.
+	h1, bind, code := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64)
+	errHandle := func(i int) string { return strings.Repeat(string(rune('a'+i)), 64) }
+	insertRequest := `INSERT INTO oauth_authorization_requests
 		(id, handle_hash, binding_hash, client_id, origin_key, redirect_uri, redirect_sent, state, error_code,
 		 code_challenge, scopes, resource, expires_at)
-		VALUES ($1, $2, 'b', $3, 'o', 'https://app.example/cb', true, $4, $5, $6, $7, $8, now() + interval '10 minutes')`
+		VALUES ($1, $2, '` + bind + `', $3, 'o', 'https://app.example/cb', true, $4, $5, $6, $7, $8, now() + interval '10 minutes')`
 	t.Run("requests", func(t *testing.T) {
 		res := "https://h.example/mcp"
-		refused("pending without a challenge", insertRequest, uuid.New(), "h1", clientID, nil, nil, nil, `{tickets:read}`, res)
-		refused("pending without scopes", insertRequest, uuid.New(), "h1", clientID, nil, nil, chal, nil, res)
-		refused("pending without a resource", insertRequest, uuid.New(), "h1", clientID, nil, nil, chal, `{tickets:read}`, nil)
-		refused("a challenge of 42", insertRequest, uuid.New(), "h1", clientID, nil, nil, chal[:42], `{tickets:read}`, res)
-		refused("a challenge that is not base64url", insertRequest, uuid.New(), "h1", clientID, nil, nil, strings.Repeat("+", 43), `{tickets:read}`, res)
-		refused("an unknown error code", insertRequest, uuid.New(), "h1", clientID, nil, "access_denied", nil, nil, nil)
-		refused("a state of 1025 bytes", insertRequest, uuid.New(), "h1", clientID, strings.Repeat("s", 1025), nil, chal, `{tickets:read}`, res)
+		refused("pending without a challenge", insertRequest, uuid.New(), h1, clientID, nil, nil, nil, `{tickets:read}`, res)
+		refused("pending without scopes", insertRequest, uuid.New(), h1, clientID, nil, nil, chal, nil, res)
+		refused("pending without a resource", insertRequest, uuid.New(), h1, clientID, nil, nil, chal, `{tickets:read}`, nil)
+		refused("a challenge of 42", insertRequest, uuid.New(), h1, clientID, nil, nil, chal[:42], `{tickets:read}`, res)
+		refused("a challenge that is not base64url", insertRequest, uuid.New(), h1, clientID, nil, nil, strings.Repeat("+", 43), `{tickets:read}`, res)
+		refused("an unknown error code", insertRequest, uuid.New(), h1, clientID, nil, "access_denied", nil, nil, nil)
+		refused("a state of 1025 bytes", insertRequest, uuid.New(), h1, clientID, strings.Repeat("s", 1025), nil, chal, `{tickets:read}`, res)
 
 		refused("an origin key of 101", `INSERT INTO oauth_authorization_requests
 			(id, handle_hash, binding_hash, client_id, origin_key, redirect_uri, redirect_sent, code_challenge, scopes, resource, expires_at)
-			VALUES ($1, 'ho', 'b', $2, $3, 'https://app.example/cb', true, $4, '{tickets:read}', $5, now() + interval '1 minute')`,
+			VALUES ($1, '`+hex64+`', '`+bind+`', $2, $3, 'https://app.example/cb', true, $4, '{tickets:read}', $5, now() + interval '1 minute')`,
 			uuid.New(), clientID, strings.Repeat("o", 101), chal, res)
 		refused("no origin key", `INSERT INTO oauth_authorization_requests
 			(id, handle_hash, binding_hash, client_id, redirect_uri, redirect_sent, code_challenge, scopes, resource, expires_at)
-			VALUES ($1, 'ho', 'b', $2, 'https://app.example/cb', true, $3, '{tickets:read}', $4, now() + interval '1 minute')`,
+			VALUES ($1, '`+hex64+`', '`+bind+`', $2, 'https://app.example/cb', true, $3, '{tickets:read}', $4, now() + interval '1 minute')`,
 			uuid.New(), clientID, chal, res)
 
-		must(insertRequest, reqID, "h1", clientID, strings.Repeat("s", 1024), nil, chal, `{tickets:read}`, res)
-		for i, code := range []string{"unsupported_response_type", "invalid_request", "invalid_scope", "invalid_target"} {
-			must(insertRequest, uuid.New(), "e"+string(rune('a'+i)), clientID, nil, code, nil, nil, nil)
-		}
-		refused("handle twice", insertRequest, uuid.New(), "h1", clientID, nil, nil, chal, `{tickets:read}`, res)
+		refused("a handle that is not a SHA-256", insertRequest, uuid.New(), "h1", clientID, nil, nil, chal, `{tickets:read}`, res)
+		refused("a handle in upper case", insertRequest, uuid.New(), strings.Repeat("A", 64), clientID, nil, nil, chal, `{tickets:read}`, res)
+		refused("a binding that is not a SHA-256", `INSERT INTO oauth_authorization_requests
+			(id, handle_hash, binding_hash, client_id, origin_key, redirect_uri, redirect_sent, code_challenge, scopes, resource, expires_at)
+			VALUES ($1, $2, 'bind', $3, 'o', 'https://app.example/cb', true, $4, '{tickets:read}', $5, now() + interval '1 minute')`,
+			uuid.New(), hex64, clientID, chal, res)
 
-		refused("an error request that names a user", `UPDATE oauth_authorization_requests SET user_id = $1, code_hash = 'x', code_expires_at = now() WHERE handle_hash = 'ea'`, userID)
-		refused("a code without an expiry", `UPDATE oauth_authorization_requests SET user_id = $1, code_hash = 'x' WHERE id = $2`, userID, reqID)
-		refused("a code without a user", `UPDATE oauth_authorization_requests SET code_hash = 'x', code_expires_at = now() WHERE id = $1`, reqID)
+		must(insertRequest, reqID, h1, clientID, strings.Repeat("s", 1024), nil, chal, `{tickets:read}`, res)
+		for i, code := range []string{"unsupported_response_type", "invalid_request", "invalid_scope", "invalid_target"} {
+			must(insertRequest, uuid.New(), errHandle(i), clientID, nil, code, nil, nil, nil)
+		}
+		refused("handle twice", insertRequest, uuid.New(), h1, clientID, nil, nil, chal, `{tickets:read}`, res)
+
+		refused("an error request that names a user", `UPDATE oauth_authorization_requests SET user_id = $1, code_hash = '`+code+`', code_expires_at = now() WHERE handle_hash = '`+errHandle(0)+`'`, userID)
+		refused("a code without an expiry", `UPDATE oauth_authorization_requests SET user_id = $1, code_hash = '`+code+`' WHERE id = $2`, userID, reqID)
+		refused("a code without a user", `UPDATE oauth_authorization_requests SET code_hash = '`+code+`', code_expires_at = now() WHERE id = $1`, reqID)
 		refused("a user without a code", `UPDATE oauth_authorization_requests SET user_id = $1 WHERE id = $2`, userID, reqID)
 		refused("used without a code", `UPDATE oauth_authorization_requests SET code_used_at = now() WHERE id = $1`, reqID)
 
-		must(`UPDATE oauth_authorization_requests SET user_id = $1, grant_id = $2, code_hash = 'x', code_expires_at = now() WHERE id = $3`, userID, grantID, reqID)
+		must(`UPDATE oauth_authorization_requests SET user_id = $1, grant_id = $2, code_hash = '`+code+`', code_expires_at = now() WHERE id = $3`, userID, grantID, reqID)
 		must(`UPDATE oauth_authorization_requests SET code_used_at = now() WHERE id = $1`, reqID)
-		refused("code_hash twice", `UPDATE oauth_authorization_requests SET user_id = $1, code_hash = 'x', code_expires_at = now() WHERE handle_hash = 'eb'`, userID)
+		refused("a code that is not a SHA-256", `UPDATE oauth_authorization_requests SET user_id = $1, code_hash = 'x', code_expires_at = now() WHERE handle_hash = '`+errHandle(2)+`'`, userID)
+		refused("code_hash twice", `UPDATE oauth_authorization_requests SET user_id = $1, code_hash = '`+code+`', code_expires_at = now() WHERE handle_hash = '`+errHandle(1)+`'`, userID)
 	})
 
 	t.Run("tokens", func(t *testing.T) {
@@ -159,6 +170,10 @@ func TestMigration076_MCPConnections(t *testing.T) {
 		refused("a hash in upper case", insertToken, strings.ToUpper(hex64), grantID, "access", nil)
 		refused("an unknown kind", insertToken, hex64, grantID, "id", nil)
 		refused("an unknown grant", insertToken, hex64, uuid.New(), "access", nil)
+		refused("a scope outside the grantable set", `INSERT INTO oauth_tokens (token_hash, grant_id, kind, scopes, expires_at)
+			VALUES ($1, $2, 'access', '{tickets:read,admin:all}', now() + interval '1 hour')`, hex64, grantID)
+		refused("no scopes", `INSERT INTO oauth_tokens (token_hash, grant_id, kind, scopes, expires_at)
+			VALUES ($1, $2, 'access', '{}', now() + interval '1 hour')`, hex64, grantID)
 		refused("a spent access token", insertToken, hex64, grantID, "access", "2026-01-01T00:00:00Z")
 		must(insertToken, hex64, grantID, "refresh", "2026-01-01T00:00:00Z")
 		must(insertToken, strings.Repeat("0", 64), grantID, "access", nil)

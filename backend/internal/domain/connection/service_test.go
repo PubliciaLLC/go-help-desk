@@ -406,6 +406,22 @@ func TestAuthorize_OwnHostRedirectRefused(t *testing.T) {
 	}
 }
 
+// A dev help desk on http://localhost:8080 is not a place an app can send the
+// browser back to, but an app on another loopback port is.
+func TestLoopbackIssuerRefusesItsOwnPort(t *testing.T) {
+	f := newFake(time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC))
+	svc := NewService(f, f, Config{Issuer: "http://localhost:8080"}, func() time.Time { return f.now })
+	if _, _, err := svc.Register(ctx, RegistrationInput{RedirectURIs: []string{"http://localhost:8080/cb"}}); !errors.Is(err, ErrInvalidRedirect) {
+		t.Errorf("own port: %v", err)
+	}
+	if _, _, err := svc.Register(ctx, RegistrationInput{RedirectURIs: []string{"http://127.0.0.1:8080/cb"}}); !errors.Is(err, ErrInvalidRedirect) {
+		t.Errorf("own port as 127.0.0.1: %v", err)
+	}
+	if _, created, err := svc.Register(ctx, RegistrationInput{RedirectURIs: []string{"http://127.0.0.1:6274/cb"}}); err != nil || !created {
+		t.Errorf("another port: created=%v err=%v", created, err)
+	}
+}
+
 func TestAuthorize_AllowListChecked(t *testing.T) {
 	e := newEnv(t)
 	c := e.register("Claude", webRedirect)
@@ -1028,7 +1044,7 @@ func TestConsent_DisconnectOlder(t *testing.T) {
 	for _, a := range e.f.s.audit {
 		if a.Action == "connection_revoked" {
 			replaced++
-			if a.Before["reason"] != "replaced" || a.After != nil || a.ActorID == nil || *a.ActorID != e.user.id {
+			if a.Before["connection_reason"] != "replaced" || a.After != nil || a.ActorID == nil || *a.ActorID != e.user.id {
 				t.Errorf("entry = %+v", a)
 			}
 		}

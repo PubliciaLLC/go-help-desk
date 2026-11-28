@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -103,7 +104,7 @@ func (f *fx) token(grant uuid.UUID, kind string, hash string, ttl time.Duration)
 
 func newReq(clientRow uuid.UUID, handle string) connection.NewRequest {
 	return connection.NewRequest{
-		ID: uuid.New(), HandleHash: handle, BindingHash: "bind-" + handle, ClientRowID: clientRow,
+		ID: uuid.New(), HandleHash: hs(handle), BindingHash: hs("bind-" + handle), ClientRowID: clientRow,
 		RedirectURI: "https://app.example/cb", RedirectSent: true,
 		OriginKey: "origin-1", CodeChallenge: ptr(hex(43, "c")), Scopes: []string{"tickets:read"}, Resource: ptr("https://h.example/mcp"),
 		TTL: 10 * time.Minute,
@@ -111,6 +112,9 @@ func newReq(clientRow uuid.UUID, handle string) connection.NewRequest {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// hs is the SHA-256 (hex) the handle, binding and code columns hold.
+func hs(s string) string { return connection.HashSecret(s) }
 
 // roomy are caps no test fills.
 var roomy = connection.RequestCaps{PerOriginClient: 1000, PerOrigin: 1000, Total: 1000}
@@ -199,7 +203,21 @@ func TestClients_Used(t *testing.T) {
 
 	require.NoError(t, f.s.MarkClientUsed(f.ctx, c.ID))
 	got, _, _ := f.s.ClientByClientID(f.ctx, c.ClientID)
-	require.NotNil(t, got.LastUsedAt)
+	require.NotNil(t, got.LastUsedAt, "never used becomes used at once")
+
+	// One shared row per app: a second use inside the hour writes nothing, so
+	// every approval in the organisation does not queue on it.
+	f.exec(`UPDATE oauth_public_clients SET last_used_at = now() - interval '10 minutes' WHERE id = $1`, c.ID)
+	before, _, _ := f.s.ClientByClientID(f.ctx, c.ClientID)
+	require.NoError(t, f.s.MarkClientUsed(f.ctx, c.ID))
+	after, _, _ := f.s.ClientByClientID(f.ctx, c.ClientID)
+	require.True(t, before.LastUsedAt.Equal(*after.LastUsedAt), "used ten minutes ago: unchanged")
+
+	f.exec(`UPDATE oauth_public_clients SET last_used_at = now() - interval '2 hours' WHERE id = $1`, c.ID)
+	before, _, _ = f.s.ClientByClientID(f.ctx, c.ClientID)
+	require.NoError(t, f.s.MarkClientUsed(f.ctx, c.ID))
+	after, _, _ = f.s.ClientByClientID(f.ctx, c.ClientID)
+	require.True(t, after.LastUsedAt.After(*before.LastUsedAt), "used two hours ago: moves")
 }
 
 func TestClientFirstSeen(t *testing.T) {
@@ -246,20 +264,20 @@ func TestRequests_InsertCaps(t *testing.T) {
 	require.True(t, ins(b, "new", "h8", caps(2, 10, 7)))
 
 	t.Run("an expired request is not counted", func(t *testing.T) {
-		f.exec(`UPDATE oauth_authorization_requests SET expires_at = now() - interval '1 second' WHERE handle_hash IN ('h1', 'h2')`)
+		f.exec(`UPDATE oauth_authorization_requests SET expires_at = now() - interval '1 second' WHERE handle_hash IN ($1, $2)`, hs("h1"), hs("h2"))
 		require.True(t, ins(a, "evil", "h9", caps(2, 10, 100)))
 	})
 
 	t.Run("an error request counts, and is stored without a challenge", func(t *testing.T) {
 		f.exec(`DELETE FROM oauth_authorization_requests`)
 		r := connection.NewRequest{
-			ID: uuid.New(), HandleHash: "e1", BindingHash: "b", ClientRowID: a.ID, OriginKey: "evil", RedirectURI: "https://app.example/cb",
+			ID: uuid.New(), HandleHash: hs("e1"), BindingHash: hs("b"), ClientRowID: a.ID, OriginKey: "evil", RedirectURI: "https://app.example/cb",
 			ErrorCode: ptr("invalid_scope"), TTL: time.Minute,
 		}
 		ok, err := f.s.InsertRequest(f.ctx, r, caps(1, 10, 100))
 		require.NoError(t, err)
 		require.True(t, ok)
-		got, found, err := f.s.ConnectRequest(f.ctx, "e1", "b")
+		got, found, err := f.s.ConnectRequest(f.ctx, hs("e1"), hs("b"))
 		require.NoError(t, err)
 		require.True(t, found)
 		require.Equal(t, "invalid_scope", *got.ErrorCode)
@@ -285,7 +303,7 @@ func TestConnectRequest_ByHandleAndBinding(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	got, found, err := f.s.ConnectRequest(f.ctx, "h1", "bind-h1")
+	got, found, err := f.s.ConnectRequest(f.ctx, hs("h1"), hs("bind-h1"))
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, r.ID, got.ID)
@@ -301,21 +319,21 @@ func TestConnectRequest_ByHandleAndBinding(t *testing.T) {
 	require.Equal(t, "https://h.example/mcp", *got.Resource)
 	require.Nil(t, got.ErrorCode)
 
-	_, found, err = f.s.ConnectRequest(f.ctx, "h1", "someone-else")
+	_, found, err = f.s.ConnectRequest(f.ctx, hs("h1"), hs("someone-else"))
 	require.NoError(t, err)
 	require.False(t, found, "the wrong binding")
 
-	exists, err := f.s.RequestHandleExists(f.ctx, "h1")
+	exists, err := f.s.RequestHandleExists(f.ctx, hs("h1"))
 	require.NoError(t, err)
 	require.True(t, exists, "the handle is live, which is what tells 'other browser' from 'not found'")
-	exists, err = f.s.RequestHandleExists(f.ctx, "nope")
+	exists, err = f.s.RequestHandleExists(f.ctx, hs("nope"))
 	require.NoError(t, err)
 	require.False(t, exists)
 
 	f.exec(`UPDATE oauth_authorization_requests SET expires_at = now() - interval '1 second'`)
-	_, found, _ = f.s.ConnectRequest(f.ctx, "h1", "bind-h1")
+	_, found, _ = f.s.ConnectRequest(f.ctx, hs("h1"), hs("bind-h1"))
 	require.False(t, found, "expired")
-	exists, _ = f.s.RequestHandleExists(f.ctx, "h1")
+	exists, _ = f.s.RequestHandleExists(f.ctx, hs("h1"))
 	require.False(t, exists)
 }
 
@@ -327,19 +345,19 @@ func TestDeleteConnectRequest_ReturnsTheRedirectAndOnlyOnce(t *testing.T) {
 	_, err := f.s.InsertRequest(f.ctx, r, roomy)
 	require.NoError(t, err)
 
-	_, found, err := f.s.DeleteConnectRequest(f.ctx, "h1", "wrong")
+	_, found, err := f.s.DeleteConnectRequest(f.ctx, hs("h1"), hs("wrong"))
 	require.NoError(t, err)
 	require.False(t, found)
 	require.Equal(t, 1, f.count("oauth_authorization_requests"), "a wrong binding deletes nothing")
 
-	got, found, err := f.s.DeleteConnectRequest(f.ctx, "h1", "bind-h1")
+	got, found, err := f.s.DeleteConnectRequest(f.ctx, hs("h1"), hs("bind-h1"))
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, "https://app.example/cb", got.RedirectURI)
 	require.Equal(t, "st", *got.State)
 	require.Zero(t, f.count("oauth_authorization_requests"))
 
-	_, found, _ = f.s.DeleteConnectRequest(f.ctx, "h1", "bind-h1")
+	_, found, _ = f.s.DeleteConnectRequest(f.ctx, hs("h1"), hs("bind-h1"))
 	require.False(t, found)
 }
 
@@ -403,14 +421,14 @@ func TestApprove_Transaction(t *testing.T) {
 	t.Run("approve once, with the right binding, only a pending request", func(t *testing.T) {
 		grant := f.grant(uid, c.ID, "tickets:read", "tickets:write")
 		a := connection.Approval{
-			HandleHash: "h1", BindingHash: "wrong", UserID: uid, GrantID: grant,
-			Scopes: []string{"tickets:read"}, CodeHash: "code1", CodeTTL: time.Minute,
+			HandleHash: hs("h1"), BindingHash: hs("wrong"), UserID: uid, GrantID: grant,
+			Scopes: []string{"tickets:read"}, CodeHash: hs("code1"), CodeTTL: time.Minute,
 		}
 		ok, err := f.s.ApproveRequest(f.ctx, a)
 		require.NoError(t, err)
 		require.False(t, ok, "wrong binding")
 
-		a.BindingHash = "bind-h1"
+		a.BindingHash = hs("bind-h1")
 		ok, err = f.s.ApproveRequest(f.ctx, a)
 		require.NoError(t, err)
 		require.True(t, ok)
@@ -418,17 +436,17 @@ func TestApprove_Transaction(t *testing.T) {
 		ok, err = f.s.ApproveRequest(f.ctx, a)
 		require.NoError(t, err)
 		require.False(t, ok, "the second approval finds it already approved")
-		_, found, _ := f.s.ConnectRequest(f.ctx, "h1", "bind-h1")
+		_, found, _ := f.s.ConnectRequest(f.ctx, hs("h1"), hs("bind-h1"))
 		require.False(t, found, "an approved request is no longer a consent request")
 
 		_, err = f.s.InsertRequest(f.ctx, connection.NewRequest{
-			ID: uuid.New(), HandleHash: "e1", BindingHash: "b", ClientRowID: c.ID, RedirectURI: "https://app.example/cb",
+			ID: uuid.New(), HandleHash: hs("e1"), BindingHash: hs("b"), ClientRowID: c.ID, RedirectURI: "https://app.example/cb",
 			ErrorCode: ptr("invalid_scope"), TTL: time.Minute,
 		}, roomy)
 		require.NoError(t, err)
 		ok, err = f.s.ApproveRequest(f.ctx, connection.Approval{
-			HandleHash: "e1", BindingHash: "b", UserID: uid, GrantID: grant, Scopes: []string{"tickets:read"},
-			CodeHash: "code2", CodeTTL: time.Minute,
+			HandleHash: hs("e1"), BindingHash: hs("b"), UserID: uid, GrantID: grant, Scopes: []string{"tickets:read"},
+			CodeHash: hs("code2"), CodeTTL: time.Minute,
 		})
 		require.NoError(t, err)
 		require.False(t, ok, "an error request cannot be approved")
@@ -443,19 +461,19 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 	_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, "h1"), roomy)
 	require.NoError(t, err)
 	ok, err := f.s.ApproveRequest(f.ctx, connection.Approval{
-		HandleHash: "h1", BindingHash: "bind-h1", UserID: uid, GrantID: grant,
-		Scopes: []string{"tickets:read"}, CodeHash: "code", CodeTTL: time.Minute,
+		HandleHash: hs("h1"), BindingHash: hs("bind-h1"), UserID: uid, GrantID: grant,
+		Scopes: []string{"tickets:read"}, CodeHash: hs("code"), CodeTTL: time.Minute,
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	_, found, err := f.s.ReplayedCodeGrant(f.ctx, "code")
+	_, found, err := f.s.ReplayedCodeGrant(f.ctx, hs("code"))
 	require.NoError(t, err)
 	require.False(t, found, "an unspent code has not been replayed")
-	_, found, _ = f.s.SpendCode(f.ctx, "other")
+	_, found, _ = f.s.SpendCode(f.ctx, hs("other"))
 	require.False(t, found)
 
-	got, found, err := f.s.SpendCode(f.ctx, "code")
+	got, found, err := f.s.SpendCode(f.ctx, hs("code"))
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, grant, got.GrantID)
@@ -468,9 +486,9 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 	require.Equal(t, c.ClientID, got.PublicClientID)
 	require.Equal(t, c.ID, got.ClientRowID)
 
-	_, found, _ = f.s.SpendCode(f.ctx, "code")
+	_, found, _ = f.s.SpendCode(f.ctx, hs("code"))
 	require.False(t, found, "the second spend finds nothing")
-	replayed, found, err := f.s.ReplayedCodeGrant(f.ctx, "code")
+	replayed, found, err := f.s.ReplayedCodeGrant(f.ctx, hs("code"))
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, grant, replayed)
@@ -482,12 +500,12 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 		_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, "hx"), roomy)
 		require.NoError(t, err)
 		_, err = f.s.ApproveRequest(f.ctx, connection.Approval{
-			HandleHash: "hx", BindingHash: "bind-hx", UserID: other, GrantID: g3,
-			Scopes: []string{"tickets:read"}, CodeHash: "owner-gone", CodeTTL: time.Minute,
+			HandleHash: hs("hx"), BindingHash: hs("bind-hx"), UserID: other, GrantID: g3,
+			Scopes: []string{"tickets:read"}, CodeHash: hs("owner-gone"), CodeTTL: time.Minute,
 		})
 		require.NoError(t, err)
 		f.exec(`UPDATE users SET disabled = true, deleted_at = now(), service_account = true WHERE id = $1`, other)
-		spent, found, err := f.s.SpendCode(f.ctx, "owner-gone")
+		spent, found, err := f.s.SpendCode(f.ctx, hs("owner-gone"))
 		require.NoError(t, err)
 		require.True(t, found, "the statement spends it; the Service refuses")
 		require.True(t, spent.Disabled)
@@ -499,11 +517,11 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 		_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, "h2"), roomy)
 		require.NoError(t, err)
 		_, err = f.s.ApproveRequest(f.ctx, connection.Approval{
-			HandleHash: "h2", BindingHash: "bind-h2", UserID: uid, GrantID: grant,
-			Scopes: []string{"tickets:read"}, CodeHash: "late", CodeTTL: -time.Second,
+			HandleHash: hs("h2"), BindingHash: hs("bind-h2"), UserID: uid, GrantID: grant,
+			Scopes: []string{"tickets:read"}, CodeHash: hs("late"), CodeTTL: -time.Second,
 		})
 		require.NoError(t, err)
-		_, found, _ := f.s.SpendCode(f.ctx, "late")
+		_, found, _ := f.s.SpendCode(f.ctx, hs("late"))
 		require.False(t, found)
 	})
 
@@ -512,16 +530,16 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 		_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, "h3"), roomy)
 		require.NoError(t, err)
 		_, err = f.s.ApproveRequest(f.ctx, connection.Approval{
-			HandleHash: "h3", BindingHash: "bind-h3", UserID: uid, GrantID: g2,
-			Scopes: []string{"tickets:read"}, CodeHash: "orphan", CodeTTL: time.Minute,
+			HandleHash: hs("h3"), BindingHash: hs("bind-h3"), UserID: uid, GrantID: g2,
+			Scopes: []string{"tickets:read"}, CodeHash: hs("orphan"), CodeTTL: time.Minute,
 		})
 		require.NoError(t, err)
 		_, found, err := f.s.DeleteGrant(f.ctx, g2)
 		require.NoError(t, err)
 		require.True(t, found)
-		_, found, _ = f.s.SpendCode(f.ctx, "orphan")
+		_, found, _ = f.s.SpendCode(f.ctx, hs("orphan"))
 		require.False(t, found, "the connection was deleted: grant_id went null and nothing spends")
-		_, found, _ = f.s.ReplayedCodeGrant(f.ctx, "orphan")
+		_, found, _ = f.s.ReplayedCodeGrant(f.ctx, hs("orphan"))
 		require.False(t, found)
 	})
 }
@@ -735,6 +753,44 @@ func TestGrants_ListAndDelete(t *testing.T) {
 		require.False(t, found)
 	})
 
+	t.Run("equal times order by id, so a page boundary never repeats or skips a row", func(t *testing.T) {
+		tie := f.user("user")
+		unnamed := f.client("x")
+		f.exec(`UPDATE oauth_public_clients SET client_name = NULL WHERE id = $1`, unnamed.ID)
+		ids := []uuid.UUID{f.grant(tie, a.ID), f.grant(tie, a.ID), f.grant(tie, a.ID), f.grant(tie, unnamed.ID)}
+		f.exec(`UPDATE oauth_grants SET created_at = now() - interval '5 hours' WHERE id IN ($1, $2, $3, $4)`, ids[0], ids[1], ids[2], ids[3])
+		sorted3 := append([]uuid.UUID(nil), ids[:3]...)
+		sort.Slice(sorted3, func(i, j int) bool { return sorted3[i].String() < sorted3[j].String() })
+
+		mine, err := f.s.ListGrantsForUser(f.ctx, tie)
+		require.NoError(t, err)
+		require.Len(t, mine, 4)
+		var got []uuid.UUID
+		for _, g := range mine {
+			got = append(got, g.ID)
+		}
+		want := append([]uuid.UUID(nil), ids...)
+		sort.Slice(want, func(i, j int) bool { return want[i].String() < want[j].String() })
+		require.Equal(t, want, got, "created_at ties: by id")
+
+		var seen []uuid.UUID
+		for off := 0; off < 7; off++ { // 3 from the first two tests' users, 4 here
+			page, _, err := f.s.ListGrants(f.ctx, &a.ID, 1, off)
+			require.NoError(t, err)
+			for _, r := range page {
+				seen = append(seen, r.ID)
+			}
+		}
+		require.Len(t, seen, 5, "Alpha holds g1, g3 and the three tied grants, each once")
+		require.Equal(t, sorted3, seen[len(seen)-3:], "the three tied grants page in id order")
+
+		all, _, err := f.s.ListGrants(f.ctx, nil, 50, 0)
+		require.NoError(t, err)
+		require.Equal(t, ids[3], all[len(all)-1].ID, "a client without a name sorts last")
+
+		f.exec(`DELETE FROM oauth_grants WHERE user_id = $1`, tie) // the subtests after this one count grants
+	})
+
 	t.Run("a person's list, newest first", func(t *testing.T) {
 		got, err := f.s.ListGrantsForUser(f.ctx, u1)
 		require.NoError(t, err)
@@ -831,14 +887,35 @@ func TestCleanup_Requests(t *testing.T) {
 		_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, h), roomy)
 		require.NoError(t, err)
 	}
-	f.exec(`UPDATE oauth_authorization_requests SET created_at = now() - interval '1 day 1 minute' WHERE handle_hash = 'old'`)
-	f.exec(`UPDATE oauth_authorization_requests SET created_at = now() - interval '23 hours' WHERE handle_hash = 'fresh'`)
+	f.exec(`UPDATE oauth_authorization_requests SET created_at = now() - interval '1 day 1 minute' WHERE handle_hash = $1`, hs("old"))
+	f.exec(`UPDATE oauth_authorization_requests SET created_at = now() - interval '23 hours' WHERE handle_hash = $1`, hs("fresh"))
 	n, err := f.s.CleanupRequests(f.ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
-	_, found, _ := f.s.ConnectRequest(f.ctx, "fresh", "bind-fresh")
+	_, found, _ := f.s.ConnectRequest(f.ctx, hs("fresh"), hs("bind-fresh"))
 	require.True(t, found)
 	require.Equal(t, 1, f.count("oauth_authorization_requests"))
+
+	t.Run("a request nobody approved goes once it has expired, an approved one waits the day", func(t *testing.T) {
+		u := f.user("user")
+		for _, h := range []string{"never", "approved", "live"} {
+			_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, h), roomy)
+			require.NoError(t, err)
+		}
+		g := f.grant(u, c.ID)
+		ok, err := f.s.ApproveRequest(f.ctx, connection.Approval{
+			HandleHash: hs("approved"), BindingHash: hs("bind-approved"), UserID: u, GrantID: g,
+			Scopes: []string{"tickets:read"}, CodeHash: hs("c"), CodeTTL: time.Minute,
+		})
+		require.NoError(t, err)
+		require.True(t, ok)
+		f.exec(`UPDATE oauth_authorization_requests SET expires_at = now() - interval '1 minute' WHERE handle_hash IN ($1, $2)`, hs("never"), hs("approved"))
+
+		n, err := f.s.CleanupRequests(f.ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n, "only the expired request nobody approved")
+		require.Equal(t, 3, f.count("oauth_authorization_requests"), "fresh, live, and the approved one a replayed code needs")
+	})
 }
 
 func TestCleanup_Tokens(t *testing.T) {
@@ -918,7 +995,7 @@ func TestCleanup_Clients(t *testing.T) {
 	expiredRequest := mk("with-expired-request", "", "48 hours")
 	_, err = f.s.InsertRequest(f.ctx, newReq(expiredRequest, "h2"), roomy)
 	require.NoError(t, err)
-	f.exec(`UPDATE oauth_authorization_requests SET expires_at = now() - interval '1 second' WHERE handle_hash = 'h2'`)
+	f.exec(`UPDATE oauth_authorization_requests SET expires_at = now() - interval '1 second' WHERE handle_hash = $1`, hs("h2"))
 
 	_ = idleYoung
 	n, err := f.s.CleanupClients(f.ctx)

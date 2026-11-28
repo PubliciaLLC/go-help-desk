@@ -40,8 +40,8 @@ CREATE INDEX oauth_grants_expires_idx ON oauth_grants (expires_at);
 -- Pending and error authorization requests, the approval and the code.
 CREATE TABLE oauth_authorization_requests (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    handle_hash     TEXT NOT NULL UNIQUE,
-    binding_hash    TEXT NOT NULL,
+    handle_hash     TEXT NOT NULL UNIQUE CHECK (handle_hash ~ '^[0-9a-f]{64}$'),
+    binding_hash    TEXT NOT NULL CHECK (binding_hash ~ '^[0-9a-f]{64}$'),
     client_id       UUID NOT NULL REFERENCES oauth_public_clients(id) ON DELETE CASCADE,
     -- Who asked: the rate limiter's key (the address, or the /64 of an IPv6
     -- one). The pending caps are per origin, so one address cannot fill the
@@ -60,7 +60,7 @@ CREATE TABLE oauth_authorization_requests (
     expires_at      TIMESTAMPTZ NOT NULL,
     user_id         UUID NULL REFERENCES users(id) ON DELETE CASCADE,
     grant_id        UUID NULL REFERENCES oauth_grants(id) ON DELETE SET NULL,
-    code_hash       TEXT NULL UNIQUE,
+    code_hash       TEXT NULL UNIQUE CHECK (code_hash IS NULL OR code_hash ~ '^[0-9a-f]{64}$'),
     code_expires_at TIMESTAMPTZ NULL,
     code_used_at    TIMESTAMPTZ NULL,
     CONSTRAINT oauth_requests_pending_or_error CHECK (
@@ -83,7 +83,8 @@ CREATE TABLE oauth_tokens (
     token_hash TEXT PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
     grant_id   UUID NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
     kind       TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
-    scopes     TEXT[] NOT NULL,
+    scopes     TEXT[] NOT NULL CHECK (cardinality(scopes) >= 1
+                                      AND scopes <@ ARRAY['tickets:read', 'tickets:write']::text[]),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at TIMESTAMPTZ NOT NULL,
     used_at    TIMESTAMPTZ NULL,

@@ -53,6 +53,15 @@ func TestParseRedirect(t *testing.T) {
 		{"loopback with userinfo", "http://a@localhost/cb", "help.example.com", "", "", true},
 		{"https loopback host stays web", "https://localhost/cb", "help.example.com", RedirectWeb, "localhost", false},
 		{"no own host given", "https://help.example.com/cb", "", RedirectWeb, "help.example.com", false},
+		// A dev help desk at http://localhost:8080 must not be a place an app can send the browser back to.
+		{"loopback issuer, own port", "http://localhost:8080/cb", "localhost:8080", "", "", true},
+		{"loopback issuer, own port as 127.0.0.1", "http://127.0.0.1:8080/cb", "localhost:8080", "", "", true},
+		{"loopback issuer 127.0.0.1, own port as localhost", "http://localhost:8080/cb", "127.0.0.1:8080", "", "", true},
+		{"loopback issuer ipv6, own port", "http://[::1]:8080/cb", "[::1]:8080", "", "", true},
+		{"loopback issuer without a port is port 80", "http://localhost/cb", "localhost", "", "", true},
+		{"loopback issuer, another port is an app", "http://localhost:6274/cb", "localhost:8080", RedirectLoopback, "localhost", false},
+		{"loopback issuer, an https redirect on its port is a web address", "https://localhost:8080/cb", "localhost:8080", "", "", true},
+		{"public issuer's port means nothing to a loopback app", "http://localhost:8080/cb", "help.example.com:8080", RedirectLoopback, "localhost", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,6 +172,38 @@ func TestAllowList_EntryForms(t *testing.T) {
 				t.Errorf("Admits(%q) = %v, want %v", tc.uri, got, tc.want)
 			}
 		})
+	}
+}
+
+// A bare host entry admits that host on every port and every https path. That is
+// the documented behaviour, not an oversight: an administrator who wants one
+// port or one path writes an exact URI or a prefix.
+func TestAllowList_HostEntryIgnoresThePort(t *testing.T) {
+	a, err := ParseAllowList([]byte(`["claude.ai"]`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for uri, want := range map[string]bool{
+		"https://claude.ai/cb":      true,
+		"https://claude.ai:8443/cb": true,
+		"https://claude.ai:1/x?y=1": true,
+		"https://evil.claude.ai/cb": false,
+	} {
+		r, err := ParseRedirect(uri, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := a.Admits(r); got != want {
+			t.Errorf("Admits(%q) = %v, want %v", uri, got, want)
+		}
+	}
+	exact, err := ParseAllowList([]byte(`["https://claude.ai:443/cb"]`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := ParseRedirect("https://claude.ai:8443/cb", "")
+	if exact.Admits(r) {
+		t.Error("an exact entry names its port")
 	}
 }
 

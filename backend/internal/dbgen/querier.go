@@ -111,6 +111,9 @@ type Querier interface {
 	// chosen when the table is estimated at about one row, which is the outbox's
 	// usual state (measured at default planner settings).
 	ClaimNotifications(ctx context.Context, arg ClaimNotificationsParams) ([]ClaimNotificationsRow, error)
+	// Anything over a day old (an approved request keeps its row that long: a code
+	// presented again is how a replay is told from an unknown code), and a request
+	// nobody approved once it has expired.
 	CleanupAuthorizationRequests(ctx context.Context) (int64, error)
 	CleanupGrants(ctx context.Context) (int64, error)
 	CleanupPublicClients(ctx context.Context) (int64, error)
@@ -1148,6 +1151,9 @@ type Querier interface {
 	// admin search had to be paged and filtered in the caller. display_name, id is
 	// a total order, so an account is neither repeated nor missed.
 	LookupRequesters(ctx context.Context, q_ string) ([]User, error)
+	// Throttled: an app's one shared row is written on every approval and exchange
+	// in the organisation, so a use within the hour of the last one changes nothing.
+	// "Never used" (NULL) still becomes used at once.
 	MarkClientUsed(ctx context.Context, id uuid.UUID) error
 	// A queued retry was dropped: its entry stops saying "retrying" (#499). Only a
 	// retrying entry changes, so a finished result stays a fact and a drop with no

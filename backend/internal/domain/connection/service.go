@@ -76,7 +76,7 @@ type Service struct {
 func NewService(store Store, atomic Atomic, cfg Config, now func() time.Time) *Service {
 	s := &Service{store: store, atomic: atomic, issuer: strings.TrimSuffix(cfg.Issuer, "/"), now: now}
 	if u, err := url.Parse(s.issuer); err == nil {
-		s.ownHost = u.Hostname()
+		s.ownHost = u.Host // with its port: a loopback help desk refuses a loopback redirect on its own port
 	}
 	return s
 }
