@@ -7,8 +7,8 @@ import type { Passkey } from './passkeys'
 
 // DELETE where a not_found 404 means the row is already gone (#418). That is the
 // outcome the caller asked for, so it resolves. Any other failure rejects,
-// including the router's plain-text 404 for a path that is not a route, which
-// is a bug rather than a row that is gone.
+// including the router's own 404 for a path that is not a route, which carries
+// the code no_such_route and is a bug rather than a row that is gone.
 async function deleteIfPresent(url: string, config?: { data: unknown }): Promise<void> {
   try {
     if (config) await api.delete(url, config)

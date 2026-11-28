@@ -122,7 +122,7 @@ describe('payloads where absent and empty differ', () => {
 
 // Deleting something that is already gone answers 404 not_found (#418). That
 // is the outcome the caller asked for, so these resolve; every other failure,
-// including the router's plain-text 404 for a route that does not exist, still
+// including the router's no_such_route 404 for a route that does not exist, still
 // rejects so the page can say what went wrong.
 describe('deletes treat a not_found 404 as already gone', () => {
   function failure(status: number, data: unknown) {
@@ -154,8 +154,9 @@ describe('deletes treat a not_found 404 as already gone', () => {
       await expect(call()).resolves.toBeUndefined()
       expect(del.mock.calls[0][0]).toBe(url)
 
-      // The router's answer for a path that is not a route: plain text, no envelope.
-      del.mockRejectedValueOnce(failure(404, '404 page not found\n'))
+      // The router's answer for a path that is not a route: the envelope with
+      // its own code, which must not read as "already gone".
+      del.mockRejectedValueOnce(failure(404, { error: { code: 'no_such_route', message: 'no such route' } }))
       await expect(call()).rejects.toMatchObject({ response: { status: 404 } })
 
       // A 404 that is not the not_found code is not "already gone" either.
