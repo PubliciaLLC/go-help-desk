@@ -18,6 +18,7 @@
 // capture).
 import { request } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -79,6 +80,16 @@ async function upload(ctx, path, name, buffer) {
   return JSON.parse(text)
 }
 
+// 1.3.0: creating a user, a webhook or a key, setting a password and saving a
+// step-up setting each need a proof of identity from the last 15 minutes
+// (403 reauth_required otherwise). Signing in is one; a seed that runs longer
+// takes a fresh one before each block that needs it. `POST /me/reauth` checks
+// the password again, answers 204, and rotates the session cookie, which the
+// request context keeps by itself.
+async function reauth(ctx) {
+  await call(ctx, 'POST', '/api/v1/me/reauth', { password: PASSWORD }, 204)
+}
+
 async function login(email) {
   const c = await newContext()
   const r = await call(c, 'POST', '/api/v1/auth/local/login', { email, password: PASSWORD }, 200)
@@ -128,7 +139,7 @@ const BODY = {
 }
 
 async function main() {
-  if (!DATABASE_URL) throw new Error('DATABASE_URL is required (psql reads the signup token)')
+  if (!DATABASE_URL) throw new Error('DATABASE_URL is required (psql sets the signup token)')
   mkdirSync(OUT, { recursive: true })
   const anon = await newContext()
   const setup = await call(anon, 'GET', '/api/v1/setup/status', null, 200)
@@ -173,6 +184,7 @@ async function main() {
   console.log('B. catalogue created')
 
   // C. People: users, then the disabled account, then groups with scopes (scopes before tickets, or auto-assign does nothing).
+  await reauth(admin)
   const U = {}
   for (const key of ['jordan', 'sam', 'morgan', 'casey', 'taylor', 'drew']) {
     const p = P[key]
@@ -201,6 +213,7 @@ async function main() {
   ]
   for (const cr of canned) await call(admin, 'POST', '/api/v1/admin/canned-responses', clean(cr), 201)
 
+  await reauth(admin) // creating a webhook always asks (C-08)
   const features = { webhooks: true, webhookDelivered: false, webhookOk: false, reputation: REPUTATION }
   const hookIDs = []
   for (const wh of WEBHOOKS) {
@@ -307,6 +320,7 @@ async function main() {
     // F. Audit tail: the newest entries, in this order.
     await call(admin, 'POST', `/api/v1/tickets/${T.T9.id}/close`, null, 200)
     await call(jordan, 'POST', `/api/v1/tickets/${T.T6.id}/resolve`, { notes: 'Reset the portal password and confirmed sign-in with the requester.' }, 200)
+    await reauth(admin) // the tickets above took a while; setting a password asks
     await call(admin, 'POST', `/api/v1/admin/users/${U.casey}/password`, { new_password: PASSWORD }, 204)
     await patch(sam, 'T2', { assignee_user_id: U.sam })
     await patch(jordan, 'T4', { status_id: S.Pending })
@@ -373,8 +387,20 @@ async function main() {
     PGDATABASE: decodeURIComponent(db.pathname.slice(1)),
     PGSSLMODE: db.searchParams.get('sslmode') || 'prefer',
   }
-  const token = execFileSync('psql', ['-Atc', `select token from pending_registrations where lower(email)='${RILEY}'`], { encoding: 'utf8', env: pgenv }).trim()
-  if (!token) throw new Error('no pending registration found for the signup address')
+  // The link's token is made when the mail is sent and only its SHA-256 is kept
+  // (1.3.0, C-17): `pending_registrations.token` is NULL, so there is nothing to
+  // read. There is no mail server here either, so the seed makes the token the
+  // way the server does (32 random bytes, hex) and stores its hash on the row,
+  // which is what a mailed link would have done. The hash is SHA-256 of the
+  // hex text, as auth.HashToken computes it.
+  const token = randomBytes(32).toString('hex')
+  const tokenHash = createHash('sha256').update(token).digest('hex')
+  const updated = execFileSync(
+    'psql',
+    ['-Atc', `update pending_registrations set token_hash='${tokenHash}' where lower(email)='${RILEY}' returning 1`],
+    { encoding: 'utf8', env: pgenv },
+  ).trim()
+  if (updated !== '1') throw new Error('no pending registration found for the signup address')
   const verify = await call(anon, 'GET', `/api/v1/auth/verify-email?token=${encodeURIComponent(token)}`, null, 200)
   if (verify.email !== RILEY) throw new Error('verify-email returned an unexpected address')
 
@@ -612,7 +638,8 @@ async function history(admin, seed, U) {
     hist.push({ id: t.id, c: p.c, fr: p.fr, res: p.res, ro: p.ro })
   }
 
-  // ── SLA phase.
+  // ── SLA phase. The filing above took a while.
+  await reauth(admin)
   await call(admin, 'PATCH', '/api/v1/admin/settings', {
     sla_enabled: true,
     // The auto-close sweep (every five minutes in the server) closes a Resolved
@@ -687,6 +714,8 @@ async function extras() {
   if (!casey) throw new Error('Casey Nguyen not found in the user list')
 
   // Staff may create their own API keys (shot 36), and guests may attach files (shot 40).
+  // staff_can_create_api_keys is a step-up setting (1.3.0).
+  await reauth(admin)
   await call(admin, 'PATCH', '/api/v1/admin/settings', { staff_can_create_api_keys: true, guest_attachments_enabled: true }, 204)
 
   // A category that was retired: archived, so the page shows its Restore button (shot 33).

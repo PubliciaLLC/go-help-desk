@@ -5,7 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   getUser, updateUser, adminResetPassword, deleteUser,
   listGroups, addGroupMember, removeGroupMember,
-  listUserPasskeys, removeUserPasskey,
+  listUserPasskeys, removeUserPasskey, listAPIKeys,
 } from '@/api/admin'
 import type { Passkey } from '@/api/passkeys'
 import { useAuthStore } from '@/store/auth'
@@ -87,6 +87,7 @@ export function UserDetailPage() {
 
   // ── Delete confirm ──────────────────────────────────────────────────────────
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmDisable, setConfirmDisable] = useState(false)
 
   // ── Passkey removal ─────────────────────────────────────────────────────────
   const [pendingKey, setPendingKey] = useState<Passkey | null>(null)
@@ -107,6 +108,16 @@ export function UserDetailPage() {
     queryFn: () => listUserPasskeys(id),
     enabled: passkeyCount > 0 && !isOwnAccount && !user?.service_account,
   })
+
+  // What disabling takes with it (C-03): every API key the account owns. Read
+  // only when the question is asked, from the list an administrator already may
+  // read, and counted for this owner.
+  const keyList = useQuery({
+    queryKey: ['admin', 'api-keys'],
+    queryFn: listAPIKeys,
+    enabled: confirmDisable,
+  })
+  const ownedKeys = keyList.data?.filter((k) => k.user_id === id).length
 
   const { data: allGroups = [] } = useQuery({
     queryKey: ['admin', 'groups'],
@@ -158,8 +169,8 @@ export function UserDetailPage() {
   // ── Toggle disabled ─────────────────────────────────────────────────────────
   const toggleDisabledMutation = useMutation({
     mutationFn: (disabled: boolean) => updateUser(id, { disabled }),
-    onSuccess: () => { setActionError(''); invalidate() },
-    onError: (err) => setActionError(extractError(err)),
+    onSuccess: () => { setActionError(''); setConfirmDisable(false); invalidate() },
+    onError: (err) => { setConfirmDisable(false); setActionError(extractError(err)) },
   })
 
   // ── Reset MFA ───────────────────────────────────────────────────────────────
@@ -433,7 +444,12 @@ export function UserDetailPage() {
                   variant="outline"
                   size="sm"
                   className={user.disabled ? 'text-success-fg border-success-border hover:bg-success-soft' : 'text-danger-fg border-danger-border hover:bg-danger-soft hover:text-danger-fg-strong'}
-                  onClick={() => toggleDisabledMutation.mutate(!user.disabled)}
+                  onClick={() => {
+                    // Enabling and stopping an OAuth client are plain. Disabling a
+                    // person takes their API keys and pauses their webhooks, so it asks.
+                    if (!user.disabled && !isService) setConfirmDisable(true)
+                    else toggleDisabledMutation.mutate(!user.disabled)
+                  }}
                   disabled={toggleDisabledMutation.isPending}
                 >
                   {toggleDisabledMutation.isPending
@@ -563,6 +579,30 @@ export function UserDetailPage() {
           </Button>
         </div>
       </div>
+      <ConfirmDialog
+        open={confirmDisable}
+        onOpenChange={setConfirmDisable}
+        title={`Disable "${user?.display_name ?? 'this account'}"?`}
+        description={
+          <>
+            <span className="block">They can no longer sign in. Tickets and history are preserved.</span>
+            {keyList.isPending ? (
+              <span className="mt-2 block">Counting their API keys…</span>
+            ) : ownedKeys === undefined ? (
+              <span className="mt-2 block">
+                This also deletes any API keys they hold; webhooks they set up with those keys stop until an administrator re-approves them.
+              </span>
+            ) : ownedKeys > 0 ? (
+              <span className="mt-2 block">
+                This also deletes their {ownedKeys} API {ownedKeys === 1 ? 'key' : 'keys'}; webhooks they set up with those keys stop until an administrator re-approves them.
+              </span>
+            ) : null}
+          </>
+        }
+        confirmLabel="Disable"
+        isPending={toggleDisabledMutation.isPending || keyList.isPending}
+        onConfirm={() => toggleDisabledMutation.mutate(true)}
+      />
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}

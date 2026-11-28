@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { setupAdmin } from '@/api/setup'
+import { getSetupStatus, setupAdmin } from '@/api/setup'
 import { extractError } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -17,6 +18,11 @@ export function SetupPage() {
   // Pre-filled, not blank: the point is that nobody has to think about it.
   const [category, setCategory] = useState('General')
   const [updateCheck, setUpdateCheck] = useState(false)
+  const [setupToken, setSetupToken] = useState('')
+  // The route already read this to decide the page is wanted; the page reads it
+  // again for the one thing it says, whether the operator set SETUP_TOKEN.
+  const status = useQuery({ queryKey: ['setup', 'status'], queryFn: getSetupStatus, retry: false })
+  const tokenRequired = status.data?.token_required === true
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -30,7 +36,13 @@ export function SetupPage() {
     setLoading(true)
     try {
       // Only a ticked box is sent: absent means off to the server.
-      await setupAdmin(email, displayName, password, category, ...(updateCheck ? [true as const] : []))
+      // The token goes last, so a ticked box is sent as true and an unticked one as
+      // nothing, either way in the place the token expects it to be.
+      if (tokenRequired) {
+        await setupAdmin(email, displayName, password, category, updateCheck ? true : undefined, setupToken.trim())
+      } else {
+        await setupAdmin(email, displayName, password, category, ...(updateCheck ? [true as const] : []))
+      }
       navigate({ to: '/login' })
     } catch (err) {
       setError(extractError(err))
@@ -94,6 +106,22 @@ export function SetupPage() {
                 autoComplete="new-password"
               />
             </div>
+            {tokenRequired && (
+              <div className="space-y-1">
+                <Label htmlFor="setup-token">Setup token</Label>
+                <Input
+                  id="setup-token"
+                  type="password"
+                  autoComplete="off"
+                  value={setupToken}
+                  onChange={(e) => setSetupToken(e.target.value)}
+                  required
+                />
+                <p className="text-xs text-fg-faint">
+                  This server was started with a SETUP_TOKEN. Enter the value the operator set.
+                </p>
+              </div>
+            )}
             <div className="space-y-1">
               <Label htmlFor="category">First category</Label>
               <Input

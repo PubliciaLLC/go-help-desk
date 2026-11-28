@@ -1,6 +1,20 @@
 import axios from 'axios'
 import type { ApiError } from './types'
 import { clearDismissedNotices } from '@/lib/noticeDismissal'
+import { reauth } from '@/lib/reauth'
+
+// What the interceptors remember about a request, on its own config so that a
+// retry (which is the same config sent again) can be told from a first try.
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** The request was already sent again after a re-authentication. */
+    _reauthRetried?: boolean
+    /** The request was already sent again after a 401 that a re-authentication explains. */
+    _sessionRetried?: boolean
+    /** How many proofs had resolved when the request was sent. */
+    _proofsAtSend?: number
+  }
+}
 
 export const api = axios.create({
   baseURL: '/api/v1',
@@ -8,9 +22,57 @@ export const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+// Every proof of identity (the password, an authenticator code, a passkey) is a
+// session rewrite that gives the browser a new session id and deletes the old
+// row. A request already on its way with the old cookie then answers 401 though
+// the person is still signed in: the ticket pages poll every minute, so this is
+// routine, not rare. `proofs` counts the ones that resolved; a request records
+// the count when it is sent.
+const PROOF_PATHS = ['/me/reauth', '/auth/local/mfa/verify', '/auth/local/passkey/finish']
+let proofs = 0
+
+function isProofCall(config: { url?: string } | undefined): boolean {
+  return PROOF_PATHS.includes(config?.url ?? '')
+}
+
+api.interceptors.request.use((config) => {
+  config._proofsAtSend = proofs
+  return config
+})
+
 api.interceptors.response.use(
-  (res) => res,
-  (err) => {
+  (res) => {
+    if (isProofCall(res.config)) proofs++
+    return res
+  },
+  async (err) => {
+    const config = err.config as import('axios').InternalAxiosRequestConfig | undefined
+
+    // The server wants a fresh proof (step-up). Ask once, however many requests
+    // were refused, and send this one again if the person gave it. The calls
+    // that make the proof are exempt: they would wait on themselves.
+    if (
+      config && err.response?.status === 403 &&
+      extractErrorCode(err) === 'reauth_required' &&
+      !config._reauthRetried && !isProofCall(config)
+    ) {
+      if (await reauth.request()) {
+        config._reauthRetried = true
+        return api.request(config)
+      }
+      return Promise.reject(err)
+    }
+
+    // A 401 for a request sent before a proof resolved is the old session id,
+    // not the end of the session: send it again, once, with the new cookie.
+    if (
+      config && err.response?.status === 401 && !isRefusedProof(err) &&
+      !config._sessionRetried && (config._proofsAtSend ?? proofs) !== proofs
+    ) {
+      config._sessionRetried = true
+      return api.request(config)
+    }
+
     if (err.response?.status === 401 && !isRefusedProof(err)) {
       // The session is over; whoever signs in next in this tab starts fresh.
       clearDismissedNotices()

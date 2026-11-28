@@ -8,6 +8,7 @@ export function MFASection({ draft }: { draft: SettingsDraft }) {
     <Section title="Multi-factor authentication">
       <SettingRow
         label="Enable MFA"
+        settingKey="mfa_enabled"
         description="Allow users to opt in to TOTP (Google Authenticator, Authy, 1Password). Users can enable MFA from their profile; enrolled users are prompted for a one-time code at each sign-in."
       >
         <Toggle checked={bool('mfa_enabled')} onChange={(v) => setBool('mfa_enabled', v)} />
@@ -15,6 +16,7 @@ export function MFASection({ draft }: { draft: SettingsDraft }) {
       {bool('mfa_enabled') && (
         <SettingRow
           label="Require MFA for roles"
+          settingKey="mfa_enforced_roles"
           description="Users in the selected roles must enroll in MFA to sign in. Unenrolled users are forced through setup on their next login; leave all unchecked to keep MFA opt-in."
         >
           <div className="flex gap-4">
@@ -47,6 +49,7 @@ export function MFASection({ draft }: { draft: SettingsDraft }) {
       {bool('mfa_enabled') && (
         <SettingRow
           label="Require passkeys for roles"
+          settingKey="passkey_required_roles"
           description="Users in the selected roles must finish every sign-in with a passkey. An authenticator app code still proves a factor, but is not enough on its own: a user with no passkey registers one right after signing in, and a single sign-on user is let in only when the identity provider reports a passkey sign-in (Microsoft Entra reports it; other providers are not recognised and ask for the passkey here). Applies at each person's next sign-in; sessions already open are not ended. These roles are also required to use MFA. While passkeys are unavailable on this server (BASE_URL) the requirement is paused and authenticator codes are accepted."
         >
           <div className="flex gap-4">

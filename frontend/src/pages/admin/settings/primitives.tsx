@@ -1,6 +1,8 @@
 import { createContext, useContext, useId } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { LockIcon } from 'lucide-react'
 import { getSecurityWarnings } from '@/api/admin'
+import { getSettingsPolicy } from '@/api/settingsPolicy'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -64,13 +66,41 @@ export function EmailStatusNote({ on }: { on: boolean }) {
   )
 }
 
+const LOCK_TEXT = "Saving this asks you to confirm it's you"
+
+/**
+ * The keys that ask for a fresh proof when saved, from GET /admin/settings/policy.
+ * Read once and kept: the table is compiled into the server. A policy that cannot
+ * be read (or is not the shape asked for) means no locks, never a broken page.
+ */
+function useStepUpKeys(): ReadonlySet<string> {
+  const { data } = useQuery({
+    queryKey: ['admin', 'settings', 'policy'],
+    queryFn: getSettingsPolicy,
+    staleTime: Infinity,
+    retry: false,
+  })
+  return new Set(Array.isArray(data?.step_up) ? data.step_up : [])
+}
+
+/** The lock beside a field whose key is step-up. Nothing for any other key. */
+export function StepUpLock({ settingKey }: { settingKey: string | string[] }) {
+  const stepUp = useStepUpKeys()
+  const keys = Array.isArray(settingKey) ? settingKey : [settingKey]
+  if (!keys.some((k) => stepUp.has(k))) return null
+  return <LockIcon role="img" aria-label={LOCK_TEXT} className="inline h-3.5 w-3.5 shrink-0 text-fg-faint" />
+}
+
 export function SettingRow({
   label,
   description,
+  settingKey,
   children,
 }: {
   label: string
   description?: string
+  /** The setting key (or keys) this row edits, for the step-up lock. */
+  settingKey?: string | string[]
   children: React.ReactNode
 }) {
   const labelId = useId()
@@ -79,7 +109,10 @@ export function SettingRow({
     // beside its label is wider than a phone's content box (#522).
     <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-8">
       <div className="min-w-0 flex-1">
-        <div id={labelId} className="text-sm font-medium text-fg">{label}</div>
+        <div id={labelId} className="flex items-center gap-1.5 text-sm font-medium text-fg">
+          {label}
+          {settingKey && <StepUpLock settingKey={settingKey} />}
+        </div>
         {description && <div className="mt-0.5 text-sm text-fg-faint">{description}</div>}
       </div>
       <RowLabelId.Provider value={labelId}>

@@ -3,6 +3,7 @@ import { getMe } from '@/api/auth'
 import { getSetupStatus } from '@/api/setup'
 import { getSettings } from '@/api/admin'
 import { needsAfterUpgrade } from '@/lib/afterUpgrade'
+import { takeReturnTo } from '@/lib/returnTo'
 import { AfterUpgradePage } from '@/pages/AfterUpgradePage'
 import { useAuthStore } from '@/store/auth'
 import { RootShell } from '@/components/theme/RootShell'
@@ -101,6 +102,16 @@ const setupRoute = createRoute({
 // fails lets them through; the wizard is not worth locking anyone out of the app.
 async function dashboardGuard() {
   await requireAuth()
+  // A round trip through the identity provider ("Confirm it's you", see
+  // ReauthDialog) comes back here. The person was in the middle of something:
+  // take them back to it, once, before anything else is asked of them.
+  const back = takeReturnTo()
+  if (back) {
+    const [path, query = ''] = back.split('#')[0].split('?')
+    // The path is a string the router has no type for, and it is checked by
+    // takeReturnTo: one slash, on this site, never the sign-in page.
+    throw redirect({ to: path, search: Object.fromEntries(new URLSearchParams(query)) } as never)
+  }
   if (useAuthStore.getState().user?.role !== 'admin') return
   let settings: Record<string, unknown>
   try {

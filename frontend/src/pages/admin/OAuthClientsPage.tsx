@@ -200,6 +200,7 @@ export function OAuthClientsPage() {
                   <th className="px-4 py-3 text-left">Acts as</th>
                   <th className="px-4 py-3 text-left">Groups</th>
                   <th className="px-4 py-3 text-left">Created</th>
+                  <th className="px-4 py-3 text-left">Last used</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
@@ -262,6 +263,7 @@ export function OAuthClientsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-fg-faint">{fmt(c.created_at)}</td>
+                    <td className="px-4 py-3 text-fg-faint">{c.last_used_at ? fmt(c.last_used_at) : 'Never used'}</td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <Button
                         size="sm"
@@ -286,7 +288,7 @@ export function OAuthClientsPage() {
                 ))}
                 {clients.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-fg-faint">
+                    <td colSpan={8} className="px-4 py-8 text-center text-fg-faint">
                       No OAuth clients yet.
                     </td>
                   </tr>

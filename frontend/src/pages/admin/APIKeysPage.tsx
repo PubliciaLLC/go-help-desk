@@ -13,6 +13,7 @@ import { expiryToISO, maxExpiryDate, pastLimit, DEFAULT_MAX_YEARS } from '@/lib/
 import { useAuthStore } from '@/store/auth'
 import { ExpiryCell } from '@/components/admin/ExpiryCell'
 import { TokenBanner } from '@/components/admin/TokenBanner'
+import { KeyLimits } from '@/components/admin/KeyLimits'
 import { PlusIcon, KeyIcon } from 'lucide-react'
 import type { AdminUser, APIKey } from '@/api/types'
 
@@ -194,6 +195,8 @@ export function APIKeysPage() {
               <PlusIcon className="mr-2 h-4 w-4" />
               {createMutation.isPending ? 'Creating…' : 'Create'}
             </Button>
+
+            <KeyLimits />
           </div>
           {createError && <p role="alert" className="mt-2 text-sm text-danger-fg">{createError}</p>}
         </div>
