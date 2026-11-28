@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,10 @@ func TestRecentAuth_Window(t *testing.T) {
 		{"14m59", &Actor{ProvedAt: noon.Add(-14*time.Minute - 59*time.Second)}, true},
 		{"exactly the window", &Actor{ProvedAt: noon.Add(-auth.RecentAuthWindow)}, true},
 		{"15m01", &Actor{ProvedAt: noon.Add(-15*time.Minute - time.Second)}, false},
+		{"a few seconds ahead (clock skew) counts as now", &Actor{ProvedAt: noon.Add(30 * time.Second)}, true},
+		{"exactly the skew ahead still counts", &Actor{ProvedAt: noon.Add(auth.ProofClockSkew)}, true},
+		{"more than the skew ahead is not a proof (it must not stretch the window)", &Actor{ProvedAt: noon.Add(auth.ProofClockSkew + time.Second)}, false},
+		{"hours ahead is not a proof", &Actor{ProvedAt: noon.Add(3 * time.Hour)}, false},
 		{"a session saved before ProvedAt existed", &Actor{}, false},
 		{"a machine credential, however fresh", &Actor{Machine: true, ProvedAt: noon}, false},
 		{"no actor", nil, false},
@@ -105,4 +111,16 @@ func TestSessionAuth_CopiesProvedAt(t *testing.T) {
 	got := runSessionAuth(t, st)
 	require.NotNil(t, got)
 	require.True(t, got.ProvedAt.Equal(proved))
+}
+
+// The scheme prefixes and the machine-credential refusal are written once
+// (auth.go says so): a second copy is how the three middlewares that must agree
+// about what "named a credential" means stop agreeing (UXP-13).
+func TestAuthMiddleware_SharesItsSchemeConstantsAndRefusalText(t *testing.T) {
+	b, err := os.ReadFile("auth.go")
+	require.NoError(t, err)
+	src := string(b)
+	require.False(t, strings.Contains(src, "const prefix"), "APIKeyAuth and BearerAuth must use apiKeyScheme and bearerScheme")
+	require.Equal(t, 1, strings.Count(src, "this action requires a signed-in session"),
+		"the machine-credential refusal is written once, by writeSessionRequired")
 }

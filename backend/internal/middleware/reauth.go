@@ -14,8 +14,19 @@ import (
 // A machine credential never has: a key or OAuth client is not the person, and
 // has no proof to be recent. A session saved before ProvedAt existed has a zero
 // value and fails closed.
+//
+// A ProvedAt ahead of now (a server clock stepped back, or a replica running
+// fast) counts as now, never as more: it cannot stretch the window. More than
+// auth.ProofClockSkew ahead is not a proof at all.
 func RecentAuth(a *Actor, now time.Time) bool {
-	return a != nil && !a.Machine && !a.ProvedAt.IsZero() && now.Sub(a.ProvedAt) <= auth.RecentAuthWindow
+	if a == nil || a.Machine || a.ProvedAt.IsZero() {
+		return false
+	}
+	age := now.Sub(a.ProvedAt)
+	if age < -auth.ProofClockSkew {
+		return false
+	}
+	return age <= auth.RecentAuthWindow
 }
 
 // RecentAuthOrRefuse is the step-up rule for a handler that asks only for some

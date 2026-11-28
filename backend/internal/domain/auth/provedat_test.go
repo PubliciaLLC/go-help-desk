@@ -50,7 +50,7 @@ func TestSSOProvedAt(t *testing.T) {
 		asserted time.Time
 		want     time.Time
 	}{
-		{"absent is now", time.Time{}, now},
+		{"absent is zero: no fresh proof (a silent sign-in must not mint one)", time.Time{}, time.Time{}},
 		{"the provider's time", now.Add(-3 * time.Minute), now.Add(-3 * time.Minute)},
 		{"an old provider session keeps its age", now.Add(-48 * time.Hour), now.Add(-48 * time.Hour)},
 		{"never later than now", now.Add(10 * time.Minute), now},
@@ -76,6 +76,8 @@ func TestSSOFresh(t *testing.T) {
 		{"4m59", now.Add(-4*time.Minute - 59*time.Second), true},
 		{"5m01", now.Add(-5*time.Minute - time.Second), false},
 		{"yesterday", now.Add(-24 * time.Hour), false},
+		{"a few seconds ahead is clock skew", now.Add(30 * time.Second), true},
+		{"an hour ahead is not a proof", now.Add(time.Hour), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,6 +96,16 @@ func TestOIDCClaims_AuthenticatedAt(t *testing.T) {
 		{`{"sub":"x","auth_time":1700000000}`, time.Unix(1700000000, 0)},
 		{`{"sub":"x"}`, time.Time{}},
 		{`{"sub":"x","auth_time":0}`, time.Time{}},
+		// RFC 7519 NumericDate may be any JSON number; go-oidc itself accepts
+		// them. A sign-in must never fail because of auth_time.
+		{`{"sub":"x","auth_time":1.7e9}`, time.Unix(1700000000, 0)},
+		{`{"sub":"x","auth_time":1700000000.5}`, time.Unix(1700000000, 0)},
+		{`{"sub":"x","auth_time":"1700000000"}`, time.Time{}},
+		{`{"sub":"x","auth_time":"yesterday"}`, time.Time{}},
+		{`{"sub":"x","auth_time":null}`, time.Time{}},
+		{`{"sub":"x","auth_time":true}`, time.Time{}},
+		{`{"sub":"x","auth_time":[1700000000]}`, time.Time{}},
+		{`{"sub":"x","auth_time":-5}`, time.Time{}},
 	}
 	for _, tc := range cases {
 		var c OIDCClaims

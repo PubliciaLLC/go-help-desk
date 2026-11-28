@@ -19,7 +19,8 @@ import (
 
 // The two Authorization schemes this server authenticates. APIKeyAuth and
 // BearerAuth read them and SessionAuth steps aside for them, so the three
-// agree by sharing the constants.
+// agree by sharing the constants. Any further middleware that reads an
+// Authorization scheme (H6's ConnectionAuth reads Bearer) uses these too.
 const (
 	apiKeyScheme = "ApiKey "
 	bearerScheme = "Bearer "
@@ -206,12 +207,11 @@ func APIKeyAuth(lookup APIKeyAuthFunc, markUsed APIKeyMarkUsedFunc) func(http.Ha
 				return
 			}
 			raw := r.Header.Get("Authorization")
-			const prefix = "ApiKey "
-			if !strings.HasPrefix(raw, prefix) {
+			if !strings.HasPrefix(raw, apiKeyScheme) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			hashed := auth.HashToken(raw[len(prefix):])
+			hashed := auth.HashToken(raw[len(apiKeyScheme):])
 			key, u, err := lookup(r.Context(), hashed)
 			if err != nil {
 				next.ServeHTTP(w, r)
@@ -311,7 +311,7 @@ func DenyMachineCredentials(next http.Handler) http.Handler {
 			return
 		}
 		if a.Machine {
-			apierr.Write(w, http.StatusForbidden, "session_required", "this action requires a signed-in session, not an API key or OAuth client")
+			writeSessionRequired(w)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -361,12 +361,11 @@ func BearerAuth(jwtSecret string, lookup OAuthClientLookupFunc) func(http.Handle
 				return
 			}
 			raw := r.Header.Get("Authorization")
-			const prefix = "Bearer "
-			if !strings.HasPrefix(raw, prefix) {
+			if !strings.HasPrefix(raw, bearerScheme) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			claims, err := auth.VerifyAccessToken(raw[len(prefix):], jwtSecret)
+			claims, err := auth.VerifyAccessToken(raw[len(bearerScheme):], jwtSecret)
 			if err != nil {
 				next.ServeHTTP(w, r)
 				return

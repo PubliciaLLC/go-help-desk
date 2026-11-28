@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"time"
 
@@ -72,8 +73,9 @@ type OIDCClaims struct {
 	AMR amrList `json:"amr"`
 
 	// AuthTime is when the provider authenticated the person, in seconds since
-	// the epoch (OIDC Core 2.). Zero when the provider does not send it.
-	AuthTime int64 `json:"auth_time"`
+	// the epoch (OIDC Core 2.). Zero when the provider does not send it, or
+	// sends something that is not a number: a sign-in never fails because of it.
+	AuthTime authTime `json:"auth_time"`
 }
 
 // AuthenticatedAt is AuthTime as a time, zero when the provider sent none.
@@ -81,7 +83,29 @@ func (c OIDCClaims) AuthenticatedAt() time.Time {
 	if c.AuthTime <= 0 {
 		return time.Time{}
 	}
-	return time.Unix(c.AuthTime, 0)
+	return time.Unix(int64(c.AuthTime), 0)
+}
+
+// authTime reads auth_time as the NumericDate it is (RFC 7519): any JSON
+// number, whole or not, truncated to seconds. Anything else (a string, null, an
+// array) reads as absent rather than as an error. Decoding it as int64 made a
+// token with "auth_time": 1700000000.5, which go-oidc itself accepts, fail every
+// sign-in from that provider with an internal error.
+type authTime int64
+
+func (t *authTime) UnmarshalJSON(b []byte) error {
+	*t = 0
+	// json.Number would also take the string "1700000000"; only a number is one.
+	if len(b) == 0 || (b[0] != '-' && (b[0] < '0' || b[0] > '9')) {
+		return nil
+	}
+	var f float64
+	err := json.Unmarshal(b, &f)
+	if err != nil || f <= 0 || f > math.MaxInt64/2 {
+		return nil
+	}
+	*t = authTime(f)
+	return nil
 }
 
 // amrList accepts amr as the array OIDC Core specifies or as a single string.

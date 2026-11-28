@@ -188,22 +188,41 @@ const (
 	SSOFreshProofWindow = 5 * time.Minute
 )
 
+// ProofClockSkew is how far ahead of this server's clock a proof's time may be
+// and still count: a provider or a replica whose clock runs a little fast is
+// not a reason to refuse a person. Anything further ahead is not a proof.
+const ProofClockSkew = time.Minute
+
 // SSOProvedAt is the ProvedAt of an SSO sign-in: the moment the provider says
 // it authenticated the person (the OIDC auth_time claim, the SAML
-// AuthnInstant), never later than now, and now from a provider that says
-// nothing. A silent sign-in on an old provider session therefore carries the
-// old time and is asked again.
+// AuthnInstant), never later than now, and ZERO from a provider that says
+// nothing (C-02). A silent sign-in on an old provider session therefore carries
+// the old time, and one with no time at all carries none: the session works and
+// the routes that need a proof ask for one. Calling "no time" now would let a
+// borrowed browser with a live provider session mint a fresh proof by simply
+// not asking for re-authentication, on any provider that leaves auth_time out
+// of an ordinary ID token (OIDC Core requires it only when max_age was sent).
+//
+// A caller that has its own reason to call the moment a proof (the password
+// step, a session pending enrolment) sets ProvedAt itself and does not ask
+// here.
 func SSOProvedAt(asserted, now time.Time) time.Time {
-	if asserted.IsZero() || asserted.After(now) {
+	if asserted.IsZero() {
+		return time.Time{}
+	}
+	if asserted.After(now) {
 		return now
 	}
 	return asserted
 }
 
 // SSOFresh reports whether a provider's authentication time is recent enough
-// to answer a re-authentication: present, and at most SSOFreshProofWindow old.
+// to answer a re-authentication: present, at most SSOFreshProofWindow old, and
+// not further ahead of now than ProofClockSkew.
 func SSOFresh(asserted, now time.Time) bool {
-	return !asserted.IsZero() && now.Sub(asserted) <= SSOFreshProofWindow
+	return !asserted.IsZero() &&
+		now.Sub(asserted) <= SSOFreshProofWindow &&
+		asserted.Sub(now) <= ProofClockSkew
 }
 
 // PendingDeadline is the PendingUntil for a session created now that has
