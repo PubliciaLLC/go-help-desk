@@ -12,15 +12,30 @@ info:
     Conventions that hold for every operation except where an operation says
     otherwise, so they are not repeated on each:
 
-    - Every JSON request body is read with a 1 MiB cap. A body over the cap
-      answers 413 request_too_large (components.responses.PayloadTooLarge), and
-      a body that is not JSON answers 400. A JSON body sent under another
-      Content-Type answers 415 unsupported_media_type
-      (components.responses.UnsupportedMediaType). Today only POST
-      /admin/tags and POST /tickets/{id}/tags answer 413; every other JSON
-      route, and every 415, arrives with the JSON decoder change, and until
-      then those routes answer 400 for an oversize body and read any
-      Content-Type.
+    - Every JSON request body is read by one decoder, and what it refuses it
+      refuses the same way on every route, so the operations list these
+      refusals by reference and do not repeat them:
+      a body over 1 MiB answers 413 request_too_large
+      (components.responses.PayloadTooLarge); a body sent under any
+      Content-Type but application/json (parameters such as charset are fine)
+      answers 415 unsupported_media_type
+      (components.responses.UnsupportedMediaType); a field the operation does
+      not take, at any depth, answers 400 unknown_field naming it, because a
+      misspelt field is an error and not a silent no-op; anything after the
+      first JSON value answers 400 bad_request ("unexpected data after the JSON
+      body"); a value of the wrong type answers 400 bad_request naming the
+      field; and a body that is not JSON answers 400 bad_request ("invalid
+      JSON"). A field this file calls accepted and ignored is declared on the
+      operation and never a 400. Duplicate keys are not detected (the last one
+      wins), and keys match fields without regard to case.
+    - An empty body, or one of white space alone (whatever its Content-Type),
+      answers 400 bad_request ("a JSON body is required") on every operation
+      that takes a body, except exactly three, which read it as {}: PATCH
+      /tickets/{id}, POST /tickets/{id}/resolve and POST /guest/resend. Those
+      three mark their request body required: false. Two further routes read a
+      body themselves and keep their own rules, said on the operations: the
+      passkey finish routes (64 KiB, 413 too_large, no media type checked) and
+      the multipart uploads.
     - Every HTTP-level error under /api/ is the one envelope in
       components.schemas.Error, served as application/json: a handler's, the
       authentication middleware's (401 unauthorized, 403 forbidden /
@@ -267,6 +282,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/saml:
     get:
       operationId: getSAMLConfig
@@ -462,6 +481,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/auth/forgot-password:
     post:
       operationId: forgotPassword
@@ -511,6 +534,10 @@ paths:
                     enum: ['If that address has an account, we have emailed it a link to choose a new password.']
         '400':
           $ref: '#/components/responses/BadRequest'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
@@ -565,6 +592,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           description: The link does not work (token_invalid). Sent as application/json.
           content:
@@ -691,6 +722,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /api/v1/auth/local/logout:
@@ -751,6 +786,10 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /api/v1/auth/local/passkey/finish:
@@ -789,6 +828,8 @@ paths:
               type: object
               description: The W3C PublicKeyCredential JSON for an assertion, with binary members base64url-encoded. Not modelled field by field.
       responses:
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '503':
           description: Passkeys are unavailable on this instance (passkeys_unavailable), because BASE_URL cannot be a passkey domain. Sent as application/json.
           content:
@@ -916,6 +957,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/auth/oidc/callback:
     get:
       operationId: oidcCallback
@@ -1313,6 +1358,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           description: The address's domain is not permitted (domain_not_allowed). Sent as application/json.
           content:
@@ -1456,6 +1505,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           description: >-
             token_expired when the token has expired. token_invalid when the token is
@@ -1813,6 +1866,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/setup/status:
     get:
       operationId: setupStatus
@@ -2012,6 +2069,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           description: The database refused the row (internal_error).
           content:
@@ -2085,6 +2146,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           description: The database refused the row (internal_error).
           content:
@@ -2471,6 +2536,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/guest/resend:
     post:
       operationId: guestResend
@@ -2510,6 +2579,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /api/v1/guest/ticket:
@@ -2720,6 +2793,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /api/v1/me:
@@ -2877,6 +2954,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/me/api-keys/scopes:
     get:
       operationId: listMyAPIKeyScopes
@@ -2995,6 +3076,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/me/appearance:
     patch:
       operationId: updateAppearance
@@ -3005,7 +3090,7 @@ paths:
         for every account). It belongs to the account, so it follows the person to other devices. It is a
         display preference: it is not audited, it does not change `updated_at`, and no administrator route
         can set it. An API key or OAuth client has no screen to look at, so both are refused (403).
-        A missing, null, non-string or unknown `theme` is 400 `invalid_theme`. Other keys are ignored.
+        A missing, null, non-string or unknown `theme` is 400 `invalid_theme`. Any other key is 400 `unknown_field`, and so is no body at all (400 `bad_request`).
         Answers with the account as saved.
       tags: ['Account']
       x-ghd-handler: handleUpdateAppearance
@@ -3037,6 +3122,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/me/mfa/enroll:
     post:
       operationId: mfaEnrollStart
@@ -3133,6 +3222,10 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /api/v1/me/passkeys:
@@ -3205,6 +3298,8 @@ paths:
                 The W3C PublicKeyCredential attestation JSON, with binary members base64url-encoded. Not
                 modelled field by field.
       responses:
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '503':
           description: Passkeys are unavailable on this instance (passkeys_unavailable), because BASE_URL cannot be a passkey domain. Sent as application/json.
           content:
@@ -3390,6 +3485,10 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '404':
@@ -3712,6 +3811,8 @@ paths:
             days (and an hour, for a clock change) apart; the message names the
             limit. `invalid_date_range` when q is sent with a from later than to.
             Without q any range is allowed, and a reversed one answers an empty page.
+            `invalid_limit` for a limit that is not a whole number or is below 1,
+            `invalid_offset` for an offset that is not a whole number or is below 0.
           content:
             application/json:
               schema:
@@ -4024,6 +4125,9 @@ paths:
             before created_before` (and the same for updated); `too many <param> values
             (max 20)`; `requester must be 2 to 254 characters`; `invalid sort` or `invalid
             order`; `SLA tracking is off` for sla or sort=sla while tracking is off.
+            `invalid_limit` for a limit that is not a whole number or is below 1,
+            `invalid_offset` for an offset that is not a whole number or is below 0
+            (before 1.3.0 both fell back to the default).
           content:
             application/json:
               schema:
@@ -4269,6 +4373,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /api/v1/tickets/fields:
@@ -4564,6 +4672,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/tickets/{id}/audit:
     parameters:
       - $ref: '#/components/parameters/TicketRef'
@@ -5071,6 +5183,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/tickets/{id}/follow-up:
     parameters:
       - $ref: '#/components/parameters/TicketRef'
@@ -5340,6 +5456,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/tickets/{id}/links/{targetId}/{linkType}:
     parameters:
       - $ref: '#/components/parameters/TicketRef'
@@ -5614,6 +5734,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/tickets/{id}/resolve:
     parameters:
       - $ref: '#/components/parameters/TicketRef'
@@ -5687,6 +5811,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/tickets/{id}/tags:
     parameters:
       - $ref: '#/components/parameters/TicketRef'
@@ -5782,7 +5910,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Tag'
         '400':
-          description: "`invalid_body`: the body is not valid JSON. `bad_request`: the name is empty or blank."
+          description: "`bad_request`: the name is empty or blank, or the body is not valid JSON (the decoder's refusals are `unknown_field`, below the shared 413 and 415)."
           content:
             application/json:
               schema:
@@ -6485,6 +6613,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/settings/icon:
     get:
       operationId: getSiteIcon
@@ -6646,6 +6778,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           description: The icon could not be saved (storage_error).
           content:
@@ -7576,6 +7712,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/api-keys/{id}:
     parameters:
       - name: id
@@ -7807,6 +7947,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/groups/{id}:
     parameters:
       - name: id
@@ -7918,6 +8062,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteGroup
       summary: Delete a group.
@@ -8059,6 +8207,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/groups/{id}/members/{userId}:
     parameters:
       - name: id
@@ -8217,6 +8369,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: removeGroupScope
       summary: Remove a category or type scope from a group.
@@ -8269,6 +8425,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/oauth-clients:
     get:
       operationId: listOAuthClients
@@ -8387,6 +8547,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/oauth-clients/{id}/rotate-secret:
     parameters:
       - name: id
@@ -8612,6 +8776,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: uninstallPlugin
       summary: Uninstall a plugin (not implemented).
@@ -8703,12 +8871,14 @@ paths:
         auth_type says how an account signs in, read off the credentials it
         holds (see AdminUserSummary).
 
-        Without page, the answer is the newest 200 accounts, newest first, and
-        nothing else changes it. limit, offset, q, role and service_account are ignored in that
-        mode, as they always were, so an instance with more than 200 accounts
-        shows only the first 200.
+        Always paged. Without page, the answer is page 1 at the default per_page
+        of 50, newest first, with X-Total-Count; nothing else in the query is
+        read in that mode (limit, offset, q, role, service_account and per_page
+        do nothing, as limit and offset never did), so a client that wants more
+        asks for page, and for per_page up to 200. Before 1.3.0 the answer was the
+        newest 200 in one call.
 
-        With page (1-based) the list is paged: per_page accounts (default 50, at
+        With page (1-based): per_page accounts (default 50, at
         most 200; a larger value is clamped), newest first. q keeps accounts
         whose email or display name contains it, ignoring case; % and _ match
         themselves. role keeps one role. service_account=true keeps only service
@@ -8729,14 +8899,14 @@ paths:
         - name: page
           in: query
           required: false
-          description: Turns paging on. 1-based.
+          description: 1-based. Without it the answer is page 1 at the default per_page, and nothing else in the query is read.
           schema:
             type: integer
             minimum: 1
         - name: per_page
           in: query
           required: false
-          description: Accounts per page. Only read when page is sent.
+          description: Accounts per page. Ignored unless page is sent.
           schema:
             type: integer
             minimum: 1
@@ -8745,13 +8915,13 @@ paths:
         - name: q
           in: query
           required: false
-          description: Substring of email or display name. Only read when page is sent.
+          description: Substring of email or display name. Ignored unless page is sent.
           schema:
             type: string
         - name: role
           in: query
           required: false
-          description: Only this role. Only read when page is sent.
+          description: Only this role. Ignored unless page is sent.
           schema:
             type: string
             enum: [admin, staff, user]
@@ -8762,20 +8932,20 @@ paths:
             true keeps only service accounts (the identities OAuth clients act as),
             false keeps only people, absent or empty keeps everyone. X-Total-Count
             counts the filtered list. Any other value is refused with 400
-            bad_request. Only read when page is sent.
+            bad_request. Ignored unless page is sent.
           schema:
             type: string
             enum: ['true', 'false']
       responses:
         '200':
           description: >-
-            Up to 200 accounts (unpaged) or one page. An empty array when there
-            are none.
+            One page of accounts (page 1 of 50 when page is not sent). An empty
+            array when there are none.
           headers:
             X-Total-Count:
               description: >-
-                Paged mode only. How many accounts match q and role, across all
-                pages.
+                Always sent. How many accounts match q, role and service_account,
+                across all pages.
               schema:
                 type: integer
           content:
@@ -8869,6 +9039,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/users/{id}:
     parameters:
       - name: id
@@ -9026,6 +9200,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteUser
       summary: Delete a user.
@@ -9297,6 +9475,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           description: >-
             sessions_not_ended: the password was reset but the account's sessions could not be
@@ -9432,6 +9614,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: revertEmailTemplate
       summary: Revert an email template to the default.
@@ -9507,6 +9693,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/email-templates/{name}/test:
     parameters:
       - name: name
@@ -9520,8 +9710,8 @@ paths:
       description: >-
         Administrators only, in a signed-in session (second factor required). Mails the draft, or the saved text when the body has
         neither subject nor body, to the signed-in administrator's own address and
-        nowhere else: the request carries no recipient, and any field that looks like one
-        is ignored. The subject starts with "[Test] ". Sent during the request. At most
+        nowhere else: the request carries no recipient, and a field that looks like one
+        (to, recipient, email) is refused with 400 unknown_field. The subject starts with "[Test] ". Sent during the request. At most
         5 per 10 minutes per administrator (429 rate_limited with Retry-After). An invalid
         draft is 400 invalid_template; email not set up is 503 email_not_configured; a
         failure of the mail relay is 502 send_failed with the relay's message. The audit
@@ -9534,7 +9724,7 @@ paths:
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
@@ -9570,6 +9760,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '502':
@@ -9720,6 +9914,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/webhooks/{id}:
     parameters:
       - name: id
@@ -9823,6 +10021,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteWebhook
       summary: Delete a webhook.
@@ -10112,6 +10314,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/categories/{id}:
     parameters:
       - name: id
@@ -10211,6 +10417,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteCategory
       summary: Delete a category.
@@ -10362,6 +10572,10 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/categories/{id}/fields/{assignmentId}:
     parameters:
       - name: id
@@ -10427,6 +10641,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteCategoryFieldAssignment
       summary: Remove a custom-field assignment from a category.
@@ -10546,6 +10764,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/categories/{id}/types/{typeId}:
     parameters:
       - name: id
@@ -10568,7 +10790,7 @@ paths:
         Administrators only (second factor required).
         Partial update of the type identified by typeId. An absent field is unchanged,
         and active set to false archives the type. The category of a type cannot be
-        changed here, so a category_id in the body is ignored. A type that is not in
+        changed here, so a category_id in the body is accepted and ignored. A type that is not in
         the category named by {id} answers 404 not_found. The name is trimmed, as on
         create, and the response is the saved row. An empty or whitespace-only
         name is refused with 400 bad_request, and an unknown type answers 404
@@ -10620,6 +10842,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteType
       summary: Delete a type.
@@ -10765,6 +10991,10 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/categories/{id}/types/{typeId}/fields/{assignmentId}:
     parameters:
       - name: id
@@ -10833,6 +11063,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteTypeFieldAssignment
       summary: Remove a custom-field assignment from a type.
@@ -10961,6 +11195,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}:
     parameters:
       - name: id
@@ -10989,7 +11227,7 @@ paths:
         Administrators only (second factor required).
         Partial update of the item identified by itemId. An absent field is unchanged,
         and active set to false archives the item. The type of an item cannot be
-        changed here, so a type_id in the body is ignored. An item that is not in the
+        changed here, so a type_id in the body is accepted and ignored. An item that is not in the
         type named by {typeId}, or a type that is not in the category named by {id},
         answers 404 not_found. The name is trimmed, as on create, and the response is
         the saved row. An empty or whitespace-only name is refused with 400
@@ -11041,6 +11279,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteItem
       summary: Delete an item.
@@ -11192,6 +11434,10 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields/{assignmentId}:
     parameters:
       - name: id
@@ -11266,6 +11512,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteItemFieldAssignment
       summary: Remove a custom-field assignment from an item.
@@ -11391,6 +11641,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/custom-fields/{id}:
     parameters:
       - name: id
@@ -11509,6 +11763,10 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/custom-fields/order:
     put:
       operationId: reorderFieldDefs
@@ -11562,6 +11820,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/custom-fields/{id}/assignments:
     parameters:
       - name: id
@@ -11733,6 +11995,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/sla/policies/{id}:
     parameters:
       - name: id
@@ -11806,6 +12072,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteSLAPolicy
       summary: Delete an SLA policy.
@@ -11917,6 +12187,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/statuses/{id}:
     parameters:
       - name: id
@@ -12001,6 +12275,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteStatus
       summary: Delete a custom ticket status.
@@ -12104,8 +12382,8 @@ components:
       required: false
       description: >-
         Page size, at most 200. A larger value is not refused: the server
-        clamps it to 200. Non-numeric or non-positive values are ignored and
-        the default is used.
+        clamps it to 200. A value that is not a whole number, or is below 1, is refused
+        with 400 invalid_limit. Left out, or sent empty, it is 100.
       schema:
         type: integer
         default: 100
@@ -12113,7 +12391,7 @@ components:
       name: offset
       in: query
       required: false
-      description: Rows to skip. Non-numeric or negative values are ignored (0 used); values above 2147483647 are clamped.
+      description: Rows to skip. A value that is not a whole number, or is negative, is refused with 400 invalid_offset; left out, or sent empty, it is 0; values above 2147483647 are clamped.
       schema:
         type: integer
         default: 0
@@ -14386,7 +14664,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     BadRequest:
-      description: Malformed body, path id or query value (`bad_request`, `invalid_id`, `invalid_body` and similar).
+      description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take).
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}

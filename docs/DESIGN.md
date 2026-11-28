@@ -448,7 +448,7 @@ Three roles: **Admin**, **Staff**, **User**
 | **Staff** | Create tickets. View/edit/assign tickets within their scope (see [Groups & Scope](#groups--scope)). Search tickets by tracking number, subject, or description keywords. Jump directly to any ticket by tracking number or UUID. Assign tickets to any staff member or group. Add and remove tags on tickets. |
 | **User** | Create tickets. View their own tickets. Reply to and attach files to their own tickets until they are Closed; a Closed ticket is read-only to them (see [Closed is terminal](#closed-is-terminal-and-read-only)). Reopen a Resolved ticket by replying within a configurable window (admin setting: "Users can reopen tickets for X days after resolution"); the ticket is flagged, raised one priority level the first time, and its SLA starts over (see the Ticket Lifecycle). |
 
-**Admin → Roles** is a read-mostly page: it shows the three roles with a one-line description each and, under each, the users who hold it, with a dropdown that changes a user's role (`PATCH /admin/users/{id}`, the same call the user page makes). It does not define permissions; the roles are fixed. The dropdown is disabled on administrator rows (demote an administrator from their user page) and it shows the first 200 accounts only: it calls `GET /admin/users?page=1&per_page=200` (the largest page; before 1.3.0's hardening it called the endpoint without `page`, which now answers 50).
+**Admin → Roles** is a read-mostly page: it shows the three roles with a one-line description each and, under each, the users who hold it, with a dropdown that changes a user's role (`PATCH /admin/users/{id}`, the same call the user page makes). It does not define permissions; the roles are fixed. The dropdown is disabled on administrator rows (demote an administrator from their user page) and it pages: it calls `GET /admin/users?page=N&per_page=200` (the largest page) and, past 200 accounts, shows "Showing a-b of N" with Previous and Next (before 1.3.0's hardening it called the endpoint without `page`, which now answers 50).
 
 **Custom admin-defined roles (v3):** admins will be able to define additional roles and grant a curated set of permissions (e.g., "Tier 1 Agent" with ticket read/reply but no assignment rights). The three built-in roles remain as defaults and cannot be removed. Permissions are stored as discrete capability flags rather than hardcoded in code, with the built-in roles expressed as preset bundles so existing behavior is preserved.
 
@@ -6489,14 +6489,21 @@ longer write "invalid JSON" for every kind of failure:
 
 - `Content-Type` must be `application/json` (parameters such as `charset`
   allowed) when the body is not empty, or `415 unsupported_media_type`. An empty
-  body with no `Content-Type` is still an empty body, for the routes that take
-  one (`POST /tickets/{id}/resolve`, `POST /guest/resend`). The SPA always sends
+  body, or white space alone, is an empty body whatever its `Content-Type`
+  (nothing is read, so no type is named), and an empty body is `400 bad_request`
+  "a JSON body is required" except on exactly three routes, which read it as `{}`:
+  `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`
+  (`PATCH /me/appearance` is not one of them). The SPA always sends
   `application/json`; multipart uploads never come here; `POST /auth/oauth/token`
-  has its own reader (below).
+  has its own reader (below): until WP-H lands it reads JSON only, through this
+  same decoder (a form post is `415`, and a JSON `scope` is `400 unknown_field`
+  until H declares it), so no release goes out between the two.
 - Over 1 MiB is `413 request_too_large`, as on MCP, not `400`.
 - An unknown field is `400 unknown_field` naming it (nested objects included),
   and anything after the first JSON value is `400 bad_request` ("unexpected
-  data after the JSON body"). Before, both were ignored: a misspelt field was a
+  data after the JSON body"). A value of the wrong type is `400 bad_request`
+  naming the field and what it must be (`"name" must be a string`); a body that
+  is not JSON at all is "invalid JSON". Before, both were ignored: a misspelt field was a
   silent no-op, the same failure `unknown_setting` was introduced to stop for
   settings (#421). It ships in 1.3.0: a review compared every body the SPA
   (113 calls), the screenshot seeder, the CI smoke test and the OpenAPI file
@@ -6507,21 +6514,37 @@ longer write "invalid JSON" for every kind of failure:
   its behaviour stays "ignored" and never becomes a 400. Declared this way:
   the signup form's `password` and `display_name`; the guest create form's
   `priority`, `type_id` and `item_id` (where the catalogue rules of #711 do not
-  already read them) and the guest reply's `internal`. Refused from now on,
+  already read them), the guest reply's `internal`, a `category_id` in the body of
+  `PATCH /admin/categories/{id}/types/{typeId}` and a `type_id` in the body of
+  the matching item `PATCH` (a type or an item never moves). All are marked in
+  the code `accepted and ignored since 1.3.0`. Refused from now on,
   because silently ignoring them hid a mistake: an unknown email-preference
   switch on `PATCH /me/email-preferences`, recipient fields (`to`,
-  `recipient`, `email`) on the email-template test send, and `theme` on an
-  administrator's `PATCH /admin/users/{id}` (a person's own choice).
+  `recipient`, `email`) on the email-template test send, `theme` on an
+  administrator's `PATCH /admin/users/{id}` (a person's own choice), any key but
+  `theme` on `PATCH /me/appearance`, `revoke_api_keys` on a person's own
+  `PATCH /me/password` (it belongs to the administrator's reset) and `expires_at`
+  on `POST /admin/oauth-clients` (a client has no expiry).
 - Duplicate keys are not detected; the last one wins, as Go's decoder does.
-  This is recorded, not fixed.
+  Keys are also matched to declared fields without regard to case, and Unicode
+  case folding applies (`"SCOPES"`, and `"ſcopes"` with U+017F, reach `scopes`),
+  so a proxy or WAF that matches keys exactly would disagree with the server
+  about what a body says. Only declared fields can match, so this cannot set
+  anything a handler does not read; a map target (the settings PATCH, the
+  custom-field values PUT) keeps its keys exact. This is recorded, not fixed.
 - `GET /tickets` and `GET /admin/audit` refuse a `limit` or `offset` that is not
   a whole number, a `limit` below 1 and an `offset` below 0 (`400 invalid_limit`,
-  `400 invalid_offset`), as MCP already refuses them. A `limit` above the
-  maximum is still clamped, on both.
+  `400 invalid_offset`). A `limit` above the maximum is still clamped. MCP's list
+  tools do not do the same today: they refuse only a `limit` or `offset` that is
+  not a number and clamp the rest; whether the two agree is for the MCP parity
+  work (H3-H5) to decide.
 - `GET /admin/users` without `page` is paged too (C-14): it answers as
   `page=1&per_page=50`, with `X-Total-Count`, instead of the newest 200 in one
-  answer. A `users:read` key no longer reads 200 addresses in a call; the Roles
-  page asks for `per_page=200` explicitly and still shows its first 200.
+  answer. A `users:read` key no longer reads 200 addresses in a call. The SPA's three
+  readers say what they want: the Roles page pages 200 at a time and shows
+  "n of N", the group member picker reads every page of staff and administrators,
+  and the dashboard's By Client list reads `role=user` 50 at a time with a "Show
+  more clients" button.
 - **Not done, deliberately (C-12):** no `ETag`/`If-Match` on `PATCH` and no
   idempotency key on creates. Both need a version or key on every resource and
   a client that sends it; no lost update or duplicate create has been reported,

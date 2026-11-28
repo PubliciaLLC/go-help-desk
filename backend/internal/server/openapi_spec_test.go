@@ -1565,3 +1565,75 @@ func TestOpenAPISpec_TicketListViews(t *testing.T) {
 		}
 	})
 }
+
+// Every JSON request body goes through decodeJSON, which answers 413 over
+// 1 MiB and 415 unless the body is application/json (C-12), so every operation
+// with one lists both, by reference to the shared responses. A route added
+// without them fails here and not in a client's surprise.
+func TestOpenAPISpec_JSONBodiesListTheDecodersRefusals(t *testing.T) {
+	doc := loadSpec(t)
+	want := map[string]string{
+		"413": "#/components/responses/PayloadTooLarge",
+		"415": "#/components/responses/UnsupportedMediaType",
+	}
+	// The WebAuthn library reads these two itself: 64 KiB, answered 413 too_large
+	// (documented on the operation), and no media type is checked.
+	ownReader := map[string]bool{
+		"POST /api/v1/me/passkeys/register/finish": true,
+		"POST /api/v1/auth/local/passkey/finish":   true,
+	}
+	checked := 0
+	for key, o := range doc.ops {
+		if ownReader[key] {
+			continue
+		}
+		body, _ := o.op["requestBody"].(map[string]any)
+		content, _ := body["content"].(map[string]any)
+		if _, ok := content["application/json"]; !ok {
+			continue
+		}
+		checked++
+		resp, _ := o.op["responses"].(map[string]any)
+		for code, ref := range want {
+			r, _ := resp[code].(map[string]any)
+			if r["$ref"] != ref {
+				t.Errorf("%s: responses %s must be {$ref: %s}, got %v", o, code, ref, resp[code])
+			}
+		}
+	}
+	if checked < 50 {
+		t.Fatalf("only %d operations with a JSON request body; the spec did not load as expected", checked)
+	}
+}
+
+// A request body is required on every operation but the three that read an
+// empty body as {} (decodeOptionalJSON): there, and only there, it is optional.
+func TestOpenAPISpec_RequestBodyIsRequiredExceptOnThreeRoutes(t *testing.T) {
+	doc := loadSpec(t)
+	optional := map[string]bool{
+		"PATCH /api/v1/tickets/{id}":        true,
+		"POST /api/v1/tickets/{id}/resolve": true,
+		"POST /api/v1/guest/resend":         true,
+	}
+	for key, o := range doc.ops {
+		body, ok := o.op["requestBody"].(map[string]any)
+		if !ok {
+			continue
+		}
+		content, _ := body["content"].(map[string]any)
+		if _, isJSON := content["application/json"]; !isJSON {
+			continue
+		}
+		required, _ := body["required"].(bool)
+		if optional[key] && required {
+			t.Errorf("%s: its body is optional (an empty body is {})", o)
+		}
+		if !optional[key] && !required {
+			t.Errorf("%s: its body is required (an empty body is 400)", o)
+		}
+		delete(optional, key)
+	}
+	for key := range optional {
+		t.Errorf("%s is not an operation with a JSON body", key)
+	}
+}
