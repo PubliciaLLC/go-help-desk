@@ -45,3 +45,11 @@ func (s *Store) Redeem(ctx context.Context, tokenHash, passwordHash string) (uui
 	}
 	return id, nil
 }
+
+func (s *Store) IsLive(ctx context.Context, tokenHash string) (bool, error) {
+	live, err := s.q.PasswordResetTokenIsLive(ctx, tokenHash)
+	if err != nil {
+		return false, fmt.Errorf("checking password reset token: %w", err)
+	}
+	return live, nil
+}

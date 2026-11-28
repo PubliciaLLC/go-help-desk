@@ -86,8 +86,18 @@ INSERT INTO oauth_clients (id, client_id, hashed_secret, name, scopes, created_a
 VALUES (sqlc.arg(id), sqlc.arg(client_id), sqlc.arg(hashed_secret), sqlc.arg(name), sqlc.arg(scopes),
         sqlc.arg(created_at), sqlc.arg(user_id));
 
--- name: GetOAuthClientByClientID :one
-SELECT * FROM oauth_clients WHERE client_id = $1;
+-- name: TouchOAuthClient :exec
+-- Stamps a client's use: a token was issued to it. Best effort at the caller; the
+-- column is only there so an administrator can find an integration nobody uses.
+--
+-- clock_timestamp(), not now(): now() is the start of the transaction, and one
+-- clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a
+-- client that polls for tokens is not a row lock a second; a minute is far
+-- finer than anyone reading "last used" needs. The first use always writes.
+UPDATE oauth_clients
+SET last_used_at = clock_timestamp()
+WHERE id = $1
+  AND (last_used_at IS NULL OR last_used_at < clock_timestamp() - interval '1 minute');
 
 -- name: GetOAuthClientWithUser :one
 -- The client and the service user it acts as, in one round trip: BearerAuth

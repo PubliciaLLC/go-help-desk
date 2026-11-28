@@ -167,13 +167,14 @@ type NotificationOutbox struct {
 }
 
 type OauthClient struct {
-	ID           uuid.UUID `json:"id"`
-	ClientID     string    `json:"client_id"`
-	HashedSecret string    `json:"hashed_secret"`
-	Name         string    `json:"name"`
-	Scopes       []string  `json:"scopes"`
-	CreatedAt    time.Time `json:"created_at"`
-	UserID       uuid.UUID `json:"user_id"`
+	ID           uuid.UUID    `json:"id"`
+	ClientID     string       `json:"client_id"`
+	HashedSecret string       `json:"hashed_secret"`
+	Name         string       `json:"name"`
+	Scopes       []string     `json:"scopes"`
+	CreatedAt    time.Time    `json:"created_at"`
+	UserID       uuid.UUID    `json:"user_id"`
+	LastUsedAt   sql.NullTime `json:"last_used_at"`
 }
 
 type PasswordResetToken struct {
@@ -188,9 +189,10 @@ type PendingRegistration struct {
 	Email        string         `json:"email"`
 	DisplayName  sql.NullString `json:"display_name"`
 	PasswordHash sql.NullString `json:"password_hash"`
-	Token        uuid.UUID      `json:"token"`
+	Token        uuid.NullUUID  `json:"token"`
 	ExpiresAt    time.Time      `json:"expires_at"`
 	CreatedAt    time.Time      `json:"created_at"`
+	TokenHash    sql.NullString `json:"token_hash"`
 }
 
 type Plugin struct {

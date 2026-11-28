@@ -42,8 +42,12 @@ type Querier interface {
 	// WHICH rule refused them. This one is what binds.
 	AdoptUserByOIDCSubject(ctx context.Context, arg AdoptUserByOIDCSubjectParams) (uuid.UUID, error)
 	AnyAttachmentExists(ctx context.Context) (bool, error)
+	AnyCategoryExists(ctx context.Context) (bool, error)
 	// ── Usage ─────────────────────────────────────────────────────────────────────
 	AnyCustomFieldValue(ctx context.Context, fieldDefID uuid.UUID) (bool, error)
+	// Every row, disabled and deleted accounts included: setup never reopens (see
+	// CountAllUsers).
+	AnyUserExists(ctx context.Context) (bool, error)
 	// Which level of a classification being NEWLY picked is archived: 'category',
 	// 'type', 'item', or '' when none is. Highest level first, so a ticket aimed at
 	// an archived category is told about the category, not the type under it.
@@ -578,7 +582,6 @@ type Querier interface {
 	// record gets one back, so the new clock resumes where the last one ran.
 	GetLatestSupersededSLARecord(ctx context.Context, ticketID uuid.UUID) (SlaRecord, error)
 	GetMFALock(ctx context.Context, id uuid.UUID) (GetMFALockRow, error)
-	GetOAuthClientByClientID(ctx context.Context, clientID string) (OauthClient, error)
 	// The client as it is while its delete is written, for the audit entry that
 	// says what was removed. FOR UPDATE so a concurrent delete waits, and the entry
 	// cannot describe a client the other delete already took.
@@ -592,10 +595,14 @@ type Querier interface {
 	// comes back for the caller to judge.
 	GetOAuthClientWithUser(ctx context.Context, clientID string) (GetOAuthClientWithUserRow, error)
 	// The send-time read for a queued verification email (#348): the row is read
-	// when the mail goes out, so the token and address are the current ones and
-	// the token is never copied into the outbox.
+	// when the mail goes out, so the address is the current one and no token is
+	// ever copied into the outbox.
 	GetPendingRegistrationByID(ctx context.Context, id uuid.UUID) (PendingRegistration, error)
-	GetPendingRegistrationByToken(ctx context.Context, token uuid.UUID) (PendingRegistration, error)
+	// The legacy lookup, for a link mailed before 1.3.0 (its UUID). Only a row with
+	// no hash: a hashed row's link is the hash.
+	// DELETE AFTER 2027-01-31 with the token column.
+	GetPendingRegistrationByToken(ctx context.Context, token uuid.NullUUID) (PendingRegistration, error)
+	GetPendingRegistrationByTokenHash(ctx context.Context, tokenHash sql.NullString) (PendingRegistration, error)
 	// The names behind a ticket's classification and holder, for a Slack or Teams
 	// ticket.created message: one statement, one round trip, whatever is set. A
 	// NULL id, a row that is gone and a deleted account all read as '' and the
@@ -1098,6 +1105,10 @@ type Querier interface {
 	// Locks the row (if any) so the audit entry's "before" is the row this
 	// transaction then replaces. Taken after LockEmailTemplateName.
 	LockEmailTemplateOverride(ctx context.Context, name string) (EmailTemplateOverride, error)
+	// Serialises first-run setup (C-16). A transaction-scoped advisory lock: the
+	// second of two requests at the same moment waits here until the first commits,
+	// then finds a user and answers 409. Released at commit or rollback.
+	LockFirstRunSetup(ctx context.Context) error
 	// Locks the group row so nothing can be assigned to it until the transaction
 	// ends. A ticket's assignee_group_id takes a share lock on the group it names,
 	// and this conflicts with that. Without it a ticket assigned between
@@ -1137,6 +1148,19 @@ type Querier interface {
 	// earlier entry marks nothing. attempts is left alone: a drop is not an attempt.
 	MarkWebhookDeliveryDropped(ctx context.Context, arg MarkWebhookDeliveryDroppedParams) error
 	NextTicketSeq(ctx context.Context) (int64, error)
+	// Whether there is an unexpired link for this hash, without spending it: the
+	// check Reset makes before it pays for a bcrypt hash, so an anonymous caller
+	// with a made-up link costs one indexed read (C-05).
+	//
+	// It speaks for the LINK and only the link: the hash and the deadline, the two
+	// conditions RedeemPasswordResetToken's first CTE puts on it. Not the account.
+	// A link for an account that was disabled, deleted or left without a password
+	// must still reach Redeem, which spends it whether or not the account can take
+	// the change; judging the account here would leave that link in the table, to
+	// work again if the account came back inside its 30 minutes. Redeem still
+	// decides, atomically; this only lets a link that cannot work at all stop
+	// early.
+	PasswordResetTokenIsLive(ctx context.Context, tokenHash string) (bool, error)
 	// Keeps the newest keep_n deliveries of one hook (#448).
 	PruneWebhookDeliveries(ctx context.Context, arg PruneWebhookDeliveriesParams) error
 	// A signed-in administrator vouching for a hook a key made: clears the link.
@@ -1163,7 +1187,9 @@ type Querier interface {
 	//
 	// The link is deleted whether or not the account can take the change, so a
 	// link for an account that was disabled or deleted after the mail went out is
-	// spent and does nothing. No row back means the link did not work for any
+	// spent and does nothing. That holds through Reset too: its IsLive check
+	// (PasswordResetTokenIsLive) looks at the link alone, so such a link reaches
+	// this statement and is spent here. No row back means the link did not work for any
 	// reason: unknown, used, replaced, expired, or an account that cannot have its
 	// password set. The caller does not tell those apart.
 	//
@@ -1318,6 +1344,10 @@ type Querier interface {
 	// Replaces the client's secret hash (#622). The caller holds the row's lock
 	// (GetOAuthClientForUpdate), so the entry it writes describes this write.
 	SetOAuthClientSecret(ctx context.Context, arg SetOAuthClientSecretParams) (int64, error)
+	// Makes the hash the registration's one live link, at the moment the mail is
+	// about to be sent. No row back: the registration is gone or expired, and
+	// nothing is mailed.
+	SetPendingRegistrationTokenHash(ctx context.Context, arg SetPendingRegistrationTokenHashParams) (int64, error)
 	// Addressed by the RECORD's id, not the ticket's (#623). The caller read that
 	// record, computed its elapsed time from its clock and its targets from its
 	// policy, and the reading means nothing on any other record. A re-match
@@ -1546,6 +1576,14 @@ type Querier interface {
 	// First use stamps the row. Separate from the lookup so a read of the ticket
 	// is not also a write on the hot path when the column is already set.
 	TouchGuestAccessToken(ctx context.Context, tokenHash string) error
+	// Stamps a client's use: a token was issued to it. Best effort at the caller; the
+	// column is only there so an administrator can find an integration nobody uses.
+	//
+	// clock_timestamp(), not now(): now() is the start of the transaction, and one
+	// clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a
+	// client that polls for tokens is not a row lock a second; a minute is far
+	// finer than anyone reading "last used" needs. The first use always writes.
+	TouchOAuthClient(ctx context.Context, id uuid.UUID) error
 	// Records a successful assertion: the counter the authenticator reported, and
 	// when it was last used.
 	//
@@ -1655,6 +1693,10 @@ type Querier interface {
 	// No password (#360) and no display name (#374): both are chosen at
 	// verification, so a second signup for the same address can only re-issue
 	// the link, never choose anything the account will get.
+	//
+	// No token either (C-17): the link's token is made when the mail is sent
+	// (SetPendingRegistrationTokenHash). A repeat signup clears both columns, so
+	// the older link, legacy or hashed, stops working at once.
 	UpsertPendingRegistration(ctx context.Context, arg UpsertPendingRegistrationParams) (PendingRegistration, error)
 	// The lifetime is a duration in seconds, not a timestamp, so that expires_at is
 	// computed by the database — from clock_timestamp(), not now().

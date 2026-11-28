@@ -202,3 +202,40 @@ func TestLoad_AuthThrottleDelay(t *testing.T) {
 		})
 	}
 }
+
+// SETUP_TOKEN guards the one window in which anybody who reaches the port can
+// become the administrator, and a guess costs nothing (the token is checked
+// before any hashing), so a short one is refused rather than trusted.
+func TestLoad_SetupTokenMinimumLength(t *testing.T) {
+	cases := []struct {
+		name    string
+		value   string
+		wantErr bool
+	}{
+		{name: "unset is allowed", value: ""},
+		{name: "16 characters is accepted", value: "0123456789abcdef"},
+		{name: "a long random value is accepted", value: "k3J9xQw2LmPz8Vt4Rn7YbHs1Dc6Fa0Ug"},
+		{name: "15 characters is refused", value: "0123456789abcde", wantErr: true},
+		{name: "four characters are refused", value: "qzqz", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://user:pass@localhost/db")
+			t.Setenv("BASE_URL", "https://helpdesk.example.com")
+			t.Setenv("SESSION_SECRET", "s")
+			t.Setenv("JWT_SECRET", "j")
+			t.Setenv("SETUP_TOKEN", tc.value)
+
+			cfg, err := config.Load()
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "SETUP_TOKEN", "the error names the variable")
+				require.Contains(t, err.Error(), "16")
+				require.NotContains(t, err.Error(), tc.value, "the value is not echoed")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.value, cfg.SetupToken)
+		})
+	}
+}

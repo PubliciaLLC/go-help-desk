@@ -316,6 +316,7 @@ var readsOfARequestBody = map[string]string{
 	"handler_attachments.go:storeUploadedAttachment": "multipart upload, never JSON; its own size cap",
 	"handler_logo.go:handleUploadLogo":               "multipart upload, never JSON; its own size cap",
 	"handler_site_icon.go:handleUploadSiteIcon":      "multipart upload, never JSON; its own size cap",
+	"handler_oauth_token.go:readTokenRequest":        "the token endpoint's form branch (RFC 6749 clients send a form): read under its own 64 KiB cap with its own 413; its JSON branch is decodeJSON",
 	"handler_passkeys.go:capPasskeyBody":             "the WebAuthn library parses the body; capped at 64 KiB here, and no media type is checked (the origin guard stops a cross-site text/plain post)",
 }
 

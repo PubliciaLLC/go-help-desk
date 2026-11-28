@@ -274,20 +274,12 @@ func (s *Store) CreateOAuthClient(ctx context.Context, c auth.OAuthClient) error
 	})
 }
 
-func (s *Store) GetByClientID(ctx context.Context, clientID string) (auth.OAuthClient, error) {
-	r, err := s.q.GetOAuthClientByClientID(ctx, clientID)
-	if err != nil {
-		return auth.OAuthClient{}, fmt.Errorf("getting OAuth client %q: %w", clientID, err)
+// TouchOAuthClient stamps the client's last use: a token was issued to it.
+func (s *Store) TouchOAuthClient(ctx context.Context, id uuid.UUID) error {
+	if err := s.q.TouchOAuthClient(ctx, id); err != nil {
+		return fmt.Errorf("recording OAuth client use: %w", err)
 	}
-	return auth.OAuthClient{
-		ID:           r.ID,
-		ClientID:     r.ClientID,
-		HashedSecret: r.HashedSecret,
-		Name:         r.Name,
-		Scopes:       r.Scopes,
-		CreatedAt:    r.CreatedAt,
-		UserID:       r.UserID,
-	}, nil
+	return nil
 }
 
 // OAuthClientNameForUser returns the name of the client a service user belongs
@@ -333,6 +325,9 @@ func (s *Store) ListOAuthClientsWithoutGroups(ctx context.Context) ([]string, er
 // is returned for the caller to judge.
 func (s *Store) GetWithUser(ctx context.Context, clientID string) (auth.OAuthClient, user.User, error) {
 	r, err := s.q.GetOAuthClientWithUser(ctx, clientID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.OAuthClient{}, user.User{}, fmt.Errorf("OAuth client %q: %w", clientID, auth.ErrNotFound)
+	}
 	if err != nil {
 		return auth.OAuthClient{}, user.User{}, fmt.Errorf("getting OAuth client %q: %w", clientID, err)
 	}
@@ -345,6 +340,7 @@ func (s *Store) GetWithUser(ctx context.Context, clientID string) (auth.OAuthCli
 		Scopes:       c.Scopes,
 		CreatedAt:    c.CreatedAt,
 		UserID:       c.UserID,
+		LastUsedAt:   database.TimePtr(c.LastUsedAt),
 	}, userstore.FromRow(r.User), nil
 }
 
@@ -433,6 +429,7 @@ func (s *Store) ListOAuthClients(ctx context.Context) ([]auth.OAuthClient, error
 			Scopes:       r.Scopes,
 			CreatedAt:    r.CreatedAt,
 			UserID:       r.UserID,
+			LastUsedAt:   database.TimePtr(r.LastUsedAt),
 		}
 	}
 	return out, nil

@@ -47,7 +47,8 @@ func TestOAuthClient_JSONContract(t *testing.T) {
 	// without a tag would otherwise ship PascalCase with every test passing.
 	// handleCreateOAuthClient hand-builds client_id/name; list must agree.
 	require.ElementsMatch(t,
-		[]string{"id", "client_id", "name", "scopes", "created_at", "user_id"}, // user_id: the client's service user (#420)
+		[]string{"id", "client_id", "name", "scopes", "created_at", "user_id", "last_used_at"}, // user_id: the client's service user (#420); last_used_at: null until a token is issued
 		slices.Collect(maps.Keys(got)),
 		"unexpected key on the wire — a new field needs a json tag, or json:\"-\" if it is a secret")
+	require.Nil(t, got["last_used_at"], "a client never seen using its secret says null, not a zero time")
 }

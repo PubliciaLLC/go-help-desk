@@ -31,6 +31,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ratelimitstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/registrationstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/siteiconstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/slastore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/tagstore"
@@ -465,6 +466,8 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	srvOpts = append(srvOpts, server.WithEmailTemplates(tmplStore, emailDisp))
 	// The site icon (#708), over the harness transaction as well.
 	srvOpts = append(srvOpts, server.WithSiteIcons(siteiconstore.New(q)))
+	// First-run setup, in the harness transaction like everything else.
+	srvOpts = append(srvOpts, server.WithSetupStore(setupstore.New(q, adminDB)))
 	srv := server.New(
 		cfg,
 		sessionStore,
@@ -1963,8 +1966,43 @@ func TestLogout(t *testing.T) {
 // that is rolled back says nothing about rows other connections committed.
 func newBareHarness(t *testing.T) (*harness, func()) {
 	t.Helper()
+	h, _, cleanup := newBareHarnessMode(t, false, nil)
+	return h, cleanup
+}
+
+// newBareHarnessCfg is newBareHarness with a hook to adjust the config, for the
+// setup token.
+func newBareHarnessCfg(t *testing.T, mutate func(*config.Config)) (*harness, func()) {
+	t.Helper()
+	h, _, cleanup := newBareHarnessMode(t, false, mutate)
+	return h, cleanup
+}
+
+// newCommittedBareHarness is newBareHarness without the rolled-back
+// transaction: every write commits and requests may overlap on connections of
+// their own, as setup's race needs. The database is the test's own and is
+// dropped at cleanup. The *sql.DB is returned so a test can count what
+// was committed.
+func newCommittedBareHarness(t *testing.T) (*harness, *sql.DB, func()) {
+	t.Helper()
+	return newBareHarnessMode(t, true, nil)
+}
+
+func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config)) (*harness, *sql.DB, func()) {
+	t.Helper()
 	db, closeDB := testutil.NewIsolatedDB(t)
-	q, rollback := testutil.TxQueries(t, db)
+	var (
+		q        *dbgen.Queries
+		rollback = func() {}
+		// setupDB is what the setup store opens its transaction on: nil in the
+		// rolled-back harness, where the one transaction is the transaction.
+		setupDB *sql.DB
+	)
+	if committed {
+		q, setupDB = db.Queries, db.SQL
+	} else {
+		q, rollback = testutil.TxQueries(t, db)
+	}
 
 	ctx := context.Background()
 
@@ -2010,6 +2048,9 @@ func newBareHarness(t *testing.T) (*harness, func()) {
 		SessionSecret: "test-session-secret-32-bytes-long!",
 		JWTSecret:     "test-jwt-secret",
 	}
+	if mutate != nil {
+		mutate(cfg)
+	}
 	// Derived exactly as main.go does, so tests exercise the real store rather
 	// than a shape production never uses.
 	sessionHashKey, sessionBlockKey, err := auth.DeriveSessionKeys(cfg.SessionSecret)
@@ -2043,6 +2084,7 @@ func newBareHarness(t *testing.T) (*harness, func()) {
 		cannedResponseSvc,
 		report.NewService(tStore),
 		server.WithAuditStore(auStore),
+		server.WithSetupStore(setupstore.New(q, setupDB)),
 	)
 
 	h := &harness{srv: srv}
@@ -2050,7 +2092,7 @@ func newBareHarness(t *testing.T) (*harness, func()) {
 		rollback()
 		closeDB()
 	}
-	return h, cleanup
+	return h, db.SQL, cleanup
 }
 
 func TestSetupStatus_Needed(t *testing.T) {

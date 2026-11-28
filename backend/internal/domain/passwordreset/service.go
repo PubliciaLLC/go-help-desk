@@ -127,6 +127,17 @@ func (s *Service) Reset(ctx context.Context, token, password string) error {
 	if err := user.ValidatePassword(password); err != nil {
 		return err
 	}
+	// Before the hash, which is the expensive part and the one an anonymous
+	// caller with a made-up link would otherwise make us pay for. A link that
+	// died in the moment between this and Redeem is still refused by Redeem.
+	tokenHash := auth.HashToken(token)
+	live, err := s.store.IsLive(ctx, tokenHash)
+	if err != nil {
+		return fmt.Errorf("checking the reset link: %w", err)
+	}
+	if !live {
+		return ErrTokenInvalid
+	}
 	hash, err := s.users.HashPassword(password)
 	if err != nil {
 		return fmt.Errorf("hashing password: %w", err)
@@ -135,7 +146,7 @@ func (s *Service) Reset(ctx context.Context, token, password string) error {
 	// the person hanging up must not decide whether that leaves a trace, or
 	// turn a reset that landed into a failed one.
 	ctx = context.WithoutCancel(ctx)
-	id, err := s.store.Redeem(ctx, auth.HashToken(token), hash)
+	id, err := s.store.Redeem(ctx, tokenHash, hash)
 	if err != nil {
 		return err
 	}

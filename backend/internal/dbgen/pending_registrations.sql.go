@@ -7,6 +7,7 @@ package dbgen
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	uuid "github.com/google/uuid"
@@ -22,12 +23,12 @@ func (q *Queries) DeletePendingRegistration(ctx context.Context, id uuid.UUID) e
 }
 
 const getPendingRegistrationByID = `-- name: GetPendingRegistrationByID :one
-SELECT id, email, display_name, password_hash, token, expires_at, created_at FROM pending_registrations WHERE id = $1
+SELECT id, email, display_name, password_hash, token, expires_at, created_at, token_hash FROM pending_registrations WHERE id = $1
 `
 
 // The send-time read for a queued verification email (#348): the row is read
-// when the mail goes out, so the token and address are the current ones and
-// the token is never copied into the outbox.
+// when the mail goes out, so the address is the current one and no token is
+// ever copied into the outbox.
 func (q *Queries) GetPendingRegistrationByID(ctx context.Context, id uuid.UUID) (PendingRegistration, error) {
 	row := q.db.QueryRowContext(ctx, getPendingRegistrationByID, id)
 	var i PendingRegistration
@@ -39,15 +40,19 @@ func (q *Queries) GetPendingRegistrationByID(ctx context.Context, id uuid.UUID) 
 		&i.Token,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.TokenHash,
 	)
 	return i, err
 }
 
 const getPendingRegistrationByToken = `-- name: GetPendingRegistrationByToken :one
-SELECT id, email, display_name, password_hash, token, expires_at, created_at FROM pending_registrations WHERE token = $1
+SELECT id, email, display_name, password_hash, token, expires_at, created_at, token_hash FROM pending_registrations WHERE token = $1 AND token_hash IS NULL
 `
 
-func (q *Queries) GetPendingRegistrationByToken(ctx context.Context, token uuid.UUID) (PendingRegistration, error) {
+// The legacy lookup, for a link mailed before 1.3.0 (its UUID). Only a row with
+// no hash: a hashed row's link is the hash.
+// DELETE AFTER 2027-01-31 with the token column.
+func (q *Queries) GetPendingRegistrationByToken(ctx context.Context, token uuid.NullUUID) (PendingRegistration, error) {
 	row := q.db.QueryRowContext(ctx, getPendingRegistrationByToken, token)
 	var i PendingRegistration
 	err := row.Scan(
@@ -58,24 +63,66 @@ func (q *Queries) GetPendingRegistrationByToken(ctx context.Context, token uuid.
 		&i.Token,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.TokenHash,
 	)
 	return i, err
 }
 
+const getPendingRegistrationByTokenHash = `-- name: GetPendingRegistrationByTokenHash :one
+SELECT id, email, display_name, password_hash, token, expires_at, created_at, token_hash FROM pending_registrations WHERE token_hash = $1
+`
+
+func (q *Queries) GetPendingRegistrationByTokenHash(ctx context.Context, tokenHash sql.NullString) (PendingRegistration, error) {
+	row := q.db.QueryRowContext(ctx, getPendingRegistrationByTokenHash, tokenHash)
+	var i PendingRegistration
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.PasswordHash,
+		&i.Token,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.TokenHash,
+	)
+	return i, err
+}
+
+const setPendingRegistrationTokenHash = `-- name: SetPendingRegistrationTokenHash :execrows
+UPDATE pending_registrations SET token_hash = $2
+WHERE id = $1 AND expires_at > now()
+`
+
+type SetPendingRegistrationTokenHashParams struct {
+	ID        uuid.UUID      `json:"id"`
+	TokenHash sql.NullString `json:"token_hash"`
+}
+
+// Makes the hash the registration's one live link, at the moment the mail is
+// about to be sent. No row back: the registration is gone or expired, and
+// nothing is mailed.
+func (q *Queries) SetPendingRegistrationTokenHash(ctx context.Context, arg SetPendingRegistrationTokenHashParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setPendingRegistrationTokenHash, arg.ID, arg.TokenHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const upsertPendingRegistration = `-- name: UpsertPendingRegistration :one
-INSERT INTO pending_registrations (id, email, token, expires_at, created_at)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO pending_registrations (id, email, token, token_hash, expires_at, created_at)
+VALUES ($1, $2, NULL, NULL, $3, $4)
 ON CONFLICT (lower(email)) DO UPDATE
-    SET token         = EXCLUDED.token,
+    SET token         = NULL,
+        token_hash    = NULL,
         expires_at    = EXCLUDED.expires_at,
         created_at    = EXCLUDED.created_at
-RETURNING id, email, display_name, password_hash, token, expires_at, created_at
+RETURNING id, email, display_name, password_hash, token, expires_at, created_at, token_hash
 `
 
 type UpsertPendingRegistrationParams struct {
 	ID        uuid.UUID `json:"id"`
 	Email     string    `json:"email"`
-	Token     uuid.UUID `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -83,11 +130,14 @@ type UpsertPendingRegistrationParams struct {
 // No password (#360) and no display name (#374): both are chosen at
 // verification, so a second signup for the same address can only re-issue
 // the link, never choose anything the account will get.
+//
+// No token either (C-17): the link's token is made when the mail is sent
+// (SetPendingRegistrationTokenHash). A repeat signup clears both columns, so
+// the older link, legacy or hashed, stops working at once.
 func (q *Queries) UpsertPendingRegistration(ctx context.Context, arg UpsertPendingRegistrationParams) (PendingRegistration, error) {
 	row := q.db.QueryRowContext(ctx, upsertPendingRegistration,
 		arg.ID,
 		arg.Email,
-		arg.Token,
 		arg.ExpiresAt,
 		arg.CreatedAt,
 	)
@@ -100,6 +150,7 @@ func (q *Queries) UpsertPendingRegistration(ctx context.Context, arg UpsertPendi
 		&i.Token,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.TokenHash,
 	)
 	return i, err
 }
