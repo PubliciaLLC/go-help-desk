@@ -316,8 +316,33 @@ func (q *Queries) DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrant
 	return items, nil
 }
 
+const evictUnusedClients = `-- name: EvictUnusedClients :execrows
+DELETE FROM oauth_public_clients
+WHERE id IN (
+    SELECT c.id FROM oauth_public_clients c
+    WHERE c.last_used_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)
+      AND NOT EXISTS (SELECT 1 FROM oauth_authorization_requests r
+                      WHERE r.client_id = c.id AND r.expires_at > now())
+    ORDER BY c.created_at, c.id
+    LIMIT greatest(0, (SELECT count(*) FROM oauth_public_clients WHERE last_used_at IS NULL)
+                      - ($1::int - 1))
+)
+`
+
+// Makes room: deletes the oldest never-used clients (never approved, no
+// connection, no live request) until fewer than max_unused remain, so the cap
+// is a row bound and not a lock-out. A client someone is authorizing is kept.
+func (q *Queries) EvictUnusedClients(ctx context.Context, maxUnused int32) (int64, error) {
+	result, err := q.db.ExecContext(ctx, evictUnusedClients, maxUnused)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getConnectRequest = `-- name: GetConnectRequest :one
-SELECT r.id, r.handle_hash, r.binding_hash, r.client_id, r.redirect_uri, r.redirect_sent, r.state, r.error_code, r.code_challenge, r.scopes, r.resource, r.created_at, r.expires_at, r.user_id, r.grant_id, r.code_hash, r.code_expires_at, r.code_used_at, c.client_id AS public_client_id, c.client_name, c.redirect_uris
+SELECT r.id, r.handle_hash, r.binding_hash, r.client_id, r.origin_key, r.redirect_uri, r.redirect_sent, r.state, r.error_code, r.code_challenge, r.scopes, r.resource, r.created_at, r.expires_at, r.user_id, r.grant_id, r.code_hash, r.code_expires_at, r.code_used_at, c.client_id AS public_client_id, c.client_name, c.redirect_uris
 FROM oauth_authorization_requests r
 JOIN oauth_public_clients c ON c.id = r.client_id
 WHERE r.handle_hash = $1 AND r.binding_hash = $2 AND r.user_id IS NULL AND r.expires_at > now()
@@ -333,6 +358,7 @@ type GetConnectRequestRow struct {
 	HandleHash     string         `json:"handle_hash"`
 	BindingHash    string         `json:"binding_hash"`
 	ClientID       uuid.UUID      `json:"client_id"`
+	OriginKey      string         `json:"origin_key"`
 	RedirectUri    string         `json:"redirect_uri"`
 	RedirectSent   bool           `json:"redirect_sent"`
 	State          sql.NullString `json:"state"`
@@ -361,6 +387,7 @@ func (q *Queries) GetConnectRequest(ctx context.Context, arg GetConnectRequestPa
 		&i.HandleHash,
 		&i.BindingHash,
 		&i.ClientID,
+		&i.OriginKey,
 		&i.RedirectUri,
 		&i.RedirectSent,
 		&i.State,
@@ -485,42 +512,48 @@ func (q *Queries) GrantByTokenAndClient(ctx context.Context, arg GrantByTokenAnd
 
 const insertAuthorizationRequestUnderCaps = `-- name: InsertAuthorizationRequestUnderCaps :execrows
 INSERT INTO oauth_authorization_requests
-    (id, handle_hash, binding_hash, client_id, redirect_uri, redirect_sent, state, error_code,
+    (id, handle_hash, binding_hash, client_id, origin_key, redirect_uri, redirect_sent, state, error_code,
      code_challenge, scopes, resource, expires_at)
-SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(secs => $12::float8)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now() + make_interval(secs => $13::float8)
 WHERE (SELECT count(*) FROM oauth_authorization_requests
-       WHERE client_id = $4 AND expires_at > now()) < $13::int
+       WHERE origin_key = $5 AND client_id = $4 AND expires_at > now()) < $14::int
   AND (SELECT count(*) FROM oauth_authorization_requests
-       WHERE expires_at > now()) < $14::int
+       WHERE origin_key = $5 AND expires_at > now()) < $15::int
+  AND (SELECT count(*) FROM oauth_authorization_requests
+       WHERE expires_at > now()) < $16::int
 `
 
 type InsertAuthorizationRequestUnderCapsParams struct {
-	ID            uuid.UUID      `json:"id"`
-	HandleHash    string         `json:"handle_hash"`
-	BindingHash   string         `json:"binding_hash"`
-	ClientID      uuid.UUID      `json:"client_id"`
-	RedirectUri   string         `json:"redirect_uri"`
-	RedirectSent  bool           `json:"redirect_sent"`
-	State         sql.NullString `json:"state"`
-	ErrorCode     sql.NullString `json:"error_code"`
-	CodeChallenge sql.NullString `json:"code_challenge"`
-	Scopes        []string       `json:"scopes"`
-	Resource      sql.NullString `json:"resource"`
-	TtlSeconds    float64        `json:"ttl_seconds"`
-	MaxPerClient  int32          `json:"max_per_client"`
-	MaxTotal      int32          `json:"max_total"`
+	ID                 uuid.UUID      `json:"id"`
+	HandleHash         string         `json:"handle_hash"`
+	BindingHash        string         `json:"binding_hash"`
+	ClientID           uuid.UUID      `json:"client_id"`
+	OriginKey          string         `json:"origin_key"`
+	RedirectUri        string         `json:"redirect_uri"`
+	RedirectSent       bool           `json:"redirect_sent"`
+	State              sql.NullString `json:"state"`
+	ErrorCode          sql.NullString `json:"error_code"`
+	CodeChallenge      sql.NullString `json:"code_challenge"`
+	Scopes             []string       `json:"scopes"`
+	Resource           sql.NullString `json:"resource"`
+	TtlSeconds         float64        `json:"ttl_seconds"`
+	MaxPerOriginClient int32          `json:"max_per_origin_client"`
+	MaxPerOrigin       int32          `json:"max_per_origin"`
+	MaxTotal           int32          `json:"max_total"`
 }
 
-// Every expiry is written here, from the database's clock and a lifetime: the
-// application's clock never meets the database's.
-// Pending and error requests alike. 0 rows: max_per_client live requests for
-// this client, or max_total in all (rate_limited page).
+// Pending and error requests alike. 0 rows (the rate_limited page): this
+// origin holds max_per_origin_client live requests for this client, or
+// max_per_origin in all, or max_total are live in all (a last-resort row
+// bound, far above anything honest). Every expiry is written here, from the
+// database's clock and a lifetime: the application's clock never meets it.
 func (q *Queries) InsertAuthorizationRequestUnderCaps(ctx context.Context, arg InsertAuthorizationRequestUnderCapsParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, insertAuthorizationRequestUnderCaps,
 		arg.ID,
 		arg.HandleHash,
 		arg.BindingHash,
 		arg.ClientID,
+		arg.OriginKey,
 		arg.RedirectUri,
 		arg.RedirectSent,
 		arg.State,
@@ -529,7 +562,8 @@ func (q *Queries) InsertAuthorizationRequestUnderCaps(ctx context.Context, arg I
 		pq.Array(arg.Scopes),
 		arg.Resource,
 		arg.TtlSeconds,
-		arg.MaxPerClient,
+		arg.MaxPerOriginClient,
+		arg.MaxPerOrigin,
 		arg.MaxTotal,
 	)
 	if err != nil {
@@ -572,13 +606,12 @@ func (q *Queries) InsertGrantUnderCap(ctx context.Context, arg InsertGrantUnderC
 	return result.RowsAffected()
 }
 
-const insertPublicClientUnderCap = `-- name: InsertPublicClientUnderCap :execrows
+const insertPublicClient = `-- name: InsertPublicClient :exec
 INSERT INTO oauth_public_clients (id, client_id, metadata_hash, client_name, redirect_uris, software_id, software_version)
-SELECT $1, $2, $3, $4, $5, $6, $7
-WHERE (SELECT count(*) FROM oauth_public_clients WHERE last_used_at IS NULL) < $8::int
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
-type InsertPublicClientUnderCapParams struct {
+type InsertPublicClientParams struct {
 	ID              uuid.UUID      `json:"id"`
 	ClientID        string         `json:"client_id"`
 	MetadataHash    string         `json:"metadata_hash"`
@@ -586,14 +619,12 @@ type InsertPublicClientUnderCapParams struct {
 	RedirectUris    []string       `json:"redirect_uris"`
 	SoftwareID      sql.NullString `json:"software_id"`
 	SoftwareVersion sql.NullString `json:"software_version"`
-	MaxUnused       int32          `json:"max_unused"`
 }
 
-// 0 rows: max_unused never-used clients exist. Concurrent inserts can pass at
-// max-1: a growth cap, not a control. A unique violation on metadata_hash: a
-// concurrent identical registration won; re-read by hash.
-func (q *Queries) InsertPublicClientUnderCap(ctx context.Context, arg InsertPublicClientUnderCapParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertPublicClientUnderCap,
+// A unique violation on metadata_hash: a concurrent identical registration
+// won; re-read by hash.
+func (q *Queries) InsertPublicClient(ctx context.Context, arg InsertPublicClientParams) error {
+	_, err := q.db.ExecContext(ctx, insertPublicClient,
 		arg.ID,
 		arg.ClientID,
 		arg.MetadataHash,
@@ -601,12 +632,8 @@ func (q *Queries) InsertPublicClientUnderCap(ctx context.Context, arg InsertPubl
 		pq.Array(arg.RedirectUris),
 		arg.SoftwareID,
 		arg.SoftwareVersion,
-		arg.MaxUnused,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	return err
 }
 
 const insertToken = `-- name: InsertToken :one

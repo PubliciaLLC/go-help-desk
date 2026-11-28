@@ -171,6 +171,7 @@ type OauthAuthorizationRequest struct {
 	HandleHash    string         `json:"handle_hash"`
 	BindingHash   string         `json:"binding_hash"`
 	ClientID      uuid.UUID      `json:"client_id"`
+	OriginKey     string         `json:"origin_key"`
 	RedirectUri   string         `json:"redirect_uri"`
 	RedirectSent  bool           `json:"redirect_sent"`
 	State         sql.NullString `json:"state"`

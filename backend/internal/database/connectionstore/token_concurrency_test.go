@@ -94,7 +94,7 @@ func seedApproved(t *testing.T, ctx context.Context, r *connectionstore.Runner, 
 		}, 20); err != nil || !ok {
 			return errors.Join(err, errors.New("grant not inserted"))
 		}
-		if ok, err := s.InsertRequest(ctx, newReq(clientRow, handle), 100, 100); err != nil || !ok {
+		if ok, err := s.InsertRequest(ctx, newReq(clientRow, handle), roomy); err != nil || !ok {
 			return errors.Join(err, errors.New("request not inserted"))
 		}
 		if ok, err := s.ApproveRequest(ctx, connection.Approval{

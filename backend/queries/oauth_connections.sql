@@ -4,28 +4,45 @@ SELECT * FROM oauth_public_clients WHERE metadata_hash = $1;
 -- name: GetPublicClientByClientID :one
 SELECT * FROM oauth_public_clients WHERE client_id = $1;
 
--- name: InsertPublicClientUnderCap :execrows
--- 0 rows: max_unused never-used clients exist. Concurrent inserts can pass at
--- max-1: a growth cap, not a control. A unique violation on metadata_hash: a
--- concurrent identical registration won; re-read by hash.
+-- name: EvictUnusedClients :execrows
+-- Makes room: deletes the oldest never-used clients (never approved, no
+-- connection, no live request) until fewer than max_unused remain, so the cap
+-- is a row bound and not a lock-out. A client someone is authorizing is kept.
+DELETE FROM oauth_public_clients
+WHERE id IN (
+    SELECT c.id FROM oauth_public_clients c
+    WHERE c.last_used_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)
+      AND NOT EXISTS (SELECT 1 FROM oauth_authorization_requests r
+                      WHERE r.client_id = c.id AND r.expires_at > now())
+    ORDER BY c.created_at, c.id
+    LIMIT greatest(0, (SELECT count(*) FROM oauth_public_clients WHERE last_used_at IS NULL)
+                      - (sqlc.arg(max_unused)::int - 1))
+);
+
+-- name: InsertPublicClient :exec
+-- A unique violation on metadata_hash: a concurrent identical registration
+-- won; re-read by hash.
 INSERT INTO oauth_public_clients (id, client_id, metadata_hash, client_name, redirect_uris, software_id, software_version)
-SELECT $1, $2, $3, $4, $5, $6, $7
-WHERE (SELECT count(*) FROM oauth_public_clients WHERE last_used_at IS NULL) < sqlc.arg(max_unused)::int;
+VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: MarkClientUsed :exec
 UPDATE oauth_public_clients SET last_used_at = now() WHERE id = $1;
 
 -- name: InsertAuthorizationRequestUnderCaps :execrows
--- Every expiry is written here, from the database's clock and a lifetime: the
--- application's clock never meets the database's.
--- Pending and error requests alike. 0 rows: max_per_client live requests for
--- this client, or max_total in all (rate_limited page).
+-- Pending and error requests alike. 0 rows (the rate_limited page): this
+-- origin holds max_per_origin_client live requests for this client, or
+-- max_per_origin in all, or max_total are live in all (a last-resort row
+-- bound, far above anything honest). Every expiry is written here, from the
+-- database's clock and a lifetime: the application's clock never meets it.
 INSERT INTO oauth_authorization_requests
-    (id, handle_hash, binding_hash, client_id, redirect_uri, redirect_sent, state, error_code,
+    (id, handle_hash, binding_hash, client_id, origin_key, redirect_uri, redirect_sent, state, error_code,
      code_challenge, scopes, resource, expires_at)
-SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(secs => sqlc.arg(ttl_seconds)::float8)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now() + make_interval(secs => sqlc.arg(ttl_seconds)::float8)
 WHERE (SELECT count(*) FROM oauth_authorization_requests
-       WHERE client_id = $4 AND expires_at > now()) < sqlc.arg(max_per_client)::int
+       WHERE origin_key = $5 AND client_id = $4 AND expires_at > now()) < sqlc.arg(max_per_origin_client)::int
+  AND (SELECT count(*) FROM oauth_authorization_requests
+       WHERE origin_key = $5 AND expires_at > now()) < sqlc.arg(max_per_origin)::int
   AND (SELECT count(*) FROM oauth_authorization_requests
        WHERE expires_at > now()) < sqlc.arg(max_total)::int;
 

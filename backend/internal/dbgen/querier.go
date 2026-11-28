@@ -494,6 +494,10 @@ type Querier interface {
 	// from the fan-out row, can be re-run after a crash without queueing a hook
 	// twice (#448).
 	EnqueueNotification(ctx context.Context, arg EnqueueNotificationParams) error
+	// Makes room: deletes the oldest never-used clients (never approved, no
+	// connection, no live request) until fewer than max_unused remain, so the cap
+	// is a row bound and not a lock-out. A client someone is authorizing is kept.
+	EvictUnusedClients(ctx context.Context, maxUnused int32) (int64, error)
 	FailNotification(ctx context.Context, arg FailNotificationParams) error
 	// The four tiers DESIGN.md documents, most specific first:
 	//   1. Priority + Category
@@ -716,19 +720,19 @@ type Querier interface {
 	GetWebhookConfigForUpdate(ctx context.Context, id uuid.UUID) (WebhookConfig, error)
 	GetWebhookDeliveryEvent(ctx context.Context, arg GetWebhookDeliveryEventParams) (json.RawMessage, error)
 	GrantByTokenAndClient(ctx context.Context, arg GrantByTokenAndClientParams) (uuid.UUID, error)
-	// Every expiry is written here, from the database's clock and a lifetime: the
-	// application's clock never meets the database's.
-	// Pending and error requests alike. 0 rows: max_per_client live requests for
-	// this client, or max_total in all (rate_limited page).
+	// Pending and error requests alike. 0 rows (the rate_limited page): this
+	// origin holds max_per_origin_client live requests for this client, or
+	// max_per_origin in all, or max_total are live in all (a last-resort row
+	// bound, far above anything honest). Every expiry is written here, from the
+	// database's clock and a lifetime: the application's clock never meets it.
 	InsertAuthorizationRequestUnderCaps(ctx context.Context, arg InsertAuthorizationRequestUnderCapsParams) (int64, error)
 	// After LockUserForGrant (and any DeleteGrantsForUserClient) in the same
 	// transaction. 0 rows: the person holds max_grants connections.
 	InsertGrantUnderCap(ctx context.Context, arg InsertGrantUnderCapParams) (int64, error)
 	InsertInstanceSecretIfAbsent(ctx context.Context, arg InsertInstanceSecretIfAbsentParams) error
-	// 0 rows: max_unused never-used clients exist. Concurrent inserts can pass at
-	// max-1: a growth cap, not a control. A unique violation on metadata_hash: a
-	// concurrent identical registration won; re-read by hash.
-	InsertPublicClientUnderCap(ctx context.Context, arg InsertPublicClientUnderCapParams) (int64, error)
+	// A unique violation on metadata_hash: a concurrent identical registration
+	// won; re-read by hash.
+	InsertPublicClient(ctx context.Context, arg InsertPublicClientParams) error
 	// A record started by a re-match: its own id, an explicit clock start (NULL
 	// reads as the ticket's creation) and the ticket's pause total as of that
 	// start. A staff re-match also carries the old record's facts onto it, so a

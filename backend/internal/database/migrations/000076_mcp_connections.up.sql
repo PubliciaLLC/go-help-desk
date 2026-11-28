@@ -43,6 +43,10 @@ CREATE TABLE oauth_authorization_requests (
     handle_hash     TEXT NOT NULL UNIQUE,
     binding_hash    TEXT NOT NULL,
     client_id       UUID NOT NULL REFERENCES oauth_public_clients(id) ON DELETE CASCADE,
+    -- Who asked: the rate limiter's key (the address, or the /64 of an IPv6
+    -- one). The pending caps are per origin, so one address cannot fill the
+    -- table for everybody else. Empty: the handler sent none, one shared bucket.
+    origin_key      TEXT NOT NULL CHECK (char_length(origin_key) <= 100),
     redirect_uri    TEXT NOT NULL,
     redirect_sent   BOOLEAN NOT NULL,           -- the request named redirect_uri (token request must repeat it)
     state           TEXT NULL CHECK (state IS NULL OR octet_length(state) <= 1024),
@@ -68,6 +72,7 @@ CREATE TABLE oauth_authorization_requests (
 );
 CREATE INDEX oauth_requests_created_idx ON oauth_authorization_requests (created_at);
 CREATE INDEX oauth_requests_live_idx ON oauth_authorization_requests (client_id, expires_at);
+CREATE INDEX oauth_requests_origin_idx ON oauth_authorization_requests (origin_key, client_id, expires_at);
 CREATE INDEX oauth_requests_expires_idx ON oauth_authorization_requests (expires_at);
 CREATE INDEX oauth_requests_user_idx ON oauth_authorization_requests (user_id) WHERE user_id IS NOT NULL;
 CREATE INDEX oauth_requests_grant_idx ON oauth_authorization_requests (grant_id) WHERE grant_id IS NOT NULL;

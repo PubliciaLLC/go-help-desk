@@ -46,6 +46,7 @@ type fakeRequest struct {
 	clientID                uuid.UUID
 	redirectURI             string
 	redirectSent            bool
+	originKey               string
 	state                   *string
 	errorCode               *string
 	challenge               *string
@@ -185,27 +186,62 @@ func (f *fake) ClientByClientID(_ context.Context, clientID string) (Client, boo
 	return Client{}, false, nil
 }
 
-func (f *fake) InsertClient(_ context.Context, c NewClient, maxUnused int) (bool, error) {
+// InsertClient is EvictUnusedClients then InsertPublicClient: the duplicate is
+// found by the insert, after the eviction, as in Postgres.
+func (f *fake) InsertClient(_ context.Context, c NewClient, maxUnused int) error {
 	if err := f.enter("InsertClient"); err != nil {
-		return false, err
+		return err
 	}
+	var evictable []*fakeClient
 	unused := 0
 	for _, x := range f.s.clients {
-		if x.metadataHash == c.MetadataHash {
-			return false, ErrClientExists
+		if x.LastUsedAt != nil {
+			continue
 		}
-		if x.LastUsedAt == nil {
-			unused++
+		unused++
+		if f.hasGrant(x.ID) || f.hasLiveRequest(x.ID) {
+			continue
 		}
+		evictable = append(evictable, x)
 	}
-	if unused >= maxUnused {
-		return false, nil
+	sort.Slice(evictable, func(i, j int) bool {
+		if !evictable[i].CreatedAt.Equal(evictable[j].CreatedAt) {
+			return evictable[i].CreatedAt.Before(evictable[j].CreatedAt)
+		}
+		return evictable[i].ID.String() < evictable[j].ID.String()
+	})
+	for n := unused - (maxUnused - 1); n > 0 && len(evictable) > 0; n-- {
+		delete(f.s.clients, evictable[0].ID)
+		evictable = evictable[1:]
+	}
+	for _, x := range f.s.clients {
+		if x.metadataHash == c.MetadataHash {
+			return ErrClientExists
+		}
 	}
 	f.s.clients[c.ID] = &fakeClient{metadataHash: c.MetadataHash, Client: Client{
 		ID: c.ID, ClientID: c.ClientID, Name: c.Name, RedirectURIs: c.RedirectURIs,
 		SoftwareID: c.SoftwareID, SoftwareVersion: c.SoftwareVersion, CreatedAt: f.now,
 	}}
-	return true, nil
+	return nil
+}
+
+func (f *fake) hasGrant(clientID uuid.UUID) bool {
+	for _, g := range f.s.grants {
+		if g.clientID == clientID {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fake) hasLiveRequest(clientID uuid.UUID) bool {
+	for _, r := range f.s.requests {
+		if r.clientID == clientID && f.live(r.expiresAt) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fake) MarkClientUsed(_ context.Context, id uuid.UUID) error {
@@ -219,24 +255,30 @@ func (f *fake) MarkClientUsed(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (f *fake) InsertRequest(_ context.Context, r NewRequest, maxPerClient, maxTotal int) (bool, error) {
+func (f *fake) InsertRequest(_ context.Context, r NewRequest, caps RequestCaps) (bool, error) {
 	if err := f.enter("InsertRequest"); err != nil {
 		return false, err
 	}
-	perClient, total := 0, 0
+	if f.s.clients[r.ClientRowID] == nil {
+		return false, ErrClientGone
+	}
+	perOriginClient, perOrigin, total := 0, 0, 0
 	for _, x := range f.s.requests {
 		if f.live(x.expiresAt) {
 			total++
-			if x.clientID == r.ClientRowID {
-				perClient++
+			if x.originKey == r.OriginKey {
+				perOrigin++
+				if x.clientID == r.ClientRowID {
+					perOriginClient++
+				}
 			}
 		}
 	}
-	if perClient >= maxPerClient || total >= maxTotal {
+	if perOriginClient >= caps.PerOriginClient || perOrigin >= caps.PerOrigin || total >= caps.Total {
 		return false, nil
 	}
 	f.s.requests[r.ID] = &fakeRequest{
-		id: r.ID, handleHash: r.HandleHash, bindingHash: r.BindingHash, clientID: r.ClientRowID,
+		id: r.ID, handleHash: r.HandleHash, bindingHash: r.BindingHash, clientID: r.ClientRowID, originKey: r.OriginKey,
 		redirectURI: r.RedirectURI, redirectSent: r.RedirectSent, state: r.State, errorCode: r.ErrorCode,
 		challenge: r.CodeChallenge, scopes: r.Scopes, resource: r.Resource, createdAt: f.now, expiresAt: f.now.Add(r.TTL),
 	}

@@ -25,6 +25,10 @@ var (
 	// (SQLSTATE 23503): the connection was deleted under the transaction. The
 	// failed statement aborts it, so it is returned out of the InTx function.
 	ErrGrantGone = errors.New("connection no longer exists")
+	// ErrClientGone: InsertRequest violated the foreign key to
+	// oauth_public_clients (SQLSTATE 23503): the client was deleted by the cleanup
+	// or evicted for room between the Service reading it and the insert.
+	ErrClientGone = errors.New("client no longer exists")
 )
 
 // Client is an app that registered itself (an oauth_public_clients row). It is
@@ -145,12 +149,19 @@ type NewRequest struct {
 	ID                      uuid.UUID
 	HandleHash, BindingHash string
 	ClientRowID             uuid.UUID
+	OriginKey               string // who asked: the limiter's key; what the pending caps count by
 	RedirectURI             string
 	RedirectSent            bool
 	State, ErrorCode        *string
 	CodeChallenge, Resource *string
 	Scopes                  []string
 	TTL                     time.Duration
+}
+
+// RequestCaps bound the live authorization requests (error requests too): per
+// origin and client, per origin, and in all.
+type RequestCaps struct {
+	PerOriginClient, PerOrigin, Total int
 }
 
 // ConnectRequest is the consent page's read: a live request with the facts
@@ -296,18 +307,20 @@ type Store interface {
 	// Clients.
 	ClientByMetadataHash(ctx context.Context, hash string) (Client, bool, error)
 	ClientByClientID(ctx context.Context, clientID string) (Client, bool, error)
-	// InsertClient reports false when maxUnused never-used clients exist. A
-	// unique violation on metadata_hash is ErrClientExists. It aborts a
-	// transaction, so the Service calls it outside one.
-	InsertClient(ctx context.Context, c NewClient, maxUnused int) (bool, error)
+	// InsertClient makes room first: it deletes the oldest never-used clients
+	// (never approved, no connection, no live request) until fewer than maxUnused
+	// remain, so the cap bounds rows and never refuses a registration. A unique
+	// violation on metadata_hash is ErrClientExists. It aborts a transaction, so
+	// the Service calls it outside one.
+	InsertClient(ctx context.Context, c NewClient, maxUnused int) error
 	MarkClientUsed(ctx context.Context, clientRowID uuid.UUID) error
 	ClientFirstSeen(ctx context.Context, clientRowID uuid.UUID) (bool, error)
 
 	// Authorization requests.
-	// InsertRequest reports false when the client holds maxPerClient live
-	// requests or maxTotal are live in all. It is the one statement for pending
-	// and error requests.
-	InsertRequest(ctx context.Context, r NewRequest, maxPerClient, maxTotal int) (bool, error)
+	// InsertRequest reports false when a cap is reached. It is the one statement
+	// for pending and error requests. A client deleted under it (cleanup, or an
+	// eviction) is ErrClientGone.
+	InsertRequest(ctx context.Context, r NewRequest, caps RequestCaps) (bool, error)
 	// ConnectRequest returns a live, unapproved request (pending or error) by
 	// handle and binding hash.
 	ConnectRequest(ctx context.Context, handleHash, bindingHash string) (ConnectRequest, bool, error)

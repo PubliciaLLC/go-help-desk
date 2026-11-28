@@ -21,7 +21,6 @@ var (
 	// Registration.
 	ErrInvalidClientMetadata = errors.New("invalid client metadata")
 	ErrRedirectNotAllowed    = errors.New("redirect uri outside the allow-list")
-	ErrClientCap             = errors.New("too many unused clients")
 
 	// The consent page.
 	ErrRequestNotFound    = errors.New("authorization request not found")
@@ -97,7 +96,8 @@ type RegistrationInput struct {
 // Register records an app, or finds the one it already is. Identical metadata
 // (loopback ports ignored) is one client: created is false and nothing is
 // written. Errors: ErrInvalidClientMetadata (name, software fields),
-// ErrInvalidRedirect, ErrRedirectNotAllowed, ErrClientCap.
+// ErrInvalidRedirect, ErrRedirectNotAllowed. There is no cap error: at
+// MaxUnusedClients the oldest never-used client is evicted to make room.
 func (s *Service) Register(ctx context.Context, in RegistrationInput) (Client, bool, error) {
 	if n := len(in.RedirectURIs); n < 1 || n > maxRedirectURIs {
 		return Client{}, false, fmt.Errorf("%w: between 1 and %d redirect URIs", ErrInvalidRedirect, maxRedirectURIs)
@@ -146,7 +146,7 @@ func (s *Service) Register(ctx context.Context, in RegistrationInput) (Client, b
 		ID: uuid.New(), ClientID: clientID, MetadataHash: hash, Name: name,
 		RedirectURIs: in.RedirectURIs, SoftwareID: swID, SoftwareVersion: swVer,
 	}
-	inserted, err := s.store.InsertClient(ctx, nc, MaxUnusedClients)
+	err = s.store.InsertClient(ctx, nc, MaxUnusedClients)
 	switch {
 	case errors.Is(err, ErrClientExists):
 		// A concurrent identical registration won: it is the client.
@@ -157,8 +157,6 @@ func (s *Service) Register(ctx context.Context, in RegistrationInput) (Client, b
 		return c, false, nil
 	case err != nil:
 		return Client{}, false, fmt.Errorf("registering client: %w", err)
-	case !inserted:
-		return Client{}, false, ErrClientCap
 	}
 	c, found, err = s.store.ClientByMetadataHash(ctx, hash)
 	if err != nil || !found {
@@ -204,7 +202,12 @@ type AuthorizeInput struct {
 	Resource            string
 	HasRequestObject    bool // request or request_uri was present
 	Repeated            bool // any parameter was repeated
-	Allow               AllowList
+	// OriginKey is who is asking: the rate limiter's key for the request (the
+	// address, or the /64 of an IPv6 one). The pending caps count by it. A
+	// handler that sends none puts everyone in one bucket, which limits and
+	// never lets anybody past.
+	OriginKey string
+	Allow     AllowList
 }
 
 // ResultKind says what an authorize request came to. Authorize never answers
@@ -298,7 +301,7 @@ func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeRe
 	}
 	req := NewRequest{
 		ID: uuid.New(), HandleHash: handleHash, BindingHash: bindingHash, ClientRowID: c.ID,
-		RedirectURI: target, RedirectSent: in.RedirectURI != "", State: state,
+		OriginKey: originKey(in.OriginKey), RedirectURI: target, RedirectSent: in.RedirectURI != "", State: state,
 		TTL: RequestTTL,
 	}
 
@@ -317,8 +320,23 @@ func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeRe
 	return s.storeRequest(ctx, req, ResultPending, handle, binding)
 }
 
+// originKey is the key as stored: as sent, unless it is too long or not text
+// the database takes, when its hash stands in (still one bucket per origin).
+func originKey(k string) string {
+	if len(k) > maxOriginKey || !utf8.ValidString(k) || strings.ContainsRune(k, 0) {
+		return HashSecret(k)
+	}
+	return k
+}
+
 func (s *Service) storeRequest(ctx context.Context, r NewRequest, kind ResultKind, handle, binding string) (AuthorizeResult, error) {
-	ok, err := s.store.InsertRequest(ctx, r, MaxPendingPerClient, MaxPendingTotal)
+	ok, err := s.store.InsertRequest(ctx, r, RequestCaps{
+		PerOriginClient: MaxPendingPerOriginClient, PerOrigin: MaxPendingPerOrigin, Total: MaxPendingTotal,
+	})
+	if errors.Is(err, ErrClientGone) {
+		// The client was cleaned up or evicted since it was read: it is unknown.
+		return AuthorizeResult{Kind: ResultPage, PageError: PageUnknownApp}, nil
+	}
 	if err != nil {
 		return AuthorizeResult{}, fmt.Errorf("storing authorization request: %w", err)
 	}

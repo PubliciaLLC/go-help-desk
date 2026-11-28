@@ -30,18 +30,27 @@ import (
 )
 
 const (
-	AccessTTL           = time.Hour
-	RefreshTTL          = 30 * 24 * time.Hour
-	RefreshGrace        = 10 * time.Second
-	GrantTTL            = 90 * 24 * time.Hour
-	CodeTTL             = 60 * time.Second
-	RequestTTL          = 10 * time.Minute
-	MaxGrantsPerUser    = 20
-	MaxUnusedClients    = 1000
-	MaxPendingPerClient = 100
-	MaxPendingTotal     = 10000
-	AccessPrefix        = "ghd_at_"
-	RefreshPrefix       = "ghd_rt_"
+	AccessTTL        = time.Hour
+	RefreshTTL       = 30 * 24 * time.Hour
+	RefreshGrace     = 10 * time.Second
+	GrantTTL         = 90 * 24 * time.Hour
+	CodeTTL          = 60 * time.Second
+	RequestTTL       = 10 * time.Minute
+	MaxGrantsPerUser = 20
+	MaxUnusedClients = 1000
+	// Live authorization requests (error requests too) one origin may hold: per
+	// app, and in all. The origin is the limiter's key (the address, or the /64
+	// of an IPv6 one), so one address cannot lock the others out of an app.
+	MaxPendingPerOriginClient = 10
+	MaxPendingPerOrigin       = 100
+	// MaxPendingTotal is a last-resort row bound, not a control: it is far above
+	// what any honest desk holds, because a low global cap lets a few addresses
+	// pin it and refuse every connection for everyone.
+	MaxPendingTotal = 100000
+	// maxOriginKey is the longest origin key stored; a longer one is hashed.
+	maxOriginKey  = 100
+	AccessPrefix  = "ghd_at_"
+	RefreshPrefix = "ghd_rt_"
 )
 
 // Limits the rules enforce on what a registrant or an app sends.

@@ -304,3 +304,38 @@ func TestService_AppClockIsIrrelevant(t *testing.T) {
 		})
 	}
 }
+
+// One address filling its share of pending requests for an app does not stop
+// anybody else connecting to that app, over the real statements.
+func TestService_OneOriginCannotLockOutAnother(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	svc := connection.NewService(connectionstore.New(db.Queries), connectionstore.NewRunner(db.SQL),
+		connection.Config{Issuer: e2eIssuer}, func() time.Time { return time.Now().UTC() })
+	name := "Popular app"
+	client, _, err := svc.Register(ctx, connection.RegistrationInput{Name: &name, RedirectURIs: []string{e2eRedirect}})
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte(strings.Repeat("v", 43)))
+	authorize := func(origin, responseType string) connection.AuthorizeResult {
+		res, err := svc.Authorize(ctx, connection.AuthorizeInput{
+			ClientID: client.ClientID, RedirectURI: e2eRedirect, ResponseType: responseType, OriginKey: origin,
+			CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:]), CodeChallengeMethod: "S256",
+		})
+		require.NoError(t, err)
+		return res
+	}
+	for i := 0; i < connection.MaxPendingPerOriginClient; i++ {
+		kind := "code"
+		if i%2 == 1 {
+			kind = "token" // an error request: it is a row too
+		}
+		require.NotEqual(t, connection.ResultPage, authorize("2001:db8::/64", kind).Kind)
+	}
+	res := authorize("2001:db8::/64", "code")
+	require.Equal(t, connection.ResultPage, res.Kind)
+	require.Equal(t, connection.PageRateLimited, res.PageError)
+
+	require.Equal(t, connection.ResultPending, authorize("198.51.100.7", "code").Kind,
+		"another origin connects to the same app")
+}

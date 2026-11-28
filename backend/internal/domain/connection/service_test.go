@@ -249,38 +249,6 @@ func TestRegister_AllowListApplies(t *testing.T) {
 	}
 }
 
-func TestRegister_LimitsAndCap(t *testing.T) {
-	e := newEnv(t)
-	for i := 0; i < MaxUnusedClients; i++ {
-		id := uuid.New()
-		e.f.s.clients[id] = &fakeClient{metadataHash: id.String(), Client: Client{ID: id, ClientID: id.String()}}
-	}
-	_, _, err := e.svc.Register(ctx, RegistrationInput{Name: sp("One too many"), RedirectURIs: []string{webRedirect}})
-	if !errors.Is(err, ErrClientCap) {
-		t.Fatalf("err = %v, want ErrClientCap", err)
-	}
-	// A registration that already exists is not a new row, so the cap does not apply to it.
-	for _, c := range e.f.s.clients {
-		c.metadataHash = MetadataHash(sp("Known"), []string{webRedirect}, nil, nil)
-		break
-	}
-	if _, created, err := e.svc.Register(ctx, RegistrationInput{Name: sp("Known"), RedirectURIs: []string{webRedirect}}); err != nil || created {
-		t.Errorf("known client at the cap: err=%v created=%v", err, created)
-	}
-	// Once a client is used it no longer counts as never used.
-	now := e.f.now
-	n := 0
-	for _, c := range e.f.s.clients {
-		c.LastUsedAt = &now
-		if n++; n == 2 {
-			break
-		}
-	}
-	if _, created, err := e.svc.Register(ctx, RegistrationInput{Name: sp("Fits now"), RedirectURIs: []string{webRedirect}}); err != nil || !created {
-		t.Errorf("below the cap: err=%v created=%v", err, created)
-	}
-}
-
 func TestRegister_StoreFaults(t *testing.T) {
 	for _, m := range []string{"ClientByMetadataHash", "InsertClient"} {
 		e := newEnv(t)
@@ -516,45 +484,143 @@ func TestAuthorize_NeverRedirectsOnItsOwn(t *testing.T) {
 	}
 }
 
+// The pending caps are per origin (the limiter's address or /64 key), so one
+// address cannot lock everybody else out of an app or out of the help desk.
 func TestAuthorize_PendingCaps(t *testing.T) {
-	t.Run("per client", func(t *testing.T) {
+	as := func(e *env, c Client, redirect, origin string) AuthorizeResult {
+		in := authParams(c, redirect)
+		in.OriginKey = origin
+		return e.authorize(in)
+	}
+	t.Run("per origin and client", func(t *testing.T) {
 		e := newEnv(t)
 		c := e.register("Claude", webRedirect)
-		for i := 0; i < MaxPendingPerClient; i++ {
-			if r := e.authorize(authParams(c, webRedirect)); r.Kind != ResultPending {
+		for i := 0; i < MaxPendingPerOriginClient; i++ {
+			if r := as(e, c, webRedirect, "attacker"); r.Kind != ResultPending {
 				t.Fatalf("request %d: %+v", i, r)
 			}
 		}
-		if r := e.authorize(authParams(c, webRedirect)); r.Kind != ResultPage || r.PageError != PageRateLimited {
-			t.Errorf("over the per-client cap: %+v", r)
+		if r := as(e, c, webRedirect, "attacker"); r.Kind != ResultPage || r.PageError != PageRateLimited {
+			t.Errorf("over the cap: %+v", r)
 		}
-		// Error requests count against the same cap.
+		// Error requests are rows and count.
 		bad := authParams(c, webRedirect)
-		bad.ResponseType = "token"
+		bad.OriginKey, bad.ResponseType = "attacker", "token"
 		if r := e.authorize(bad); r.PageError != PageRateLimited {
 			t.Errorf("an error request over the cap: %+v", r)
 		}
-		// Another client is not affected, and expired requests do not count.
-		other := e.register("Other", "https://chatgpt.com/connector_platform_oauth_redirect")
-		if r := e.authorize(authParams(other, "https://chatgpt.com/connector_platform_oauth_redirect")); r.Kind != ResultPending {
-			t.Errorf("other client: %+v", r)
+		// Another origin can still connect to the same app.
+		if r := as(e, c, webRedirect, "someone-else"); r.Kind != ResultPending {
+			t.Errorf("another origin is locked out by the attacker's rows: %+v", r)
 		}
+		// Expired requests do not count.
 		e.f.now = e.f.now.Add(RequestTTL + time.Second)
-		if r := e.authorize(authParams(c, webRedirect)); r.Kind != ResultPending {
+		if r := as(e, c, webRedirect, "attacker"); r.Kind != ResultPending {
 			t.Errorf("after expiry: %+v", r)
 		}
 	})
-	t.Run("in all", func(t *testing.T) {
+	t.Run("per origin in all", func(t *testing.T) {
+		e := newEnv(t)
+		c := e.register("Claude", webRedirect)
+		for i := 0; i < MaxPendingPerOrigin; i++ {
+			id := uuid.New()
+			e.f.s.requests[id] = &fakeRequest{id: id, clientID: uuid.New(), originKey: "attacker", expiresAt: e.f.now.Add(time.Minute)}
+		}
+		if r := as(e, c, webRedirect, "attacker"); r.Kind != ResultPage || r.PageError != PageRateLimited {
+			t.Errorf("over the per-origin cap, across apps: %+v", r)
+		}
+		if r := as(e, c, webRedirect, "someone-else"); r.Kind != ResultPending {
+			t.Errorf("another origin: %+v", r)
+		}
+	})
+	t.Run("the last-resort row bound", func(t *testing.T) {
 		e := newEnv(t)
 		c := e.register("Claude", webRedirect)
 		for i := 0; i < MaxPendingTotal; i++ {
 			id := uuid.New()
-			e.f.s.requests[id] = &fakeRequest{id: id, clientID: uuid.New(), expiresAt: e.f.now.Add(time.Minute)}
+			e.f.s.requests[id] = &fakeRequest{id: id, clientID: uuid.New(), originKey: id.String(), expiresAt: e.f.now.Add(time.Minute)}
 		}
-		if r := e.authorize(authParams(c, webRedirect)); r.Kind != ResultPage || r.PageError != PageRateLimited {
+		if r := as(e, c, webRedirect, "anyone"); r.Kind != ResultPage || r.PageError != PageRateLimited {
 			t.Errorf("over the total cap: %+v", r)
 		}
 	})
+	t.Run("a handler that sends no origin shares one bucket", func(t *testing.T) {
+		e := newEnv(t)
+		c := e.register("Claude", webRedirect)
+		for i := 0; i < MaxPendingPerOriginClient; i++ {
+			as(e, c, webRedirect, "")
+		}
+		if r := as(e, c, webRedirect, ""); r.PageError != PageRateLimited {
+			t.Errorf("an empty origin key is one origin, not no limit: %+v", r)
+		}
+	})
+	t.Run("the cap is stated", func(t *testing.T) {
+		if MaxPendingPerOriginClient != 10 || MaxPendingPerOrigin != 100 || MaxPendingTotal != 100000 {
+			t.Errorf("caps = %d, %d, %d", MaxPendingPerOriginClient, MaxPendingPerOrigin, MaxPendingTotal)
+		}
+	})
+}
+
+// A client the cap would refuse is not refused: the oldest never-used client
+// goes instead, so the cap is a row bound and not a lock-out.
+func TestRegister_EvictsTheOldestUnusedClientAtTheCap(t *testing.T) {
+	e := newEnv(t)
+	var oldest uuid.UUID
+	for i := 0; i < MaxUnusedClients; i++ {
+		id := uuid.New()
+		e.f.s.clients[id] = &fakeClient{metadataHash: id.String(), Client: Client{
+			ID: id, ClientID: id.String(), CreatedAt: e.f.now.Add(time.Duration(i) * time.Second),
+		}}
+		if i == 0 {
+			oldest = id
+		}
+	}
+	// Protected: a used client, and one with a live request, however old.
+	used := uuid.New()
+	now := e.f.now
+	e.f.s.clients[used] = &fakeClient{metadataHash: "used", Client: Client{ID: used, CreatedAt: e.f.now.Add(-time.Hour), LastUsedAt: &now}}
+	live := uuid.New()
+	e.f.s.clients[live] = &fakeClient{metadataHash: "live", Client: Client{ID: live, ClientID: "live", CreatedAt: e.f.now.Add(-time.Hour)}}
+	e.f.s.requests[uuid.New()] = &fakeRequest{clientID: live, expiresAt: e.f.now.Add(time.Minute)}
+
+	c, created, err := e.svc.Register(ctx, RegistrationInput{Name: sp("One more"), RedirectURIs: []string{webRedirect}})
+	if err != nil || !created {
+		t.Fatalf("err=%v created=%v: a registration at the cap must succeed", err, created)
+	}
+	if e.f.s.clients[oldest] != nil {
+		t.Error("the oldest never-used client was not evicted")
+	}
+	if e.f.s.clients[used] == nil || e.f.s.clients[live] == nil {
+		t.Error("a used client or one with a live request was evicted")
+	}
+	if e.f.s.clients[c.ID] == nil {
+		t.Error("the new client is not stored")
+	}
+	unused := 0
+	for _, x := range e.f.s.clients {
+		if x.LastUsedAt == nil {
+			unused++
+		}
+	}
+	if unused > MaxUnusedClients+1 { // the live-request client may keep the count one over
+		t.Errorf("%d never-used clients", unused)
+	}
+	// A known registration is not a new row.
+	if _, created, err := e.svc.Register(ctx, RegistrationInput{Name: sp("One more"), RedirectURIs: []string{webRedirect}}); err != nil || created {
+		t.Errorf("known client: err=%v created=%v", err, created)
+	}
+}
+
+// A client cleaned up, or evicted, between being read and the insert is an
+// unknown app, not a fault.
+func TestAuthorize_ClientGoneUnderTheInsertIsUnknownApp(t *testing.T) {
+	e := newEnv(t)
+	c := e.register("Claude", webRedirect)
+	e.f.fail["InsertRequest"] = ErrClientGone
+	r, err := e.svc.Authorize(ctx, authParams(c, webRedirect))
+	if err != nil || r.Kind != ResultPage || r.PageError != PageUnknownApp {
+		t.Errorf("r=%+v err=%v", r, err)
+	}
 }
 
 func TestAuthorize_StoreFault(t *testing.T) {

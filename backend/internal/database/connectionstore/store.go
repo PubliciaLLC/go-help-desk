@@ -32,6 +32,7 @@ const (
 	pgForeignKeyViolation = "23503"
 	pgUniqueViolation     = "23505"
 	metadataHashKey       = "oauth_public_clients_metadata_hash_key"
+	requestClientKey      = "oauth_authorization_requests_client_id_fkey"
 )
 
 func pgError(err error) *pgconn.PgError {
@@ -93,22 +94,24 @@ func (s *Store) ClientByClientID(ctx context.Context, clientID string) (connecti
 	return toClient(c), true, nil
 }
 
-// InsertClient adds a registration unless maxUnused never-used clients already
-// exist (false, nil: a growth cap, not a control; concurrent inserts can pass
-// at max-1). An identical registration that won a race is ErrClientExists.
-func (s *Store) InsertClient(ctx context.Context, c connection.NewClient, maxUnused int) (bool, error) {
-	n, err := s.q.InsertPublicClientUnderCap(ctx, dbgen.InsertPublicClientUnderCapParams{
+// InsertClient evicts the oldest never-used clients so that fewer than
+// maxUnused remain, then adds the registration: the cap bounds rows and never
+// refuses anybody (a growth bound, not a control; concurrent registrations can
+// overshoot by a few). An identical registration that won a race is
+// ErrClientExists.
+func (s *Store) InsertClient(ctx context.Context, c connection.NewClient, maxUnused int) error {
+	if _, err := s.q.EvictUnusedClients(ctx, i32(maxUnused)); err != nil {
+		return fmt.Errorf("making room for a client: %w", err)
+	}
+	err := s.q.InsertPublicClient(ctx, dbgen.InsertPublicClientParams{
 		ID: c.ID, ClientID: c.ClientID, MetadataHash: c.MetadataHash, ClientName: database.NullString(c.Name),
 		RedirectUris: c.RedirectURIs, SoftwareID: database.NullString(c.SoftwareID),
-		SoftwareVersion: database.NullString(c.SoftwareVersion), MaxUnused: i32(maxUnused),
+		SoftwareVersion: database.NullString(c.SoftwareVersion),
 	})
 	if pe := pgError(err); pe != nil && pe.Code == pgUniqueViolation && pe.ConstraintName == metadataHashKey {
-		return false, connection.ErrClientExists
+		return connection.ErrClientExists
 	}
-	if err != nil {
-		return false, fmt.Errorf("inserting client: %w", err)
-	}
-	return n == 1, nil
+	return wrap(err, "inserting client")
 }
 
 func (s *Store) MarkClientUsed(ctx context.Context, clientRowID uuid.UUID) error {
@@ -123,16 +126,19 @@ func (s *Store) ClientFirstSeen(ctx context.Context, clientRowID uuid.UUID) (boo
 
 // ---- authorization requests ------------------------------------------
 
-// InsertRequest stores a pending or error request unless the client has
-// maxPerClient live requests or maxTotal are live in all (false, nil).
-func (s *Store) InsertRequest(ctx context.Context, r connection.NewRequest, maxPerClient, maxTotal int) (bool, error) {
+// InsertRequest stores a pending or error request unless a cap is reached
+// (false, nil). A client deleted under it (SQLSTATE 23503) is ErrClientGone.
+func (s *Store) InsertRequest(ctx context.Context, r connection.NewRequest, caps connection.RequestCaps) (bool, error) {
 	n, err := s.q.InsertAuthorizationRequestUnderCaps(ctx, dbgen.InsertAuthorizationRequestUnderCapsParams{
-		ID: r.ID, HandleHash: r.HandleHash, BindingHash: r.BindingHash, ClientID: r.ClientRowID,
+		ID: r.ID, HandleHash: r.HandleHash, BindingHash: r.BindingHash, ClientID: r.ClientRowID, OriginKey: r.OriginKey,
 		RedirectUri: r.RedirectURI, RedirectSent: r.RedirectSent, State: database.NullString(r.State),
 		ErrorCode: database.NullString(r.ErrorCode), CodeChallenge: database.NullString(r.CodeChallenge),
 		Scopes: r.Scopes, Resource: database.NullString(r.Resource), TtlSeconds: r.TTL.Seconds(),
-		MaxPerClient: i32(maxPerClient), MaxTotal: i32(maxTotal),
+		MaxPerOriginClient: i32(caps.PerOriginClient), MaxPerOrigin: i32(caps.PerOrigin), MaxTotal: i32(caps.Total),
 	})
+	if pe := pgError(err); pe != nil && pe.Code == pgForeignKeyViolation && pe.ConstraintName == requestClientKey {
+		return false, connection.ErrClientGone
+	}
 	if err != nil {
 		return false, fmt.Errorf("inserting authorization request: %w", err)
 	}

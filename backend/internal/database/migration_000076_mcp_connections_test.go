@@ -113,9 +113,9 @@ func TestMigration076_MCPConnections(t *testing.T) {
 
 	reqID := uuid.New()
 	const insertRequest = `INSERT INTO oauth_authorization_requests
-		(id, handle_hash, binding_hash, client_id, redirect_uri, redirect_sent, state, error_code,
+		(id, handle_hash, binding_hash, client_id, origin_key, redirect_uri, redirect_sent, state, error_code,
 		 code_challenge, scopes, resource, expires_at)
-		VALUES ($1, $2, 'b', $3, 'https://app.example/cb', true, $4, $5, $6, $7, $8, now() + interval '10 minutes')`
+		VALUES ($1, $2, 'b', $3, 'o', 'https://app.example/cb', true, $4, $5, $6, $7, $8, now() + interval '10 minutes')`
 	t.Run("requests", func(t *testing.T) {
 		res := "https://h.example/mcp"
 		refused("pending without a challenge", insertRequest, uuid.New(), "h1", clientID, nil, nil, nil, `{tickets:read}`, res)
@@ -125,6 +125,15 @@ func TestMigration076_MCPConnections(t *testing.T) {
 		refused("a challenge that is not base64url", insertRequest, uuid.New(), "h1", clientID, nil, nil, strings.Repeat("+", 43), `{tickets:read}`, res)
 		refused("an unknown error code", insertRequest, uuid.New(), "h1", clientID, nil, "access_denied", nil, nil, nil)
 		refused("a state of 1025 bytes", insertRequest, uuid.New(), "h1", clientID, strings.Repeat("s", 1025), nil, chal, `{tickets:read}`, res)
+
+		refused("an origin key of 101", `INSERT INTO oauth_authorization_requests
+			(id, handle_hash, binding_hash, client_id, origin_key, redirect_uri, redirect_sent, code_challenge, scopes, resource, expires_at)
+			VALUES ($1, 'ho', 'b', $2, $3, 'https://app.example/cb', true, $4, '{tickets:read}', $5, now() + interval '1 minute')`,
+			uuid.New(), clientID, strings.Repeat("o", 101), chal, res)
+		refused("no origin key", `INSERT INTO oauth_authorization_requests
+			(id, handle_hash, binding_hash, client_id, redirect_uri, redirect_sent, code_challenge, scopes, resource, expires_at)
+			VALUES ($1, 'ho', 'b', $2, 'https://app.example/cb', true, $3, '{tickets:read}', $4, now() + interval '1 minute')`,
+			uuid.New(), clientID, chal, res)
 
 		must(insertRequest, reqID, "h1", clientID, strings.Repeat("s", 1024), nil, chal, `{tickets:read}`, res)
 		for i, code := range []string{"unsupported_response_type", "invalid_request", "invalid_scope", "invalid_target"} {
