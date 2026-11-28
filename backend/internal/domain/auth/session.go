@@ -130,16 +130,6 @@ const SessionName = "ghd_session"
 // how those two quietly stop agreeing.
 const SessionDataKey = "session"
 
-// LegacySessionName is the pre-rename cookie name. Nothing reads it: a cookie
-// under this name cannot be decrypted any more regardless, because the keys
-// that signed it were derived under the old HKDF labels.
-//
-// It exists so the old cookie can be actively expired rather than left in the
-// browser for its full 30-day MaxAge, sent on every request and readable by
-// nothing. ExpireLegacySession only ever deletes — it never reads or trusts the
-// value — which is what makes carrying a legacy name here safe.
-const LegacySessionName = "ohd_session"
-
 const (
 	// MFACodeWindow is how long a person has to enter a code from a factor
 	// they already have, after the password step.
