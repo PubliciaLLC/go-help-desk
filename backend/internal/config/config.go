@@ -72,7 +72,7 @@ type Config struct {
 
 	// SetupToken, when set, is required by POST /setup. Read by the setup
 	// handler; unset leaves first-run setup open to whoever reaches the port
-	// first.
+	// first. Load refuses one shorter than 16 characters.
 	SetupToken string `envconfig:"SETUP_TOKEN"`
 
 	SessionSecret string `envconfig:"SESSION_SECRET" required:"true"`
@@ -167,8 +167,17 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("ACTOR_RATE_LIMIT_PER_MINUTE must be 0 or more, not %d; 0 turns it off", cfg.ActorRateLimitPerMinute)
 	}
 
+	// A guess at the setup token costs nothing and setup has no rate limit, so
+	// a short one is a lock that opens to a loop.
+	if n := len(cfg.SetupToken); n > 0 && n < minSetupTokenLen {
+		return nil, fmt.Errorf("SETUP_TOKEN must be at least %d characters, not %d; use a long random value (for example `openssl rand -hex 24`)", minSetupTokenLen, n)
+	}
+
 	return &cfg, nil
 }
+
+// minSetupTokenLen is the shortest SETUP_TOKEN Load accepts.
+const minSetupTokenLen = 16
 
 // IsDevelopment returns true when running in development mode.
 func (c *Config) IsDevelopment() bool {

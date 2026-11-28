@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -20,13 +19,10 @@ func TestNewSAMLMiddleware_MetadataOver4MiBIsRefused(t *testing.T) {
 	}
 
 	t.Run("a 5 MiB response is refused, naming the limit", func(t *testing.T) {
-		var sent atomic.Int64
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			chunk := []byte(strings.Repeat(" ", 64<<10))
 			for i := 0; i < 80; i++ { // 5 MiB
-				n, err := w.Write(chunk)
-				sent.Add(int64(n))
-				if err != nil {
+				if _, err := w.Write(chunk); err != nil {
 					return
 				}
 			}

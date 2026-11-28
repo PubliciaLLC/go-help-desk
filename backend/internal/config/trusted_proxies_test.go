@@ -79,10 +79,10 @@ func TestLoad_ActorRateLimitAndSetupToken(t *testing.T) {
 	require.Equal(t, 300, cfg.ActorRateLimitPerMinute, "the default")
 	require.Empty(t, cfg.SetupToken)
 
-	cfg, err = loadWith(t, map[string]string{"ACTOR_RATE_LIMIT_PER_MINUTE": "0", "SETUP_TOKEN": "tok"})
+	cfg, err = loadWith(t, map[string]string{"ACTOR_RATE_LIMIT_PER_MINUTE": "0", "SETUP_TOKEN": "a-long-setup-token"})
 	require.NoError(t, err)
 	require.Equal(t, 0, cfg.ActorRateLimitPerMinute)
-	require.Equal(t, "tok", cfg.SetupToken)
+	require.Equal(t, "a-long-setup-token", cfg.SetupToken)
 }
 
 // A negative limit would read as "off" to the limiter, silently; 0 is the one

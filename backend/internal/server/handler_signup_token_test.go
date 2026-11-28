@@ -81,6 +81,32 @@ func TestSignup_LinkTokenIsHashedAtRest(t *testing.T) {
 	})
 }
 
+// validLinkToken accepts hex in either case, so a link that a mail client or a
+// person has upper-cased must find the row, not be told it is invalid: the
+// token is hashed as lower case, the form it was made in.
+func TestSignup_UpperCaseLinkTokenWorks(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	h.openSignup(t)
+
+	h.signupFor(t, "gus@signup.test")
+	link := h.verifyMail.latest(t)
+	require.Regexp(t, `^[0-9a-f]{64}$`, link)
+	// A letter among the 64 digits is all but certain; make sure of it.
+	require.NotEqual(t, link, strings.ToUpper(link), "the fixture needs a hex letter")
+
+	status, email := h.lookupLink(t, strings.ToUpper(link))
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, "gus@signup.test", email)
+
+	res := h.doUnauth(t, http.MethodPost, "/api/v1/auth/verify-email",
+		map[string]any{"token": strings.ToUpper(link), "display_name": "Gus", "password": "gus-long-password"})
+	res.Body.Close()
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	status, _ = h.lookupLink(t, link)
+	require.Equal(t, http.StatusUnprocessableEntity, status, "and the link is used up, in either case")
+}
+
 // A repeat signup clears the hash, and the link of the new mail replaces it.
 func TestSignup_RepeatInvalidatesOlderLink(t *testing.T) {
 	h, cleanup := newHarness(t)

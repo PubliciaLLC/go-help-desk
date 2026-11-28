@@ -53,6 +53,19 @@ func TestAuthStore_CreateClientMakesItsServiceUser(t *testing.T) {
 	require.Equal(t, c.UserID, gotUser.ID)
 }
 
+// The token endpoint answers 401 for a client that is not there and 500 for a
+// lookup that failed, so the store must say which: auth.ErrNotFound for no row.
+func TestAuthStore_GetWithUserSaysWhenTheClientIsNotThere(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	q, rollback := testutil.TxQueries(t, db)
+	defer rollback()
+
+	_, _, err := authstore.New(q).GetWithUser(context.Background(), "no-such-"+uuid.NewString())
+
+	require.ErrorIs(t, err, auth.ErrNotFound)
+}
+
 // The user and the client are one statement, so a client that cannot be
 // written leaves no user behind. Forced here with a duplicate client_id, which
 // the second half of the statement refuses.
@@ -94,7 +107,7 @@ func TestAuthStore_DeleteClientSoftDeletesItsUser(t *testing.T) {
 	require.NoError(t, as.DeleteOAuthClient(ctx, c.ID))
 
 	_, _, err := as.GetWithUser(ctx, c.ClientID)
-	require.Error(t, err, "the client is gone, so its tokens stop working")
+	require.ErrorIs(t, err, auth.ErrNotFound, "the client is gone, so its tokens stop working")
 
 	u, err := us.GetByIDAdmin(ctx, c.UserID)
 	require.NoError(t, err, "the user is kept, so what it wrote keeps its author")

@@ -285,14 +285,15 @@ func (s *Service) Verify(ctx context.Context, token, displayName, password strin
 }
 
 // find resolves the token a link carried. A hashed link is 64 hex characters
-// looked up by its SHA-256; a UUID is a link mailed before 1.3.0, which is
+// looked up by its SHA-256, as lower case (the case it was made in; the handler
+// accepts either); a UUID is a link mailed before 1.3.0, which is
 // looked up in the old column and only on a row that has no hash.
 func (s *Service) find(ctx context.Context, token string) (PendingRegistration, error) {
 	if id, err := uuid.Parse(token); err == nil {
 		// DELETE AFTER 2027-01-31 with the token column.
 		return s.store.GetByToken(ctx, id)
 	}
-	return s.store.GetByTokenHash(ctx, auth.HashToken(token))
+	return s.store.GetByTokenHash(ctx, auth.HashToken(strings.ToLower(token)))
 }
 
 // isEmailDomainAllowed returns true when the email domain is in allowedDomains,

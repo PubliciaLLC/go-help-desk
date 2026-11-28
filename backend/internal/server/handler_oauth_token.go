@@ -2,6 +2,8 @@ package server
 
 import (
 	"crypto/subtle"
+	"errors"
+	"fmt"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -31,7 +33,7 @@ type tokenRequest struct {
 	Scope string `json:"scope"`
 
 	// basic is true when the credentials came in an Authorization: Basic
-	// header, which is what a failure must challenge for.
+	// header (form requests only), which is what a failure must challenge for.
 	basic bool
 }
 
@@ -40,7 +42,8 @@ type tokenRequest struct {
 // The client-credentials grant and nothing else: user-consented tokens are
 // issued by their own endpoint, so there is no grant_type switch here. A
 // standard library sends a form and authenticates with HTTP Basic; what 1.2
-// documented, a JSON body with the credentials in it, still works.
+// documented, a JSON body with the credentials in it, still works, and on that
+// branch an Authorization header is not ours to read (see readTokenRequest).
 func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	// A token is a credential: no intermediary keeps one.
 	w.Header().Set("Cache-Control", "no-store")
@@ -60,6 +63,12 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 // readTokenRequest decodes the request by its media type, branching BEFORE any
 // decoding: a form is not JSON, and the JSON decoder answers a form with 415.
 // When it returns false it has answered.
+//
+// HTTP Basic is the client's authentication on the form branch and nowhere
+// else. A JSON body is the 1.2 shape, whose credentials are in the body; a
+// reverse proxy that guards the site with Basic (nginx auth_basic) puts its own
+// Authorization header on every request, and a client that cannot know of it
+// must not be broken by it, so the JSON branch never reads the header.
 func readTokenRequest(w http.ResponseWriter, r *http.Request) (tokenRequest, bool) {
 	var req tokenRequest
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -89,37 +98,50 @@ func readTokenRequest(w http.ResponseWriter, r *http.Request) (tokenRequest, boo
 			ClientSecret: form.Get("client_secret"),
 			Scope:        form.Get("scope"),
 		}
+		return req, readBasic(w, r, &req)
 	case err == nil && mt == "application/json":
-		if !decodeJSON(w, r, &req) {
-			return req, false
-		}
-	default:
-		Error(w, http.StatusUnsupportedMediaType, "unsupported_media_type",
-			"send the request as application/x-www-form-urlencoded or application/json")
-		return req, false
+		return req, decodeJSON(w, r, &req)
 	}
+	Error(w, http.StatusUnsupportedMediaType, "unsupported_media_type",
+		"send the request as application/x-www-form-urlencoded or application/json")
+	return req, false
+}
 
-	// HTTP Basic: each half form-decoded (RFC 6749 section 2.3.1). Credentials
-	// in the header and in the body is a mistake worth naming, not a choice.
-	if hdr := r.Header.Get("Authorization"); len(hdr) >= 6 && strings.EqualFold(hdr[:6], "Basic ") {
-		id, secret, ok := r.BasicAuth()
-		var errID, errSecret error
-		if ok {
-			id, errID = url.QueryUnescape(id)
-			secret, errSecret = url.QueryUnescape(secret)
-		}
-		if !ok || errID != nil || errSecret != nil {
-			challengeBasic(w)
-			Error(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
-			return req, false
-		}
-		if req.ClientID != "" || req.ClientSecret != "" {
-			Error(w, http.StatusBadRequest, "invalid_request", "send the client credentials once, in the Authorization header or in the body")
-			return req, false
-		}
-		req.ClientID, req.ClientSecret, req.basic = id, secret, true
+// readBasic takes the client's credentials from an Authorization: Basic header
+// on a form request, each half form-decoded (RFC 6749 section 2.3.1). No Basic
+// header leaves req alone. When it returns false it has answered.
+//
+// Credentials in the header and the body are two ways of authenticating, which
+// RFC 6749 forbids, so a client_secret in the body is a 400. A client_id in the
+// body is not a credential: one that matches the header's is redundant and
+// accepted (some clients send it), one that differs is a request that names two
+// clients and is refused.
+func readBasic(w http.ResponseWriter, r *http.Request, req *tokenRequest) bool {
+	scheme, _, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Basic") {
+		return true
 	}
-	return req, true
+	id, secret, ok := r.BasicAuth()
+	var errID, errSecret error
+	if ok {
+		id, errID = url.QueryUnescape(id)
+		secret, errSecret = url.QueryUnescape(secret)
+	}
+	if !ok || errID != nil || errSecret != nil {
+		challengeBasic(w)
+		Error(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
+		return false
+	}
+	if req.ClientSecret != "" {
+		Error(w, http.StatusBadRequest, "invalid_request", "send the client credentials once, in the Authorization header or in the body")
+		return false
+	}
+	if req.ClientID != "" && req.ClientID != id {
+		Error(w, http.StatusBadRequest, "invalid_request", "the client_id in the body is not the client in the Authorization header")
+		return false
+	}
+	req.ClientID, req.ClientSecret, req.basic = id, secret, true
+	return true
 }
 
 func challengeBasic(w http.ResponseWriter) {
@@ -139,8 +161,14 @@ func (s *Server) grantClientCredentials(w http.ResponseWriter, r *http.Request, 
 	// the same and say the same.
 	presented := auth.HashToken(req.ClientSecret)
 	client, u, err := s.oauthClientStore.GetWithUser(r.Context(), req.ClientID)
-	if err != nil {
+	if errors.Is(err, auth.ErrNotFound) {
 		refuse(http.StatusUnauthorized, "invalid_client", "invalid client credentials")
+		return
+	}
+	if err != nil {
+		// A lookup that failed says nothing about the credentials: not a 401,
+		// and no challenge, or an outage looks like a revoked secret.
+		handleError(w, fmt.Errorf("looking up OAuth client: %w", err))
 		return
 	}
 	// Constant time, so how much of the digest matched is not visible in the

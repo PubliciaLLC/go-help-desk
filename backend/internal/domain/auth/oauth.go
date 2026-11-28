@@ -23,7 +23,7 @@ type OAuthClient struct {
 	// client, made with it, never shared and never a person's account.
 	UserID uuid.UUID `json:"user_id"`
 	// LastUsedAt is when the client last asked for a token, nil if it never
-	// has. Written by Touch at issuance, so an administrator can find an
+	// has. Written by TouchOAuthClient at issuance, so an administrator can find an
 	// integration nobody uses before revoking it.
 	LastUsedAt *time.Time `json:"last_used_at"`
 }
@@ -108,7 +108,6 @@ func VerifyAccessToken(tokenString, jwtSecret string) (Claims, error) {
 // OAuthClientStore is the persistence interface for OAuth clients.
 type OAuthClientStore interface {
 	Create(ctx context.Context, c OAuthClient) error
-	GetByClientID(ctx context.Context, clientID string) (OAuthClient, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 	List(ctx context.Context) ([]OAuthClient, error)
 }

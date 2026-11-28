@@ -265,26 +265,6 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, hashedToken string) (ApiK
 	return i, err
 }
 
-const getOAuthClientByClientID = `-- name: GetOAuthClientByClientID :one
-SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id, last_used_at FROM oauth_clients WHERE client_id = $1
-`
-
-func (q *Queries) GetOAuthClientByClientID(ctx context.Context, clientID string) (OauthClient, error) {
-	row := q.db.QueryRowContext(ctx, getOAuthClientByClientID, clientID)
-	var i OauthClient
-	err := row.Scan(
-		&i.ID,
-		&i.ClientID,
-		&i.HashedSecret,
-		&i.Name,
-		pq.Array(&i.Scopes),
-		&i.CreatedAt,
-		&i.UserID,
-		&i.LastUsedAt,
-	)
-	return i, err
-}
-
 const getOAuthClientForUpdate = `-- name: GetOAuthClientForUpdate :one
 SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id, last_used_at FROM oauth_clients WHERE id = $1 FOR UPDATE
 `
@@ -828,11 +808,19 @@ func (q *Queries) SetOAuthClientSecret(ctx context.Context, arg SetOAuthClientSe
 }
 
 const touchOAuthClient = `-- name: TouchOAuthClient :exec
-UPDATE oauth_clients SET last_used_at = now() WHERE id = $1
+UPDATE oauth_clients
+SET last_used_at = clock_timestamp()
+WHERE id = $1
+  AND (last_used_at IS NULL OR last_used_at < clock_timestamp() - interval '1 minute')
 `
 
 // Stamps a client's use: a token was issued to it. Best effort at the caller; the
 // column is only there so an administrator can find an integration nobody uses.
+//
+// clock_timestamp(), not now(): now() is the start of the transaction, and one
+// clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a
+// client that polls for tokens is not a row lock a second; a minute is far
+// finer than anyone reading "last used" needs. The first use always writes.
 func (q *Queries) TouchOAuthClient(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.ExecContext(ctx, touchOAuthClient, id)
 	return err

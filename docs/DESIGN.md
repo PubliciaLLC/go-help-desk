@@ -7077,10 +7077,21 @@ clients, RFC 6749's error shape, its own CORS), not by new cases here.
   unsupported_grant_type`, as now.
 - The body may be `application/x-www-form-urlencoded` (what RFC 6749 and every
   library send) or `application/json` (what 1.2 documented); anything else is
-  `415`. A confidential client may authenticate with HTTP Basic
-  (`client_id:client_secret`, each form-decoded) or in the body, not both (`400
-  invalid_request`). A `401 invalid_client` to a Basic attempt carries
-  `WWW-Authenticate: Basic realm="go-help-desk"`.
+  `415`. HTTP Basic is read on the **form** branch only, where it is the
+  client's authentication (`client_id:client_secret`, each half form-decoded; a
+  malformed header or percent-escape is `401 invalid_client`). A `client_secret`
+  in the body beside it is `400 invalid_request` (two ways of authenticating);
+  so is a `client_id` that differs from Basic's, while one that matches is
+  accepted, being no credential. On the **JSON** branch an `Authorization`
+  header is ignored: a reverse proxy that guards the site with HTTP Basic adds
+  one to every request, and a 1.2 client with its credentials in the body must
+  not be broken by it. A `401 invalid_client` to a Basic attempt carries
+  `WWW-Authenticate: Basic realm="go-help-desk"`. A form field sent twice is
+  `400 invalid_request`, and a form over 64 KiB is `413 request_too_large`;
+  credentials in the query string are ignored.
+- The client's lookup failing is a `500`, not a `401`: an outage must not look
+  like a revoked secret. `last_used_at` is written at most once a minute per
+  client.
 - `scope`, when sent, is a space-separated list that must be a subset of the
   client's scopes, and the token then carries only those (`400 invalid_scope`
   naming the first that is not the client's); absent, the token carries all of
@@ -7167,6 +7178,8 @@ clients, RFC 6749's error shape, its own CORS), not by new cases here.
 - **Setup token (optional).** With `SETUP_TOKEN` set, `POST /setup` needs it in
   `setup_token` (compared in constant time; `403 setup_token_invalid`), and
   `GET /setup/status` reports `token_required: true` so the form asks for it.
+  A `SETUP_TOKEN` shorter than 16 characters stops the server at start, because
+  setup has no rate limit and a guess costs nothing; use a long random value.
   Unset, setup is as before: whoever reaches the port first becomes the
   administrator, which is the operator's to prevent by not exposing an
   unconfigured instance. An environment variable rather than a token printed at
@@ -7178,7 +7191,10 @@ clients, RFC 6749's error shape, its own CORS), not by new cases here.
   `pending_registrations` completed anybody's signup. The token is now made
   **when the mail is sent** (like a reset link), 32 random bytes, and only its
   SHA-256 is stored (`token_hash`, migration 000073). A repeat signup clears the
-  hash, so the older link stops working when the newer is sent. Links mailed
+  hash, and each send, a retry included, replaces the link: the older link
+  stops working when the newer is sent, and a mail that was delivered but
+  retried by the worker is superseded by the retry's. The token is hashed as
+  lower case, so a link that was upper-cased still opens. Links mailed
   before the upgrade keep working for their 24 hours: a token that parses as a
   UUID is looked up in the old column, only on a row with no hash. That
   fallback and the old column are removed in the release after 1.3.0 (delete

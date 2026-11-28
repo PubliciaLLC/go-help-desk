@@ -192,21 +192,13 @@ func (probeSessionStore) Get(r *http.Request, name string) (*sessions.Session, e
 
 type probeOAuthClients struct{}
 
-func (probeOAuthClients) GetByClientID(_ context.Context, id string) (auth.OAuthClient, error) {
-	if id != "probe" {
-		return auth.OAuthClient{}, errors.New("unknown client")
-	}
-	return auth.OAuthClient{ClientID: id}, nil
-}
-
 // GetWithUser is what BearerAuth calls (#420): the client and the staff-role
 // service user it acts as.
-func (p probeOAuthClients) GetWithUser(ctx context.Context, id string) (auth.OAuthClient, user.User, error) {
-	c, err := p.GetByClientID(ctx, id)
-	if err != nil {
-		return auth.OAuthClient{}, user.User{}, err
+func (probeOAuthClients) GetWithUser(_ context.Context, id string) (auth.OAuthClient, user.User, error) {
+	if id != "probe" {
+		return auth.OAuthClient{}, user.User{}, errors.New("unknown client")
 	}
-	return c, user.User{ID: uuid.New(), DisplayName: "probe", Role: user.RoleStaff, ServiceAccount: true}, nil
+	return auth.OAuthClient{ClientID: id}, user.User{ID: uuid.New(), DisplayName: "probe", Role: user.RoleStaff, ServiceAccount: true}, nil
 }
 
 type probeKey struct {

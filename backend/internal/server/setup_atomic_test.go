@@ -1,9 +1,11 @@
 package server_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 
@@ -31,7 +33,19 @@ func TestSetup_ConcurrentRequestsMakeOneAdmin(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	// The requests are built here, on the test goroutine: require off it would
+	// FailNow the wrong goroutine. The goroutines only serve.
 	const n = 10
+	reqs := make([]*http.Request, n)
+	for i := range reqs {
+		body, err := json.Marshal(map[string]any{
+			"email": fmt.Sprintf("admin%d@example.com", i), "display_name": "Admin",
+			"password": "correct-horse-battery", "category": fmt.Sprintf("Cat %d", i),
+		})
+		require.NoError(t, err)
+		reqs[i] = httptest.NewRequest(http.MethodPost, "/api/v1/setup", bytes.NewReader(body))
+		reqs[i].Header.Set("Content-Type", "application/json")
+	}
 	statuses := make([]int, n)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
@@ -40,12 +54,9 @@ func TestSetup_ConcurrentRequestsMakeOneAdmin(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			res := h.doUnauth(t, http.MethodPost, "/api/v1/setup", map[string]any{
-				"email": fmt.Sprintf("admin%d@example.com", i), "display_name": "Admin",
-				"password": "correct-horse-battery", "category": fmt.Sprintf("Cat %d", i),
-			})
-			res.Body.Close()
-			statuses[i] = res.StatusCode
+			rr := httptest.NewRecorder()
+			h.srv.ServeHTTP(rr, reqs[i])
+			statuses[i] = rr.Code
 		}(i)
 	}
 	close(start)

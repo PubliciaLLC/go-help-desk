@@ -65,6 +65,14 @@ func (r *resetRig) session(t *testing.T, id uuid.UUID) {
 		uuid.NewString(), id).scan(new(string)))
 }
 
+// links is how many reset links the account holds.
+func (r *resetRig) links(t *testing.T, id uuid.UUID) int {
+	t.Helper()
+	var n int
+	require.NoError(t, r.query(`SELECT count(*) FROM password_reset_tokens WHERE user_id = $1`, id).scan(&n))
+	return n
+}
+
 func (r *resetRig) sessions(t *testing.T, id uuid.UUID) int {
 	t.Helper()
 	var n int
@@ -152,7 +160,9 @@ func TestPasswordResetStore_AnUnknownLinkChangesNothing(t *testing.T) {
 }
 
 // An account that was disabled or deleted after the mail went out gets nothing
-// from the link, and the link is spent either way.
+// from the link, and the link is spent either way: Redeem deletes the link
+// whether or not the account can take the change, and Reset reaches Redeem for
+// such a link (TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent).
 func TestPasswordResetStore_ADisabledOrDeletedAccountIsNotChanged(t *testing.T) {
 	for name, stmt := range map[string]string{
 		"disabled": `UPDATE users SET disabled = true WHERE id = $1 RETURNING id`,
@@ -169,6 +179,7 @@ func TestPasswordResetStore_ADisabledOrDeletedAccountIsNotChanged(t *testing.T) 
 
 			require.ErrorIs(t, err, passwordreset.ErrTokenInvalid)
 			require.Equal(t, before, r.hashOf(t, ada.ID))
+			require.Zero(t, r.links(t, ada.ID), "the link was not spent")
 		})
 	}
 }
@@ -196,29 +207,34 @@ func TestPasswordResetStore_AnAccountWithNoPasswordIsNotChanged(t *testing.T) {
 	require.Zero(t, left, "the link was not spent")
 }
 
-// C-05: Reset asks IsLive before it pays for a bcrypt hash. It must say what
-// Redeem would find, without spending the link: for every state a link can be
-// in, IsLive is true exactly when a Redeem right after it succeeds, and asking
-// does not use the link up.
+// C-05: Reset asks IsLive before it pays for a bcrypt hash. IsLive speaks for
+// the LINK only: is there an unexpired link for this hash. Whether the account
+// can take the change is Redeem's to decide, and Redeem spends the link either
+// way, so a link for an account that lost its password or was switched off is
+// used up by the attempt (docs/DESIGN.md, Password reset). Asking never spends.
 func TestPasswordResetStore_IsLiveAgreesWithRedeem(t *testing.T) {
 	cases := []struct {
 		name  string
 		setup func(t *testing.T, r *resetRig, id uuid.UUID)
 		ttl   time.Duration
-		live  bool
+		live  bool // what IsLive says
+		works bool // whether Redeem changes the password
 	}{
-		{name: "a live link", ttl: passwordreset.TokenTTL, live: true},
-		{name: "an expired link", ttl: -time.Minute, live: false},
-		{name: "a disabled account", ttl: passwordreset.TokenTTL, live: false, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
+		{name: "a live link", ttl: passwordreset.TokenTTL, live: true, works: true},
+		{name: "an expired link", ttl: -time.Minute, live: false, works: false},
+		{name: "a disabled account", ttl: passwordreset.TokenTTL, live: true, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
 			require.NoError(t, r.query(`UPDATE users SET disabled = true WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
 		}},
-		{name: "a deleted account", ttl: passwordreset.TokenTTL, live: false, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
+		{name: "a deleted account", ttl: passwordreset.TokenTTL, live: true, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
 			require.NoError(t, r.query(`UPDATE users SET deleted_at = now() WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
 		}},
-		{name: "an account with no password", ttl: passwordreset.TokenTTL, live: false, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
+		{name: "an account with no password", ttl: passwordreset.TokenTTL, live: true, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
 			require.NoError(t, r.query(`UPDATE users SET password_hash = '', oidc_subject = 'oidc-ada' WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
 		}},
-		{name: "a service account", ttl: passwordreset.TokenTTL, live: false, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
+		{name: "a service account", ttl: passwordreset.TokenTTL, live: true, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
+			// users_service_account_inert forbids a password on a service
+			// account, so the hash goes with the flag; the schema, not this
+			// test, ties them together.
 			require.NoError(t, r.query(`UPDATE users SET service_account = true, password_hash = '' WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
 		}},
 	}
@@ -230,6 +246,7 @@ func TestPasswordResetStore_IsLiveAgreesWithRedeem(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(t, r, ada.ID)
 			}
+			before := r.hashOf(t, ada.ID)
 
 			got, err := r.store.IsLive(r.ctx, "tok")
 			require.NoError(t, err)
@@ -237,9 +254,19 @@ func TestPasswordResetStore_IsLiveAgreesWithRedeem(t *testing.T) {
 			again, err := r.store.IsLive(r.ctx, "tok")
 			require.NoError(t, err)
 			require.Equal(t, tc.live, again, "asking used the link up")
+			require.Equal(t, 1, r.links(t, ada.ID), "asking used the link up")
 
 			_, err = r.store.Redeem(r.ctx, "tok", "new-hash")
-			require.Equal(t, tc.live, err == nil, "IsLive and Redeem disagree")
+			require.Equal(t, tc.works, err == nil, "Redeem: %v", err)
+			if tc.works {
+				require.Equal(t, "new-hash", r.hashOf(t, ada.ID))
+			} else {
+				require.ErrorIs(t, err, passwordreset.ErrTokenInvalid)
+				require.Equal(t, before, r.hashOf(t, ada.ID))
+			}
+			if tc.live {
+				require.Zero(t, r.links(t, ada.ID), "a link IsLive found is spent by the attempt, whether or not it worked")
+			}
 		})
 	}
 
@@ -261,4 +288,33 @@ func TestPasswordResetStore_IsLiveAgreesWithRedeem(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, got)
 	})
+}
+
+// Through the service, as the endpoint calls it: a link for an account that
+// cannot take the change is refused AND spent, as the documented behaviour has
+// always been. An IsLive that also judged the account would refuse it early and
+// leave the link in the table, to work again if the account came back inside
+// the 30 minutes.
+func TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent(t *testing.T) {
+	for name, stmt := range map[string]string{
+		"disabled":    `UPDATE users SET disabled = true WHERE id = $1 RETURNING id`,
+		"deleted":     `UPDATE users SET deleted_at = now() WHERE id = $1 RETURNING id`,
+		"no password": `UPDATE users SET password_hash = '', oidc_subject = 'oidc-ada' WHERE id = $1 RETURNING id`,
+		"service":     `UPDATE users SET service_account = true, password_hash = '' WHERE id = $1 RETURNING id`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newResetRig(t)
+			ada := r.account(t, "ada@reset.test")
+			raw, hashed, err := auth.GenerateToken()
+			require.NoError(t, err)
+			require.NoError(t, r.store.Issue(r.ctx, ada.ID, hashed, passwordreset.TokenTTL))
+			require.NoError(t, r.query(stmt, ada.ID).scan(new(uuid.UUID)))
+			svc := passwordreset.NewService(r.store, r.users, nil, nil, nil, nil, "https://help.test", nil)
+
+			err = svc.Reset(r.ctx, raw, "a-fine-new-password")
+
+			require.ErrorIs(t, err, passwordreset.ErrTokenInvalid)
+			require.Zero(t, r.links(t, ada.ID), "the link survived the attempt")
+		})
+	}
 }

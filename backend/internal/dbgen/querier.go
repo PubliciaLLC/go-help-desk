@@ -582,7 +582,6 @@ type Querier interface {
 	// record gets one back, so the new clock resumes where the last one ran.
 	GetLatestSupersededSLARecord(ctx context.Context, ticketID uuid.UUID) (SlaRecord, error)
 	GetMFALock(ctx context.Context, id uuid.UUID) (GetMFALockRow, error)
-	GetOAuthClientByClientID(ctx context.Context, clientID string) (OauthClient, error)
 	// The client as it is while its delete is written, for the audit entry that
 	// says what was removed. FOR UPDATE so a concurrent delete waits, and the entry
 	// cannot describe a client the other delete already took.
@@ -1149,12 +1148,18 @@ type Querier interface {
 	// earlier entry marks nothing. attempts is left alone: a drop is not an attempt.
 	MarkWebhookDeliveryDropped(ctx context.Context, arg MarkWebhookDeliveryDroppedParams) error
 	NextTicketSeq(ctx context.Context) (int64, error)
-	// Whether RedeemPasswordResetToken would find a link for this hash, without
-	// spending it: the check Reset makes before it pays for a bcrypt hash, so an
-	// anonymous caller with a made-up link costs one indexed read (C-05). The
-	// conditions are Redeem's, copied: the hash and the deadline on the link, and
-	// an account that can take the change. Redeem still decides, atomically; this
-	// only lets a link that cannot work stop early.
+	// Whether there is an unexpired link for this hash, without spending it: the
+	// check Reset makes before it pays for a bcrypt hash, so an anonymous caller
+	// with a made-up link costs one indexed read (C-05).
+	//
+	// It speaks for the LINK and only the link: the hash and the deadline, the two
+	// conditions RedeemPasswordResetToken's first CTE puts on it. Not the account.
+	// A link for an account that was disabled, deleted or left without a password
+	// must still reach Redeem, which spends it whether or not the account can take
+	// the change; judging the account here would leave that link in the table, to
+	// work again if the account came back inside its 30 minutes. Redeem still
+	// decides, atomically; this only lets a link that cannot work at all stop
+	// early.
 	PasswordResetTokenIsLive(ctx context.Context, tokenHash string) (bool, error)
 	// Keeps the newest keep_n deliveries of one hook (#448).
 	PruneWebhookDeliveries(ctx context.Context, arg PruneWebhookDeliveriesParams) error
@@ -1182,7 +1187,9 @@ type Querier interface {
 	//
 	// The link is deleted whether or not the account can take the change, so a
 	// link for an account that was disabled or deleted after the mail went out is
-	// spent and does nothing. No row back means the link did not work for any
+	// spent and does nothing. That holds through Reset too: its IsLive check
+	// (PasswordResetTokenIsLive) looks at the link alone, so such a link reaches
+	// this statement and is spent here. No row back means the link did not work for any
 	// reason: unknown, used, replaced, expired, or an account that cannot have its
 	// password set. The caller does not tell those apart.
 	//
@@ -1571,6 +1578,11 @@ type Querier interface {
 	TouchGuestAccessToken(ctx context.Context, tokenHash string) error
 	// Stamps a client's use: a token was issued to it. Best effort at the caller; the
 	// column is only there so an administrator can find an integration nobody uses.
+	//
+	// clock_timestamp(), not now(): now() is the start of the transaction, and one
+	// clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a
+	// client that polls for tokens is not a row lock a second; a minute is far
+	// finer than anyone reading "last used" needs. The first use always writes.
 	TouchOAuthClient(ctx context.Context, id uuid.UUID) error
 	// Records a successful assertion: the counter the authenticator reported, and
 	// when it was last used.

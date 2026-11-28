@@ -52,11 +52,6 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusConflict, "already_configured", "setup has already been completed")
 		return
 	}
-	if s.setup == nil {
-		Error(w, http.StatusServiceUnavailable, "setup_unavailable", "setup is not available on this server")
-		return
-	}
-
 	var body struct {
 		Email       string `json:"email"`
 		DisplayName string `json:"display_name"`

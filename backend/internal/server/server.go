@@ -152,10 +152,10 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 		chimw.RequestID(jsonRecoverer(requestLogger(s.origin.wrap(chain))))))
 }
 
-// OAuthClientLookup fetches an OAuth client by client ID. GetWithUser also
-// returns the service user it acts as, in one query, for BearerAuth.
+// OAuthClientLookup fetches an OAuth client by client ID, with the service user
+// it acts as, in one query: BearerAuth and the token endpoint both call it. A
+// client that is not there is auth.ErrNotFound; any other error is a fault.
 type OAuthClientLookup interface {
-	GetByClientID(ctx context.Context, clientID string) (auth.OAuthClient, error)
 	GetWithUser(ctx context.Context, clientID string) (auth.OAuthClient, user.User, error)
 }
 
@@ -308,8 +308,8 @@ type Server struct {
 	// passwordReset is nil unless WithPasswordReset gave one; see
 	// passwordResetAvailable.
 	passwordReset *passwordreset.Service
-	// setup is first-run setup's one transaction; nil unless WithSetupStore
-	// gave one, in which case POST /setup answers 503.
+	// setup is first-run setup's one transaction. cmd/server and every harness
+	// give one (WithSetupStore); POST /setup does not run without it.
 	setup      *setupstore.Store
 	categories *category.Service
 	// passkeys runs the two WebAuthn ceremonies; passkeyStore persists what
