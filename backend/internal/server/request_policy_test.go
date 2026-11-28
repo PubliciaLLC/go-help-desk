@@ -565,7 +565,7 @@ func TestActorLimit_HTTP(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, h.authStore.CreateAPIKey(context.Background(), auth.APIKey{
 			ID: uuid.New(), Name: "second", HashedToken: secondHash, UserID: h.staffID, Scopes: []string{"tickets:write"}, CreatedAt: time.Now(),
-		}))
+		}, user.RoleStaff))
 		keys := []map[string]string{
 			{"Authorization": "ApiKey " + h.apiKey},
 			{"Authorization": "ApiKey " + second},
@@ -707,7 +707,7 @@ func TestActorLimit_LeakedKeyCannotLockOutItsOwner(t *testing.T) {
 	roID := uuid.New()
 	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), auth.APIKey{
 		ID: roID, Name: "ro", HashedToken: roHash, UserID: h.staffID, Scopes: []string{"tickets:read"}, CreatedAt: time.Now(),
-	}))
+	}, user.RoleStaff))
 	leaked := map[string]string{"Authorization": "ApiKey " + ro, "Content-Type": "application/json"}
 	for i := 1; i <= 5; i++ {
 		res := h.send(newReq("POST", "/api/v1/tickets", `{}`, leaked))
