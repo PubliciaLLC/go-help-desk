@@ -13,57 +13,9 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/connectionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
-
-// store is the method set WP-1b's connection.Store must contain for this
-// package to satisfy it (the contract's section 2.1 names the Service methods,
-// not the store's, so this is the agreement: one method per statement of
-// section 3.2). The check is the compile-time one below.
-type store interface {
-	ClientByMetadataHash(ctx context.Context, hash string) (connectionstore.Client, bool, error)
-	ClientByClientID(ctx context.Context, clientID string) (connectionstore.Client, bool, error)
-	InsertClient(ctx context.Context, c connectionstore.NewClient, maxUnused int) (bool, error)
-	MarkClientUsed(ctx context.Context, clientRowID uuid.UUID) error
-	MarkClientRedeemed(ctx context.Context, clientRowID uuid.UUID) error
-	ClientFirstSeen(ctx context.Context, clientRowID uuid.UUID) (bool, error)
-
-	InsertRequest(ctx context.Context, r connectionstore.NewRequest, maxPerClient, maxTotal int) (bool, error)
-	ConnectRequest(ctx context.Context, handleHash, bindingHash string) (connectionstore.ConnectRequest, bool, error)
-	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
-	DeleteConnectRequest(ctx context.Context, handleHash, bindingHash string) (connectionstore.ReturnTarget, bool, error)
-	ApproveRequest(ctx context.Context, a connectionstore.Approval) (bool, error)
-
-	LockUser(ctx context.Context, userID uuid.UUID) (connectionstore.LockedUser, bool, error)
-	CountGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) (int, error)
-	DeleteGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) ([]connectionstore.DeletedGrant, error)
-	InsertGrant(ctx context.Context, g connectionstore.NewGrant, maxGrants int) (bool, error)
-
-	SpendCode(ctx context.Context, codeHash string) (connectionstore.SpentCode, bool, error)
-	ReplayedCodeGrant(ctx context.Context, codeHash string) (uuid.UUID, bool, error)
-	InsertToken(ctx context.Context, t connectionstore.NewToken) error
-	SpendRefresh(ctx context.Context, tokenHash, publicClientID string) (connectionstore.SpentRefresh, bool, error)
-	SpentRefresh(ctx context.Context, tokenHash string) (connectionstore.PriorRefresh, bool, error)
-	LookupToken(ctx context.Context, tokenHash string) (connectionstore.TokenOwner, bool, error)
-	TouchGrant(ctx context.Context, grantID uuid.UUID) error
-	GrantByTokenAndClient(ctx context.Context, tokenHash, publicClientID string) (uuid.UUID, bool, error)
-
-	GrantWithClient(ctx context.Context, grantID uuid.UUID) (connectionstore.GrantRow, bool, error)
-	ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]connectionstore.GrantRow, error)
-	ListGrants(ctx context.Context, clientRowID *uuid.UUID, limit, offset int) ([]connectionstore.GrantRow, int, error)
-	DeleteGrant(ctx context.Context, grantID uuid.UUID) (connectionstore.DeletedGrant, bool, error)
-	DeleteGrantForUser(ctx context.Context, grantID, userID uuid.UUID) (connectionstore.DeletedGrant, bool, error)
-	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]connectionstore.DeletedGrant, error)
-	DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID) ([]connectionstore.DeletedGrant, error)
-	DeleteAllGrants(ctx context.Context) (int64, error)
-
-	CleanupRequests(ctx context.Context) (int64, error)
-	CleanupTokens(ctx context.Context) (int64, error)
-	CleanupGrants(ctx context.Context) (int64, error)
-	CleanupClients(ctx context.Context) (int64, error)
-}
-
-var _ store = (*connectionstore.Store)(nil)
 
 // fx is a store over a transaction that is rolled back at the end of the test,
 // and a handle on that transaction for the raw SQL a test seeds with.
@@ -107,13 +59,13 @@ func hex(n int, c string) string { return strings.Repeat(c, n) }
 var seq int
 
 // client inserts a registered app through the store and returns its row.
-func (f *fx) client(name string) connectionstore.Client {
+func (f *fx) client(name string) connection.Client {
 	f.t.Helper()
 	seq++
 	cid := fmt.Sprintf("ghd_pc_%032x", seq+int(time.Now().UnixNano()%1e9))
 	hash := fmt.Sprintf("%064x", uuid.New().ID())
 	n := name
-	ok, err := f.s.InsertClient(f.ctx, connectionstore.NewClient{
+	ok, err := f.s.InsertClient(f.ctx, connection.NewClient{
 		ID: uuid.New(), ClientID: cid, MetadataHash: hash, Name: &n,
 		RedirectURIs: []string{"https://app.example/cb"},
 	}, 1_000_000)
@@ -132,7 +84,7 @@ func (f *fx) grant(userID, clientRow uuid.UUID, scopes ...string) uuid.UUID {
 		scopes = []string{"tickets:read"}
 	}
 	id := uuid.New()
-	ok, err := f.s.InsertGrant(f.ctx, connectionstore.NewGrant{
+	ok, err := f.s.InsertGrant(f.ctx, connection.NewGrant{
 		ID: id, UserID: userID, ClientRowID: clientRow, Scopes: scopes,
 		Resource: "https://h.example/mcp", ExpiresAt: time.Now().Add(90 * 24 * time.Hour),
 	}, 1000)
@@ -143,13 +95,13 @@ func (f *fx) grant(userID, clientRow uuid.UUID, scopes ...string) uuid.UUID {
 
 func (f *fx) token(grant uuid.UUID, kind string, hash string, expires time.Time) {
 	f.t.Helper()
-	require.NoError(f.t, f.s.InsertToken(f.ctx, connectionstore.NewToken{
+	require.NoError(f.t, f.s.InsertToken(f.ctx, connection.NewToken{
 		TokenHash: hash, GrantID: grant, Kind: kind, Scopes: []string{"tickets:read"}, ExpiresAt: expires,
 	}))
 }
 
-func newReq(clientRow uuid.UUID, handle string) connectionstore.NewRequest {
-	return connectionstore.NewRequest{
+func newReq(clientRow uuid.UUID, handle string) connection.NewRequest {
+	return connection.NewRequest{
 		ID: uuid.New(), HandleHash: handle, BindingHash: "bind-" + handle, ClientRowID: clientRow,
 		RedirectURI: "https://app.example/cb", RedirectSent: true,
 		CodeChallenge: ptr(hex(43, "c")), Scopes: []string{"tickets:read"}, Resource: ptr("https://h.example/mcp"),
@@ -183,7 +135,7 @@ func TestClients_InsertLookupAndCap(t *testing.T) {
 		unused := 0
 		require.NoError(t, f.tx.QueryRowContext(f.ctx, `SELECT count(*) FROM oauth_public_clients WHERE last_used_at IS NULL`).Scan(&unused))
 		ins := func(max int) bool {
-			ok, err := f.s.InsertClient(f.ctx, connectionstore.NewClient{
+			ok, err := f.s.InsertClient(f.ctx, connection.NewClient{
 				ID: uuid.New(), ClientID: "ghd_pc_" + strings.ReplaceAll(uuid.NewString(), "-", ""),
 				MetadataHash: strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", "")[:64],
 				RedirectURIs: []string{"https://x.example/cb"},
@@ -200,11 +152,11 @@ func TestClients_InsertLookupAndCap(t *testing.T) {
 	})
 
 	t.Run("an identical registration is reported, not inserted", func(t *testing.T) {
-		_, err := f.s.InsertClient(f.ctx, connectionstore.NewClient{
+		_, err := f.s.InsertClient(f.ctx, connection.NewClient{
 			ID: uuid.New(), ClientID: "ghd_pc_" + hex(32, "1"), MetadataHash: hashOf(f, c.ID),
 			RedirectURIs: []string{"https://app.example/cb"},
 		}, 1_000_000)
-		require.ErrorIs(t, err, connectionstore.ErrClientExists)
+		require.ErrorIs(t, err, connection.ErrClientExists)
 	})
 }
 
@@ -255,7 +207,7 @@ func TestRequests_InsertCaps(t *testing.T) {
 	require.Zero(t, liveAll, "a clean database")
 	_ = liveA
 
-	ins := func(c connectionstore.Client, h string, perClient, total int) bool {
+	ins := func(c connection.Client, h string, perClient, total int) bool {
 		ok, err := f.s.InsertRequest(f.ctx, newReq(c.ID, h), perClient, total)
 		require.NoError(t, err)
 		return ok
@@ -274,7 +226,7 @@ func TestRequests_InsertCaps(t *testing.T) {
 	})
 
 	t.Run("an error request is stored without a challenge", func(t *testing.T) {
-		r := connectionstore.NewRequest{
+		r := connection.NewRequest{
 			ID: uuid.New(), HandleHash: "e1", BindingHash: "b", ClientRowID: a.ID, RedirectURI: "https://app.example/cb",
 			ErrorCode: ptr("invalid_scope"), ExpiresAt: time.Now().Add(time.Minute),
 		}
@@ -392,7 +344,7 @@ func TestApprove_Transaction(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, n)
 
-		ok, err := f.s.InsertGrant(f.ctx, connectionstore.NewGrant{
+		ok, err := f.s.InsertGrant(f.ctx, connection.NewGrant{
 			ID: uuid.New(), UserID: uid, ClientRowID: c.ID, Scopes: []string{"tickets:read"},
 			Resource: "r", ExpiresAt: time.Now().Add(time.Hour),
 		}, 1)
@@ -407,7 +359,7 @@ func TestApprove_Transaction(t *testing.T) {
 		require.Equal(t, c.ID, gone[0].ClientRowID)
 		require.Equal(t, []string{"tickets:read"}, gone[0].Scopes)
 
-		ok, err = f.s.InsertGrant(f.ctx, connectionstore.NewGrant{
+		ok, err = f.s.InsertGrant(f.ctx, connection.NewGrant{
 			ID: uuid.New(), UserID: uid, ClientRowID: c.ID, Scopes: []string{"tickets:read"},
 			Resource: "r", ExpiresAt: time.Now().Add(time.Hour),
 		}, 1)
@@ -417,7 +369,7 @@ func TestApprove_Transaction(t *testing.T) {
 
 	t.Run("approve once, with the right binding, only a pending request", func(t *testing.T) {
 		grant := f.grant(uid, c.ID, "tickets:read", "tickets:write")
-		a := connectionstore.Approval{
+		a := connection.Approval{
 			HandleHash: "h1", BindingHash: "wrong", UserID: uid, GrantID: grant,
 			Scopes: []string{"tickets:read"}, CodeHash: "code1", CodeExpiresAt: time.Now().Add(time.Minute),
 		}
@@ -436,12 +388,12 @@ func TestApprove_Transaction(t *testing.T) {
 		_, found, _ := f.s.ConnectRequest(f.ctx, "h1", "bind-h1")
 		require.False(t, found, "an approved request is no longer a consent request")
 
-		_, err = f.s.InsertRequest(f.ctx, connectionstore.NewRequest{
+		_, err = f.s.InsertRequest(f.ctx, connection.NewRequest{
 			ID: uuid.New(), HandleHash: "e1", BindingHash: "b", ClientRowID: c.ID, RedirectURI: "https://app.example/cb",
 			ErrorCode: ptr("invalid_scope"), ExpiresAt: time.Now().Add(time.Minute),
 		}, 100, 100)
 		require.NoError(t, err)
-		ok, err = f.s.ApproveRequest(f.ctx, connectionstore.Approval{
+		ok, err = f.s.ApproveRequest(f.ctx, connection.Approval{
 			HandleHash: "e1", BindingHash: "b", UserID: uid, GrantID: grant, Scopes: []string{"tickets:read"},
 			CodeHash: "code2", CodeExpiresAt: time.Now().Add(time.Minute),
 		})
@@ -457,7 +409,7 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 	grant := f.grant(uid, c.ID, "tickets:read", "tickets:write")
 	_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, "h1"), 100, 100)
 	require.NoError(t, err)
-	ok, err := f.s.ApproveRequest(f.ctx, connectionstore.Approval{
+	ok, err := f.s.ApproveRequest(f.ctx, connection.Approval{
 		HandleHash: "h1", BindingHash: "bind-h1", UserID: uid, GrantID: grant,
 		Scopes: []string{"tickets:read"}, CodeHash: "code", CodeExpiresAt: time.Now().Add(time.Minute),
 	})
@@ -493,7 +445,7 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 	t.Run("an expired code is not spent", func(t *testing.T) {
 		_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, "h2"), 100, 100)
 		require.NoError(t, err)
-		_, err = f.s.ApproveRequest(f.ctx, connectionstore.Approval{
+		_, err = f.s.ApproveRequest(f.ctx, connection.Approval{
 			HandleHash: "h2", BindingHash: "bind-h2", UserID: uid, GrantID: grant,
 			Scopes: []string{"tickets:read"}, CodeHash: "late", CodeExpiresAt: time.Now().Add(-time.Second),
 		})
@@ -506,7 +458,7 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 		g2 := f.grant(uid, c.ID)
 		_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, "h3"), 100, 100)
 		require.NoError(t, err)
-		_, err = f.s.ApproveRequest(f.ctx, connectionstore.Approval{
+		_, err = f.s.ApproveRequest(f.ctx, connection.Approval{
 			HandleHash: "h3", BindingHash: "bind-h3", UserID: uid, GrantID: g2,
 			Scopes: []string{"tickets:read"}, CodeHash: "orphan", CodeExpiresAt: time.Now().Add(time.Minute),
 		})
@@ -523,11 +475,11 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 
 func TestInsertToken_ConnectionGoneIsErrGrantGone(t *testing.T) {
 	f := newFx(t)
-	err := f.s.InsertToken(f.ctx, connectionstore.NewToken{
+	err := f.s.InsertToken(f.ctx, connection.NewToken{
 		TokenHash: hex(64, "a"), GrantID: uuid.New(), Kind: "access", Scopes: []string{"tickets:read"},
 		ExpiresAt: time.Now().Add(time.Hour),
 	})
-	require.ErrorIs(t, err, connectionstore.ErrGrantGone, "SQLSTATE 23503 on the grant")
+	require.ErrorIs(t, err, connection.ErrGrantGone, "SQLSTATE 23503 on the grant")
 }
 
 func TestRefresh_SpendThenSpent(t *testing.T) {
@@ -890,8 +842,8 @@ func TestRunner_CommitsAndRollsBack(t *testing.T) {
 	ctx := context.Background()
 	r := connectionstore.NewRunner(db.SQL)
 
-	err := r.InTx(ctx, func(s *connectionstore.Store, _ audit.Store) error {
-		ok, err := s.InsertClient(ctx, connectionstore.NewClient{
+	err := r.InTx(ctx, func(s connection.Store, _ audit.Store) error {
+		ok, err := s.InsertClient(ctx, connection.NewClient{
 			ID: uuid.New(), ClientID: "ghd_pc_" + hex(32, "a"), MetadataHash: hex(64, "a"), RedirectURIs: []string{"https://a.example/cb"},
 		}, 100)
 		require.True(t, ok)
@@ -903,8 +855,8 @@ func TestRunner_CommitsAndRollsBack(t *testing.T) {
 	require.True(t, found, "committed")
 
 	boom := fmt.Errorf("boom")
-	err = r.InTx(ctx, func(s *connectionstore.Store, _ audit.Store) error {
-		_, err := s.InsertClient(ctx, connectionstore.NewClient{
+	err = r.InTx(ctx, func(s connection.Store, _ audit.Store) error {
+		_, err := s.InsertClient(ctx, connection.NewClient{
 			ID: uuid.New(), ClientID: "ghd_pc_" + hex(32, "b"), MetadataHash: hex(64, "b"), RedirectURIs: []string{"https://b.example/cb"},
 		}, 100)
 		require.NoError(t, err)
@@ -930,13 +882,13 @@ func TestRunner_AuditEntryRollsBackWithTheChange(t *testing.T) {
 		return n
 	}
 
-	require.Error(t, r.InTx(ctx, func(s *connectionstore.Store, a audit.Store) error {
+	require.Error(t, r.InTx(ctx, func(s connection.Store, a audit.Store) error {
 		require.NoError(t, a.Create(ctx, entry()))
 		return fmt.Errorf("the change failed")
 	}))
 	require.Zero(t, audited(), "no entry for a change that did not happen")
 
-	require.NoError(t, r.InTx(ctx, func(s *connectionstore.Store, a audit.Store) error {
+	require.NoError(t, r.InTx(ctx, func(s connection.Store, a audit.Store) error {
 		return a.Create(ctx, entry())
 	}))
 	require.Equal(t, 1, audited())

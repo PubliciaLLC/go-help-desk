@@ -18,6 +18,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 )
 
 // Store runs the connection statements on whatever its Queries are bound to: a
@@ -66,28 +67,28 @@ func i32(n int) int32 { return int32(n) } //nolint:gosec // limits are small con
 
 // ---- clients ----------------------------------------------------------
 
-func toClient(r dbgen.OauthPublicClient) Client {
-	return Client{
+func toClient(r dbgen.OauthPublicClient) connection.Client {
+	return connection.Client{
 		ID: r.ID, ClientID: r.ClientID, Name: database.StringPtr(r.ClientName), RedirectURIs: r.RedirectUris,
 		SoftwareID: database.StringPtr(r.SoftwareID), SoftwareVersion: database.StringPtr(r.SoftwareVersion),
 		CreatedAt: r.CreatedAt, LastUsedAt: database.TimePtr(r.LastUsedAt), RedeemedAt: database.TimePtr(r.RedeemedAt),
 	}
 }
 
-func (s *Store) ClientByMetadataHash(ctx context.Context, hash string) (Client, bool, error) {
+func (s *Store) ClientByMetadataHash(ctx context.Context, hash string) (connection.Client, bool, error) {
 	r, err := s.q.GetPublicClientByMetadataHash(ctx, hash)
 	c, ok, err := one(r, err, "reading client by metadata hash")
 	if !ok || err != nil {
-		return Client{}, false, err
+		return connection.Client{}, false, err
 	}
 	return toClient(c), true, nil
 }
 
-func (s *Store) ClientByClientID(ctx context.Context, clientID string) (Client, bool, error) {
+func (s *Store) ClientByClientID(ctx context.Context, clientID string) (connection.Client, bool, error) {
 	r, err := s.q.GetPublicClientByClientID(ctx, clientID)
 	c, ok, err := one(r, err, "reading client")
 	if !ok || err != nil {
-		return Client{}, false, err
+		return connection.Client{}, false, err
 	}
 	return toClient(c), true, nil
 }
@@ -95,14 +96,14 @@ func (s *Store) ClientByClientID(ctx context.Context, clientID string) (Client, 
 // InsertClient adds a registration unless maxUnused never-used clients already
 // exist (false, nil: a growth cap, not a control; concurrent inserts can pass
 // at max-1). An identical registration that won a race is ErrClientExists.
-func (s *Store) InsertClient(ctx context.Context, c NewClient, maxUnused int) (bool, error) {
+func (s *Store) InsertClient(ctx context.Context, c connection.NewClient, maxUnused int) (bool, error) {
 	n, err := s.q.InsertPublicClientUnderCap(ctx, dbgen.InsertPublicClientUnderCapParams{
 		ID: c.ID, ClientID: c.ClientID, MetadataHash: c.MetadataHash, ClientName: database.NullString(c.Name),
 		RedirectUris: c.RedirectURIs, SoftwareID: database.NullString(c.SoftwareID),
 		SoftwareVersion: database.NullString(c.SoftwareVersion), MaxUnused: i32(maxUnused),
 	})
 	if pe := pgError(err); pe != nil && pe.Code == pgUniqueViolation && pe.ConstraintName == metadataHashKey {
-		return false, ErrClientExists
+		return false, connection.ErrClientExists
 	}
 	if err != nil {
 		return false, fmt.Errorf("inserting client: %w", err)
@@ -129,7 +130,7 @@ func (s *Store) ClientFirstSeen(ctx context.Context, clientRowID uuid.UUID) (boo
 
 // InsertRequest stores a pending or error request unless the client has
 // maxPerClient live requests or maxTotal are live in all (false, nil).
-func (s *Store) InsertRequest(ctx context.Context, r NewRequest, maxPerClient, maxTotal int) (bool, error) {
+func (s *Store) InsertRequest(ctx context.Context, r connection.NewRequest, maxPerClient, maxTotal int) (bool, error) {
 	n, err := s.q.InsertAuthorizationRequestUnderCaps(ctx, dbgen.InsertAuthorizationRequestUnderCapsParams{
 		ID: r.ID, HandleHash: r.HandleHash, BindingHash: r.BindingHash, ClientID: r.ClientRowID,
 		RedirectUri: r.RedirectURI, RedirectSent: r.RedirectSent, State: database.NullString(r.State),
@@ -144,13 +145,13 @@ func (s *Store) InsertRequest(ctx context.Context, r NewRequest, maxPerClient, m
 }
 
 // ConnectRequest reads a live request, pending or error, by handle and binding.
-func (s *Store) ConnectRequest(ctx context.Context, handleHash, bindingHash string) (ConnectRequest, bool, error) {
+func (s *Store) ConnectRequest(ctx context.Context, handleHash, bindingHash string) (connection.ConnectRequest, bool, error) {
 	r, err := s.q.GetConnectRequest(ctx, dbgen.GetConnectRequestParams{HandleHash: handleHash, BindingHash: bindingHash})
 	r, ok, err := one(r, err, "reading authorization request")
 	if !ok || err != nil {
-		return ConnectRequest{}, false, err
+		return connection.ConnectRequest{}, false, err
 	}
-	return ConnectRequest{
+	return connection.ConnectRequest{
 		ID: r.ID, ClientRowID: r.ClientID, PublicClientID: r.PublicClientID,
 		ClientName: database.StringPtr(r.ClientName), RedirectURIs: r.RedirectUris,
 		RedirectURI: r.RedirectUri, RedirectSent: r.RedirectSent, State: database.StringPtr(r.State),
@@ -168,19 +169,19 @@ func (s *Store) RequestHandleExists(ctx context.Context, handleHash string) (boo
 
 // DeleteConnectRequest removes a not-yet-approved request (deny, or dismissing
 // an error request) and returns where to send the person.
-func (s *Store) DeleteConnectRequest(ctx context.Context, handleHash, bindingHash string) (ReturnTarget, bool, error) {
+func (s *Store) DeleteConnectRequest(ctx context.Context, handleHash, bindingHash string) (connection.ReturnTarget, bool, error) {
 	r, err := s.q.DeleteConnectRequest(ctx, dbgen.DeleteConnectRequestParams{HandleHash: handleHash, BindingHash: bindingHash})
 	r, ok, err := one(r, err, "deleting authorization request")
 	if !ok || err != nil {
-		return ReturnTarget{}, false, err
+		return connection.ReturnTarget{}, false, err
 	}
-	return ReturnTarget{RedirectURI: r.RedirectUri, State: database.StringPtr(r.State)}, true, nil
+	return connection.ReturnTarget{RedirectURI: r.RedirectUri, State: database.StringPtr(r.State)}, true, nil
 }
 
 // ApproveRequest attaches the person, the connection and the code to a pending
 // request. False: no such pending request (wrong binding, expired, already
 // approved, or an error request).
-func (s *Store) ApproveRequest(ctx context.Context, a Approval) (bool, error) {
+func (s *Store) ApproveRequest(ctx context.Context, a connection.Approval) (bool, error) {
 	cs := a.CodeHash
 	exp := a.CodeExpiresAt
 	n, err := s.q.ApproveAuthorizationRequest(ctx, dbgen.ApproveAuthorizationRequestParams{
@@ -199,13 +200,13 @@ func (s *Store) ApproveRequest(ctx context.Context, a Approval) (bool, error) {
 
 // LockUser is the first statement of the approval transaction: it locks the
 // person's row. False: no such person, or disabled, deleted or a service account.
-func (s *Store) LockUser(ctx context.Context, userID uuid.UUID) (LockedUser, bool, error) {
+func (s *Store) LockUser(ctx context.Context, userID uuid.UUID) (connection.LockedUser, bool, error) {
 	r, err := s.q.LockUserForGrant(ctx, userID)
 	r, ok, err := one(r, err, "locking user for approval")
 	if !ok || err != nil {
-		return LockedUser{}, false, err
+		return connection.LockedUser{}, false, err
 	}
-	return LockedUser{ID: r.ID, Role: r.Role}, true, nil
+	return connection.LockedUser{ID: r.ID, Role: r.Role}, true, nil
 }
 
 func (s *Store) CountGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) (int, error) {
@@ -214,21 +215,21 @@ func (s *Store) CountGrantsForUserClient(ctx context.Context, userID, clientRowI
 }
 
 // DeleteGrantsForUserClient is "also disconnect my older connections to this app".
-func (s *Store) DeleteGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) ([]DeletedGrant, error) {
+func (s *Store) DeleteGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) ([]connection.DeletedGrant, error) {
 	rows, err := s.q.DeleteGrantsForUserClient(ctx, dbgen.DeleteGrantsForUserClientParams{UserID: userID, ClientID: clientRowID})
 	if err != nil {
 		return nil, fmt.Errorf("deleting older connections to the app: %w", err)
 	}
-	out := make([]DeletedGrant, len(rows))
+	out := make([]connection.DeletedGrant, len(rows))
 	for i, r := range rows {
-		out[i] = DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: clientRowID, Scopes: r.Scopes}
+		out[i] = connection.DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: clientRowID, Scopes: r.Scopes}
 	}
 	return out, nil
 }
 
 // InsertGrant adds a connection unless the person already holds maxGrants
 // (false, nil). Call it after LockUser in the same transaction.
-func (s *Store) InsertGrant(ctx context.Context, g NewGrant, maxGrants int) (bool, error) {
+func (s *Store) InsertGrant(ctx context.Context, g connection.NewGrant, maxGrants int) (bool, error) {
 	n, err := s.q.InsertGrantUnderCap(ctx, dbgen.InsertGrantUnderCapParams{
 		ID: g.ID, UserID: g.UserID, ClientID: g.ClientRowID, Scopes: g.Scopes, Resource: g.Resource,
 		ExpiresAt: g.ExpiresAt, MaxGrants: i32(maxGrants),
@@ -243,13 +244,13 @@ func (s *Store) InsertGrant(ctx context.Context, g NewGrant, maxGrants int) (boo
 
 // SpendCode marks an unspent, unexpired code used and returns what the token
 // request is checked against. False: no such live code (see ReplayedCodeGrant).
-func (s *Store) SpendCode(ctx context.Context, codeHash string) (SpentCode, bool, error) {
+func (s *Store) SpendCode(ctx context.Context, codeHash string) (connection.SpentCode, bool, error) {
 	r, err := s.q.SpendAuthorizationCode(ctx, sql.NullString{String: codeHash, Valid: true})
 	r, ok, err := one(r, err, "spending authorization code")
 	if !ok || err != nil {
-		return SpentCode{}, false, err
+		return connection.SpentCode{}, false, err
 	}
-	return SpentCode{
+	return connection.SpentCode{
 		GrantID: r.GrantID.UUID, UserID: r.UserID.UUID, RedirectURI: r.RedirectUri, RedirectSent: r.RedirectSent,
 		CodeChallenge: r.CodeChallenge.String, Resource: r.Resource.String, Scopes: r.Scopes,
 		PublicClientID: r.PublicClientID, ClientRowID: r.ClientRowID,
@@ -269,25 +270,25 @@ func (s *Store) ReplayedCodeGrant(ctx context.Context, codeHash string) (uuid.UU
 
 // InsertToken stores a token hash. A connection deleted concurrently (SQLSTATE
 // 23503) is ErrGrantGone.
-func (s *Store) InsertToken(ctx context.Context, t NewToken) error {
+func (s *Store) InsertToken(ctx context.Context, t connection.NewToken) error {
 	err := s.q.InsertToken(ctx, dbgen.InsertTokenParams{
 		TokenHash: t.TokenHash, GrantID: t.GrantID, Kind: t.Kind, Scopes: t.Scopes, ExpiresAt: t.ExpiresAt,
 	})
 	if pe := pgError(err); pe != nil && pe.Code == pgForeignKeyViolation {
-		return ErrGrantGone
+		return connection.ErrGrantGone
 	}
 	return wrap(err, "inserting token")
 }
 
 // SpendRefresh marks an unspent, unexpired refresh token of this app used.
 // False: see SpentRefresh.
-func (s *Store) SpendRefresh(ctx context.Context, tokenHash, publicClientID string) (SpentRefresh, bool, error) {
+func (s *Store) SpendRefresh(ctx context.Context, tokenHash, publicClientID string) (connection.SpentRefresh, bool, error) {
 	r, err := s.q.SpendRefreshToken(ctx, dbgen.SpendRefreshTokenParams{TokenHash: tokenHash, PublicClientID: publicClientID})
 	r, ok, err := one(r, err, "spending refresh token")
 	if !ok || err != nil {
-		return SpentRefresh{}, false, err
+		return connection.SpentRefresh{}, false, err
 	}
-	return SpentRefresh{
+	return connection.SpentRefresh{
 		GrantID: r.GrantID, UserID: r.UserID, Scopes: r.Scopes, Resource: r.Resource, ExpiresAt: r.ExpiresAt,
 		Disabled: r.Disabled, Deleted: r.DeletedAt.Valid, ServiceAccount: r.ServiceAccount,
 	}, true, nil
@@ -295,28 +296,28 @@ func (s *Store) SpendRefresh(ctx context.Context, tokenHash, publicClientID stri
 
 // SpentRefresh finds a refresh token that was already spent, after SpendRefresh
 // found nothing. UsedAt decides between the grace window and reuse.
-func (s *Store) SpentRefresh(ctx context.Context, tokenHash string) (PriorRefresh, bool, error) {
+func (s *Store) SpentRefresh(ctx context.Context, tokenHash string) (connection.PriorRefresh, bool, error) {
 	r, err := s.q.SpentRefreshToken(ctx, tokenHash)
 	r, ok, err := one(r, err, "reading spent refresh token")
 	if !ok || err != nil {
-		return PriorRefresh{}, false, err
+		return connection.PriorRefresh{}, false, err
 	}
 	var used time.Time
 	if r.UsedAt.Valid {
 		used = r.UsedAt.Time
 	}
-	return PriorRefresh{GrantID: r.GrantID, UsedAt: used}, true, nil
+	return connection.PriorRefresh{GrantID: r.GrantID, UsedAt: used}, true, nil
 }
 
 // LookupToken resolves an unexpired access token of an unexpired connection to
 // its owner. The owner's state is reported, not filtered.
-func (s *Store) LookupToken(ctx context.Context, tokenHash string) (TokenOwner, bool, error) {
+func (s *Store) LookupToken(ctx context.Context, tokenHash string) (connection.TokenOwner, bool, error) {
 	r, err := s.q.LookupConnectionToken(ctx, tokenHash)
 	r, ok, err := one(r, err, "looking up connection token")
 	if !ok || err != nil {
-		return TokenOwner{}, false, err
+		return connection.TokenOwner{}, false, err
 	}
-	return TokenOwner{
+	return connection.TokenOwner{
 		GrantID: r.GrantID, Scopes: r.Scopes, Resource: r.Resource, LastUsedAt: database.TimePtr(r.LastUsedAt),
 		UserID: r.UserID, Role: r.Role, Disabled: r.Disabled, Deleted: r.DeletedAt.Valid, ServiceAccount: r.ServiceAccount,
 	}, true, nil
@@ -339,13 +340,13 @@ func (s *Store) GrantByTokenAndClient(ctx context.Context, tokenHash, publicClie
 
 // ---- listing and deleting connections ---------------------------------
 
-func (s *Store) GrantWithClient(ctx context.Context, grantID uuid.UUID) (GrantRow, bool, error) {
+func (s *Store) GrantWithClient(ctx context.Context, grantID uuid.UUID) (connection.GrantRow, bool, error) {
 	r, err := s.q.GetGrantWithClient(ctx, grantID)
 	r, ok, err := one(r, err, "reading connection")
 	if !ok || err != nil {
-		return GrantRow{}, false, err
+		return connection.GrantRow{}, false, err
 	}
-	return GrantRow{
+	return connection.GrantRow{
 		ID: r.ID, UserID: r.UserID, ClientRowID: r.ClientID, Scopes: r.Scopes, Resource: r.Resource,
 		CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, LastUsedAt: database.TimePtr(r.LastUsedAt),
 		ClientName: database.StringPtr(r.ClientName), RedirectURIs: r.RedirectUris,
@@ -354,14 +355,14 @@ func (s *Store) GrantWithClient(ctx context.Context, grantID uuid.UUID) (GrantRo
 }
 
 // ListGrantsForUser is a person's connections, newest first.
-func (s *Store) ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]GrantRow, error) {
+func (s *Store) ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]connection.GrantRow, error) {
 	rows, err := s.q.ListGrantsForUser(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("listing connections: %w", err)
 	}
-	out := make([]GrantRow, len(rows))
+	out := make([]connection.GrantRow, len(rows))
 	for i, r := range rows {
-		out[i] = GrantRow{
+		out[i] = connection.GrantRow{
 			ID: r.ID, UserID: userID, ClientRowID: r.ClientRowID, Scopes: r.Scopes, CreatedAt: r.CreatedAt,
 			ExpiresAt: r.ExpiresAt, LastUsedAt: database.TimePtr(r.LastUsedAt), ClientName: database.StringPtr(r.ClientName),
 			RedirectURIs: r.RedirectUris, SoftwareID: database.StringPtr(r.SoftwareID),
@@ -374,18 +375,18 @@ func (s *Store) ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]Gran
 // ListGrants is the admin view: every person's connections, or one app's, a
 // page at a time, with the count of the whole. A page past the end has no rows
 // and so reports a total of 0.
-func (s *Store) ListGrants(ctx context.Context, clientRowID *uuid.UUID, limit, offset int) ([]GrantRow, int, error) {
+func (s *Store) ListGrants(ctx context.Context, clientRowID *uuid.UUID, limit, offset int) ([]connection.GrantRow, int, error) {
 	rows, err := s.q.ListGrants(ctx, dbgen.ListGrantsParams{
 		Limit: i32(limit), Offset: i32(offset), ClientRowID: database.NullUUID(clientRowID),
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("listing all connections: %w", err)
 	}
-	out := make([]GrantRow, len(rows))
+	out := make([]connection.GrantRow, len(rows))
 	total := 0
 	for i, r := range rows {
 		total = int(r.Total)
-		out[i] = GrantRow{
+		out[i] = connection.GrantRow{
 			ID: r.ID, UserID: r.OwnerUserID, ClientRowID: r.ClientRowID, Scopes: r.Scopes, CreatedAt: r.CreatedAt,
 			ExpiresAt: r.ExpiresAt, LastUsedAt: database.TimePtr(r.LastUsedAt), ClientName: database.StringPtr(r.ClientName),
 			RedirectURIs: r.RedirectUris, SoftwareID: database.StringPtr(r.SoftwareID),
@@ -397,46 +398,46 @@ func (s *Store) ListGrants(ctx context.Context, clientRowID *uuid.UUID, limit, o
 }
 
 // DeleteGrant removes one connection; its tokens go with it.
-func (s *Store) DeleteGrant(ctx context.Context, grantID uuid.UUID) (DeletedGrant, bool, error) {
+func (s *Store) DeleteGrant(ctx context.Context, grantID uuid.UUID) (connection.DeletedGrant, bool, error) {
 	r, err := s.q.DeleteGrant(ctx, grantID)
 	r, ok, err := one(r, err, "deleting connection")
 	if !ok || err != nil {
-		return DeletedGrant{}, false, err
+		return connection.DeletedGrant{}, false, err
 	}
-	return DeletedGrant{ID: r.ID, UserID: r.UserID, ClientRowID: r.ClientID, Scopes: r.Scopes}, true, nil
+	return connection.DeletedGrant{ID: r.ID, UserID: r.UserID, ClientRowID: r.ClientID, Scopes: r.Scopes}, true, nil
 }
 
 // DeleteGrantForUser removes one of this person's connections; false for
 // somebody else's.
-func (s *Store) DeleteGrantForUser(ctx context.Context, grantID, userID uuid.UUID) (DeletedGrant, bool, error) {
+func (s *Store) DeleteGrantForUser(ctx context.Context, grantID, userID uuid.UUID) (connection.DeletedGrant, bool, error) {
 	r, err := s.q.DeleteGrantForUser(ctx, dbgen.DeleteGrantForUserParams{ID: grantID, UserID: userID})
 	r, ok, err := one(r, err, "deleting connection")
 	if !ok || err != nil {
-		return DeletedGrant{}, false, err
+		return connection.DeletedGrant{}, false, err
 	}
-	return DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: r.ClientID, Scopes: r.Scopes}, true, nil
+	return connection.DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: r.ClientID, Scopes: r.Scopes}, true, nil
 }
 
-func (s *Store) DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeletedGrant, error) {
+func (s *Store) DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]connection.DeletedGrant, error) {
 	rows, err := s.q.DeleteGrantsForUser(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("deleting a person's connections: %w", err)
 	}
-	out := make([]DeletedGrant, len(rows))
+	out := make([]connection.DeletedGrant, len(rows))
 	for i, r := range rows {
-		out[i] = DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: r.ClientID, Scopes: r.Scopes}
+		out[i] = connection.DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: r.ClientID, Scopes: r.Scopes}
 	}
 	return out, nil
 }
 
-func (s *Store) DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID) ([]DeletedGrant, error) {
+func (s *Store) DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID) ([]connection.DeletedGrant, error) {
 	rows, err := s.q.DeleteGrantsForClient(ctx, clientRowID)
 	if err != nil {
 		return nil, fmt.Errorf("deleting an app's connections: %w", err)
 	}
-	out := make([]DeletedGrant, len(rows))
+	out := make([]connection.DeletedGrant, len(rows))
 	for i, r := range rows {
-		out[i] = DeletedGrant{ID: r.ID, UserID: r.UserID, ClientRowID: clientRowID, Scopes: r.Scopes}
+		out[i] = connection.DeletedGrant{ID: r.ID, UserID: r.UserID, ClientRowID: clientRowID, Scopes: r.Scopes}
 	}
 	return out, nil
 }

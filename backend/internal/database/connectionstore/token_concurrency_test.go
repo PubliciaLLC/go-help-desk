@@ -12,6 +12,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/connectionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
@@ -32,7 +33,7 @@ const (
 // checks that need no input from the test left out (client, redirect, PKCE).
 func exchange(ctx context.Context, r *connectionstore.Runner, codeHash, accessHash, refreshHash string) (outcome, error) {
 	var out outcome
-	err := r.InTx(ctx, func(s *connectionstore.Store, a audit.Store) error {
+	err := r.InTx(ctx, func(s connection.Store, a audit.Store) error {
 		out = 0 // a retried attempt starts clean
 		spent, found, err := s.SpendCode(ctx, codeHash)
 		if err != nil {
@@ -59,7 +60,7 @@ func exchange(ctx context.Context, r *connectionstore.Runner, codeHash, accessHa
 			return nil
 		}
 		exp := time.Now().Add(time.Hour)
-		for _, tk := range []connectionstore.NewToken{
+		for _, tk := range []connection.NewToken{
 			{TokenHash: accessHash, GrantID: spent.GrantID, Kind: "access", Scopes: spent.Scopes, ExpiresAt: exp},
 			{TokenHash: refreshHash, GrantID: spent.GrantID, Kind: "refresh", Scopes: spent.Scopes, ExpiresAt: exp},
 		} {
@@ -76,7 +77,7 @@ func exchange(ctx context.Context, r *connectionstore.Runner, codeHash, accessHa
 		out = issued
 		return nil
 	})
-	if errors.Is(err, connectionstore.ErrGrantGone) {
+	if errors.Is(err, connection.ErrGrantGone) {
 		return refused, nil // the connection was deleted under it: invalid_grant
 	}
 	return out, err
@@ -87,8 +88,8 @@ func exchange(ctx context.Context, r *connectionstore.Runner, codeHash, accessHa
 func seedApproved(t *testing.T, ctx context.Context, r *connectionstore.Runner, uid, clientRow uuid.UUID, handle, code string) uuid.UUID {
 	t.Helper()
 	grant := uuid.New()
-	require.NoError(t, r.InTx(ctx, func(s *connectionstore.Store, _ audit.Store) error {
-		if ok, err := s.InsertGrant(ctx, connectionstore.NewGrant{
+	require.NoError(t, r.InTx(ctx, func(s connection.Store, _ audit.Store) error {
+		if ok, err := s.InsertGrant(ctx, connection.NewGrant{
 			ID: grant, UserID: uid, ClientRowID: clientRow, Scopes: []string{"tickets:read"},
 			Resource: "https://h.example/mcp", ExpiresAt: time.Now().Add(time.Hour),
 		}, 20); err != nil || !ok {
@@ -97,7 +98,7 @@ func seedApproved(t *testing.T, ctx context.Context, r *connectionstore.Runner, 
 		if ok, err := s.InsertRequest(ctx, newReq(clientRow, handle), 100, 100); err != nil || !ok {
 			return errors.Join(err, errors.New("request not inserted"))
 		}
-		if ok, err := s.ApproveRequest(ctx, connectionstore.Approval{
+		if ok, err := s.ApproveRequest(ctx, connection.Approval{
 			HandleHash: handle, BindingHash: "bind-" + handle, UserID: uid, GrantID: grant,
 			Scopes: []string{"tickets:read"}, CodeHash: code, CodeExpiresAt: time.Now().Add(time.Minute),
 		}); err != nil || !ok {
@@ -209,16 +210,16 @@ func TestToken_ErrGrantGoneRollsTheSpendBack(t *testing.T) {
 	require.NoError(t, err)
 	seedApproved(t, ctx, r, uid, clientRow, "h1", "code1")
 
-	err = r.InTx(ctx, func(s *connectionstore.Store, _ audit.Store) error {
+	err = r.InTx(ctx, func(s connection.Store, _ audit.Store) error {
 		if _, found, err := s.SpendCode(ctx, "code1"); err != nil || !found {
 			return errors.Join(err, errors.New("not spent"))
 		}
-		return s.InsertToken(ctx, connectionstore.NewToken{
+		return s.InsertToken(ctx, connection.NewToken{
 			TokenHash: hex(64, "a"), GrantID: uuid.New(), Kind: "access", Scopes: []string{"tickets:read"},
 			ExpiresAt: time.Now().Add(time.Hour),
 		})
 	})
-	require.ErrorIs(t, err, connectionstore.ErrGrantGone)
+	require.ErrorIs(t, err, connection.ErrGrantGone)
 
 	_, found, err := connectionstore.New(db.Queries).SpendCode(ctx, "code1")
 	require.NoError(t, err)
