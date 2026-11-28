@@ -3,7 +3,9 @@ package server_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -97,6 +99,7 @@ func TestAdminUserPatch_StepUp(t *testing.T) {
 		{name: "reset_mfa false asks for nothing", body: map[string]any{"reset_mfa": false, "display_name": "Renamed"}},
 		{name: "the role the account already has is no change", body: map[string]any{"role": "staff", "display_name": "Renamed"}},
 		{name: "the address the account already has is no change", body: map[string]any{"email": "SAME", "display_name": "Renamed"}},
+		{name: "the same address in other letters is no change", body: map[string]any{"email": "UPPER", "display_name": "Renamed"}},
 		{name: "disabled false on an account that is enabled re-enables nothing", body: map[string]any{"disabled": false, "display_name": "Renamed"}},
 	}
 	for _, tc := range cases {
@@ -110,6 +113,9 @@ func TestAdminUserPatch_StepUp(t *testing.T) {
 			before := f.get(t)
 			if tc.body["email"] == "SAME" {
 				tc.body["email"] = before.Email
+			}
+			if tc.body["email"] == "UPPER" {
+				tc.body["email"] = strings.ToUpper(before.Email)
 			}
 			var n0 int
 			require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM audit_log`).Scan(&n0))
@@ -148,4 +154,28 @@ func TestAdminUserPatch_RefusesAMachine(t *testing.T) {
 	body := readAll(t, res)
 	require.Equal(t, http.StatusForbidden, res.StatusCode)
 	require.Equal(t, "session_required", errCodeOf(t, body))
+}
+
+// The writes follow the decision (Opus S1). The step-up check is made on the
+// row the handler read; a write the check did not cover must not happen. The
+// observable: Enable stamps updated_at, so {"disabled": false} on an account
+// that is already enabled must leave it alone. Before the fix Enable ran for
+// any disabled:false, so a stale session, which is let through because nothing
+// is being re-enabled, could undo a disable that landed between the read and
+// the write.
+func TestAdminUserPatch_DisabledFalseOnAnEnabledAccountWritesNothing(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	f := newTargetUser(t, h)
+	old := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	_, err := h.tx.Exec(`UPDATE users SET updated_at = $1 WHERE id = $2`, old, f.id)
+	require.NoError(t, err)
+
+	stale, _ := h.staleSessionFor(t, auth.SessionData{UserID: h.adminID, Role: user.RoleAdmin, MFAPassed: true})
+	res, body := stale.send(t, http.MethodPatch, f.path, map[string]any{"disabled": false})
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+
+	var got time.Time
+	require.NoError(t, h.tx.QueryRow(`SELECT updated_at FROM users WHERE id = $1`, f.id).Scan(&got))
+	require.True(t, got.Equal(old), "Enable ran on an account that was already enabled: updated_at %s, was %s", got, old)
 }

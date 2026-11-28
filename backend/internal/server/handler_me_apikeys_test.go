@@ -97,7 +97,7 @@ func TestMeAPIKeys_AdministratorsDoNotNeedTheSetting(t *testing.T) {
 	defer cleanup()
 	cookie := h.session(t, asAdmin)
 
-	k := h.mintMine(t, cookie, "users:read", "settings:write", "tickets:read")
+	k := h.mintMine(t, cookie, "users:read", "settings:read", "tickets:read")
 
 	// It is the administrator's own key, and it works as one.
 	res := requestWithKey(t, h, k.Token, "/api/v1/admin/users")
@@ -221,7 +221,9 @@ func TestMeAPIKeys_ScopeListIsTheCallersRole(t *testing.T) {
 		return out
 	}
 	require.ElementsMatch(t, []string{"tickets:read", "tickets:write", "groups:read", "requester_search:read"}, scopesOf(h.session(t, asStaff)))
-	require.Contains(t, scopesOf(h.session(t, asAdmin)), "settings:write")
+	admin := scopesOf(h.session(t, asAdmin))
+	require.Contains(t, admin, "settings:read")
+	require.NotContains(t, admin, "settings:write", "no route a key can reach asks for it")
 }
 
 func TestMeAPIKeys_Expiry(t *testing.T) {

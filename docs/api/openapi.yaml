@@ -8131,7 +8131,9 @@ paths:
                   description: >-
                     One or more resource:action scopes. Each must be in the catalogue
                     from GET /api/v1/admin/scopes. Write implies read on the same
-                    resource.
+                    resource. users:write and settings:write are not in the catalogue
+                    (no route a key can reach asks for either), so a new key cannot
+                    carry them (400 invalid_scope); a key stored with one keeps working.
                 expires_at:
                   type: [string, 'null']
                   description: >-
@@ -10577,8 +10579,11 @@ paths:
       description: >-
         Administrators only, in a signed-in session (second factor required). Asks for a
         fresh proof of identity (x-ghd-step-up: conditional) only when the body changes
-        the url: 403 reauth_required, before the new address is judged and before
-        anything is written. Every other edit is made without one.
+        the url, or sends enabled true for a hook that is switched off (turning it on
+        re-opens a channel, as re-approving it does): 403 reauth_required, before the
+        new address is judged and before anything is written, decided on the hook as it
+        is when the change is written. Every other edit is made without one, switching
+        a hook off and enabled true on a hook that is already on included.
         Changes the fields that are sent. Absent fields keep their stored value. url,
         events, payload_format and filter are validated only when sent, so a request that sets
         only enabled is never refused for a field it does not touch. A changed url clears
@@ -10590,12 +10595,11 @@ paths:
         client is refused 403 session_required, so a key cannot clear or replace a secret
         or point the hook anywhere. A secret that is set must be at least 16 characters
         (400 secret_too_short); a shorter one stored earlier is not judged again by an
-        edit that leaves it alone. Changing the url asks a session to have proved who it
-        is within the last 15 minutes (403 reauth_required, before the new address is
-        judged and before anything is written); an edit that sends the url as it is, or
-        leaves it out, does not ask. The urls are compared as the strings they are, so a
-        different spelling of the same address asks. Nothing else asks: events, filter,
-        enabled and secret are changed without fresh proof, deliberately.
+        edit that leaves it alone. The proof is one made within the last 15 minutes; an
+        edit that sends the url as it is, or leaves it out, does not ask for the url
+        reason. The urls are compared as the strings they are, so a different spelling
+        of the same address asks. Nothing else asks: events, filter, secret and
+        switching a hook off are changed without fresh proof, deliberately.
         payload_format: an empty string means raw. The response is the record read back
         after the update, so after a url change last_delivery is null. An unknown id
         answers 404 not_found. A hook an API key made before 1.3.0 is tied to that key
@@ -15103,7 +15107,7 @@ components:
         An account as the administrator list shows it. Password hash, MFA
         secret, SSO subjects and deletion time are never returned.
       type: object
-      required: [id, email, display_name, role, disabled, auth_type, service_account, mfa_enabled, created_at, updated_at, theme]
+      required: [id, email, display_name, role, disabled, auth_type, service_account, mfa_enabled, created_at, updated_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         email: {type: string}
@@ -15141,10 +15145,6 @@ components:
         updated_at:
           type: string
           format: date-time
-        theme:
-          allOf:
-            - {$ref: '#/components/schemas/Theme'}
-          description: The person's own appearance choice. Read-only here, since no administrator route sets it.
     AdminUserDetail:
       description: >-
         One account in detail: the summary fields, flattened into the same object,

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -43,8 +44,18 @@ func (s *Server) handleRevokeMySessions(w http.ResponseWriter, r *http.Request) 
 	}
 	// The row is already gone, so the cookie names nothing; expiring it spares
 	// the browser a pointless 401 on its next request.
-	session, _ := s.sessions.Get(r, auth.SessionName)
-	session.Options = &sessions.Options{MaxAge: -1}
-	_ = session.Save(r, w)
+	//
+	// A failure here is logged, not answered: the server rows are gone and the
+	// 204 is true, so the worst a failed expiry leaves is a dead cookie.
+	session, err := s.sessions.Get(r, auth.SessionName)
+	if err != nil {
+		slog.WarnContext(r.Context(), "reading the session cookie to expire it after sign-out everywhere failed", "error", err)
+	}
+	if session != nil {
+		session.Options = &sessions.Options{MaxAge: -1}
+		if err := session.Save(r, w); err != nil {
+			slog.WarnContext(r.Context(), "expiring the session cookie after sign-out everywhere failed", "error", err)
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

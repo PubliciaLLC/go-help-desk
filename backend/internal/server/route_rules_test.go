@@ -85,7 +85,8 @@ func TestRoutes_ReadsStayOpenToAKey(t *testing.T) {
 func TestIconRoutes_RefuseKeys(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	key, _ := h.mintAdminKey(t, "settings:write", "settings:read")
+	// A key that holds settings:write (stored before it stopped being offered).
+	key := h.mintLegacySettingsWriteKey(t)
 	for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodDelete} {
 		req := iconRequest(t, method, "/api/v1/admin/settings/icon", newIconUpload(nil))
 		req.Header.Set("Authorization", "ApiKey "+key)

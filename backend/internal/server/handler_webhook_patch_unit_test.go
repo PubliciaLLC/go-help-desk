@@ -34,7 +34,7 @@ func TestWebhookPatch_IsAppliedToTheRowAsItIsNow(t *testing.T) {
 		now := locked("https://moved.example/hook", nil)
 		// The form still carries the address the session read before the move.
 		_, err := webhookPatch{url: str("https://old.example/hook"), events: []string{"ticket.closed"}}.applyTo(now, false)
-		require.ErrorIs(t, err, errRepointNeedsProof)
+		require.ErrorIs(t, err, errNeedsProof)
 	})
 
 	t.Run("the address as it is now, resent by a stale session, is not asked for", func(t *testing.T) {
@@ -55,7 +55,39 @@ func TestWebhookPatch_IsAppliedToTheRowAsItIsNow(t *testing.T) {
 	t.Run("a stale session's re-point changes nothing", func(t *testing.T) {
 		before := locked("https://same.example/hook", &key)
 		got, err := webhookPatch{url: str("https://new.example/hook"), enabled: new(bool)}.applyTo(before, false)
-		require.ErrorIs(t, err, errRepointNeedsProof)
+		require.ErrorIs(t, err, errNeedsProof)
 		require.Equal(t, authstore.WebhookConfig{}, got, "nothing to write comes back with the refusal")
 	})
+
+	// Turning a hook back on re-opens the channel exactly as reapprove does, so
+	// it is judged on the locked row like a re-point (Opus owner question).
+	t.Run("a stale session cannot turn a disabled hook on", func(t *testing.T) {
+		off := locked("https://same.example/hook", nil)
+		off.Enabled = false
+		got, err := webhookPatch{enabled: ptr(true)}.applyTo(off, false)
+		require.ErrorIs(t, err, errNeedsProof)
+		require.Equal(t, authstore.WebhookConfig{}, got)
+	})
+
+	t.Run("a fresh session can", func(t *testing.T) {
+		off := locked("https://same.example/hook", nil)
+		off.Enabled = false
+		got, err := webhookPatch{enabled: ptr(true)}.applyTo(off, true)
+		require.NoError(t, err)
+		require.True(t, got.Enabled)
+	})
+
+	t.Run("enabled true on a hook that is on asks for nothing", func(t *testing.T) {
+		got, err := webhookPatch{enabled: ptr(true)}.applyTo(locked("https://same.example/hook", nil), false)
+		require.NoError(t, err)
+		require.True(t, got.Enabled)
+	})
+
+	t.Run("a stale session may still turn a hook off", func(t *testing.T) {
+		got, err := webhookPatch{enabled: ptr(false)}.applyTo(locked("https://same.example/hook", nil), false)
+		require.NoError(t, err)
+		require.False(t, got.Enabled)
+	})
 }
+
+func ptr[T any](v T) *T { return &v }

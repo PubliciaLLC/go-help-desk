@@ -89,19 +89,6 @@ func scopesTheRouterGives(t *testing.T, role user.Role) []string {
 	return out
 }
 
-// offeredWithoutARoute are scopes the catalogue still offers although no route
-// a key can reach asks for them. settings:write is the one: since 1.3.0 no
-// setting, logo, icon or status is machine-writable (C-04, R-4), so the scope
-// opens nothing. It is kept offered, and a stored key that holds it keeps
-// working, because taking a scope out of the catalogue is a separate, announced
-// change (users:write went the same way: accepted, no longer offered), and the
-// owner has not made it. The router test names it here instead of dropping the
-// direction of the check; a scope added to this list without a decision
-// fails review, not the build.
-var offeredWithoutARoute = map[user.Role][]string{
-	user.RoleAdmin: {"settings:write"},
-}
-
 func offeredTo(role user.Role) []string {
 	var out []string
 	for _, sc := range auth.ScopesForRole(string(role)) {
@@ -132,13 +119,8 @@ func TestScopesForRole_MatchTheRouter(t *testing.T) {
 			offered := offeredTo(role)
 
 			for _, sc := range offered {
-				if !slices.Contains(derived, sc) && !slices.Contains(offeredWithoutARoute[role], sc) {
+				if !slices.Contains(derived, sc) {
 					t.Errorf("%s is offered to %s keys, but no route a %s key can reach needs it", sc, role, role)
-				}
-			}
-			for _, sc := range offeredWithoutARoute[role] {
-				if slices.Contains(derived, sc) {
-					t.Errorf("%s is listed in offeredWithoutARoute but a %s key now needs it for a route; remove it from the list", sc, role)
 				}
 			}
 			for _, sc := range derived {

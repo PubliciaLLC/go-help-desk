@@ -75,10 +75,11 @@ func allScopes() []string {
 	for i, s := range all {
 		out[i] = s.String()
 	}
-	// users:write is no longer offered (keys can't write users), but a key
-	// stored before that still holds it, and the harness key stands for the
-	// most privileged one there is. The routes it would have opened refuse it.
-	return append(out, "users:write")
+	// users:write and settings:write are no longer offered (keys can't write
+	// users, and no route a key reaches asks for settings:write), but a key
+	// stored before that still holds them, and the harness key stands for the
+	// most privileged one there is. The routes they would have opened refuse it.
+	return append(out, "users:write", "settings:write")
 }
 
 // harness is a test server wired against a real (rolled-back) DB transaction.

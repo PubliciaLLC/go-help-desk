@@ -87,6 +87,8 @@ func TestAdminScopes_CanBeNarrowedToARole(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	require.Contains(t, all, "users:read")
 	require.NotContains(t, all, "users:write", "retired for keys; ParseScope still reads stored ones")
+	require.NotContains(t, all, "settings:write", "no route asks for it; ParseScope still reads stored ones")
+	require.Contains(t, all, "settings:read")
 
 	code, staff := list("?role=staff")
 	require.Equal(t, http.StatusOK, code)

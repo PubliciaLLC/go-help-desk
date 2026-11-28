@@ -949,10 +949,11 @@ type webhookPatch struct {
 	filter        *notification.WebhookFilter
 }
 
-// errRepointNeedsProof is what applyTo answers when the edit would change the
-// address and the session has no fresh proof. The handler turns it into the
-// step-up refusal once the transaction has been rolled back.
-var errRepointNeedsProof = errors.New("changing a webhook's address needs a fresh proof of identity")
+// errNeedsProof is what applyTo answers when the edit would change the address
+// or turn a switched-off hook back on and the session has no fresh proof. The
+// handler turns it into the step-up refusal once the transaction has been
+// rolled back.
+var errNeedsProof = errors.New("this change to a webhook needs a fresh proof of identity")
 
 // applyTo lays the patch on before, the hook as it is at the moment of the
 // write (locked, so no other edit can change it until this one is done), and
@@ -968,11 +969,16 @@ var errRepointNeedsProof = errors.New("changing a webhook's address needs a fres
 // lets a change through. A person who chooses the destination approves it, so
 // a re-point unties the hook from the key (a hook a key made before 1.3.0 keeps
 // that tie until here, or until it is re-approved).
+//
+// Turning a hook that is switched off back on needs fresh too: it re-opens the
+// channel exactly as re-approving one does. Decided on the same locked row, so
+// two edits that race cannot turn a hook on without a proof. Switching a hook
+// off, or sending enabled:true for one that is on, asks for nothing.
 func (p webhookPatch) applyTo(before authstore.WebhookConfig, fresh bool) (authstore.WebhookConfig, error) {
 	after := before
 	if p.url != nil && *p.url != before.URL {
 		if !fresh {
-			return authstore.WebhookConfig{}, errRepointNeedsProof
+			return authstore.WebhookConfig{}, errNeedsProof
 		}
 		after.URL = *p.url
 		after.APIKeyID = nil
@@ -984,6 +990,9 @@ func (p webhookPatch) applyTo(before authstore.WebhookConfig, fresh bool) (auths
 		after.Secret = *p.secret
 	}
 	if p.enabled != nil {
+		if *p.enabled && !before.Enabled && !fresh {
+			return authstore.WebhookConfig{}, errNeedsProof
+		}
 		after.Enabled = *p.enabled
 	}
 	if p.payloadFormat != nil {
@@ -1040,12 +1049,15 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	// Re-pointing a hook opens a channel to a new destination, so it asks for a
-	// fresh proof; an edit that leaves the address alone (or sends the one it
-	// has) does not. Asked before the address is judged, so a stale session
-	// learns nothing about it. This is the early answer; the decision that
-	// counts is made again on the locked row, inside the write.
-	if body.URL != nil && *body.URL != peek.URL && !authmw.RecentAuthOrRefuse(w, r, time.Now) {
+	// Re-pointing a hook opens a channel to a new destination, and turning one
+	// that is switched off back on re-opens a channel, so both ask for a fresh
+	// proof; an edit that leaves the address alone (or sends the one it has)
+	// and does not turn a hook on does not. Asked before the address is judged,
+	// so a stale session learns nothing about it. This is the early answer; the
+	// decision that counts is made again on the locked row, inside the write.
+	repoints := body.URL != nil && *body.URL != peek.URL
+	turnsOn := body.Enabled != nil && *body.Enabled && !peek.Enabled
+	if (repoints || turnsOn) && !authmw.RecentAuthOrRefuse(w, r, time.Now) {
 		return
 	}
 	patch := webhookPatch{url: body.URL}
@@ -1105,7 +1117,7 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 		return after, webhookUpdatedEntry(actor.UserID, before, after), nil
 	})
-	if errors.Is(err, errRepointNeedsProof) {
+	if errors.Is(err, errNeedsProof) {
 		// The hook moved between the early look and the write, so this edit is
 		// a re-point after all. Nothing was written; answer as for any stale
 		// session (the same function writes the same refusal).

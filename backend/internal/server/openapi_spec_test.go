@@ -1732,3 +1732,26 @@ func TestOpenAPISpec_StepUpAndOriginAreInTheFrame(t *testing.T) {
 		}
 	}
 }
+
+// B-01: the administrator's view of an account carries no appearance choice
+// (TestAdminUserView_HasNoTheme holds the handler); the spec must not promise
+// one either, as a required field or a property.
+func TestOpenAPISpec_AdminUserSummaryHasNoTheme(t *testing.T) {
+	doc := loadSpec(t)
+	comps, _ := doc.root["components"].(map[string]any)
+	schemas, _ := comps["schemas"].(map[string]any)
+	sum, _ := schemas["AdminUserSummary"].(map[string]any)
+	if sum == nil {
+		t.Fatal("components.schemas.AdminUserSummary is missing")
+	}
+	props, _ := sum["properties"].(map[string]any)
+	if _, ok := props["theme"]; ok {
+		t.Error("AdminUserSummary declares theme: the handler does not return it")
+	}
+	req, _ := sum["required"].([]any)
+	for _, r := range req {
+		if r == "theme" {
+			t.Error("AdminUserSummary requires theme: the handler does not return it")
+		}
+	}
+}

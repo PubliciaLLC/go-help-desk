@@ -381,7 +381,7 @@ func (s *Server) adminRouter() *chi.Mux {
 		r.Get("/", s.handleListOAuthClients)
 		// An OAuth client is a credential like an API key: keys can't make
 		// keys (Erik, 2026-10-16). A client made by a leaked key would outlive
-		// it. Listing and deleting stay open. Rotating a secret mints a new one,
+		// it. Listing stays open. Rotating a secret mints a new one,
 		// so it is closed to a key for the same reason; these two are the only
 		// paths that make a secret.
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/", s.handleCreateOAuthClient)
@@ -399,13 +399,14 @@ func (s *Server) adminRouter() *chi.Mux {
 		// repointing one is a person's act (B2): a key lists, reads the
 		// deliveries, redelivers and deletes. The handlers refuse a machine as
 		// well. Editing asks for a fresh proof in the handler, only when the
-		// address changes.
+		// address changes or a switched-off hook is turned back on.
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/", s.handleCreateWebhook)
 		r.With(authmw.DenyMachineCredentials).Patch("/{id}", s.handleUpdateWebhook)
 		r.Delete("/{id}", s.handleDeleteWebhook)
 		// A hook whose key died is paused; only a person lifts that (#450), and
 		// lifting it re-aims nothing but does re-open the channel, so it asks
-		// for a fresh proof.
+		// for a fresh proof. Turning a switched-off hook on through PATCH
+		// re-opens a channel the same way and asks the same (in the handler).
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/{id}/reapprove", s.handleReapproveWebhook)
 		r.Get("/{id}/deliveries", s.handleListWebhookDeliveries)
 		// A redelivery sends a ticket's content to the hook again, so the
