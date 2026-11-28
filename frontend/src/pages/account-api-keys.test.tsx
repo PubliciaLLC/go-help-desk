@@ -240,7 +240,7 @@ describe('API keys on the account page', () => {
 // UXP-11. A key is a narrower credential than the person who owns it, and no
 // scope lifts that, so the person minting one is told before choosing scopes.
 describe('what a key cannot do', () => {
-  it('is listed under the create form', async () => {
+  it('is listed in the create form, above the scopes', async () => {
     signedInAs('admin', true)
     renderWithQuery(<AccountPage />)
     await section()
@@ -258,9 +258,11 @@ describe('what a key cannot do', () => {
       'delete OAuth clients',
       "re-check a file's reputation",
     ])
-    // After the form: the person reads it before the scopes they are about to pick.
-    const create = screen.getByRole('button', { name: 'Create key' })
-    expect(create.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // DESIGN: "the person minting a key sees them before choosing scopes". The
+    // scope list is the checkbox for a scope the server offered, so the limits
+    // must come first in the document.
+    const scope = await screen.findByRole('checkbox', { name: 'tickets:read' })
+    expect(heading.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('is not shown where there is no form', async () => {

@@ -107,10 +107,11 @@ async function dashboardGuard() {
   // take them back to it, once, before anything else is asked of them.
   const back = takeReturnTo()
   if (back) {
-    const [path, query = ''] = back.split('#')[0].split('?')
-    // The path is a string the router has no type for, and it is checked by
-    // takeReturnTo: one slash, on this site, never the sign-in page.
-    throw redirect({ to: path, search: Object.fromEntries(new URLSearchParams(query)) } as never)
+    // `href`, not `to` and `search`: the router's serializer would quote a query
+    // value that parses as JSON (`page=2` would come back as `page="2"`), and a
+    // `?` inside a value would be cut. takeReturnTo has checked the address:
+    // one slash, on this site, never the sign-in page.
+    throw redirect({ href: back })
   }
   if (useAuthStore.getState().user?.role !== 'admin') return
   let settings: Record<string, unknown>

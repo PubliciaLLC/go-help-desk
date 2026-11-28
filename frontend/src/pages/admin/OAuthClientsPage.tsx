@@ -164,6 +164,7 @@ export function OAuthClientsPage() {
                 setNewName(e.target.value)
                 setCreateError('')
               }}
+              maxLength={100}
               className="max-w-xs"
             />
 

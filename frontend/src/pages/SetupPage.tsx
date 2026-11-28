@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { getSetupStatus, setupAdmin } from '@/api/setup'
-import { extractError } from '@/api/client'
+import { extractError, extractErrorCode } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -23,6 +23,11 @@ export function SetupPage() {
   // again for the one thing it says, whether the operator set SETUP_TOKEN.
   const status = useQuery({ queryKey: ['setup', 'status'], queryFn: getSetupStatus, retry: false })
   const tokenRequired = status.data?.token_required === true
+  // A status that cannot be read leaves it unknown, and a refusal for the token
+  // means it was needed after all: in both the field is offered, so a server
+  // that wants one is never left with a form that cannot answer.
+  const [tokenRefused, setTokenRefused] = useState(false)
+  const showToken = tokenRequired || status.isError || tokenRefused
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -38,13 +43,15 @@ export function SetupPage() {
       // Only a ticked box is sent: absent means off to the server.
       // The token goes last, so a ticked box is sent as true and an unticked one as
       // nothing, either way in the place the token expects it to be.
-      if (tokenRequired) {
-        await setupAdmin(email, displayName, password, category, updateCheck ? true : undefined, setupToken.trim())
+      const token = setupToken.trim()
+      if (tokenRequired || (showToken && token !== '')) {
+        await setupAdmin(email, displayName, password, category, updateCheck ? true : undefined, token)
       } else {
         await setupAdmin(email, displayName, password, category, ...(updateCheck ? [true as const] : []))
       }
       navigate({ to: '/login' })
     } catch (err) {
+      if (extractErrorCode(err) === 'setup_token_invalid') setTokenRefused(true)
       setError(extractError(err))
     } finally {
       setLoading(false)
@@ -106,7 +113,7 @@ export function SetupPage() {
                 autoComplete="new-password"
               />
             </div>
-            {tokenRequired && (
+            {showToken && (
               <div className="space-y-1">
                 <Label htmlFor="setup-token">Setup token</Label>
                 <Input
@@ -115,11 +122,18 @@ export function SetupPage() {
                   autoComplete="off"
                   value={setupToken}
                   onChange={(e) => setSetupToken(e.target.value)}
-                  required
+                  required={tokenRequired}
                 />
-                <p className="text-xs text-fg-faint">
-                  This server was started with a SETUP_TOKEN. Enter the value the operator set.
-                </p>
+                {status.isError ? (
+                  <p className="text-xs text-fg-faint">
+                    Could not check whether this server needs a setup token. If the operator set a SETUP_TOKEN, enter it here.{' '}
+                    <button type="button" className="text-link underline" onClick={() => void status.refetch()}>Check again</button>
+                  </p>
+                ) : (
+                  <p className="text-xs text-fg-faint">
+                    This server was started with a SETUP_TOKEN. Enter the value the operator set.
+                  </p>
+                )}
               </div>
             )}
             <div className="space-y-1">

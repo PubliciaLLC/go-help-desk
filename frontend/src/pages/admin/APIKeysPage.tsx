@@ -171,10 +171,14 @@ export function APIKeysPage() {
               placeholder="Key name (e.g. Hermes, email-bridge)"
               value={newName}
               onChange={(e) => { setNewName(e.target.value); setCreateError('') }}
+              maxLength={100}
               className="max-w-xs"
             />
 
             <OwnerPicker value={issueFor} onChange={setIssueFor} disabled={createMutation.isPending} />
+
+            {/* Before the scopes (DESIGN, UXP-11): no scope lifts these. */}
+            <KeyLimits />
 
             <ScopePicker
               catalogue={catalogue}
@@ -196,7 +200,6 @@ export function APIKeysPage() {
               {createMutation.isPending ? 'Creating…' : 'Create'}
             </Button>
 
-            <KeyLimits />
           </div>
           {createError && <p role="alert" className="mt-2 text-sm text-danger-fg">{createError}</p>}
         </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter,
@@ -17,13 +17,15 @@ import { EmailTemplatesSettingsPage } from './EmailTemplatesSettingsPage'
 // session. Beside a field whose key is in GET /admin/settings/policy `step_up`:
 // a lock, because saving it asks the person to confirm it's you.
 
-const LOCK = "Saving this asks you to confirm it's you"
+const LOCK = "Saving this asks you to confirm it's you if it has been more than 15 minutes since you last did"
 const NOTE = /need a signed-in browser session/
 
 let policy: unknown
 let get: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
+  // jsdom has no scrolling, and the router asks for it on each navigation.
+  window.scrollTo = vi.fn()
   policy = { step_up: ['mfa_enabled', 'passkey_required_roles', 'staff_can_create_api_keys', 'audit_retention_days'], server_kept: ['site_logo_url'] }
   useAuthStore.setState({
     user: { id: 'u-1', email: 'a@example.com', display_name: 'Ada', role: 'admin', mfa_enabled: false, created_at: '', updated_at: '' },
@@ -75,10 +77,45 @@ describe('the lock on step-up settings', () => {
     expect(within(row('Allow self-service signup')).queryByRole('img', { name: LOCK })).toBeNull()
   })
 
-  it('is on the audit retention field too, which another page owns', async () => {
+  it('is on the audit retention field too, which another page owns, and on nothing beside it', async () => {
     renderPage('/admin/settings/privacy', PrivacySettingsPage)
     await screen.findByText('Audit log')
-    expect((await screen.findAllByRole('img', { name: LOCK })).length).toBeGreaterThan(0)
+    expect(await within(row('Retention')).findByRole('img', { name: LOCK })).toBeTruthy()
+    expect(within(row('Staff can view follow history')).queryByRole('img', { name: LOCK })).toBeNull()
+  })
+
+  // A mouse user has nothing to hover but a small padlock: say what it means.
+  it('explains itself to a pointer as well as to a screen reader', async () => {
+    renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
+    await screen.findByText('Enable MFA')
+    const lock = await within(row('Enable MFA')).findByRole('img', { name: LOCK })
+    expect(lock.getAttribute('title')).toBe(LOCK)
+    expect(lock.getAttribute('title')).toMatch(/15 minutes/)
+  })
+
+  // Every save of the SAML and OIDC forms asks (Appendix B), whichever field
+  // changed, so the save buttons carry the lock.
+  it.each(['Save SAML config', 'Save changes'])('is beside the %s button of the sign-in provider forms', async (label) => {
+    policy = {
+      step_up: [
+        'saml_enabled', 'saml_metadata_url', 'saml_metadata_xml', 'saml_cert_pem', 'saml_key_pem',
+        'oidc_enabled', 'oidc_issuer_url', 'oidc_client_id', 'oidc_client_secret', 'oidc_redirect_url',
+      ],
+      server_kept: [],
+    }
+    renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
+    // The page has its own "Save changes" bar too: the one with the lock is the provider form's.
+    await screen.findByRole('button', { name: label })
+    await waitFor(() => {
+      const buttons = screen.getAllByRole('button', { name: label })
+      expect(buttons.some((b) => within(b.parentElement!).queryByRole('img', { name: LOCK }) !== null)).toBe(true)
+    })
+  })
+
+  it('is not beside the provider save buttons when the policy does not list their keys', async () => {
+    renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
+    const button = await screen.findByRole('button', { name: 'Save SAML config' })
+    expect(within(button.parentElement!).queryByRole('img', { name: LOCK })).toBeNull()
   })
 
   it('reads the policy once and keeps it', async () => {
@@ -102,5 +139,55 @@ describe('the lock on step-up settings', () => {
     renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
     await screen.findByText('Enable MFA')
     expect(screen.queryByRole('img', { name: LOCK })).toBeNull()
+  })
+})
+
+// The server's step-up table (DESIGN, "Settings": 21 keys on the beta line). A
+// key that asks for a proof and has no lock on any page tells the administrator
+// nothing until the dialog opens, so a key added to the table without a lock
+// fails here. Keep this list in step with `admin.StepUpKeys()`.
+const STEP_UP_KEYS = [
+  'saml_enabled', 'saml_metadata_url', 'saml_metadata_xml', 'saml_cert_pem', 'saml_key_pem',
+  'oidc_enabled', 'oidc_issuer_url', 'oidc_client_id', 'oidc_client_secret', 'oidc_redirect_url',
+  'mfa_enabled', 'mfa_enforced_roles', 'passkey_required_roles',
+  'allowed_email_domains', 'self_signup_enabled', 'open_registration_enabled',
+  'staff_can_create_api_keys', 'api_key_max_lifetime_years', 'password_rehash_grace_days',
+  'attachment_scan_address', 'audit_retention_days',
+]
+
+// Keys that deliberately carry no lock, each with the reason. Empty today: every
+// key has a row or a save button. Adding one here is a decision, not a shortcut.
+const NO_LOCK: Record<string, string> = {}
+
+describe('every step-up key has a lock somewhere', () => {
+  const sources = import.meta.glob('/src/pages/admin/settings/**/*.tsx', {
+    query: '?raw', import: 'default', eager: true,
+  }) as Record<string, string>
+
+  // Strings inside a settingKey attribute: settingKey="a" or settingKey={['a', 'b']}.
+  function tagged(): Set<string> {
+    const keys = new Set<string>()
+    for (const [path, text] of Object.entries(sources)) {
+      if (path.endsWith('.test.tsx')) continue
+      for (const m of text.matchAll(/settingKey=(?:"([^"]+)"|\{([^}]*)\})/g)) {
+        for (const k of (m[1] ?? m[2]).matchAll(/['"]([a-z0-9_]+)['"]/g)) keys.add(k[1])
+        if (m[1]) keys.add(m[1])
+      }
+    }
+    return keys
+  }
+
+  it('is tagged on a row or a save button, or exempt with a reason', () => {
+    const have = tagged()
+    const missing = STEP_UP_KEYS.filter((k) => !have.has(k) && !(k in NO_LOCK))
+    expect(missing).toEqual([])
+  })
+
+  it('has no exemption without a reason, and none for a key that is tagged anyway', () => {
+    const have = tagged()
+    for (const [k, why] of Object.entries(NO_LOCK)) {
+      expect(why.length, k).toBeGreaterThan(10)
+      expect(have.has(k), `${k} is tagged: drop it from NO_LOCK`).toBe(false)
+    }
   })
 })

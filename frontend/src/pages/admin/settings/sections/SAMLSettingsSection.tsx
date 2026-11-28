@@ -1,5 +1,5 @@
 import { Section } from '@/components/admin/Section'
-import { SettingRow, Toggle } from '@/pages/admin/settings/primitives'
+import { SettingRow, StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getSAMLConfig, saveSAMLConfig } from '@/api/admin'
@@ -357,6 +357,8 @@ function SAMLSection() {
         <Button size="sm" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
           {saveMutation.isPending ? 'Saving…' : 'Save SAML config'}
         </Button>
+        {/* Every save of this form asks (Appendix B): whichever of these changed. */}
+        <StepUpLock settingKey={['saml_enabled', 'saml_metadata_url', 'saml_metadata_xml', 'saml_cert_pem', 'saml_key_pem']} />
         {saveError && <p role="alert" className="text-sm text-danger-fg">{saveError}</p>}
         {saved && !warning && <p className="text-sm text-success-fg">SAML config saved.</p>}
         {warning && <p className="text-sm text-warning-fg">{warning}</p>}

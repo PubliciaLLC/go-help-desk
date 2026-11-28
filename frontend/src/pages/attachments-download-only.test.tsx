@@ -135,6 +135,10 @@ describe('attachments are never rendered inline', () => {
     // images are never loaded: the pipeline turns each into a link (see
     // TicketText.xss.test.tsx), and nothing else in the file renders anything.
     'src/lib/markdownAllowList.ts': 1,
+    // Not a renderer either: the `new URL(value)` that parses a remembered
+    // return path to check that it stays on this origin (lib/returnTo.ts),
+    // which the regex above reads as a CSS url(). Same entry as H6's.
+    'src/lib/returnTo.ts': 1,
   }
 
   it('renders nothing that is not on the list', () => {

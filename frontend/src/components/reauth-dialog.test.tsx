@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.mocked(signInWithPasskey).mockReset().mockResolvedValue(undefined)
   Object.defineProperty(window, 'location', {
     configurable: true, writable: true,
-    value: { pathname: '/admin/users', search: '?page=2', href: '', assign },
+    value: { origin: 'http://localhost', pathname: '/admin/users', search: '?page=2', href: '', assign },
   })
   sessionStorage.clear()
 })
@@ -64,6 +64,10 @@ async function open() {
   const dialog = await screen.findByRole('dialog')
   return { dialog, answer }
 }
+
+// Radix puts pointer-events: none on the body while a modal is open, so a click
+// "outside" is a click on the overlay.
+const overlay = () => document.querySelector('.bg-overlay') as HTMLElement
 
 describe('the dialog', () => {
   it('stays away until something asks, and says what it is for', async () => {
@@ -168,12 +172,14 @@ describe('the dialog', () => {
     expect(reauth.isOpen()).toBe(true)
   })
 
-  it.each([['oidc', 'OIDC'], ['saml', 'SAML']] as const)(
+  // The login page names no friendlier provider than "OIDC" or "SAML", so the
+  // button says what it is, not a protocol the person may not know.
+  it.each(['oidc', 'saml'] as const)(
     'sso: %s goes to the provider the account named, remembering the page',
-    async (which, label) => {
+    async (which) => {
       me = { reauth_methods: ['sso'], reauth_sso: which }
       const { dialog } = await open()
-      await userEvent.click(await within(dialog).findByRole('button', { name: `Sign in again with ${label}` }))
+      await userEvent.click(await within(dialog).findByRole('button', { name: 'Sign in again with your identity provider' }))
       expect(assign).toHaveBeenCalledWith(`/api/v1/auth/${which}/login?reauth=1`)
       expect(sessionStorage.getItem(RETURN_TO_KEY)).toBe('/admin/users?page=2')
     },
@@ -184,6 +190,63 @@ describe('the dialog', () => {
     const { dialog } = await open()
     await within(dialog).findByLabelText('Password')
     expect(within(dialog).queryByRole('button', { name: /sign in again/i })).toBeNull()
+  })
+
+  it.each(['okta', '', 'OIDC', '../x'])('sso: a provider the SPA does not know (%j) is not offered or followed', async (name) => {
+    me = { reauth_methods: ['sso', 'password'], reauth_sso: name as never }
+    const { dialog } = await open()
+    await within(dialog).findByLabelText('Password')
+    expect(within(dialog).queryByRole('button', { name: /sign in again/i })).toBeNull()
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('ignores a method it does not know, and says it cannot confirm when none is left', async () => {
+    me = { reauth_methods: ['webauthn', 'password'] as never }
+    const first = await open()
+    expect(await within(first.dialog).findByLabelText('Password')).toBeTruthy()
+    expect(first.dialog.querySelectorAll('form')).toHaveLength(1)
+    act(() => reauth.settle(false))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    me = { reauth_methods: ['webauthn'] as never }
+    act(() => { void reauth.request() })
+    expect(await screen.findByText(/You can't confirm it's you from here/)).toBeTruthy()
+  })
+
+  it('offers a method listed twice once, with no duplicate keys', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    me = { reauth_methods: ['password', 'totp', 'password', 'totp'] }
+    const { dialog } = await open()
+    await within(dialog).findByLabelText('Password')
+    expect(dialog.querySelectorAll('input[type=password]')).toHaveLength(1)
+    expect(within(dialog).getAllByLabelText('Code from your authenticator app')).toHaveLength(1)
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes('same key'))).toHaveLength(0)
+  })
+
+  // The proof goes through while the dialog is gone, and the refused requests
+  // are rejected for nothing: an outside click or Escape waits for the check.
+  it('does not close on an outside click or Escape while the password is being checked', async () => {
+    let finish!: () => void
+    post.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ data: undefined, status: 204 }) }))
+    const { dialog, answer } = await open()
+    await userEvent.type(await within(dialog).findByLabelText('Password'), 'pw')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(post).toHaveBeenCalled())
+
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(overlay())
+    expect(reauth.isOpen()).toBe(true)
+    expect(screen.queryByRole('dialog')).not.toBeNull()
+
+    finish()
+    await expect(answer).resolves.toBe(true)
+  })
+
+  it('closes on an outside click when nothing is running', async () => {
+    const { dialog, answer } = await open()
+    await within(dialog).findByLabelText('Password')
+    await userEvent.click(overlay())
+    await expect(answer).resolves.toBe(false)
   })
 
   it('with no way to prove it, says so and names the way out', async () => {

@@ -9,10 +9,14 @@ declare module 'axios' {
   interface AxiosRequestConfig {
     /** The request was already sent again after a re-authentication. */
     _reauthRetried?: boolean
-    /** The request was already sent again after a 401 that a re-authentication explains. */
+    /** The request was already sent again after a 401 that a rotation explains. */
     _sessionRetried?: boolean
-    /** How many proofs had resolved when the request was sent. */
+    /** The request was already sent again after a refusal that a later proof explains. */
+    _lateResent?: boolean
+    /** How many session rotations had settled when the request was sent. */
     _proofsAtSend?: number
+    /** The request rotates the session and has not settled yet. */
+    _rotates?: boolean
   }
 }
 
@@ -22,31 +26,96 @@ export const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
-// Every proof of identity (the password, an authenticator code, a passkey) is a
-// session rewrite that gives the browser a new session id and deletes the old
-// row. A request already on its way with the old cookie then answers 401 though
-// the person is still signed in: the ticket pages poll every minute, so this is
-// routine, not rare. `proofs` counts the ones that resolved; a request records
-// the count when it is sent.
+// Every proof of identity (the password, an authenticator code, a passkey) and
+// every step-up route that rewrites the session is a session rotation: the
+// browser gets a new session id and the old row is deleted. A request already
+// on its way with the old cookie then answers 401 though the person is still
+// signed in: the ticket pages poll every minute, so this is routine, not rare.
+//
+// `rotations` counts the calls that have settled, WHETHER THEY SUCCEEDED OR NOT
+// (a refused passkey finish has rotated the session before it gave its verdict);
+// a request records the count when it is sent. `inFlight` counts the ones that
+// are still on their way: their 401 siblings can arrive first, because the server
+// deletes the old row before it answers the call that rotated it.
+//
+// Matched on the exact pathname, ignoring the query (`/finish?name=Laptop`).
+const ROTATING_PATHS = [
+  '/me/reauth',
+  '/auth/local/mfa/verify',
+  '/auth/local/passkey/start',
+  '/auth/local/passkey/finish',
+  '/me/password', // PATCH only: see rotatesSession
+  '/me/mfa/enroll',
+  '/me/mfa/enroll/confirm',
+  '/me/passkeys/register/start',
+  '/me/passkeys/register/finish',
+]
+
+// The calls that ARE the proof. They never open the dialog (they would wait on
+// themselves).
 const PROOF_PATHS = ['/me/reauth', '/auth/local/mfa/verify', '/auth/local/passkey/finish']
-let proofs = 0
+
+// Never sent again after a 401: the login page's own answer to a wrong password,
+// and the budget behind it is charged once.
+const NO_SESSION_RETRY = ['/auth/local/login']
+
+let rotations = 0
+let inFlight = 0
+let idle: Array<() => void> = []
+
+function pathOf(config: { url?: string } | undefined): string {
+  const url = config?.url ?? ''
+  const end = url.search(/[?#]/)
+  return end === -1 ? url : url.slice(0, end)
+}
+
+function rotatesSession(config: { url?: string; method?: string } | undefined): boolean {
+  const path = pathOf(config)
+  if (!ROTATING_PATHS.includes(path)) return false
+  return path !== '/me/password' || (config?.method ?? 'get').toLowerCase() === 'patch'
+}
 
 function isProofCall(config: { url?: string } | undefined): boolean {
-  return PROOF_PATHS.includes(config?.url ?? '')
+  return PROOF_PATHS.includes(pathOf(config))
+}
+
+// Counts a rotating call once, when it settles, however it settled.
+function settleRotation(config: { _rotates?: boolean } | undefined) {
+  if (!config?._rotates) return
+  config._rotates = false
+  rotations++
+  inFlight--
+  if (inFlight === 0) {
+    const waiting = idle
+    idle = []
+    for (const resolve of waiting) resolve()
+  }
+}
+
+// Resolves when no rotating call is on its way (at once when none is).
+function rotationsSettled(): Promise<void> {
+  if (inFlight === 0) return Promise.resolve()
+  return new Promise<void>((resolve) => { idle.push(resolve) })
 }
 
 api.interceptors.request.use((config) => {
-  config._proofsAtSend = proofs
+  config._proofsAtSend = rotations
+  config._rotates = rotatesSession(config)
+  if (config._rotates) inFlight++
   return config
 })
 
 api.interceptors.response.use(
   (res) => {
-    if (isProofCall(res.config)) proofs++
+    settleRotation(res.config)
     return res
   },
   async (err) => {
     const config = err.config as import('axios').InternalAxiosRequestConfig | undefined
+    // A call that rotated the session answers for itself: its own 401 is not
+    // an old cookie, and it is never sent twice.
+    const wasRotation = config?._rotates === true
+    settleRotation(config)
 
     // The server wants a fresh proof (step-up). Ask once, however many requests
     // were refused, and send this one again if the person gave it. The calls
@@ -56,6 +125,13 @@ api.interceptors.response.use(
       extractErrorCode(err) === 'reauth_required' &&
       !config._reauthRetried && !isProofCall(config)
     ) {
+      // A refusal for a request sent before a proof that has landed since is
+      // the old news: the person has just answered. Send it again, without
+      // asking, once; a refusal of that resend asks as usual.
+      if (!config._lateResent && (config._proofsAtSend ?? rotations) !== rotations) {
+        config._lateResent = true
+        return api.request(config)
+      }
       if (await reauth.request()) {
         config._reauthRetried = true
         return api.request(config)
@@ -63,22 +139,29 @@ api.interceptors.response.use(
       return Promise.reject(err)
     }
 
-    // A 401 for a request sent before a proof resolved is the old session id,
-    // not the end of the session: send it again, once, with the new cookie.
+    // A 401 for a request sent before a rotation is the old session id, not the
+    // end of the session: send it again, once, with the new cookie. A rotation
+    // that is still on its way is waited for first.
     if (
       config && err.response?.status === 401 && !isRefusedProof(err) &&
-      !config._sessionRetried && (config._proofsAtSend ?? proofs) !== proofs
+      !config._sessionRetried && !wasRotation && !NO_SESSION_RETRY.includes(pathOf(config))
     ) {
-      config._sessionRetried = true
-      return api.request(config)
+      const rotated = (config._proofsAtSend ?? rotations) !== rotations
+      if (rotated || inFlight > 0) {
+        config._sessionRetried = true
+        await rotationsSettled()
+        return api.request(config)
+      }
     }
 
     if (err.response?.status === 401 && !isRefusedProof(err)) {
       // The session is over; whoever signs in next in this tab starts fresh.
       clearDismissedNotices()
-      // Redirect to login unless already there.
+      // Redirect to login unless already there. A suspected cloned passkey ended
+      // every session the account holds: the sign-in page says why, by code, and
+      // never from text the server sent.
       if (!window.location.pathname.startsWith('/login')) {
-        window.location.href = '/login'
+        window.location.href = extractErrorCode(err) === 'passkey_suspect' ? '/login?error=passkey_suspect' : '/login'
       }
     }
     return Promise.reject(err)

@@ -6900,12 +6900,14 @@ change cannot apply without it. Approved by the owner (2026-11-26), replacing
 - **Sign out everywhere.** `POST /me/sessions/revoke` (session only) ends every
   session the account holds, the caller's included, so a person whose session
   was borrowed has a way to end it without changing a password they may not
-  have (an SSO-only account). The Account page offers it under Security; its
-  confirmation says that API keys are not affected and links to them.
+  have (an SSO-only account). The Account page offers it in its own "Sign out
+  everywhere" section; its confirmation says that API keys are not affected and
+  links to them.
 - **OAuth client use is visible.** `oauth_clients.last_used_at` (migration
-  000074) is written when a token is issued, and both client lists show it, so
-  an administrator can find an integration nobody uses before revoking it. Keys
-  already record `last_used_at`.
+  000074) is written when a token is issued, and Admin → OAuth clients shows it as a
+  "Last used" column, so an administrator can find an integration nobody uses
+  before revoking it. Keys already record `last_used_at` and show it on both key
+  lists (the Account page and Admin → API keys).
 - **A person's display theme is not in the administrator's view of them**
   (CREDENTIALS B-01): the admin user responses leave out `theme`, which a
   `users:read` key also reads; it is the person's own choice and shows only on

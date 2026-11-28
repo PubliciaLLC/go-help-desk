@@ -130,6 +130,82 @@ describe('403 reauth_required', () => {
   })
 })
 
+describe('403 reauth_required that arrives after a proof', () => {
+  // The request was sent while the session was stale; the person has proved
+  // since, and the refusal is only now delivered. Asking again would be a second
+  // dialog for something they just answered.
+  it('is sent again without a second dialog', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    let first = true
+    serve(async (c) => {
+      if (c.url === '/me/reauth') return { status: 204 }
+      if (first) { first = false; await gate; return refused('reauth_required') }
+      return { status: 201, data: { ok: true } }
+    })
+    const opened = vi.fn()
+    const off = reauth.subscribe(() => reauth.isOpen() && opened())
+    const done = api.post('/me/api-keys', { name: 'x' })
+    await tick()
+    await api.post('/me/reauth', { password: 'pw' })
+    release()
+    const res = await done
+    off()
+    expect(res.data).toEqual({ ok: true })
+    expect(opened).not.toHaveBeenCalled()
+    expect(calls.filter((c) => c.url === '/me/api-keys')).toHaveLength(2)
+  })
+
+  it('still asks, once, when the resend is refused as well', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    let keyCalls = 0
+    serve(async (c) => {
+      if (c.url === '/me/reauth') return { status: 204 }
+      keyCalls++
+      if (keyCalls === 1) await gate
+      return keyCalls <= 2 ? refused('reauth_required') : { status: 201, data: { ok: true } }
+    })
+    const done = api.post('/me/api-keys', {})
+    await tick()
+    await api.post('/me/reauth', { password: 'pw' })
+    release()
+    await tick()
+    await tick()
+    expect(reauth.isOpen()).toBe(true)
+    reauth.settle(true)
+    await expect(done).resolves.toMatchObject({ data: { ok: true } })
+    expect(keyCalls).toBe(3)
+  })
+
+  it('opens the dialog for a refusal of a request sent after the proof', async () => {
+    serve(async (c) => (c.url === '/me/reauth' ? { status: 204 } : refused('reauth_required')))
+    await api.post('/me/reauth', { password: 'pw' })
+    const done = api.post('/me/api-keys', {})
+    await tick()
+    expect(reauth.isOpen()).toBe(true)
+    reauth.settle(false)
+    await expect(done).rejects.toBeDefined()
+  })
+})
+
+describe('passkey_suspect', () => {
+  // The server has ended every session the account holds. The sign-in page is
+  // where the person goes, and the explanation has to survive the trip.
+  it('is not sent again, and the sign-in page is told why', async () => {
+    serve(async () => ({ status: 401, data: { error: { code: 'passkey_suspect', message: 'copied' } } }))
+    await expect(api.post('/auth/local/passkey/finish', {})).rejects.toBeDefined()
+    expect(calls).toHaveLength(1)
+    expect(assigned).toBe('/login?error=passkey_suspect')
+  })
+
+  it('goes to the plain sign-in page for any other 401', async () => {
+    serve(async () => ({ status: 401, data: { error: { code: 'unauthorized', message: 'no' } } }))
+    await expect(api.get('/tickets')).rejects.toBeDefined()
+    expect(assigned).toBe('/login')
+  })
+})
+
 describe('401 after a proof', () => {
   const unauthorized: Answer = { status: 401, data: { error: { code: 'unauthorized', message: 'Sign in' } } }
 
@@ -151,26 +227,146 @@ describe('401 after a proof', () => {
     expect(calls.filter((c) => c.url === '/tickets')).toHaveLength(2)
   })
 
-  it.each(['/auth/local/mfa/verify', '/auth/local/passkey/finish'])('counts %s as a proof too', async (path) => {
+  // Every call that rotates the session id, which is every step of every proof
+  // and every step-up route that rewrites the session. The method matters for
+  // /me/password: the page reads nothing there, but only PATCH rotates.
+  const ROTATING: Array<[string, string]> = [
+    ['post', '/me/reauth'],
+    ['post', '/auth/local/mfa/verify'],
+    ['post', '/auth/local/passkey/start'],
+    ['post', '/auth/local/passkey/finish'],
+    ['patch', '/me/password'],
+    ['post', '/me/mfa/enroll'],
+    ['post', '/me/mfa/enroll/confirm'],
+    ['post', '/me/passkeys/register/start'],
+    ['post', '/me/passkeys/register/finish'],
+    ['post', '/me/passkeys/register/finish?name=Laptop'],
+  ]
+
+  async function pollAcross(call: () => Promise<unknown>, pollUrl = '/tickets') {
     let release!: () => void
     const gate = new Promise<void>((r) => { release = r })
-    serve(async (c, n) => {
-      if (c.url === path) return { status: 204 }
-      if (n === 1) { await gate; return unauthorized }
-      return { status: 200 }
+    let polls = 0
+    serve(async (c) => {
+      if (c.url === pollUrl) {
+        polls++
+        if (polls === 1) { await gate; return unauthorized } // sent with the old cookie
+        return { status: 200, data: { tickets: [] } }
+      }
+      return rotationAnswer(c)
     })
-    const poll = api.get('/tickets')
+    const poll = api.get(pollUrl)
     await tick()
-    await api.post(path, {})
+    await call().catch(() => {})
     release()
-    await poll
+    return { poll, polls: () => polls }
+  }
+  let rotationAnswer: Handler = () => ({ status: 204 })
+
+  it.each(ROTATING)('counts %s %s as a rotation', async (method, path) => {
+    rotationAnswer = () => ({ status: 204 })
+    const { poll, polls } = await pollAcross(() => api.request({ method, url: path, data: {} }))
+    await expect(poll).resolves.toMatchObject({ data: { tickets: [] } })
+    expect(polls()).toBe(2)
     expect(assigned).toBeUndefined()
   })
 
-  it('signs out when the retry is refused as well', async () => {
-    serve(async (c) => (c.url === '/me/reauth' ? { status: 204 } : unauthorized))
+  // A refused passkey finish still took the challenge, and the server rewrites
+  // the session before it gives the verdict.
+  it.each(ROTATING)('counts %s %s as a rotation when it is refused too', async (method, path) => {
+    rotationAnswer = () => ({ status: 400, data: { error: { code: 'assertion_refused', message: 'no' } } })
+    const { poll, polls } = await pollAcross(() => api.request({ method, url: path, data: {} }))
+    await expect(poll).resolves.toMatchObject({ data: { tickets: [] } })
+    expect(polls()).toBe(2)
+    expect(assigned).toBeUndefined()
+  })
+
+  it('does not count a call that does not rotate the session', async () => {
+    rotationAnswer = () => ({ status: 200 })
+    const { poll } = await pollAcross(() => api.get('/me/password'))
+    await expect(poll).rejects.toBeDefined()
+    expect(assigned).toBe('/login')
+  })
+
+  // The server deletes the old session row before it answers the proof, so the
+  // poll's 401 can arrive while the proof's own answer is still on its way.
+  it('waits for a rotation that is still in flight, then retries once', async () => {
+    let finishProof!: () => void
+    const proofGate = new Promise<void>((r) => { finishProof = r })
+    let pollGate!: () => void
+    const gate = new Promise<void>((r) => { pollGate = r })
+    let proofDone = false
+    let polls = 0
+    let retriedAfterProof: boolean | undefined
+    serve(async (c) => {
+      if (c.url === '/auth/local/passkey/start') { await proofGate; proofDone = true; return { status: 200, data: {} } }
+      polls++
+      if (polls === 1) { await gate; return unauthorized }
+      retriedAfterProof = proofDone
+      return { status: 200, data: { ok: true } }
+    })
     const poll = api.get('/tickets')
-    await expect(poll).rejects.toBeDefined() // no proof in between: an ordinary 401
+    const proof = api.post('/auth/local/passkey/start', {})
+    await tick()
+    pollGate() // the 401 arrives first
+    await tick()
+    expect(polls).toBe(1) // not retried yet, and not signed out
+    expect(assigned).toBeUndefined()
+    finishProof()
+    await proof
+    await expect(poll).resolves.toMatchObject({ data: { ok: true } })
+    expect(retriedAfterProof).toBe(true)
+    expect(polls).toBe(2)
+    expect(assigned).toBeUndefined()
+  })
+
+  it('signs out when the request is refused again after waiting for the rotation', async () => {
+    let finishProof!: () => void
+    const proofGate = new Promise<void>((r) => { finishProof = r })
+    let pollGate!: () => void
+    const gate = new Promise<void>((r) => { pollGate = r })
+    let polls = 0
+    serve(async (c) => {
+      if (c.url === '/me/reauth') { await proofGate; return { status: 204 } }
+      polls++
+      if (polls === 1) await gate
+      return unauthorized
+    })
+    const poll = api.get('/tickets')
+    const proof = api.post('/me/reauth', { password: 'pw' })
+    await tick()
+    pollGate()
+    await tick()
+    finishProof()
+    await proof
+    await expect(poll).rejects.toBeDefined()
+    expect(polls).toBe(2)
+    expect(assigned).toBe('/login')
+  })
+
+  // A wrong password is the login page's own answer. The budget behind it is
+  // charged once, so the request is never sent twice.
+  it('does not send a sign-in request again after a proof', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    serve(async (c) => {
+      if (c.url === '/me/reauth') return { status: 204 }
+      await gate
+      return unauthorized
+    })
+    const login = api.post('/auth/local/login', { email: 'a@example.com', password: 'wrong' })
+    await tick()
+    await api.post('/me/reauth', { password: 'pw' })
+    release()
+    await expect(login).rejects.toBeDefined()
+    expect(calls.filter((c) => c.url === '/auth/local/login')).toHaveLength(1)
+  })
+
+  it('signs out for a plain 401 with no proof in between', async () => {
+    serve(async () => unauthorized)
+    const poll = api.get('/tickets')
+    await expect(poll).rejects.toBeDefined()
+    expect(calls).toHaveLength(1)
     expect(assigned).toBe('/login')
   })
 

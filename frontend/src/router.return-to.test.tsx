@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { useAuthStore } from '@/store/auth'
 import { router } from '@/router'
 import { api } from '@/api/client'
-import { RETURN_TO_KEY } from '@/lib/returnTo'
+import { RETURN_TO_AT_KEY, RETURN_TO_KEY, RETURN_TO_TTL_MS } from '@/lib/returnTo'
 
 // "Sign in again with <provider>" leaves the SPA and comes back to the dashboard
 // route; the dashboard route takes the person back to the page they were on, and
@@ -30,11 +30,36 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('the dashboard route after a re-authentication', () => {
-  it('sends the person back to the page, with its query, and forgets it', async () => {
+  // The router's own serializer would quote a value that parses as JSON
+  // (`page=2` would come back as `page="2"`), and a `?` inside a value would be
+  // cut: the stored address goes to `href` and is not taken apart.
+  it.each([
+    '/admin/users?page=2',
+    '/tickets?q=a?b&page=2',
+    '/tickets?flag=true&id=007&x=null&x=2',
+    '/account',
+  ])('sends the person back to %s exactly, and forgets it', async (back) => {
     signInAs('staff')
-    sessionStorage.setItem(RETURN_TO_KEY, '/admin/users?page=2')
-    await expect(runGuard()).rejects.toMatchObject({ options: { to: '/admin/users', search: { page: '2' } } })
+    sessionStorage.setItem(RETURN_TO_KEY, back)
+    const thrown = await runGuard().catch((e) => e)
+    expect(thrown).toMatchObject({ options: { href: back } })
+    expect(thrown.options.to).toBeUndefined()
+    expect(thrown.options.search).toBeUndefined()
     expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull()
+    await expect(runGuard()).resolves.toBeUndefined()
+  })
+
+  it('does not follow an address that is older than fifteen minutes, and clears it', async () => {
+    signInAs('staff')
+    sessionStorage.setItem(RETURN_TO_KEY, '/admin/users')
+    sessionStorage.setItem(RETURN_TO_AT_KEY, String(Date.now() - RETURN_TO_TTL_MS - 1000))
+    await expect(runGuard()).resolves.toBeUndefined()
+    expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull()
+  })
+
+  it('never follows the sign-in page, in any case', async () => {
+    signInAs('staff')
+    sessionStorage.setItem(RETURN_TO_KEY, '/Login?error=x')
     await expect(runGuard()).resolves.toBeUndefined()
   })
 
@@ -42,7 +67,7 @@ describe('the dashboard route after a re-authentication', () => {
     signInAs('admin')
     vi.spyOn(api, 'get').mockResolvedValue({ data: { staff_email_assigned_override: 'off' } } as never)
     sessionStorage.setItem(RETURN_TO_KEY, '/account')
-    await expect(runGuard()).rejects.toMatchObject({ options: { to: '/account' } })
+    await expect(runGuard()).rejects.toMatchObject({ options: { href: '/account' } })
   })
 
   it('ignores an address that is not a path on this site, and clears it', async () => {

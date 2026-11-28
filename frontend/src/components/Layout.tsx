@@ -8,6 +8,7 @@ import { logout } from '@/api/auth'
 import { useSiteBranding } from '@/hooks/useSiteBranding'
 import { InsecureConfigBanner } from '@/components/InsecureConfigBanner'
 import { clearDismissedNotices } from '@/lib/noticeDismissal'
+import { forgetReturnTo } from '@/lib/returnTo'
 import { VIEW_NAME, type View } from '@/lib/ticketSearch'
 import { BrandLogo } from '@/components/BrandLogo'
 import { Button } from '@/components/ui/button'
@@ -436,6 +437,8 @@ export function Layout({ children }: LayoutProps) {
   async function handleLogout() {
     await logout().catch(() => {})
     clearDismissedNotices()
+    // Where this person was going is not where the next one signing in here should land.
+    forgetReturnTo()
     clear()
     window.location.href = '/login'
   }

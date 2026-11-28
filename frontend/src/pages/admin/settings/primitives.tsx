@@ -66,7 +66,9 @@ export function EmailStatusNote({ on }: { on: boolean }) {
   )
 }
 
-const LOCK_TEXT = "Saving this asks you to confirm it's you"
+// DESIGN: "Saving this asks you to confirm it's you". The rest says when, so a
+// pointer that rests on the padlock learns that it is not every time.
+const LOCK_TEXT = "Saving this asks you to confirm it's you if it has been more than 15 minutes since you last did"
 
 /**
  * The keys that ask for a fresh proof when saved, from GET /admin/settings/policy.
@@ -88,7 +90,13 @@ export function StepUpLock({ settingKey }: { settingKey: string | string[] }) {
   const stepUp = useStepUpKeys()
   const keys = Array.isArray(settingKey) ? settingKey : [settingKey]
   if (!keys.some((k) => stepUp.has(k))) return null
-  return <LockIcon role="img" aria-label={LOCK_TEXT} className="inline h-3.5 w-3.5 shrink-0 text-fg-faint" />
+  // A span carries the title: an svg's own title is not reliably shown, and the
+  // span is what a pointer rests on.
+  return (
+    <span role="img" aria-label={LOCK_TEXT} title={LOCK_TEXT} className="inline-flex shrink-0 text-fg-faint">
+      <LockIcon aria-hidden="true" className="h-3.5 w-3.5" />
+    </span>
+  )
 }
 
 export function SettingRow({

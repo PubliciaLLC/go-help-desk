@@ -552,7 +552,7 @@ function EditRow({
               setForm(f)
               setError('')
             }}
-            secretHint="Leave empty to keep the current secret. Typing here replaces it."
+            secretHint="At least 16 characters. Leave empty to keep the current secret. Typing here replaces it."
             categories={categories}
             groups={groups}
           />
@@ -760,7 +760,7 @@ export function WebhooksPage() {
                   setForm(f)
                   setCreateError('')
                 }}
-                secretHint="Optional. Used to sign deliveries; it cannot be read back afterwards."
+                secretHint="Optional. At least 16 characters. Used to sign deliveries; leave it empty to send deliveries unsigned. It cannot be read back afterwards."
                 categories={categories}
                 groups={groups}
               />

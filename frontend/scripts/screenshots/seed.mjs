@@ -1,4 +1,4 @@
-// Usage: SHOTS_BASE_URL=http://localhost:18080 DATABASE_URL=postgres://... [SHOTS_PASSWORD SHOTS_OUT SHOTS_REPUTATION=0] node frontend/scripts/screenshots/seed.mjs
+// Usage: SHOTS_BASE_URL=http://localhost:18080 SHOTS_MAIL_DIR=<fake-smtp.mjs's FAKE_SMTP_DIR> [SHOTS_PASSWORD SHOTS_OUT SHOTS_REPUTATION=0] node frontend/scripts/screenshots/seed.mjs
 //        ... SHOTS_MAIL_DIR=<fake-smtp.mjs's FAKE_SMTP_DIR> node frontend/scripts/screenshots/seed.mjs --extras
 //
 // The first form seeds the instance for shots 01 to 28. --extras adds what the
@@ -17,16 +17,15 @@
 // reads (scripts/screenshots.sh runs it between the extras seed and the extras
 // capture).
 import { request } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { waitForVerifyToken } from './mail.mjs'
 
 const env = (k, d) => process.env[k] || d
 const BASE = env('SHOTS_BASE_URL', 'http://localhost:18080')
 const PASSWORD = env('SHOTS_PASSWORD', 'Screenshots-2026!')
-const DATABASE_URL = process.env.DATABASE_URL
+const MAIL_DIR = process.env.SHOTS_MAIL_DIR
 const OUT = env('SHOTS_OUT', join(tmpdir(), 'ghd-shots'))
 const REPUTATION = env('SHOTS_REPUTATION', '1') !== '0'
 // Decoded at runtime so the repo never contains the EICAR string itself.
@@ -139,14 +138,21 @@ const BODY = {
 }
 
 async function main() {
-  if (!DATABASE_URL) throw new Error('DATABASE_URL is required (psql sets the signup token)')
+  if (!MAIL_DIR) throw new Error('SHOTS_MAIL_DIR is required (the directory fake-smtp.mjs writes to: the signup token is in its mail)')
   mkdirSync(OUT, { recursive: true })
   const anon = await newContext()
   const setup = await call(anon, 'GET', '/api/v1/setup/status', null, 200)
   if (!setup.needed) throw new Error('instance already has users: the seed needs a fresh database')
 
-  // A. Instance: setup creates the admin and the first category.
-  await call(anon, 'POST', '/api/v1/setup', { email: P.admin.email, display_name: P.admin.name, password: PASSWORD, category: 'Hardware' }, 201)
+  // A. Instance: setup creates the admin and the first category. A server
+  // started with SETUP_TOKEN wants it (screenshots.sh starts none); say so
+  // rather than failing with a bare 403.
+  const setupToken = process.env.SHOTS_SETUP_TOKEN
+  if (setup.token_required && !setupToken) throw new Error('the server was started with SETUP_TOKEN: set SHOTS_SETUP_TOKEN to it')
+  await call(anon, 'POST', '/api/v1/setup', {
+    email: P.admin.email, display_name: P.admin.name, password: PASSWORD, category: 'Hardware',
+    ...(setup.token_required ? { setup_token: setupToken } : {}),
+  }, 201)
   const admin = await login(P.admin.email)
   await call(admin, 'PATCH', '/api/v1/admin/settings', SETTINGS(), 204)
   console.log('A. instance configured')
@@ -374,33 +380,13 @@ async function main() {
     else console.log('H. attachment reputation recorded')
   }
 
-  // Signup: the address only, then the token from the database (no mail server here).
+  // Signup: the address only. The token is made by the outbox worker when it
+  // sends the verification mail (and again when a send is retried), and only its
+  // SHA-256 is stored, so the mail fake-smtp.mjs saved is the one place the live
+  // token exists. Wait for it and read the link, as the guest link is read below;
+  // writing a token of our own to the row would race the worker.
   await call(anon, 'POST', '/api/v1/auth/signup', { email: RILEY }, 202)
-  // The password goes in the child's environment (PGPASSWORD), not in argv, where `ps` would show it.
-  const db = new URL(DATABASE_URL)
-  const pgenv = {
-    ...process.env,
-    PGHOST: db.hostname,
-    PGPORT: db.port || '5432',
-    PGUSER: decodeURIComponent(db.username),
-    PGPASSWORD: decodeURIComponent(db.password),
-    PGDATABASE: decodeURIComponent(db.pathname.slice(1)),
-    PGSSLMODE: db.searchParams.get('sslmode') || 'prefer',
-  }
-  // The link's token is made when the mail is sent and only its SHA-256 is kept
-  // (1.3.0, C-17): `pending_registrations.token` is NULL, so there is nothing to
-  // read. There is no mail server here either, so the seed makes the token the
-  // way the server does (32 random bytes, hex) and stores its hash on the row,
-  // which is what a mailed link would have done. The hash is SHA-256 of the
-  // hex text, as auth.HashToken computes it.
-  const token = randomBytes(32).toString('hex')
-  const tokenHash = createHash('sha256').update(token).digest('hex')
-  const updated = execFileSync(
-    'psql',
-    ['-Atc', `update pending_registrations set token_hash='${tokenHash}' where lower(email)='${RILEY}' returning 1`],
-    { encoding: 'utf8', env: pgenv },
-  ).trim()
-  if (updated !== '1') throw new Error('no pending registration found for the signup address')
+  const token = await waitForVerifyToken(MAIL_DIR, RILEY)
   const verify = await call(anon, 'GET', `/api/v1/auth/verify-email?token=${encodeURIComponent(token)}`, null, 200)
   if (verify.email !== RILEY) throw new Error('verify-email returned an unexpected address')
 

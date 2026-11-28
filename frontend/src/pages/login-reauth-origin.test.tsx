@@ -63,7 +63,9 @@ describe('a refused SSO re-authentication', () => {
     renderAt(`?error=${code}`)
     const back = await screen.findByRole('link', { name: /back to what you were doing/i })
     expect(back.getAttribute('href')).toBe('/admin/users?page=2')
-    // The link is the way out, so it is spent when it is used.
+    // The link is the way out, so it is spent when it is used. jsdom cannot
+    // navigate; the default action is cancelled so it does not say so on stderr.
+    back.addEventListener('click', (e) => e.preventDefault())
     await userEvent.click(back)
     expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull()
   })
@@ -85,6 +87,15 @@ describe('a refused SSO re-authentication', () => {
     renderAt('?error=idp_error')
     await screen.findByRole('alert')
     expect(screen.queryByRole('link', { name: /back to what you were doing/i })).toBeNull()
+  })
+})
+
+describe('passkey_suspect', () => {
+  it('says why every session ended, in fixed words', async () => {
+    renderAt('?error=passkey_suspect')
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "A passkey's signature counter did not advance, which can mean it has been copied. You have been signed out everywhere. Sign in another way, or ask an administrator to remove the key.",
+    )
   })
 })
 

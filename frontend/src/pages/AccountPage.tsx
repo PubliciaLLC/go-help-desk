@@ -17,6 +17,8 @@ import { Layout } from '@/components/Layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ApiKeysSection } from '@/components/ApiKeysSection'
+import { showsApiKeys } from '@/lib/apiKeysSection'
+import { listMyAPIKeys } from '@/api/apikeys'
 import { AppearanceSection } from '@/components/AppearanceSection'
 import { EmailNotificationsSection } from '@/components/EmailNotificationsSection'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -24,6 +26,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuthStore } from '@/store/auth'
 import { clearDismissedNotices } from '@/lib/noticeDismissal'
+import { forgetReturnTo } from '@/lib/returnTo'
 
 // Everything a signed-in person can change about their own sign-in, in one
 // place. Before this existed there was nowhere to do any of it: enrolment
@@ -583,13 +586,18 @@ function AuthenticatorSection() {
 function SignOutEverywhereSection() {
   const clear = useAuthStore((s) => s.clear)
   const [open, setOpen] = useState(false)
-  const [hasKeys, setHasKeys] = useState(false)
+  const user = useAuthStore((s) => s.user)
+  // The same read the API keys section makes (one request), so the link is
+  // offered exactly when that section is on the page.
+  const keys = useQuery({ queryKey: ['me', 'api-keys'], queryFn: listMyAPIKeys, enabled: user !== null })
+  const hasKeys = showsApiKeys(user, keys)
 
   const revoke = useMutation({
     mutationFn: revokeAllSessions,
     onSuccess: () => {
       // Every session is gone, this one too: the same tidy-up as signing out.
       clearDismissedNotices()
+      forgetReturnTo()
       clear()
       window.location.href = '/login'
     },
@@ -604,8 +612,6 @@ function SignOutEverywhereSection() {
       <Button
         variant="outline"
         onClick={() => {
-          // The link is offered only where the page has the section it points to.
-          setHasKeys(document.getElementById('api-keys') !== null)
           revoke.reset()
           setOpen(true)
         }}

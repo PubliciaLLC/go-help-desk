@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { Section } from '@/components/admin/Section'
-import { Toggle } from '@/pages/admin/settings/primitives'
+import { StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
 
 // ── OIDC section ─────────────────────────────────────────────────────────────
 
@@ -174,6 +174,8 @@ function OIDCSection() {
         >
           {saveMutation.isPending ? 'Saving…' : 'Save changes'}
         </Button>
+        {/* Every save of this form asks (Appendix B): whichever of these changed. */}
+        <StepUpLock settingKey={['oidc_enabled', 'oidc_issuer_url', 'oidc_client_id', 'oidc_client_secret', 'oidc_redirect_url']} />
 
         {saveError && (
           <p role="alert" className="text-sm text-danger-fg">{saveError}</p>

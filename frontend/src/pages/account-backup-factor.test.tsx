@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
@@ -17,11 +18,12 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('@/api/passkeys', async (orig) => {
   const actual = await orig<typeof import('@/api/passkeys')>()
-  return { ...actual, listPasskeys: vi.fn().mockResolvedValue([]), browserSupportsPasskeys: vi.fn(() => true) }
+  return { ...actual, listPasskeys: vi.fn().mockResolvedValue([]), addPasskey: vi.fn().mockResolvedValue(undefined), browserSupportsPasskeys: vi.fn(() => true) }
 })
 vi.mock('@/hooks/useSiteBranding', () => ({ useSiteBranding: () => ({ name: 'Help Desk', logoURL: null }) }))
 
 import { AccountPage } from './AccountPage'
+import { addPasskey } from '@/api/passkeys'
 
 const NOTICE = "Add an authenticator app or a passkey, so you can confirm it's you if your identity provider is unavailable."
 
@@ -52,5 +54,47 @@ describe('the backup factor notice', () => {
     renderWithQuery(<AccountPage />)
     await screen.findByRole('heading', { name: 'Your account' })
     expect(screen.queryByText(NOTICE)).toBeNull()
+  })
+})
+
+// Having done what the notice asks, the notice goes, without a reload.
+describe('the notice after the person has done what it asks', () => {
+  it('goes when an authenticator app is enrolled', async () => {
+    signedIn({ needs_backup_factor: true })
+    const post = vi.spyOn(api, 'post').mockImplementation(((url: string) =>
+      Promise.resolve({ data: url === '/me/mfa/enroll' ? { secret: 'ABCD', qr_url: '', qr_data_url: '' } : undefined })) as never)
+    renderWithQuery(<AccountPage />)
+    expect((await screen.findByRole('note')).textContent).toContain(NOTICE)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Set up an authenticator app' }))
+    await userEvent.type(await screen.findByLabelText('Enter the six-digit code to finish'), '123456')
+    await userEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/me/mfa/enroll/confirm', { code: '123456' }))
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull())
+    expect(useAuthStore.getState().user?.needs_backup_factor).toBe(false)
+  })
+
+  it('goes when a passkey is added', async () => {
+    signedIn({ needs_backup_factor: true })
+    renderWithQuery(<AccountPage />)
+    expect((await screen.findByRole('note')).textContent).toContain(NOTICE)
+
+    await userEvent.type(await screen.findByLabelText('Name this key'), 'Laptop')
+    await userEvent.click(screen.getByRole('button', { name: 'Add a passkey' }))
+
+    await waitFor(() => expect(addPasskey).toHaveBeenCalledWith('Laptop'))
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull())
+    expect(useAuthStore.getState().user?.needs_backup_factor).toBe(false)
+  })
+
+  it('stays when the passkey could not be added', async () => {
+    signedIn({ needs_backup_factor: true })
+    vi.mocked(addPasskey).mockRejectedValueOnce(new Error('no'))
+    renderWithQuery(<AccountPage />)
+    await userEvent.type(await screen.findByLabelText('Name this key'), 'Laptop')
+    await userEvent.click(screen.getByRole('button', { name: 'Add a passkey' }))
+    await waitFor(() => expect(addPasskey).toHaveBeenCalled())
+    expect(within(await screen.findByRole('note')).getByText(NOTICE)).toBeTruthy()
   })
 })

@@ -5,6 +5,7 @@ import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { DISMISS_PREFIX } from '@/lib/noticeDismissal'
+import { RETURN_TO_AT_KEY, RETURN_TO_KEY } from '@/lib/returnTo'
 
 // 1.3.0: a person whose session was borrowed needs a way to end it that does not
 // depend on a password they may not have. POST /me/sessions/revoke ends every
@@ -78,6 +79,18 @@ describe('sign out everywhere', () => {
     expect(sessionStorage.getItem(DISMISS_PREFIX + 'passkeys|config|')).toBeNull()
   })
 
+  it('forgets where this tab was going, so the next person is not sent there', async () => {
+    // Seeded directly: these tests replace window.location, which the helper reads.
+    sessionStorage.setItem(RETURN_TO_KEY, '/admin/users?page=2')
+    sessionStorage.setItem(RETURN_TO_AT_KEY, String(Date.now()))
+    vi.spyOn(api, 'post').mockResolvedValue({ data: undefined } as never)
+    const dialog = await ask()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Sign out everywhere' }))
+    await waitFor(() => expect(window.location.href).toBe('/login'))
+    expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull()
+    expect(sessionStorage.getItem(RETURN_TO_AT_KEY)).toBeNull()
+  })
+
   it('a refusal stays in the dialog and signs nobody out', async () => {
     vi.spyOn(api, 'post').mockRejectedValue(Object.assign(new Error('x'), {
       isAxiosError: true, response: { status: 500, data: { error: { code: 'internal_error', message: 'Could not end the sessions.' } } },
@@ -87,6 +100,17 @@ describe('sign out everywhere', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toBe('Could not end the sessions.')
     expect(window.location.href).toBe('')
     expect(useAuthStore.getState().user).not.toBeNull()
+  })
+
+  // A requester who still holds a key has the section (to revoke it), so the
+  // confirmation can point at it. Decided from the same read, not from the page.
+  it('links to the API keys for a requester who still holds one', async () => {
+    keys = [{ id: 'k-1', name: 'old', user_id: 'u-2', created_by: 'u-1', scopes: ['tickets:read'], created_at: '2026-01-01T00:00:00Z' }]
+    useAuthStore.setState({
+      user: { id: 'u-2', email: 'r@example.com', display_name: 'R', role: 'user', mfa_enabled: false, created_at: '', updated_at: '' },
+    })
+    const dialog = await ask()
+    expect(within(dialog).getByRole('link', { name: 'API keys' }).getAttribute('href')).toBe('#api-keys')
   })
 
   it('links to the API keys only when the page has them', async () => {
