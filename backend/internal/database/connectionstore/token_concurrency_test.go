@@ -67,7 +67,7 @@ func exchange(ctx context.Context, r *connectionstore.Runner, codeHash, accessHa
 				return err
 			}
 		}
-		if err := s.MarkClientRedeemed(ctx, spent.ClientRowID); err != nil {
+		if err := s.MarkClientUsed(ctx, spent.ClientRowID); err != nil {
 			return err
 		}
 		if err := s.TouchGrant(ctx, spent.GrantID); err != nil {

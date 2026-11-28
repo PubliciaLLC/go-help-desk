@@ -71,7 +71,7 @@ func toClient(r dbgen.OauthPublicClient) connection.Client {
 	return connection.Client{
 		ID: r.ID, ClientID: r.ClientID, Name: database.StringPtr(r.ClientName), RedirectURIs: r.RedirectUris,
 		SoftwareID: database.StringPtr(r.SoftwareID), SoftwareVersion: database.StringPtr(r.SoftwareVersion),
-		CreatedAt: r.CreatedAt, LastUsedAt: database.TimePtr(r.LastUsedAt), RedeemedAt: database.TimePtr(r.RedeemedAt),
+		CreatedAt: r.CreatedAt, LastUsedAt: database.TimePtr(r.LastUsedAt),
 	}
 }
 
@@ -113,11 +113,6 @@ func (s *Store) InsertClient(ctx context.Context, c connection.NewClient, maxUnu
 
 func (s *Store) MarkClientUsed(ctx context.Context, clientRowID uuid.UUID) error {
 	return wrap(s.q.MarkClientUsed(ctx, clientRowID), "marking client used")
-}
-
-// MarkClientRedeemed sets last_used_at and, the first time only, redeemed_at.
-func (s *Store) MarkClientRedeemed(ctx context.Context, clientRowID uuid.UUID) error {
-	return wrap(s.q.MarkClientRedeemed(ctx, clientRowID), "marking client redeemed")
 }
 
 // ClientFirstSeen reports that nobody holds a connection to the client yet.

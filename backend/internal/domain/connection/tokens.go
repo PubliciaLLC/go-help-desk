@@ -89,8 +89,8 @@ func (s *Service) Exchange(ctx context.Context, in ExchangeInput) (TokenPair, Ou
 		if err != nil {
 			return err // ErrGrantGone is turned into Refused below
 		}
-		if err := st.MarkClientRedeemed(ctx, sp.ClientRowID); err != nil {
-			return fmt.Errorf("marking client redeemed: %w", err)
+		if err := st.MarkClientUsed(ctx, sp.ClientRowID); err != nil {
+			return fmt.Errorf("marking client used: %w", err)
 		}
 		if err := st.TouchGrant(ctx, sp.GrantID); err != nil {
 			return fmt.Errorf("touching connection: %w", err)

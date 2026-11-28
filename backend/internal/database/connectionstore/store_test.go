@@ -118,7 +118,6 @@ func TestClients_InsertLookupAndCap(t *testing.T) {
 	c := f.client("Claude")
 	require.Equal(t, "Claude", *c.Name)
 	require.Nil(t, c.LastUsedAt, "a new client has never been used")
-	require.Nil(t, c.RedeemedAt)
 	require.Equal(t, []string{"https://app.example/cb"}, c.RedirectURIs)
 
 	byID, found, err := f.s.ClientByClientID(f.ctx, c.ClientID)
@@ -168,24 +167,13 @@ func hashOf(f *fx, id uuid.UUID) (h string) {
 	return h
 }
 
-func TestClients_UsedAndRedeemed(t *testing.T) {
+func TestClients_Used(t *testing.T) {
 	f := newFx(t)
 	c := f.client("A")
 
 	require.NoError(t, f.s.MarkClientUsed(f.ctx, c.ID))
 	got, _, _ := f.s.ClientByClientID(f.ctx, c.ClientID)
 	require.NotNil(t, got.LastUsedAt)
-	require.Nil(t, got.RedeemedAt, "an approval is not a redemption")
-
-	require.NoError(t, f.s.MarkClientRedeemed(f.ctx, c.ID))
-	got, _, _ = f.s.ClientByClientID(f.ctx, c.ClientID)
-	require.NotNil(t, got.RedeemedAt)
-	first := *got.RedeemedAt
-
-	f.exec(`UPDATE oauth_public_clients SET redeemed_at = redeemed_at - interval '1 hour' WHERE id = $1`, c.ID)
-	require.NoError(t, f.s.MarkClientRedeemed(f.ctx, c.ID))
-	got, _, _ = f.s.ClientByClientID(f.ctx, c.ClientID)
-	require.True(t, got.RedeemedAt.Before(first), "the first redemption stands")
 }
 
 func TestClientFirstSeen(t *testing.T) {

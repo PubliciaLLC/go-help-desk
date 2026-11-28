@@ -191,8 +191,7 @@ func TestService_OverTheRealStore(t *testing.T) {
 		require.Equal(t, 1, e.audited(ow.GrantID, connection.ActionApproved), "the approval is audited in its transaction")
 		c, _, err := svc.Register(ctx, connection.RegistrationInput{Name: &name, RedirectURIs: []string{e2eRedirect}})
 		require.NoError(t, err)
-		require.NotNil(t, c.RedeemedAt, "the exchange marked the client redeemed")
-		require.NotNil(t, c.LastUsedAt)
+		require.NotNil(t, c.LastUsedAt, "the approval and the exchange mark the client used")
 
 		rotated, out, err := svc.Refresh(ctx, connection.RefreshInput{RefreshToken: pair.Refresh, ClientID: client.ClientID})
 		require.NoError(t, err)

@@ -333,7 +333,7 @@ func TestAuthorize_NeverMarksClientUsed(t *testing.T) {
 	e.authorize(bad)
 	e.authorize(authParams(Client{ClientID: "ghd_pc_unknown"}, webRedirect))
 	for _, call := range e.f.calls {
-		if call == "MarkClientUsed" || call == "MarkClientRedeemed" {
+		if call == "MarkClientUsed" {
 			t.Errorf("authorize called %s", call)
 		}
 	}
@@ -365,7 +365,7 @@ func TestAuthorize_PageErrors(t *testing.T) {
 			if r.Kind != ResultPage || r.PageError != tc.want {
 				t.Errorf("result = %+v, want page %s", r, tc.want)
 			}
-			if r.RedirectTo != "" || len(e.f.s.requests) != 0 {
+			if len(e.f.s.requests) != 0 {
 				t.Error("a page error redirected or stored something")
 			}
 		})
@@ -374,13 +374,11 @@ func TestAuthorize_PageErrors(t *testing.T) {
 
 func TestAuthorize_UnknownClientOrBadRedirectNeverRedirects(t *testing.T) {
 	e := newEnv(t)
-	// Even a redeemed client: a redirect URI it did not register gets nothing.
+	// A redirect URI the client did not register gets nothing, ever.
 	c := e.register("Claude", webRedirect)
-	now := e.f.now
-	e.f.s.clients[c.ID].RedeemedAt = &now
 	in := authParams(c, "https://evil.example/cb")
 	in.ResponseType = "token"
-	if r := e.authorize(in); r.Kind != ResultPage || r.RedirectTo != "" {
+	if r := e.authorize(in); r.Kind != ResultPage {
 		t.Errorf("result = %+v", r)
 	}
 	in.ClientID = "nope"
@@ -480,7 +478,7 @@ func TestAuthorize_AppErrors(t *testing.T) {
 			in := authParams(c, webRedirect)
 			tc.mod(&in)
 			r := e.authorize(in)
-			if r.Kind != ResultErrorRequest || r.Handle == "" || r.Binding == "" || r.RedirectTo != "" {
+			if r.Kind != ResultErrorRequest || r.Handle == "" || r.Binding == "" {
 				t.Fatalf("an untrusted client must get an error request, got %+v", r)
 			}
 			for _, row := range e.f.s.requests {
@@ -489,33 +487,32 @@ func TestAuthorize_AppErrors(t *testing.T) {
 				}
 			}
 		})
-		t.Run(tc.name+" trusted", func(t *testing.T) {
-			e := newEnv(t)
-			c := e.register("Claude", webRedirect)
-			now := e.f.now
-			e.f.s.clients[c.ID].RedeemedAt = &now
-			in := authParams(c, webRedirect)
-			tc.mod(&in)
-			r := e.authorize(in)
-			if r.Kind != ResultRedirect || len(e.f.s.requests) != 0 {
-				t.Fatalf("a trusted client's error is a redirect, got %+v", r)
-			}
-			u, err := url.Parse(r.RedirectTo)
-			if err != nil || !strings.HasPrefix(r.RedirectTo, webRedirect+"?") {
-				t.Fatalf("redirect = %q", r.RedirectTo)
-			}
-			q := u.Query()
-			if q.Get("error") != tc.want || q.Get("iss") != testIssuer {
-				t.Errorf("query = %v", q)
-			}
-			if tc.name == "state too long" {
-				if q.Has("state") {
-					t.Error("an oversized state is not echoed")
-				}
-			} else if q.Get("state") != "st4te" {
-				t.Errorf("state = %q", q.Get("state"))
-			}
-		})
+	}
+}
+
+// Authorize never redirects to a client's address by itself. A client that has
+// had a code exchanged, by anyone, for any account, earns nothing: whoever can
+// register a client and approve it with their own account could otherwise turn
+// /oauth/authorize into an open redirector. The error is a row and the person
+// clicks the "Return to" link the consent page builds from it.
+func TestAuthorize_NeverRedirectsOnItsOwn(t *testing.T) {
+	e := newEnv(t)
+	done := e.approved(webRedirect, "")
+	if _, out := e.exchange(done); out != Issued {
+		t.Fatalf("exchange: %v", out)
+	}
+	in := authParams(done.client, webRedirect)
+	in.ResponseType = "x"
+	r := e.authorize(in)
+	if r.Kind != ResultErrorRequest || r.Handle == "" || r.Binding == "" {
+		t.Fatalf("got %+v, want an error request and no redirect", r)
+	}
+	// The owner's connection is gone, and the client is just as untrusted.
+	if _, err := e.svc.RevokeAllForUser(ctx, e.user.id, e.user.id, ReasonOwner); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.authorize(in); r.Kind != ResultErrorRequest {
+		t.Fatalf("after the connection went: %+v", r)
 	}
 }
 
@@ -662,9 +659,6 @@ func TestApprove_IssuesCodeAndConnection(t *testing.T) {
 	}
 	if e.f.s.clients[c.ID].LastUsedAt == nil {
 		t.Error("approval marks the client used")
-	}
-	if e.f.s.clients[c.ID].RedeemedAt != nil {
-		t.Error("approval is not a redemption")
 	}
 
 	if len(e.f.s.audit) != 1 {

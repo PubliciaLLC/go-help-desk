@@ -15,9 +15,6 @@ WHERE (SELECT count(*) FROM oauth_public_clients WHERE last_used_at IS NULL) < s
 -- name: MarkClientUsed :exec
 UPDATE oauth_public_clients SET last_used_at = now() WHERE id = $1;
 
--- name: MarkClientRedeemed :exec
-UPDATE oauth_public_clients SET last_used_at = now(), redeemed_at = COALESCE(redeemed_at, now()) WHERE id = $1;
-
 -- name: InsertAuthorizationRequestUnderCaps :execrows
 -- Every expiry is written here, from the database's clock and a lifetime: the
 -- application's clock never meets the database's.

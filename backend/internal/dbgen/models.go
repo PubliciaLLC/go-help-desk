@@ -218,7 +218,6 @@ type OauthPublicClient struct {
 	SoftwareVersion sql.NullString `json:"software_version"`
 	CreatedAt       time.Time      `json:"created_at"`
 	LastUsedAt      sql.NullTime   `json:"last_used_at"`
-	RedeemedAt      sql.NullTime   `json:"redeemed_at"`
 }
 
 type OauthToken struct {

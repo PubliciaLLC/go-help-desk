@@ -1127,7 +1127,6 @@ type Querier interface {
 	// admin search had to be paged and filtered in the caller. display_name, id is
 	// a total order, so an account is neither repeated nor missed.
 	LookupRequesters(ctx context.Context, q_ string) ([]User, error)
-	MarkClientRedeemed(ctx context.Context, id uuid.UUID) error
 	MarkClientUsed(ctx context.Context, id uuid.UUID) error
 	// A queued retry was dropped: its entry stops saying "retrying" (#499). Only a
 	// retrying entry changes, so a finished result stays a fact and a drop with no

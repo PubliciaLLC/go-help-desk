@@ -38,7 +38,6 @@ type Client struct {
 	SoftwareVersion *string
 	CreatedAt       time.Time
 	LastUsedAt      *time.Time
-	RedeemedAt      *time.Time
 }
 
 // Redirect is where this client sends the browser, from its first registered
@@ -302,7 +301,6 @@ type Store interface {
 	// transaction, so the Service calls it outside one.
 	InsertClient(ctx context.Context, c NewClient, maxUnused int) (bool, error)
 	MarkClientUsed(ctx context.Context, clientRowID uuid.UUID) error
-	MarkClientRedeemed(ctx context.Context, clientRowID uuid.UUID) error
 	ClientFirstSeen(ctx context.Context, clientRowID uuid.UUID) (bool, error)
 
 	// Authorization requests.

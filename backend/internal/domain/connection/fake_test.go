@@ -219,20 +219,6 @@ func (f *fake) MarkClientUsed(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (f *fake) MarkClientRedeemed(_ context.Context, id uuid.UUID) error {
-	if err := f.enter("MarkClientRedeemed"); err != nil {
-		return err
-	}
-	if c := f.s.clients[id]; c != nil {
-		t := f.now
-		c.LastUsedAt = &t
-		if c.RedeemedAt == nil {
-			c.RedeemedAt = &t
-		}
-	}
-	return nil
-}
-
 func (f *fake) InsertRequest(_ context.Context, r NewRequest, maxPerClient, maxTotal int) (bool, error) {
 	if err := f.enter("InsertRequest"); err != nil {
 		return false, err

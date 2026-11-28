@@ -61,8 +61,8 @@ func TestExchange_IssuesAPair(t *testing.T) {
 		at.expiresAt.Sub(e.f.now) != AccessTTL || rt.expiresAt.Sub(e.f.now) != RefreshTTL {
 		t.Errorf("access=%+v refresh=%+v", at, rt)
 	}
-	if c := e.f.s.clients[done.client.ID]; c.RedeemedAt == nil || c.LastUsedAt == nil {
-		t.Error("the first exchange redeems the client")
+	if c := e.f.s.clients[done.client.ID]; c.LastUsedAt == nil {
+		t.Error("the exchange marks the client used")
 	}
 	if g.lastUsedAt == nil {
 		t.Error("the exchange touches the connection")
@@ -121,8 +121,8 @@ func TestCode_MismatchStaysSpent(t *testing.T) {
 			if !e.spent(done.code) {
 				t.Error("a mismatch must leave the code spent")
 			}
-			if len(e.f.s.tokens) != 0 || e.f.s.clients[done.client.ID].RedeemedAt != nil {
-				t.Error("a refusal issued something or redeemed the client")
+			if len(e.f.s.tokens) != 0 {
+				t.Error("a refusal issued something")
 			}
 			if len(e.f.s.grants) != 1 {
 				t.Error("a mismatch does not delete the connection")
@@ -226,7 +226,7 @@ func TestToken_GrantDeletedConcurrentlyIsInvalidGrant(t *testing.T) {
 }
 
 func TestToken_StoreFaultRollsBack(t *testing.T) {
-	for _, m := range []string{"SpendCode", "InsertToken", "MarkClientRedeemed", "TouchGrant"} {
+	for _, m := range []string{"SpendCode", "InsertToken", "MarkClientUsed", "TouchGrant"} {
 		t.Run(m, func(t *testing.T) {
 			e := newEnv(t)
 			done := e.approved(webRedirect, "")

@@ -88,11 +88,14 @@ func TestMigration076_MCPConnections(t *testing.T) {
 		refused("client_id twice", insertClient, uuid.New(), "ghd_pc_"+hex32, strings.Repeat("d", 64), nil, uris, nil, nil)
 		refused("metadata_hash twice", insertClient, uuid.New(), "ghd_pc_"+strings.Repeat("e", 32), hex64, nil, uris, nil, nil)
 
-		var lastUsed, redeemed *string
+		var lastUsed *string
 		require.NoError(t, tx.QueryRowContext(ctx,
-			`SELECT last_used_at::text, redeemed_at::text FROM oauth_public_clients WHERE id = $1`, clientID).Scan(&lastUsed, &redeemed))
+			`SELECT last_used_at::text FROM oauth_public_clients WHERE id = $1`, clientID).Scan(&lastUsed))
 		require.Nil(t, lastUsed, "a new client is never used")
-		require.Nil(t, redeemed)
+		var trust int
+		require.NoError(t, tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM information_schema.columns WHERE table_name = 'oauth_public_clients' AND column_name = 'redeemed_at'`).Scan(&trust))
+		require.Zero(t, trust, "no client is trusted for having been used: there is no column to say so")
 	})
 
 	grantID := uuid.New()

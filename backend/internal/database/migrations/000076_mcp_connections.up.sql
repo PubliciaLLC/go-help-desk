@@ -14,11 +14,10 @@ CREATE TABLE oauth_public_clients (
     software_version TEXT NULL CHECK (software_version IS NULL OR octet_length(software_version) <= 200),
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- Set by an approval or a code exchange, never by /oauth/authorize. NULL:
-    -- never used, which the 24-hour expiry and the 1,000 cap count.
-    last_used_at     TIMESTAMPTZ NULL,
-    -- First successful code exchange. Set: authorize errors may be redirected
-    -- to this client automatically; NULL: they stay on the help desk.
-    redeemed_at      TIMESTAMPTZ NULL
+    -- never used, which the 24-hour expiry and the 1,000 cap count. It grants
+    -- nothing: no client is trusted for having been used, because anyone can
+    -- register a client and approve it with their own account.
+    last_used_at     TIMESTAMPTZ NULL
 );
 CREATE INDEX oauth_public_clients_unused_idx ON oauth_public_clients (created_at) WHERE last_used_at IS NULL;
 

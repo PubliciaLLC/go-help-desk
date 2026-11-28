@@ -207,14 +207,13 @@ type AuthorizeInput struct {
 	Allow               AllowList
 }
 
-// ResultKind says what an authorize request came to.
+// ResultKind says what an authorize request came to. Authorize never answers
+// with a redirect: every error that is not a page is an error request.
 type ResultKind int
 
 const (
 	// ResultPage: send the browser to /connect?error=PageError. Never a redirect.
 	ResultPage ResultKind = iota + 1
-	// ResultRedirect: a trusted client's error; send the browser to RedirectTo.
-	ResultRedirect
 	// ResultErrorRequest: an error request was stored; set the binding cookie
 	// and go to /connect?request=Handle.
 	ResultErrorRequest
@@ -225,17 +224,16 @@ const (
 // AuthorizeResult is the answer to Authorize. Handle and Binding are the raw
 // values, shown once: the handle goes in the address, the binding in the cookie.
 type AuthorizeResult struct {
-	Kind       ResultKind
-	PageError  string
-	RedirectTo string
-	Handle     string
-	Binding    string
+	Kind      ResultKind
+	PageError string
+	Handle    string
+	Binding   string
 }
 
 // Authorize validates an authorization request in RFC 6749 4.1.2.1 order and
-// stores it. It never redirects to an address it has not vetted, never marks a
-// client used, and answers a store fault as an error and everything else as a
-// result.
+// stores it. It never redirects (an app's error is an error request the person
+// reads and clicks through), never marks a client used, and answers a store
+// fault as an error and everything else as a result.
 func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeResult, error) {
 	page := func(code string) (AuthorizeResult, error) {
 		return AuthorizeResult{Kind: ResultPage, PageError: code}, nil
@@ -305,16 +303,11 @@ func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeRe
 	}
 
 	if appErr != "" {
-		if c.RedeemedAt != nil {
-			// A trusted client has had a code exchanged: the error goes to it.
-			p := url.Values{"error": {appErr}, "iss": {s.issuer}}
-			if state != nil {
-				p.Set("state", *state)
-			}
-			return AuthorizeResult{Kind: ResultRedirect, RedirectTo: RedirectTo(target, p)}, nil
-		}
-		// Anyone else is not sent anywhere: the error is a row, and the person
-		// clicks the link the consent page builds from it.
+		// Nobody is sent anywhere: the error is a row, and the person clicks the
+		// link the consent page builds from it. No client is trusted with an
+		// automatic redirect, however many codes it has had exchanged: anyone can
+		// register a client and approve it with their own account, and an
+		// automatic redirect would make this endpoint an open redirector.
 		req.ErrorCode = &appErr
 		return s.storeRequest(ctx, req, ResultErrorRequest, handle, binding)
 	}
@@ -567,7 +560,8 @@ func contains(set []string, v string) bool {
 
 // Deny deletes the request and returns the refusal the app hears: the redirect
 // URI with error=access_denied, state and iss. The person chose it, so it is a
-// redirect even for a client that has never redeemed a code. Errors:
+// redirect for any client, because the request it answers was vetted and the
+// redirect URI matched exactly when it was stored. Errors:
 // ErrRequestNotFound, ErrOtherBrowser.
 func (s *Service) Deny(ctx context.Context, handle, binding string) (string, error) {
 	hh := HashSecret(handle)

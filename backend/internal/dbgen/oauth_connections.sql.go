@@ -423,7 +423,7 @@ func (q *Queries) GetGrantWithClient(ctx context.Context, id uuid.UUID) (GetGran
 }
 
 const getPublicClientByClientID = `-- name: GetPublicClientByClientID :one
-SELECT id, client_id, metadata_hash, client_name, redirect_uris, software_id, software_version, created_at, last_used_at, redeemed_at FROM oauth_public_clients WHERE client_id = $1
+SELECT id, client_id, metadata_hash, client_name, redirect_uris, software_id, software_version, created_at, last_used_at FROM oauth_public_clients WHERE client_id = $1
 `
 
 func (q *Queries) GetPublicClientByClientID(ctx context.Context, clientID string) (OauthPublicClient, error) {
@@ -439,13 +439,12 @@ func (q *Queries) GetPublicClientByClientID(ctx context.Context, clientID string
 		&i.SoftwareVersion,
 		&i.CreatedAt,
 		&i.LastUsedAt,
-		&i.RedeemedAt,
 	)
 	return i, err
 }
 
 const getPublicClientByMetadataHash = `-- name: GetPublicClientByMetadataHash :one
-SELECT id, client_id, metadata_hash, client_name, redirect_uris, software_id, software_version, created_at, last_used_at, redeemed_at FROM oauth_public_clients WHERE metadata_hash = $1
+SELECT id, client_id, metadata_hash, client_name, redirect_uris, software_id, software_version, created_at, last_used_at FROM oauth_public_clients WHERE metadata_hash = $1
 `
 
 func (q *Queries) GetPublicClientByMetadataHash(ctx context.Context, metadataHash string) (OauthPublicClient, error) {
@@ -461,7 +460,6 @@ func (q *Queries) GetPublicClientByMetadataHash(ctx context.Context, metadataHas
 		&i.SoftwareVersion,
 		&i.CreatedAt,
 		&i.LastUsedAt,
-		&i.RedeemedAt,
 	)
 	return i, err
 }
@@ -828,15 +826,6 @@ func (q *Queries) LookupConnectionToken(ctx context.Context, tokenHash string) (
 		&i.ServiceAccount,
 	)
 	return i, err
-}
-
-const markClientRedeemed = `-- name: MarkClientRedeemed :exec
-UPDATE oauth_public_clients SET last_used_at = now(), redeemed_at = COALESCE(redeemed_at, now()) WHERE id = $1
-`
-
-func (q *Queries) MarkClientRedeemed(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, markClientRedeemed, id)
-	return err
 }
 
 const markClientUsed = `-- name: MarkClientUsed :exec
