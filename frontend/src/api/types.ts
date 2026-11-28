@@ -29,6 +29,11 @@ export interface User {
   /** The instance-wide per-file attachment limit in bytes (#673). Only on /me,
    *  not on the login response, so a client reads it after signing in. */
   attachment_max_bytes?: number
+  /** MCP connections (H6): whether the feature is on, and the address an app is
+   *  given to connect to. Only on /me for a session; absent from a server that
+   *  predates it, which reads as off. */
+  connections_enabled?: boolean
+  mcp_url?: string
   /** What the switches amount to for this person, with whether an administrator
    *  forced each one (#441, and sla for #670). Only on /me and the preferences
    *  answer, and only for staff and administrators. */
@@ -987,4 +992,59 @@ export interface KpiResponse {
   volume: KpiVolume
   backlog: KpiBacklog
   workload: KpiWorkload
+}
+
+// ── MCP connections: the consent page (H6) ───────────────────────────────────
+// The consent handle names one pending authorisation request. It travels in the
+// JSON body of these three calls and never in a path (DESIGN, E14).
+
+/** What an app may be allowed to do. Write implies read. */
+export type ConnectionScope = 'tickets:read' | 'tickets:write'
+
+/** `POST /connect/request` for an error request: the app's own error, held for the person to carry back. */
+export interface ConnectRequestError {
+  /** An OAuth error code (invalid_scope, invalid_target, ...). Looked up, never shown as text. */
+  error: string
+  /** The app's callback with `error`, `state` and `iss`. Followed only when the person clicks it. */
+  return_to: string
+  return_host: string
+}
+
+/** `POST /connect/request` for a pending request, answered to a signed-in person. */
+export interface ConnectRequestDetails {
+  /** What the app called itself. Empty when it gave no name. Not checked by anyone. */
+  client_name: string
+  redirect: {
+    /** `loopback` is an app on this computer; `web` is anywhere else. */
+    kind: 'web' | 'loopback'
+    host: string
+    /** The part of `host` an owner registers; shown in bold. */
+    registrable_domain: string
+    uri: string
+  }
+  scopes_requested: ConnectionScope[]
+  /** What is ticked to begin with: read only for staff and administrators. */
+  default_scopes: ConnectionScope[]
+  /** True when nobody has connected this app to this help desk before. */
+  first_seen: boolean
+  /** How many connections this person already holds to this app. */
+  existing_connections: number
+  expires_at: string
+  you: { display_name: string; email: string; role: Role }
+  site_name: string
+}
+
+export type ConnectRequestAnswer = ConnectRequestError | ConnectRequestDetails
+
+export interface ConnectApproveInput {
+  handle: string
+  scopes: ConnectionScope[]
+  /** The role the page showed. The server refuses with `role_changed` when it no longer matches. */
+  role: Role
+  disconnect_older: boolean
+}
+
+/** Approve and deny both answer with where the browser goes next. */
+export interface ConnectRedirect {
+  redirect_to: string
 }

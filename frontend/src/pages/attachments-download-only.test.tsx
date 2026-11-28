@@ -135,6 +135,13 @@ describe('attachments are never rendered inline', () => {
     // images are never loaded: the pipeline turns each into a link (see
     // TicketText.xss.test.tsx), and nothing else in the file renders anything.
     'src/lib/markdownAllowList.ts': 1,
+    // H6: not renderers either. Each is a `new URL(value)` that parses an
+    // address to check it, which the regex above reads as a CSS url(). The
+    // return path after a sign-in must stay on this origin (lib/returnTo.ts),
+    // and an address the consent page is told to open must be http or https
+    // (pages/ConnectPage.tsx). Neither loads anything.
+    'src/lib/returnTo.ts': 1,
+    'src/pages/ConnectPage.tsx': 1,
   }
 
   it('renders nothing that is not on the list', () => {

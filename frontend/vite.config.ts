@@ -75,6 +75,9 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:8080',
       '/mcp': 'http://localhost:8080',
+      // MCP connections (H6): the authorisation server and its discovery documents.
+      '/oauth': 'http://localhost:8080',
+      '/.well-known': 'http://localhost:8080',
     },
   },
   test: {
