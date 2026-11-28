@@ -195,3 +195,70 @@ func TestPasswordResetStore_AnAccountWithNoPasswordIsNotChanged(t *testing.T) {
 	require.NoError(t, r.query(`SELECT count(*) FROM password_reset_tokens WHERE user_id = $1`, ada.ID).scan(&left))
 	require.Zero(t, left, "the link was not spent")
 }
+
+// C-05: Reset asks IsLive before it pays for a bcrypt hash. It must say what
+// Redeem would find, without spending the link: for every state a link can be
+// in, IsLive is true exactly when a Redeem right after it succeeds, and asking
+// does not use the link up.
+func TestPasswordResetStore_IsLiveAgreesWithRedeem(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, r *resetRig, id uuid.UUID)
+		ttl   time.Duration
+		live  bool
+	}{
+		{name: "a live link", ttl: passwordreset.TokenTTL, live: true},
+		{name: "an expired link", ttl: -time.Minute, live: false},
+		{name: "a disabled account", ttl: passwordreset.TokenTTL, live: false, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
+			require.NoError(t, r.query(`UPDATE users SET disabled = true WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
+		}},
+		{name: "a deleted account", ttl: passwordreset.TokenTTL, live: false, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
+			require.NoError(t, r.query(`UPDATE users SET deleted_at = now() WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
+		}},
+		{name: "an account with no password", ttl: passwordreset.TokenTTL, live: false, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
+			require.NoError(t, r.query(`UPDATE users SET password_hash = '', oidc_subject = 'oidc-ada' WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
+		}},
+		{name: "a service account", ttl: passwordreset.TokenTTL, live: false, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
+			require.NoError(t, r.query(`UPDATE users SET service_account = true, password_hash = '' WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newResetRig(t)
+			ada := r.account(t, "ada@reset.test")
+			require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", tc.ttl))
+			if tc.setup != nil {
+				tc.setup(t, r, ada.ID)
+			}
+
+			got, err := r.store.IsLive(r.ctx, "tok")
+			require.NoError(t, err)
+			require.Equal(t, tc.live, got)
+			again, err := r.store.IsLive(r.ctx, "tok")
+			require.NoError(t, err)
+			require.Equal(t, tc.live, again, "asking used the link up")
+
+			_, err = r.store.Redeem(r.ctx, "tok", "new-hash")
+			require.Equal(t, tc.live, err == nil, "IsLive and Redeem disagree")
+		})
+	}
+
+	t.Run("an unknown link", func(t *testing.T) {
+		r := newResetRig(t)
+		ada := r.account(t, "ada@reset.test")
+		require.NoError(t, r.store.Issue(r.ctx, ada.ID, "real", passwordreset.TokenTTL))
+		got, err := r.store.IsLive(r.ctx, "guess")
+		require.NoError(t, err)
+		require.False(t, got)
+	})
+	t.Run("a spent link", func(t *testing.T) {
+		r := newResetRig(t)
+		ada := r.account(t, "ada@reset.test")
+		require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", passwordreset.TokenTTL))
+		_, err := r.store.Redeem(r.ctx, "tok", "x")
+		require.NoError(t, err)
+		got, err := r.store.IsLive(r.ctx, "tok")
+		require.NoError(t, err)
+		require.False(t, got)
+	})
+}

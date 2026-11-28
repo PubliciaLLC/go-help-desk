@@ -33,6 +33,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/replyindex"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/reputationstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/siteiconstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/slastore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/tagstore"
@@ -493,6 +494,7 @@ func run() error {
 		server.WithSiteIcons(siteiconstore.NewWithDB(sqlDB)),
 		server.WithWebhookRedeliverer(webhookDisp),
 		server.WithPasswordReset(passwordResetSvc),
+		server.WithSetupStore(setupstore.New(q, sqlDB)),
 	)
 
 	srv.InitSAML(ctx)

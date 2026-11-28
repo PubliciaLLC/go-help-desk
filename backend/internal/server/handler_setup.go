@@ -1,17 +1,23 @@
 package server
 
 import (
-	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // GET /api/v1/setup/status
-// Returns {"needed": true} when no users exist, {"needed": false} otherwise.
+// Returns {"needed": true|false, "token_required": true|false}: whether the
+// instance has no users yet, and whether POST /setup will want a setup_token.
 // Always accessible without authentication.
 func (s *Server) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 	hasUsers, err := s.users.HasUsers(r.Context())
@@ -19,7 +25,18 @@ func (s *Server) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, map[string]bool{"needed": !hasUsers})
+	JSON(w, http.StatusOK, map[string]bool{
+		"needed":         !hasUsers,
+		"token_required": s.cfg.SetupToken != "",
+	})
+}
+
+// setupTokenMatches compares the token the request carried with SETUP_TOKEN.
+// Both are hashed first, so the comparison is constant time whatever their
+// lengths.
+func setupTokenMatches(got, want string) bool {
+	g, w := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(want))
+	return subtle.ConstantTimeCompare(g[:], w[:]) == 1
 }
 
 // POST /api/v1/setup
@@ -33,6 +50,10 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasUsers {
 		Error(w, http.StatusConflict, "already_configured", "setup has already been completed")
+		return
+	}
+	if s.setup == nil {
+		Error(w, http.StatusServiceUnavailable, "setup_unavailable", "setup is not available on this server")
 		return
 	}
 
@@ -50,8 +71,19 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		// older client that never asks must never turn a request to a third
 		// party on.
 		UpdateCheck bool `json:"update_check"`
+		// SetupToken is the SETUP_TOKEN the server was started with, when it
+		// was started with one. Declared whether or not one is set, so a
+		// client that always sends it is not refused.
+		SetupToken string `json:"setup_token"`
 	}
 	if !decodeJSON(w, r, &body) {
+		return
+	}
+	// Right after the 409: an instance that is already set up never says
+	// whether it wanted a token.
+	if s.cfg.SetupToken != "" && !setupTokenMatches(body.SetupToken, s.cfg.SetupToken) {
+		Error(w, http.StatusForbidden, "setup_token_invalid",
+			"the setup token is missing or wrong; it is the SETUP_TOKEN the server was started with")
 		return
 	}
 	if strings.TrimSpace(body.Email) == "" || strings.TrimSpace(body.DisplayName) == "" || body.Password == "" {
@@ -59,46 +91,47 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The first category, created BEFORE the administrator and only when none
-	// exists.
-	//
-	// Order matters here in a way it usually does not. Setup does not reopen:
-	// once a user exists, /setup answers 409 forever. So a failure between
-	// these two steps must not be able to leave an instance with an
-	// administrator and no category — which is precisely the state that
-	// cannot file a ticket, and the state this exists to prevent. Doing the
-	// category first leaves only two failure modes, both retryable: nothing
-	// happened at all, or a category exists and no user does. The "only when
-	// none exists" test is what makes the retry reuse it rather than stack up
-	// duplicates.
-	//
-	// Not a transaction spanning both: the two services own separate stores
-	// and nothing else in this codebase composes them that way. Ordering buys
-	// the same safety here because the category is harmless on its own.
-	if err := s.ensureFirstCategory(r.Context(), body.Category); err != nil {
-		handleError(w, err)
-		return
-	}
-
-	// The 1.3.0 question was asked on this screen, so the post-upgrade wizard
-	// must not ask it again: that wizard is for installs that never ran this
-	// setup. Written before the user, for the same reason the category is: a
-	// failure here leaves nothing behind that cannot simply be retried.
-	if err := s.adminSvc.SetBool(r.Context(), admin.KeyUpdateCheckEnabled, body.UpdateCheck); err != nil {
-		handleError(w, err)
-		return
-	}
-	if err := s.adminSvc.SetBool(r.Context(), admin.KeyPostUpgrade130Seen, true); err != nil {
-		handleError(w, err)
-		return
-	}
-
-	u, err := s.users.Create(r.Context(), user.CreateUserInput{
-		Email:       body.Email,
-		DisplayName: body.DisplayName,
+	// Everything that can be refused is refused, and the slow hash made, BEFORE
+	// the transaction: the lock below is held for as short a time as the writes.
+	now := time.Now()
+	u := user.User{
+		ID:          uuid.New(),
+		Email:       strings.TrimSpace(body.Email),
+		DisplayName: strings.TrimSpace(body.DisplayName),
 		Role:        user.RoleAdmin,
-		Password:    body.Password,
+		// What the column's default gives the row (#709).
+		Theme:     user.ThemeDevice,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := u.Validate(); err != nil {
+		handleError(w, err)
+		return
+	}
+	if err := user.ValidatePassword(body.Password); err != nil {
+		handleError(w, fmt.Errorf("%w: %w", user.ErrValidation, err))
+		return
+	}
+	if u.PasswordHash, err = s.users.HashPassword(body.Password); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	// One transaction under one lock: the test that no user exists, the first
+	// category (only when there is none, so a retry cannot stack duplicates),
+	// the two settings and the administrator. Two requests at the same moment
+	// make one administrator; the other waits for the lock, finds a user and is
+	// told 409. A failure leaves nothing behind that cannot simply be retried,
+	// because it leaves nothing.
+	err = s.setup.Run(r.Context(), setupstore.FirstAdmin{
+		User:         u,
+		CategoryName: strings.TrimSpace(body.Category),
+		UpdateCheck:  body.UpdateCheck,
 	})
+	if errors.Is(err, setupstore.ErrAlreadyConfigured) {
+		Error(w, http.StatusConflict, "already_configured", "setup has already been completed")
+		return
+	}
 	if err != nil {
 		handleError(w, err)
 		return
@@ -106,35 +139,5 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 
 	// Never expose the password hash.
 	u.PasswordHash = ""
-
 	JSON(w, http.StatusCreated, u)
-}
-
-// defaultCategoryName is what the first category is called when setup was not
-// given a name. Chosen to be obviously replaceable rather than clever: an
-// operator who wants a real taxonomy renames it, and one who does not never
-// has to learn the concept exists in order to file their first ticket.
-const defaultCategoryName = "General"
-
-// ensureFirstCategory creates the instance's first category if it has none.
-//
-// Idempotent on purpose — see the ordering note in handleSetup. A blank name
-// is not a bad request: somebody finishing setup should not be stopped over a
-// field whose only job is to stop them being stopped later.
-func (s *Server) ensureFirstCategory(ctx context.Context, name string) error {
-	existing, err := s.categories.ListCategories(ctx, false)
-	if err != nil {
-		return fmt.Errorf("checking for existing categories: %w", err)
-	}
-	if len(existing) > 0 {
-		return nil
-	}
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = defaultCategoryName
-	}
-	if _, err := s.categories.CreateCategory(ctx, name, 0); err != nil {
-		return fmt.Errorf("creating the first category: %w", err)
-	}
-	return nil
 }

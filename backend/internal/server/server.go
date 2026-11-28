@@ -22,6 +22,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -179,6 +180,8 @@ type AuthStoreIface interface {
 	DeleteOAuthClientAudited(ctx context.Context, id uuid.UUID, entry func(before auth.OAuthClient) audit.Entry) error
 	RotateOAuthClientSecretAudited(ctx context.Context, id uuid.UUID, newHash string, entry func(before auth.OAuthClient) audit.Entry) error
 	ListOAuthClients(ctx context.Context) ([]auth.OAuthClient, error)
+	// TouchOAuthClient stamps a client's last use; the token endpoint calls it.
+	TouchOAuthClient(ctx context.Context, id uuid.UUID) error
 	// OAuthClientNameForUser is the client a service user belongs to.
 	OAuthClientNameForUser(ctx context.Context, userID uuid.UUID) (string, error)
 	// ListOAuthClientGroups is every client's groups (its service user's), keyed
@@ -305,7 +308,10 @@ type Server struct {
 	// passwordReset is nil unless WithPasswordReset gave one; see
 	// passwordResetAvailable.
 	passwordReset *passwordreset.Service
-	categories    *category.Service
+	// setup is first-run setup's one transaction; nil unless WithSetupStore
+	// gave one, in which case POST /setup answers 503.
+	setup      *setupstore.Store
+	categories *category.Service
 	// passkeys runs the two WebAuthn ceremonies; passkeyStore persists what
 	// they produce. Two fields because the ceremony service owns no storage —
 	// it is handed an account and returns a credential, and the caller decides
@@ -441,6 +447,15 @@ func WithAuditStore(store audit.Store) Option {
 func WithPasswordReset(svc *passwordreset.Service) Option {
 	return func(s *Server) {
 		s.passwordReset = svc
+	}
+}
+
+// WithSetupStore is where POST /setup writes the first administrator, the first
+// category and the settings it makes, in one locked transaction (C-16).
+// cmd/server always passes it.
+func WithSetupStore(st *setupstore.Store) Option {
+	return func(s *Server) {
+		s.setup = st
 	}
 }
 

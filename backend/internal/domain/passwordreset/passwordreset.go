@@ -50,6 +50,12 @@ type Store interface {
 	// twice and a password cannot change while an old session survives. It
 	// returns the account, or ErrTokenInvalid when nothing matched.
 	Redeem(ctx context.Context, tokenHash, passwordHash string) (uuid.UUID, error)
+
+	// IsLive reports whether Redeem would find the token right now, without
+	// spending it: one indexed read, so a caller can refuse a link that cannot
+	// work before it pays for a password hash. It is a shortcut and never the
+	// decision; Redeem still decides.
+	IsLive(ctx context.Context, tokenHash string) (bool, error)
 }
 
 // Users is what the service needs of user.Service.

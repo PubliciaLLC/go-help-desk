@@ -177,7 +177,7 @@ func TestBearerAuth_ValidJWT_SetsActor(t *testing.T) {
 		ClientID: "client-abc",
 		Scopes:   []string{"tickets:write"},
 	}
-	token, err := auth.IssueAccessToken(client, jwtSecret)
+	token, err := auth.IssueAccessToken(client, client.Scopes, jwtSecret)
 	require.NoError(t, err)
 
 	var captured *Actor
@@ -210,7 +210,7 @@ func TestBearerAuth_SecretVersion(t *testing.T) {
 	issue := func(hash string) string {
 		tok, err := auth.IssueAccessToken(auth.OAuthClient{
 			ID: uuid.New(), ClientID: "client-abc", HashedSecret: hash, Scopes: []string{"tickets:read"},
-		}, jwtSecret)
+		}, []string{"tickets:read"}, jwtSecret)
 		require.NoError(t, err)
 		return tok
 	}
@@ -252,7 +252,7 @@ func bearerActor(t *testing.T, u user.User, lookupErr error) *Actor {
 	const jwtSecret = "test-secret"
 	token, err := auth.IssueAccessToken(auth.OAuthClient{
 		ID: uuid.New(), ClientID: "client-abc", Scopes: []string{"tickets:read"},
-	}, jwtSecret)
+	}, []string{"tickets:read"}, jwtSecret)
 	require.NoError(t, err)
 	lookup := func(_ context.Context, clientID string) (auth.OAuthClient, user.User, error) {
 		return auth.OAuthClient{ClientID: clientID}, u, lookupErr
@@ -395,7 +395,7 @@ func TestBearerAuth_DeletedClient_PassesThrough(t *testing.T) {
 	const jwtSecret = "test-secret"
 	token, err := auth.IssueAccessToken(auth.OAuthClient{
 		ID: uuid.New(), ClientID: "client-gone", Scopes: []string{"tickets:read"},
-	}, jwtSecret)
+	}, []string{"tickets:read"}, jwtSecret)
 	require.NoError(t, err)
 
 	notFound := func(_ context.Context, _ string) (auth.OAuthClient, user.User, error) {
@@ -420,7 +420,7 @@ func TestBearerAuth_NilLookup_RefusesRatherThanTrusts(t *testing.T) {
 	const jwtSecret = "test-secret"
 	token, err := auth.IssueAccessToken(auth.OAuthClient{
 		ID: uuid.New(), ClientID: "client-abc",
-	}, jwtSecret)
+	}, nil, jwtSecret)
 	require.NoError(t, err)
 
 	var captured *Actor

@@ -48,7 +48,7 @@ func TestResolveJWTSecret_ExampleValueNeverSigns(t *testing.T) {
 
 			// The property that matters: a token forged with the published
 			// value does not verify against the key actually in use.
-			forged, err := auth.IssueAccessToken(auth.OAuthClient{ID: uuid.New(), ClientID: "x", Scopes: []string{"tickets:read"}}, example)
+			forged, err := auth.IssueAccessToken(auth.OAuthClient{ID: uuid.New(), ClientID: "x", Scopes: []string{"tickets:read"}}, []string{"tickets:read"}, example)
 			require.NoError(t, err)
 			_, err = auth.VerifyAccessToken(forged, secret)
 			require.Error(t, err)

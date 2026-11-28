@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -311,45 +310,6 @@ func afterTOTPProof(prev auth.SessionData, a *authmw.Actor, now time.Time) auth.
 // that guards credentials.
 func afterTOTPEnrol(prev auth.SessionData, a *authmw.Actor) auth.SessionData {
 	return afterTOTPFields(prev, a)
-}
-
-// POST /api/v1/auth/oauth/token
-func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		GrantType    string `json:"grant_type"`
-		ClientID     string `json:"client_id"`
-		ClientSecret string `json:"client_secret"`
-	}
-	if !decodeJSON(w, r, &body) {
-		return
-	}
-	if body.GrantType != "client_credentials" {
-		Error(w, http.StatusBadRequest, "unsupported_grant_type", "only client_credentials is supported")
-		return
-	}
-
-	client, err := s.oauthClientStore.GetByClientID(r.Context(), body.ClientID)
-	if err != nil {
-		Error(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
-		return
-	}
-	// Constant time, so how much of the digest matched is not visible in the
-	// response time. Both sides are fixed-length hex, so length leaks nothing.
-	if subtle.ConstantTimeCompare([]byte(auth.HashToken(body.ClientSecret)), []byte(client.HashedSecret)) != 1 {
-		Error(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
-		return
-	}
-
-	token, err := auth.IssueAccessToken(client, s.cfg.JWTSecret)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	JSON(w, http.StatusOK, map[string]any{
-		"access_token": token,
-		"token_type":   "Bearer",
-		"expires_in":   3600,
-	})
 }
 
 // GET /api/v1/auth/saml/login — starts a fresh SAML sign-in at the IdP.

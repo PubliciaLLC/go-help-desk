@@ -1077,7 +1077,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 		return apiKeyPrefix + raw
 	}
 	bearer := func(scopes []string) string {
-		tok, err := auth.IssueAccessToken(auth.OAuthClient{ID: uuid.New(), ClientID: "probe", Scopes: scopes}, probeJWTSecret)
+		tok, err := auth.IssueAccessToken(auth.OAuthClient{ID: uuid.New(), ClientID: "probe", Scopes: scopes}, scopes, probeJWTSecret)
 		if err != nil {
 			t.Fatal(err)
 		}

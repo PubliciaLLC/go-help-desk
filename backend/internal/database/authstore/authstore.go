@@ -287,7 +287,16 @@ func (s *Store) GetByClientID(ctx context.Context, clientID string) (auth.OAuthC
 		Scopes:       r.Scopes,
 		CreatedAt:    r.CreatedAt,
 		UserID:       r.UserID,
+		LastUsedAt:   database.TimePtr(r.LastUsedAt),
 	}, nil
+}
+
+// TouchOAuthClient stamps the client's last use: a token was issued to it.
+func (s *Store) TouchOAuthClient(ctx context.Context, id uuid.UUID) error {
+	if err := s.q.TouchOAuthClient(ctx, id); err != nil {
+		return fmt.Errorf("recording OAuth client use: %w", err)
+	}
+	return nil
 }
 
 // OAuthClientNameForUser returns the name of the client a service user belongs
@@ -345,6 +354,7 @@ func (s *Store) GetWithUser(ctx context.Context, clientID string) (auth.OAuthCli
 		Scopes:       c.Scopes,
 		CreatedAt:    c.CreatedAt,
 		UserID:       c.UserID,
+		LastUsedAt:   database.TimePtr(c.LastUsedAt),
 	}, userstore.FromRow(r.User), nil
 }
 
@@ -433,6 +443,7 @@ func (s *Store) ListOAuthClients(ctx context.Context) ([]auth.OAuthClient, error
 			Scopes:       r.Scopes,
 			CreatedAt:    r.CreatedAt,
 			UserID:       r.UserID,
+			LastUsedAt:   database.TimePtr(r.LastUsedAt),
 		}
 	}
 	return out, nil
