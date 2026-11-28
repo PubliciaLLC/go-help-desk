@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import type { ConnectRequestDetails, ConnectRequestError, Role } from '@/api/types'
@@ -64,20 +64,35 @@ const errorRow: ConnectRequestError = {
   return_host: 'claude.ai',
 }
 
-async function open(answer: ConnectRequestDetails | ConnectRequestError) {
+// Allow stays off until the page has been in view and focused for half a
+// second (a double-click attack lands its second click on a button that has
+// only just appeared). Time is faked, but keeps running, so waitFor and
+// userEvent behave as they do with real timers.
+async function settle() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(600)
+  })
+}
+
+async function open(answer: ConnectRequestDetails | ConnectRequestError, opts: { wait?: boolean } = {}) {
   vi.mocked(requestConsent).mockResolvedValue(answer)
   at(`?request=${HANDLE}`)
   const view = render(<ConnectPage />)
   await waitFor(() => expect(screen.queryByText('Checking the request…')).toBeNull())
+  if (opts.wait !== false) await settle()
   return view
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   sessionStorage.clear()
   vi.mocked(approveConsent).mockResolvedValue({ redirect_to: 'https://claude.ai/api/mcp/auth_callback?code=c&state=s&iss=i' })
   vi.mocked(denyConsent).mockResolvedValue({ redirect_to: 'https://claude.ai/api/mcp/auth_callback?error=access_denied&state=s&iss=i' })
 })
 afterEach(() => {
+  vi.useRealTimers()
+  vi.mocked(document.hasFocus).mockRestore()
   vi.clearAllMocks()
   sessionStorage.clear()
   Object.defineProperty(window, 'location', { configurable: true, writable: true, value: original })
@@ -242,7 +257,7 @@ describe('a pending request', () => {
 
   it('says who is signed in', async () => {
     await open(details())
-    expect(screen.getByText(/Signed in as Rita Reporter \(rita@example.com\)\. Not you\?/)).toBeTruthy()
+    expect(screen.getByText(/Signed in as/).textContent).toMatch(/^Signed in as Rita Reporter \(rita@example.com\)\. Not you\? /)
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy()
   })
 
@@ -414,5 +429,300 @@ describe('Cancel', () => {
     expect(approveConsent).not.toHaveBeenCalled()
     await waitFor(() => expect(assign).toHaveBeenCalledWith(expect.stringContaining('error=access_denied')))
     expect((await screen.findByRole('status')).textContent).toMatch(/You can close this tab/)
+  })
+})
+
+
+describe('Allow is not live the instant the page appears', () => {
+  const allow = () => screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement
+
+  it('is shown disabled with a hint, and an immediate click does nothing', async () => {
+    await open(details(), { wait: false })
+    expect(allow().disabled).toBe(true)
+    const hint = allow().getAttribute('aria-describedby')
+    expect(hint).toBeTruthy()
+    expect(document.getElementById(hint as string)!.textContent).toMatch(/moment/)
+    await userEvent.click(allow())
+    expect(approveConsent).not.toHaveBeenCalled()
+  })
+
+  it('Cancel is live at once', async () => {
+    await open(details(), { wait: false })
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(denyConsent).toHaveBeenCalledTimes(1)
+  })
+
+  it('turns on after 500 ms in view and focused, and the hint goes', async () => {
+    await open(details(), { wait: false })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(450)
+    })
+    expect(allow().disabled).toBe(true)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(allow().disabled).toBe(false)
+    expect(allow().getAttribute('aria-describedby')).toBeNull()
+    await userEvent.click(allow())
+    expect(approveConsent).toHaveBeenCalledTimes(1)
+  })
+
+  it('is switched off again when the window loses focus, and waits another 500 ms after it returns', async () => {
+    await open(details())
+    expect(allow().disabled).toBe(false)
+    vi.mocked(document.hasFocus).mockReturnValue(false)
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+    })
+    expect(allow().disabled).toBe(true)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(allow().disabled).toBe(true)
+    vi.mocked(document.hasFocus).mockReturnValue(true)
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(allow().disabled).toBe(true)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+    expect(allow().disabled).toBe(true)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+    expect(allow().disabled).toBe(false)
+  })
+
+  it('is switched off again when the tab is hidden, and waits after it is shown', async () => {
+    await open(details())
+    const vis = vi.spyOn(document, 'visibilityState', 'get')
+    vis.mockReturnValue('hidden')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(allow().disabled).toBe(true)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(allow().disabled).toBe(true)
+    vis.mockReturnValue('visible')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(allow().disabled).toBe(true)
+    await settle()
+    expect(allow().disabled).toBe(false)
+    vis.mockRestore()
+  })
+
+  it('a double click sends once', async () => {
+    let resolve: (v: { redirect_to: string }) => void = () => {}
+    vi.mocked(approveConsent).mockReturnValue(new Promise((r) => (resolve = r)))
+    await open(details())
+    await userEvent.dblClick(allow())
+    expect(approveConsent).toHaveBeenCalledTimes(1)
+    resolve({ redirect_to: 'https://claude.ai/api/mcp/auth_callback?code=c' })
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('after role_changed', () => {
+  it('asks again, and the next Allow carries the new role (after its own wait)', async () => {
+    vi.mocked(approveConsent).mockRejectedValueOnce(refusal(400, 'role_changed'))
+    await open(details({ role: 'user' }))
+    vi.mocked(requestConsent).mockResolvedValue(details({ role: 'staff' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    await screen.findAllByText(/including internal notes/)
+    // The new question is a new page: Allow waits again.
+    expect((screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement).disabled).toBe(true)
+    await settle()
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(approveConsent).toHaveBeenLastCalledWith(expect.objectContaining({ role: 'staff', scopes: ['tickets:read'] }))
+    // Focus is on the heading, not lost to the page body.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
+  })
+
+  it('puts focus on the heading after the request has been answered', async () => {
+    await open(details())
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    await screen.findByRole('status')
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
+  })
+})
+
+describe('what is shown is derived from the address that is followed', () => {
+  const web = (host: string, domain: string, uri: string) =>
+    details({ redirect: { kind: 'web', host, registrable_domain: domain, uri } })
+
+  it('bolds a domain only at a label boundary: notclaude.ai is not claude.ai', async () => {
+    await open(web('notclaude.ai', 'claude.ai', 'https://notclaude.ai/cb'))
+    const para = screen.getByText(/After you allow it, you go back to/)
+    expect(para.textContent).toBe('After you allow it, you go back to notclaude.ai.')
+    expect(within(para).getByText('notclaude.ai').tagName).toBe('STRONG')
+    expect(within(para).queryByText('claude.ai')).toBeNull()
+  })
+
+  it('bolds nothing in particular when the domain is not part of the host', async () => {
+    await open(web('evil.example', 'claude.ai', 'https://evil.example/cb'))
+    const para = screen.getByText(/After you allow it, you go back to/)
+    expect(within(para).getByText('evil.example').tagName).toBe('STRONG')
+    expect(para.textContent).not.toContain('claude.ai')
+  })
+
+  it('bolds a registrable domain given in another case', async () => {
+    await open(web('app.claude.ai', 'Claude.AI', 'https://app.claude.ai/cb'))
+    const para = screen.getByText(/After you allow it, you go back to/)
+    expect(within(para).getByText('claude.ai').tagName).toBe('STRONG')
+  })
+
+  it('shows an international name in its punycode form, and the full address under Details', async () => {
+    // Cyrillic small es, not a Latin c.
+    const { container } = await open(web('сlaude.ai', 'claude.ai', 'https://сlaude.ai/cb'))
+    const para = screen.getByText(/After you allow it, you go back to/)
+    expect(para.textContent).toBe('After you allow it, you go back to xn--laude-0ye.ai.')
+    expect(within(para).queryByText('claude.ai')).toBeNull()
+    const det = container.querySelector('details')!
+    expect(det.textContent).toContain('/cb')
+    expect(det.open).toBe(true)
+  })
+
+  it('keeps Details closed when the server and the address agree', async () => {
+    const { container } = await open(details())
+    expect(container.querySelector('details')!.open).toBe(false)
+  })
+
+  it('shows the host of the address even when the server named another', async () => {
+    await open(web('claude.ai', 'claude.ai', 'https://evil.example/cb'))
+    const para = screen.getByText(/After you allow it, you go back to/)
+    expect(para.textContent).toBe('After you allow it, you go back to evil.example.')
+  })
+
+  it('refuses an address that is not https, or http off this computer, and offers nothing', async () => {
+    for (const uri of ['http://evil.example/cb', 'javascript:alert(1)', 'claude://cb', 'not a url']) {
+      const { unmount } = await open(web('evil.example', 'evil.example', uri))
+      expect(screen.getByRole('alert').textContent).toMatch(/nothing was connected/i)
+      expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
+      unmount()
+    }
+  })
+
+  it('an address on this computer is treated as one whatever the server called it', async () => {
+    await open(web('localhost', 'localhost', 'http://localhost:6274/cb'))
+    expect(screen.getByText('an app on this computer').tagName).toBe('STRONG')
+    expect(screen.getByText(/any program on this computer can claim to be this app/)).toBeTruthy()
+  })
+
+  it('a server that says loopback for a web address gets the warning, and the real host', async () => {
+    await open(details({ redirect: { kind: 'loopback', host: 'claude.ai', registrable_domain: '', uri: 'https://evil.example/cb' } }))
+    expect(screen.getByText(/any program on this computer can claim to be this app/)).toBeTruthy()
+    expect(screen.getByText(/After you allow it, you go back to/).textContent).toContain('evil.example')
+    expect(screen.queryByText('an app on this computer')).toBeNull()
+  })
+
+  it.each([
+    ['another host', 'https://evil.example/cb?code=c'],
+    ['another port', 'https://claude.ai:8443/cb?code=c'],
+    ['http for the same host', 'http://claude.ai/cb?code=c'],
+  ])('Allow does not follow an answer on %s than the one shown', async (_n, to) => {
+    vi.mocked(approveConsent).mockResolvedValue({ redirect_to: to })
+    await open(details())
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/will not open/)
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('Cancel does not follow an answer on another origin either', async () => {
+    vi.mocked(denyConsent).mockResolvedValue({ redirect_to: 'https://evil.example/cb?error=access_denied' })
+    await open(details())
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/will not open/)
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('on this computer, Allow follows an address on the one shown', async () => {
+    vi.mocked(approveConsent).mockResolvedValue({ redirect_to: 'http://127.0.0.1:6274/oauth/callback?code=c' })
+    await open(details({ redirect: { kind: 'loopback', host: '127.0.0.1', registrable_domain: '', uri: 'http://127.0.0.1:6274/oauth/callback' } }))
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('http://127.0.0.1:6274/oauth/callback?code=c'))
+  })
+
+  describe('an error request', () => {
+    it('names the host of the link it offers, not a separate string', async () => {
+      await open({ ...errorRow, return_host: 'claude.ai' , return_to: 'https://evil.example/cb?error=invalid_scope' })
+      const link = screen.getByRole('link', { name: 'Return to evil.example' })
+      expect(link.getAttribute('href')).toBe('https://evil.example/cb?error=invalid_scope')
+    })
+
+    it('offers no link over http to a host that is not on this computer', async () => {
+      await open({ ...errorRow, return_to: 'http://evil.example/cb?error=invalid_scope' })
+      expect(screen.queryByRole('link')).toBeNull()
+    })
+
+    it('offers a link over http to this computer', async () => {
+      await open({ ...errorRow, return_to: 'http://127.0.0.1:6274/cb?error=invalid_scope' })
+      expect(screen.getByRole('link', { name: 'Return to 127.0.0.1' })).toBeTruthy()
+    })
+
+    it('shows the punycode form of an international host', async () => {
+      await open({ ...errorRow, return_to: 'https://сlaude.ai/cb?error=invalid_scope' })
+      expect(screen.getByRole('link', { name: 'Return to xn--laude-0ye.ai' })).toBeTruthy()
+    })
+  })
+})
+
+describe('the scopes are computed from the role and what was offered', () => {
+  it('a requester asked for read only gets read only, whatever default_scopes says', async () => {
+    await open(details({ role: 'user', scopes_requested: ['tickets:read'], default_scopes: ['tickets:read', 'tickets:write'] }))
+    expect(screen.getByText(/Read only\./)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(approveConsent).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['tickets:read'] }))
+  })
+
+  it('a requester offered write has it pre-selected, even if default_scopes says read', async () => {
+    await open(details({ role: 'user', default_scopes: ['tickets:read'] }))
+    expect((screen.getByRole('radio', { name: /Read and write/ }) as HTMLInputElement).checked).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(approveConsent).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['tickets:read', 'tickets:write'] }))
+  })
+
+  it.each(['staff', 'admin'] as const)('%s: read only whatever default_scopes says', async (role) => {
+    await open(details({ role, default_scopes: ['tickets:read', 'tickets:write'] }))
+    expect((screen.getByRole('radio', { name: /Read only/ }) as HTMLInputElement).checked).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(approveConsent).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['tickets:read'] }))
+  })
+
+  it('a role the page has no words for is refused', async () => {
+    await open(details({ role: 'robot' as Role }))
+    expect(screen.getByRole('alert').textContent).toMatch(/nothing was connected/i)
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
+  })
+})
+
+describe('around the edges', () => {
+  it('names with direction marks cannot reorder the line about who is signed in', async () => {
+    await open(details())
+    const line = screen.getByText(/Signed in as/)
+    expect(line.querySelectorAll('bdi').length).toBeGreaterThanOrEqual(1)
+    expect(within(line).getByText('Rita Reporter').tagName).toBe('BDI')
+  })
+
+  it('the Account page opens in another tab, so this page is not lost', async () => {
+    vi.mocked(approveConsent).mockRejectedValue(refusal(400, 'too_many_connections'))
+    await open(details())
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    const link = within(await screen.findByRole('alert')).getByRole('link', { name: 'Account page' })
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+  })
+
+  it('a refused proof (a 401 that is not a lost session) is said, not waited on', async () => {
+    vi.mocked(requestConsent).mockRejectedValue(refusal(401, 'invalid_mfa_code'))
+    at(`?request=${HANDLE}`)
+    render(<ConnectPage />)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/server says invalid_mfa_code/)
+    expect(screen.queryByText('Taking you to sign in…')).toBeNull()
   })
 })

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { requestConsent, approveConsent, denyConsent } from '@/api/connections'
 import { logout } from '@/api/auth'
-import { extractError, extractErrorCode, apiRefusal } from '@/api/client'
+import { extractError, extractErrorCode, apiRefusal, isRefusedProof } from '@/api/client'
 import type {
   ConnectionScope,
   ConnectRequestDetails,
@@ -51,6 +51,9 @@ const REFUSALS = new Map<string, string>([
   ['unavailable', UNAVAILABLE],
 ])
 
+const UNSHOWABLE =
+  'This help desk cannot describe this request safely, so nothing was connected. Start again from the app.'
+
 const READ_WORDS: Record<Role, string> = {
   user: 'See your tickets, their replies, and the list of files attached to them.',
   staff: 'See every ticket you can see, including internal notes.',
@@ -82,11 +85,19 @@ function isDetails(a: ConnectRequestError | ConnectRequestDetails): a is Connect
   return 'client_name' in a
 }
 
-/** An address the browser may be sent to: http or https, nothing else. */
-function webUrl(raw: string): string | null {
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/**
+ * An address the browser may be sent to: https, or http on this computer.
+ * Anything else (another scheme, http to a host out on the network, an address
+ * that does not parse) is null. The help desk only ever registers those two.
+ */
+function webUrl(raw: string): URL | null {
   try {
     const u = new URL(raw)
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null
+    if (u.protocol === 'https:') return u
+    if (u.protocol === 'http:' && LOOPBACK_HOSTS.has(u.hostname)) return u
+    return null
   } catch {
     return null
   }
@@ -94,15 +105,56 @@ function webUrl(raw: string): string | null {
 
 /** The host with its registrable domain in bold, so `claude.ai.evil.com` reads as `evil.com`. */
 function Host({ host, domain }: { host: string; domain: string }) {
-  if (domain !== '' && (host === domain || host.endsWith('.' + domain))) {
+  // The domain comes from the server (it needs the public-suffix list), but it
+  // is only believed where it is a whole-label suffix of the host that is shown:
+  // `notclaude.ai` does not end in the domain `claude.ai`.
+  const d = domain.toLowerCase()
+  if (d !== '' && (host === d || host.endsWith('.' + d))) {
     return (
       <span className="wrap-anywhere">
-        {host.slice(0, host.length - domain.length)}
-        <strong className="font-bold text-fg">{domain}</strong>
+        {host.slice(0, host.length - d.length)}
+        <strong className="font-bold text-fg">{d}</strong>
       </span>
     )
   }
   return <strong className="wrap-anywhere font-bold text-fg">{host}</strong>
+}
+
+const HOLD_MS = 500
+
+/**
+ * True once the page has been in view, in a focused window, for HOLD_MS. A
+ * double-click attack closes a popup on the first click so that the second
+ * lands on whatever has just appeared underneath; a button that stays off
+ * until the page has been looked at for a moment is not there to be hit.
+ * Leaving the tab or the window switches it off again.
+ */
+function useAttended(): boolean {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = () => {
+      clearTimeout(timer)
+      setReady(false)
+    }
+    const start = () => {
+      stop()
+      if (document.visibilityState === 'visible' && document.hasFocus()) {
+        timer = setTimeout(() => setReady(true), HOLD_MS)
+      }
+    }
+    start()
+    document.addEventListener('visibilitychange', start)
+    window.addEventListener('focus', start)
+    window.addEventListener('blur', stop)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', start)
+      window.removeEventListener('focus', start)
+      window.removeEventListener('blur', stop)
+    }
+  }, [])
+  return ready
 }
 
 export function ConnectPage() {
@@ -118,6 +170,12 @@ export function ConnectPage() {
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<Done | null>(null)
   const [problem, setProblem] = useState<React.ReactNode>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  // Counts the questions put to the person; a new one is a new page, so its
+  // Allow waits again (see useAttended) even if React kept the old one mounted.
+  const [asked, setAsked] = useState(0)
+  // One answer at a time, even for two clicks in one tick.
+  const inflight = useRef(false)
 
   // A 401 has already sent the browser to /login: the API client's interceptor
   // does that for every call, after keeping the address (lib/returnTo.ts). The
@@ -146,14 +204,25 @@ export function ConnectPage() {
         // The server answered without sending anyone to sign in: nothing to return to.
         forgetReturnTo()
         if (isDetails(answer)) {
-          setWrite(answer.default_scopes.includes(WRITE))
+          // A role or an address this page cannot put in words is not asked
+          // about: a question it cannot show is not one to answer.
+          if (!(answer.you.role in READ_WORDS) || webUrl(answer.redirect.uri) === null) {
+            setView({ kind: 'refused', message: UNSHOWABLE })
+            return
+          }
+          // The default is the role's rule, not the server's say-so: requesters
+          // get what the app asked for; staff and administrators get read only.
+          setWrite(answer.you.role === 'user' && answer.scopes_requested.includes(WRITE))
+          setAsked((n) => n + 1)
           setView({ kind: 'pending', data: answer })
         } else {
           setView({ kind: 'error-request', data: answer })
         }
       } catch (err) {
         if (!isCurrent()) return
-        if (apiRefusal(err).status === 401) {
+        // A 401 sends the person to sign in (the interceptor), except one that
+        // answers a proof on a session that is still good: that is said here.
+        if (apiRefusal(err).status === 401 && !isRefusedProof(err)) {
           waitForSignIn()
           return
         }
@@ -176,36 +245,45 @@ export function ConnectPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load])
 
-  function follow(redirectTo: string, outcome: Done) {
+  // Only the address the person was shown is followed: the origin of the
+  // request's own redirect, with the code or the error on it.
+  function follow(redirectTo: string, outcome: Done, shown: string) {
     const target = webUrl(redirectTo)
-    if (target === null) {
+    const expected = webUrl(shown)
+    if (target === null || expected === null || target.origin !== expected.origin) {
       setProblem('The help desk gave an address the browser will not open. Start again from the app.')
       return
     }
     setDone(outcome)
-    window.location.assign(target)
+    headingRef.current?.focus()
+    window.location.assign(target.href)
   }
 
   async function allow(d: ConnectRequestDetails) {
+    if (inflight.current) return
+    inflight.current = true
     setProblem(null)
     setBusy(true)
     try {
-      const scopes: ConnectionScope[] = write ? [READ, WRITE] : [READ]
+      // Write only if it was offered and ticked: what is sent is what was shown.
+      const scopes: ConnectionScope[] = write && d.scopes_requested.includes(WRITE) ? [READ, WRITE] : [READ]
       const { redirect_to } = await approveConsent({
         handle,
         scopes,
         role: d.you.role,
         disconnect_older: disconnectOlder && d.existing_connections > 0,
       })
-      follow(redirect_to, 'allowed')
+      follow(redirect_to, 'allowed', d.redirect.uri)
     } catch (err) {
       const code = extractErrorCode(err)
       if (apiRefusal(err).status === 401) {
         waitForSignIn()
       } else if (code === 'reauth_required') {
-        // The session is too old to approve. The shared re-authentication
-        // dialog (H1/H2) handles this where it exists; without it, signing in
-        // again is the proof, and it brings the person back here.
+        // TEMPORARY stand-in. The session is too old to approve. DESIGN has
+        // H1/H2's re-authentication dialog handle this (it appears and retries
+        // the same call); it is not in this tree yet, so signing in again is the
+        // proof and brings the person back here. Replace with the dialog when
+        // H1/H2 lands, and test that its retry sends the same body.
         setProblem(
           <>
             Confirm it is you before connecting an app.{' '}
@@ -218,11 +296,13 @@ export function ConnectPage() {
         setProblem('Your access changed while this page was open. Review it again.')
         setView({ kind: 'loading' })
         await load(() => true)
+        // The question under the focused button is gone; start at the top.
+        headingRef.current?.focus()
       } else if (code === 'too_many_connections') {
         setProblem(
           <>
             You already have as many connected apps as are allowed. Disconnect an app on your{' '}
-            <a href="/account" className="text-link underline">Account page</a> first.
+            <a href="/account" target="_blank" rel="noopener noreferrer" className="text-link underline">Account page</a> first.
           </>,
         )
       } else if (REFUSALS.has(code)) {
@@ -231,21 +311,25 @@ export function ConnectPage() {
         setProblem(extractError(err))
       }
     } finally {
+      inflight.current = false
       setBusy(false)
     }
   }
 
-  async function cancel() {
+  async function cancel(d: ConnectRequestDetails) {
+    if (inflight.current) return
+    inflight.current = true
     setProblem(null)
     setBusy(true)
     try {
       const { redirect_to } = await denyConsent(handle)
-      follow(redirect_to, 'cancelled')
+      follow(redirect_to, 'cancelled', d.redirect.uri)
     } catch (err) {
       const code = extractErrorCode(err)
       if (REFUSALS.has(code)) setView({ kind: 'refused', message: REFUSALS.get(code) as string })
       else setProblem(extractError(err))
     } finally {
+      inflight.current = false
       setBusy(false)
     }
   }
@@ -260,7 +344,11 @@ export function ConnectPage() {
     <main className="flex min-h-screen items-start justify-center bg-canvas px-3 py-16">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <h1 className="text-xl font-semibold leading-tight tracking-tight wrap-anywhere">
+          <h1
+            ref={headingRef}
+            tabIndex={-1}
+            className="text-xl font-semibold leading-tight tracking-tight outline-none wrap-anywhere"
+          >
             Connect an app to {siteName}
           </h1>
         </CardHeader>
@@ -285,6 +373,7 @@ export function ConnectPage() {
 
           {view.kind === 'pending' && (
             <Pending
+              key={asked}
               d={view.data}
               siteName={siteName}
               write={write}
@@ -295,7 +384,7 @@ export function ConnectPage() {
               done={done}
               problem={problem}
               onAllow={() => void allow(view.data)}
-              onCancel={() => void cancel()}
+              onCancel={() => void cancel(view.data)}
               onSignOut={() => void signOut()}
             />
           )}
@@ -306,6 +395,7 @@ export function ConnectPage() {
 }
 
 function ErrorRequest({ data }: { data: ConnectRequestError }) {
+  // The name and the link are one URL: what is said is where it goes.
   const link = webUrl(data.return_to)
   return (
     <>
@@ -314,8 +404,8 @@ function ErrorRequest({ data }: { data: ConnectRequestError }) {
       </p>
       {link !== null ? (
         <p>
-          <a href={link} rel="noreferrer noopener" className="font-medium text-link underline wrap-anywhere">
-            Return to {data.return_host}
+          <a href={link.href} rel="noreferrer noopener" className="font-medium text-link underline wrap-anywhere">
+            Return to {link.hostname}
           </a>
         </p>
       ) : (
@@ -344,7 +434,15 @@ function Pending(p: PendingProps) {
   const { d } = p
   const role = d.you.role
   const writeOffered = d.scopes_requested.includes(WRITE)
-  const loopback = d.redirect.kind === 'loopback'
+  // The address that will be followed (load() has already refused one that
+  // does not parse). Its host is what is shown; the server's strings are only
+  // consulted where they could make the page say more than the address does.
+  const target = webUrl(d.redirect.uri) as URL
+  const host = target.hostname
+  const onThisComputer = LOOPBACK_HOSTS.has(host)
+  const warnLoopback = onThisComputer || d.redirect.kind === 'loopback'
+  const hostDisagrees = d.redirect.host.toLowerCase() !== host
+  const attended = useAttended()
   const locked = p.busy || p.done !== null
   const name = d.client_name.trim()
 
@@ -367,11 +465,16 @@ function Pending(p: PendingProps) {
       </div>
 
       <div className="space-y-2">
-        {loopback ? (
-          <>
-            <p>
-              After you allow it, you go back to <strong className="font-bold text-fg">an app on this computer</strong>.
-            </p>
+        {onThisComputer ? (
+          <p>
+            After you allow it, you go back to <strong className="font-bold text-fg">an app on this computer</strong>.
+          </p>
+        ) : (
+          <p>
+            After you allow it, you go back to <Host host={host} domain={d.redirect.registrable_domain} />.
+          </p>
+        )}
+        {warnLoopback && (
             <p
               role="note"
               className="rounded border border-warning-border bg-warning-soft px-3 py-2 text-warning-fg-strong"
@@ -379,15 +482,10 @@ function Pending(p: PendingProps) {
               Only continue if you started this from an app on this computer just now. A website
               cannot use this connection, but any program on this computer can claim to be this app.
             </p>
-          </>
-        ) : (
-          <p>
-            After you allow it, you go back to <Host host={d.redirect.host} domain={d.redirect.registrable_domain} />.
-          </p>
         )}
-        <details>
+        <details open={hostDisagrees}>
           <summary className="cursor-pointer text-fg-muted">Details</summary>
-          <p className="mt-1 text-xs text-fg-muted wrap-anywhere">{d.redirect.uri}</p>
+          <p className="mt-1 text-xs text-fg-muted wrap-anywhere"><bdi>{d.redirect.uri}</bdi></p>
         </details>
       </div>
 
@@ -465,7 +563,7 @@ function Pending(p: PendingProps) {
       )}
 
       <p className="text-fg-muted wrap-anywhere">
-        Signed in as {d.you.display_name} ({d.you.email}). Not you?{' '}
+        Signed in as <bdi>{d.you.display_name}</bdi> (<bdi>{d.you.email}</bdi>). Not you?{' '}
         <button type="button" className="text-link underline" disabled={locked} onClick={p.onSignOut}>
           Sign out
         </button>
@@ -483,8 +581,19 @@ function Pending(p: PendingProps) {
         </p>
       )}
 
+      {!attended && !locked && (
+        <p id="allow-hint" className="text-xs text-fg-muted">
+          Allow turns on in a moment, once this page has been in view.
+        </p>
+      )}
       <div className="flex gap-2">
-        <Button type="button" className="flex-1" disabled={locked} onClick={p.onAllow}>
+        <Button
+          type="button"
+          className="flex-1"
+          disabled={locked || !attended}
+          aria-describedby={!attended && !locked ? 'allow-hint' : undefined}
+          onClick={p.onAllow}
+        >
           Allow
         </Button>
         <Button type="button" variant="outline" className="flex-1" disabled={locked} onClick={p.onCancel}>

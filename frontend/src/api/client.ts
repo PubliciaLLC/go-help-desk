@@ -34,7 +34,7 @@ api.interceptors.response.use(
 // never needed this because it is already where they would be sent.
 const REFUSED_PROOF = ['invalid_mfa_code', 'assertion_refused']
 
-function isRefusedProof(err: unknown): boolean {
+export function isRefusedProof(err: unknown): boolean {
   return REFUSED_PROOF.includes(extractErrorCode(err))
 }
 
