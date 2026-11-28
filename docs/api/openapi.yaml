@@ -110,6 +110,11 @@ info:
       rate_limited with Retry-After (whole seconds, at least 1). A session that has not
       finished signing in is not counted, and one account's keys cannot spend the
       budget its person's session draws on.
+    - Every response under /api/ carries Cache-Control: no-store, so no cache
+      keeps a person's data, except where an operation sets its own: the logo and
+      the site icon files (short and long public caches), and an attachment download
+      (private, no-cache). Every response, the single-page app's included, carries
+      Strict-Transport-Security (max-age=31536000) when BASE_URL is https.
 
     The MCP server is JSON-RPC authenticated by the same chain as /api/: the
     Streamable HTTP transport at /mcp (POST; /mcp/ answers the same), and the
@@ -1450,7 +1455,13 @@ paths:
               properties:
                 email:
                   type: string
-                  description: The address to verify. Any password or display_name sent by an older client is ignored.
+                  description: The address to verify.
+                password:
+                  type: string
+                  description: Accepted and ignored (declared so an older client that sends it is not refused); the password is chosen when the link is used.
+                display_name:
+                  type: string
+                  description: Accepted and ignored, as password is; the name is chosen when the link is used.
       responses:
         '202':
           description: Accepted. A verification email follows if the address is new.
@@ -2687,6 +2698,11 @@ paths:
                 format:
                   description: How body is shown. See TextFormatRequest.
                   $ref: '#/components/schemas/TextFormatRequest'
+                internal:
+                  type: boolean
+                  description: >-
+                    Accepted and ignored (declared so an older client that sends it is not refused):
+                    a guest's reply is never an internal note.
       responses:
         '201':
           description: The reply as stored.
@@ -2922,6 +2938,11 @@ paths:
                     belong to type_id, which must be sent with it, and be active (400 bad_request
                     otherwise). Nothing is created and no tracking number is used on a refusal.
                   $ref: '#/components/schemas/Uuid'
+                priority:
+                  type: string
+                  description: >-
+                    Accepted and ignored (declared so an older client that sends it is not refused):
+                    a guest does not choose a priority, and the ticket gets the default one.
                 guest_email:
                   type: string
                   description: Address to send the link to. Must be a valid address and is stored lowercased.
@@ -15436,7 +15457,11 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     TooManyRequests:
-      description: Credential or submission budget spent (`rate_limited`, same message for every budget).
+      description: >-
+        Credential or submission budget spent (`rate_limited`, same message for every budget),
+        or, on any write by a signed-in caller, the account's write budget (user:<id>:session or
+        user:<id>:machine, see the request policy in the API description). Retry-After says when
+        to try again.
       headers:
         Retry-After: {$ref: '#/components/headers/RetryAfter'}
       content:
