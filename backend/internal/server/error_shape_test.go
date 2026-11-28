@@ -5,9 +5,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
@@ -75,41 +77,46 @@ func TestErrorShape_UnknownPathIs404JSON(t *testing.T) {
 	defer cleanup()
 	ticketID := createTicketIDAsAdmin(t, h)
 
+	// The router's own 404 is no_such_route; the ticket gate's 404 for an id
+	// that names nothing is not_found. The two must stay apart: the SPA treats
+	// not_found on a DELETE as "already gone" and no_such_route as a bug.
+	const (
+		routerCode = "no_such_route"
+		routerMsg  = "no such route"
+	)
 	cases := []struct {
-		name string
-		do   func() *http.Response
+		name     string
+		do       func() *http.Response
+		wantCode string
+		wantMsg  string
 	}{
-		{"unauthenticated /api/nope", func() *http.Response { return h.doUnauth(t, http.MethodGet, "/api/nope", nil) }},
-		{"unauthenticated /api/v1/nope", func() *http.Response { return h.doUnauth(t, http.MethodGet, "/api/v1/nope", nil) }},
-		{"staff /api/v1/nope", func() *http.Response { return h.do(t, http.MethodGet, "/api/v1/nope", nil) }},
+		{"unauthenticated /api/nope", func() *http.Response { return h.doUnauth(t, http.MethodGet, "/api/nope", nil) }, routerCode, routerMsg},
+		{"unauthenticated /api/v1/nope", func() *http.Response { return h.doUnauth(t, http.MethodGet, "/api/v1/nope", nil) }, routerCode, routerMsg},
+		{"staff /api/v1/nope", func() *http.Response { return h.do(t, http.MethodGet, "/api/v1/nope", nil) }, routerCode, routerMsg},
 		{"staff under a ticket id that does not exist", func() *http.Response {
 			return h.do(t, http.MethodGet, "/api/v1/tickets/x/nope", nil)
-		}},
+		}, "not_found", ""},
 		{"staff under a real ticket", func() *http.Response {
 			return h.do(t, http.MethodGet, "/api/v1/tickets/"+ticketID+"/nope", nil)
-		}},
-		{"admin under /admin", func() *http.Response { return h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/nope", nil) }},
+		}, routerCode, routerMsg},
+		{"admin under /admin", func() *http.Response { return h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/nope", nil) }, routerCode, routerMsg},
 		{"POST to an unknown path", func() *http.Response {
 			return h.doAsAdmin(t, http.MethodPost, "/api/v1/nope", map[string]string{"a": "b"})
-		}},
+		}, routerCode, routerMsg},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := tc.do()
 			require.Equal(t, http.StatusNotFound, resp.StatusCode)
 			code, msg := envelopeOf(t, resp)
-			// A ticket id that names nothing is the ticket gate's own 404, which
-			// is also the envelope; every other case is the router's.
-			require.Equal(t, "not_found", code)
-			require.NotEmpty(t, msg)
+			require.Equal(t, tc.wantCode, code)
+			if tc.wantMsg != "" {
+				require.Equal(t, tc.wantMsg, msg)
+			} else {
+				require.NotEqual(t, routerMsg, msg, "the gate's 404 must not read as the router's")
+			}
 		})
 	}
-
-	t.Run("the router's 404 says no such route", func(t *testing.T) {
-		resp := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/nope", nil)
-		_, msg := envelopeOf(t, resp)
-		require.Equal(t, "no such route", msg)
-	})
 }
 
 func TestErrorShape_WrongMethodIs405JSONWithAllow(t *testing.T) {
@@ -128,6 +135,9 @@ func TestErrorShape_WrongMethodIs405JSONWithAllow(t *testing.T) {
 		{"route inside a sub-router", http.MethodPut, "/api/v1/tickets/" + ticketID + "/tags", []string{"GET", "POST"}},
 		{"route under /admin", http.MethodPut, "/api/v1/admin/tags", []string{"GET", "POST"}},
 		{"health", http.MethodPost, "/health", []string{"GET"}},
+		// chi routes on RawPath when it is set, so the Allow lookup must too:
+		// %2F is one segment (/{id}, DELETE only), not two (/{id}/restore).
+		{"encoded slash in a param", http.MethodGet, "/api/v1/admin/tags/a%2Frestore", []string{"DELETE"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,10 +172,35 @@ func TestDecodeJSON_OversizeIs413(t *testing.T) {
 		})
 	}
 
-	t.Run("a body just under the cap is still read", func(t *testing.T) {
+	t.Run("control: an ordinary small body is still read", func(t *testing.T) {
 		resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/tags", map[string]string{"name": "fine-" + uuid.NewString()})
 		resp.Body.Close()
 		require.Equal(t, http.StatusCreated, resp.StatusCode)
+	})
+
+	// The cap itself: a body of exactly maxJSONBody bytes is read, one byte
+	// more is 413. Leading whitespace pads it, so the decoder has to read all
+	// of it before it reaches the value.
+	const maxJSONBody = 1 << 20
+	post := func(t *testing.T, size int) *httptest.ResponseRecorder {
+		value := `{"name":"edge-` + uuid.NewString() + `"}`
+		body := strings.Repeat(" ", size-len(value)) + value
+		require.Len(t, body, size)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/tags", strings.NewReader(body))
+		req.Header.Set("Authorization", "ApiKey "+h.adminKey)
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		h.srv.ServeHTTP(rr, req)
+		return rr
+	}
+	t.Run("exactly the cap is accepted", func(t *testing.T) {
+		require.Equal(t, http.StatusCreated, post(t, maxJSONBody).Code)
+	})
+	t.Run("one byte over the cap is 413", func(t *testing.T) {
+		rr := post(t, maxJSONBody+1)
+		require.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
+		code, _ := envelopeOf(t, rr.Result())
+		require.Equal(t, "request_too_large", code)
 	})
 }
 
@@ -204,4 +239,79 @@ func TestAddTicketTag_EmptyNameIs400(t *testing.T) {
 		code, _ := envelopeOf(t, add)
 		require.Equal(t, "tag_deleted", code)
 	})
+}
+
+// The Allow header of a 405 is built from a snapshot of the router. A route
+// registered after the snapshot, or a mount the snapshot reads differently
+// from the router, would send a wrong Allow with nothing else going red. So:
+// walk the real router, and for every concrete path (each route with its
+// parameters filled) and every method no route answers there, the 405 handler
+// must name exactly the methods the walk found for that path. A concrete path
+// can match more than one pattern (/custom-fields/order is also
+// /custom-fields/{id}), so the oracle is the union over every pattern that
+// matches, found by a regexp rather than by chi.
+func TestErrorShape_AllowAgreesWithEveryRoute(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+
+	type route struct {
+		re       *regexp.Regexp
+		method   string
+		concrete string
+	}
+	param := regexp.MustCompile(`\{[^}]*\}|\*`)
+	var routes []route
+	err := chi.Walk(h.srv.RouterForTest(), func(method, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		// A mount root is answered with and without its trailing slash.
+		pat := pattern
+		if len(pat) > 1 {
+			pat = strings.TrimSuffix(pat, "/")
+		}
+		parts := param.Split(pat, -1)
+		for i, p := range parts {
+			parts[i] = regexp.QuoteMeta(p)
+		}
+		routes = append(routes, route{
+			re:       regexp.MustCompile("^" + strings.Join(parts, `[^/]+`) + "$"),
+			method:   method,
+			concrete: param.ReplaceAllString(pat, "ph0"),
+		})
+		return nil
+	})
+	require.NoError(t, err)
+	require.Greater(t, len(routes), 100, "the walk should find the whole API")
+
+	all := []string{
+		http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions,
+	}
+	seen := map[string]bool{}
+	for _, rt := range routes {
+		if seen[rt.concrete] {
+			continue
+		}
+		seen[rt.concrete] = true
+
+		have := map[string]bool{}
+		for _, other := range routes {
+			if other.re.MatchString(rt.concrete) {
+				have[other.method] = true
+			}
+		}
+		var want []string
+		for _, m := range all {
+			if have[m] {
+				want = append(want, m)
+			}
+		}
+		for _, m := range all {
+			if have[m] {
+				continue
+			}
+			rr := httptest.NewRecorder()
+			h.srv.MethodNotAllowedForTest(rr, httptest.NewRequest(m, rt.concrete, nil))
+			require.Equal(t, http.StatusMethodNotAllowed, rr.Code, "%s %s", m, rt.concrete)
+			require.Equal(t, want, rr.Header().Values("Allow"), "%s %s", m, rt.concrete)
+		}
+	}
 }

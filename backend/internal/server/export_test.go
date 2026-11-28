@@ -201,3 +201,12 @@ func (s *Server) SaveAuditMaskForTest(ctx context.Context, actor uuid.UUID, raw 
 func (s *Server) RefuseSuspectedCloneForTest(w http.ResponseWriter, r *http.Request, userID, passkeyID uuid.UUID) {
 	s.refuseSuspectedClone(w, r, userID, passkeyID)
 }
+
+// RouterForTest is the router buildRouter made, for a test that walks it.
+func (s *Server) RouterForTest() chi.Routes { return s.router }
+
+// MethodNotAllowedForTest runs the router's 405 handler directly, past the
+// authentication layers that would answer first on some sub-routers.
+func (s *Server) MethodNotAllowedForTest(w http.ResponseWriter, r *http.Request) {
+	s.methodNotAllowed(w, r)
+}

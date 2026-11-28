@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -70,7 +71,8 @@ func DecodeJSON(r *http.Request, dst any) error {
 func decodeFailed(w http.ResponseWriter, err error, code, message string) {
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
-		Error(w, http.StatusRequestEntityTooLarge, "request_too_large", "the request body is larger than 1 MiB")
+		Error(w, http.StatusRequestEntityTooLarge, "request_too_large",
+			fmt.Sprintf("the request body is larger than %d MiB", maxJSONBody>>20))
 		return
 	}
 	Error(w, http.StatusBadRequest, code, message)

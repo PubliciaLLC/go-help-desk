@@ -306,7 +306,7 @@ type Server struct {
 	passkeyStore    webauthn.Store
 	groups          *group.Service
 	tags            *tag.Service
-	probe           *chi.Mux // every route flat, for the Allow header of a 405 (see routeProbe)
+	allowProbe      *chi.Mux // every route flat, for the Allow header of a 405 (see buildAllowProbe)
 	adminSvc        *admin.Service
 	customFields    *customfield.Service
 	slaPolicies     *sla.Service
@@ -667,9 +667,13 @@ type SessionStore interface {
 	SpendSAMLHandover(ctx context.Context, signedInput string) (bool, error)
 }
 
-// apiNotFound is the router's 404.
+// apiNotFound is the router's 404. Its code is no_such_route, not not_found:
+// not_found says a thing the caller named does not exist, and a client may act
+// on that (the SPA treats not_found on a DELETE as "already gone"). A path that
+// is not a route is a bug in the caller, and must not read as a row that is
+// gone.
 func apiNotFound(w http.ResponseWriter, _ *http.Request) {
-	Error(w, http.StatusNotFound, "not_found", "no such route")
+	Error(w, http.StatusNotFound, "no_such_route", "no such route")
 }
 
 // allowedMethods are the methods methodNotAllowed looks for, in the order it
@@ -679,21 +683,18 @@ var allowedMethods = []string{
 	http.MethodPatch, http.MethodDelete, http.MethodOptions,
 }
 
-// routeProbe is every route of root laid flat in one router, so "which methods
-// does this path answer" is one lookup per method. chi's own Find cannot be
-// asked that of the real router: across a Mount it hands back the mount's
-// pattern when the sub-router has no such method, so a path under /tickets
-// seems to answer every method.
-func routeProbe(root chi.Routes) *chi.Mux {
+// buildAllowProbe lays every route of root flat in one router, so "which
+// methods does this path answer" is one lookup per method. chi's own Find
+// cannot be asked that of the real router: at a mount point itself (/tickets,
+// /tickets/{id}) chi's exact and trailing-slash mount nodes carry no
+// sub-routes, so Routes.Match reports every method there.
+//
+// The probe is a snapshot: a route added to root after this returns is not in
+// it, so buildRouter calls it last.
+func buildAllowProbe(root chi.Routes) *chi.Mux {
 	probe := chi.NewRouter()
 	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-	add := func(method, route string) {
-		if method == "*" {
-			probe.Handle(route, noop)
-		} else {
-			probe.Method(method, route, noop)
-		}
-	}
+	add := func(method, route string) { probe.Method(method, route, noop) }
 	// A sub-router's root route is "/", which a mount also answers without the
 	// slash (/api/v1/tickets and /api/v1/tickets/), so both are laid down.
 	_ = chi.Walk(root, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
@@ -706,18 +707,39 @@ func routeProbe(root chi.Routes) *chi.Mux {
 	return probe
 }
 
+// routingPath is the path chi routes on: RawPath when the request has one
+// (an encoded %2F stays one segment), else Path.
+func routingPath(r *http.Request) string {
+	if r.URL.RawPath != "" {
+		return r.URL.RawPath
+	}
+	return r.URL.Path
+}
+
+// allowedFor lists, in allowedMethods order, the methods allowProbe answers
+// for r's path.
+func (s *Server) allowedFor(r *http.Request) []string {
+	var out []string
+	path := routingPath(r)
+	for _, m := range allowedMethods {
+		if s.allowProbe.Match(chi.NewRouteContext(), m, path) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // methodNotAllowed is the router's 405. chi's own handler writes an Allow
 // header and an empty body; a custom handler is given neither the allowed
 // methods nor a way to ask, so they are found by trying each method against
-// routeProbe. One Allow line per method, as chi writes it, so a client reading
+// allowProbe. One Allow line per method, as chi writes it, so a client reading
 // every line sees what it saw before.
+//
+// allowProbe is set by buildRouter before the router is returned, and this
+// handler is reachable only through that router.
 func (s *Server) methodNotAllowed(w http.ResponseWriter, r *http.Request) {
-	if s.probe != nil {
-		for _, m := range allowedMethods {
-			if s.probe.Match(chi.NewRouteContext(), m, r.URL.Path) {
-				w.Header().Add("Allow", m)
-			}
-		}
+	for _, m := range s.allowedFor(r) {
+		w.Header().Add("Allow", m)
 	}
 	Error(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 }
@@ -748,10 +770,11 @@ func (s *Server) buildRouter() *chi.Mux {
 
 	// An unknown path and a wrong method answer in the API's JSON envelope,
 	// not chi's plain-text "404 page not found" and empty 405. Set here, on the
-	// root and before any Route or Mount: chi copies them into a sub-router
-	// only if they exist when the sub-router is mounted, and a sub-router
-	// without them answers in plain text. main.go sends only /api/ and /health
-	// to this router, so the SPA's own 404 handling is not affected.
+	// root and before any Route or Mount, so a sub-router mounted below
+	// inherits them. (chi also pushes a handler set later into sub-routers
+	// already mounted, but only this order needs no reasoning about what was
+	// mounted when.) main.go sends only /api/ and /health to this router, so
+	// the SPA's own 404 handling is not affected.
 	r.NotFound(apiNotFound)
 	r.MethodNotAllowed(s.methodNotAllowed)
 
@@ -844,7 +867,7 @@ func (s *Server) buildRouter() *chi.Mux {
 		r.Mount("/me", s.meRouter())
 	})
 
-	s.probe = routeProbe(r)
+	s.allowProbe = buildAllowProbe(r)
 	return r
 }
 
