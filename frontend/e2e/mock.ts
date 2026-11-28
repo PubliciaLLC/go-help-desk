@@ -747,9 +747,11 @@ export function connectDetails(role: 'user' | 'staff' | 'admin', over: Record<st
     client_name: 'Claude',
     redirect: {
       kind: 'web',
-      host: 'claude.ai',
-      registrable_domain: 'claude.ai',
-      uri: 'https://claude.ai/api/mcp/auth_callback',
+      // The page follows only the origin it showed, so the mocked answers
+      // (mockConnect) go to the same address the request names.
+      host: 'app.example.test',
+      registrable_domain: 'example.test',
+      uri: CONNECT_APP_CALLBACK,
     },
     scopes_requested: ['tickets:read', 'tickets:write'],
     default_scopes: role === 'user' ? ['tickets:read', 'tickets:write'] : ['tickets:read'],
