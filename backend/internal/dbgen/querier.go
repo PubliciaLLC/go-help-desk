@@ -1058,7 +1058,6 @@ type Querier interface {
 	ListTicketsFiltered(ctx context.Context, arg ListTicketsFilteredParams) ([]ListTicketsFilteredRow, error)
 	ListTypes(ctx context.Context, arg ListTypesParams) ([]Type, error)
 	ListUsers(ctx context.Context, arg ListUsersParams) ([]User, error)
-	ListUsersAdmin(ctx context.Context, arg ListUsersAdminParams) ([]User, error)
 	// Everything this person has registered, newest last so the list reads in the
 	// order they added them.
 	ListWebAuthnCredentialsByUser(ctx context.Context, userID uuid.UUID) ([]WebauthnCredential, error)
@@ -1305,8 +1304,7 @@ type Querier interface {
 	// The paged admin list (#449). role = '' means any role; q is already
 	// LIKE-escaped by the caller (backslash is the escape character), and an empty
 	// q matches everyone. id breaks created_at ties so a page boundary never
-	// repeats or drops an account. ListUsersAdmin, above, is the unpaged list and
-	// is left alone.
+	// repeats or drops an account.
 	SearchUsersAdmin(ctx context.Context, arg SearchUsersAdminParams) ([]User, error)
 	// First enrolment only: adopts the secret if, and only if, the account still
 	// has no TOTP when the row is written (#338). The handler's "no factor yet"

@@ -1014,61 +1014,6 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 	return items, nil
 }
 
-const listUsersAdmin = `-- name: ListUsersAdmin :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT $1 OFFSET $2
-`
-
-type ListUsersAdminParams struct {
-	Limit  int32 `json:"limit"`
-	Offset int32 `json:"offset"`
-}
-
-func (q *Queries) ListUsersAdmin(ctx context.Context, arg ListUsersAdminParams) ([]User, error) {
-	rows, err := q.db.QueryContext(ctx, listUsersAdmin, arg.Limit, arg.Offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []User
-	for rows.Next() {
-		var i User
-		if err := rows.Scan(
-			&i.ID,
-			&i.Email,
-			&i.DisplayName,
-			&i.Role,
-			&i.PasswordHash,
-			&i.MfaSecret,
-			&i.MfaEnabled,
-			&i.SamlSubject,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.DeletedAt,
-			&i.Disabled,
-			&i.OidcSubject,
-			&i.MfaFailedAttempts,
-			&i.MfaLockedUntil,
-			&i.ServiceAccount,
-			&i.EmailNotifyAssigned,
-			&i.EmailNotifyActivity,
-			&i.EmailNotifyGroup,
-			&i.MustChangePassword,
-			&i.EmailNotifySla,
-			&i.Theme,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const liveUserHoldsEmail = `-- name: LiveUserHoldsEmail :one
 SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL)
 `
@@ -1439,8 +1384,7 @@ type SearchUsersAdminParams struct {
 // The paged admin list (#449). role = ” means any role; q is already
 // LIKE-escaped by the caller (backslash is the escape character), and an empty
 // q matches everyone. id breaks created_at ties so a page boundary never
-// repeats or drops an account. ListUsersAdmin, above, is the unpaged list and
-// is left alone.
+// repeats or drops an account.
 func (q *Queries) SearchUsersAdmin(ctx context.Context, arg SearchUsersAdminParams) ([]User, error) {
 	rows, err := q.db.QueryContext(ctx, searchUsersAdmin,
 		arg.Role,

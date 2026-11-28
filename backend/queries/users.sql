@@ -429,15 +429,11 @@ SELECT COUNT(*) FROM users;
 -- name: GetUserByIDAdmin :one
 SELECT * FROM users WHERE id = $1;
 
--- name: ListUsersAdmin :many
-SELECT * FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT $1 OFFSET $2;
-
 -- name: SearchUsersAdmin :many
 -- The paged admin list (#449). role = '' means any role; q is already
 -- LIKE-escaped by the caller (backslash is the escape character), and an empty
 -- q matches everyone. id breaks created_at ties so a page boundary never
--- repeats or drops an account. ListUsersAdmin, above, is the unpaged list and
--- is left alone.
+-- repeats or drops an account.
 SELECT * FROM users
 WHERE deleted_at IS NULL
   AND (sqlc.arg(role)::text = '' OR role = sqlc.arg(role)::text)
