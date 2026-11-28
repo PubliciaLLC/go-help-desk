@@ -971,6 +971,10 @@ type routeAuth struct {
 var probeIgnored = []string{
 	"chi/v5/middleware.RequestID", "server.jsonRecoverer",
 	"server.requestLogger", "server.securityHeaders", "server.reputationDeadline",
+	// The request policy (H1): none of these decides who may call a route. The
+	// guard refuses another origin, ClientAddress records an address, and
+	// ActorLimit counts a write once the credential layers have run.
+	"server.(*originGuard).wrap", "internal/middleware.ClientAddress", "internal/middleware.ActorLimit",
 	// Answers 503 when the instance has no passkey service (#494); says
 	// nothing about who may call the route.
 	"Server).requirePasskeys",

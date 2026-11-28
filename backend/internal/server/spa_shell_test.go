@@ -72,7 +72,7 @@ func TestShell_DefaultBlock(t *testing.T) {
 	got := h.srv.ShellHead(context.Background())
 	require.Equal(t, defaultBlock, got)
 
-	_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead), "/")
+	_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead, "http://localhost:8080"), "/")
 	require.Equal(t, shellWith(defaultBlock), body, "byte for byte, and nothing of the file's own block survives")
 	require.NotContains(t, body, "FROM-THE-VITE-FILE")
 }
@@ -96,7 +96,7 @@ func TestShell_WithAnIcon(t *testing.T) {
     <!-- /ghd:head -->`
 	require.Equal(t, want, h.srv.ShellHead(context.Background()))
 
-	_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead), "/")
+	_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead, "http://localhost:8080"), "/")
 	require.Equal(t, shellWith(want), body)
 	require.NotContains(t, body, `href="/favicon.svg"`, "the built-in icon link is replaced, not added to")
 }
@@ -114,7 +114,7 @@ func TestShell_HostileNamesAreEscaped(t *testing.T) {
 		if withIcon {
 			readStatus(t, h.uploadIcon(t, newIconUpload(iconPNG(t, iconDisc(600)))))
 		}
-		_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead), "/")
+		_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead, "http://localhost:8080"), "/")
 
 		require.NotContains(t, body, "<script>alert", "markup in a name never reaches the page as markup")
 		require.NotContains(t, body, `"><script`)
@@ -128,7 +128,7 @@ func TestShell_HostileNamesAreEscaped(t *testing.T) {
 func TestShell_WhichResponsesAreRendered(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	handler := server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead)
+	handler := server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead, "http://localhost:8080")
 	want := shellWith(defaultBlock)
 
 	for _, path := range []string{"/", "/index.html", "/tickets/123", "/admin/settings/branding", "/does/not/exist"} {
@@ -176,7 +176,7 @@ func TestShell_WithoutMarkersIsServedUnchanged(t *testing.T) {
 	}
 	for name, index := range cases {
 		t.Run(name, func(t *testing.T) {
-			handler := server.NewSPAHandler(shellFS(index), head)
+			handler := server.NewSPAHandler(shellFS(index), head, "http://localhost:8080")
 			for _, p := range []string{"/", "/tickets/1"} {
 				res, body := getShell(handler, p)
 				require.Equal(t, http.StatusOK, res.StatusCode)
@@ -187,11 +187,11 @@ func TestShell_WithoutMarkersIsServedUnchanged(t *testing.T) {
 	}
 
 	t.Run("no head function", func(t *testing.T) {
-		_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), nil), "/")
+		_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), nil, "http://localhost:8080"), "/")
 		require.Equal(t, shellFixture, body)
 	})
 	t.Run("no index.html at all", func(t *testing.T) {
-		res, _ := getShell(server.NewSPAHandler(fstest.MapFS{"assets/app.js": &fstest.MapFile{Data: []byte("x")}}, head), "/tickets/1")
+		res, _ := getShell(server.NewSPAHandler(fstest.MapFS{"assets/app.js": &fstest.MapFile{Data: []byte("x")}}, head, "http://localhost:8080"), "/tickets/1")
 		require.Equal(t, http.StatusNotFound, res.StatusCode)
 	})
 }
@@ -212,7 +212,7 @@ func TestShell_StoreErrorFallsBackToTheDefaultBlock(t *testing.T) {
 
 	server.WithSiteIcons(failingIconStore{})(h.srv)
 	require.Equal(t, defaultBlock, h.srv.ShellHead(context.Background()))
-	_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead), "/")
+	_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead, "http://localhost:8080"), "/")
 	require.Equal(t, shellWith(defaultBlock), body)
 
 	// And the manifest, which never answers 500.

@@ -523,7 +523,7 @@ func run() error {
 	mux.Handle("/mcp/", mcpHandler) // /mcp/ (Streamable HTTP alias), /mcp/sse, /mcp/message
 	mux.Handle("/api/", srv)
 	mux.Handle("/health", srv)
-	mux.Handle("/", server.NewSPAHandler(ui.FS(), srv.ShellHead))
+	mux.Handle("/", server.NewSPAHandler(ui.FS(), srv.ShellHead, cfg.BaseURL))
 
 	// Expired rows stop authenticating the moment they expire — GetSession
 	// filters on expires_at — so this is housekeeping, not a security control.
@@ -712,6 +712,15 @@ func run() error {
 		defer cancel()
 		shutdownDone <- httpSrv.Shutdown(shutdownCtx)
 	}()
+
+	// The origin guard locks out an install whose BASE_URL is not the address
+	// people type, and nothing in the application can fix that, so the log says
+	// what it accepts (DESIGN: API hardening -> One request policy).
+	if origin := srv.AcceptedOrigin(); origin != "" {
+		slog.Info("browser requests are accepted only from " + origin + " (BASE_URL); requests from any other origin are refused")
+	} else {
+		slog.Warn("BASE_URL has no usable origin: every request that carries an Origin header is refused", "base_url", cfg.BaseURL)
+	}
 
 	slog.Info("go-help-desk listening", "port", cfg.HTTPPort)
 	if err := httpSrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {

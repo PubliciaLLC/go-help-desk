@@ -1,6 +1,11 @@
 package server
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+)
 
 // securityHeaders sets the response headers that limit what a browser will do
 // with what this server sends.
@@ -14,19 +19,48 @@ import "net/http"
 // styles, because Radix and dnd-kit set inline style attributes and so do the
 // status colours. data: is needed for images because the TOTP QR code is a data
 // URL.
-func securityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		// Set, not add, and only if the handler has not chosen its own — the
-		// logo route sets a stricter policy for the file it serves.
-		if h.Get("Content-Security-Policy") == "" {
-			h.Set("Content-Security-Policy", defaultCSP)
-		}
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		next.ServeHTTP(w, r)
-	})
+//
+// Since the 1.3.0 hardening it also sets, before the handler runs:
+//   - Cache-Control: no-store on every /api/, /mcp and /oauth/ response, which
+//     carry a session, a key or a token. A handler that wants another value
+//     sets over it (the logo does; so do attachment downloads and the site
+//     icons), exactly as the CSP default below can be replaced. It is set
+//     before next and not by wrapping the response writer, which would have to
+//     forward Flush or /mcp/sse would buffer.
+//   - Strict-Transport-Security when BASE_URL is https, on every response, the
+//     SPA shell included. No includeSubDomains, no preload: sibling hosts are
+//     the operator's business.
+//
+// A plain constructor, not a Server method, so the SPA handler and H6's
+// root-mux endpoints use it without a Server.
+func securityHeaders(baseURL string) func(http.Handler) http.Handler {
+	hsts := auth.SecureCookies(baseURL)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			// Set, not add, and only if the handler has not chosen its own — the
+			// logo route sets a stricter policy for the file it serves.
+			if h.Get("Content-Security-Policy") == "" {
+				h.Set("Content-Security-Policy", defaultCSP)
+			}
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+			if hsts {
+				h.Set("Strict-Transport-Security", "max-age=31536000")
+			}
+			if noStorePath(r.URL.Path) {
+				h.Set("Cache-Control", "no-store")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// noStorePath reports whether a response under p is not for a cache to keep.
+func noStorePath(p string) bool {
+	return strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/oauth/") ||
+		p == "/mcp" || strings.HasPrefix(p, "/mcp/")
 }
 
 const defaultCSP = "default-src 'self'; " +

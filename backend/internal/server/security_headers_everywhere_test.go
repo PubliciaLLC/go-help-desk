@@ -35,7 +35,7 @@ func TestSPAHandler_CarriesTheSecurityHeaders(t *testing.T) {
 		"assets/app.js":  &fstest.MapFile{Data: []byte("export {}")},
 		"assets/app.css": &fstest.MapFile{Data: []byte("body{}")},
 	}
-	h := server.NewSPAHandler(ui, func(context.Context) string { return defaultBlock })
+	h := server.NewSPAHandler(ui, func(context.Context) string { return defaultBlock }, "http://localhost:8080")
 
 	for _, path := range []string{
 		"/",               // index

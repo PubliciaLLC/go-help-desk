@@ -88,8 +88,7 @@ import (
 // bearer token) as the REST API", which is presumably why nobody checked.
 //
 // On every MCP route (/mcp, /mcp/, /mcp/sse, /mcp/message) it first refuses any
-// request whose Origin header is present and is not this instance's: see
-// requireMCPOrigin.
+// request that came from another origin: see originGuard.
 //
 // It authenticates; it does not authorise. Every signed-in role is admitted,
 // including RoleUser, and what a caller may then DO is decided per tool in
@@ -115,8 +114,11 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	// own writes on requireStaff and filters its own reads through the
 	// Authorizer. Widening here without those checks would re-open
 	// GHSA-2x4f-j4jv-m2cm to a lesser degree.
+	//
+	// ActorLimit is innermost: after RequireMFA, so a session that has passed
+	// the password and owes a second factor never spends the account's budget.
 	chain := authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser)(
-		authmw.RequireMFA(next),
+		authmw.RequireMFA(authmw.ActorLimit(s.actorLimiter)(next)),
 	)
 	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser)(chain)
 	chain = authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook())(chain)
@@ -141,9 +143,12 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	//
 	// The Origin check goes outside the auth chain and inside the logger, so a
 	// refusal is logged and carries the security headers, and says the same
-	// thing whatever credential came with it. See requireMCPOrigin.
-	return securityHeaders(chimw.RequestID(jsonRecoverer(requestLogger(
-		requireMCPOrigin(s.cfg.BaseURL, chain)))))
+	// thing whatever credential came with it. See originGuard.
+	//
+	// ClientAddress is outermost, as in buildRouter: the address is decided
+	// once, before anything that might key on it.
+	return authmw.ClientAddress(s.cfg.TrustedProxies)(securityHeaders(s.cfg.BaseURL)(
+		chimw.RequestID(jsonRecoverer(requestLogger(s.origin.wrap(chain))))))
 }
 
 // OAuthClientLookup fetches an OAuth client by client ID. GetWithUser also
@@ -276,6 +281,14 @@ type Server struct {
 
 	// rateStore is where every limiter above counts. See WithRateLimitStore.
 	rateStore ratelimit.Store
+
+	// actorLimiter is the per-account write budget (ACTOR_RATE_LIMIT_PER_MINUTE,
+	// 0 off), spent by authmw.ActorLimit in buildRouter and ProtectMCP.
+	actorLimiter *ratelimit.Limiter
+
+	// origin refuses requests from another origin on /api/ and /mcp, and
+	// remembers who it refused. A value of this server, not package state.
+	origin *originGuard
 
 	cfg      *config.Config
 	router   *chi.Mux
@@ -580,9 +593,18 @@ func New(
 	// The same shape and the same reasoning (#451).
 	s.passwordResetLimiter = ratelimit.New(s.rateStore, "password-reset", 1, 5*time.Minute)
 	s.templateTestLimiter = ratelimit.New(s.rateStore, "template-test", templateTestsPerWindow, templateTestWindow)
+	// One budget per account: key "user:<id>", so the store key is
+	// "actor:user:<id>". A limit of 0 allows everything without a store call.
+	s.actorLimiter = ratelimit.New(s.rateStore, "actor", cfg.ActorRateLimitPerMinute, time.Minute)
+	s.origin = newOriginGuard(cfg.BaseURL)
 	s.router = s.buildRouter()
 	return s
 }
+
+// AcceptedOrigin is the one origin browser requests are accepted from (that of
+// BASE_URL), or "" when BASE_URL has no usable origin and every request that
+// carries an Origin header is refused. For the startup log line.
+func (s *Server) AcceptedOrigin() string { return s.origin.policy.want }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
@@ -619,7 +641,9 @@ func (sr *statusRecorder) WriteHeader(code int) {
 // requestLogger logs each request at INFO level once it completes.
 // It includes whether the session cookie was present on the request and
 // whether a Set-Cookie header was written on the response, to make
-// session/auth issues diagnosable without needing debug mode.
+// session/auth issues diagnosable without needing debug mode. Only whether: a
+// Set-Cookie value is a live session, and a log is read by more people and for
+// longer than the session lasts (DE-8).
 func requestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, cookieErr := r.Cookie(auth.SessionName)
@@ -635,9 +659,6 @@ func requestLogger(next http.Handler) http.Handler {
 			"session_cookie_in", cookieErr == nil,
 			"session_cookie_out", setCookie != "",
 		)
-		if setCookie != "" {
-			slog.Debug("set-cookie header", "value", setCookie)
-		}
 	})
 }
 
@@ -747,16 +768,20 @@ func (s *Server) methodNotAllowed(w http.ResponseWriter, r *http.Request) {
 func (s *Server) buildRouter() *chi.Mux {
 	r := chi.NewRouter()
 	// chimw.RealIP is deliberately NOT installed. It overwrites RemoteAddr
-	// from X-Forwarded-For, which is attacker controlled; its only consumer
-	// here was the rate limiter, and it made that limiter bypassable with a
-	// header. Nothing else reads RemoteAddr. If real client addresses are
-	// wanted later — a login audit trail is the plausible reason — they come
-	// back with a trusted-proxy setting attached, so that getting it wrong
-	// costs a log field rather than a security control.
+	// from X-Forwarded-For, which is attacker controlled. ClientAddress is what
+	// replaces it: it never touches RemoteAddr, reads X-Forwarded-For only from
+	// a connecting address listed in TRUSTED_PROXIES, and hands the result to
+	// authmw.ClientAddr, so getting the list wrong costs a rate-limit key
+	// rather than anything that decides who a caller is.
+	r.Use(authmw.ClientAddress(s.cfg.TrustedProxies))
 	r.Use(chimw.RequestID)
 	r.Use(jsonRecoverer)
 	r.Use(requestLogger)
-	r.Use(securityHeaders)
+	r.Use(securityHeaders(s.cfg.BaseURL))
+	// Before authentication and the same for every caller: a request from
+	// another origin is refused whatever credential it carries, so the answer
+	// does not say whether the credential was good.
+	r.Use(s.origin.wrap)
 	// Stamps the request with the instant after which no attachment
 	// reputation lookup may start. Outermost of the handler-facing layers,
 	// because the budget it carries is measured from the start of the
@@ -767,6 +792,10 @@ func (s *Server) buildRouter() *chi.Mux {
 	r.Use(authmw.SessionAuth(s.sessions))
 	r.Use(authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook()))
 	r.Use(authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser))
+	// After the credentials, so it knows who is asking. This chain has no
+	// RequireMFA (the groups below choose their own), so ActorLimit itself skips
+	// a session that has not finished signing in.
+	r.Use(authmw.ActorLimit(s.actorLimiter))
 
 	// An unknown path and a wrong method answer in the API's JSON envelope,
 	// not chi's plain-text "404 page not found" and empty 405. Set here, on the

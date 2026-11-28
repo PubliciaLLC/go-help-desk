@@ -1444,7 +1444,7 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Disposition", contentDisposition(att.Filename))
 	// Vary, or the check above is decoration.
 	//
-	// That check runs per request; this response is cacheable for an hour and
+	// That check runs per request; this response is cacheable and
 	// a browser cache is keyed by URL. So once the URL has been fetched in a
 	// way the check allows — the user's own download click, or any fetch() —
 	// an <img> pointing at the same URL is answered from the cache and the
@@ -1455,7 +1455,11 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 	// Naming the header here makes the cache key include it, so a request
 	// with a different Sec-Fetch-Dest is a different entry and has to ask.
 	w.Header().Set("Vary", "Sec-Fetch-Dest")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	// private, no-cache: a browser may keep the file but must ask before using
+	// it, so a person whose access was removed is not served it from cache for
+	// an hour (REST-AUTHZ F13). Overrides the no-store default every /api/
+	// response carries (securityHeaders).
+	w.Header().Set("Cache-Control", "private, no-cache")
 
 	// The same reasoning as the upload, pointing the other way: a large file
 	// leaving over a slow link outlasts the server-wide 30s write deadline

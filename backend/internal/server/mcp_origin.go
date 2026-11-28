@@ -33,10 +33,12 @@ func newOriginPolicy(baseURL string) originPolicy {
 	return originPolicy{want: want}
 }
 
-// allows reports whether a request with these headers may reach an MCP route.
+// allows reports whether a request with these headers may reach a route the
+// originGuard covers (/api/ and every MCP route).
 //
-// No Origin header passes: only browsers send one on every cross-origin request,
-// and a non-browser client has no reason to. A header that is present must be
+// No Origin header passes here: only browsers send one on every cross-origin
+// request, and a non-browser client has no reason to. (The guard adds a rule
+// for an unsafe method that carries Sec-Fetch-Site instead.) A header that is present must be
 // the only one, and must be exactly the origin of BASE_URL.
 func (p originPolicy) allows(h http.Header) bool {
 	vals, present := h["Origin"]
@@ -100,26 +102,4 @@ func canonicalOrigin(raw string) (string, bool) {
 		host = addr.String()
 	}
 	return scheme + "://" + net.JoinHostPort(host, port), true
-}
-
-// requireMCPOrigin refuses a request whose Origin header is present and is not
-// this instance's. It covers every route that reaches ProtectMCP: /mcp, /mcp/,
-// and the legacy SSE transport at /mcp/sse and /mcp/message. There is no path
-// test on purpose, so a route added behind ProtectMCP is covered without
-// anyone remembering to list it. See docs/DESIGN.md, "MCP Interface" -> Origin.
-//
-// It wraps the authentication chain rather than sitting inside it, so the
-// refusal is the same for every caller. Inside, a foreign Origin would get 401
-// without a valid credential and 403 with one, which is a way to test keys.
-// A caller with no Origin never meets this check, so it still sees exactly the
-// responses it saw before.
-func requireMCPOrigin(baseURL string, next http.Handler) http.Handler {
-	policy := newOriginPolicy(baseURL)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !policy.allows(r.Header) {
-			Error(w, http.StatusForbidden, "origin_not_allowed", "Origin not allowed")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
