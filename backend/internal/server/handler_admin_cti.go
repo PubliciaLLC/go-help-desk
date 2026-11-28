@@ -116,8 +116,7 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 		SortOrder   int    `json:"sort_order"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	c, err := s.categories.CreateCategoryWithDescription(r.Context(), body.Name, body.Description, body.SortOrder)
@@ -159,8 +158,7 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 		SortOrder   *int    `json:"sort_order"`
 		Active      *bool   `json:"active"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.Name != nil {
@@ -226,8 +224,7 @@ func (s *Server) handleCreateType(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 		SortOrder   int    `json:"sort_order"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	tp, err := s.categories.CreateTypeWithDescription(r.Context(), catID, body.Name, body.Description, body.SortOrder)
@@ -254,8 +251,7 @@ func (s *Server) handleUpdateType(w http.ResponseWriter, r *http.Request) {
 		SortOrder   *int    `json:"sort_order"`
 		Active      *bool   `json:"active"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.Name != nil {
@@ -318,8 +314,7 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 		SortOrder   int    `json:"sort_order"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	it, err := s.categories.CreateItemWithDescription(r.Context(), *p.typ, body.Name, body.Description, body.SortOrder)
@@ -346,8 +341,7 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 		SortOrder   *int    `json:"sort_order"`
 		Active      *bool   `json:"active"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.Name != nil {

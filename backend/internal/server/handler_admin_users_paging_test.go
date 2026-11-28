@@ -13,8 +13,7 @@ import (
 
 // #449: GET /admin/users returned the newest 200 accounts and ignored every
 // query parameter. Paging, search and the role filter are opt-in through
-// ?page=, so a client that does not send it must see exactly what it saw
-// before.
+// ?page=; without it the answer is page 1 of 50 (C-14).
 
 // seedBulkUsers inserts n reporting users straight into the table. Going
 // through user.Service would cost a bcrypt hash apiece, and what is under test
@@ -49,21 +48,10 @@ func listUsersAt(t *testing.T, h *harness, query string) listedUsers {
 	return out
 }
 
-func TestAdminUsers_UnpagedRequestIsUnchanged(t *testing.T) {
-	h, cleanup := newHarness(t)
-	defer cleanup()
-	seedBulkUsers(t, h, 205) // plus the three seeded accounts
-
-	// Parameters that did nothing before still do nothing: the frontend sent
-	// limit and offset, and the 1.2 docs promised ?role=. None of them may
-	// start to bite on a client that has not asked for a page.
-	for _, q := range []string{"", "?limit=5", "?limit=200&offset=0", "?offset=10", "?role=admin", "?q=Bulk%201"} {
-		got := listUsersAt(t, h, q)
-		require.Equal(t, http.StatusOK, got.status, q)
-		require.Len(t, got.users, 200, "unpaged keeps the 200 cap (%q)", q)
-		require.Empty(t, got.total, "no total header outside paged mode (%q)", q)
-	}
-}
+// TestAdminUsers_UnpagedRequestIsUnchanged was here: an unpaged request kept the
+// newest-200 answer. Since 1.3.0 (C-14) it is page 1 of 50 with the total,
+// which TestListUsers_UnpagedIsFirstPageOf50 holds, parameters an old client
+// sent included.
 
 func TestAdminUsers_PagedModeServesFifty(t *testing.T) {
 	h, cleanup := newHarness(t)

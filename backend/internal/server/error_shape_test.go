@@ -141,8 +141,8 @@ func TestErrorShape_WrongMethodIs405JSONWithAllow(t *testing.T) {
 }
 
 // A body over the 1 MiB cap is 413 request_too_large, not 400. Reached through
-// the two tag routes, which are the sites of DecodeJSON this package owns; the
-// rest of the sweep belongs to the decoder package.
+// the two tag routes; every other JSON route has it too since the decoder sweep
+// (TestJSONHygiene_ProbesAreRefused, TestDecodeJSON_Refusals).
 func TestDecodeJSON_OversizeIs413(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()

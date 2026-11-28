@@ -28,8 +28,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -220,8 +219,7 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Code string `json:"code"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// Counted on the user row, not in memory: a counter a restart clears is
@@ -294,8 +292,7 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		ClientID     string `json:"client_id"`
 		ClientSecret string `json:"client_secret"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.GrantType != "client_credentials" {

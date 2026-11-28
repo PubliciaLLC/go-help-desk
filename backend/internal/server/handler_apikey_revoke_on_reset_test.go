@@ -105,11 +105,20 @@ func TestOwnPasswordChange_NeverTouchesKeys(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	s := loggedIn(t, h)
+	// The flag belongs to the administrator's reset. Here it used to be ignored;
+	// since 1.3.0 (C-12) the request is refused for it, the password is not
+	// changed and the keys stay.
 	res, b := s.send(t, http.MethodPatch, "/api/v1/me/password", map[string]any{
 		"current_password": "password", "new_password": "a-brand-new-password", "revoke_api_keys": true,
 	})
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", b)
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", b)
 	require.Equal(t, 1, h.keyCount(t, h.staffID), "the flag means nothing on a person's own change")
+
+	res, b = s.send(t, http.MethodPatch, "/api/v1/me/password", map[string]any{
+		"current_password": "password", "new_password": "a-brand-new-password",
+	})
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", b)
+	require.Equal(t, 1, h.keyCount(t, h.staffID), "a person's own change never takes their keys")
 }
 
 // The revoke is detached from the request, as the audit write is: a client that

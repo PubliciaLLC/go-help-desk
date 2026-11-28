@@ -85,6 +85,8 @@ func (s *Server) handleListAdminAudit(w http.ResponseWriter, r *http.Request) {
 
 	f, limit, offset, err := parseAdminAuditQuery(r)
 	switch {
+	case refusePaging(w, err):
+		return
 	case errors.Is(err, errDateRangeTooLong):
 		Error(w, http.StatusBadRequest, "date_range_too_long", err.Error())
 		return
@@ -162,7 +164,10 @@ func (s *Server) handleListAdminAudit(w http.ResponseWriter, r *http.Request) {
 // audit.Filter's own zero-value contract.
 func parseAdminAuditQuery(r *http.Request) (f audit.Filter, limit, offset int, err error) {
 	q := r.URL.Query()
-	limit, offset = pageParams(r)
+	limit, offset, err = pageParams(r)
+	if err != nil {
+		return audit.Filter{}, 0, 0, err
+	}
 
 	f.EntityType = strings.TrimSpace(q.Get("entity_type"))
 	f.Action = strings.TrimSpace(q.Get("action"))

@@ -51,8 +51,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		// party on.
 		UpdateCheck bool `json:"update_check"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if strings.TrimSpace(body.Email) == "" || strings.TrimSpace(body.DisplayName) == "" || body.Password == "" {

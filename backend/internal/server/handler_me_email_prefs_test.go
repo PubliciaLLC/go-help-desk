@@ -245,18 +245,27 @@ func TestMe_PatchRefusesAnSLAValueThatIsNotABoolean(t *testing.T) {
 	require.True(t, u.EmailNotifySLA, "a refusal changed something")
 }
 
-// An unknown key is ignored, as it was before the SLA switch existed: the
-// request succeeds and nothing changes.
-func TestMe_PatchIgnoresAnUnknownSwitchName(t *testing.T) {
+// An unknown switch used to be ignored: the request succeeded and nothing
+// changed, so a misspelt switch looked saved. Since 1.3.0 (C-12) it is a 400
+// naming it, and nothing changes.
+func TestMe_PatchRefusesAnUnknownSwitchName(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	s := loggedIn(t, h)
 
 	res, body := s.send(t, http.MethodPatch, "/api/v1/me/email-preferences", map[string]any{"email_notify_bogus": false})
-	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
-	var raw emailPrefsSLA
-	require.NoError(t, json.Unmarshal(body, &raw))
-	require.Equal(t, emailPrefsSLA{true, true, true, true}, raw)
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+	require.Contains(t, string(body), `"code":"unknown_field"`)
+	require.Contains(t, string(body), `unknown field \"email_notify_bogus\"`)
+
+	// A refusal changed nothing, and the three real switches next to it were
+	// not applied either.
+	res, body = s.send(t, http.MethodPatch, "/api/v1/me/email-preferences",
+		map[string]any{"email_notify_assigned": false, "email_notify_bogus": false})
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+	u, err := h.userSvc.GetByID(context.Background(), h.staffID)
+	require.NoError(t, err)
+	require.True(t, u.EmailNotifyAssigned, "a refused request changed something")
 }
 
 // The administrator's SLA override forces the switch for everyone, as the

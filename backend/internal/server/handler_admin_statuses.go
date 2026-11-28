@@ -88,8 +88,7 @@ func (s *Server) handleCreateStatus(w http.ResponseWriter, r *http.Request) {
 		SortOrder int    `json:"sort_order"`
 		Color     string `json:"color"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	st := ticket.Status{
@@ -123,8 +122,7 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 		Color     *string `json:"color"`
 		Active    *bool   `json:"active"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	statuses, err := s.tickets.ListStatuses(r.Context())

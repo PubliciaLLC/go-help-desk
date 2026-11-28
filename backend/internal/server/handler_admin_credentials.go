@@ -75,8 +75,7 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt *string    `json:"expires_at"`
 		UserID    *uuid.UUID `json:"user_id"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -413,8 +412,7 @@ func (s *Server) handleCreateOAuthClient(w http.ResponseWriter, r *http.Request)
 		Name   string   `json:"name"`
 		Scopes []string `json:"scopes"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// Required for the same reason as on API keys: with deny-by-default an
@@ -720,8 +718,7 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		Enabled       *bool           `json:"enabled"`
 		Filter        json.RawMessage `json:"filter"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// A webhook subscription with zero events would silently never fire.
@@ -805,8 +802,7 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		PayloadFormat *string         `json:"payload_format"`
 		Filter        json.RawMessage `json:"filter"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// Who last pointed the hook (#450): a key that changes the URL owns the

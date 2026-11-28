@@ -93,8 +93,7 @@ func (s *Server) handleCreateMyAPIKey(w http.ResponseWriter, r *http.Request) {
 		// ends up with the wrong person.
 		UserID *uuid.UUID `json:"user_id"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.UserID != nil {

@@ -278,8 +278,7 @@ func (s *Server) handlePutEmailTemplate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var in templateDraft
-	if err := DecodeJSON(r, &in); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid request body")
+	if !decodeJSON(w, r, &in) {
 		return
 	}
 	subject, body := in.subject(), in.body()
@@ -389,8 +388,7 @@ func (s *Server) handlePreviewEmailTemplate(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in templateDraft
-	if err := DecodeJSON(r, &in); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid request body")
+	if !decodeJSON(w, r, &in) {
 		return
 	}
 	p, err := s.templateMailer.PreviewDraftHTML(r.Context(), def, in.subject(), in.body(), in.html(), s.adminSvc.TicketPrefix(r.Context()))
@@ -429,8 +427,7 @@ func (s *Server) handleTestEmailTemplate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var in templateDraft
-	if err := DecodeJSON(r, &in); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid request body")
+	if !decodeJSON(w, r, &in) {
 		return
 	}
 	subject, body, html := in.subject(), in.body(), in.html()

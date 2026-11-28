@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -25,38 +24,73 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// pageParams reads limit and offset from the query string.
+// errInvalidLimit and errInvalidOffset are what pageParams refuses.
+var (
+	errInvalidLimit  = errors.New("limit must be a whole number from 1")
+	errInvalidOffset = errors.New("offset must be a whole number from 0")
+)
+
+// pageParams reads limit and offset from the query string, for the two lists
+// that take them (GET /tickets and GET /admin/audit).
 //
-// Every ticket list passed a hard-coded (100, 0). Past 100 tickets the older
-// ones simply stopped appearing, with nothing to say a limit had been reached
-// and no way to ask for the next page — search could still find them if you
-// knew what to type, but you could not browse to them.
+// A limit that is not a whole number or is below 1, and an offset that is not a
+// whole number or is below 0, are refused (errInvalidLimit, errInvalidOffset),
+// as MCP refuses them: a quiet fall-back to the default hid a client's mistake
+// behind a page that looked right. A value left out, or sent empty, is the
+// default. The refusal is written by refusePaging.
 //
-// The default stays 100 so a client that sends nothing sees exactly what it saw
-// before. The ceiling stops one request asking for the whole table.
-func pageParams(r *http.Request) (limit, offset int) {
+// Past 100 tickets the older ones used to simply stop appearing, with nothing
+// to say a limit had been reached; the default stays 100 so a client that
+// sends nothing sees what it always saw. A limit above the ceiling is clamped,
+// not refused, so one request cannot ask for the whole table.
+func pageParams(r *http.Request) (limit, offset int, err error) {
 	const defaultLimit, maxLimit = 100, 200
 
 	limit = defaultLimit
 	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			limit = min(n, maxLimit)
+		n, ok := wholeNumber(v)
+		if !ok || n < 1 {
+			return 0, 0, errInvalidLimit
 		}
+		limit = int(min(n, maxLimit))
 	}
 	if v := r.URL.Query().Get("offset"); v != "" {
+		n, ok := wholeNumber(v)
+		if !ok || n < 0 {
+			return 0, 0, errInvalidOffset
+		}
 		// Clamped to what the store can carry. The generated queries take an
 		// int32, so an offset above MaxInt32 wraps: 2147483648 became negative
 		// and Postgres answered "OFFSET must not be negative" as a 500, and
 		// 4294967296 wrapped to 0 and quietly returned page one.
-		//
-		// A zero, negative or unparseable offset is not refused: it is
-		// ignored and the first page comes back. A bad limit likewise falls
-		// back to the default.
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			offset = min(n, math.MaxInt32)
-		}
+		offset = int(min(n, math.MaxInt32))
 	}
-	return limit, offset
+	return limit, offset, nil
+}
+
+// wholeNumber parses a decimal integer. One too large for an int64 is a whole
+// number all the same, and is returned as the largest, or smallest, there is.
+func wholeNumber(v string) (n int64, ok bool) {
+	n, err := strconv.ParseInt(v, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		return n, true
+	}
+	return n, err == nil
+}
+
+// refusePaging answers a refusal from pageParams (400 invalid_limit or
+// invalid_offset) and says whether it was one; any other error is left to the
+// caller.
+func refusePaging(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, errInvalidLimit):
+		Error(w, http.StatusBadRequest, "invalid_limit", err.Error())
+	case errors.Is(err, errInvalidOffset):
+		Error(w, http.StatusBadRequest, "invalid_offset", err.Error())
+	default:
+		return false
+	}
+	return true
 }
 
 // GET /api/v1/tickets
@@ -170,7 +204,10 @@ func (s *Server) handleListTickets(w http.ResponseWriter, r *http.Request) {
 	f.ActorID = a.UserID
 	f.Queue = queue
 	f.IncludeInternal = ticket.IncludeInternalFor(a.Role)
-	f.Limit, f.Offset = pageParams(r)
+	f.Limit, f.Offset, err = pageParams(r)
+	if refusePaging(w, err) {
+		return
+	}
 
 	res, err := s.tickets.ListFilteredWithMeta(ctx, f)
 	if err != nil {
@@ -285,8 +322,7 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		// Custom fields: map of fieldDefId → value
 		CustomFields map[string]string `json:"custom_fields"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	descFormat, err := restTextFormat(body.Format)
@@ -709,10 +745,9 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 		// 400 there instead of being dropped.
 		Priority *string `json:"priority"`
 	}
-	// No body at all is {}: nothing to change. Only here, not in DecodeJSON,
+	// No body at all is {}: nothing to change. Only here, not in decodeJSON,
 	// which every other route relies on to refuse an empty body.
-	if err := DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
 
@@ -850,8 +885,7 @@ func (s *Server) handleAddReply(w http.ResponseWriter, r *http.Request) {
 		// Optional: plain (the default) or markdown. See restTextFormat.
 		Format json.RawMessage `json:"format"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	format, err := restTextFormat(body.Format)
@@ -938,8 +972,7 @@ func (s *Server) handleResolveTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	// An empty body is valid (resolve with no notes); anything else that does
 	// not parse is the client's mistake, not a reason to drop its notes (#421).
-	if err := DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
 
@@ -1081,8 +1114,7 @@ func (s *Server) handleAddLink(w http.ResponseWriter, r *http.Request) {
 		ResolveAsDuplicate bool      `json:"resolve_as_duplicate"`
 		ResolutionNotes    string    `json:"resolution_notes"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// The path gate authorised {id}; this request names a second ticket. Both

@@ -18,8 +18,7 @@ func (s *Server) handleAdminCreateTag(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		decodeFailed(w, err, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if strings.TrimSpace(body.Name) == "" {
@@ -117,8 +116,7 @@ func (s *Server) handleAddTicketTag(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		decodeFailed(w, err, "invalid_body", err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 

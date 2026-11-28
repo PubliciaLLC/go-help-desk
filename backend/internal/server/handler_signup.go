@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -49,12 +50,14 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 
 	var body struct {
 		Email string `json:"email"`
-		// No password (#360) and no display name (#374): both are chosen on
-		// the verification page. Either sent here by an older client is
-		// ignored.
+		// Accepted and ignored since 1.3.0: no password (#360) and no display
+		// name (#374) are taken here, both are chosen on the verification
+		// page. An older client still sends them, and the documentation
+		// promises they are ignored, so they are declared rather than refused.
+		Password    json.RawMessage `json:"password"`
+		DisplayName json.RawMessage `json:"display_name"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -148,8 +151,7 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		DisplayName string `json:"display_name"`
 		Password    string `json:"password"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 

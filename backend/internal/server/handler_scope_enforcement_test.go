@@ -8,6 +8,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -302,8 +303,13 @@ func TestCredentialCreation_RequiresScopes(t *testing.T) {
 			})
 
 			t.Run("with scopes still works", func(t *testing.T) {
-				resp := h.createCredential(t, path,
-					map[string]any{"name": "fine", "scopes": []string{"tickets:read"}, "expires_at": inYears(1)})
+				body := map[string]any{"name": "fine", "scopes": []string{"tickets:read"}}
+				if strings.HasSuffix(path, "/api-keys") {
+					// Only a key has an expiry: an OAuth client's body does not
+					// declare it, and an undeclared field is a 400 (C-12).
+					body["expires_at"] = inYears(1)
+				}
+				resp := h.createCredential(t, path, body)
 				require.Equal(t, http.StatusCreated, resp.StatusCode)
 			})
 		})

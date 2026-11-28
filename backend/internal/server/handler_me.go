@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -143,8 +144,7 @@ func (s *Server) handleUpdateEmailPreferences(w http.ResponseWriter, r *http.Req
 		Group    *bool `json:"email_notify_group"`
 		SLA      *bool `json:"email_notify_sla"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "the email switches must be true or false")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if err := s.users.SetEmailPreferences(r.Context(), a.UserID, user.EmailPreferencesPatch{
@@ -165,18 +165,27 @@ func (s *Server) handleUpdateEmailPreferences(w http.ResponseWriter, r *http.Req
 //
 // The caller's own choice of how the web UI looks (#709): {"theme": "light" |
 // "dark" | "device"}. A missing, null, non-string or unknown value is
-// 400 invalid_theme. The answer is the /me view as saved. Not audited: it is a
+// 400 invalid_theme; a body that is not JSON, or names another field, is the
+// decoder's 400. The answer is the /me view as saved. Not audited: it is a
 // display preference and changes nothing anyone else sees. Any role.
 func (s *Server) handleUpdateAppearance(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
+	// Raw, so a theme that is not a string is an invalid_theme like any other
+	// value that is not one, and not a decoding error.
 	var body struct {
-		Theme *string `json:"theme"`
+		Theme json.RawMessage `json:"theme"`
 	}
-	if err := DecodeJSON(r, &body); err != nil || body.Theme == nil || !user.Theme(*body.Theme).Valid() {
+	// No body is a body with no theme, and answers as one. A body that is not
+	// a JSON object with only this key is the decoder's refusal (C-12).
+	if !decodeOptionalJSON(w, r, &body) {
+		return
+	}
+	var theme string
+	if json.Unmarshal(body.Theme, &theme) != nil || !user.Theme(theme).Valid() {
 		Error(w, http.StatusBadRequest, "invalid_theme", user.ErrInvalidTheme.Error())
 		return
 	}
-	if err := s.users.SetTheme(r.Context(), a.UserID, user.Theme(*body.Theme)); err != nil {
+	if err := s.users.SetTheme(r.Context(), a.UserID, user.Theme(theme)); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -200,8 +209,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		// either way.
 		Password string `json:"password"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	next := body.NewPassword
@@ -374,8 +382,7 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 	var body struct {
 		Code string `json:"code"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// Same durable budget as verification, and spent the same way: before the

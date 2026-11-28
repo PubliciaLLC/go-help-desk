@@ -50,8 +50,7 @@ func (s *Server) handleCreateFieldDef(w http.ResponseWriter, r *http.Request) {
 		// Absent or null is none.
 		MaxLength json.RawMessage `json:"max_length"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	maxLength, _, err := parseMaxLength(body.MaxLength)
@@ -86,8 +85,7 @@ func (s *Server) handleUpdateFieldDef(w http.ResponseWriter, r *http.Request) {
 		// Absent leaves the limit as it is, null removes it, a number sets it.
 		MaxLength json.RawMessage `json:"max_length"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	maxLength, clearMaxLength, err := parseMaxLength(body.MaxLength)
@@ -132,7 +130,10 @@ func (s *Server) handleReorderFieldDefs(w http.ResponseWriter, r *http.Request) 
 		// A pointer: a missing key and null are 400, an empty list is not.
 		FieldDefIDs *[]uuid.UUID `json:"field_def_ids"`
 	}
-	if err := DecodeJSON(r, &body); err != nil || body.FieldDefIDs == nil {
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.FieldDefIDs == nil {
 		Error(w, http.StatusBadRequest, "bad_request", "field_def_ids is required: a list of field ids")
 		return
 	}
@@ -211,8 +212,7 @@ func (s *Server) handleCreateAssignment(w http.ResponseWriter, r *http.Request) 
 		// refused on anything but a category (#627).
 		VisibleToGuests bool `json:"visible_to_guests"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// Omitted means false, which is what this API always did. A pointer so the
@@ -245,8 +245,7 @@ func (s *Server) handleUpdateAssignment(w http.ResponseWriter, r *http.Request) 
 		RequiredOnNew   *bool `json:"required_on_new"`
 		VisibleToGuests *bool `json:"visible_to_guests"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.SortOrder != nil {
@@ -354,8 +353,7 @@ func (s *Server) handlePutTicketCustomFields(w http.ResponseWriter, r *http.Requ
 	ticketID := ticketIDFrom(r)
 	// Body: map of fieldDefId (string) → value (string)
 	var body map[string]string
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// A Closed ticket is read-only to its requester (#349). One rule, in the

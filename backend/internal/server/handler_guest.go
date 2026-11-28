@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -97,9 +96,12 @@ func (s *Server) handleGuestCreateTicket(w http.ResponseWriter, r *http.Request)
 		// Refused when present: the visitor does not choose a channel (#130).
 		SourceChannel json.RawMessage   `json:"source_channel"`
 		CustomFields  map[string]string `json:"custom_fields"`
+		// Accepted and ignored since 1.3.0: a guest does not choose a priority
+		// (the ticket takes the default, and TestGuest_CannotSetPriority pins
+		// it), and a form built for signed-in users sends one.
+		Priority json.RawMessage `json:"priority"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if _, refusal := restCreateChannel(nil, body.SourceChannel, false); refusal != "" {
@@ -489,9 +491,11 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Body   string          `json:"body"`
 		Format json.RawMessage `json:"format"` // optional; see restTextFormat
+		// Accepted and ignored since 1.3.0: a guest's reply is never an
+		// internal note, and the staff reply form's body carries the flag.
+		Internal json.RawMessage `json:"internal"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	format, err := restTextFormat(body.Format)
@@ -738,8 +742,7 @@ func (s *Server) handleGuestResend(w http.ResponseWriter, r *http.Request) {
 	}
 	// No body is the same as {}: this route answers 202 whatever it is asked,
 	// so an empty request is not a malformed one (#421).
-	if err := DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
 

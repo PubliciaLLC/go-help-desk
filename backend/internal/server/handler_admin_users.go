@@ -106,37 +106,31 @@ func toAdminSummary(u user.User) adminUserSummary {
 	}
 }
 
-// Paged mode of GET /admin/users (#449), switched on by ?page= and by nothing
-// else. The list used to ignore every query parameter and answer with the
-// newest 200 accounts, and the frontend sent limit and offset anyway, so
-// honouring those (or q, or role) for a client that never asked for a page
-// would change what it gets. A new parameter name cannot have been sent by an
-// old client.
+// GET /admin/users is always paged (#449, C-14).
+//
+// It began as the newest 200 accounts in one call, ignoring every query
+// parameter, and paging came in behind ?page= so that a client that never asked
+// for it saw what it always saw. A key holding users:read could then read 200
+// addresses in one request, so since 1.3.0 a request without page is page 1 at
+// the default per_page, with X-Total-Count, and reads nothing else from the
+// query: limit, offset, q and role did nothing before and still do nothing. A
+// client that wants more asks for later pages, or for per_page up to 200.
 const (
 	usersDefaultPerPage = 50
 	usersMaxPerPage     = 200
 )
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Has("page") {
-		s.handleListUsersPaged(w, r)
-		return
+	if !r.URL.Query().Has("page") {
+		r = r.Clone(r.Context())
+		r.URL.RawQuery = "page=1"
 	}
-	users, err := s.users.ListAdmin(r.Context(), 200, 0)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	out := make([]adminUserSummary, len(users))
-	for i, u := range users {
-		out[i] = toAdminSummary(u)
-	}
-	JSON(w, http.StatusOK, out)
+	s.handleListUsersPaged(w, r)
 }
 
-// handleListUsersPaged answers a bare array, like the unpaged list, with the
-// number of matches in X-Total-Count so a client can show "n of N". A page past
-// the end is an empty array, not an error.
+// handleListUsersPaged answers a bare array with the number of matches in
+// X-Total-Count so a client can show "n of N". A page past the end is an empty
+// array, not an error.
 func (s *Server) handleListUsersPaged(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
@@ -201,8 +195,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Role        string `json:"role"`
 		Password    string `json:"password"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	var actorID *uuid.UUID
@@ -281,8 +274,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		Disabled    *bool   `json:"disabled"`
 		ResetMFA    bool    `json:"reset_mfa"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -580,8 +572,7 @@ func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request
 		// being fixed. Someone resetting because a credential leaked ticks it.
 		RevokeAPIKeys bool `json:"revoke_api_keys"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// The body is decoded and checked before the account is looked at (#419).

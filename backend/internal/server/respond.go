@@ -1,13 +1,18 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"math"
+	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
@@ -49,7 +54,6 @@ func Error(w http.ResponseWriter, status int, code, message string) {
 	apierr.Write(w, status, code, message)
 }
 
-// DecodeJSON reads and decodes JSON from r.Body into dst.
 // maxJSONBody bounds a decoded request body.
 //
 // Nothing capped this, so any unauthenticated endpoint read an arbitrarily
@@ -59,21 +63,106 @@ func Error(w http.ResponseWriter, status int, code, message string) {
 // through their own multipart path and are unaffected.
 const maxJSONBody = 1 << 20 // 1 MiB
 
-func DecodeJSON(r *http.Request, dst any) error {
-	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxJSONBody)).Decode(dst)
+// decodeJSON reads the request's JSON body into dst. When it returns false it
+// has already answered, and the handler returns:
+//
+//   - 400 bad_request "a JSON body is required" for no body at all;
+//   - 415 unsupported_media_type unless Content-Type is application/json
+//     (parameters such as charset are fine);
+//   - 413 request_too_large over 1 MiB;
+//   - 400 unknown_field for a field dst does not declare, nested objects
+//     included: a misspelt field is an error, not a silent no-op (C-12);
+//   - 400 bad_request for anything after the first value, and "invalid JSON"
+//     for what is not JSON or has the wrong types.
+//
+// A field a client legitimately sends and the server ignores stays declared on
+// dst as a json.RawMessage, commented "accepted and ignored since <release>:
+// <why>". A map target takes any key, so the unknown-field rule never applies
+// to it.
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return readJSON(w, r, dst, false)
 }
 
-// decodeFailed answers a DecodeJSON that returned err. A body over maxJSONBody
-// is 413 request_too_large: the caller sent too much, which is not the same
-// mistake as sending something that is not JSON. Anything else is 400 with the
-// call site's own code and message, which this does not change.
-func decodeFailed(w http.ResponseWriter, err error, code, message string) {
-	var tooBig *http.MaxBytesError
-	if errors.As(err, &tooBig) {
-		Error(w, http.StatusRequestEntityTooLarge, "request_too_large", "the request body is larger than 1 MiB")
-		return
+// decodeOptionalJSON is decodeJSON for the routes where no body means {}:
+// PATCH /tickets/{id}, POST /tickets/{id}/resolve and POST /guest/resend. An
+// empty body (or white space alone) returns true and leaves dst untouched; a
+// body is held to every rule above.
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return readJSON(w, r, dst, true)
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, dst any, optional bool) bool {
+	br := bufio.NewReader(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	if _, err := br.Peek(1); err != nil {
+		if errors.Is(err, io.EOF) {
+			return emptyJSON(w, optional)
+		}
+		return refuseJSON(w, err)
 	}
-	Error(w, http.StatusBadRequest, code, message)
+	// A body that is only white space is as empty as one with no bytes, but
+	// naming a media type for it would be a refusal about nothing, so the type
+	// is checked once there is something to read.
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		Error(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "send the body as application/json")
+		return false
+	}
+	dec := json.NewDecoder(br)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			return emptyJSON(w, optional)
+		}
+		return refuseJSON(w, err)
+	}
+	// Nothing may follow the value. Another Decode returns io.EOF when only
+	// white space is left; anything else is data the handler never saw.
+	var extra json.RawMessage
+	switch err := dec.Decode(&extra); {
+	case errors.Is(err, io.EOF):
+		return true
+	case isTooLarge(err):
+		return refuseJSON(w, err)
+	default:
+		Error(w, http.StatusBadRequest, "bad_request", "unexpected data after the JSON body")
+		return false
+	}
+}
+
+// emptyJSON answers a body with nothing in it.
+func emptyJSON(w http.ResponseWriter, optional bool) bool {
+	if optional {
+		return true
+	}
+	Error(w, http.StatusBadRequest, "bad_request", "a JSON body is required")
+	return false
+}
+
+func isTooLarge(err error) bool {
+	var tooBig *http.MaxBytesError
+	return errors.As(err, &tooBig)
+}
+
+// refuseJSON answers a body that could not be read or decoded, and returns
+// false. Over the cap is 413 (the caller sent too much, which is not the
+// mistake of sending something that is not JSON); a field dst does not declare
+// is named; the rest is "invalid JSON".
+func refuseJSON(w http.ResponseWriter, err error) bool {
+	if isTooLarge(err) {
+		Error(w, http.StatusRequestEntityTooLarge, "request_too_large", "the request body is larger than 1 MiB")
+		return false
+	}
+	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		if field, uerr := strconv.Unquote(name); uerr == nil {
+			// The name is the caller's own text and can be as long as the body.
+			if len(field) > 100 {
+				field = field[:100] + "..."
+			}
+			Error(w, http.StatusBadRequest, "unknown_field", fmt.Sprintf("unknown field %q", field))
+			return false
+		}
+	}
+	Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	return false
 }
 
 // handleError maps common sentinel errors to HTTP status codes.

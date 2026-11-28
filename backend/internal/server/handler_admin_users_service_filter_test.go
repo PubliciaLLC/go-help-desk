@@ -111,7 +111,7 @@ func TestAdminUsers_ServiceAccountFilterRefusesBadValues(t *testing.T) {
 }
 
 // Without ?page= the filter does nothing, exactly as q and role do nothing:
-// the response is byte-identical.
+// the response is byte-identical (the first page of 50, C-14).
 func TestAdminUsers_ServiceAccountFilterIsIgnoredUnpaged(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -119,10 +119,10 @@ func TestAdminUsers_ServiceAccountFilterIsIgnoredUnpaged(t *testing.T) {
 
 	base := listUsersAt(t, h, "")
 	require.Equal(t, http.StatusOK, base.status)
-	require.Empty(t, base.total)
+	require.NotEmpty(t, base.total, "an unpaged list is page 1, so it carries the total")
 	for _, q := range []string{"?service_account=true", "?service_account=false", "?service_account=garbage"} {
 		got := listUsersAt(t, h, q)
 		require.Equal(t, base.raw, got.raw, q)
-		require.Empty(t, got.total, q)
+		require.Equal(t, base.total, got.total, q)
 	}
 }
