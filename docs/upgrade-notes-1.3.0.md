@@ -6,6 +6,298 @@ These notes cover the API, integration and admin changes in this release. They a
 
 Each item below either makes a request that used to succeed fail, or changes what a script, receiver or user sees. The sections that follow give the detail and the fix.
 
+### API hardening: the address check, fresh proof, and what keys can no longer do (read this one first)
+
+1.3.0 closes the gaps five independent reviews found between what a person's browser may do and what an API key, OAuth client, script or another web page could do with the same access. The rule behind every change here: **a key, a client, a script or an MCP call never sees or does more than the person it acts for could in their own browser session.** The full specification is *API → API hardening (1.3.0)* in `docs/DESIGN.md`.
+
+Each bullet below is marked so you can tell who is affected:
+
+- **From 1.2.** A 1.2.x install that upgrades meets this.
+- **Beta only.** The behaviour exists only in 1.3.0 beta builds, which never shipped as a release. If you never ran a beta, ignore these; if you did, they replace what the beta did.
+
+#### First: `BASE_URL` must be exactly the address people type (From 1.2)
+
+**Every browser write whose origin is not `BASE_URL`'s origin is refused, sign-in and first-run setup included.** The check (`originGuard`) is on all of `/api/` as well as `/mcp` now. The MCP routes already did it (see *MCP: Requests From Another Origin Are Refused (#460)*).
+
+An install whose `BASE_URL` is not what people type in the address bar is **locked out the moment it upgrades**: browsers send `Origin` on a sign-in `POST`, the server compares it with `BASE_URL`, and nothing inside the application can fix that. Check this before you start:
+
+- `BASE_URL` is the scheme, host and port the browser's address bar shows, character for character. `http://localhost:8080` reached as `http://helpdesk:8080` fails; so does `http://help.example.com` for people who type `https://help.example.com`. The default port may be left off (`https://help.example.com` and `https://help.example.com:443` are the same origin); any other port must be there.
+- **Behind a TLS proxy, `BASE_URL` is `https://…`**, because that is what the browser's address bar says, whatever the proxy speaks to the app.
+- **A proxy must not add or rewrite `Origin`.** Pass it through untouched.
+- **An `https` `BASE_URL` turns on HSTS** (`Strict-Transport-Security: max-age=31536000`) on every response, the web page included. Once a browser has seen it, going back to plain `http` on that host locks that browser out for up to a year. Be sure of `https` before you set it.
+- A request with **no** `Origin` and no `Sec-Fetch-Site` (`curl`, SDKs, a cookie-jar script, Node or Python HTTP clients, CI) is not affected. A script that **sends its own `Origin`** must send `BASE_URL`'s. A browser tool on another web page, or one that sets `Sec-Fetch-Site: cross-site` or `same-site` on a `POST`, `PATCH`, `PUT` or `DELETE`, is refused. One exemption: the SAML sign-in form that your identity provider posts to `POST /api/v1/auth/saml/acs` from its own origin.
+- The refusal is `403 origin_not_allowed`, and **its message names both origins**: "This request came from `<what the browser sent>`, but this help desk is configured as `<BASE_URL's origin>`. If that is not the address in your browser, the administrator must set BASE_URL to it." The sign-in page and the setup page show that text as it is. The server also logs a `WARN` naming both (at most once a minute per received origin), and at start it logs one line, "browser requests are accepted only from … (BASE_URL)".
+- Once someone can sign in from the right address, **Admin → Security warnings** lists up to five refused origins from the last 24 hours with counts (`origin_refused`; see *New security warnings* below). What it shows is what the browser sent, not something the server has verified.
+- If you are locked out: set `BASE_URL` in `docker/.env` to the address you type and run `docker compose up -d` again. The server needs no other change.
+
+#### Before you upgrade (From 1.2 unless marked)
+
+1. **Check `BASE_URL`** (above).
+2. **Have every administrator who signs in only through single sign-on add an authenticator app or a passkey first, on 1.2, before you upgrade.** After the upgrade, adding either one needs a proof of identity from the last 15 minutes (see *Confirm it's you*), and an administrator whose identity provider does not send the time of authentication cannot give one. The way out is then another administrator, or the operator running `server unlock <email>` on the server. The notice on that person's Account page ("Add an authenticator app or a passkey, so you can confirm it's you if your identity provider is unavailable") shows the same circle after the upgrade: it asks for something the person may be unable to do. Do it beforehand.
+3. **Run the key query** (below) to see whose API keys the upgrade deletes, and move those scripts to an account that keeps its keys.
+4. **Stop every 1.2 replica before the first 1.3.0 one migrates** (migration 000073, below). Two versions must not serve at once across it.
+5. **List your own reverse proxies** in `TRUSTED_PROXIES` if you want per-address limits to see real clients (below), and set `SETUP_TOKEN` if the install is not yet configured and reachable.
+6. Read the rest of this section against your scripts and receivers.
+
+#### What an existing install or script sees (From 1.2 unless marked)
+
+- **First, the address.** See above.
+- **A JSON body without `Content-Type: application/json` is `415 unsupported_media_type`.** `curl -d` sends `application/x-www-form-urlencoded`; add `-H 'Content-Type: application/json'`. The web app always sends it.
+- **An unknown or misspelt field is `400 unknown_field`** naming it, nested objects included; before it was ignored. Anything after the first JSON value is `400`. A value of the wrong type is `400` naming the field.
+- A bad `limit` or `offset` on `GET /tickets` and `GET /admin/audit` is `400 invalid_limit` or `invalid_offset` (not a whole number, `limit` below 1, `offset` below 0), not the first page. A `limit` above the maximum is still clamped.
+- **`GET /admin/users` without `page` answers 50 rows**, not 200, and always sends `X-Total-Count`; ask for `page` and `per_page` (up to 200) to read more.
+- **Every refusal under `/api/` and `/mcp` is the same JSON envelope** `{"error":{"code","message"}}` as `application/json`, the authentication middleware's included (before, some were plain text). An unknown path is `404 no_such_route` (`not_found` stays for a thing you named that is not there); a wrong method is `405 method_not_allowed` with a JSON body and the `Allow` header, still one line per method. Exceptions, all plain text: a missing logo or icon file, and the refusals the SAML library writes itself.
+- A JSON body over 1 MiB is **`413 request_too_large`**, not `400`.
+- Adding a tag to a ticket answers `500 internal_error` for a failure that is not the caller's, not `500 add_failed` with the database's message. An **empty tag name is `400 bad_request`** (it was a `500`).
+- **Keys can no longer** write settings or statuses, upload or delete the logo or the site icon, delete OAuth clients, install plugins, list a person's passkeys, re-check a file's reputation, or create or edit webhooks; the category catalogue and webhook redelivery need `tickets:read`; a key reads webhook addresses masked. Detail under *What keys and clients can no longer do*.
+- **A key whose owner was demoted, disabled or deleted is gone**, and the upgrade deletes the ones that already were, one audit entry per account. See *Keys follow their owner*.
+- **Sensitive actions ask a person to confirm it is them** if their last proof is older than 15 minutes (`403 reauth_required`). Scripts that use a cookie jar for more than 15 minutes must call `POST /api/v1/me/reauth` first. See *Confirm it's you*.
+- **Webhook receivers keep their signature header and may move to V2**, after which they should require it. See *Webhook signatures*.
+- **OAuth clients may use form encoding, HTTP Basic and `scope`; JSON still works.** See *The OAuth token endpoint*.
+- Every `/api/`, `/mcp` and `/oauth/` response carries `Cache-Control: no-store`; an https `BASE_URL` adds HSTS. See *Headers*.
+
+#### What keys and clients can no longer do
+
+Reading with the right scope is unchanged for every route in this list. Where a route says "session only", a key answers `403 session_required` whatever scopes it holds, an unknown body included, and an OAuth client answers the same.
+
+- **(From 1.2.) Instance configuration is a person's.** Session only: `PATCH /admin/settings` (so no setting at all, `site_name`, `ticket_prefix`, the SLA switches, the reopen settings, the staff email overrides and `post_upgrade_130_seen` included; it answers before the body is read); `POST` and `DELETE /admin/settings/logo`; `POST`, `PATCH` and `DELETE /admin/settings/icon` (the icon routes are beta only; before, a key with the settings scope "may call them, as for the logo"); `POST /admin/statuses`, `PATCH` and `DELETE /admin/statuses/{id}`; `POST /admin/plugins` (install; enabling and removing still accept a key). A script that sets these must stop, or a person does it in the browser.
+- **(From 1.2.) `settings:write` is no longer offered.** `GET /admin/scopes` omits it and a new key that asks for it is `400 invalid_scope`. A key that already holds it keeps working and opens nothing. `users:write` was retired the same way earlier (see *API keys and OAuth clients can no longer do what only a person should (#450)*).
+- **(From 1.2.) `DELETE /admin/oauth-clients/{id}` is session only.** A key still lists clients.
+- **(From 1.2.) Webhooks.** `POST /admin/webhooks` and `PATCH /admin/webhooks/{id}` are session only. A key still lists hooks, reads delivery history, redelivers and deletes. To migrate a script: an administrator creates or re-points the hook once on the Webhooks page, and the script keeps the id and stops calling `POST` and `PATCH`. A key editing a paused hook used to get `403 webhook_paused`; it now gets `403 session_required`. `409 webhook_paused` on redeliver is unchanged. Hooks a key made before the upgrade keep working and keep their tie to that key (below).
+- **(Beta only.) Redelivery (`POST /admin/webhooks/{id}/deliveries/{delivery}/redeliver`) needs `tickets:read` as well as `webhooks:write`**, otherwise `403 insufficient_scope` naming the missing scope: resending ticket data is reading it.
+- **(Beta only.) `POST /tickets/{id}/attachments/{attachId}/reputation` (re-check) is session only**, for a key and for an OAuth client: it spends the operator's reputation-provider allowance.
+- **(Beta only.) `GET /admin/users/{id}/passkeys` is session only.**
+- **(From 1.2.) The catalogue needs `tickets:read` from a key or client.** `GET /categories`, `/categories/{id}/types` and `/…/items` answer `403 insufficient_scope` without it. On an instance that accepts guests, the same request with no credential at all still answers `200`: a key without the scope is refused where an anonymous caller is served.
+- **(From 1.2.) A webhook address is a secret to a key.** Every webhook response carries `url_masked` (scheme, host and port, then `/…` when anything follows; userinfo is dropped). `url` is sent to a signed-in session only. A script that reads `url` with a key must switch to `url_masked`, or match on `id`.
+- **(Beta only.) Requesters can list and revoke keys left on their account** (`GET /me/api-keys`, `DELETE /me/api-keys/{id}`) and never create one. `GET /me` no longer tells a requester `can_create_api_keys` or `api_key_max_lifetime_years`.
+- **(From 1.2.) A named credential is the only credential.** A request that sends `Authorization: ApiKey …` or `Authorization: Bearer …` is judged by that credential alone, even if the browser also holds a session. **A reverse proxy that adds a `Bearer` header to the requests it forwards signs every browser user out**: stop it doing that for this application. `Authorization: Basic` from a proxy (nginx `auth_basic`, an SSO proxy) does not change anything: the session still counts.
+- **(Beta only.) The administrator's view of a user no longer returns `theme`** (a person's display choice, shown only on their own `/me`), and `PATCH /admin/users/{id}` refuses a `theme`.
+- **MCP.** The tools use `tickets:read` and `tickets:write` only. None of them has a twin among the routes above that became session only.
+
+#### Confirm it's you: fresh proof for actions that make credentials (From 1.2)
+
+A session lasts seven days, so a borrowed one could mint an API key that outlives it by years. These actions now ask for a proof of identity from the **last 15 minutes**, a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider, otherwise `403 reauth_required` ("Confirm it's you to continue."). The web app shows a "Confirm it's you" dialog and sends the action again by itself (after single sign-on, the person returns to the page and presses the button again). Actions that only take access away from someone else (revoking a key, disabling an account) never ask.
+
+**Seventeen routes always ask:**
+
+- `POST /me/api-keys`, `POST /admin/api-keys` (create a key);
+- `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`;
+- `POST /admin/users`, `POST /admin/users/{id}/password`, `DELETE /admin/users/{id}/passkeys/{credId}`;
+- `PUT /admin/saml`, `PUT /admin/oidc`, `PUT /admin/email-templates/{name}`;
+- `POST /admin/webhooks`, `POST /admin/webhooks/{id}/reapprove`;
+- `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm` (authenticator app, start and confirm);
+- `POST /me/passkeys/register/start`, `POST /me/passkeys/register/finish`, `DELETE /me/passkeys/{id}`.
+
+**Three ask for some bodies:**
+
+- `PATCH /admin/users/{id}` when it changes `role` or `email`, sets `reset_mfa: true` or sets `disabled: false` (re-enabling). Renaming and disabling never ask.
+- `PATCH /admin/webhooks/{id}` when it changes `url`, or sends `enabled: true` for a hook that is switched off.
+- `PATCH /admin/settings` when the body names one of the **25 step-up settings**: `saml_enabled`, `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`; `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, `oidc_redirect_url`; `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`; `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`; `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`; `audit_retention_days`; and the settings that decide what the instance accepts and keeps: `attachment_scan_address`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_allowed_types`. (The four upload-safety settings ask because a stale session that cannot move the scanner's address must not be able to switch scanning off, `wrap` a mismatch or allow `.exe`, `.html`, `.svg` and `.js`.) `GET /admin/settings/policy` lists them. The After-upgrade page saves `staff_can_create_api_keys`, so **the first screen an upgraded administrator sees may ask.**
+
+What else to know:
+
+- **Sessions open before the upgrade carry no proof**, so they are asked once, the first time they reach one of these. Nobody is signed out and nothing is lost.
+- **Scripts that sign in with a cookie jar and run longer than 15 minutes** must call `POST /api/v1/me/reauth` with `{"password": "…"}` first (it answers `204` and refreshes the proof), or sign in again per job. A wrong password is `400 invalid_current_password`, and counts against the same budget as a wrong password on `PATCH /me/password`. An account with no password gets `409 no_password`; one that may not sign in with a password gets `403 password_not_allowed`. **A script using an API key is never asked** (it cannot reach these routes at all).
+- **Enrolling a second factor never refreshes the proof**, so a factor added from a borrowed session is no way to make one.
+- **Single sign-on accounts.** Confirming through the identity provider needs the provider to report when it last authenticated the person (`auth_time` for OIDC, `AuthnInstant` for SAML) and to honour a request to ask again (`prompt=login`, `ForceAuthn`). An OIDC sign-in whose ID token has no `auth_time` carries no proof at all. If your OIDC provider does not send it, add it to the ID token (Microsoft Entra ID v2: an optional claim) or have administrators add an authenticator app or a passkey **before the upgrade**. **Not yet verified:** that Entra ID and Google honour `prompt=login` and send `auth_time`. Google ignoring `prompt=login` is the one to watch. This is a manual check to make on your own provider before relying on single sign-on for these actions. An SSO-only account has no non-interactive re-authentication; use a local administrator account for scripted administration.
+- **If nobody can confirm,** another administrator can act, or the operator runs `server unlock <email>` on the server (`docker compose exec app /app/server unlock <email>`), which gives the account a one-time password that signs in and proves it.
+- The `403` for a stale proof, the `reauth_not_proved` and `reauth_wrong_account` sign-in-page errors, and the "Confirm it's you" dialog are the web app's. Anything that sends the API a request from a script gets the JSON error.
+
+#### Keys follow their owner: the cleanup, the cap and the names (From 1.2 unless marked)
+
+**Migration 000072 deletes API keys, and cannot be undone** (its `down` does nothing). It deletes every key whose owner is deleted, disabled or a requester, and writes one audit entry per affected account: action `api_keys_revoked`, `keys_revoked` (the count), **`key_revocation_reason: upgrade`**, no actor. (The field is `key_revocation_reason`, not a bare `reason`: a shown key is shown for every entity type.) **Run this first to see who is affected:**
+
+```sql
+SELECT u.email, count(*) FROM api_keys k JOIN users u ON u.id = k.user_id
+WHERE u.deleted_at IS NOT NULL OR u.disabled OR u.role = 'user' GROUP BY 1;
+```
+
+A script that uses one of those keys gets `401` after the upgrade. A requester's integration uses an OAuth client whose service user is a requester. The upgrade does not touch staff keys that hold a scope staff are no longer offered (a `users:read` from before #290): they work within their role today and go at that person's next role change, or by hand.
+
+From 1.3.0 on, in the same statement as the change:
+
+- **Disabling** or **deleting** an account deletes all its keys. **Re-enabling does not bring them back**; issue new ones.
+- **A role change** deletes the keys the new role could not have been issued (all of them for a requester). Promotion deletes nothing of a key whose scopes are all in the vocabulary; a key holding a scope the table does not list at all goes on any role change.
+- Each of these writes an `api_keys_revoked` audit entry with `keys_revoked` and `key_revocation_reason` of `role_change`, `disabled` or `deleted`, with the administrator as the actor, in the same transaction as the change. If the entry cannot be written, the whole change is undone.
+- **Webhooks made with those keys stop** (the paused rule from *Webhooks made by a key stop when the key does*) until an administrator re-approves them or changes the address; re-enabling the owner no longer resumes them. The Disable confirmation on the user page says how many keys go.
+- A key whose owner's role may hold none authenticates nobody (defence in depth). Requesters never own keys; an OAuth client acts as its service user at that user's stored role, and a service user set to `user` is a requester's integration.
+- **An account holds at most 25 keys, expired ones included.** The 26th create is `409 too_many_keys`; an account already above 25 keeps its keys and cannot add one. Two creates at the same instant can both pass.
+- **A key's or OAuth client's name is 1 to 100 characters after trimming**, with no control, format or separator characters (Unicode categories Cc, Cf, Zl and Zp: no newline or escape, no right-to-left override or zero-width space, no U+2028 or U+2029): otherwise `400 invalid_name`. It is stored trimmed; existing names are not re-checked. A scope listed twice is stored once.
+- The other refusals a create can make for an owner who changed a moment ago are `400 user_disabled`, `400 requester_cannot_own_key` and `409 conflict` ("try again").
+- **(Beta only.)** *Changing someone's role keeps their keys* (under *Staff Can Create Their Own API Keys (#450)*) was true of the betas and is replaced by the rules above.
+- **Sign out everywhere (new).** `POST /me/sessions/revoke` (session only; Account → Sign out everywhere) ends every session the account holds, the caller's included. API keys are not affected. Audited as `sessions_revoked_by_owner`.
+- **OAuth client use is visible (new).** Admin → OAuth clients shows a "Last used" column from `oauth_clients.last_used_at` (migration 000074). Clients that existed before the upgrade show "Never used" until their next token.
+
+#### Settings: one table (From 1.2 unless marked)
+
+- Every setting is a row in one table that says who may write it (**session**, **step-up** or **server**) and what the dump shows. No setting is writable by a key. `GET /admin/settings/policy` (`settings:read`) returns `{"step_up": [...], "server_kept": [...]}`; the settings pages say once under their title that changes need a signed-in browser session, and mark each step-up field with a lock.
+- **`site_logo_url` is kept by the server** (`password_rehash_started_at` and `update_check_result` too): `400 readonly_setting` if sent, and `GET /admin/settings` no longer returns it. Only the logo upload and delete write it. **`GET /site` reports a logo only when the stored value is the upload's own path** (`/api/v1/logo`, with nothing or a query after it, and no control character or backslash). An external logo URL saved by an earlier release now reads as no logo. It never displayed, because the content security policy blocked it: upload the logo instead.
+- **`GET /admin/settings` shows only known settings.** Rows left by old typos or removed features are no longer echoed; they stay in the database. Secrets are reported as `<key>_set` as before.
+- Nothing about `settings:write` or a settings key can lift any of this.
+
+#### Webhook signatures: V2 (From 1.2)
+
+Each delivery of a hook that has a secret now also carries two headers:
+
+- `X-GHD-Timestamp: <unix seconds>`;
+- `X-GHD-Signature-V2: sha256=<hex HMAC-SHA256 of "<timestamp>.<delivery id>.<raw body>">`, keyed with the hook's secret, where the delivery id is the `X-GHD-Delivery` header.
+
+The old `X-GHD-Signature` and `X-OHD-Signature` sign **the body alone**, so a captured delivery verifies for ever. They are unchanged, so no receiver breaks, and **deprecated**: removed no earlier than 2.0, with notice in the release notes before. **Once your receiver verifies V2, it must require it.** A receiver that falls back to the body-only header when V2 is missing can still be replayed or downgraded by someone who strips the V2 headers.
+
+A receiver verifies V2 like this:
+
+1. Read the raw body bytes before parsing JSON.
+2. Require `X-GHD-Timestamp` to be digits only and `X-GHD-Delivery` to be UUID-shaped before computing anything.
+3. Refuse a timestamp more than **five minutes** from your clock.
+4. Recompute the HMAC over `timestamp + "." + delivery id + "." + body` and compare in constant time.
+5. **Deduplicate on `X-GHD-Delivery`.** A retry keeps the delivery id and gets a **new timestamp and signature**, so a repeat is "already processed", not an attack (answer `2xx`). Because the id is under the signature, a replay cannot pass the dedupe with a fresh id. A manual redelivery is a new delivery with a new id.
+6. **Rotate secrets by accepting both.** While you change a hook's secret, accept a signature made with either of the two (a delivery retried after the change is signed with the new secret, whatever secret it was first sent with).
+
+Python (Flask):
+
+```python
+import hmac, hashlib, time, uuid
+from flask import Flask, request, abort
+
+SECRET = b"your-webhook-secret-16+"  # at least 16 characters
+MAX_AGE = 300                        # reject timestamps more than 5 minutes from your clock
+seen = {}                            # delivery id -> time seen; use Redis or a DB with a TTL in production
+
+app = Flask(__name__)
+
+@app.post("/hook")
+def hook():
+    body = request.get_data()        # the raw bytes, before any JSON parsing
+    ts = request.headers.get("X-GHD-Timestamp", "")
+    delivery = request.headers.get("X-GHD-Delivery", "")
+    got = request.headers.get("X-GHD-Signature-V2", "")
+    # Require V2. Do not fall back to X-GHD-Signature: it signs the body alone
+    # and a captured delivery would verify for ever.
+    if not (ts.isascii() and ts.isdigit() and got):
+        abort(401)
+    try:
+        uuid.UUID(delivery)          # the delivery id is a UUID
+    except ValueError:
+        abort(401)
+    if abs(time.time() - int(ts)) > MAX_AGE:
+        abort(401)                   # stale or from the future
+    want = "sha256=" + hmac.new(
+        SECRET, f"{ts}.{delivery}.".encode() + body, hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(want, got):    # constant time
+        abort(401)
+    # Replay protection. A retry of the same delivery re-uses the id with a
+    # new timestamp, so treat a repeat as "already processed", not as an attack.
+    now = time.time()
+    for k in [k for k, t in seen.items() if now - t > MAX_AGE * 2]:
+        del seen[k]
+    if delivery in seen:
+        return "", 200               # already handled; acknowledge so it is not retried
+    seen[delivery] = now
+    handle(body)                     # your code
+    return "", 204
+```
+
+Node.js (Express):
+
+```js
+const crypto = require("crypto");
+const express = require("express");
+
+const SECRET = "your-webhook-secret-16+";   // at least 16 characters
+const MAX_AGE = 300;                        // seconds
+const seen = new Map();                     // delivery id -> time seen; use a store with a TTL in production
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const app = express();
+// Keep the raw bytes: the signature covers them exactly.
+app.post("/hook", express.raw({ type: "*/*" }), (req, res) => {
+  const ts = req.get("X-GHD-Timestamp") || "";
+  const delivery = req.get("X-GHD-Delivery") || "";
+  const got = req.get("X-GHD-Signature-V2") || "";
+  // Require V2. Do not fall back to X-GHD-Signature: it signs the body alone.
+  if (!/^\d+$/.test(ts) || !UUID.test(delivery) || !got) return res.sendStatus(401);
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > MAX_AGE) return res.sendStatus(401);
+
+  const want = "sha256=" + crypto.createHmac("sha256", SECRET)
+    .update(`${ts}.${delivery}.`).update(req.body).digest("hex");
+  const a = Buffer.from(want), b = Buffer.from(got);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.sendStatus(401);
+
+  const now = Date.now();
+  for (const [k, t] of seen) if (now - t > MAX_AGE * 2000) seen.delete(k);
+  if (seen.has(delivery)) return res.sendStatus(200);   // already handled
+  seen.set(delivery, now);
+  handle(req.body);                                     // your code
+  res.sendStatus(204);
+});
+```
+
+Other webhook changes:
+
+- **A secret is at least 16 characters** (counted as characters, not bytes) when one is set or changed: `400 secret_too_short`. A blank secret still clears it. A shorter secret stored before keeps working, and the security warnings name such hooks (`webhook_short_secret`) so you can rotate them.
+- **The address must not point inside your network.** Besides the ranges 1.2 refused, `0.0.0.0/8`, 6to4 (`2002::/16`) and Teredo (`2001::/32`) are refused, because they can carry a loopback or private IPv4 address (`http://0.0.0.1/`, `http://[2002:7f00:1::]/`). Every address a name resolves to is vetted again when the delivery connects, and redirects are not followed.
+- Which changes ask for a fresh proof is listed under *Confirm it's you*. Replacing or clearing the secret, widening `events` to `*` and clearing the filter do not ask: that is deliberate, since none of them opens a channel to a new destination.
+
+#### The OAuth token endpoint (From 1.2)
+
+`POST /api/v1/auth/oauth/token` now works with standard client-credentials libraries unchanged. It stays the client-credentials endpoint (`grant_type` must be `client_credentials`; any other value is `400 unsupported_grant_type`).
+
+- **The body may be `application/x-www-form-urlencoded` (what RFC 6749 and every library send) or `application/json` (what 1.2 documented, still works).** Any other `Content-Type`, or none, is `415`. A form body used to be `400`.
+- **HTTP Basic** carries the client's authentication on the form branch (`client_id:client_secret`, each half form-decoded; a malformed header is `401 invalid_client` with `WWW-Authenticate: Basic realm="go-help-desk"`). A `client_secret` in the body beside it is `400 invalid_request`, and so is a `client_id` that differs from Basic's. **On the JSON branch an `Authorization` header is ignored**, so a proxy that guards the site with Basic and adds the header to every request does not break a 1.2 client that sends its credentials in the body. A proxy that adds its own Basic header to every request therefore breaks a client that posts a **form** with its credentials in the body (the header is read as the client's credentials and refused); send that client's credentials as JSON, or do not put Basic auth in front of the token endpoint.
+- A form field sent twice is `400 invalid_request`; a form over 64 KiB is `413 request_too_large`; credentials in the query string are ignored.
+- **`scope` is honoured**: a space-separated list that must be a subset of the client's scopes (`400 invalid_scope` naming the first that is not), and the token then carries only those. Without it the token carries all of them. A client that sent a `scope` 1.2 ignored now gets a narrower token or a `400`. The response adds `scope` and sends `Cache-Control: no-store` and `Pragma: no-cache`.
+- **A client whose service user is disabled or deleted is refused at issuance** (`401 invalid_client`, "this client is switched off"), after the secret is checked, instead of being handed a token every request then refuses.
+- A failure to look the client up is a `500`, not a `401`: an outage must not look like a revoked secret.
+- Every issuance records `last_used_at` (at most once a minute per client).
+- There is **no failure limit** on this endpoint, deliberately: secrets are 256 random bits compared through SHA-256, and a per-address or per-client bucket would let one caller stop every integration's token refresh.
+
+#### Client addresses and rate limits (From 1.2; the variables are new)
+
+- **`TRUSTED_PROXIES`** (see *New Environment Variables*). **List only your own proxies**, or those whose clients you do not trust to name an address. With it empty, nothing changes: every address-keyed limit sees the connecting address, which behind a reverse proxy is the proxy, so every visitor shared one bucket per route and one client could stop signup, guest submission and password reset for everyone. With it set, the server reads `X-Forwarded-For` (every line of the header, from the right, skipping your proxies) to find the real client. An entry with a port (`1.2.3.4:5678`) or in brackets (`[2001:db8::1]:443`) is read correctly. Only `X-Forwarded-For` is read.
+- **`ACTOR_RATE_LIMIT_PER_MINUTE`** (see *New Environment Variables*): a per-person limit on writes. A **bulk script that writes more than 300 times a minute through one account needs it raised or set to 0.**
+- **New address limits:** `GET` and `POST /auth/verify-email` are limited per address (`429 rate_limited` with `Retry-After`; the same figure as the other forms, `AUTH_RATE_LIMIT_PER_MINUTE`), and `POST /me/reauth` shares the change-password budget. `GET /auth/oidc/login` has **no** per-address limit: it is every OIDC user's sign-in and would refuse a whole organisation behind a NAT.
+
+#### First-run setup, signup links and password reset (From 1.2)
+
+- **Setup is one transaction.** Two `POST /setup` requests at the same moment make one administrator; the other gets `409 already_configured`. A failed setup leaves nothing behind.
+- **`SETUP_TOKEN` (optional).** With it set, `POST /api/v1/setup` needs the same value in `setup_token` (or answers `403 setup_token_invalid`), `GET /api/v1/setup/status` reports `token_required: true` and the setup page asks for it. **A script that creates the first administrator must send it when it is set.** **The server refuses to start with a `SETUP_TOKEN` shorter than 16 characters.** Unset, setup is as before: whoever reaches the port first becomes the administrator, so finish setup before you expose an unconfigured instance.
+- **A signup link is a 256-bit token, stored only as a hash** (migration 000073). It is made when the mail is sent, and asking for a new link (or a worker retry) stops the older one at once. A script that read `pending_registrations.token` reads `NULL` for every signup made after the upgrade; the token exists only in the mail. **Links mailed before the upgrade keep working for their 24 hours**, through a fallback that is removed after 2027-01-31.
+- **`GET` and `POST /auth/verify-email` are limited per address** (above).
+- **Password reset.** A made-up reset link is refused before the password is hashed. No change for a real link.
+- **SAML.** Identity-provider metadata fetched from a URL is refused over **4 MiB**, with an error naming the limit.
+
+#### Headers (From 1.2)
+
+- **`Cache-Control: no-store`** on every `/api/`, `/mcp` and `/oauth/` response unless the handler sets its own (the logo keeps five minutes). An attachment download is `private, no-cache` instead of `private, max-age=3600`, so a person whose access was removed is not served the file from cache for an hour.
+- **HSTS** (`max-age=31536000`) on every response, the web page included, when `BASE_URL` is `https`.
+- **The session cookie value is no longer written to the debug log.**
+- A stale `ohd_session` cookie in a browser that skipped 1.2 is harmless and expires by itself; the code that cleared it is gone.
+
+#### New security warnings
+
+`GET /api/v1/admin/security-warnings` gains two arrays, always present:
+
+- `origin_refused`: up to five origins refused in the last 24 hours, each `{received, kind, count, last}` where `kind` is `origin` or `fetch_site` (a `Sec-Fetch-Site` of `cross-site` or `same-site`). It is what the server received, not something it verified, kept in memory per process (a restart clears it).
+- `webhook_short_secret`: hooks whose stored secret is under 16 characters, each `{id, host}`.
+
+#### Fields the API refuses from now on, and fields it still ignores (From 1.2)
+
+Because the decoder refuses unknown fields, the ones below are listed so a script knows which side it is on.
+
+- **Refused (`400 unknown_field`), because ignoring them hid a mistake:** an unknown email-preference switch on `PATCH /me/email-preferences`; recipient fields (`to`, `recipient`, `email`) on the email-template test send; `theme` on an administrator's `PATCH /admin/users/{id}` (a person's own choice); any key but `theme` on `PATCH /me/appearance`; `revoke_api_keys` on a person's own `PATCH /me/password` (it belongs to the administrator's reset); `expires_at` on `POST /admin/oauth-clients` (a client has no expiry).
+- **Still accepted and ignored** (declared so a form or documented behaviour does not become a `400`): the signup form's `password` and `display_name`; the guest create form's `priority`, `type_id` and `item_id` (where the catalogue rules do not read them) and the guest reply's `internal`; a `category_id` in the body of `PATCH /admin/categories/{id}/types/{typeId}` and a `type_id` in the body of the matching item `PATCH`.
+- An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
+- **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH` and no idempotency key on creates.
+
+#### Migrations in this release (000072 to 000074)
+
+- **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
+- **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
+- **000074 `oauth_clients_last_used`**: adds the nullable `oauth_clients.last_used_at`. The down drops it.
+
+**The newest migration in 1.3.0 is 000074** (the startup log says `database migrated from 21 to 74`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+
 ### Nobody Can Newly File Into an Archived Category, Type or Item (#421)
 
 Previously the server let staff and administrators create tickets under, and reclassify tickets into, categories and types an administrator had archived, and never checked items for anybody. That is reversed: **nobody, staff and administrators included, can newly pick an archived category, type or item.**
@@ -66,11 +358,11 @@ Failed sends are retried for about an hour (a template error is not retried) and
 
 These come with the new staff API key feature (see *Staff Can Create Their Own API Keys (#450)* under New features).
 
-- **API keys can no longer create API keys. This breaks scripts that use a key to make keys.** Only a signed-in administrator (or, for their own, signed-in staff) creates a key. `POST /api/v1/admin/api-keys` called with an API key now answers 403 `session_required`; an OAuth client answers 403 `forbidden`. A script that rotated its own key by calling this route with the old one must be changed: create the next key in the web UI (or through a signed-in session) instead. Listing and revoking keys with a key still works, but a key now lists and revokes only itself (see Security). **The same goes for OAuth clients:** `POST /api/v1/admin/oauth-clients` called with an API key now answers 403 `session_required` (an OAuth client, 403 `forbidden`); create clients in the web UI. A key can still list and delete clients.
+- **API keys can no longer create API keys. This breaks scripts that use a key to make keys.** Only a signed-in administrator (or, for their own, signed-in staff) creates a key. `POST /api/v1/admin/api-keys` called with an API key now answers 403 `session_required`; an OAuth client answers 403 `forbidden`. A script that rotated its own key by calling this route with the old one must be changed: create the next key in the web UI (or through a signed-in session) instead. Listing and revoking keys with a key still works, but a key now lists and revokes only itself (see Security). **The same goes for OAuth clients:** `POST /api/v1/admin/oauth-clients` called with an API key now answers 403 `session_required` (an OAuth client, 403 `forbidden`); create clients in the web UI. A key can still list clients; since the API hardening above it can no longer delete one (`DELETE /admin/oauth-clients/{id}` is session only).
 - **API keys and OAuth clients can no longer write users, or change group membership. This breaks scripts that do.** Keys may only READ users. These now answer 403 `session_required` for an API key (403 `forbidden` for an OAuth client): `POST /api/v1/admin/users`, `PATCH /api/v1/admin/users/{id}`, `DELETE /api/v1/admin/users/{id}`, `POST /api/v1/admin/users/{id}/password`, `POST` and `DELETE /api/v1/admin/groups/{id}/members…` and `POST` and `DELETE /api/v1/admin/groups/{id}/scopes`. That covers provisioning scripts (create), offboarding scripts (disable, delete, remove from groups), directory sync (rename, email, role, group membership), password and MFA resets, and anything that gives a group access to categories. What to do instead: an administrator signed in through the web UI makes the change, or use single sign-on just-in-time provisioning (SAML or OIDC creates the account at first sign-in; note it creates only requester-role accounts, so staff still need a signed-in administrator to promote them). Listing users and groups with a key is unchanged. Why: a key that can write a user can make itself a person: set a password, promote an account it knows the password of, or re-address an account for a reset link, then sign in and create API keys that outlive the key.
 - **Maximum lifetime: this changes `POST /admin/api-keys` for existing scripts.** While the limit is a number of years, `expires_at` is now **required** (400 `expires_at_required`) and may be no later than that many years from now (400 `expires_at_too_far`). A script that creates keys without `expires_at` needs to send one, or an administrator must choose Never. Keys made before the upgrade keep working. The limit is applied when a key is created, not when it is used.
-- **Three more settings are session-only:** `ticket_scope_enforced`, `auto_assign_group_id` and `auto_assign_user_ids` now answer 403 `session_required` to an API key or OAuth client, because they decide who sees and who is handed tickets. A script that sets them with a key must be changed to a signed-in administrator's change.
-- **Webhooks made by a key stop when the key does.** A webhook that an API key created before 1.3.0 is paused once that key is revoked or has expired: it shows as Paused (with the reason) on Admin → Webhooks and receives nothing until a signed-in administrator clicks Re-approve (`POST /api/v1/admin/webhooks/{id}/reapprove`, session only) or changes its URL. Webhooks that exist today, and any made or last re-pointed in the web UI, are not tied to a key and are unaffected. A key whose owner is disabled or deleted counts as gone too. Since 1.3.0 a key can no longer create or edit a webhook at all (403 `session_required`, including a paused one, which used to answer 403 `webhook_paused`), so a script cannot make new ones that carry this tie: an administrator makes them in the web UI.
+- **Three more settings are session-only:** `ticket_scope_enforced`, `auto_assign_group_id` and `auto_assign_user_ids` now answer 403 `session_required` to an API key or OAuth client, because they decide who sees and who is handed tickets. A script that sets them with a key must be changed to a signed-in administrator's change. **The API hardening section above went further: no setting at all can be changed with a key or an OAuth client any more**, so this is now the rule rather than an exception, and the same goes for the statuses, the logo and icon and webhook creation and editing.
+- **Webhooks made by a key stop when the key does.** A webhook that an API key created before 1.3.0 is paused once that key is revoked or has expired: it shows as Paused (with the reason) on Admin → Webhooks and receives nothing until a signed-in administrator clicks Re-approve (`POST /api/v1/admin/webhooks/{id}/reapprove`, session only) or changes its URL. Webhooks that exist today, and any made or last re-pointed in the web UI, are not tied to a key and are unaffected. A key whose owner is disabled or deleted counts as gone too. Since 1.3.0 a key can no longer create or edit a webhook at all (403 `session_required`, including a paused one, which used to answer 403 `webhook_paused`), so a script cannot make new ones that carry this tie: an administrator makes them in the web UI. The tie now also breaks when the key's owner is demoted, disabled or deleted, and **re-enabling the owner no longer resumes the hook** (see *Keys follow their owner* in the API hardening section above).
 - **`users:write` is no longer offered.** The scope catalogue and the pickers leave it out, and a new key can no longer be given it (400 `invalid_scope`). Keys that already hold it keep it; it opens nothing, since keys can't write users.
 
 ### An IP Address, Single-Label or Non-ASCII `BASE_URL` Disables Passkeys (#494)
@@ -88,14 +380,14 @@ What to check: if your instance is on an IP or single-word host and you want pas
 These affect scripts and integrations that call the API. Four can make a request that used to succeed now fail:
 
 - **Reclassifying a Resolved or Closed ticket is `409 ticket_closed`.** See *Reclassifying a Ticket Re-matches Its SLA Policy and Is Audited*. Before, `PATCH /tickets/{id}` with `category_id`, `type_id` or `item_id` succeeded on a Closed ticket. Fix: reopen it first, or open a follow-up.
-- **Unknown settings keys are refused.** `PATCH /api/v1/admin/settings` with a key that is not a real setting now answers `400 unknown_setting`, names the key, and writes nothing (not even the valid keys in the same request). Before, any key was stored, so a typo such as `mfa_enabld` answered 204 and changed nothing. Fix: use the exact setting names from `GET /api/v1/admin/settings` (the `_set` presence flags are still refused with `readonly_setting`).
+- **Unknown settings keys are refused.** `PATCH /api/v1/admin/settings` with a key that is not a real setting now answers `400 unknown_setting`, names the key, and writes nothing (not even the valid keys in the same request). Before, any key was stored, so a typo such as `mfa_enabld` answered 204 and changed nothing. Fix: use the exact setting names from `GET /api/v1/admin/settings` (the `_set` presence flags are still refused with `readonly_setting`). Only a signed-in session can call this route at all now (see the API hardening section above), and rows that are not settings are no longer returned by `GET /admin/settings`.
 - **`POST /api/v1/tickets/{id}/resolve` with a body that is not valid JSON is `400`.** Before, it resolved the ticket and dropped the notes. An empty body still resolves with no notes.
 - **`GET /api/v1/auth/verify-email?token=` is `422 token_invalid` for an address that has since gained an account.** Before, it answered 200 and only the POST refused.
-- **`GET /api/v1/categories` (and its `/types` and `/items` children) is `403` for a half-signed-in session.** A session that still owes a second factor or a password change used to read the category list as if it were signed in; it now gets `403 mfa_required` or `403 password_change_required`, like every other route. Fully signed-in callers, API keys, OAuth tokens and anonymous guests (while guest submission is on) are unchanged.
+- **`GET /api/v1/categories` (and its `/types` and `/items` children) is `403` for a half-signed-in session.** A session that still owes a second factor or a password change used to read the category list as if it were signed in; it now gets `403 mfa_required` or `403 password_change_required`, like every other route. Fully signed-in callers and anonymous guests (while guest submission is on) are unchanged. API keys and OAuth tokens now need `tickets:read` for these three routes (see the API hardening section above).
 
 ### Webhook receivers (#448)
 
-Two changes can break a receiver. Retries, delivery ids and history are under Changed behaviour and New features.
+Two changes can break a receiver. A third change is additive: every signed delivery also carries a timestamped V2 signature, which a receiver should verify and then require (see *Webhook signatures: V2* in the API hardening section above, with receiver examples). Retries, delivery ids and history are under Changed behaviour and New features.
 
 #### The raw payload is now ids only
 
@@ -130,7 +422,7 @@ Before this release a guest could attach a file through `POST /api/v1/guest/atta
 - **Dependent on guest submission.** It only takes effect while guest submission is on.
 - **Per-file limit.** `guest_attachment_max_mb`, a slider that runs from 1 MB up to the per-file limit `attachment_max_mb` (25 MB by default, see *Administrators Can Set the Largest Upload (#673)* under New features), 5 MB by default. A guest is held to the lower of it and the per-file limit, and a value above the per-file limit is refused with `400` at save. Over the limit is `413 too_large`, and the message names the limit.
 - **Two more limits, with small defaults.** `guest_attachment_max_per_ticket` (1 to 50, default 5) caps the files guests can attach to one ticket, and `guest_attachment_uploads_per_hour` (1 to 30, default 3) caps uploads per guest link per hour. Over the cap is `409 guest_attachment_limit`; over the rate is `429 rate_limited` with `Retry-After`. Both are on the same settings page, under the switch. The rate is counted in the database per ticket, so a restart does not clear it and replicas share it (see *Rate Limits Are Kept in the Database*). A refusal decided before the scan (wrong type, too big) does not use up the guest's hour; anything decided after it (not an image, a malware verdict) or a server fault does. Refused attempts also share a fixed 20-per-hour budget per ticket.
-- **Session only.** All of these settings need a signed-in administrator; an API key or OAuth client sending either is refused with `403 session_required`.
+- **Session only.** All of these settings need a signed-in administrator; an API key or OAuth client sending either is refused with `403 session_required` (as is every other setting since the API hardening above).
 - **The guest page now has an Add files button** while the setting is on. Uploads get the same type, scanning and reputation rules as everyone else's, and are download-only. The submission form (`/submit`) has none: the link to attach from is emailed once the ticket exists.
 - **`GET /api/v1/site`** gains `guest_attachments_enabled` and, while it is on, `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket` and `guest_attachment_uploads_per_hour`.
 - **Migration 000054** (runs on start, nothing to do) adds `attachments.uploaded_by_guest`, default false, so the cap counts only guest uploads. Files guests attached before the upgrade are not counted toward it. The settings themselves need no migration; they are read with their defaults.
@@ -217,9 +509,11 @@ Now an API key lists and revokes **only itself**: not its owner's other keys and
 
 ### MCP: Requests From Another Origin Are Refused (#460)
 
+*Since the API hardening, the same check covers `/api/` as well and 403s name both origins: see *First: `BASE_URL` must be exactly the address people type* above.*
+
 Every MCP route (`/mcp`, `/mcp/sse`, `/mcp/message` and anything else under `/mcp/`) now answers `403 origin_not_allowed` when the request carries an `Origin` header that is not your `BASE_URL`'s origin, before authentication is looked at. Requests with no `Origin` header, which is what SDKs, editors and `curl` send, are unaffected.
 
-- A browser-based MCP client served from a different origin, or a reverse proxy that injects an `Origin` header, is now refused. Serve the client from `BASE_URL`'s origin or stop the proxy adding the header.
+- A browser-based MCP client served from a different origin, or a reverse proxy that injects an `Origin` header, is now refused. Serve the client from `BASE_URL`'s origin or stop the proxy adding the header. A `BASE_URL` that is not the address people type refuses every browser write, sign-in included (see above).
 - 1.1.1 to 1.2.x accepted these requests on the SSE routes. This closes a path by which a web page on a sibling site could act through a signed-in user's session cookie. Upgrade if you expose MCP over SSE.
 - A `BASE_URL` with a non-ASCII host does not stop the server: passkeys are turned off (see the passkeys section under Breaking changes). Write it in punycode if you want them. Browser requests to the MCP routes that carry an `Origin` are refused (`403 origin_not_allowed`) while `BASE_URL` has a non-ASCII host, because no origin can be built from it; requests with no `Origin` header are unaffected.
 
@@ -296,18 +590,18 @@ What to check: any script that pastes command output, a log or a stack trace int
 
 ### Staff Can Create Their Own API Keys (#450)
 
-API keys can now be made by staff, issued by an administrator on a staff member's behalf, and every new key has a maximum lifetime. **Two new settings**, both under Admin → System → Authentication → API keys and both session only (an API key or OAuth client cannot change them):
+API keys can now be made by staff, issued by an administrator on a staff member's behalf, and every new key has a maximum lifetime. **Two new settings**, both under Admin → System → Authentication → API keys and both session only (an API key or OAuth client cannot change them) and **both ask for a proof of identity from the last 15 minutes** (see *Confirm it's you* in the API hardening section above):
 
 | Setting | Key | Default | Values |
 |---|---|---|---|
 | Staff may create their own API keys | `staff_can_create_api_keys` | off | true / false |
 | Longest an API key may live | `api_key_max_lifetime_years` | 2 | integer 1 to 5 (years), or `-1` for Never; the settings page shows a slider with those six stops and a red warning above 2 |
 
-- **Who:** administrators always. Staff only while the first setting is on. Requesters never own keys: `/me/api-keys` is 403 for them and an administrator cannot issue one for them (400 `requester_cannot_own_key`). There is no per-user permission.
+- **Who:** administrators always. Staff only while the first setting is on. Requesters never own keys: they cannot create one, and an administrator cannot issue one for them (400 `requester_cannot_own_key`). Since the API hardening above, a requester can still **list and revoke** a key left on their account (`GET /me/api-keys`, `DELETE /me/api-keys/{id}`), and the upgrade deletes the keys requesters already hold. There is no per-user permission.
 - **Turning staff creation off** only stops new keys. Keys that already exist keep working, and staff can still list and revoke their own.
 - **Where:** Account → API keys (list, create with an expiry, revoke), and `GET/POST /api/v1/me/api-keys`, `GET /api/v1/me/api-keys/scopes`, `DELETE /api/v1/me/api-keys/{id}`. Session only: an API key or OAuth client gets 403 `session_required`, so a key cannot create more keys.
 - **Issuing on behalf:** `POST /api/v1/admin/api-keys` takes an optional `user_id`, from a signed-in administrator only. They can issue for a staff member or for themselves. Not for another administrator (400 `cannot_issue_for_administrator`), a requester, or a service account (400 `service_account_cannot_own_key`). Responses now include `user_id` and `created_by`.
-- **Changing someone's role keeps their keys.** A key acts within its owner's current role. Promoting a staff member who holds an administrator-issued key leaves an administrator holding it; revoke it if that is not wanted.
+- **Changing someone's role no longer keeps all their keys (changed by the API hardening above).** Demoting deletes the keys the new role could not hold, and disabling or deleting the account deletes all of them; re-enabling brings none back. A promotion deletes nothing of a key whose scopes are in the vocabulary. An account holds at most 25 keys and a name is 1 to 100 characters (see *Keys follow their owner*).
 - **A key's scopes never exceed its owner's role.** Staff keys can carry `tickets:read|write`, `groups:read` and `requester_search:read` (`audit:read` is administrators only, and `users:read` is no longer offered: its one staff route, the requester lookup, is session-only); an administrator's any scope. Anything else is 400 `invalid_scope`, on both routes. `GET /api/v1/admin/scopes?role=staff` lists what a staff key may carry.
 - **Marked for rotation:** both key lists carry `beyond_limit`. A key with no expiry, or one beyond the current limit (for example after the limit is lowered), is shown as "No expiry (longer than the current limit)" so it can be rotated.
 - **Password reset can revoke keys:** `POST /api/v1/admin/users/{id}/password` takes `revoke_api_keys` (default false); the admin form has "Also revoke this person's API keys", unticked. It deletes every key the account owns and audits the count; if the keys cannot be revoked after the password was reset, the answer is 500 `keys_not_revoked` ("The password was reset, but the API keys were NOT revoked."). A person's own password change, a password reset by email ("Forgot password", #451), `server unlock` and `server reset-factors` never touch keys.
@@ -322,7 +616,7 @@ Until now the largest file anyone could attach was 25 MB, fixed in the code. It 
 
 - **Default and bounds:** 25 by default, an integer from 1 to 100 (megabytes). Anything else, including null, a string and a fraction, is refused with `400 bad_request`, and nothing is stored.
 - **Where:** Admin → System → File Attachments, the *File size* section, under the label *Largest file anyone may attach*. It applies to every upload: staff, requesters and guests.
-- **Session only:** an API key or OAuth client sending it is refused with `403 session_required`, as for `attachment_allowed_types`.
+- **Session only:** an API key or OAuth client sending it is refused with `403 session_required`, as for `attachment_allowed_types`. Since the API hardening above, `attachment_allowed_types` and the other three upload-safety settings (`attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`) and `attachment_scan_address` also ask a session for a proof of identity from the last 15 minutes (`403 reauth_required`).
 - **Guests:** `guest_attachment_max_mb` can never be above it, so saving a guest value above the limit is refused with `400`. Lowering the limit below a guest value already stored is accepted; the guest is held to the new limit until one of the two settings changes.
 - **Clients:** `GET /api/v1/me` carries `attachment_max_bytes`, the limit in bytes, for every signed-in person, so a client can refuse an oversize file before sending it. The login response does not carry it. A guest reads the effective limit from `GET /api/v1/site`, as `guest_attachment_max_bytes`.
 - **Virus scanner:** the shipped `clamav/clamav:stable` image accepts up to 100 MB as it stands (`StreamMaxLength` and `MaxFileSize` are 100M, `MaxScanSize` 400M), so no clamd change is needed. A clamd older than 0.105 (25M limits), or one with `StreamMaxLength` or `MaxFileSize` lowered, needs both of those at least the new limit. Two cases go wrong, and they differ. A file over `StreamMaxLength` is not scanned: the upload is `503` under `required` scanning and stored unscanned under `permissive`. A file over a lowered `MaxFileSize` that still fits `StreamMaxLength` is skipped and answered clean, so it is stored as clean under either policy; set `AlertExceedsMax yes` and clamd reports it as found, and the upload is refused.
@@ -356,7 +650,7 @@ Three new switches decide what someone who is not staff sees of the Category > T
 - **Creating a ticket** uses a level only if the caller may see it; otherwise `type_id` or `item_id` is ignored, as before. When used, the chain is checked before a tracking number is spent (`400`: the item belongs to the type and the type to the category, nothing archived).
 - **Follow-ups keep what was chosen.** A requester's follow-up of a closed ticket keeps the Type and, while Items is visible to them, the Item; a guest's keeps the Type while guests are shown types (and the Item while shown items) and goes to the same queue. A level archived since is not refused: the follow-up keeps the deepest level still active, silently. Otherwise they are filed as before.
 - **Guests and registered users are separate settings.** Show Items to guests on with Show Items to registered users off means a registered user can sign out and read the item list. This is deliberate.
-- **Session only.** All three settings need a signed-in administrator; an API key or OAuth client sending one gets `403 session_required`.
+- **Session only.** All three settings need a signed-in administrator; an API key or OAuth client sending one gets `403 session_required` (every setting is session only since the API hardening above).
 - **API (additive):** `GET /api/v1/site` gains `guests_show_types` and `guests_show_items` (always present; the effective values), and `GET /api/v1/me` gains `can_choose_item`. Webhook payloads and Slack or Teams messages are staff-facing and unchanged, and no email to a requester or guest names a type or item.
 
 ### Site icon and home screen (#708)
@@ -371,7 +665,7 @@ Under **Admin → System → Branding** an administrator can upload one square i
 - **Installed icons do not update on iPhone.** An icon already added to an iPhone home screen keeps the old picture for good; on Android it updates later, on the phone's own schedule. Changing or removing the icon changes the browser tab and every home screen added afterwards.
 - **Where it is stored.** Unlike the logo, which is a file on the attachments volume, the icon is kept in the database (the master image, the generated files and the colour), so `pg_dump` and a restore carry it and every replica serves the same files. The home screen name is a setting (`site_short_name`, at most 30 characters, empty means the site name) and is in the settings table like the others.
 - **Migration 000070** creates the tables `site_icon` and `site_icon_files`. They start empty, no existing table changes, and it is safe to apply on a running instance.
-- **API (additive).** `GET`, `POST`, `PATCH` and `DELETE /api/v1/admin/settings/icon` (administrators; an API key or OAuth client with the settings scope may call them, as for the logo) and the public `GET /api/v1/branding/icons/{file}`. Changes to the icon are written to the audit log as `site_icon_uploaded`, `site_icon_background_changed` and `site_icon_removed`. `GET /api/v1/site` is unchanged.
+- **API (additive).** `GET`, `POST`, `PATCH` and `DELETE /api/v1/admin/settings/icon` (administrators, **in a signed-in session only**: an API key or OAuth client gets `403 session_required` whatever scopes it holds, as for the logo, since the API hardening above) and the public `GET /api/v1/branding/icons/{file}`. Changes to the icon are written to the audit log as `site_icon_uploaded`, `site_icon_background_changed` and `site_icon_removed`. `GET /api/v1/site` is unchanged.
 
 ### Administrators Can Edit the Wording of the Emails (#158)
 
@@ -380,7 +674,7 @@ Under **Admin → System → Email → Templates** an administrator edits the su
 - **Still no ticket content.** A template may hold only words, `{{.Name}}` for a value the template has, and `{{if .Name}}...{{else}}...{{end}}`. The ticket emails can print the tracking number and the ticket link, the six SLA alert emails (#670) also a status phrase (`SLAStatus`, one of eight fixed phrases such as "Response breached; resolution at risk", never text anyone typed), the verification and reset emails their link, the header and footer the help desk's name. Anything else is refused with its line and column. Each mail must print its link outside any `if`, because a guest's link is replaced each time.
 - **Limits:** body 8 KiB, subject 200 bytes on one line.
 - **An edit that stops working fails the mail.** If a later upgrade makes a saved edit invalid, the mail that uses it fails at once with no retries; it is not replaced by the shipped text. Administrators see a red notice per template with **Revert to default** and **Edit**, and the list is in `email.broken_templates` of `GET /api/v1/admin/security-warnings`. Mail that failed before the revert is not sent again.
-- **Session only.** The routes under `/api/v1/admin/email-templates` need an administrator in a browser session; an API key or OAuth client gets `403`.
+- **Session only.** The routes under `/api/v1/admin/email-templates` need an administrator in a browser session; an API key or OAuth client gets `403`. Saving a template (`PUT /admin/email-templates/{name}`) also asks for a proof of identity from the last 15 minutes (see the API hardening section above).
 - **Test send** goes to the signed-in administrator's own address only, at most 5 every 10 minutes.
 - **Migration 000057** creates the table `email_template_overrides`, one row per edited template. It adds no column to an existing table and is safe to apply on a running instance.
 - **Migration 000058** adds the nullable column `email_template_overrides.html`. NULL means no HTML part, so no email changes until an administrator saves some HTML. It is safe to apply on a running instance.
@@ -579,6 +873,26 @@ Admin, OAuth clients, **Rotate secret** (or `POST /api/v1/admin/oauth-clients/{i
 ### New Environment Variables (Compose-Forwarded)
 
 The following variables are now honoured when set in `docker/.env`. They are automatically forwarded to the app container and have sensible defaults in Docker Compose:
+
+#### `TRUSTED_PROXIES` (API hardening)
+
+- **Default**: empty.
+- **Description**: A comma-separated list of addresses and CIDR ranges of **your own** reverse proxies (`10.0.0.1,192.0.2.0/28`). When the connecting address is in the list, the client's address is taken from `X-Forwarded-For` (every line of the header, read from the right, skipping your proxies; an entry with a port or in brackets is read correctly). Every address-keyed limit (signup, guest forms, forgot password, verify-email) then counts real clients. Only `X-Forwarded-For` is read.
+- **Impact**: **List only your own proxies.** A range broad enough to include clients lets those clients name any address they like. An invalid entry stops the server at start, naming it. With it empty, nothing changes and behind a proxy every visitor shares one bucket per route.
+
+#### `ACTOR_RATE_LIMIT_PER_MINUTE` (API hardening)
+
+- **Default**: `300`. `0` turns it off; a negative value stops the server at start.
+- **Description**: The most authenticated writes (every method but `GET`, `HEAD` and `OPTIONS`) and MCP calls one account may make a minute. Each account has **two buckets of this size**: one for its browser session and one shared by all its API keys and OAuth connections, MCP included, so a leaked key cannot stop its owner from signing out or revoking it, and twenty-five keys are not twenty-five budgets. A refused request counts. A half-signed-in session is not counted.
+- **Impact**: **A bulk script that writes through one account more than 300 times a minute gets `429`.** Raise the figure or set `0`.
+
+#### `SETUP_TOKEN` (API hardening)
+
+- **Default**: unset.
+- **Description**: When set, first-run setup (the `/setup` page and `POST /api/v1/setup`) needs this value (`setup_token`), so whoever reaches an unconfigured instance first cannot become the administrator without it. **At least 16 characters: the server will not start with a shorter one.** Use a long random value (`openssl rand -hex 24`).
+- **Impact**: Unset, setup works as before. `GET /api/v1/setup/status` reports `token_required`.
+
+(`OAUTH_RATE_LIMIT_PER_MINUTE` belongs to the OAuth authorization-code work in a later release and is not part of this one.)
 
 #### `AUTH_RATE_LIMIT_PER_MINUTE`
 
@@ -1061,15 +1375,15 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 71`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. 71 is the newest migration listed in these notes (the dark mode choice); features still to land, such as the CC recipients, will add migrations and move this number up before release.
-- `database schema at 71, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 74`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. 74 is the newest migration listed in these notes (the OAuth client last-used column); features still to land will add migrations and move this number up before release.
+- `database schema at 74, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
 ## Upgrade steps
 
-1. **Take a database backup.** If the server generates its JWT signing key (`JWT_SECRET` unset, shorter than 32 bytes, or an example value), the key is stored in the database, so every backup contains it: protect backups accordingly.
-2. **Check your scripts and receivers against Breaking changes.** In particular: anything that uses an API key to create keys or OAuth clients, write users or groups, set passwords or change emails; any key-creating script that sends no `expires_at`; any raw-JSON webhook receiver that reads more than ids; any SMTP setup that sends a password without TLS or sets `SMTP_USER` against a server with no AUTH; any script that files or reclassifies tickets into an archived category, type or item; any script that creates tickets in a category with a required custom field, or attaches one field at more than one level of a category.
+1. **Check `BASE_URL`, then take a database backup.** `BASE_URL` must be exactly the address people type in the browser, or every browser write is refused, sign-in included (see *API hardening* at the top of Breaking changes). Have every administrator who signs in only through single sign-on add an authenticator app or a passkey **before** you upgrade, and run the pre-upgrade key query from *Keys follow their owner*. Stop every 1.2 replica before the first 1.3.0 one starts. **Take a database backup.** If the server generates its JWT signing key (`JWT_SECRET` unset, shorter than 32 bytes, or an example value), the key is stored in the database, so every backup contains it: protect backups accordingly.
+2. **Check your scripts and receivers against Breaking changes.** In particular: any POST with a JSON body that does not send `Content-Type: application/json`, any misspelt field; any cookie-jar script that runs more than 15 minutes (call `POST /api/v1/me/reauth` first); anything that uses an API key to change settings, statuses, the logo, plugins, OAuth clients or webhooks; any webhook receiver that should verify the V2 signature and then require it; anything that uses an API key to create keys or OAuth clients, write users or groups, set passwords or change emails; any key-creating script that sends no `expires_at`; any raw-JSON webhook receiver that reads more than ids; any SMTP setup that sends a password without TLS or sets `SMTP_USER` against a server with no AUTH; any script that files or reclassifies tickets into an archived category, type or item; any script that creates tickets in a category with a required custom field, or attaches one field at more than one level of a category.
 3. **Staff email:** on an upgraded install, staff email starts switched off for everyone (migration 000052); turn it on under Admin → System → Email → Notifications when ready. SLA alert mail and SLA webhook events also start off (migration 000067): turn on **SLA alerts** under Admin → System → Email → Notifications when your receivers and staff are ready (see *SLA Breach and At-Risk Alerts (#670)*).
 4. **Restart on 1.3.0** (`docker compose up -d` from the `docker/` directory). Migrations run automatically at start-up, in number order.
 5. **After the first start:** on a database with many replies, reply search comes on by itself when the background fill and index build are done (see *Search Can Include Replies (Migration 000062)*); OAuth clients fetch a new access token once if the JWT key was replaced; give each OAuth client a group before turning ticket scope enforcement on; tell people who rarely sign in that passwords on an old hash must be reset within 30 days of the first start of 1.3.0 (administrators are exempt).
@@ -1082,7 +1396,9 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 
 **Migrations 000066 to 000069** are the passkey policy (#616), the SLA alerts (#670), the dashboard's resolved-date index (#675) and the CTI descriptions, in that order. **Migration 000071** is the dark mode choice (#709: `users.theme`, a column with a default, no row rewritten, safe to apply on a running instance); it comes after the migrations before it in the same way. Land them in that order: the migration runner never applies a version below the one a database is already at, so a migration that lands later under a lower number than one already applied is skipped.
 
-**Migration 000070** creates the site icon tables (#708; see *Site icon and home screen (#708)*). Features still to land will add migrations after it, so the newest number here is not final until release.
+**Migration 000070** creates the site icon tables (#708; see *Site icon and home screen (#708)*).
+
+**Migrations 000072 to 000074** are the API hardening: 000072 deletes the API keys of deleted, disabled and requester owners and writes an audit entry per account (irreversible; run the query in *Keys follow their owner* first), 000073 stores signup-link tokens hashed (stop every 1.2 replica before migrating; its rollback deletes the pending signups made since), and 000074 adds `oauth_clients.last_used_at`. **The newest migration in 1.3.0 is 000074.** Features still to land will add migrations after it, so the newest number is not final until release. The runner never applies a version below the one a database is already at: a beta database that saw other numbers for the same features must be rebuilt.
 
 A database that ran a 1.3.0 beta build containing `000046` before `000043` to `000045` were merged would skip them: see *Ticket Followers (#441)*.
 
@@ -1098,7 +1414,7 @@ Migrations are forward-only as far as the server is concerned: it never runs one
 
 - **Postgres is published on every network interface.** 1.2.0's Compose file publishes the database as `5432:5432` with the password `helpdesk`. Docker handles a published port before the host firewall sees it, so closing the port in `ufw` or `firewalld` does not protect it. 1.3.0 binds it to `127.0.0.1`. **The procedure below edits 1.2.0's Compose file to bind it to loopback and checks the result before it starts anything; do not skip that step.**
 - Attachments: the download route refusing a request that is going to be rendered (`Sec-Fetch-Dest`), which is what stops an uploaded file being shown on the help desk's own origin.
-- **API keys:** the restrictions in *Staff Can Create Their Own API Keys* (a key can create keys and OAuth clients again, write users and group membership, and change the settings that decide who sees tickets), the expiry every new key needed, and the fix that stopped a key deleting another administrator's key.
+- **API keys:** the restrictions in *Staff Can Create Their Own API Keys* (a key can create keys and OAuth clients again, write users and group membership, and change the settings that decide who sees tickets), the expiry every new key needed, and the fix that stopped a key deleting another administrator's key. Also the API hardening: 1.2.0 has no origin check on `/api/` (a page on a sibling site can post with a signed-in person's cookie), no fresh-proof rule for making credentials, lets a key change any setting, create webhooks and delete OAuth clients, signs webhooks over the body alone, has no webhook address range check for 6to4 or Teredo, and keeps signup links unhashed.
 - SAML: hand-over cookies that can only be used once.
 - MCP: the `Origin` check, the 1 MiB request cap and the binding of an SSE session to the credential that opened it.
 - Others listed in these notes, among them the bcrypt cost, the 72-byte password limit, the 5-minute limit on a half-signed-in session, and the `404` for a ticket you may not see.
@@ -1124,6 +1440,9 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **Edited email wording** (000057, 000058): the table `email_template_overrides` is dropped, so every edited email, the shared header and footer, and every HTML part go back to the shipped text. The text of each save, HTML included, stays in the `audit_log` table. 1.2.0 has no audit page, so after a rollback it can be read only with SQL; it shows in the Audit Log again after you upgrade again. Rolling back 000058 alone drops only the HTML parts.
 - **Retired custom-field options** (000059): the down migration is `DROP COLUMN` on `custom_field_defs.retired_options`, so the retired options are lost. `options` never held them, so each ends up in neither list. The tickets that hold one keep their value and keep showing it. After you upgrade again the option is still in neither list: setting a ticket to it is refused (`400 bad_request`, "not a valid option"), the same as for a value left behind by removing an option under 1.2.0. Add its text back to the field's options if you want it offered again. The audit entry for the retirement stays in the `audit_log` table (1.2.0 has no audit page).
 - **Custom fields offered to guests** (000065): the down migration is `DROP COLUMN` on `custom_field_assignments.visible_to_guests`, so every choice of which fields guests are offered is lost. 1.2.0 offers guests none, and the tickets already filed keep their values. After you upgrade again every attachment is off, and each field must be offered again. The same down migration drops `custom_field_defs.max_length`, so the administrators' own limits on a value are lost and each field goes back to its type's. The audit entries that recorded the choices stay in the `audit_log` table. **Long custom-field values are cut** (also 000065): the same down migration puts back the index `(field_def_id, value)`, which cannot hold a value over about 2,704 bytes. So **any value over 2,600 bytes is first cut to its first 650 characters** (at most 2,600 bytes). That includes values the old index could hold only because they compress well (a long run of one character, say): 1.2.0 stored those, and the down migration cuts them too, because the check is on length, not on whether the old index would have accepted the value. The cut text is lost for good. Values of 2,600 bytes or fewer are not touched. Upgrading again does not bring the cut text back.
+- **API keys deleted by the upgrade** (000072): the down migration does nothing. The keys of deleted, disabled and requester owners that 000072 removed are not restored (a key is stored only as its hash); the `api_keys_revoked` audit entries it wrote stay in `audit_log`. Issue new keys.
+- **Pending signups made since the upgrade** (000073): the down migration deletes every pending signup made since the upgrade (the rows with no old-style `token`), because the 1.2.0 column cannot hold them; those people sign up again. Signup links mailed under 1.3.0 stop working. Accounts already verified are not affected. Stop 1.3.0 before you run it, and note that a 1.2 process cannot read a pending signup written by 1.3.0.
+- **OAuth client last-used** (000074): `oauth_clients.last_used_at` is dropped, so the "Last used" column starts again at "Never used" after you upgrade. Nothing else changes.
 - **Used SAML hand-over cookies** (000035): the table `spent_saml_handovers` is dropped. It holds only short-lived replay-protection rows, and 1.2.0 does not make those cookies single-use.
 - **Rate-limit counters** (000063): the table `rate_limit_counters` is dropped, so every limit starts again with a full budget. Nothing else is stored in it, and 1.2.0 counts in memory.
 - **Ticket list indexes** (000060, 000061): the four indexes `tickets_updated_at_idx`, `tickets_guest_name_trgm_idx`, `tickets_guest_email_trgm_idx` and `tickets_type_id_idx` are dropped. Nothing is lost, and 1.2.0 has no query that uses them; upgrading again recreates them.
@@ -1135,7 +1454,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - Pending signups that 1.3.0 created without a name or password (000032, 000033).
 - **Which attachments a guest uploaded** (000054): `attachments.uploaded_by_guest` is dropped. The files stay; the record of who attached them is forgotten.
 
-**Not undone** (they repair or seed data and have no inverse; their `down` does nothing): `000028`, `000039`, `000052` and `000053`. The three staff-email overrides `000052` stored stay in the settings table, the settings `000067` wrote (`sla_alerts_enabled`, `staff_email_sla_override`) stay too, and the tickets `000053` returned to the queue stay unassigned. 1.2.0 never reads those settings. Settings rows 1.3.0 wrote stay in the table. Passwords hashed at the new cost still work on 1.2.0.
+**Not undone** (they repair or seed data and have no inverse; their `down` does nothing): `000028`, `000039`, `000052`, `000053` and `000072` (the API keys it deleted). The three staff-email overrides `000052` stored stay in the settings table, the settings `000067` wrote (`sla_alerts_enabled`, `staff_email_sla_override`) stay too, and the tickets `000053` returned to the queue stay unassigned. 1.2.0 never reads those settings. Settings rows 1.3.0 wrote stay in the table. Passwords hashed at the new cost still work on 1.2.0.
 
 **Rolling back to an older 1.3 build instead (one without SLA alerts).** The older build has no file for migration 000067 and, like 1.2, will not start on a database at that version, so the 000067 `down` file has to be run first. That step does not touch the notification queue, so SLA rows already queued reach the older build, which has no webhook name and no email template for them: the `sla.*` and `staff.sla_*` rows are dropped silently, no mail or webhook goes out, and SLA alerts stop. A hook on `*` never received them from that build, and a hook that names `sla.breached` or `sla.at_risk` keeps the name in its list but is sent nothing, because the older build discards any event it has no webhook name for before it looks at the hooks.
 
@@ -1218,4 +1537,4 @@ cd docker
 
 5. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 3, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 71`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 3, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 74`).
