@@ -163,6 +163,10 @@ func Load() (*Config, error) {
 		}
 	}
 
+	if cfg.ActorRateLimitPerMinute < 0 {
+		return nil, fmt.Errorf("ACTOR_RATE_LIMIT_PER_MINUTE must be 0 or more, not %d; 0 turns it off", cfg.ActorRateLimitPerMinute)
+	}
+
 	return &cfg, nil
 }
 

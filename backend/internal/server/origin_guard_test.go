@@ -143,6 +143,45 @@ func TestOriginGuard_MessageNamesBothOrigins(t *testing.T) {
 		}
 	})
 
+	// The default port is never shown: an operator reads this and edits BASE_URL
+	// to match, and "https://x:443" invites writing exactly that. The comparison
+	// stays on the canonical form, so both spellings still match.
+	t.Run("the default port is not shown", func(t *testing.T) {
+		for _, tc := range []struct{ base, want string }{
+			{"https://help.example.com", "https://help.example.com"},
+			{"https://help.example.com:443", "https://help.example.com"},
+			{"http://help.example.com:80/path", "http://help.example.com"},
+			{"https://help.example.com:8443", "https://help.example.com:8443"},
+			{"http://localhost:8080", "http://localhost:8080"},
+			{"https://[2001:db8::1]:443", "https://[2001:db8::1]"},
+			{"https://[2001:db8::1]:8443", "https://[2001:db8::1]:8443"},
+		} {
+			g := newOriginGuard(tc.base)
+			rec, _ := guardServe(g, "POST", "/api/v1/x", map[string]string{"Origin": "http://elsewhere:8080"})
+			if got, want := refusalMessage(t, rec), "configured as "+tc.want+". If"; !strings.Contains(got, want) {
+				t.Errorf("BASE_URL %q: message %q lacks %q", tc.base, got, want)
+			}
+			if got := g.accepted(); got != tc.want {
+				t.Errorf("BASE_URL %q: accepted %q, want %q", tc.base, got, tc.want)
+			}
+		}
+		buf := captureLog(t)
+		g := newOriginGuard("https://help.example.com:443")
+		guardServe(g, "POST", "/api/v1/x", map[string]string{"Origin": "http://elsewhere:8080"})
+		if !strings.Contains(buf.String(), "expected=https://help.example.com ") {
+			t.Errorf("the WARN record shows the default port:\n%s", buf)
+		}
+	})
+
+	t.Run("both spellings of the default port still match", func(t *testing.T) {
+		g := newOriginGuard("https://help.example.com")
+		for _, o := range []string{"https://help.example.com", "https://help.example.com:443", "HTTPS://Help.Example.com"} {
+			if _, reached := guardServe(g, "POST", "/api/v1/x", map[string]string{"Origin": o}); !reached {
+				t.Errorf("Origin %q was refused", o)
+			}
+		}
+	})
+
 	t.Run("a BASE_URL with no usable origin is named as it was written", func(t *testing.T) {
 		g := newOriginGuard("ftp://helpdesk.example.com")
 		rec, _ := guardServe(g, "POST", "/api/v1/x", map[string]string{"Origin": "https://helpdesk.example.com"})
@@ -258,4 +297,112 @@ func TestOriginGuard_SeenIsBounded(t *testing.T) {
 	if _, ok := g.seen["http://n0:1"]; ok {
 		t.Error("the oldest stayed")
 	}
+}
+
+// What the guard remembers is for an administrator's page, so it must not be
+// something a stranger can fill with text of their choosing or crowd out.
+func TestOriginGuard_RefusedListCannotBeCrowdedOrPoisoned(t *testing.T) {
+	newG := func() (*originGuard, *time.Time) {
+		g := newOriginGuard(guardBase)
+		now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+		g.now = func() time.Time { return now }
+		captureLog(t)
+		return g, &now
+	}
+	post := func(g *originGuard, hdr map[string]string) {
+		t.Helper()
+		if rec, _ := guardServe(g, "POST", "/api/v1/x", hdr); rec.Code != 403 {
+			t.Fatalf("%v: status %d", hdr, rec.Code)
+		}
+	}
+
+	t.Run("made-up origins cannot evict a genuine repeated one", func(t *testing.T) {
+		g, now := newG()
+		for i := 0; i < 3; i++ {
+			post(g, map[string]string{"Origin": "http://helpdesk:8080"})
+		}
+		for i := 0; i < 100; i++ {
+			*now = now.Add(time.Second)
+			post(g, map[string]string{"Origin": fmt.Sprintf("http://made-up-%d.example", i)})
+		}
+		got := g.recentRefusals(*now)
+		if len(got) == 0 || got[0].Received != "http://helpdesk:8080" || got[0].Count != 3 {
+			t.Fatalf("the genuine origin is not on top: %+v", got)
+		}
+		if n := len(g.seen); n > originSeenMax {
+			t.Fatalf("%d entries", n)
+		}
+	})
+
+	t.Run("only an origin is remembered, not any text", func(t *testing.T) {
+		g, now := newG()
+		for _, o := range []string{
+			"null", "https://reset-your-helpdesk.example/login", "Your help desk is moving, go to evil.example",
+			"http://user@evil.example", "javascript:alert(1)", "ftp://x", "http://" + strings.Repeat("a", 300) + ".example",
+		} {
+			post(g, map[string]string{"Origin": o})
+		}
+		post(g, map[string]string{"Sec-Fetch-Site": "made-up value"})
+		if got := g.recentRefusals(*now); len(got) != 0 {
+			t.Fatalf("remembered text that is not an origin: %+v", got)
+		}
+	})
+
+	t.Run("what is remembered says what kind it is, and is the canonical form", func(t *testing.T) {
+		g, now := newG()
+		post(g, map[string]string{"Origin": "HTTP://Helpdesk:8080"})
+		post(g, map[string]string{"Origin": "http://helpdesk:8080"})
+		post(g, map[string]string{"Origin": "https://other.example:443"})
+		post(g, map[string]string{"Sec-Fetch-Site": "cross-site"})
+		post(g, map[string]string{"Sec-Fetch-Site": "same-site"})
+		post(g, map[string]string{"Sec-Fetch-Site": "same-site"})
+		kinds := map[string]originKind{}
+		counts := map[string]int{}
+		for _, e := range g.recentRefusals(*now) {
+			kinds[e.Received], counts[e.Received] = e.Kind, e.Count
+		}
+		want := map[string]originKind{
+			"http://helpdesk:8080":       originKindOrigin,
+			"https://other.example":      originKindOrigin,
+			"Sec-Fetch-Site: cross-site": originKindFetchSite,
+			"Sec-Fetch-Site: same-site":  originKindFetchSite,
+		}
+		for k, v := range want {
+			if kinds[k] != v {
+				t.Errorf("%q: kind %q, want %q (have %v)", k, kinds[k], v, kinds)
+			}
+		}
+		if counts["http://helpdesk:8080"] != 2 || counts["Sec-Fetch-Site: same-site"] != 2 {
+			t.Errorf("spellings of one origin are one entry: %v", counts)
+		}
+	})
+
+	t.Run("a value that is not remembered is still logged once a minute, and the record is bounded", func(t *testing.T) {
+		buf := captureLog(t)
+		g := newOriginGuard(guardBase)
+		now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+		g.now = func() time.Time { return now }
+		count := func() int { return strings.Count(buf.String(), `msg="origin refused"`) }
+		for i := 0; i < 5; i++ {
+			post(g, map[string]string{"Origin": "not an origin"})
+		}
+		if n := count(); n != 1 {
+			t.Fatalf("%d records for one junk value in a minute, want 1:\n%s", n, buf)
+		}
+		for i := 0; i < 1000; i++ {
+			post(g, map[string]string{"Origin": fmt.Sprintf("junk %d", i)})
+		}
+		if n := count(); n > loggedMax {
+			t.Fatalf("a flood of distinct junk wrote %d records, want at most %d", n, loggedMax)
+		}
+		if len(g.logged) > loggedMax || len(g.seen) != 0 {
+			t.Fatalf("logged %d, seen %d", len(g.logged), len(g.seen))
+		}
+		now = now.Add(2 * time.Minute)
+		before := count()
+		post(g, map[string]string{"Origin": "junk again"})
+		if count() != before+1 {
+			t.Fatal("after a minute the record is room again")
+		}
+	})
 }

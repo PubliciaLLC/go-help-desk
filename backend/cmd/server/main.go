@@ -716,11 +716,7 @@ func run() error {
 	// The origin guard locks out an install whose BASE_URL is not the address
 	// people type, and nothing in the application can fix that, so the log says
 	// what it accepts (DESIGN: API hardening -> One request policy).
-	if origin := srv.AcceptedOrigin(); origin != "" {
-		slog.Info("browser requests are accepted only from " + origin + " (BASE_URL); requests from any other origin are refused")
-	} else {
-		slog.Warn("BASE_URL has no usable origin: every request that carries an Origin header is refused", "base_url", cfg.BaseURL)
-	}
+	emitOriginLine(slog.Default(), srv.AcceptedOrigin(), cfg.BaseURL)
 
 	slog.Info("go-help-desk listening", "port", cfg.HTTPPort)
 	if err := httpSrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
@@ -728,6 +724,17 @@ func run() error {
 	}
 
 	return <-shutdownDone
+}
+
+// emitOriginLine says at startup which origin browser requests are accepted
+// from, or that BASE_URL has none. Separated from run() so the text can be
+// tested without a config or a database.
+func emitOriginLine(log *slog.Logger, accepted, baseURL string) {
+	if accepted != "" {
+		log.Info("browser requests are accepted only from " + accepted + " (BASE_URL); requests from any other origin are refused")
+		return
+	}
+	log.Warn("BASE_URL has no usable origin: every request that carries an Origin header is refused", "base_url", baseURL)
 }
 
 // emitScanWarning says whether this instance is scanning attachments, and on

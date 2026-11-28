@@ -84,3 +84,12 @@ func TestLoad_ActorRateLimitAndSetupToken(t *testing.T) {
 	require.Equal(t, 0, cfg.ActorRateLimitPerMinute)
 	require.Equal(t, "tok", cfg.SetupToken)
 }
+
+// A negative limit would read as "off" to the limiter, silently; 0 is the one
+// way to turn it off, so anything below it is a mistake and stops the start.
+func TestLoad_NegativeActorRateLimitIsRefused(t *testing.T) {
+	_, err := loadWith(t, map[string]string{"ACTOR_RATE_LIMIT_PER_MINUTE": "-1"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "ACTOR_RATE_LIMIT_PER_MINUTE")
+	require.Contains(t, err.Error(), "0 turns it off")
+}

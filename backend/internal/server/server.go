@@ -604,7 +604,7 @@ func New(
 // AcceptedOrigin is the one origin browser requests are accepted from (that of
 // BASE_URL), or "" when BASE_URL has no usable origin and every request that
 // carries an Origin header is refused. For the startup log line.
-func (s *Server) AcceptedOrigin() string { return s.origin.policy.want }
+func (s *Server) AcceptedOrigin() string { return s.origin.accepted() }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
