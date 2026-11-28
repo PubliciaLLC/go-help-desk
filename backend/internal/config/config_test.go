@@ -103,6 +103,29 @@ func TestLoad_Defaults(t *testing.T) {
 	require.Equal(t, "/data/attachments", cfg.AttachmentDir)
 	require.Equal(t, "production", cfg.AppEnv)
 	require.False(t, cfg.SLAEnabled)
+	// The token endpoint's budget (H6): a connected app refreshes in the
+	// background, so it is far looser than the password throttle.
+	require.Equal(t, 600, cfg.OAuthRateLimitPerMinute)
+}
+
+func TestLoad_OAuthRateLimitPerMinute(t *testing.T) {
+	for _, key := range []string{"DATABASE_URL", "BASE_URL", "SESSION_SECRET", "JWT_SECRET", "OAUTH_RATE_LIMIT_PER_MINUTE"} {
+		os.Unsetenv(key)
+	}
+	os.Setenv("DATABASE_URL", "postgres://user:pass@localhost/db")
+	os.Setenv("BASE_URL", "https://helpdesk.example.com")
+	os.Setenv("SESSION_SECRET", "s")
+	os.Setenv("JWT_SECRET", "j")
+	os.Setenv("OAUTH_RATE_LIMIT_PER_MINUTE", "1200")
+	t.Cleanup(func() {
+		for _, key := range []string{"DATABASE_URL", "BASE_URL", "SESSION_SECRET", "JWT_SECRET", "OAUTH_RATE_LIMIT_PER_MINUTE"} {
+			os.Unsetenv(key)
+		}
+	})
+
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	require.Equal(t, 1200, cfg.OAuthRateLimitPerMinute)
 }
 
 func TestConfig_EmailEnabled(t *testing.T) {

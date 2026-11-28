@@ -34,6 +34,14 @@ type Config struct {
 	// is what actually limits throughput.
 	AuthRateLimitPerMinute int `envconfig:"AUTH_RATE_LIMIT_PER_MINUTE" default:"10"`
 
+	// OAuthRateLimitPerMinute is how many requests a minute /oauth/token takes
+	// from one address (an IPv6 address counts as its /64). Looser than
+	// AuthRateLimitPerMinute on purpose: a connected app refreshes its token in
+	// the background, and every app behind one office address shares the count.
+	// The other OAuth endpoints (register, authorize, revoke) have fixed budgets.
+	// 0 turns the limit off.
+	OAuthRateLimitPerMinute int `envconfig:"OAUTH_RATE_LIMIT_PER_MINUTE" default:"600"`
+
 	// AuthThrottleDelay is how long a login for an account that has spent its
 	// budget waits before the password is checked.
 	//
