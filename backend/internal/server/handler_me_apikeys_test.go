@@ -105,20 +105,29 @@ func TestMeAPIKeys_AdministratorsDoNotNeedTheSetting(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode)
 }
 
-func TestMeAPIKeys_RequestersNeverGetKeys(t *testing.T) {
+// A requester never gets a key: they cannot make one, and the scope list is
+// not theirs. Listing and revoking are open to them since 1.3.0 so that a key
+// left from before their role changed can be seen and removed (R's route
+// split; see TestMeAPIKeys_RequesterMayListAndRevokeButNotCreate).
+func TestMeAPIKeys_RequestersNeverGetNewKeys(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	h.allowStaffKeys(t) // on, and still not for a requester
 	cookie := h.session(t, asReporter)
 
-	for _, tc := range []struct{ method, path string }{
-		{http.MethodGet, meKeys},
-		{http.MethodPost, meKeys},
-		{http.MethodDelete, meKeys + "/" + uuid.NewString()},
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodPost, meKeys, http.StatusForbidden},
+		{http.MethodGet, meKeys + "/scopes", http.StatusForbidden},
+		// Open to them, and a key that is not theirs is not found.
+		{http.MethodGet, meKeys, http.StatusOK},
+		{http.MethodDelete, meKeys + "/" + uuid.NewString(), http.StatusNotFound},
 	} {
 		res := h.doSession(t, cookie, tc.method, tc.path, map[string]any{"name": "x", "scopes": []string{"tickets:read"}})
 		b := readAll(t, res)
-		require.Equal(t, http.StatusForbidden, res.StatusCode, "%s %s: %s", tc.method, tc.path, b)
+		require.Equal(t, tc.want, res.StatusCode, "%s %s: %s", tc.method, tc.path, b)
 	}
 }
 

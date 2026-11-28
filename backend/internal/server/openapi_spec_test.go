@@ -970,6 +970,9 @@ type routeAuth struct {
 	// (RequireRecentAuth). Measured from the router, for x-ghd-step-up.
 	stepUp   bool
 	refusals map[int]bool
+	// stepUpAnswer is what the stale session was answered with: its status and
+	// the envelope's code. Empty when nothing was refused.
+	stepUpAnswer string
 }
 
 // Middleware the probe does not need to run: not authentication.
@@ -1015,6 +1018,10 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 			ra.ticketAccess = true
 		case strings.Contains(name, ".requireSignedInOrGuestsEnabled"):
 			ra.anonymousWhenGuests = true
+		// Runs: it asks a key for tickets:read and nobody else for anything
+		// (C-06), and uses nothing of the server it is a method of.
+		case strings.Contains(name, ".catalogueScope"):
+			chain = append(chain, m)
 		case strings.Contains(name, "internal/middleware.GuestAuth"):
 			ra.guest = true
 		case strings.Contains(name, "internal/middleware."):
@@ -1028,6 +1035,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 	}
 	// reach runs the chain and reports whether the sentinel was reached and,
 	// when it was not, the status the router answered with instead.
+	var lastAnswer string
 	reach := func(header, value string) (bool, int) {
 		reached := false
 		var h http.Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
@@ -1052,6 +1060,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 				t.Errorf("%s %s: a %d from the middleware is not the envelope: %q", r.method, r.path, rec.Code, rec.Body.String())
 			}
 		}
+		lastAnswer = fmt.Sprintf("%d %s", rec.Code, envelopeCode(rec.Body.Bytes()))
 		return reached, rec.Code
 	}
 	admits := func(header, value string) bool {
@@ -1102,6 +1111,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 			// spec has to document before R says which routes ask.
 			if ok, _ := reach("X-Probe-Session", string(role)+":mfa:stale"); !ok {
 				ra.stepUp = true
+				ra.stepUpAnswer = lastAnswer
 			}
 		}
 	}
@@ -1651,4 +1661,15 @@ func TestOpenAPISpec_RequestBodyIsRequiredExceptOnThreeRoutes(t *testing.T) {
 	for key := range optional {
 		t.Errorf("%s is not an operation with a JSON body", key)
 	}
+}
+
+// envelopeCode is the code of an API error envelope, or "" for anything else.
+func envelopeCode(body []byte) string {
+	var env struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	if json.Unmarshal(body, &env) != nil {
+		return ""
+	}
+	return env.Error.Code
 }

@@ -278,9 +278,13 @@ func TestAdminUpdateUser_DoesNotTouchTheTheme(t *testing.T) {
 	require.NotEqual(t, "Renamed", u.DisplayName, "a refused request changed something")
 	require.Equal(t, user.ThemeLight, u.Theme)
 
-	// Without it the edit works and the view reports the person's own choice.
+	// Without it the edit works, and the administrator's view does not carry
+	// the person's own appearance choice at all (B-01, TestAdminUserView_HasNoTheme).
 	res = h.doAsAdminSession(t, http.MethodPatch, path, map[string]any{"display_name": "Renamed"})
 	body = readAll(t, res)
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
-	require.Equal(t, "light", themeOf(t, body), "the administrator's view reports it, read-only")
+	require.NotContains(t, string(body), `"theme"`)
+	u, err = h.userSvc.GetByID(context.Background(), h.staffID)
+	require.NoError(t, err)
+	require.Equal(t, user.ThemeLight, u.Theme, "an edit by an administrator leaves the person's own choice alone")
 }

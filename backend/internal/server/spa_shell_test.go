@@ -241,10 +241,10 @@ func TestSiteIcon_WithoutAStore(t *testing.T) {
 	status, code, _ := readAPIError(t, h.uploadIcon(t, newIconUpload(iconPNG(t, iconDisc(600)))))
 	require.Equal(t, http.StatusInternalServerError, status)
 	require.Equal(t, "storage_error", code)
-	res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings/icon", map[string]string{"background": "#000000"})
+	res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/settings/icon", map[string]string{"background": "#000000"})
 	res.Body.Close()
 	require.Equal(t, http.StatusInternalServerError, res.StatusCode)
-	res = h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/settings/icon", nil)
+	res = h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/settings/icon", nil)
 	res.Body.Close()
 	require.Equal(t, http.StatusInternalServerError, res.StatusCode)
 }

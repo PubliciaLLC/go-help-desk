@@ -864,7 +864,7 @@ func (s *Server) buildRouter() *chi.Mux {
 		// The guest form needs it, which is why it cannot simply require a
 		// session; when guests are enabled, the operator has chosen to make
 		// this list public, and that is the same choice.
-		r.With(s.requireSignedInOrGuestsEnabled).Group(func(r chi.Router) {
+		r.With(s.requireSignedInOrGuestsEnabled, s.catalogueScope).Group(func(r chi.Router) {
 			r.Get("/categories", s.handleListPublicCategories)
 			r.Get("/categories/{id}/types", s.handleListPublicTypes)
 			r.Get("/categories/{id}/types/{typeId}/items", s.handleListPublicItems)
@@ -1527,6 +1527,25 @@ func (s *Server) requireSignedInOrGuestsEnabled(next http.Handler) http.Handler 
 			return
 		}
 		Error(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+	})
+}
+
+// catalogueScope asks a key or OAuth client for tickets:read, and asks nobody
+// else for anything (C-06). The catalogue is the list a ticket is filed
+// against, so what narrows a credential to tickets narrows this too; until
+// 1.3.0 the group asked for no scope, and a key issued for webhooks read the
+// operator's whole category tree. A session is the person and a guest is
+// anonymous, so neither has a scope to hold: with no actor the request passes
+// on, and requireSignedInOrGuestsEnabled, which runs first, has already
+// decided whether an anonymous caller may be here.
+func (s *Server) catalogueScope(next http.Handler) http.Handler {
+	scoped := authmw.RequireResource(auth.ResourceTickets)(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if authmw.GetActor(r) == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		scoped.ServeHTTP(w, r)
 	})
 }
 

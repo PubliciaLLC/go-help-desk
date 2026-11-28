@@ -234,7 +234,7 @@ func mkTicketInStatus(t *testing.T, h *harness, statusID uuid.UUID) {
 
 func mkStatus(t *testing.T, h *harness, name string) string {
 	t.Helper()
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{"name": name, "sort_order": 50})
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{"name": name, "sort_order": 50})
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 	body := respMap(t, res)
 	require.Contains(t, body, "ticket_count")
@@ -250,7 +250,7 @@ func TestStatusPatch_CountsTheStatusesTickets(t *testing.T) {
 	mkTicketInStatus(t, h, sid)
 	mkTicketInStatus(t, h, sid)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+id, map[string]any{"color": "#112233"})
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+id, map[string]any{"color": "#112233"})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	require.Equal(t, float64(2), respMap(t, res)["ticket_count"])
 }
@@ -283,7 +283,7 @@ func TestStatusCount_FailureFailsTheRequest(t *testing.T) {
 			if tc.method == http.MethodPatch {
 				path += "/" + id
 			}
-			res := h.doAsAdmin(t, tc.method, path, tc.body)
+			res := h.doAsAdminSession(t, tc.method, path, tc.body)
 			defer res.Body.Close()
 			require.Equal(t, http.StatusInternalServerError, res.StatusCode)
 		})
@@ -573,7 +573,7 @@ func TestInactiveStatus_RefusesMovesInForEveryRoleAndLetsTicketsOut(t *testing.T
 	}
 	setStatus(sitting, retired)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+retired, map[string]any{"active": false})
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+retired, map[string]any{"active": false})
 	res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
 
@@ -602,10 +602,10 @@ func TestInactiveStatus_RefusesMovesInForEveryRoleAndLetsTicketsOut(t *testing.T
 	}
 	t.Run("resending the status it already holds is not a move", func(t *testing.T) {
 		tk := newTicket()
-		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+live, map[string]any{"active": true})
+		res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+live, map[string]any{"active": true})
 		res.Body.Close()
 		setStatus(tk, live)
-		res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+live, map[string]any{"active": false})
+		res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+live, map[string]any{"active": false})
 		res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)
 		res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+tk.ID.String(),

@@ -1105,6 +1105,10 @@ func TestOIDCCallback_FactorVerifiedOnlyWhenTheProviderAssertsMFA(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			c := claims
 			c.AMR = tc.amr
+			// The enrolment route asks for a fresh proof, and an OIDC sign-in
+			// without auth_time has none (C-02). The provider just
+			// authenticated the person, so say so: this test is about amr.
+			c.AuthTime = time.Now()
 			resp := oh.login(t, c)
 			require.Equal(t, http.StatusSeeOther, resp.StatusCode)
 			require.Equal(t, "/", resp.Header.Get("Location"))

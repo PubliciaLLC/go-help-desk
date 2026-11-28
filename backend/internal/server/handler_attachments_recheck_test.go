@@ -405,7 +405,15 @@ func (r *recheckRig) recheckProvider(t *testing.T, apiKey string, ticketID, attI
 		url += "?provider=" + provider
 	}
 	req := httptest.NewRequest(http.MethodPost, url, nil)
-	r.h.authorize(t, req, apiKey)
+	if apiKey == r.h.apiKey {
+		// A re-check spends the operator's provider allowance, so since 1.3.0
+		// it is a person's act and a key is refused (C-18, route_rules_test.go
+		// pins that). The tests that mean "staff asks" ask as the staff
+		// member's session.
+		req.Header.Set("Cookie", r.h.session(t, asStaff))
+	} else {
+		r.h.authorize(t, req, apiKey)
+	}
 	rr := httptest.NewRecorder()
 	r.srv.ServeHTTP(rr, req)
 

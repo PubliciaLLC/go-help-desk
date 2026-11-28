@@ -91,7 +91,7 @@ func TestOAuthClients_DeleteSoftDeletesTheUserAndKeepsWhatItWrote(t *testing.T) 
 	}
 	require.NoError(t, json.NewDecoder(res.Body).Decode(&tk))
 
-	resp := h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+c.ID.String(), nil)
+	resp := h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+c.ID.String(), nil)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 	// The user is gone from every live view, but the row is kept.
@@ -111,7 +111,7 @@ func TestOAuthClients_DeleteSoftDeletesTheUserAndKeepsWhatItWrote(t *testing.T) 
 	require.Equal(t, c.UserID, after.ReporterUserID)
 
 	// And a second delete is a 404, as before.
-	resp = h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+c.ID.String(), nil)
+	resp = h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+c.ID.String(), nil)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 

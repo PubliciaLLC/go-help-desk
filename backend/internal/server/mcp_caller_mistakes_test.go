@@ -49,7 +49,7 @@ func TestMCP_CallerMistakesAreAnsweredAndNotLoggedAsErrors(t *testing.T) {
 	id := tk.ID.String()
 
 	retired := mkStatus(t, h, "Retired for MCP")
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+retired, map[string]any{"active": false})
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+retired, map[string]any{"active": false})
 	res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	closed := statusIDNamed(t, h, ticket.StatusNameClosed).String()

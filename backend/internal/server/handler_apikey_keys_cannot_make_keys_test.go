@@ -129,7 +129,7 @@ func TestAdminOAuthClients_AKeyCanStillListAndRevoke(t *testing.T) {
 	res := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/oauth-clients", nil)
 	res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
-	res = h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+client.ID.String(), nil)
+	res = h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+client.ID.String(), nil)
 	res.Body.Close()
 	require.Equal(t, http.StatusNoContent, res.StatusCode)
 }

@@ -1213,7 +1213,7 @@ func TestCreateStatus_AsAdmin(t *testing.T) {
 
 	// "In Progress" collides with a seeded default status of that name
 	// (migration 000001) — use a name no default status has.
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Escalated",
 		"sort_order": 10,
 		"color":      "#ff9900",
@@ -1235,7 +1235,7 @@ func TestCreateStatus_TrimsNameInResponse(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Parts  ",
 		"sort_order": 10,
 		"color":      "#ff9900",
@@ -1273,7 +1273,7 @@ func TestCreateStatus_ReportsActiveInResponse(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Reports Active",
 		"sort_order": 12,
 		"color":      "#33cc33",
@@ -1304,7 +1304,7 @@ func TestUpdateStatus_TrimsNameInResponse(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Vendor",
 		"sort_order": 11,
 		"color":      "#aabbcc",
@@ -1313,7 +1313,7 @@ func TestUpdateStatus_TrimsNameInResponse(t *testing.T) {
 	var created map[string]any
 	decodeJSON(t, createResp, &created)
 
-	resp := h.doAsAdmin(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
+	resp := h.doAsAdminSession(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
 		map[string]any{"name": "Awaiting Vendor Parts  "})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -1334,7 +1334,7 @@ func TestCreateStatus_DuplicateName_ReturnsConflict(t *testing.T) {
 
 	// "In Progress" collides with a seeded default status of that name
 	// (migration 000001).
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "In Progress",
 		"sort_order": 14,
 		"color":      "#ff9900",
@@ -1357,7 +1357,7 @@ func TestCreateStatus_EmptyName_ReturnsBadRequest(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "   ",
 		"sort_order": 15,
 		"color":      "#ff9900",
@@ -1371,7 +1371,7 @@ func TestDeleteStatus_Custom_AsAdmin(t *testing.T) {
 
 	// "Pending" collides with a seeded default status of that name
 	// (migration 000001) — use a name no default status has.
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Vendor",
 		"sort_order": 11,
 		"color":      "#aabbcc",
@@ -1380,7 +1380,7 @@ func TestDeleteStatus_Custom_AsAdmin(t *testing.T) {
 	var st map[string]any
 	decodeJSON(t, createResp, &st)
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", st["id"]), nil)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 }
@@ -1410,7 +1410,7 @@ func TestDeleteStatus_System_AsAdmin(t *testing.T) {
 			}
 			require.NotEmpty(t, id, "seeded system status %q must exist", name)
 
-			resp := h.doAsAdmin(t, http.MethodDelete,
+			resp := h.doAsAdminSession(t, http.MethodDelete,
 				fmt.Sprintf("/api/v1/admin/statuses/%s", id), nil)
 			require.Equal(t, http.StatusForbidden, resp.StatusCode)
 			var errBody struct {
@@ -1435,7 +1435,7 @@ func TestDeleteStatus_UnknownID_Returns404(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", uuid.New()), nil)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 	var errBody struct {
@@ -1458,7 +1458,7 @@ func TestDeleteStatus_InUse_ReturnsConflict(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Parts In Use",
 		"sort_order": 12,
 		"color":      "#112233",
@@ -1481,7 +1481,7 @@ func TestDeleteStatus_InUse_ReturnsConflict(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, patchResp.StatusCode)
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", st["id"]), nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	var errBody struct {
@@ -1506,7 +1506,7 @@ func TestDeleteStatus_HistoryReferenced_ReturnsConflict(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Parts History",
 		"sort_order": 13,
 		"color":      "#334455",
@@ -1536,7 +1536,7 @@ func TestDeleteStatus_HistoryReferenced_ReturnsConflict(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, patchOut.StatusCode)
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", st["id"]), nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	var errBody struct {
@@ -1578,7 +1578,7 @@ func TestUpdateStatus_SystemStatusCannotBeRenamed(t *testing.T) {
 			}
 			require.NotEmpty(t, id, "seeded system status %q must exist", name)
 
-			resp := h.doAsAdmin(t, http.MethodPatch,
+			resp := h.doAsAdminSession(t, http.MethodPatch,
 				fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{"name": "Done"})
 			require.Equal(t, http.StatusForbidden, resp.StatusCode)
 			var errBody struct {
@@ -1630,7 +1630,7 @@ func TestUpdateStatus_SystemStatusOtherFieldsStillEditable(t *testing.T) {
 	}
 	require.NotEmpty(t, id)
 
-	resp := h.doAsAdmin(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{
 		"name":       ticket.StatusNameResolved,
 		"color":      "#123456",
 		"sort_order": 97,
@@ -1668,7 +1668,7 @@ func TestUpdateStatus_CombinedRenameAndDeactivate_RefusesDeactivateFirst(t *test
 	}
 	require.NotEmpty(t, id)
 
-	resp := h.doAsAdmin(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id),
+	resp := h.doAsAdminSession(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id),
 		map[string]any{"name": "Done", "active": false})
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	var errBody struct {
@@ -1701,7 +1701,7 @@ func TestUpdateStatus_CustomStatusCanBeRenamed(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Vendor",
 		"sort_order": 12,
 		"color":      "#aabbcc",
@@ -1710,7 +1710,7 @@ func TestUpdateStatus_CustomStatusCanBeRenamed(t *testing.T) {
 	var created map[string]any
 	decodeJSON(t, createResp, &created)
 
-	resp := h.doAsAdmin(t, http.MethodPatch,
+	resp := h.doAsAdminSession(t, http.MethodPatch,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
 		map[string]any{"name": "Awaiting Supplier"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -1728,7 +1728,7 @@ func TestUpdateStatus_RenameToDuplicateName_ReturnsConflict(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Approval",
 		"sort_order": 16,
 		"color":      "#aabbcc",
@@ -1739,7 +1739,7 @@ func TestUpdateStatus_RenameToDuplicateName_ReturnsConflict(t *testing.T) {
 
 	// "Pending" collides with a seeded default status of that name
 	// (migration 000001).
-	resp := h.doAsAdmin(t, http.MethodPatch,
+	resp := h.doAsAdminSession(t, http.MethodPatch,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
 		map[string]any{"name": "Pending"})
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -1776,7 +1776,7 @@ func TestUpdateStatus_PendingIsRenamable_ByDesign(t *testing.T) {
 	}
 	require.NotEmpty(t, id, "seeded Pending status must exist")
 
-	resp := h.doAsAdmin(t, http.MethodPatch,
+	resp := h.doAsAdminSession(t, http.MethodPatch,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{"name": "Waiting on customer"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var st map[string]any

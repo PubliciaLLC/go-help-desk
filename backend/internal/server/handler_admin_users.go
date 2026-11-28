@@ -39,13 +39,14 @@ type adminUserSummary struct {
 	// ServiceAccount: the identity an OAuth client acts as. Listed here so an
 	// administrator can rename it, give it groups and switch it off, and
 	// badged "Service" because it can never sign in.
+	//
+	// No appearance choice (#709) is shown here: it is the person's own, no
+	// administrator route writes it, and an administrator has no use for it
+	// (B-01, TestAdminUserView_HasNoTheme). GET /me carries it.
 	ServiceAccount bool      `json:"service_account"`
 	MFAEnabled     bool      `json:"mfa_enabled"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
-	// Theme is the person's own appearance choice (#709), shown read-only: no
-	// administrator route writes it.
-	Theme user.Theme `json:"theme"`
 }
 
 // adminUserDetail extends the summary with group memberships.
@@ -102,7 +103,6 @@ func toAdminSummary(u user.User) adminUserSummary {
 		MFAEnabled:     u.MFAEnabled,
 		CreatedAt:      u.CreatedAt,
 		UpdatedAt:      u.UpdatedAt,
-		Theme:          u.Theme,
 	}
 }
 
@@ -404,6 +404,20 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	// reset_mfa:false asks for nothing and is not refused.
 	if actor := authmw.GetActor(r); body.ResetMFA && actor != nil && actor.UserID == id {
 		Error(w, http.StatusConflict, "own_account", ownSecondFactorMessage)
+		return
+	}
+
+	// A fresh proof for what changes who can sign in as this account or how
+	// (C-02): a new role or address, an MFA reset, re-enabling. Not for a
+	// rename and not for disabling, which only ever removes access. Asked last
+	// of the refusals and before the first write, so a body that mixes a rename
+	// with a role change does neither, and the request is never half done and
+	// answered twice. The route has already refused a machine credential;
+	// RecentAuthOrRefuse refuses one too, so this does not rest on it.
+	roleChanges := body.Role != nil && user.Role(*body.Role) != target.Role
+	reEnables := body.Disabled != nil && !*body.Disabled && target.Disabled
+	if (roleChanges || (body.Email != nil && !emailUnchanged) || body.ResetMFA || reEnables) &&
+		!authmw.RecentAuthOrRefuse(w, r, time.Now) {
 		return
 	}
 

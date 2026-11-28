@@ -70,6 +70,8 @@ type matrixCaller struct {
 	tickets bool
 	// meShape is false for an OAuth client, whose /me is not a person's.
 	meShape bool
+	// noTicketScope marks the one credential that holds no ticket scope at all.
+	noTicketScope bool
 }
 
 // matrixFixture is a ticket its reporter owns, filed under a type and an item,
@@ -133,16 +135,16 @@ func TestCataloguePolicy_MatrixOverTicketRoutes(t *testing.T) {
 		return func(m, p string, body any) *http.Response { return do(t, m, p, body) }
 	}
 	callers := []matrixCaller{
-		{"requester session", "requester", sess(reporter), true, true},
-		{"requester API key", "requester", key(h.doAsUser), true, true},
-		{"staff session", "staff", sess(staffSess), true, true},
-		{"staff API key", "staff", key(h.do), true, true},
-		{"admin API key", "staff", key(h.doAsAdmin), true, true},
-		{"OAuth client (staff service user)", "staff", h.bearerSend(t, sc.Token), true, false},
-		{"staff key without a ticket scope", "staff", h.keySend(t, noTicketScope.Token), false, true},
+		{"requester session", "requester", sess(reporter), true, true, false},
+		{"requester API key", "requester", key(h.doAsUser), true, true, false},
+		{"staff session", "staff", sess(staffSess), true, true, false},
+		{"staff API key", "staff", key(h.do), true, true, false},
+		{"admin API key", "staff", key(h.doAsAdmin), true, true, false},
+		{"OAuth client (staff service user)", "staff", h.bearerSend(t, sc.Token), true, false, false},
+		{"staff key without a ticket scope", "staff", h.keySend(t, noTicketScope.Token), false, true, true},
 	}
 	if reqClient.Token != "" {
-		callers = append(callers, matrixCaller{"OAuth client (requester role)", "requester", h.bearerSend(t, reqClient.Token), false, false})
+		callers = append(callers, matrixCaller{"OAuth client (requester role)", "requester", h.bearerSend(t, reqClient.Token), false, false, false})
 	}
 
 	ticketPath := "/api/v1/tickets/" + fx.tk.ID.String()
@@ -164,7 +166,17 @@ func TestCataloguePolicy_MatrixOverTicketRoutes(t *testing.T) {
 				if !c.tickets {
 					code, _ := bodyOf(t, c.do(http.MethodGet, ticketPath, nil))
 					require.GreaterOrEqual(t, code, 400, "no ticket scope, or not the ticket's reporter: no ticket")
-					// The catalogue is open to it, at its owner's levels.
+					// A credential that holds no ticket scope is refused the
+					// catalogue too (C-06: catalogueScope). Every other one that
+					// reaches here holds tickets:read, so the catalogue is open
+					// to it, at its owner's levels.
+					if c.noTicketScope {
+						res := c.do(http.MethodGet, tree.itemsPath(), nil)
+						b := readAll(t, res)
+						require.Equal(t, http.StatusForbidden, res.StatusCode, string(b))
+						require.Equal(t, "insufficient_scope", errCodeOf(t, b))
+						return
+					}
 					require.Equal(t, wantItems, len(listNames(t, c.do(http.MethodGet, tree.itemsPath(), nil))) > 0)
 					return
 				}
