@@ -44,7 +44,8 @@ function hasControl(p: string): boolean {
  * `//evil.example`, and `/\evil.example`, which a browser reads the same way),
  * it must start with a single `/`, and it holds no control or tab character
  * (a browser drops a tab or newline inside a URL, so `/\t/evil.example`
- * becomes `//evil.example`).
+ * becomes `//evil.example`). The result is the RESOLVED path and query, and
+ * it never starts with `//` (`/.//evil.example` is refused).
  */
 export function safeReturnPath(p: unknown, origin: string = window.location.origin): string | null {
   if (typeof p !== 'string' || p === '') return null
@@ -56,7 +57,12 @@ export function safeReturnPath(p: unknown, origin: string = window.location.orig
     return null
   }
   if (resolved.origin !== origin) return null
-  return p
+  // What was checked is what is returned: `/.//evil` resolves to `//evil`, and a
+  // page whose own pathname starts with two slashes is one careless
+  // `location.href = location.pathname` from an open redirect.
+  const path = resolved.pathname + resolved.search
+  if (path.startsWith('//')) return null
+  return path
 }
 
 /** Read the remembered path and clear it, whatever it held. Null when there is none or it is unsafe. */
