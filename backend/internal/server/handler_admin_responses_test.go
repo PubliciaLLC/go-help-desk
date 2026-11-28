@@ -73,24 +73,24 @@ func TestWebhookPatch_UrlChangeDoesNotEchoStaleLastDelivery(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	hook := authstore.WebhookConfig{
-		ID: uuid.New(), URL: "https://example.com/old", Events: []string{"*"},
+		ID: uuid.New(), URL: "https://8.8.8.8/old", Events: []string{"*"},
 		Enabled: true, CreatedAt: time.Now().UTC(),
 	}
 	require.NoError(t, h.authStore.CreateWebhook(ctx, hook))
 	require.NoError(t, h.authStore.RecordWebhookDelivery(ctx, hook.ID, hook.URL,
 		authstore.WebhookDelivery{At: time.Now().UTC(), Status: 500, Error: "http_status"}))
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
-		map[string]any{"url": "https://example.com/new"})
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
+		map[string]any{"url": "https://8.8.8.8/new"})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	got := respMap(t, res)
-	require.Equal(t, "https://example.com/new", got["url"])
+	require.Equal(t, "https://8.8.8.8/new", got["url"])
 	require.Nil(t, got["last_delivery"], "the old receiver's result must not be reported for the new URL")
 
 	// Not touching the URL keeps the result.
-	require.NoError(t, h.authStore.RecordWebhookDelivery(ctx, hook.ID, "https://example.com/new",
+	require.NoError(t, h.authStore.RecordWebhookDelivery(ctx, hook.ID, "https://8.8.8.8/new",
 		authstore.WebhookDelivery{At: time.Now().UTC(), Status: 200}))
-	res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
+	res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
 		map[string]any{"enabled": false})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	got = respMap(t, res)

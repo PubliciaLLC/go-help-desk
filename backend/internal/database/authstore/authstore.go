@@ -657,22 +657,34 @@ func (s *Store) CreateWebhookAudited(ctx context.Context, wh WebhookConfig, entr
 	})
 }
 
-// UpdateWebhookAudited is UpdateWebhook with its audit entry, in one
-// transaction, so an edit that clears the delivery history writes its entry in
-// the same breath. entry gets the hook as it is when the change is written
-// (locked, so it is the real before) and answers nil when nothing worth
-// recording changed. A hook that is not there is auth.ErrNotFound.
-func (s *Store) UpdateWebhookAudited(ctx context.Context, wh WebhookConfig, entry func(before WebhookConfig) *audit.Entry) error {
+// UpdateWebhookAudited changes one hook and writes its audit entry in one
+// transaction, deciding what to write on the hook as it is at that moment.
+//
+// The row is locked first and mutate is handed it, so an edit is made on the
+// real before, never on a copy read earlier: an edit that raced with another
+// runs after it and sees what it wrote. mutate returns the hook to store (its
+// ID is kept) and the entry, nil when nothing worth recording changed. An
+// error from mutate rolls the transaction back and is returned as it is, so a
+// caller can refuse on what it finds in the locked row. mutate runs inside the
+// transaction and may run again if the transaction is retried: it must not
+// write anywhere, and must not wait on anything slow. A hook that is not there
+// is auth.ErrNotFound, and mutate is not called.
+func (s *Store) UpdateWebhookAudited(ctx context.Context, id uuid.UUID, mutate func(before WebhookConfig) (WebhookConfig, *audit.Entry, error)) error {
 	return s.inTx(ctx, "webhook change", func(q *dbgen.Queries) error {
-		before, err := s.with(q).lockWebhook(ctx, wh.ID)
+		before, err := s.with(q).lockWebhook(ctx, id)
 		if err != nil {
 			return err
 		}
-		if err := s.with(q).UpdateWebhook(ctx, wh); err != nil {
+		after, entry, err := mutate(before)
+		if err != nil {
 			return err
 		}
-		if e := entry(before); e != nil {
-			return writeEntry(ctx, q, *e)
+		after.ID = id
+		if err := s.with(q).UpdateWebhook(ctx, after); err != nil {
+			return err
+		}
+		if entry != nil {
+			return writeEntry(ctx, q, *entry)
 		}
 		return nil
 	})
