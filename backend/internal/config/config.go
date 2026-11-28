@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/kelseyhightower/envconfig"
@@ -55,6 +57,24 @@ type Config struct {
 	// GHD_ALLOW_ZERO_AUTH_THROTTLE=1 (test-only, undocumented).
 	AuthThrottleDelay time.Duration `envconfig:"AUTH_THROTTLE_DELAY" default:"1s"`
 
+	// TrustedProxies are the addresses of the reverse proxies in front of this
+	// server, as IPs or CIDR ranges. Only a request that arrives from one of
+	// them has its X-Forwarded-For read, to find the client behind it; from
+	// anyone else the header is ignored. List only your own proxies: a range
+	// broad enough to include clients lets those clients name any address they
+	// like. Empty (the default) trusts no header.
+	TrustedProxies PrefixList `envconfig:"TRUSTED_PROXIES"`
+
+	// ActorRateLimitPerMinute caps authenticated writes (every method but GET,
+	// HEAD and OPTIONS) and MCP calls per account per minute, whatever mix of
+	// session, keys and OAuth connections they arrive on. 0 turns it off.
+	ActorRateLimitPerMinute int `envconfig:"ACTOR_RATE_LIMIT_PER_MINUTE" default:"300"`
+
+	// SetupToken, when set, is required by POST /setup. Read by the setup
+	// handler; unset leaves first-run setup open to whoever reaches the port
+	// first.
+	SetupToken string `envconfig:"SETUP_TOKEN"`
+
 	SessionSecret string `envconfig:"SESSION_SECRET" required:"true"`
 	// JWTSecret is the JWT signing key. If unset or under 32 bytes, a random
 	// 32-byte key is generated once and stored in the database. A long env
@@ -80,6 +100,52 @@ type Config struct {
 	// Environment
 	AppEnv   string `envconfig:"APP_ENV" default:"production"`
 	LogLevel string `envconfig:"LOG_LEVEL" default:"info"`
+}
+
+// PrefixList is a comma-separated list of IP addresses and CIDR ranges, parsed
+// when the configuration loads so that a bad entry stops the server at start,
+// naming it. A bare address is a range of one. An IPv4-mapped IPv6 address is
+// the IPv4 address it maps, because the server compares unmapped addresses.
+type PrefixList []netip.Prefix
+
+// Decode implements envconfig.Decoder.
+func (l *PrefixList) Decode(value string) error {
+	var out PrefixList
+	for _, entry := range strings.Split(value, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		p, err := parsePrefix(entry)
+		if err != nil {
+			return fmt.Errorf("%q is not an IP address or CIDR range", entry)
+		}
+		out = append(out, p)
+	}
+	*l = out
+	return nil
+}
+
+func parsePrefix(s string) (netip.Prefix, error) {
+	if !strings.Contains(s, "/") {
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+		a = a.Unmap()
+		return netip.PrefixFrom(a, a.BitLen()), nil
+	}
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	if p.Addr().Is4In6() {
+		if p.Bits() < 96 {
+			return netip.Prefix{}, fmt.Errorf("a range wider than the IPv4-mapped block")
+		}
+		return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96), nil
+	}
+	return p.Masked(), nil
 }
 
 // Load reads configuration from environment variables.
