@@ -1,6 +1,7 @@
 import axios from 'axios'
 import type { ApiError } from './types'
 import { clearDismissedNotices } from '@/lib/noticeDismissal'
+import { rememberReturnTo } from '@/lib/returnTo'
 
 export const api = axios.create({
   baseURL: '/api/v1',
@@ -16,6 +17,9 @@ api.interceptors.response.use(
       clearDismissedNotices()
       // Redirect to login unless already there.
       if (!window.location.pathname.startsWith('/login')) {
+        // Where they were going, query included: the consent page (H6) is its
+        // query. Read and cleared by the next sign-in (lib/returnTo.ts).
+        rememberReturnTo(window.location.pathname + window.location.search)
         window.location.href = '/login'
       }
     }

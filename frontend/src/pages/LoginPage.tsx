@@ -13,6 +13,7 @@ import { useSiteBranding } from '@/hooks/useSiteBranding'
 import { signInWithPasskey, wasCancelled } from '@/api/passkeys'
 import { MFAEnrollForm } from '@/components/MFAEnrollForm'
 import { PasskeyEnrollForm } from '@/components/PasskeyEnrollForm'
+import { takeReturnTo } from '@/lib/returnTo'
 
 type Step = 'credentials' | 'verify' | 'enroll' | 'passkey' | 'passkey-enroll' | 'newpassword'
 
@@ -133,10 +134,18 @@ export function LoginPage() {
       .catch(() => {})
   }, [])
 
+  // Where a finished sign-in goes: back to what was interrupted (the consent
+  // page, H6), when a safe path was kept, else the dashboard.
+  function landAfterSignIn() {
+    const back = takeReturnTo()
+    if (back) navigate({ href: back })
+    else navigate({ to: '/dashboard' })
+  }
+
   async function completeLogin() {
     const user = await getMe()
     setUser(user)
-    navigate({ to: '/dashboard' })
+    landAfterSignIn()
   }
 
   async function handleLogin(e: React.FormEvent) {
@@ -184,7 +193,7 @@ export function LoginPage() {
       setStep('passkey')
     } else {
       setUser(user)
-      navigate({ to: '/dashboard' })
+      landAfterSignIn()
     }
   }
 
