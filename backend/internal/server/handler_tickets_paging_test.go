@@ -74,8 +74,8 @@ func TestListTickets_Paging(t *testing.T) {
 	})
 
 	// These fell back to the defaults until 1.3.0 (C-12); they are the caller's
-	// mistake and are said to be, as MCP always said. A negative offset is
-	// refused here, where it once reached Postgres and became a 500.
+	// mistake and are said to be. A negative
+	// offset is refused here, where it once reached Postgres and became a 500.
 	t.Run("nonsense values are refused, each with its own code", func(t *testing.T) {
 		for qs, code := range map[string]string{
 			"?limit=abc": "invalid_limit", "?limit=0": "invalid_limit", "?limit=-5": "invalid_limit",

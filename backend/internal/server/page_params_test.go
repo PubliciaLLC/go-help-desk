@@ -67,10 +67,11 @@ func TestPageParams(t *testing.T) {
 	}
 }
 
-// GET /tickets and GET /admin/audit refuse what MCP's list tools refuse: a limit
-// or offset that is not a whole number, a limit below 1, an offset below 0. What
-// used to be a quiet fall-back to the default hid a client's mistake (C-12).
-func TestPageParams_RefusesWhatMCPRefuses(t *testing.T) {
+// GET /tickets and GET /admin/audit refuse a limit or offset that is not a whole
+// number, a limit below 1 and an offset below 0. What used to be a quiet
+// fall-back to the default hid a client's mistake (C-12). (MCP clamps most of
+// these; that is not asserted here.)
+func TestPageParams_RefusesABadLimitOrOffset(t *testing.T) {
 	cases := []struct {
 		query   string
 		wantErr error

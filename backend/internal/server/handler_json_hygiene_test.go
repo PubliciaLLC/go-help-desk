@@ -2,9 +2,11 @@ package server_test
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -250,7 +252,7 @@ func TestJSONHygiene_DeclaredFieldsAreAcceptedAndIgnored(t *testing.T) {
 }
 
 // GET /tickets and GET /admin/audit refuse a limit or offset that is not a
-// number they can use, as MCP does; a limit above the maximum is clamped.
+// number they can use; a limit above the maximum is clamped.
 func TestPaging_RefusedThroughTheRouter(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -304,22 +306,102 @@ func TestListUsers_UnpagedIsFirstPageOf50(t *testing.T) {
 	})
 }
 
-// No handler may decode a request body any other way than decodeJSON or
-// decodeOptionalJSON: a raw json.NewDecoder over the body would skip the
-// media-type, unknown-field and trailing-data rules, and 413.
+// readsOfARequestBody is every place in package server, outside tests, that
+// touches a request's body or lets net/http read it (r.Body, r.ParseForm and its
+// kin). A JSON body is read by decodeJSON or decodeOptionalJSON and nothing else:
+// a raw decoder over the body would skip the media-type, unknown-field,
+// trailing-data and 413 rules. Each entry is file:function and says why it may.
+var readsOfARequestBody = map[string]string{
+	"respond.go:readJSON":                            "the decoder itself",
+	"handler_attachments.go:storeUploadedAttachment": "multipart upload, never JSON; its own size cap",
+	"handler_logo.go:handleUploadLogo":               "multipart upload, never JSON; its own size cap",
+	"handler_site_icon.go:handleUploadSiteIcon":      "multipart upload, never JSON; its own size cap",
+	"handler_passkeys.go:capPasskeyBody":             "the WebAuthn library parses the body; capped at 64 KiB here, and no media type is checked (the origin guard stops a cross-site text/plain post)",
+}
+
+// Which selectors on a *http.Request read a body.
+var bodyReaders = map[string]bool{
+	"Body": true, "ParseForm": true, "ParseMultipartForm": true,
+	"FormValue": true, "PostFormValue": true, "FormFile": true, "MultipartReader": true,
+}
+
+// A function's *http.Request parameters, by name.
+func requestParams(ft *ast.FuncType) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range ft.Params.List {
+		star, ok := f.Type.(*ast.StarExpr)
+		if !ok {
+			continue
+		}
+		sel, ok := star.X.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Request" {
+			continue
+		}
+		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "http" {
+			continue
+		}
+		for _, n := range f.Names {
+			out[n.Name] = true
+		}
+	}
+	return out
+}
+
+// No handler may read a request body any other way than decodeJSON or
+// decodeOptionalJSON. This parses every non-test file of the package and flags a
+// selector (r.Body, r.ParseForm, ...) on an *http.Request parameter outside
+// readsOfARequestBody, however the decoder around it is spelt.
 func TestJSONHygiene_NoHandlerDecodesABodyItself(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
+
+	used := map[string]bool{}
+	fset := token.NewFileSet()
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
-		src, err := os.ReadFile(f)
-		require.NoError(t, err)
-		text := string(src)
-		require.NotContains(t, text, "DecodeJSON(", f+" still calls the old DecodeJSON")
-		require.NotContains(t, text, "NewDecoder(r.Body", f)
-		require.NotContains(t, text, "NewDecoder(http.MaxBytesReader", f)
+		file, err := parser.ParseFile(fset, f, nil, 0)
+		require.NoError(t, err, f)
+		for _, d := range file.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			key := f + ":" + fn.Name.Name
+			// A closure's own parameters count too, inside the declaration.
+			var walk func(n ast.Node, params map[string]bool)
+			walk = func(n ast.Node, params map[string]bool) {
+				ast.Inspect(n, func(n ast.Node) bool {
+					switch x := n.(type) {
+					case *ast.FuncLit:
+						inner := requestParams(x.Type)
+						for k := range params {
+							inner[k] = true
+						}
+						walk(x.Body, inner)
+						return false
+					case *ast.SelectorExpr:
+						id, ok := x.X.(*ast.Ident)
+						if ok && params[id.Name] && bodyReaders[x.Sel.Name] {
+							if _, allowed := readsOfARequestBody[key]; allowed {
+								used[key] = true
+							} else {
+								t.Errorf("%s reads %s.%s itself (%s): use decodeJSON or decodeOptionalJSON, or add it to readsOfARequestBody with the reason",
+									key, id.Name, x.Sel.Name, fset.Position(x.Pos()))
+							}
+						}
+					}
+					return true
+				})
+			}
+			walk(fn.Body, requestParams(fn.Type))
+		}
+	}
+	for key, why := range readsOfARequestBody {
+		if !used[key] {
+			t.Errorf("readsOfARequestBody lists %s (%s), which no longer reads a body: remove it", key, why)
+		}
 	}
 }

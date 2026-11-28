@@ -34,9 +34,11 @@ var (
 // that take them (GET /tickets and GET /admin/audit).
 //
 // A limit that is not a whole number or is below 1, and an offset that is not a
-// whole number or is below 0, are refused (errInvalidLimit, errInvalidOffset),
-// as MCP refuses them: a quiet fall-back to the default hid a client's mistake
-// behind a page that looked right. A value left out, or sent empty, is the
+// whole number or is below 0, are refused (errInvalidLimit, errInvalidOffset):
+// a quiet fall-back to the default hid a client's mistake behind a page that
+// looked right. (MCP does not do the same today: it refuses only a limit or
+// offset that is not a number and clamps the rest. Whether the two agree is
+// for the MCP parity work to decide; this is the REST rule.) A value left out, or sent empty, is the
 // default. The refusal is written by refusePaging.
 //
 // Past 100 tickets the older ones used to simply stop appearing, with nothing
