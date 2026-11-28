@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -257,8 +258,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// may reopen and what mail staff are forced to receive: none of that is
 	// ordinary configuration. Asked before the body is read, so a key learns
 	// nothing about which keys exist. The route says the same
-	// (DenyMachineCredentials); this is the handler's own refusal for a route
-	// that is ever opened by mistake.
+	// (DenyMachineCredentials), and this stays: it is the handler's own refusal,
+	// so the rule holds for a route that is ever opened by mistake and the test
+	// that sends a machine every key holds whichever layer answers. Do not
+	// delete it as a duplicate of the route middleware.
 	if isMachine(r) {
 		Error(w, http.StatusForbidden, "session_required",
 			"an API key or OAuth client cannot change instance settings; this requires a signed-in session")
@@ -1275,7 +1278,10 @@ type securityWarnings struct {
 	// array. Each entry is what a caller SENT, not something verified: Kind says
 	// whether it is an Origin header ("origin") or the browser's own
 	// Sec-Fetch-Site value ("fetch_site"), so the page can word it that way, and
-	// the page must show Received as plain text.
+	// the page must show Received as plain text. It is a sample, not a count of
+	// every client: the guard remembers a bounded number of distinct origins, so
+	// a noisy client (or a stranger sending many different ones) can crowd the
+	// genuine one out of the list.
 	OriginRefused []originRefusedWarning `json:"origin_refused"`
 
 	// WebhookShortSecret names the webhooks whose stored secret is under 16
@@ -1311,12 +1317,16 @@ const (
 	originReceivedShown = 200
 )
 
-// plainText is s as safe text for a log or a page: no control characters, at
-// most max bytes (cut on a character boundary). The page puts it in a text
-// node; this keeps a stranger's bytes from being anything else on the way.
+// plainText is s as safe text for a log or a page: no control characters (C0,
+// DEL and C1), no format characters (bidirectional overrides and isolates,
+// zero-width characters, the byte order mark), no line or paragraph separator,
+// at most max bytes (cut on a character boundary). The page puts it in a text
+// node, so none of this is about markup; it keeps a stranger's bytes from
+// changing how the text around them is drawn, as a right-to-left override does
+// to the host it sits in.
 func plainText(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || r == utf8.RuneError {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) || r == utf8.RuneError {
 			return -1
 		}
 		return r
@@ -1357,7 +1367,12 @@ func (s *Server) webhooksWithShortSecret(ctx context.Context) []shortSecretWebho
 	out := []shortSecretWebhook{}
 	hooks, err := s.authStore.ListWebhooks(ctx)
 	if err != nil {
-		// An unreadable list must not hide the other warnings: log it and report none.
+		// An unreadable list must not hide the other warnings (the SAML
+		// certificate's expiry, the insecure secrets), so the endpoint still
+		// answers 200 with an array. The failure is logged at ERROR (the error
+		// names no webhook field, and the secrets are never logged), and an
+		// empty array from this endpoint therefore means "none found" or
+		// "could not look": only the log tells them apart.
 		slog.ErrorContext(ctx, "listing webhooks for the security warnings failed", "error", err)
 		return out
 	}

@@ -13,6 +13,8 @@ import (
 // reads back as off, null reads back as off, a negative reopen window reads
 // back as a window that has already closed, and the administrator is told 204.
 // The write is refused whole and the stored value is left as it was.
+// (site_logo_url is not here: it is read-only, and every value is refused for
+// that reason, which TestSettingsPatch_SiteLogoURLIsReadonly asserts.)
 func TestSettings_TheOlderKeysAreTypeChecked(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -37,12 +39,6 @@ func TestSettings_TheOlderKeysAreTypeChecked(t *testing.T) {
 		{"mfa_enforced_roles null", map[string]any{"mfa_enforced_roles": nil}},
 		{"reopen_target_status_name as a number", map[string]any{"reopen_target_status_name": 5}},
 		{"reopen_target_status_name null", map[string]any{"reopen_target_status_name": nil}},
-		{"site_logo_url as a number", map[string]any{"site_logo_url": 5}},
-		{"site_logo_url null", map[string]any{"site_logo_url": nil}},
-		{"site_logo_url javascript scheme", map[string]any{"site_logo_url": "javascript:alert(1)"}},
-		{"site_logo_url data scheme", map[string]any{"site_logo_url": "data:image/png;base64,AAAA"}},
-		{"site_logo_url file scheme", map[string]any{"site_logo_url": "file:///etc/passwd"}},
-		{"site_logo_url scheme-relative", map[string]any{"site_logo_url": "//evil.example/logo.png"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

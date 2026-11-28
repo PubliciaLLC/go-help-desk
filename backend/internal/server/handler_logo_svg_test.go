@@ -32,8 +32,9 @@ import (
 // and after this change there is no sanitiser to call.
 
 // uploadLogo posts a file to the logo endpoint as the administrator.
-// The logo route is not session-gated — it is not in AuthCriticalKeys — so the
-// admin API key reaches it, which is what an existing integration would use.
+// The logo route's own gate is its route policy, not the settings table (the
+// table keeps site_logo_url as a server-written key); this helper uploads as
+// the administrator's API key, which is what an existing integration used.
 func uploadLogo(t *testing.T, h *harness, filename string, content []byte) *http.Response {
 	t.Helper()
 	body := &bytes.Buffer{}

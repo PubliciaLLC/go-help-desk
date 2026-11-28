@@ -66,6 +66,7 @@ func TestValidAttachmentMaxMB(t *testing.T) {
 
 // Session-only: a leaked API key must not widen what the instance accepts.
 func TestAttachmentMaxMB_IsAuthCriticalAndKnown(t *testing.T) {
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyAttachmentMaxMB)
+	p, _ := admin.Policy(admin.KeyAttachmentMaxMB)
+	require.Equal(t, admin.WriterSession, p.Writer)
 	require.True(t, slices.Contains(admin.KnownKeys(), admin.KeyAttachmentMaxMB))
 }

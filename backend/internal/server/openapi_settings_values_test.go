@@ -12,7 +12,7 @@ import (
 // PATCH /admin/settings refuses a name the spec does not list, so a setting the
 // server accepts but components.schemas.SettingsValues does not declare is a
 // document that lies about its own API. #711's three settings are declared as
-// booleans and say they are session only, as they are in AuthCriticalKeys.
+// booleans and say they are session only, as they are in the settings table.
 //
 // Only these three: other settings are also missing from SettingsValues (the
 // scope, auto-assign and server-kept keys), which is a gap of its own.
@@ -25,7 +25,8 @@ func TestOpenAPISpec_SettingsValuesDeclareTheChoiceSettings(t *testing.T) {
 	require.NotEmpty(t, props)
 
 	for _, k := range []string{admin.KeyUsersShowItems, admin.KeyGuestsShowTypes, admin.KeyGuestsShowItems} {
-		require.Contains(t, admin.AuthCriticalKeys(), k)
+		pol, _ := admin.Policy(k)
+		require.Equal(t, admin.WriterSession, pol.Writer, k)
 		p, ok := props[k].(map[string]any)
 		require.True(t, ok, "SettingsValues does not declare %q", k)
 		require.Equal(t, "boolean", p["type"], k)

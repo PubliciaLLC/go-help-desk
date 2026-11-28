@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +18,16 @@ import (
 // C-04, DE-9: the settings table decides who writes each setting and what the
 // dump shows. These tests drive the HTTP surface of that table; the table
 // itself is held by internal/domain/admin/settings_policy_test.go.
+
+// requireWriter asserts the table's writer class for key: the question the old
+// "is it on AuthCriticalKeys" assertions could not ask, because that list is
+// every key the server does not keep.
+func requireWriter(t *testing.T, want admin.Writer, key string) {
+	t.Helper()
+	p, ok := admin.Policy(key)
+	require.True(t, ok, "%s is not a setting", key)
+	require.Equal(t, want, p.Writer, "%s", key)
+}
 
 type settingsError struct {
 	Error struct{ Code, Message string } `json:"error"`
@@ -110,17 +119,11 @@ func TestSettingsPatch_MachineRefusedEveryKey(t *testing.T) {
 		}
 	})
 
-	t.Run("an OAuth client is a machine too", func(t *testing.T) {
-		c := h.newOverScopedServiceClient(t, "settings-writer", allScopes()...)
-		req := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/settings", strings.NewReader(`{"site_name":"Evil Desk"}`))
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-		req.Header.Set("Content-Type", "application/json")
-		rr := httptest.NewRecorder()
-		h.srv.ServeHTTP(rr, req)
-		require.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
-		// Whichever refusal answers first (the route's scope check or the
-		// handler's own), nothing is written; the subtest below checks that.
-	})
+	// An OAuth client is a machine too; the subtest for that is
+	// TestUpdateSettings_RefusesAnOAuthClientItself (package server): through the
+	// router the route's role check answers a service user first (the schema
+	// forbids an administrator service account), so only a call that skips the
+	// route reaches the handler's own refusal.
 
 	t.Run("nothing was written and the product still reads the old values", func(t *testing.T) {
 		after, err := h.adminSvc.ListAll(ctx)
@@ -173,6 +176,7 @@ func TestSettingsPatch_StepUpKeysAsk(t *testing.T) {
 		res, body := stale.send(t, http.MethodPatch, "/api/v1/admin/settings",
 			map[string]any{"site_name": "Half Done", "audit_retention_days": 30})
 		require.Equal(t, http.StatusForbidden, res.StatusCode, string(body))
+		require.Equal(t, "reauth_required", settingsErrorCode(t, body))
 		require.NotEqual(t, "Half Done", h.adminSvc.SiteName(ctx))
 	})
 
@@ -198,6 +202,49 @@ func TestSettingsPatch_StepUpKeysAsk(t *testing.T) {
 	})
 }
 
+// What the instance will accept and keep is step-up: a stale or hijacked
+// session that cannot move the scanner's address must not switch scanning off,
+// stop quarantining, or allow executables either (review ruling, WP-E). Each
+// key is tried alone with a VALID value, so the 403 is the proof check and not
+// a validation answer, and the stored value is still the old one afterwards.
+// attachment_max_mb stays a session write.
+func TestSettingsPatch_UploadSafetyKeysAreStepUp(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	stale, _ := h.staleSessionFor(t, auth.SessionData{UserID: h.adminID, Role: user.RoleAdmin, MFAPassed: true})
+
+	for k, v := range map[string]any{
+		admin.KeyAttachmentScanPolicy:       "off",
+		admin.KeyAttachmentInfectedHandling: "quarantine",
+		admin.KeyAttachmentMismatchHandling: "wrap",
+		admin.KeyAttachmentAllowedTypes:     []string{".exe", ".html"},
+	} {
+		t.Run(k, func(t *testing.T) {
+			p, _ := admin.Policy(k)
+			require.Equal(t, admin.WriterStepUp, p.Writer)
+			before, err := h.adminSvc.ListAll(ctx)
+			require.NoError(t, err)
+
+			res, body := stale.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{k: v})
+			require.Equal(t, http.StatusForbidden, res.StatusCode, string(body))
+			require.Equal(t, "reauth_required", settingsErrorCode(t, body))
+			after, err := h.adminSvc.ListAll(ctx)
+			require.NoError(t, err)
+			require.Equal(t, before, after, "nothing was written")
+
+			// A machine credential is refused first, as for every key.
+			res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{k: v})
+			require.Equal(t, http.StatusForbidden, res.StatusCode)
+		})
+	}
+
+	t.Run("attachment_max_mb stays a session write", func(t *testing.T) {
+		res, body := stale.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{admin.KeyAttachmentMaxMB: 7})
+		require.Equal(t, http.StatusNoContent, res.StatusCode, string(body))
+	})
+}
+
 // site_logo_url is written by the logo upload and delete alone. It accepted any
 // https URL that the content security policy then blocked.
 func TestSettingsPatch_SiteLogoURLIsReadonly(t *testing.T) {
@@ -206,7 +253,10 @@ func TestSettingsPatch_SiteLogoURLIsReadonly(t *testing.T) {
 	ctx := context.Background()
 	sess := adminSession(t, h)
 
-	for _, v := range []any{"https://evil.example/logo.png", "/api/v1/logo?v=1", "", nil, 5} {
+	for _, v := range []any{
+		"https://evil.example/logo.png", "/api/v1/logo?v=1", "", nil, 5,
+		"javascript:alert(1)", "data:image/png;base64,AAAA", "file:///etc/passwd", "//evil.example/logo.png",
+	} {
 		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"site_logo_url": v})
 		require.Equal(t, http.StatusBadRequest, res.StatusCode, "%v: %s", v, body)
 		require.Equal(t, "readonly_setting", settingsErrorCode(t, body), "%v", v)

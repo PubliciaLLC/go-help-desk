@@ -118,6 +118,11 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 		admin.KeyAllowedEmailDomains, admin.KeySelfSignupEnabled, admin.KeyOpenRegistrationEnabled,
 		admin.KeyStaffCanCreateAPIKeys, admin.KeyAPIKeyMaxLifetimeYears, admin.KeyPasswordRehashGraceDays,
 		admin.KeyAttachmentScanAddress, admin.KeyAuditRetentionDays,
+		// What the instance will accept and keep: a stale session that cannot
+		// move the scanner's address must not be able to switch scanning off
+		// or allow executables either (review ruling, WP-E).
+		admin.KeyAttachmentScanPolicy, admin.KeyAttachmentInfectedHandling,
+		admin.KeyAttachmentMismatchHandling, admin.KeyAttachmentAllowedTypes,
 	}
 	slices.Sort(stepUp)
 	require.Equal(t, stepUp, admin.StepUpKeys())
@@ -133,6 +138,28 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 	}
 	slices.Sort(secrets)
 	require.Equal(t, secrets, admin.SecretKeys())
+
+	// The remainder is session. A count, so a key that moves is noticed even if
+	// a list above was edited to match: 25 step-up + 3 server + 42 session. A
+	// branch that adds a session row (mcp_enabled, the ticket_cc_* keys) bumps
+	// this number in the same commit; a step-up row goes in the list above.
+	sessionKeys := 0
+	for _, k := range admin.KnownKeys() {
+		if p, _ := admin.Policy(k); p.Writer == admin.WriterSession {
+			sessionKeys++
+		}
+	}
+	require.Equal(t, 42, sessionKeys)
+
+	// The guest switches and ticket_scope_enforced stay session by ruling: the
+	// upload-safety keys above are step-up, these are not.
+	for _, k := range []string{
+		admin.KeyAttachmentMaxMB, admin.KeyTicketScopeEnforced,
+		admin.KeyGuestSubmissionEnabled, admin.KeyGuestAttachmentsEnabled,
+	} {
+		p, _ := admin.Policy(k)
+		require.Equal(t, admin.WriterSession, p.Writer, k)
+	}
 
 	// What the server writes is never shown; nothing else is hidden.
 	for _, k := range admin.KnownKeys() {
@@ -198,7 +225,8 @@ func TestUpdateCheckKeys(t *testing.T) {
 	require.True(t, admin.IsKnownKey(admin.KeyUpdateCheckEnabled))
 	require.True(t, admin.IsKnownKey(admin.KeyPostUpgrade130Seen))
 	require.True(t, admin.IsKnownKey(admin.KeyUpdateCheckResult))
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyUpdateCheckEnabled)
+	p, _ := admin.Policy(admin.KeyUpdateCheckEnabled)
+	require.Equal(t, admin.WriterSession, p.Writer)
 	require.True(t, admin.IsServerKeptKey(admin.KeyUpdateCheckResult))
 	require.True(t, admin.IsServerKeptKey(admin.KeyPasswordRehashStartedAt))
 	require.True(t, admin.IsServerKeptKey(admin.KeySiteLogoURL))

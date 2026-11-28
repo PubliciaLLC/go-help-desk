@@ -228,7 +228,7 @@ func TestAPIKeyMaxLifetimeSetting(t *testing.T) {
 		b := readAll(t, res)
 		require.Equal(t, http.StatusForbidden, res.StatusCode)
 		require.Equal(t, "session_required", errCode(t, b))
-		require.Contains(t, admin.AuthCriticalKeys(), admin.KeyAPIKeyMaxLifetimeYears)
+		requireWriter(t, admin.WriterStepUp, admin.KeyAPIKeyMaxLifetimeYears)
 		require.Contains(t, admin.KnownKeys(), admin.KeyAPIKeyMaxLifetimeYears)
 	})
 	t.Run("an unreadable stored value reads as the default", func(t *testing.T) {

@@ -17,9 +17,10 @@ import (
 )
 
 type originRefusedEntry struct {
-	Received string `json:"received"`
-	Kind     string `json:"kind"`
-	Count    int    `json:"count"`
+	Received string    `json:"received"`
+	Kind     string    `json:"kind"`
+	Count    int       `json:"count"`
+	Last     time.Time `json:"last"`
 }
 
 func securityWarningsBody(t *testing.T, h *harness) []byte {
@@ -60,6 +61,7 @@ func TestSecurityWarnings_OriginRefused(t *testing.T) {
 		require.Empty(t, got.OriginRefused)
 	})
 
+	start := time.Now()
 	require.Equal(t, http.StatusForbidden, refuseOnce(t, h, map[string]string{"Origin": "http://helpdesk:8080"}))
 	require.Equal(t, http.StatusForbidden, refuseOnce(t, h, map[string]string{"Origin": "http://helpdesk:8080"}))
 	require.Equal(t, http.StatusForbidden, refuseOnce(t, h, map[string]string{"Sec-Fetch-Site": "cross-site"}))
@@ -72,6 +74,15 @@ func TestSecurityWarnings_OriginRefused(t *testing.T) {
 		}
 		body := securityWarningsBody(t, h)
 		require.NoError(t, json.Unmarshal(body, &got))
+		require.Len(t, got.OriginRefused, 2)
+		// Last is when the guard last refused that origin: a real time between
+		// the first refusal and now, not a zero value or one the client chose.
+		for i, e := range got.OriginRefused {
+			require.False(t, e.Last.IsZero(), "entry %d has no last", i)
+			require.False(t, e.Last.Before(start.Add(-time.Second)), "entry %d: last %s is before the refusals began", i, e.Last)
+			require.False(t, e.Last.After(time.Now().Add(time.Second)), "entry %d: last %s is in the future", i, e.Last)
+			got.OriginRefused[i].Last = time.Time{}
+		}
 		require.Equal(t, []originRefusedEntry{
 			{Received: "http://helpdesk:8080", Kind: "origin", Count: 2},
 			{Received: "Sec-Fetch-Site: cross-site", Kind: "fetch_site", Count: 1},
@@ -89,6 +100,44 @@ func TestSecurityWarnings_OriginRefused(t *testing.T) {
 		require.NoError(t, json.Unmarshal(securityWarningsBody(t, h), &got))
 		require.Len(t, got.OriginRefused, 5)
 	})
+}
+
+// What a stranger sends is shown to an administrator, so a character that only
+// changes how the text around it is drawn must not reach the page: a
+// right-to-left override makes "http://evil.example" read as another host, a
+// zero-width space makes two origins look like one. Two layers hold it. The
+// origin guard refuses to remember an Origin with a byte outside printable
+// ASCII (canonicalOrigin), so such a refusal never becomes a list entry; and
+// plainText, which every shown string passes through, drops the characters
+// itself, which is what the webhook host (any URL a stored webhook has) relies
+// on.
+func TestSecurityWarnings_OriginRefusedIsPlainText(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	require.Equal(t, http.StatusForbidden, refuseOnce(t, h, map[string]string{"Origin": "http://ev\u202eil\u200b.example"}))
+	id := uuid.New()
+	require.NoError(t, h.authStore.CreateWebhook(ctx, authstore.WebhookConfig{
+		ID: id, URL: "https://ev\u202eil\u200b.example/hook", Events: []string{"*"}, Secret: "short", Enabled: true, CreatedAt: time.Now(),
+	}))
+
+	body := securityWarningsBody(t, h)
+	var got struct {
+		OriginRefused []originRefusedEntry `json:"origin_refused"`
+		Short         []struct {
+			ID   uuid.UUID `json:"id"`
+			Host string    `json:"host"`
+		} `json:"webhook_short_secret"`
+	}
+	require.NoError(t, json.Unmarshal(body, &got))
+	require.Empty(t, got.OriginRefused, "an origin with a format character is not remembered")
+	require.Len(t, got.Short, 1, string(body))
+	require.Equal(t, id, got.Short[0].ID)
+	require.Equal(t, "evil.example", got.Short[0].Host)
+	for _, r := range []string{"\u202e", "\u200b", `\u202e`, `\u200b`} {
+		require.NotContains(t, string(body), r)
+	}
 }
 
 // A hook whose stored secret is under 16 characters (runes, not bytes) is named

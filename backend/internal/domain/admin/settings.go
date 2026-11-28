@@ -572,6 +572,13 @@ func settingPolicy() map[string]SettingPolicy {
 		KeyAttachmentScanAddress: stepUp,
 		// The one setting that destroys evidence.
 		KeyAuditRetentionDays: stepUp,
+		// What the instance will accept and keep. The scanner's address is
+		// step-up because a hostile daemon answers "clean"; the policy and the
+		// two handling choices reach the same result without the daemon
+		// ("off", "wrap"), and the allowed types let an executable in. The
+		// size limit only costs disk, so it stays a session write.
+		KeyAttachmentScanPolicy: stepUp, KeyAttachmentInfectedHandling: stepUp,
+		KeyAttachmentMismatchHandling: stepUp, KeyAttachmentAllowedTypes: stepUp,
 
 		KeyPasswordRehashStartedAt: server, KeyUpdateCheckResult: server,
 		// Written by the logo upload and delete alone. It once took any https
@@ -583,10 +590,8 @@ func settingPolicy() map[string]SettingPolicy {
 		KeyAttachmentMaxMB: session,
 		KeySLAEnabled:      session, KeySLAAlertsEnabled: session,
 		KeyReopenWindowDays: session, KeyReopenTargetStatusName: session,
-		KeyAttachmentScanPolicy: session,
-		KeySiteName:             session, KeySiteShortName: session,
+		KeySiteName: session, KeySiteShortName: session,
 		KeyClosedReopenPolicy: session, KeyAuditMaskRequesterNames: session,
-		KeyAttachmentAllowedTypes: session, KeyAttachmentInfectedHandling: session, KeyAttachmentMismatchHandling: session,
 		// The two deprecated reputation settings read by nothing, still
 		// writable and (the keys) still never shown.
 		KeyAttachmentVTLookup: session, KeyAttachmentVTAPIKey: secret(WriterSession),
@@ -666,9 +671,11 @@ func SecretKeys() []string {
 //
 // Deprecated: before 1.3.0 this was the deny-list of settings a machine
 // credential could not change, and everything off it was writable by a key.
-// Every key that is not server-kept is session-only now, so the list is
-// derived from settingPolicy and means nothing more than that. Kept so callers
-// on branches that have not merged compile; remove after H3-H5 merges.
+// Every key that is not server-kept is session-only or step-up now, so the
+// list is derived from settingPolicy and means nothing more than that: a test
+// that asks whether a key is on it asks nothing, so assert Policy(k).Writer
+// instead. It is removed after H3-H5 merges; it stays until then so callers on
+// branches that have not merged compile.
 func AuthCriticalKeys() []string {
 	return keysWhere(func(p SettingPolicy) bool { return p.Writer != WriterServer })
 }

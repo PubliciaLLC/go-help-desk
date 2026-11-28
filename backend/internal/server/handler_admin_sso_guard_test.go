@@ -665,9 +665,10 @@ func TestSaveOIDCConfig_WarnsEvenWhenFieldsLookComplete(t *testing.T) {
 //
 // PATCH /admin/settings reaches every one of these same keys through
 // handleUpdateSettings/ssoSettingsWarning rather than the two dedicated PUT
-// endpoints above, and AuthCriticalKeys() only blocks MACHINE credentials
-// from touching them (see TestMachineCredential_CannotRepointTheIdentityProvider
-// in handler_me_machine_test.go) — a signed-in human session reaches this
+// endpoints above, and the settings table only refuses a MACHINE credential
+// these keys, and asks a session for a fresh proof (see
+// TestMachineCredential_CannotRepointTheIdentityProvider in
+// handler_me_machine_test.go) — a signed-in human session reaches this
 // route exactly as freely as the dedicated ones. Before #300's own review
 // found this, that made it a complete, unconditional bypass of the guard
 // above: a caller could set oidc_enabled to false, or blank any SAML field,
