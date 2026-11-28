@@ -2,6 +2,7 @@ import path from 'path'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { devProxy } from './devProxy.ts'
 import { headMarkersProblem } from './headMarkers.ts'
 
 // The server rewrites the head of the page between two comments (#708). A build
@@ -73,8 +74,8 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api': 'http://localhost:8080',
-      '/mcp': 'http://localhost:8080',
+      '/api': devProxy('http://localhost:8080'),
+      '/mcp': devProxy('http://localhost:8080'),
     },
   },
   test: {
