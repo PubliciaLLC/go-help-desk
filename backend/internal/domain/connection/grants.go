@@ -41,16 +41,18 @@ func (s *Service) ListAll(ctx context.Context, clientRowID *uuid.UUID, limit, of
 }
 
 // personReason checks the reason of a revocation made by a person: the owner
-// ("owner") or an administrator ("admin").
+// ("owner"), the owner signing out everywhere ("owner_sign_out") or an
+// administrator ("admin").
 func personReason(reason string) error {
-	if reason != ReasonOwner && reason != ReasonAdmin {
-		return ErrInvalidReason
+	switch reason {
+	case ReasonOwner, ReasonOwnerSignOut, ReasonAdmin:
+		return nil
 	}
-	return nil
+	return ErrInvalidReason
 }
 
 // RevokeOne deletes one of ownerID's connections and audits it with reason
-// ("owner" or "admin"). A connection that is not ownerID's is ErrNotFound,
+// ("owner", "owner_sign_out" or "admin"). A connection that is not ownerID's is ErrNotFound,
 // exactly as a missing one is, so nobody learns which ids exist.
 func (s *Service) RevokeOne(ctx context.Context, actorID, ownerID, grantID uuid.UUID, reason string) error {
 	if err := personReason(reason); err != nil {
@@ -78,7 +80,8 @@ func (s *Service) RevokeOne(ctx context.Context, actorID, ownerID, grantID uuid.
 }
 
 // RevokeAllForUser deletes every connection ownerID holds and, when there were
-// any, writes one entry for the lot with reason ("owner" or "admin"). It
+// any, writes one entry for the lot with reason ("owner", "owner_sign_out" or
+// "admin"). It
 // returns how many went.
 func (s *Service) RevokeAllForUser(ctx context.Context, actorID, ownerID uuid.UUID, reason string) (int64, error) {
 	if err := personReason(reason); err != nil {

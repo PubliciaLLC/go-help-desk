@@ -24,6 +24,7 @@ const (
 
 	// Reasons on a revocation.
 	ReasonOwner         = "owner"
+	ReasonOwnerSignOut  = "owner_sign_out" // the person signed out everywhere
 	ReasonAdmin         = "admin"
 	ReasonAdminApp      = "admin_app"
 	ReasonClient        = "client"

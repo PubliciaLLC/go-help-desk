@@ -454,7 +454,11 @@ func TestValidName(t *testing.T) {
 		{"paragraph separator (Zp)", "Claude\u2029Code", "", true},
 		{"byte order mark (Cf)", "\ufeffClaude", "", true},
 		{"invalid utf-8", "Claude\xff", "", true},
-		{"nbsp is only a space", "Claude\u00a0Code", "Claude\u00a0Code", false},
+		{"nbsp is not a space (Zs)", "Claude\u00a0Code", "", true},
+		{"em space is not a space (Zs)", "Claude\u2003Code", "", true},
+		{"ideographic space is not a space (Zs)", "Claude\u3000Code", "", true},
+		{"NUL", "Claude\x00", "", true},
+		{"plain space stays", "Claude Code", "Claude Code", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -551,4 +555,51 @@ func TestRedirectTo(t *testing.T) {
 func s256(verifier string) string {
 	sum := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// One character rule for everything a registrant types that a page or a list
+// shows back: names, software_id and software_version.
+func TestValidText(t *testing.T) {
+	for _, tc := range []struct {
+		name, in string
+		ok       bool
+	}{
+		{"ascii", "claude-code 1.2.3", true},
+		{"non ascii letters", "Ünïcode", true},
+		{"NUL", "a\x00b", false},
+		{"invalid utf-8", "a\xffb", false},
+		{"bidi override (Cf)", "a\u202eb", false},
+		{"zero width (Cf)", "a\u200bb", false},
+		{"control (Cc)", "a\tb", false},
+		{"line separator (Zl)", "a\u2028b", false},
+		{"paragraph separator (Zp)", "a\u2029b", false},
+		{"nbsp (Zs)", "a\u00a0b", false},
+		{"thin space (Zs)", "a\u2009b", false},
+		{"plain space", "a b", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := validText(tc.in); got != tc.ok {
+				t.Errorf("validText(%q) = %v, want %v", tc.in, got, tc.ok)
+			}
+		})
+	}
+}
+
+func TestValidClientID(t *testing.T) {
+	good := "ghd_pc_" + strings.Repeat("a1", 16)
+	for in, want := range map[string]bool{
+		good:                                    true,
+		"":                                      false,
+		good + "0":                              false,
+		good[:len(good)-1]:                      false,
+		"ghd_pc_" + strings.Repeat("A1", 16):    false,
+		"GHD_PC_" + strings.Repeat("a1", 16):    false,
+		"ghd_pc_" + strings.Repeat("g1", 16):    false,
+		"ghd_pc_\x00" + strings.Repeat("a", 31): false,
+		"ghd_pc_" + strings.Repeat("a", 31) + "\n": false,
+	} {
+		if got := validClientID(in); got != want {
+			t.Errorf("validClientID(%q) = %v, want %v", in, got, want)
+		}
+	}
 }

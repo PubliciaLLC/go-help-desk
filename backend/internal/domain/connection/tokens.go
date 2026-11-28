@@ -33,6 +33,9 @@ type ExchangeInput struct {
 // bind. Every expiry is the database's clock plus a lifetime: the Service's
 // clock stamps audit entries and nothing else.
 func (s *Service) Exchange(ctx context.Context, in ExchangeInput) (TokenPair, Outcome, error) {
+	if !validClientID(in.ClientID) {
+		return TokenPair{}, 0, ErrUnknownClient
+	}
 	if in.Resource != "" {
 		if _, err := Resource(s.issuer, in.Resource); err != nil {
 			return TokenPair{}, 0, err
@@ -120,6 +123,9 @@ type RefreshInput struct {
 // transaction back, so the token is not lost to a request that asked for too
 // much.
 func (s *Service) Refresh(ctx context.Context, in RefreshInput) (TokenPair, Outcome, error) {
+	if !validClientID(in.ClientID) {
+		return TokenPair{}, 0, ErrUnknownClient
+	}
 	if in.Resource != "" {
 		if _, err := Resource(s.issuer, in.Resource); err != nil {
 			return TokenPair{}, 0, err
@@ -245,6 +251,9 @@ func (s *Service) revokeReplay(ctx context.Context, st Store, au audit.Store, gr
 // from the caller's side: an unknown token, or another app's, revokes nothing
 // and says nothing.
 func (s *Service) Revoke(ctx context.Context, clientID, token string) error {
+	if !validClientID(clientID) {
+		return nil // no such app: nothing to revoke, and nothing said
+	}
 	return s.atomic.InTx(ctx, func(st Store, au audit.Store) error {
 		grantID, found, err := st.GrantByTokenAndClient(ctx, HashSecret(token), clientID)
 		if err != nil {

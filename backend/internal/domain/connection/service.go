@@ -165,13 +165,13 @@ func (s *Service) Register(ctx context.Context, in RegistrationInput) (Client, b
 	return c, true, nil
 }
 
-// softwareField keeps software_id and software_version: at most 200 bytes, an
-// empty one counted as absent.
+// softwareField keeps software_id and software_version: at most 200 bytes, the
+// same characters a name may hold, an empty one counted as absent.
 func softwareField(v *string) (*string, error) {
 	if v == nil || *v == "" {
 		return nil, nil
 	}
-	if len(*v) > maxSoftwareBytes || !utf8.ValidString(*v) || strings.ContainsRune(*v, 0) {
+	if len(*v) > maxSoftwareBytes || !validText(*v) {
 		return nil, fmt.Errorf("%w: software id or version", ErrInvalidClientMetadata)
 	}
 	return v, nil
@@ -179,6 +179,9 @@ func softwareField(v *string) (*string, error) {
 
 // Client finds a registered app by its public client id (ErrUnknownClient).
 func (s *Service) Client(ctx context.Context, clientID string) (Client, error) {
+	if !validClientID(clientID) {
+		return Client{}, ErrUnknownClient
+	}
 	c, found, err := s.store.ClientByClientID(ctx, clientID)
 	if err != nil {
 		return Client{}, fmt.Errorf("finding client: %w", err)
@@ -241,7 +244,7 @@ func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeRe
 	page := func(code string) (AuthorizeResult, error) {
 		return AuthorizeResult{Kind: ResultPage, PageError: code}, nil
 	}
-	if in.ClientID == "" {
+	if !validClientID(in.ClientID) {
 		return page(PageUnknownApp)
 	}
 	c, found, err := s.store.ClientByClientID(ctx, in.ClientID)
@@ -273,7 +276,7 @@ func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeRe
 		appErr = errInvalidRequest
 	case in.CodeChallengeMethod != "S256" || !validChallenge(in.CodeChallenge):
 		appErr = errInvalidRequest
-	case len(in.State) > maxStateBytes:
+	case !validState(in.State):
 		appErr = errInvalidRequest
 	}
 	if appErr == "" {
@@ -288,7 +291,7 @@ func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeRe
 	}
 
 	var state *string
-	if in.State != "" && len(in.State) <= maxStateBytes {
+	if in.State != "" && validState(in.State) {
 		state = &in.State
 	}
 	handle, handleHash, err := NewSecret("")
@@ -318,6 +321,13 @@ func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeRe
 	req.Scopes = scopes
 	req.Resource = &res
 	return s.storeRequest(ctx, req, ResultPending, handle, binding)
+}
+
+// validState reports whether a state is one the store can keep and the app can
+// be sent back: at most 1,024 bytes, valid UTF-8, no NUL. One that is not is
+// treated as an over-long one: an invalid_request, and never echoed.
+func validState(s string) bool {
+	return len(s) <= maxStateBytes && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 // originKey is the key as stored: as sent, unless it is too long or not text

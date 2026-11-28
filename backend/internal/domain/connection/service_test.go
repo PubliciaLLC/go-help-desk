@@ -210,6 +210,11 @@ func TestRegister_Refusals(t *testing.T) {
 		{"empty name", RegistrationInput{Name: sp("  "), RedirectURIs: []string{webRedirect}}, ErrInvalidClientMetadata},
 		{"software id too long", RegistrationInput{SoftwareID: &long, RedirectURIs: []string{webRedirect}}, ErrInvalidClientMetadata},
 		{"software version too long", RegistrationInput{SoftwareVersion: &long, RedirectURIs: []string{webRedirect}}, ErrInvalidClientMetadata},
+		{"bidi override in software id", RegistrationInput{SoftwareID: sp("a\u202eb"), RedirectURIs: []string{webRedirect}}, ErrInvalidClientMetadata},
+		{"control in software version", RegistrationInput{SoftwareVersion: sp("1\n2"), RedirectURIs: []string{webRedirect}}, ErrInvalidClientMetadata},
+		{"nbsp in software id", RegistrationInput{SoftwareID: sp("a\u00a0b"), RedirectURIs: []string{webRedirect}}, ErrInvalidClientMetadata},
+		{"NUL in software version", RegistrationInput{SoftwareVersion: sp("1\x00"), RedirectURIs: []string{webRedirect}}, ErrInvalidClientMetadata},
+		{"nbsp in name", RegistrationInput{Name: sp("Cla\u00a0ude"), RedirectURIs: []string{webRedirect}}, ErrInvalidClientMetadata},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -394,8 +399,8 @@ func TestAuthorize_OwnHostRedirectRefused(t *testing.T) {
 	e := newEnv(t)
 	// A client that registered before BASE_URL moved to its host.
 	id := uuid.New()
-	e.f.s.clients[id] = &fakeClient{Client: Client{ID: id, ClientID: "ghd_pc_x", RedirectURIs: []string{"https://help.example.com/cb"}}}
-	r := e.authorize(authParams(Client{ClientID: "ghd_pc_x"}, "https://help.example.com/cb"))
+	e.f.s.clients[id] = &fakeClient{Client: Client{ID: id, ClientID: "ghd_pc_" + strings.Repeat("b", 32), RedirectURIs: []string{"https://help.example.com/cb"}}}
+	r := e.authorize(authParams(Client{ClientID: "ghd_pc_" + strings.Repeat("b", 32)}, "https://help.example.com/cb"))
 	if r.Kind != ResultPage || r.PageError != PageBadRedirect {
 		t.Errorf("result = %+v", r)
 	}
@@ -436,6 +441,9 @@ func TestAuthorize_AppErrors(t *testing.T) {
 		{"challenge too short", func(in *AuthorizeInput) { in.CodeChallenge = testChallenge[:42] }, "invalid_request"},
 		{"challenge not base64url", func(in *AuthorizeInput) { in.CodeChallenge = testChallenge[:42] + "+" }, "invalid_request"},
 		{"state too long", func(in *AuthorizeInput) { in.State = strings.Repeat("s", 1025) }, "invalid_request"},
+		{"state with NUL", func(in *AuthorizeInput) { in.State = "a\x00b" }, "invalid_request"},
+		{"state only NUL", func(in *AuthorizeInput) { in.State = "\x00" }, "invalid_request"},
+		{"state not UTF-8", func(in *AuthorizeInput) { in.State = "a\xffb" }, "invalid_request"},
 		{"settings scope", func(in *AuthorizeInput) { in.Scope = "settings:write" }, "invalid_scope"},
 		{"foreign resource", func(in *AuthorizeInput) { in.Resource = "https://other.example/mcp" }, "invalid_target"},
 	}
@@ -452,6 +460,9 @@ func TestAuthorize_AppErrors(t *testing.T) {
 			for _, row := range e.f.s.requests {
 				if row.errorCode == nil || *row.errorCode != tc.want || row.challenge != nil || row.scopes != nil || row.resource != nil {
 					t.Errorf("row = %+v", row)
+				}
+				if strings.HasPrefix(tc.name, "state") && row.state != nil {
+					t.Errorf("a state the store cannot take was kept: %q", *row.state)
 				}
 			}
 		})
@@ -608,6 +619,42 @@ func TestRegister_EvictsTheOldestUnusedClientAtTheCap(t *testing.T) {
 	// A known registration is not a new row.
 	if _, created, err := e.svc.Register(ctx, RegistrationInput{Name: sp("One more"), RedirectURIs: []string{webRedirect}}); err != nil || created {
 		t.Errorf("known client: err=%v created=%v", err, created)
+	}
+}
+
+// A client id that is not what this help desk hands out never reaches a query:
+// it is an unknown app, whatever bytes it holds.
+func TestClientIDShapeIsCheckedBeforeAnyQuery(t *testing.T) {
+	for name, id := range map[string]string{
+		"empty": "", "NUL": "ghd_pc_\x00" + strings.Repeat("a", 31), "upper case": "ghd_pc_" + strings.Repeat("A", 32),
+		"short": "ghd_pc_abc", "long": "ghd_pc_" + strings.Repeat("a", 33), "not UTF-8": "ghd_pc_\xff" + strings.Repeat("a", 31),
+		"no prefix": strings.Repeat("a", 39),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			c := e.register("Claude", webRedirect)
+			e.f.calls = nil
+			in := authParams(c, webRedirect)
+			in.ClientID = id
+			if r := e.authorize(in); r.Kind != ResultPage || r.PageError != PageUnknownApp {
+				t.Errorf("authorize: %+v", r)
+			}
+			if _, err := e.svc.Client(ctx, id); !errors.Is(err, ErrUnknownClient) {
+				t.Errorf("Client: %v", err)
+			}
+			if _, out, err := e.svc.Refresh(ctx, RefreshInput{RefreshToken: "x", ClientID: id}); !errors.Is(err, ErrUnknownClient) || out != 0 {
+				t.Errorf("Refresh: out=%v err=%v", out, err)
+			}
+			if _, out, err := e.svc.Exchange(ctx, ExchangeInput{Code: "x", ClientID: id}); !errors.Is(err, ErrUnknownClient) || out != 0 {
+				t.Errorf("Exchange: out=%v err=%v", out, err)
+			}
+			if err := e.svc.Revoke(ctx, id, "x"); err != nil {
+				t.Errorf("Revoke always succeeds: %v", err)
+			}
+			if len(e.f.calls) != 0 {
+				t.Errorf("a malformed client id reached the store: %v", e.f.calls)
+			}
+		})
 	}
 }
 

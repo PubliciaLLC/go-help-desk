@@ -339,3 +339,37 @@ func TestService_OneOriginCannotLockOutAnother(t *testing.T) {
 	require.Equal(t, connection.ResultPending, authorize("198.51.100.7", "code").Kind,
 		"another origin connects to the same app")
 }
+
+// Text Postgres cannot take (a NUL, bytes that are not UTF-8) is an app error or
+// an unknown app, never a fault: GET /oauth/authorize?state=%00 is not a 500.
+func TestService_TextThePostgresCannotTakeIsNotAFault(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	svc := connection.NewService(connectionstore.New(db.Queries), connectionstore.NewRunner(db.SQL),
+		connection.Config{Issuer: e2eIssuer}, func() time.Time { return time.Now().UTC() })
+	name := "App"
+	client, _, err := svc.Register(ctx, connection.RegistrationInput{Name: &name, RedirectURIs: []string{e2eRedirect}})
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte(strings.Repeat("v", 43)))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	for _, state := range []string{"\x00", "a\x00b", "a\xffb"} {
+		res, err := svc.Authorize(ctx, connection.AuthorizeInput{
+			ClientID: client.ClientID, RedirectURI: e2eRedirect, ResponseType: "code", State: state, OriginKey: "o",
+			CodeChallenge: challenge, CodeChallengeMethod: "S256",
+		})
+		require.NoError(t, err, "state %q", state)
+		require.Equal(t, connection.ResultErrorRequest, res.Kind)
+	}
+	for _, id := range []string{"ghd_pc_\x00" + strings.Repeat("a", 31), "ghd_pc_\xff" + strings.Repeat("a", 31)} {
+		res, err := svc.Authorize(ctx, connection.AuthorizeInput{ClientID: id, RedirectURI: e2eRedirect, ResponseType: "code"})
+		require.NoError(t, err)
+		require.Equal(t, connection.PageUnknownApp, res.PageError)
+		_, _, err = svc.Refresh(ctx, connection.RefreshInput{RefreshToken: "x", ClientID: id})
+		require.ErrorIs(t, err, connection.ErrUnknownClient)
+		require.NoError(t, svc.Revoke(ctx, id, "x"), "revoke always answers 200")
+		_, err = svc.Client(ctx, id)
+		require.ErrorIs(t, err, connection.ErrUnknownClient)
+	}
+}

@@ -871,3 +871,22 @@ func TestCode_InactiveOwnerRefused(t *testing.T) {
 		})
 	}
 }
+
+// Signing out everywhere is its own reason, so the entry says what happened and
+// not that the person revoked by hand.
+func TestRevokeAllForUser_OwnerSignOut(t *testing.T) {
+	e := newEnv(t)
+	c := e.register("Claude", webRedirect)
+	e.connect(e.user, c, webRedirect)
+	e.f.s.audit = nil
+	n, err := e.svc.RevokeAllForUser(ctx, e.user.id, e.user.id, ReasonOwnerSignOut)
+	if err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if len(e.f.s.audit) != 1 || e.f.s.audit[0].After["reason"] != "owner_sign_out" {
+		t.Errorf("audit = %+v", e.f.s.audit)
+	}
+	if ReasonOwnerSignOut != "owner_sign_out" {
+		t.Errorf("ReasonOwnerSignOut = %q", ReasonOwnerSignOut)
+	}
+}

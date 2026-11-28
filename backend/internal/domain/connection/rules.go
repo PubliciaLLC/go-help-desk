@@ -423,24 +423,51 @@ func NewClientID() (string, error) {
 	return clientIDPrefix + hex.EncodeToString(b), nil
 }
 
-// ValidName trims a client's name and checks it: 1 to 100 characters, valid
-// UTF-8, and none of Unicode general category Cc, Cf, Zl or Zp (controls,
-// zero-width and bidirectional marks, line and paragraph separators), which
-// are how one app dresses as another on a consent page.
-func ValidName(s string) (string, error) {
+// validText is the one character rule for everything a registrant types that a
+// page or a list shows back (names, software_id, software_version): valid UTF-8,
+// no NUL, none of Unicode general category Cc, Cf, Zl or Zp (controls,
+// zero-width and bidirectional marks, line and paragraph separators), and no
+// space but U+0020. Those are how one app dresses as another on a consent page.
+func validText(s string) bool {
 	if !utf8.ValidString(s) {
-		return "", fmt.Errorf("%w: not valid UTF-8", ErrInvalidName)
+		return false
 	}
+	for _, r := range s {
+		if r == 0 || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) ||
+			(unicode.Is(unicode.Zs, r) && r != ' ') {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidName trims a client's name and checks it: 1 to 100 characters, all
+// passing validText.
+func ValidName(s string) (string, error) {
 	s = strings.TrimSpace(s)
+	if !validText(s) {
+		return "", fmt.Errorf("%w: not valid text (UTF-8, no control, format, separator or special space characters)", ErrInvalidName)
+	}
 	if n := utf8.RuneCountInString(s); n < 1 || n > maxNameRunes {
 		return "", fmt.Errorf("%w: length", ErrInvalidName)
 	}
-	for _, r := range s {
-		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
-			return "", fmt.Errorf("%w: control, format or separator character", ErrInvalidName)
+	return s, nil
+}
+
+// validClientID reports whether id is shaped like one this help desk hands out:
+// "ghd_pc_" and 32 lower-case hex digits. Anything else is an unknown client and
+// never reaches a query.
+func validClientID(id string) bool {
+	if len(id) != len(clientIDPrefix)+32 || !strings.HasPrefix(id, clientIDPrefix) {
+		return false
+	}
+	for i := len(clientIDPrefix); i < len(id); i++ {
+		c := id[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
 		}
 	}
-	return s, nil
+	return true
 }
 
 // MetadataHash is the key that makes one registration one client: the SHA-256
