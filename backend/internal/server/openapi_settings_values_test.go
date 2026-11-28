@@ -12,7 +12,7 @@ import (
 // PATCH /admin/settings refuses a name the spec does not list, so a setting the
 // server accepts but components.schemas.SettingsValues does not declare is a
 // document that lies about its own API. #711's three settings are declared as
-// booleans and say they are session only, as they are in the settings table.
+// booleans and are session writes in the settings table.
 //
 // Only these three: other settings are also missing from SettingsValues (the
 // scope, auto-assign and server-kept keys), which is a gap of its own.
@@ -30,8 +30,10 @@ func TestOpenAPISpec_SettingsValuesDeclareTheChoiceSettings(t *testing.T) {
 		p, ok := props[k].(map[string]any)
 		require.True(t, ok, "SettingsValues does not declare %q", k)
 		require.Equal(t, "boolean", p["type"], k)
+		// Every setting is session only since 1.3.0 (said once, on updateSettings), so a
+		// per-key "Session only" would claim a difference there is not.
 		desc, _ := p["description"].(string)
-		require.True(t, strings.Contains(desc, "Session only"), "%s: the description must say Session only", k)
+		require.False(t, strings.Contains(desc, "Session only"), "%s: a per-key Session only marker is stale", k)
 	}
 }
 

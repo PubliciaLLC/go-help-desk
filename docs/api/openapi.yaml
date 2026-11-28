@@ -62,7 +62,7 @@ info:
       sub-router root (for example /api/v1/tickets) also answer with one.
 
     Who may call an operation is stated by its security requirements and by
-    three extensions on the operation:
+    four extensions on the operation:
 
     - x-ghd-roles: the roles a signed-in session may have (admin, staff,
       user). A machine credential acts at a role too: an API key at its
@@ -75,9 +75,41 @@ info:
     - x-ghd-anonymous-when: guest_submission_enabled marks an operation that
       also admits a caller with no credential, but only while the instance
       accepts guest submissions.
+    - x-ghd-step-up: always | conditional, present on an operation that asks a
+      session for a fresh proof of identity (made in the last 15 minutes with the
+      password, a second factor, a passkey or a single sign-on sign-in) and
+      absent on every other. always: the route refuses a session whose last proof
+      is older, or that has none (one saved before 1.3.0 is asked once), with 403
+      reauth_required ("Confirm it's you to continue."), before it reads anything;
+      an API key or OAuth client, which has no proof to be recent, is refused 403
+      session_required. conditional: the handler asks, for the bodies its
+      description names, after the body is checked and before the first write, so a
+      request that asks does none of what it says. POST /me/reauth gives a session a
+      new proof; a client repeats the request after it. Enrolling a second factor
+      never refreshes the proof it was admitted on.
 
     An operation open to some roles only says so in the first sentence of its
     description.
+
+    Request policy, the same for every operation and not repeated on each:
+
+    - A request to any /api route whose Origin header is present and is not the
+      origin of BASE_URL answers 403 origin_not_allowed, whatever the credential and
+      before it is looked at; so does one with no Origin whose method is not GET,
+      HEAD or OPTIONS and whose Sec-Fetch-Site says anything but same-origin or none (a
+      browser acting for another site, or another origin of the same site). The
+      message names both origins ("This request came from X, but this help desk is
+      configured as Y"): when Y is not the address in the browser, the administrator
+      must set BASE_URL. A request with neither header (curl, a script, an SDK) is not
+      affected. The identity provider's POST to /auth/saml/acs is outside the check.
+    - Every write (any method but GET, HEAD and OPTIONS) by a signed-in caller counts
+      against one of two budgets per account: user:<id>:session for a browser session
+      and user:<id>:machine for every API key and OAuth client of the account together,
+      REST and MCP alike (300 a minute each unless the operator changed
+      ACTOR_RATE_LIMIT_PER_MINUTE; 0 turns it off). Over a budget the answer is 429
+      rate_limited with Retry-After (whole seconds, at least 1). A session that has not
+      finished signing in is not counted, and one account's keys cannot spend the
+      budget its person's session draws on.
 
     The MCP server is JSON-RPC authenticated by the same chain as /api/: the
     Streamable HTTP transport at /mcp (POST; /mcp/ answers the same), and the
@@ -228,12 +260,17 @@ paths:
         warning.
         Requires a session that has passed MFA. API keys and OAuth clients cannot
         call this operation.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleSaveOIDCConfig
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       requestBody:
         required: true
         content:
@@ -281,7 +318,18 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -408,12 +456,17 @@ paths:
         nothing needs reporting. Requires a
         session that has passed MFA. API keys and OAuth clients cannot call this
         operation.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleSaveSAMLConfig
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       requestBody:
         required: true
         content:
@@ -480,7 +533,18 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -905,40 +969,57 @@ paths:
       summary: Exchange OAuth client credentials for an access token.
       description: >-
         Issues a JWT access token for an OAuth client using the client_credentials
-        grant. The body must be JSON: the form encoding that RFC 6749 specifies is
-        refused with 400 bad_request. The token lasts one hour and cannot be
-        refreshed. The client acts through its service user, at that user's role
-        (staff or user, never admin), so it never reaches an administrator-only
-        operation. A wrong secret and an unknown client get the same 401
-        invalid_client. The token stops working when the client is deleted or its
-        service user is disabled or deleted.
+        grant, and nothing else (user-consented tokens have their own endpoint). The
+        request is read by its Content-Type, as RFC 6749 specifies: a form
+        (application/x-www-form-urlencoded, at most 64 KiB) with the client authenticating
+        by HTTP Basic (client_id and client_secret, each form-encoded, in the
+        Authorization header) or by client_id and client_secret in the form; or the JSON
+        body 1.2 documented, with the credentials in it. Any other Content-Type, or none,
+        is refused with 415 unsupported_media_type. The credentials come once: a form that
+        carries Basic and also a client_secret, or a client_id that is not the Basic
+        header's, is 400 invalid_request, as is a form field sent twice or a form that
+        cannot be read. The query string is never read, so a secret there is ignored. On a
+        JSON request the Authorization header is not read at all (a proxy that guards the
+        site with Basic puts its own there). scope is optional and space-separated: omitted,
+        the token carries every scope of the client; sent, each must be one of the
+        client's (400 invalid_scope otherwise) and the token carries only those, and the
+        response says which. The token lasts one hour and cannot be refreshed. The client
+        acts through its service user, at that user's role (staff or user, never admin),
+        so it never reaches an administrator-only operation. A wrong secret and an unknown
+        client get the same 401 invalid_client; a client whose service user is disabled
+        gets 401 invalid_client with the message "this client is switched off", told only
+        to the holder of the secret. A failed Basic attempt is challenged with
+        WWW-Authenticate: Basic realm="go-help-desk". Failed attempts are not counted
+        against the client. The response is never cached (Cache-Control: no-store). Each
+        success records the time on the client (last_used_at). The token stops working when
+        the client is deleted or its service user is disabled or deleted.
       tags: ['Authentication']
       x-ghd-handler: handleOAuthToken
       security: []
       requestBody:
         required: true
         content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OAuthTokenRequest'
           application/json:
             schema:
-              type: object
-              required: [grant_type, client_id, client_secret]
-              properties:
-                grant_type:
-                  type: string
-                  enum: [client_credentials]
-                  description: Must be client_credentials. Any other value is refused with unsupported_grant_type.
-                client_id:
-                  type: string
-                client_secret:
-                  type: string
+              $ref: '#/components/schemas/OAuthTokenRequest'
       responses:
         '200':
           description: A bearer token for the client.
+          headers:
+            Cache-Control:
+              description: no-store. A token is a credential and no intermediary keeps one.
+              schema: {type: string, enum: [no-store]}
+            Pragma:
+              description: no-cache.
+              schema: {type: string, enum: [no-cache]}
           content:
             application/json:
               schema:
                 type: object
-                required: [access_token, token_type, expires_in]
+                required: [access_token, token_type, expires_in, scope]
                 properties:
                   access_token:
                     type: string
@@ -950,17 +1031,48 @@ paths:
                     type: integer
                     enum: [3600]
                     description: Lifetime in seconds.
+                  scope:
+                    type: string
+                    description: The scopes the token carries, space-separated. All of the client's when none was asked for.
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: >-
+            unsupported_grant_type when grant_type is not client_credentials. invalid_request for
+            credentials sent twice (Basic and a client_secret in the form), a client_id that
+            differs from the Basic header's, a form field sent twice, or a form that cannot be
+            read. invalid_scope when scope names something that is not one of the client's scopes.
+            unknown_field for a field a JSON body does not take (JSON only), and bad_request for a
+            body that is not JSON.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
-          description: The client ID is unknown or the secret does not match (invalid_client).
+          description: >-
+            invalid_client: the client ID is unknown, the secret does not match, the Basic header
+            is malformed, or the client is switched off ("this client is switched off"). A request
+            that authenticated by Basic is answered with WWW-Authenticate: Basic
+            realm="go-help-desk".
+          headers:
+            WWW-Authenticate:
+              description: Basic realm="go-help-desk", on a Basic attempt only.
+              schema: {type: string}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '413':
-          $ref: '#/components/responses/PayloadTooLarge'
+          description: >-
+            request_too_large: a form over 64 KiB or a JSON body over 1 MiB. Written here and not
+            by reference because the shared response names the JSON cap alone.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
+          description: >-
+            unsupported_media_type: the Content-Type is neither application/x-www-form-urlencoded
+            nor application/json, or there is none. Written here and not by reference because
+            the shared response names application/json alone.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/auth/oidc/callback:
     get:
       operationId: oidcCallback
@@ -1418,7 +1530,7 @@ paths:
         has gained an account since the link was sent is refused with 422
         token_invalid, the same answer POST /auth/verify-email gives (before
         1.3.0 this answered 200). A fault while checking the address is a 500, not
-        a 422. Public.
+        a 422. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
       tags: ['Signup']
       x-ghd-handler: handleLookupVerification
       security: []
@@ -1429,7 +1541,7 @@ paths:
           description: The verification token from the email link.
           schema:
             type: string
-            format: uuid
+            pattern: '^([0-9A-Fa-f]{64}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$'
       responses:
         '200':
           description: The address the token was issued for.
@@ -1447,6 +1559,8 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
     post:
       operationId: verifyEmail
       summary: Verify an address and create the account.
@@ -1459,7 +1573,7 @@ paths:
         password outside 8 to 72 bytes with password_too_short or password_too_long,
         and in each case the link still works. A token that is invalid, expired or
         already used, or an address that has gained an account since, is refused
-        with 422. Public.
+        with 422. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
       tags: ['Signup']
       x-ghd-handler: handleVerifyEmail
       security: []
@@ -1473,8 +1587,8 @@ paths:
               properties:
                 token:
                   type: string
-                  format: uuid
-                  description: The verification token from the email link.
+                  pattern: '^([0-9A-Fa-f]{64}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$'
+                  description: The verification token from the email link, 64 hexadecimal characters (or a UUID from a link mailed before 1.3.0).
                 display_name:
                   type: string
                   description: The name shown for the account. Trimmed; must not be blank.
@@ -1517,26 +1631,30 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /api/v1/categories:
     get:
       operationId: listPublicCategories
       summary: List the top-level categories for the ticket form.
       description: >-
-        Returns active categories only to an anonymous guest, a reporting user, a
-        session that has not passed MFA, and an API key owned by a reporting user.
-        Archived categories are included for a staff or administrator session that
-        has passed MFA, an API key owned by staff or an administrator, and any OAuth
-        client. Open to a signed-in caller of any role, to a key or OAuth client with no
-        scopes, and to anyone when guest submission is enabled. Otherwise answers
-        401. Returns an empty array, never null. Unlike the type and item lists,
+        Returns active categories only to an anonymous guest, a reporting user and a
+        session that has not passed MFA. Archived categories are included for a staff or
+        administrator session that has passed MFA, an API key owned by staff or an
+        administrator, and any OAuth client (a requester owns no working key). Open to
+        a signed-in caller of any role and to anyone when guest submission is enabled.
+        Otherwise answers 401. Returns an empty array, never null. Unlike the type and item lists,
         this one is the same for a guest whatever guests_show_types says.
+        An API key or OAuth client needs tickets:read (403 insufficient_scope without it);
+        a session needs no scope, and a caller with no credential is admitted only while
+        the instance takes guest submissions.
       tags: ['Catalogue']
       x-ghd-handler: handleListPublicCategories
       security:
         - {}
         - sessionCookie: []
-        - apiKey: []
-        - oauthClient: []
+        - apiKey: ['tickets:read']
+        - oauthClient: ['tickets:read']
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: false
       x-ghd-anonymous-when: guest_submission_enabled
@@ -1555,6 +1673,14 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: >-
+            insufficient_scope: an API key or OAuth client without tickets:read. mfa_required: a
+            session that has not passed its second factor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/categories/{id}/types:
     parameters:
       - name: id
@@ -1577,13 +1703,16 @@ paths:
         category list. The levels a caller sees are one policy (#711): an answer for a level the caller may not
         see is an empty array, never a refusal. A guest gets types only while guests_show_types is on (and
         guest submission is); a signed-in requester always gets them; staff always.
+        An API key or OAuth client needs tickets:read (403 insufficient_scope without it);
+        a session needs no scope, and a caller with no credential is admitted only while
+        the instance takes guest submissions.
       tags: ['Catalogue']
       x-ghd-handler: handleListPublicTypes
       security:
         - {}
         - sessionCookie: []
-        - apiKey: []
-        - oauthClient: []
+        - apiKey: ['tickets:read']
+        - oauthClient: ['tickets:read']
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: false
       x-ghd-anonymous-when: guest_submission_enabled
@@ -1604,6 +1733,14 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: >-
+            insufficient_scope: an API key or OAuth client without tickets:read. mfa_required: a
+            session that has not passed its second factor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/categories/{id}/types/{typeId}/items:
     parameters:
       - name: id
@@ -1634,13 +1771,16 @@ paths:
         while users_show_items is on, staff always; otherwise an empty array, never a refusal, so no item name
         reaches a caller who may not see items. With users_show_items off a requester's ticket carries no
         item_id either.
+        An API key or OAuth client needs tickets:read (403 insufficient_scope without it);
+        a session needs no scope, and a caller with no credential is admitted only while
+        the instance takes guest submissions.
       tags: ['Catalogue']
       x-ghd-handler: handleListPublicItems
       security:
         - {}
         - sessionCookie: []
-        - apiKey: []
-        - oauthClient: []
+        - apiKey: ['tickets:read']
+        - oauthClient: ['tickets:read']
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: false
       x-ghd-anonymous-when: guest_submission_enabled
@@ -1661,6 +1801,14 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: >-
+            insufficient_scope: an API key or OAuth client without tickets:read. mfa_required: a
+            session that has not passed its second factor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/logo:
     get:
       operationId: serveLogo
@@ -1819,9 +1967,14 @@ paths:
         Creates the first administrator and, if no category exists, the first
         category. The category name is taken from the optional category field and
         is called General when the field is blank or absent. Public, and permanently
-        refused with 409 once any user exists. The category is created before the
-        administrator, so a failure between the two can be retried. Returns the new
-        user without its password hash.
+        refused with 409 once any user exists (answered before the setup token is
+        looked at, so an instance that is already set up never says whether it wanted
+        one). When the server was started with SETUP_TOKEN, the same value must come in
+        setup_token, or the answer is 403 setup_token_invalid and nothing is created.
+        The whole setup is one transaction under one lock: the test that no user
+        exists, the category, the settings and the administrator. Two requests at the
+        same moment make one administrator and the other is answered 409, and a
+        failure leaves nothing behind. Returns the new user without its password hash.
       tags: ['Setup']
       x-ghd-handler: handleSetup
       security: []
@@ -1842,6 +1995,12 @@ paths:
                 password:
                   type: string
                   description: The administrator's password. Between 8 and 72 bytes.
+                setup_token:
+                  type: string
+                  description: >-
+                    The SETUP_TOKEN the server was started with. Required when it was (see
+                    token_required on GET /setup/status), ignored when it was not, so a client
+                    that always sends it is not refused.
                 category:
                   type: string
                   description: The name of the first category. Optional, used only when no category exists yet.
@@ -1861,6 +2020,13 @@ paths:
               schema: {$ref: '#/components/schemas/User'}
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          description: >-
+            setup_token_invalid: SETUP_TOKEN is set and setup_token is missing or wrong. Nothing was
+            created. Sent as application/json.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '409':
           description: Setup has already been completed (already_configured). Sent as application/json.
           content:
@@ -1874,7 +2040,9 @@ paths:
     get:
       operationId: setupStatus
       summary: Say whether first-run setup is still needed.
-      description: Public. Answers needed true until the first user exists.
+      description: >-
+        Public. Answers needed true until the first user exists, and whether the
+        SETUP_TOKEN environment variable is set, so the setup page knows to ask for it.
       tags: ['Setup']
       x-ghd-handler: handleSetupStatus
       security: []
@@ -1885,9 +2053,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [needed]
+                required: [needed, token_required]
                 properties:
                   needed: {type: boolean}
+                  token_required:
+                    type: boolean
+                    description: >-
+                      True when the server was started with SETUP_TOKEN: POST /setup then needs the
+                      same value in setup_token. It says nothing else about the token.
   /api/v1/site:
     get:
       operationId: getSiteConfig
@@ -2843,18 +3016,20 @@ paths:
       operationId: listMyAPIKeys
       summary: List the caller's own API keys.
       description: |
-        Staff and administrators only, in a signed-in session (second factor required).
-        The caller's own keys, newest first, including ones an administrator issued for them
+        Any signed-in session (second factor required), a requester's included. The
+        caller's own keys, newest first, including ones an administrator issued for them
         (created_by says who). The token and its hash are never returned. Not gated by
         staff_can_create_api_keys: listing and revoking only ever remove access. An API key
         or OAuth client is refused with 403 session_required, because a key that could manage
-        keys would outlive its own revocation. Requesters have no keys of their own to manage
-        here; an administrator issues one for them with POST /admin/api-keys.
+        keys would outlive its own revocation. A requester cannot create a key (an
+        account with that role cannot hold one, and one left from before the role changed
+        opens nothing), but can see it here and revoke it; an administrator issues keys
+        with POST /admin/api-keys.
       tags: ['Account']
       x-ghd-handler: handleListMyAPIKeys
       security:
         - sessionCookie: []
-      x-ghd-roles: [admin, staff]
+      x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: true
       responses:
         '200':
@@ -2884,12 +3059,17 @@ paths:
         (bad_request): this route always issues for the caller. Issuing is audited (entity_type
         api_key, action api_key_issued). An API key or OAuth client is refused with 403
         session_required.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Account']
       x-ghd-handler: handleCreateMyAPIKey
       security:
         - sessionCookie: []
       x-ghd-roles: [admin, staff]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       requestBody:
         required: true
         content:
@@ -2955,6 +3135,10 @@ paths:
             requester), mfa_required, session_required (a machine credential). The handler
             refuses with application/json: api_keys_not_allowed, for staff while
             staff_can_create_api_keys is off.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3016,7 +3200,7 @@ paths:
       operationId: deleteMyAPIKey
       summary: Revoke one of the caller's own API keys.
       description: |
-        Staff and administrators only, in a signed-in session (second factor required).
+        Any signed-in session (second factor required), a requester's included.
         Deletes a key the caller owns; it stops working on the next request. Someone else's key
         answers the same 404 as an id that does not exist. Not gated by
         staff_can_create_api_keys. Audited (entity_type api_key, action api_key_revoked).
@@ -3024,7 +3208,7 @@ paths:
       x-ghd-handler: handleDeleteMyAPIKey
       security:
         - sessionCookie: []
-      x-ghd-roles: [admin, staff]
+      x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: true
       responses:
         '204':
@@ -3149,12 +3333,17 @@ paths:
         This route does not require a passed second factor, so someone compelled to enrol can finish. If the
         account already has a second factor (TOTP or a passkey), the session must have proved one of them, or
         the answer is 403 mfa_required. Session only: API keys and OAuth clients are refused.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Account']
       x-ghd-handler: handleMFAEnrollStart
       security:
         - sessionCookie: []
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: false
+      x-ghd-step-up: always
       responses:
         '200':
           description: The staged secret and how to load it into an authenticator.
@@ -3177,6 +3366,10 @@ paths:
             mfa_required, when the account already has a second factor (TOTP
             or a passkey) and this session has not proved one. mfa_already_enrolled, as application/json, is
             the same refusal reached by a narrow race and is rarely seen.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3194,12 +3387,17 @@ paths:
         the account for the lock duration, which Retry-After reports (900 seconds). Session only. As for
         POST /me/mfa/enroll, if the account already has a second factor the session must have proved one,
         or the answer is 403 mfa_required.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Account']
       x-ghd-handler: handleMFAEnrollConfirm
       security:
         - sessionCookie: []
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: false
+      x-ghd-step-up: always
       requestBody:
         required: true
         content:
@@ -3229,6 +3427,10 @@ paths:
             Two sources. The authentication middleware refuses a machine credential with session_required.
             mfa_required, when the account already has a second factor and
             this session has not proved one, including one gained while the enrolment was pending.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3286,12 +3488,17 @@ paths:
         413 too_large above that, before the challenge is touched. A body that is not JSON answers 400
         registration_refused once a challenge is in progress. A fault writing the session is 500
         internal_error, not no_challenge.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Account']
       x-ghd-handler: handlePasskeyRegisterFinish
       security:
         - sessionCookie: []
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: false
+      x-ghd-step-up: always
       parameters:
         - name: name
           in: query
@@ -3336,6 +3543,10 @@ paths:
             this session has not proved one. passkey_required, as application/json, when the sign-in owes a
             passkey the account already holds (the role is in passkey_required_roles): that session must use
             the key it has, and can neither add a passkey nor remove one until it has.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3359,12 +3570,17 @@ paths:
         Returns the WebAuthn creation options for a new passkey, and stages the challenge in this session so
         that POST /me/passkeys/register/finish can check the answer. If the account already has a second
         factor, the session must have proved one, or the answer is 403 mfa_required. Session only.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Account']
       x-ghd-handler: handlePasskeyRegisterStart
       security:
         - sessionCookie: []
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: false
+      x-ghd-step-up: always
       responses:
         '503':
           description: Passkeys are unavailable on this instance (passkeys_unavailable), because BASE_URL cannot be a passkey domain. Sent as application/json.
@@ -3389,6 +3605,10 @@ paths:
             this session has not proved one. passkey_required, as application/json, when the sign-in owes a
             passkey the account already holds (the role is in passkey_required_roles): that session must use
             the key it has, and can neither add a passkey nor remove one until it has.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3412,12 +3632,17 @@ paths:
         account that already has one: the answer is 403 mfa_required. Every other session of the account ends,
         in the same statement as the removal, and the session that made the request stays signed in. A
         passkey_removed audit entry is written with the caller as the actor (best effort). Session only.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Account']
       x-ghd-handler: handleDeletePasskey
       security:
         - sessionCookie: []
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: false
+      x-ghd-step-up: always
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
@@ -3432,6 +3657,10 @@ paths:
             this session has not proved one. passkey_required, as application/json, when the sign-in owes a
             passkey the account already holds (the role is in passkey_required_roles): that session must use
             the key it has, and can neither add a passkey nor remove one until it has.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3572,6 +3801,30 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+  /api/v1/me/sessions/revoke:
+    post:
+      operationId: revokeMySessions
+      summary: Sign out everywhere.
+      description: |
+        Ends every session this account holds, the one that made the request included, and expires
+        the cookie it sent. API keys and OAuth clients are separate credentials and are not touched: a
+        person who signs out of every browser has not asked for their scripts to stop (revoke a key
+        with DELETE /me/api-keys/{id}). Session only, any role, the second factor must have passed. It
+        takes no body and reads none, and it asks for no fresh proof: a session that cannot prove itself
+        any more can still leave. Audited (entity_type user, action sessions_revoked_by_owner).
+      tags: ['Account']
+      x-ghd-handler: handleRevokeMySessions
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      responses:
+        '204':
+          description: Every session of the account is gone. The response expires the caller's session cookie.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/reports/kpi:
     get:
       operationId: getKpiReport
@@ -6096,7 +6349,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target]
+                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret]
                 properties:
                   oauth_clients_without_groups:
                     type: array
@@ -6241,6 +6494,52 @@ paths:
                       name:
                         type: string
                         description: The configured status name. Present only when inactive is true.
+                  origin_refused:
+                    type: array
+                    maxItems: 5
+                    description: |
+                      A sample of the origins the origin guard refused in the last 24 hours,
+                      most refused first, at most five. Always an array. This is what a
+                      BASE_URL that does not match the address people use looks like:
+                      an administrator who can still sign in from the right address sees
+                      that others cannot. Each entry is what a caller SENT, received and not
+                      verified, so show received as plain text. The server remembers a bounded
+                      number of distinct origins, so a noisy client can crowd the genuine one
+                      out of the list: it is a sample, not a count of every client.
+                    items:
+                      type: object
+                      required: [received, kind, count, last]
+                      properties:
+                        received:
+                          type: string
+                          description: The Origin header, or the Sec-Fetch-Site value, as the caller sent it (at most 200 bytes, control characters removed).
+                        kind:
+                          type: string
+                          enum: [origin, fetch_site]
+                          description: >-
+                            origin: an Origin header that is not the origin of BASE_URL.
+                            fetch_site: a browser's own Sec-Fetch-Site value (cross-site or same-site) on a
+                            write that carried no Origin.
+                        count:
+                          type: integer
+                          description: How many requests were refused.
+                        last:
+                          type: string
+                          format: date-time
+                          description: When the last one was refused.
+                  webhook_short_secret:
+                    type: array
+                    description: |
+                      The webhooks whose stored signing secret is under 16 characters (a secret
+                      that short, stored before 1.3.0, keeps working and nothing else says it
+                      is weak). Ids and hosts only, never the secret or the rest of the address.
+                      Always an array. Set a longer secret with PATCH /admin/webhooks/{id}.
+                    items:
+                      type: object
+                      required: [id, host]
+                      properties:
+                        id: {$ref: '#/components/schemas/Uuid'}
+                        host: {type: string}
                   insecure_secrets:
                     type: [array, 'null']
                     description: |
@@ -6457,7 +6756,14 @@ paths:
       operationId: updateSettings
       summary: Change one or more instance settings.
       description: |
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required). An API key
+        or OAuth client is refused with 403 session_required whatever the body holds, an
+        unknown key included, before the body is read: no setting is machine-writable
+        (reading them with settings:read is unchanged).
+        Asks for a fresh proof of identity (x-ghd-step-up: conditional) when the body names any
+        of the step-up settings below: 403 reauth_required, after the unknown and read-only
+        names have been refused and before any value is judged or written. A body that names
+        none of them does not ask. GET /admin/settings/policy lists them.
         The body is a JSON object that maps setting names to
         values. This is a patch: a name left out keeps its stored value. Each name
         is written as sent, and the writes happen one key at a time, not in one
@@ -6492,8 +6798,8 @@ paths:
           Zero, negative, larger, null and non-integers are refused with bad_request.
           password_rehash_started_at is recorded by the server when 1.3.0 first
           runs and is refused with 400 readonly_setting; it is left out of GET.
-        - update_check_enabled and post_upgrade_130_seen must be JSON booleans
-          (update_check_enabled is also session only, below); anything else, null included, is refused with 400 bad_request and nothing is stored. update_check_result
+        - update_check_enabled and post_upgrade_130_seen must be JSON booleans;
+          anything else, null included, is refused with 400 bad_request and nothing is stored. update_check_result
           holds the last check (its time and the newest stable version). The checker
           writes it, so it is refused with 400 readonly_setting and left out of GET.
         - guest_submission_enabled, staff_can_view_ticket_change_history,
@@ -6504,7 +6810,7 @@ paths:
           guest_submission_enabled is on.
         - users_show_items, guests_show_types and guests_show_items (#711) must be
           JSON booleans (null is refused). All are off unless set, upgrades included
-          (no migration: an absent row reads off), all are session only. The guest
+          (no migration: an absent row reads off). The guest
           ones only take effect while guest_submission_enabled is on, and
           guests_show_items only while guests_show_types is too.
         - guest_attachment_max_per_ticket must be an integer from 1 to 50 (default
@@ -6513,7 +6819,7 @@ paths:
           with bad_request, and nothing is stored.
         - attachment_max_mb must be an integer from 1 to 100 (megabytes, 25 by
           default). 0, 101 or more, negatives, a fraction, a string and null are
-          refused with bad_request, and nothing is stored. It is session only.
+          refused with bad_request, and nothing is stored.
           Lowering it below a stored guest value is accepted; the guest is then
           held to the new limit until either setting changes.
         - guest_attachment_max_mb must be an integer from 1 to attachment_max_mb,
@@ -6571,15 +6877,17 @@ paths:
           removed, an unchanged list), and mfa_enabled does not matter;
           available_queue_roles an array of admin and staff only (an empty array is
           accepted; user or any other value is 400 bad_request);
-          reopen_target_status_name a string; site_logo_url a string that is
-          empty, an http(s) URL, or a path on this site (starting with a single "/").
-          null or any other type is refused (bad_request) and nothing is written.
+          reopen_target_status_name a string. null or any other type is refused
+          (bad_request) and nothing is written. site_logo_url is not a setting a request may
+          write: it is kept by the server, set by POST /admin/settings/logo, and PATCH
+          answers 400 readonly_setting, as it does for password_rehash_started_at and
+          update_check_result.
         - site_short_name, the name a phone prints under the icon on its home
           screen, must be a string of at most 30 characters once trimmed, with no
           control or invisible characters (a right-to-left override, a zero-width
           space, U+2028). Empty means the site name is used. A number, a
           boolean, null, a longer string or such a character is refused with 400
-          invalid_site_short_name and nothing is written. It is not session only.
+          invalid_site_short_name and nothing is written.
         - saml_metadata_url and saml_metadata_xml cannot both be non-empty after
           the write, and saml_metadata_xml must be SAML IdP metadata of at most
           262144 bytes; either refusal is 400 bad_request. Declared encodings
@@ -6602,38 +6910,24 @@ paths:
           to that effect. This is checked only when the body sets saml_enabled or
           names a SAML metadata, certificate or key field, so a save that removes the
           SAML configuration while saml_enabled is on says so too.
-        Session only: an API key or OAuth client that sends any of the keys below,
-        anywhere in the body, is refused with 403 session_required, and nothing is
-        written. Every other key is open to a machine credential that has
-        settings:write.
-        saml_enabled, saml_metadata_url, saml_metadata_xml, saml_cert_pem,
-        saml_key_pem, oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret,
-        oidc_redirect_url, mfa_enabled, mfa_enforced_roles, passkey_required_roles, allowed_email_domains,
-        self_signup_enabled, open_registration_enabled, closed_reopen_policy,
-        audit_mask_requester_names, guest_submission_enabled,
-        guest_attachments_enabled, users_show_items, guests_show_types, guests_show_items,
-        attachment_max_mb, guest_attachment_max_mb,
-        guest_attachment_max_per_ticket, guest_attachment_uploads_per_hour,
-        attachment_scan_address, attachment_scan_policy, attachment_allowed_types,
+        The step-up keys (decide who may sign in or how, what the instance accepts and keeps, or
+        send data to a place the caller chooses): saml_enabled, saml_metadata_url, saml_metadata_xml, saml_cert_pem, saml_key_pem,
+        oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret,
+        oidc_redirect_url, mfa_enabled, mfa_enforced_roles, passkey_required_roles,
+        allowed_email_domains, self_signup_enabled, open_registration_enabled,
+        staff_can_create_api_keys, api_key_max_lifetime_years, password_rehash_grace_days,
+        attachment_scan_address, audit_retention_days, attachment_scan_policy,
         attachment_infected_handling, attachment_mismatch_handling,
-        audit_retention_days, staff_can_view_ticket_change_history,
-        staff_can_view_follow_audit, staff_can_create_api_keys,
-        api_key_max_lifetime_years, ticket_scope_enforced, available_queue_roles, auto_assign_group_id,
-        auto_assign_user_ids, password_rehash_grace_days, password_rehash_started_at,
-        update_check_enabled,
-        attachment_vt_lookup, attachment_vt_api_key, attachment_reputation_provider,
-        attachment_reputation_api_key, attachment_reputation_virustotal_enabled,
-        attachment_reputation_virustotal_key, attachment_reputation_metadefender_enabled,
-        attachment_reputation_metadefender_key, attachment_reputation_polyswarm_enabled,
-        attachment_reputation_polyswarm_key, attachment_reputation_circl_enabled,
-        attachment_reputation_refresh.
+        attachment_allowed_types.
+        The keys the server keeps and no request writes are password_rehash_started_at,
+        update_check_result and site_logo_url (400 readonly_setting).
       tags: ['Admin: Settings']
       x-ghd-handler: handleUpdateSettings
       security:
         - sessionCookie: []
-        - apiKey: ['settings:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: conditional
       requestBody:
         required: true
         content:
@@ -6665,8 +6959,7 @@ paths:
             The body is not a JSON object, a value is of the wrong type or outside
             its list, or the write would strand every administrator. Codes:
             bad_request (invalid JSON, a wrong type or null for any typed setting
-            above, a negative reopen_window_days, a site_logo_url that is not empty,
-            http(s) or a path on this site, an audit retention above the maximum, or
+            above, a negative reopen_window_days, an audit retention above the maximum, or
             a refusal from the SSO guard, or a passkey_required_roles that newly
             lists the caller's own role while the caller has no registered
             passkey: the message says to register one first), readonly_setting, unknown_setting,
@@ -6684,10 +6977,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the authentication middleware: forbidden (role),
-            mfa_required (session without its second factor), insufficient_scope
-            (the key lacks settings:write). Or refused by the handler (JSON):
-            session_required, when a machine credential sends a session-only key.
+            Refused by the authentication middleware: forbidden (role), mfa_required
+            (session without its second factor), session_required (an API key or OAuth
+            client, whatever the body: asked before the body is read, so it says nothing about
+            which keys exist). Or refused by the handler (JSON): reauth_required, when the
+            body names a step-up setting and the session's last proof of identity is more than
+            15 minutes old ("Confirm it's you to continue."); prove it again with POST
+            /me/reauth and repeat the request. Nothing was written.
           content:
             application/json:
               schema:
@@ -6696,6 +6992,49 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/admin/settings/policy:
+    get:
+      operationId: getSettingsPolicy
+      summary: Say which settings ask for a fresh proof, and which the server keeps.
+      description: |
+        Administrators only (second factor required).
+        What PATCH /admin/settings does with each key, so a client can mark the settings that
+        will ask the session to prove who it is again (step_up) and those no request writes
+        (server_kept). Every other setting is an ordinary session write. Both lists are
+        sorted by key and always present. A key or OAuth client with settings:read may read it.
+        Writing is session only (see updateSettings).
+      tags: ['Admin: Settings']
+      x-ghd-handler: handleGetSettingsPolicy
+      security:
+        - sessionCookie: []
+        - apiKey: ['settings:read']
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      responses:
+        '200':
+          description: The two lists.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [step_up, server_kept]
+                properties:
+                  step_up:
+                    type: array
+                    items: {type: string}
+                    description: >-
+                      The settings a PATCH asks a fresh proof of identity for (403 reauth_required
+                      when the session's last proof is more than 15 minutes old).
+                  server_kept:
+                    type: array
+                    items: {type: string}
+                    description: >-
+                      The settings the server writes itself: a PATCH naming one is refused 400
+                      readonly_setting, and GET /admin/settings does not return them.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/admin/settings/icon:
     get:
       operationId: getSiteIcon
@@ -6735,7 +7074,7 @@ paths:
       operationId: uploadSiteIcon
       summary: Upload the site icon.
       description: |
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Accepts one PNG, JPEG or GIF of at most 5 MB in the multipart field icon,
         which must be square, at least 512 and at most 4096 pixels on a side. The
         format is judged by the file's first bytes, whatever its name or declared
@@ -6747,11 +7086,12 @@ paths:
         parts of the home screen icons; absent or empty, the stored icon's colour
         is kept, else #ffffff. Nothing is written on any refusal, and the checks
         run in the order the codes are listed.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes. Reading the icon with settings:read is unchanged.
       tags: ['Admin: Settings']
       x-ghd-handler: handleUploadSiteIcon
       security:
         - sessionCookie: []
-        - apiKey: ['settings:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       requestBody:
@@ -6796,7 +7136,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           description: The file could not be read, or the icon could not be saved (read_error, storage_error).
           content:
@@ -6807,18 +7154,19 @@ paths:
       operationId: updateSiteIcon
       summary: Change the home screen background colour.
       description: |
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Sets the colour that fills the transparent parts of the four home screen
         icons. They are made again from the stored files and the version changes;
         the master and the transparent files are kept byte for byte. The change and
         its audit entry (site_icon_background_changed) are one transaction. The
         colour the icon already has is answered with the status, and nothing is
         written or recorded.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes (see uploadSiteIcon).
       tags: ['Admin: Settings']
       x-ghd-handler: handleUpdateSiteIcon
       security:
         - sessionCookie: []
-        - apiKey: ['settings:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       requestBody:
@@ -6850,7 +7198,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: No icon is uploaded (no_icon).
           content:
@@ -6871,16 +7226,17 @@ paths:
       operationId: deleteSiteIcon
       summary: Remove the site icon.
       description: |
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Deletes the stored icon and every file made from it, with its audit entry
         (site_icon_removed), and the built-in icon is used again. With no icon
         stored it still answers 204 and records nothing. Icons already on someone's
         home screen may keep the old picture.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes (see uploadSiteIcon).
       tags: ['Admin: Settings']
       x-ghd-handler: handleDeleteSiteIcon
       security:
         - sessionCookie: []
-        - apiKey: ['settings:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       responses:
@@ -6889,7 +7245,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           description: The icon could not be removed (storage_error).
           content:
@@ -6901,7 +7264,7 @@ paths:
       operationId: uploadLogo
       summary: Upload the site logo.
       description: |
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Accepts one PNG, JPEG or GIF of at most 2 MB in the
         multipart field logo. SVG is refused. The image is scaled to fit within 320
         by 64 pixels with its aspect ratio kept, then stored as PNG, which also
@@ -6909,11 +7272,12 @@ paths:
         site_logo_url setting, which GET /api/v1/site reports. The logo route serves
         it from a 5-minute cache. A body over the cap is refused as 400
         invalid_form, not 413.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes. The upload writes site_logo_url, a setting the server keeps.
       tags: ['Admin: Settings']
       x-ghd-handler: handleUploadLogo
       security:
         - sessionCookie: []
-        - apiKey: ['settings:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       requestBody:
@@ -6953,7 +7317,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           description: The file could not be read, the storage directory or file could not be written, or the logo setting could not be saved (read_error, storage_error, settings_error).
           content:
@@ -6964,14 +7335,15 @@ paths:
       operationId: deleteLogo
       summary: Remove the site logo.
       description: |
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Deletes the stored logo file and clears the
         site_logo_url setting. With no logo stored it still answers 204.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes (see uploadLogo).
       tags: ['Admin: Settings']
       x-ghd-handler: handleDeleteLogo
       security:
         - sessionCookie: []
-        - apiKey: ['settings:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       responses:
@@ -6980,7 +7352,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           description: The logo setting could not be cleared (settings_error).
           content:
@@ -7458,7 +7837,7 @@ paths:
       operationId: recheckAttachmentReputation
       summary: Ask the reputation providers about a file again.
       description: |
-        Staff and administrators only (second factor required).
+        Staff and administrators only, in a signed-in session (second factor required).
         Re-checks the verdict on one file with each
         enabled provider, or with only the provider named in the provider query
         parameter. A person asked for this, so a page render never does it.
@@ -7482,12 +7861,13 @@ paths:
         The path id is a UUID or a tracking number. An attachment that belongs to another
         ticket is 404 not_found ("attachment not found on this ticket"). An
         attachId that names no attachment at all is 404 not_found.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes. A re-check spends the operator's provider allowance, which is
+        a person's decision.
       tags: ['Attachments']
       x-ghd-handler: handleRecheckAttachmentReputation
       security:
         - sessionCookie: []
-        - apiKey: ['tickets:write']
-        - oauthClient: ['tickets:write']
       x-ghd-roles: [admin, staff]
       x-ghd-mfa: true
       parameters:
@@ -7516,7 +7896,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/TicketNotFound'
         '409':
@@ -7689,13 +8076,18 @@ paths:
         without it, and it must be a future RFC 3339 timestamp no later than that many
         years from now (400 expires_at_too_far). Only with Never may it be omitted, for a
         key that never expires. An expired key is refused as if it were unknown. name is
-        not validated and may be empty.
+        1 to 100 characters after trimming (400 invalid_name), and a scope listed twice is stored once.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Credentials']
       x-ghd-handler: handleCreateAPIKey
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       requestBody:
         required: true
         content:
@@ -7787,6 +8179,10 @@ paths:
             Two sources. The authentication middleware refuses with the JSON envelope:
             forbidden (role), mfa_required (second factor not passed) or
             session_required (an API key). Keys cannot create keys.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema:
@@ -8574,12 +8970,17 @@ paths:
         user_id. scopes is required
         and must be a non-empty list of valid resource:action values.
         Audited in the same transaction (entity_type oauth_client, action oauth_client_created); the entry holds the name, scopes and service user id, never the secret.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Credentials']
       x-ghd-handler: handleCreateOAuthClient
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       requestBody:
         required: true
         content:
@@ -8640,6 +9041,10 @@ paths:
             Two sources. The authentication middleware refuses with the JSON envelope:
             forbidden (role), mfa_required (second factor not passed) or
             session_required (an API key). Keys cannot create OAuth clients.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema:
@@ -8671,12 +9076,17 @@ paths:
         Audited in the same transaction (entity_type oauth_client, action
         oauth_client_secret_rotated); the entry holds the name, scopes and service user id and
         credential_replaced true, never a secret or a hash.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Credentials']
       x-ghd-handler: handleRotateOAuthClientSecret
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       responses:
         '200':
           description: Rotated. client_secret is shown only in this response.
@@ -8702,7 +9112,18 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: not_found, for an id that names no OAuth client.
           content:
@@ -8722,18 +9143,19 @@ paths:
       operationId: deleteOAuthClient
       summary: Delete an OAuth client.
       description: >-
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Deletes the client and soft-deletes its service user in the same
         statement. Its tokens stop being accepted on the next request, because
         the client is looked up again on every request. The user row is kept, so
         tickets and replies it wrote keep their author's name. An unknown id
         answers 404 not_found.
         Audited in the same transaction (entity_type oauth_client, action oauth_client_deleted).
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes. A key can still list clients.
       tags: ['Admin: Credentials']
       x-ghd-handler: handleDeleteOAuthClient
       security:
         - sessionCookie: []
-        - apiKey: ['credentials:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       responses:
@@ -8749,7 +9171,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: >-
             not_found, for an id that names no OAuth client.
@@ -8791,23 +9220,33 @@ paths:
       operationId: installPlugin
       summary: Install a plugin (not implemented).
       description: >-
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Always answers 501 not_implemented. WASM plugin upload is not implemented in
         v1. This route is documented as a stub so that its status is not mistaken for
         a working endpoint.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes, before the 501 is reached. Installing a plugin is a standing
+        change to what the server runs. Enabling and removing an installed plugin stay open
+        to a key with plugins:write.
       tags: ['Admin: Plugins']
       x-ghd-handler: handleInstallPlugin
       x-ghd-stub: true
       security:
         - sessionCookie: []
-        - apiKey: ['plugins:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       responses:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '501':
           description: >-
             not_implemented, message "WASM plugin upload not yet implemented". The
@@ -9072,12 +9511,17 @@ paths:
         created: the deleted account keeps its id, tickets and history, its
         address becomes deleted-<id>@invalid and any SAML subject is cleared, in
         the same transaction, and both rows get an audit entry.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Users']
       x-ghd-handler: handleCreateUser
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       requestBody:
         required: true
         content:
@@ -9124,6 +9568,10 @@ paths:
             The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed), insufficient_scope (an API key without the
             route's scope, which is checked first) or session_required (an API key).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema:
@@ -9194,6 +9642,13 @@ paths:
       summary: Update a user.
       description: >-
         Administrators only, in a signed-in session (second factor required). Keys can't write users: an API key is refused with 403 session_required (an OAuth client, which is a staff identity, with 403 forbidden), whatever the body. A key may read.
+        Asks for a fresh proof of identity (x-ghd-step-up: conditional) when the body
+        changes the role or the email address (a value the account already holds is no
+        change), sets reset_mfa to true, or re-enables a disabled account (disabled
+        false): 403 reauth_required, after the body and the account have been checked and
+        before the first write, so a body that mixes one of these with a rename or a
+        disable does none of it and writes no audit entry. A rename, and disabling, never
+        ask.
         Applies the fields that are sent, in this order: disabled (disabling also
         ends the account's sessions), reset_mfa (clears the authenticator and every
         passkey, and ends sessions), role (ends sessions), then display_name and
@@ -9219,6 +9674,7 @@ paths:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: conditional
       requestBody:
         required: true
         content:
@@ -9265,6 +9721,10 @@ paths:
             The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed), insufficient_scope (an API key without the
             route's scope, which is checked first) or session_required (an API key).
+            reauth_required: the body changes the role or the email, resets MFA or
+            re-enables the account, and the session's last proof of identity is more than
+            15 minutes old ("Confirm it's you to continue."); prove it again with POST
+            /me/reauth and repeat the request. Nothing was written.
           content:
             application/json:
               schema:
@@ -9374,17 +9834,18 @@ paths:
       operationId: adminListPasskeys
       summary: List a user's passkeys.
       description: >-
-        Administrators only (second factor required). The same list GET /me/passkeys
+        Administrators only, in a signed-in session (second factor required). The same list GET /me/passkeys
         gives the owner: the key's label, transports, whether it can sync, and when it
         was added and last used. Key material and the credential id are never returned.
         An unknown id answers 404, so a mistyped id does not read as "no keys". It does
         not depend on passkeys being available on the instance (BASE_URL), so a lost
         key can be cleaned up while they are off.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes. A person's authenticators are not an integration's business.
       tags: ['Admin: Users']
       x-ghd-handler: handleAdminListPasskeys
       security:
         - sessionCookie: []
-        - apiKey: ['users:read']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       responses:
@@ -9405,7 +9866,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: >-
             not_found, when no account has this id.
@@ -9444,12 +9912,17 @@ paths:
         key's id and not its label) on a best-effort basis. Your own account is refused with
         409 own_account: use the Account page. Reset MFA on the user page still clears every
         factor at once. It does not depend on passkeys being available on the instance.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Users']
       x-ghd-handler: handleAdminDeletePasskey
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
@@ -9466,6 +9939,10 @@ paths:
           description: >-
             The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed) or session_required (an API key).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema:
@@ -9512,12 +9989,17 @@ paths:
         number removed. It is false when omitted: a routine reset leaves keys alone.
         A person changing their own password (PATCH /me/password) never revokes keys,
         and neither does the server unlock or reset-factors console command.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Users']
       x-ghd-handler: handleAdminResetPassword
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       requestBody:
         required: true
         content:
@@ -9552,6 +10034,10 @@ paths:
             The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed), insufficient_scope (an API key without the
             route's scope, which is checked first) or session_required (an API key).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema:
@@ -9674,12 +10160,17 @@ paths:
         default removes the stored version instead of keeping a copy. The change and its
         audit entry (email_template_saved, with the full text) commit together. The
         header and footer take an empty subject.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Email templates']
       x-ghd-handler: handlePutEmailTemplate
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       requestBody:
         required: true
         content:
@@ -9704,7 +10195,18 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: not_found, for a name that is not a template.
           content:
@@ -9911,7 +10413,7 @@ paths:
       operationId: createWebhook
       summary: Create a webhook.
       description: >-
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Creates a subscription that receives a POST for each matching event. url and
         events are required. events must list one or more of the event names in the
         WebhookEvent schema, and "*" subscribes to every ticket event. The checks run
@@ -9953,13 +10455,17 @@ paths:
         before the body is read. A secret, when set, must be at least 16 characters
         (400 secret_too_short); an empty one means unsigned.
         Audited in the same transaction (entity_type webhook, action webhook_created); the entry holds the URL host only, never the path, query or secret.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Webhooks']
       x-ghd-handler: handleCreateWebhook
       security:
         - sessionCookie: []
-        - apiKey: ['webhooks:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       requestBody:
         required: true
         content:
@@ -10023,6 +10529,10 @@ paths:
             session_required for an API key or OAuth client. reauth_required for a session
             that has not proved who it is within the last 15 minutes. Otherwise as for any
             admin route.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
           content:
             application/json:
               schema:
@@ -10044,7 +10554,10 @@ paths:
       operationId: updateWebhook
       summary: Update a webhook.
       description: >-
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required). Asks for a
+        fresh proof of identity (x-ghd-step-up: conditional) only when the body changes
+        the url: 403 reauth_required, before the new address is judged and before
+        anything is written. Every other edit is made without one.
         Changes the fields that are sent. Absent fields keep their stored value. url,
         events, payload_format and filter are validated only when sent, so a request that sets
         only enabled is never refused for a field it does not touch. A changed url clears
@@ -10074,9 +10587,9 @@ paths:
       x-ghd-handler: handleUpdateWebhook
       security:
         - sessionCookie: []
-        - apiKey: ['webhooks:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: conditional
       requestBody:
         required: true
         content:
@@ -10212,12 +10725,17 @@ paths:
         (an OAuth client with 403 forbidden). Calling it on a hook that is not
         paused simply clears the link. An unknown id answers 404 not_found.
         Audited in the same transaction (entity_type webhook, action webhook_reapproved); the entry holds the hook's state as for an edit, with key_linked going from true to false, and never the URL path, query or secret.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
       tags: ['Admin: Webhooks']
       x-ghd-handler: handleReapproveWebhook
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
+      x-ghd-step-up: always
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
@@ -10231,7 +10749,18 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: not_found, for an id that names no webhook.
           content:
@@ -10307,11 +10836,14 @@ paths:
         the ticket cannot be read (it was deleted) the filter cannot be checked and the request is
         refused with 409 webhook_filter_unverifiable, with nothing queued. A hook with no
         filter is sent whether or not the ticket exists.
+        An API key needs tickets:read as well as webhooks:write, because the replay sends a
+        ticket's content to the hook again: without both it is refused 403
+        insufficient_scope naming the scope it lacks.
       tags: ['Admin: Webhooks']
       x-ghd-handler: handleRedeliverWebhook
       security:
         - sessionCookie: []
-        - apiKey: ['webhooks:write']
+        - apiKey: ['tickets:read', 'webhooks:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       parameters:
@@ -10918,7 +11450,8 @@ paths:
         Administrators only (second factor required).
         Partial update of the type identified by typeId. An absent field is unchanged,
         and active set to false archives the type. The category of a type cannot be
-        changed here, so a category_id in the body is accepted and ignored. A type that is not in
+        changed here, and the body does not declare category_id, so sending one is 400
+        unknown_field. A type that is not in
         the category named by {id} answers 404 not_found. The name is trimmed, as on
         create, and the response is the saved row. An empty or whitespace-only
         name is refused with 400 bad_request, and an unknown type answers 404
@@ -11355,7 +11888,8 @@ paths:
         Administrators only (second factor required).
         Partial update of the item identified by itemId. An absent field is unchanged,
         and active set to false archives the item. The type of an item cannot be
-        changed here, so a type_id in the body is accepted and ignored. An item that is not in the
+        changed here, and the body does not declare type_id, so sending one is 400
+        unknown_field. An item that is not in the
         type named by {typeId}, or a type that is not in the category named by {id},
         answers 404 not_found. The name is trimmed, as on create, and the response is
         the saved row. An empty or whitespace-only name is refused with 400
@@ -12268,17 +12802,19 @@ paths:
       operationId: createStatus
       summary: Create a custom ticket status.
       description: >-
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Creates an active custom status. The name is trimmed and must not be empty, and
         it must be unique: a name already in use is 409 status_name_taken. color is free
         text, stored as sent, and the server does not check that it is a colour.
         sort_order defaults to 0. The response carries ticket_count, which is 0 for a
         status that was just created.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes. The ticket workflow is instance configuration, and no
+        credential writes configuration (reading statuses with settings:read is unchanged).
       tags: ['Admin: Statuses']
       x-ghd-handler: handleCreateStatus
       security:
         - sessionCookie: []
-        - apiKey: ['settings:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       requestBody:
@@ -12309,7 +12845,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden
+            (role), mfa_required (second factor not passed) or session_required (an API key
+            or OAuth client).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
           description: The name is already used by another status. Reported as status_name_taken.
           content:
@@ -12332,7 +12875,7 @@ paths:
       operationId: updateStatus
       summary: Change a ticket status.
       description: >-
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Partial update. An absent field is unchanged. The system statuses New, Resolved
         and Closed keep their names, because lifecycle rules find them by name. Renaming
         one is 403 forbidden. Sending true or false for active is also 403 forbidden for a
@@ -12342,11 +12885,12 @@ paths:
         unknown id is 404 not_found. color and sort_order are stored as sent. The
         response carries the status's ticket_count, computed for the caller as in the
         list.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes (see createStatus).
       tags: ['Admin: Statuses']
       x-ghd-handler: handleUpdateStatus
       security:
         - sessionCookie: []
-        - apiKey: ['settings:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       requestBody:
@@ -12393,6 +12937,7 @@ paths:
             with the JSON envelope (forbidden, mfa_required or insufficient_scope). The
             handler refuses a rename, or any active value, of a system status as
             application/json with code forbidden.
+            session_required: an API key or OAuth client, whatever its scopes.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -12411,16 +12956,17 @@ paths:
       operationId: deleteStatus
       summary: Delete a custom ticket status.
       description: >-
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Hard delete. The three system statuses cannot be deleted, and a request for one
         is 403 forbidden. A custom status is refused with 409 status_in_use while any
         ticket is in it or any past ticket transition references it. In that case
         deactivate it with PATCH instead. An unknown id is 404 not_found.
+        Session only: an API key or OAuth client is refused with 403 session_required,
+        whatever its scopes (see createStatus).
       tags: ['Admin: Statuses']
       x-ghd-handler: handleDeleteStatus
       security:
         - sessionCookie: []
-        - apiKey: ['settings:write']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       responses:
@@ -12435,6 +12981,7 @@ paths:
             Refused in two ways. The auth middleware refuses the caller
             with the JSON envelope (forbidden, mfa_required or insufficient_scope). The
             handler refuses a system status as application/json with code forbidden.
+            session_required: an API key or OAuth client, whatever its scopes.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -13827,46 +14374,49 @@ components:
         PATCH /admin/settings refuses a name that is not listed here (400
         unknown_setting). writeOnly marks the seven secrets. They are accepted
         on PATCH and never returned by GET, which reports only their <name>_set flag.
-        Every key marked Session only is refused to an API key or OAuth client. See
-        updateSettings for the list.
+        No setting is writable by an API key or OAuth client since 1.3.0: PATCH
+        /admin/settings is session only. GET /admin/settings/policy says which keys ask
+        the session for a fresh proof of identity and which the server keeps.
+        site_logo_url is kept by the server: it is set by the logo upload and never by
+        PATCH (400 readonly_setting), and GET does not return it.
       type: object
       additionalProperties: true
       properties:
         saml_enabled:
           type: boolean
-          description: Whether SAML sign-in is offered. Session only.
+          description: Whether SAML sign-in is offered.
         saml_metadata_url:
           type: string
-          description: SAML identity provider metadata URL. Session only.
+          description: SAML identity provider metadata URL.
         saml_metadata_xml:
           type: string
-          description: SAML identity provider metadata XML, as pasted. Readable. Session only.
+          description: SAML identity provider metadata XML, as pasted. Readable.
         saml_cert_pem:
           type: string
-          description: SAML certificate, PEM. Session only.
+          description: SAML certificate, PEM.
         saml_key_pem:
           type: string
           writeOnly: true
-          description: SAML private key, PEM. Write-only. Session only.
+          description: SAML private key, PEM. Write-only.
         oidc_enabled:
           type: boolean
-          description: Whether OIDC sign-in is offered. Session only.
+          description: Whether OIDC sign-in is offered.
         oidc_issuer_url:
           type: string
-          description: OIDC issuer URL. Session only.
+          description: OIDC issuer URL.
         oidc_client_id:
           type: string
-          description: OIDC client id. Session only.
+          description: OIDC client id.
         oidc_client_secret:
           type: string
           writeOnly: true
-          description: OIDC client secret. Write-only. Session only.
+          description: OIDC client secret. Write-only.
         oidc_redirect_url:
           type: string
-          description: OIDC redirect URL. Session only.
+          description: OIDC redirect URL.
         guest_submission_enabled:
           type: boolean
-          description: Whether anonymous guests may submit tickets. Session only.
+          description: Whether anonymous guests may submit tickets.
         attachment_max_mb:
           type: integer
           minimum: 1
@@ -13874,14 +14424,14 @@ components:
           default: 25
           description: |
             The largest file any upload may be, in megabytes (#673). Default 25,
-            which is what every install had before this setting. Session only.
+            which is what every install had before this setting.
             A guest's limit (guest_attachment_max_mb) may not exceed it.
         guest_attachments_enabled:
           type: boolean
           description: |
             Whether a guest may attach files from the web page (#445). Off by
             default. Only takes effect while guest_submission_enabled is on.
-            Session only.
+           
         users_show_items:
           type: boolean
           description: |
@@ -13889,35 +14439,35 @@ components:
             selector on the new-ticket page, and item_id on their tickets, in
             lists, in filters and over MCP. Off by default and after an upgrade
             (an absent row reads off). Staff and administrators always see items.
-            Session only.
+           
         guests_show_types:
           type: boolean
           description: |
             Whether guests are shown the Type on the guest form (#711). Off by
             default and after an upgrade (an absent row reads off). Only takes
             effect while guest_submission_enabled is on. Turning it on makes every
-            active type name and description public. Session only.
+            active type name and description public.
         guests_show_items:
           type: boolean
           description: |
             Whether guests are shown the Item under the Type (#711). Off by default
             and after an upgrade (an absent row reads off). Only takes effect while
             guest_submission_enabled and guests_show_types are on. Turning it on
-            makes every active item name and description public. Session only.
+            makes every active item name and description public.
         guest_attachment_max_per_ticket:
           type: integer
           minimum: 1
           maximum: 50
           description: |
             The most files guests may attach to one ticket (#445). Default 5.
-            Staff and reporter files do not count. Session only.
+            Staff and reporter files do not count.
         guest_attachment_uploads_per_hour:
           type: integer
           minimum: 1
           maximum: 30
           description: |
             Uploads one guest link may make per hour (#445), keyed by ticket.
-            Default 3. Session only.
+            Default 3.
         guest_attachment_max_mb:
           type: integer
           minimum: 1
@@ -13925,7 +14475,7 @@ components:
           description: |
             A guest's per-file maximum in megabytes (#445), from 1 to
             attachment_max_mb. Default 5. The guest is held to the lower of this
-            and attachment_max_mb (25 MB by default). Session only.
+            and attachment_max_mb (25 MB by default).
         sla_enabled:
           type: boolean
           description: Whether SLA tracking is on.
@@ -13934,16 +14484,15 @@ components:
           description: >-
             Whether the SLA sweep announces what it stamps: sla.breached and sla.at_risk, by email to staff
             (under each person's SLA alerts switch and its override) and to webhooks. Off, the sweep still stamps
-            and raises nothing. Off on an install upgraded from 1.2 and on by default on a fresh install. Not
-            session only.
+            and raises nothing. Off on an install upgraded from 1.2 and on by default on a fresh install.
         mfa_enabled:
           type: boolean
-          description: Whether multi-factor authentication is on for the instance. Session only.
+          description: Whether multi-factor authentication is on for the instance.
         mfa_enforced_roles:
           type: array
           items:
             type: string
-          description: Role names that must enrol a second factor, from admin, staff and user. Session only.
+          description: Role names that must enrol a second factor, from admin, staff and user.
         passkey_required_roles:
           type: array
           items:
@@ -13958,7 +14507,7 @@ components:
             sessions already open are not ended. Suspended while passkeys are
             unavailable (GET /admin/security-warnings, passkeys.suspended_roles).
             An element other than admin, staff or user, a non-array or null is
-            refused with 400 bad_request. Default []. Session only.
+            refused with 400 bad_request. Default [].
         reopen_window_days:
           type: integer
           description: Days after resolution during which a reporter may still reply to a Resolved ticket.
@@ -13968,32 +14517,32 @@ components:
         closed_reopen_policy:
           type: string
           enum: [off, admin, staff_admin]
-          description: Who may force-reopen a Closed ticket. Anything unrecognised reads as off. Session only.
+          description: Who may force-reopen a Closed ticket. Anything unrecognised reads as off.
         audit_mask_requester_names:
           type: string
           enum: [admin_log, ticket_log, everywhere]
-          description: Where requester names are masked in the audit views. Anything unrecognised reads as everywhere. Session only.
+          description: Where requester names are masked in the audit views. Anything unrecognised reads as everywhere.
         attachment_scan_policy:
           type: string
           enum: [off, required, permissive]
-          description: Whether uploads are scanned, and what happens when the scanner cannot be reached. Session only.
+          description: Whether uploads are scanned, and what happens when the scanner cannot be reached.
         attachment_scan_address:
           type: string
-          description: Empty, tcp://host:port or unix:///path. Session only.
+          description: Empty, tcp://host:port or unix:///path.
         attachment_allowed_types:
           type: array
           items:
             type: string
             pattern: '^\.[a-z0-9]{1,16}$'
-          description: The extensions this instance accepts, each with its leading dot. An empty array means no attachments. Session only.
+          description: The extensions this instance accepts, each with its leading dot. An empty array means no attachments.
         attachment_infected_handling:
           type: string
           enum: [refuse, quarantine]
-          description: What happens to a file the scanner calls infected. Anything unrecognised reads as refuse. Session only.
+          description: What happens to a file the scanner calls infected. Anything unrecognised reads as refuse.
         attachment_mismatch_handling:
           type: string
           enum: [refuse, wrap]
-          description: What happens to a file whose content contradicts its name, when its type is not allowed. Anything unrecognised reads as refuse. Session only.
+          description: What happens to a file whose content contradicts its name, when its type is not allowed. Anything unrecognised reads as refuse.
         staff_email_assigned_override:
           type: string
           enum: [user, 'on', 'off']
@@ -14013,17 +14562,17 @@ components:
         audit_retention_days:
           type: integer
           maximum: 36525
-          description: How long audit entries are kept. Zero or less keeps them forever. Session only.
+          description: How long audit entries are kept. Zero or less keeps them forever.
         staff_can_view_ticket_change_history:
           type: boolean
-          description: Whether staff may see the field-level change history of tickets. Session only.
+          description: Whether staff may see the field-level change history of tickets.
         staff_can_view_follow_audit:
           type: boolean
           description: >-
             Whether staff may see the followed and unfollowed entries in a
             ticket's audit trail. Staff have no admin-wide audit view.
             Administrators always can and requesters never can. Off by default.
-            Session only.
+           
         staff_can_create_api_keys:
           type: boolean
           description: >-
@@ -14040,7 +14589,7 @@ components:
             (the Never stop on the admin slider). Default 2 when unset. While there is
             a limit every new key must have an expiry no later than this; with -1 an
             expiry is optional. Checked when a key is created, never when one is used.
-            Session only.
+           
         password_rehash_grace_days:
           type: integer
           minimum: 1
@@ -14048,7 +14597,7 @@ components:
           description: >-
             Days after 1.3.0 first ran before an account still on a password hash
             made below bcrypt cost 12 must reset its password to sign in. Unset reads
-            as 30. Administrators are exempt. Session only.
+            as 30. Administrators are exempt.
         update_check_enabled:
           type: boolean
           description: >-
@@ -14056,7 +14605,7 @@ components:
             latest release. Off unless chosen, on upgraded installs too; unset reads
             as off. While off, no request is ever made. The request is one GET to the
             public releases API with a fixed User-Agent of go-help-desk (no
-            version) and a constant Accept header, and nothing else. Asked at setup and by the post-upgrade wizard. Session only.
+            version) and a constant Accept header, and nothing else. Asked at setup and by the post-upgrade wizard.
         post_upgrade_130_seen:
           type: boolean
           description: >-
@@ -14068,7 +14617,10 @@ components:
           description: The site name shown in the interface.
         site_logo_url:
           type: string
-          description: The logo URL, set by the logo upload and cleared by its delete.
+          description: >-
+            The logo URL, set by the logo upload and cleared by its delete: the server keeps it, so
+            PATCH refuses it (400 readonly_setting) and GET /admin/settings does not return it.
+            GET /site reports the logo when this is a path on this site.
         site_short_name:
           type: string
           maxLength: 30
@@ -14090,7 +14642,7 @@ components:
           description: >-
             Roles that may open the Available view (scope=unassigned), from admin and staff. An administrator
             is always allowed whether or not admin is listed. Absent, unreadable or [] means administrators only.
-            A requester is never allowed. Session only.
+            A requester is never allowed.
         auto_assign_group_id:
           type: string
           description: UUID of the group that new tickets are assigned to. Must name an existing group; empty or null turns it off.
@@ -14103,53 +14655,53 @@ components:
           type: array
           items:
             type: string
-          description: Email domains allowed for SAML accounts created on first sign-in. Empty means no restriction. Each entry must be ASCII (400 invalid_allowed_email_domains otherwise); use the xn-- form for an internationalised domain (the message names it). Session only.
+          description: Email domains allowed for SAML accounts created on first sign-in. Empty means no restriction. Each entry must be ASCII (400 invalid_allowed_email_domains otherwise); use the xn-- form for an internationalised domain (the message names it).
         self_signup_enabled:
           type: boolean
-          description: Whether people may sign themselves up. Session only.
+          description: Whether people may sign themselves up.
         open_registration_enabled:
           type: boolean
-          description: Whether sign-up is allowed without a domain restriction. Session only.
+          description: Whether sign-up is allowed without a domain restriction.
         attachment_vt_lookup:
-          description: Deprecated and unused. Still accepted and stored. Session only.
+          description: Deprecated and unused. Still accepted and stored.
         attachment_vt_api_key:
           type: string
           writeOnly: true
-          description: Deprecated and unused. Write-only. Session only.
+          description: Deprecated and unused. Write-only.
         attachment_reputation_provider:
-          description: Deprecated and unused. Still accepted and stored. Session only.
+          description: Deprecated and unused. Still accepted and stored.
         attachment_reputation_api_key:
           type: string
           writeOnly: true
-          description: Deprecated and unused. Write-only. Session only.
+          description: Deprecated and unused. Write-only.
         attachment_reputation_virustotal_enabled:
           type: boolean
-          description: Whether VirusTotal is asked about quarantined files. Session only.
+          description: Whether VirusTotal is asked about quarantined files.
         attachment_reputation_virustotal_key:
           type: string
           writeOnly: true
-          description: The VirusTotal API key. Write-only. Session only.
+          description: The VirusTotal API key. Write-only.
         attachment_reputation_metadefender_enabled:
           type: boolean
-          description: Whether MetaDefender is asked about quarantined files. Session only.
+          description: Whether MetaDefender is asked about quarantined files.
         attachment_reputation_metadefender_key:
           type: string
           writeOnly: true
-          description: The MetaDefender API key. Write-only. Session only.
+          description: The MetaDefender API key. Write-only.
         attachment_reputation_polyswarm_enabled:
           type: boolean
-          description: Whether PolySwarm is asked about quarantined files. Session only.
+          description: Whether PolySwarm is asked about quarantined files.
         attachment_reputation_polyswarm_key:
           type: string
           writeOnly: true
-          description: The PolySwarm API key. Write-only. Session only.
+          description: The PolySwarm API key. Write-only.
         attachment_reputation_circl_enabled:
           type: boolean
-          description: Whether CIRCL hashlookup is asked about quarantined files. CIRCL needs no key. Session only.
+          description: Whether CIRCL hashlookup is asked about quarantined files. CIRCL needs no key.
         attachment_reputation_refresh:
           type: string
           enum: [weekly, biweekly, monthly, quarterly, never]
-          description: How often stored verdicts are refreshed automatically. Anything unrecognised reads as biweekly. Session only.
+          description: How often stored verdicts are refreshed automatically. Anything unrecognised reads as biweekly.
     ApiKey:
       description: >-
         An API key. The token hash is never returned. A
@@ -14227,12 +14779,34 @@ components:
         last_used_at: {type: string, format: date-time}
         expires_at: {type: string, format: date-time}
         created_at: {type: string, format: date-time}
+    OAuthTokenRequest:
+      description: >-
+        What a client-credentials request says, in either encoding (a form, or JSON with the same
+        field names). client_id and client_secret may instead come in HTTP Basic, on a form only.
+      type: object
+      required: [grant_type]
+      properties:
+        grant_type:
+          type: string
+          enum: [client_credentials]
+          description: Must be client_credentials. Any other value is refused with unsupported_grant_type.
+        client_id:
+          type: string
+          description: The client's id. Omit it when it is in the Basic header.
+        client_secret:
+          type: string
+          description: The client's secret. Omit it when it is in the Basic header; sending it as well is 400 invalid_request.
+        scope:
+          type: string
+          description: >-
+            Space-separated scopes, each one the client holds. Omitted or empty, the token carries all of them.
+          examples: ['tickets:read']
     OAuthClient:
       description: >-
         An OAuth client as the list returns it. The secret hash is never returned,
         and the record id is not returned by create.
       type: object
-      required: [id, client_id, name, scopes, created_at, user_id, groups]
+      required: [id, client_id, name, scopes, created_at, user_id, groups, last_used_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         user_id:
@@ -14261,6 +14835,12 @@ components:
         created_at:
           type: string
           format: date-time
+        last_used_at:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            When the client last asked for a token (POST /auth/oauth/token), or null if it never has.
+            Clients that existed before 1.3.0 read null until their next token.
     WebhookEvent:
       description: >-
         An event name a webhook can subscribe to. The wildcard "*" subscribes to every
@@ -14811,7 +15391,11 @@ components:
         passed its second factor; only when x-ghd-mfa is true),
         `insufficient_scope` (machine credential lacks the scope in this
         operation's security requirement), `session_required` (machine
-        credential on a session-only operation).
+        credential on a session-only operation), `reauth_required` (an
+        operation marked x-ghd-step-up, when the session's last proof of identity
+        is more than 15 minutes old). Every route may also answer
+        `origin_not_allowed` before any of these (see the request policy in the
+        API description).
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
