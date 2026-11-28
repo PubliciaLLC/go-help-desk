@@ -293,7 +293,7 @@ func (r *verdictRig) list(t *testing.T, apiKey string, ticketID uuid.UUID) []tic
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/v1/tickets/"+ticketID.String()+"/attachments", nil)
-	req.Header.Set("Authorization", "ApiKey "+apiKey)
+	r.h.authorize(t, req, apiKey)
 	rr := httptest.NewRecorder()
 	r.srv.ServeHTTP(rr, req)
 

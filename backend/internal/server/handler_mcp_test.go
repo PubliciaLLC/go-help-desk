@@ -3,6 +3,7 @@ package server_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -76,7 +77,9 @@ func TestProtectMCP(t *testing.T) {
 			})
 
 			req := httptest.NewRequest(http.MethodGet, "/mcp/sse", nil)
-			if tc.authHeader != "" {
+			if key, ok := strings.CutPrefix(tc.authHeader, "ApiKey "); ok {
+				h.authorize(t, req, key)
+			} else if tc.authHeader != "" {
 				req.Header.Set("Authorization", tc.authHeader)
 			}
 			rec := httptest.NewRecorder()

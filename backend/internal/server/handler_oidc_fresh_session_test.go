@@ -68,9 +68,11 @@ func TestOIDCCallback_DoesNotInheritTheBrowsersPreviousSessionFlags(t *testing.T
 	after := &session{h: oh.harness, jar: resp.Cookies()}
 	_, sd, ok := storedSession(t, after)
 	require.True(t, ok)
+	require.WithinDuration(t, time.Now(), sd.ProvedAt, 10*time.Second, "an SSO sign-in with no auth_time is proved now")
 	require.Equal(t, auth.SessionData{
 		UserID:    fed.ID,
 		Role:      user.RoleUser,
 		MFAPassed: true,
+		ProvedAt:  sd.ProvedAt,
 	}, sd, "the session must be built fresh, carrying nothing from the one it replaced")
 }

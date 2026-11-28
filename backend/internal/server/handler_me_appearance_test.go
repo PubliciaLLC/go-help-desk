@@ -76,7 +76,12 @@ func TestMe_AppearanceIsSavedForEveryRole(t *testing.T) {
 				var view map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(body, &view))
 				require.Contains(t, view, "email", "the answer is the /me view, not just the theme")
-				require.Contains(t, view, "can_create_api_keys")
+				if name == "requester" {
+					require.NotContains(t, view, "can_create_api_keys")
+				} else {
+					require.Contains(t, view, "can_create_api_keys")
+				}
+				require.Contains(t, view, "reauth_methods", "the dialog's methods come with every /me view")
 
 				res = h.doSession(t, cookie, http.MethodGet, "/api/v1/me", nil)
 				body = readAll(t, res)

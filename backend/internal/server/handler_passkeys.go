@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
@@ -393,6 +394,20 @@ func (s *Server) writeSessionAfterNewFactor(w http.ResponseWriter, r *http.Reque
 	return s.writeSession(w, r, sd)
 }
 
+// passkeyLoginSession is the session an assertion from a passkey the account
+// already had leaves behind. The assertion is a proof of who the person is
+// (C-02), unlike registering a key, which carries the earlier one.
+func passkeyLoginSession(sd auth.SessionData, a *authmw.Actor, now time.Time) auth.SessionData {
+	sd.UserID = a.UserID
+	sd.Role = a.Role
+	sd.MFAPassed = true
+	sd.FactorVerified = true
+	sd.PasskeyOwed = false
+	sd.PasskeyHeld = false
+	sd.ProvedAt = now
+	return sd
+}
+
 // GET /api/v1/me/passkeys
 func (s *Server) handleListPasskeys(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
@@ -549,13 +564,7 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		}
 	}(used.ID, used.SignCount)
 
-	sd.UserID = a.UserID
-	sd.Role = a.Role
-	sd.MFAPassed = true
-	sd.FactorVerified = true
-	sd.PasskeyOwed = false
-	sd.PasskeyHeld = false
-	if err := s.writeSession(w, r, sd); err != nil {
+	if err := s.writeSession(w, r, passkeyLoginSession(sd, a, time.Now())); err != nil {
 		handleError(w, err)
 		return
 	}

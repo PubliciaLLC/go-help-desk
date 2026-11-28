@@ -59,7 +59,7 @@ func rpcOfSize(t *testing.T, size int) []byte {
 	return b
 }
 
-func postRaw(t *testing.T, url, token string, body io.Reader, contentLength int64) *http.Response {
+func postRaw(t *testing.T, h *harness, url, token string, body io.Reader, contentLength int64) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, url, body)
 	require.NoError(t, err)
@@ -67,7 +67,7 @@ func postRaw(t *testing.T, url, token string, body io.Reader, contentLength int6
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if token != "" {
-		req.Header.Set("Authorization", "ApiKey "+token)
+		h.authorizeHeader(t, req.Header, token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
@@ -109,16 +109,16 @@ func TestMCPBodyLimit(t *testing.T) {
 	for _, tr := range transports {
 		t.Run(tr.name+" just under the limit is processed", func(t *testing.T) {
 			body := rpcOfSize(t, limit)
-			resp := postRaw(t, tr.url(t), h.apiKey, bytes.NewReader(body), int64(len(body)))
+			resp := postRaw(t, h, tr.url(t), h.apiKey, bytes.NewReader(body), int64(len(body)))
 			require.Equal(t, tr.ok, resp.StatusCode)
 		})
 		t.Run(tr.name+" one byte over is refused, declared length", func(t *testing.T) {
 			body := rpcOfSize(t, limit+1)
-			requireTooLarge(t, postRaw(t, tr.url(t), h.apiKey, bytes.NewReader(body), int64(len(body))))
+			requireTooLarge(t, postRaw(t, h, tr.url(t), h.apiKey, bytes.NewReader(body), int64(len(body))))
 		})
 		t.Run(tr.name+" one byte over is refused, chunked", func(t *testing.T) {
 			body := rpcOfSize(t, limit+1)
-			requireTooLarge(t, postRaw(t, tr.url(t), h.apiKey, bytes.NewReader(body), -1))
+			requireTooLarge(t, postRaw(t, h, tr.url(t), h.apiKey, bytes.NewReader(body), -1))
 		})
 		for _, declared := range []bool{true, false} {
 			name := tr.name + " 64 MiB is refused without being read into memory"
@@ -137,7 +137,7 @@ func TestMCPBodyLimit(t *testing.T) {
 				var before, after runtime.MemStats
 				runtime.GC()
 				runtime.ReadMemStats(&before)
-				resp := postRaw(t, url, h.apiKey, &repeatReader{n: huge}, cl)
+				resp := postRaw(t, h, url, h.apiKey, &repeatReader{n: huge}, cl)
 				runtime.ReadMemStats(&after)
 				requireTooLarge(t, resp)
 				// 64 MiB read into a buffer is 64 MiB or more (#481 measured
@@ -159,7 +159,7 @@ func TestMCPSSE_SessionBoundToActor(t *testing.T) {
 	ping := func(t *testing.T, url, token string) *http.Response {
 		t.Helper()
 		body := []byte(`{"jsonrpc":"2.0","id":7,"method":"ping"}`)
-		return postRaw(t, url, token, bytes.NewReader(body), int64(len(body)))
+		return postRaw(t, h, url, token, bytes.NewReader(body), int64(len(body)))
 	}
 	refusedBody := func(t *testing.T, resp *http.Response) string {
 		t.Helper()

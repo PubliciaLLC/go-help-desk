@@ -151,12 +151,17 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	now := time.Now()
 	sd := auth.SessionData{
 		UserID:      u.ID,
 		Role:        u.Role,
 		MFAPassed:   owed.Passed(),
 		PasskeyOwed: owed.PasskeyOwed(),
 		PasskeyHeld: owed.PasskeyHeld(),
+		// The password was just checked, so this is a proof (C-02), on the
+		// half-signed-in session too: that is what lets a person compelled to
+		// enrol do it, the pending window never outlasting the proof.
+		ProvedAt: now,
 
 		MustChangePassword: u.MustChangePassword,
 		// Not the raw flag: see auth.SessionData.PasswordChangeNeedsNoFactor.
@@ -165,7 +170,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	// The limit is chosen here, where we know which factor is owed: five
 	// minutes to type a code, fifteen to install an app or register a key.
 	if !sd.MFAPassed {
-		sd.PendingUntil = auth.PendingDeadline(time.Now(), owed.Enrol || owed.PasskeyEnrol)
+		sd.PendingUntil = auth.PendingDeadline(now, owed.Enrol || owed.PasskeyEnrol)
 	}
 
 	if err := s.writeSession(w, r, sd); err != nil {
@@ -257,18 +262,22 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	// settings, so a policy change cannot alter a session that exists (#616c).
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	prev, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
-	if err := s.writeSession(w, r, afterTOTP(prev, a)); err != nil {
+	if err := s.writeSession(w, r, afterTOTPProof(prev, a, time.Now())); err != nil {
 		handleError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// afterTOTP is the session a correct TOTP code leaves behind. The code proves
-// a factor (FactorVerified), and passes MFA unless the sign-in owes a passkey.
-// A pending session keeps the deadline it was given: a code does not buy more
-// time to register the key (#452), and a zero deadline would read as expired.
-func afterTOTP(prev auth.SessionData, a *authmw.Actor) auth.SessionData {
+// afterTOTPFields is the session a correct TOTP code leaves behind, apart from
+// when it counts as proved. The code proves a factor (FactorVerified), and
+// passes MFA unless the sign-in owes a passkey. A pending session keeps the
+// deadline it was given: a code does not buy more time to register the key
+// (#452), and a zero deadline would read as expired.
+//
+// ProvedAt is carried and nothing here decides it: the two callers differ in
+// exactly that, which is the point of the split below.
+func afterTOTPFields(prev auth.SessionData, a *authmw.Actor) auth.SessionData {
 	sd := auth.SessionData{
 		UserID:         a.UserID,
 		Role:           a.Role,
@@ -276,6 +285,7 @@ func afterTOTP(prev auth.SessionData, a *authmw.Actor) auth.SessionData {
 		FactorVerified: true,
 		PasskeyOwed:    prev.PasskeyOwed,
 		PasskeyHeld:    prev.PasskeyHeld,
+		ProvedAt:       prev.ProvedAt,
 
 		MustChangePassword: a.MustChangePassword,
 	}
@@ -283,6 +293,24 @@ func afterTOTP(prev auth.SessionData, a *authmw.Actor) auth.SessionData {
 		sd.PendingUntil = prev.PendingUntil
 	}
 	return sd
+}
+
+// afterTOTPProof is afterTOTPFields for a code from a factor the account
+// already had, at sign-in or mid-session (POST /auth/local/mfa/verify): the
+// person has just shown the second factor, so it is a proof (C-02).
+func afterTOTPProof(prev auth.SessionData, a *authmw.Actor, now time.Time) auth.SessionData {
+	sd := afterTOTPFields(prev, a)
+	sd.ProvedAt = now
+	return sd
+}
+
+// afterTOTPEnrol is afterTOTPFields for the confirmation of a factor the
+// session has just enrolled. It is NOT a proof and carries the earlier one
+// (C-02): a borrowed session that enrols its own authenticator must not walk
+// away with a fresh proof, or the enrolment would be the way round the rule
+// that guards credentials.
+func afterTOTPEnrol(prev auth.SessionData, a *authmw.Actor) auth.SessionData {
+	return afterTOTPFields(prev, a)
 }
 
 // POST /api/v1/auth/oauth/token
@@ -340,6 +368,17 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 // proxy, so the browser would be sent to http:// and its Secure "token"
 // cookie would not go with it. Nothing from the query is read, so this route
 // cannot be pointed anywhere else.
+//
+// The one thing read from the query is the flag "reauth=1" (C-02): the sign-in
+// is a re-authentication, so the provider is told to ask for credentials
+// (ForceAuthn, on a copy of the service provider for this request alone) and
+// /saml/complete is told to hold the assertion to a fresh AuthnInstant. The
+// flag travels in the URL the library records in its signed tracking cookie,
+// which is a constant here and the only place the return trip is decided, so
+// it is no more steerable than the path was. Dropping it can only make the
+// check milder for whoever dropped it, and a milder check is a sign-in that
+// sets ProvedAt from the provider's own time, which is what an ordinary
+// sign-in does.
 func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 	mw := s.samlHTTP()
 	if mw == nil {
@@ -348,8 +387,21 @@ func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	r2 := r.Clone(r.Context())
 	r2.URL = &url.URL{Path: "/api/v1/auth/saml/complete"}
+	if r.URL.Query().Get("reauth") == "1" {
+		r2.URL.RawQuery = samlReauthQuery
+		// A value copy: the middleware is shared by every request and must not
+		// be told to force authentication for the next person.
+		forced := *mw
+		force := true
+		forced.ServiceProvider.ForceAuthn = &force
+		mw = &forced
+	}
 	mw.HandleStartAuthFlow(w, r2)
 }
+
+// samlReauthQuery is the query /saml/complete is sent back to when the sign-in
+// was started as a re-authentication.
+const samlReauthQuery = "reauth=1"
 
 // POST /api/v1/auth/saml/acs — assertion consumer service.
 func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
@@ -507,10 +559,20 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// When the person was sent to the provider to prove who they are, the
+	// provider has to say it asked them just now. Otherwise the sign-in is
+	// refused before it replaces anything: the session the person already holds
+	// stays exactly as it was.
+	authnAt := auth.SAMLAuthnInstant(claims.Attributes)
+	if r.URL.RawQuery == samlReauthQuery && !auth.SSOFresh(authnAt, time.Now()) {
+		http.Redirect(w, r, "/login?error=reauth_not_proved", http.StatusSeeOther)
+		return
+	}
+
 	// SAML authentication counts as MFA, except for a role that must use a
 	// passkey and was not given a passkey-grade assertion (#616c).
 	to, err := s.signInSSO(w, r, u,
-		auth.SAMLAssertedMFA(claims.Attributes), auth.SAMLAssertedPasskey(claims.Attributes))
+		auth.SAMLAssertedMFA(claims.Attributes), auth.SAMLAssertedPasskey(claims.Attributes), authnAt)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -531,12 +593,18 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 // factorProved is the provider asserting MFA ran; a passkey-grade assertion
 // implies it. Either sets FactorVerified, which is what lets the session add
 // or replace a factor (#333).
-func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, factorProved, passkeyGrade bool) (string, error) {
+//
+// asserted is when the provider says it authenticated the person (the OIDC
+// auth_time, the SAML AuthnInstant), zero if it did not say: it becomes
+// ProvedAt, never later than now (C-02).
+func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, factorProved, passkeyGrade bool, asserted time.Time) (string, error) {
+	now := time.Now()
 	sd := auth.SessionData{
 		UserID:         u.ID,
 		Role:           u.Role,
 		MFAPassed:      true,
 		FactorVerified: factorProved || passkeyGrade,
+		ProvedAt:       auth.SSOProvedAt(asserted, now),
 	}
 	to := "/"
 
@@ -561,7 +629,7 @@ func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, 
 			sd.MFAPassed = false
 			sd.PasskeyOwed = owed.PasskeyOwed()
 			sd.PasskeyHeld = owed.PasskeyHeld()
-			sd.PendingUntil = auth.PendingDeadline(time.Now(), owed.PasskeyEnrol)
+			sd.PendingUntil = auth.PendingDeadline(now, owed.PasskeyEnrol)
 			to = "/login?sso_step=" + ssoStepCode(owed)
 		}
 	}

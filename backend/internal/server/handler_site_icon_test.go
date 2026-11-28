@@ -910,7 +910,7 @@ func TestSiteIconAdmin_Auth(t *testing.T) {
 			}
 		}
 		if key != "" {
-			req.Header.Set("Authorization", "ApiKey "+key)
+			h.authorize(t, req, key)
 		}
 		return h.serve(req)
 	}

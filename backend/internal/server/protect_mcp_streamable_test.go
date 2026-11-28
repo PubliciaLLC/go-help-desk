@@ -47,7 +47,7 @@ func openStream(t *testing.T, h *harness, token string) *streamConn {
 	base := serveMCP(t, h)
 	c := &streamConn{base: base, url: base + "/mcp", header: http.Header{}}
 	if token != "" {
-		c.header.Set("Authorization", "ApiKey "+token)
+		h.authorizeHeader(t, c.header, token)
 	}
 	return c
 }
@@ -290,7 +290,7 @@ func TestMCPStreamable_ActorIsTakenFromEachRequest(t *testing.T) {
 	base := serveMCP(t, h)
 	as := func(token string) *streamConn {
 		c := &streamConn{base: base, url: base + "/mcp", header: http.Header{}}
-		c.header.Set("Authorization", "ApiKey "+token)
+		h.authorizeHeader(t, c.header, token)
 		return c
 	}
 	args := map[string]any{"subject": "who am i", "category_id": h.catID.String()}

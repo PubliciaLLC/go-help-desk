@@ -84,7 +84,7 @@ type harness struct {
 	srv             *server.Server
 	apiKey          string // raw token for the seeded staff user
 	adminKey        string // raw token for the seeded admin user
-	userKey         string // raw token for the seeded reporting (RoleUser) user
+	userKey         string // a key row for the seeded reporting (RoleUser) user; opens nothing (C-03), see authorize
 	staffID         uuid.UUID
 	adminID         uuid.UUID
 	catID           uuid.UUID
@@ -577,6 +577,31 @@ func (h *harness) oauthToken(t *testing.T, clientID, clientSecret string) string
 	return out.AccessToken
 }
 
+// authorize makes req carry the credential a test names by key.
+//
+// A requester can no longer own a working API key (C-03: APIKeyAuth refuses a
+// key whose owner's role may hold none), but the suite is full of requesters
+// calling the API and MCP. The seeded requester's key row is still there, as a
+// leftover would be, and it opens nothing; so naming it here signs the request
+// in as the requester's session instead. Every other key is sent as a key.
+func (h *harness) authorize(t *testing.T, req *http.Request, key string) {
+	t.Helper()
+	h.authorizeHeader(t, req.Header, key)
+}
+
+// authorizeHeader is authorize for a client that builds its headers apart from
+// the request.
+func (h *harness) authorizeHeader(t *testing.T, hdr http.Header, key string) {
+	t.Helper()
+	if key != h.userKey {
+		hdr.Set("Authorization", "ApiKey "+key)
+		return
+	}
+	// A session of its own for every request: some routes end the session they
+	// were called with and issue another, which a key never did.
+	hdr.Set("Cookie", h.sessionCookieFor(t, auth.SessionData{UserID: h.userID, Role: user.RoleUser, MFAPassed: true}))
+}
+
 // doAsUser sends a request authenticated as the seeded reporting (RoleUser) user.
 func (h *harness) doAsUser(t *testing.T, method, path string, body any) *http.Response {
 	t.Helper()
@@ -585,7 +610,7 @@ func (h *harness) doAsUser(t *testing.T, method, path string, body any) *http.Re
 		require.NoError(t, json.NewEncoder(&buf).Encode(body))
 	}
 	req := httptest.NewRequest(method, path, &buf)
-	req.Header.Set("Authorization", "ApiKey "+h.userKey)
+	h.authorize(t, req, h.userKey)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

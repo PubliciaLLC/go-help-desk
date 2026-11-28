@@ -405,7 +405,7 @@ func (r *recheckRig) recheckProvider(t *testing.T, apiKey string, ticketID, attI
 		url += "?provider=" + provider
 	}
 	req := httptest.NewRequest(http.MethodPost, url, nil)
-	req.Header.Set("Authorization", "ApiKey "+apiKey)
+	r.h.authorize(t, req, apiKey)
 	rr := httptest.NewRecorder()
 	r.srv.ServeHTTP(rr, req)
 
@@ -418,7 +418,7 @@ func (r *recheckRig) list(t *testing.T, apiKey string, ticketID uuid.UUID) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/v1/tickets/"+ticketID.String()+"/attachments", nil)
-	req.Header.Set("Authorization", "ApiKey "+apiKey)
+	r.h.authorize(t, req, apiKey)
 	rr := httptest.NewRecorder()
 	r.srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code)

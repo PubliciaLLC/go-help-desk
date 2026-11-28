@@ -223,7 +223,7 @@ func TestMCPOrigin_RefusalComesBeforeAuthentication(t *testing.T) {
 		mk := func() *streamConn {
 			c := &streamConn{base: base, url: base + "/mcp", header: http.Header{}, cookies: tc.cookies}
 			if tc.token != "" {
-				c.header.Set("Authorization", "ApiKey "+tc.token)
+				h.authorizeHeader(t, c.header, tc.token)
 			}
 			return c
 		}

@@ -70,6 +70,18 @@ type OIDCClaims struct {
 	// sends it in v2.0 ID tokens only when `amr` is added as an optional
 	// claim on the app registration.
 	AMR amrList `json:"amr"`
+
+	// AuthTime is when the provider authenticated the person, in seconds since
+	// the epoch (OIDC Core 2.). Zero when the provider does not send it.
+	AuthTime int64 `json:"auth_time"`
+}
+
+// AuthenticatedAt is AuthTime as a time, zero when the provider sent none.
+func (c OIDCClaims) AuthenticatedAt() time.Time {
+	if c.AuthTime <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(c.AuthTime, 0)
 }
 
 // amrList accepts amr as the array OIDC Core specifies or as a single string.
@@ -192,6 +204,21 @@ type AuthRequest struct {
 // refresh token, and this application neither stores nor uses one. Asking for
 // a standing grant we throw away is gratuitous.
 func (p *OIDCProvider) AuthorizationURL(state string) AuthRequest {
+	return p.authorizationURL(state)
+}
+
+// AuthorizationURLForReauth is AuthorizationURL for a sign-in that must prove
+// the person is here now (C-02): prompt=login makes the provider ask for
+// credentials and max_age=0 says no earlier authentication is recent enough.
+// Whether the provider honoured it is checked at the callback, from auth_time.
+func (p *OIDCProvider) AuthorizationURLForReauth(state string) AuthRequest {
+	return p.authorizationURL(state,
+		oauth2.SetAuthURLParam("prompt", "login"),
+		oauth2.SetAuthURLParam("max_age", "0"),
+	)
+}
+
+func (p *OIDCProvider) authorizationURL(state string, extra ...oauth2.AuthCodeOption) AuthRequest {
 
 	// uuid.New draws from crypto/rand; this matches how state is generated.
 	nonce := uuid.New().String()
@@ -202,8 +229,10 @@ func (p *OIDCProvider) AuthorizationURL(state string) AuthRequest {
 	return AuthRequest{
 		URL: p.Config.AuthCodeURL(
 			state,
-			oidc.Nonce(nonce),
-			oauth2.S256ChallengeOption(verifier),
+			append([]oauth2.AuthCodeOption{
+				oidc.Nonce(nonce),
+				oauth2.S256ChallengeOption(verifier),
+			}, extra...)...,
 		),
 		Nonce:    nonce,
 		Verifier: verifier,

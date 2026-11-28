@@ -39,7 +39,7 @@ func uploadAttachmentAs(t *testing.T, h *harness, key, ticketID, name string, co
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/tickets/"+ticketID+"/attachments", body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("Authorization", "ApiKey "+key)
+	h.authorize(t, req, key)
 	rec := httptest.NewRecorder()
 	h.srv.ServeHTTP(rec, req)
 	return rec.Result()

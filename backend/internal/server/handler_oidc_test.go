@@ -40,6 +40,7 @@ type fakeOIDCClaims struct {
 	SignWithWrong bool          // sign with a key absent from the JWKS
 	Nonce         string        // echoed into the id_token; the callback requires it to match
 	AMR           []string      // RFC 8176 authentication methods; omitted when nil
+	AuthTime      time.Time     // when the IdP authenticated the person; omitted when zero
 }
 
 type fakeOIDC struct {
@@ -154,6 +155,9 @@ func (i *fakeOIDC) mint(t *testing.T, c fakeOIDCClaims) string {
 	}
 	if c.AMR != nil {
 		tok.Claims.(jwt.MapClaims)["amr"] = c.AMR
+	}
+	if !c.AuthTime.IsZero() {
+		tok.Claims.(jwt.MapClaims)["auth_time"] = c.AuthTime.Unix()
 	}
 	tok.Header["kid"] = i.keyID
 
