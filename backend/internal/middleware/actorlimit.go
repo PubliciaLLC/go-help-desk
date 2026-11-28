@@ -10,10 +10,14 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 )
 
-// ActorLimit counts every write by a fully signed-in caller against one budget
-// per account, key "user:<id>": a session, any of the account's API keys and
-// any OAuth connection acting as it spend the same budget, and so do REST and
-// MCP. Twenty-five keys are not twenty-five budgets.
+// ActorLimit counts every write by a fully signed-in caller against one of two
+// budgets per account: "user:<id>:session" for a browser session and
+// "user:<id>:machine" for every machine credential together (all the account's
+// API keys and OAuth connections, REST and MCP alike). Twenty-five keys are not
+// twenty-five budgets. The split is so that a leaked key, which can burn the
+// machine budget as fast as it likes, cannot also stop the person from
+// revoking it or signing out: those are session requests, and they draw on a
+// budget no key can touch.
 //
 // Not counted: GET, HEAD and OPTIONS; a request with no actor (the credential
 // refusals belong to the layers that make them); and an actor that is not yet
@@ -33,7 +37,7 @@ func ActorLimit(l *ratelimit.Limiter) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			t, err := l.Take(r.Context(), "user:"+a.UserID.String())
+			t, err := l.Take(r.Context(), actorBucket(a))
 			if err != nil {
 				slog.ErrorContext(r.Context(), "per-account rate limit could not be checked; refusing", "error", err)
 				apierr.Write(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
@@ -49,6 +53,15 @@ func ActorLimit(l *ratelimit.Limiter) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// actorBucket is the budget a request is counted against: the account and the
+// kind of credential that authenticated it.
+func actorBucket(a *Actor) string {
+	if a.Machine {
+		return "user:" + a.UserID.String() + ":machine"
+	}
+	return "user:" + a.UserID.String() + ":session"
 }
 
 func isRead(method string) bool {

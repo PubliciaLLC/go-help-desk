@@ -110,23 +110,38 @@ func TestActorLimit_ReadsAreNeverCounted(t *testing.T) {
 	require.True(t, reached, "the first write is still in budget")
 }
 
-// One bucket per account, whatever the credential: the key is the user id.
-func TestActorLimit_OneBucketPerAccount(t *testing.T) {
+// Two buckets per account: one for the browser session, one for every machine
+// credential together. Twenty-five keys are not twenty-five budgets, and a
+// leaked key cannot spend the person's own.
+func TestActorLimit_TwoBucketsPerAccount(t *testing.T) {
 	st := newMemStore()
 	mw := ActorLimit(ratelimit.New(st, "actor", 3, time.Minute))
 	id := uuid.New()
 	session := signedIn(id)
 	keyA := &Actor{UserID: id, Role: user.RoleStaff, MFAPassed: true, Machine: true, APIKeyID: uuid.New()}
 	keyB := &Actor{UserID: id, Role: user.RoleStaff, MFAPassed: true, Machine: true, APIKeyID: uuid.New()}
-	for i, a := range []*Actor{session, keyA, keyB} {
+	bearer := &Actor{UserID: id, Role: user.RoleStaff, MFAPassed: true, Machine: true, ClientID: "oauth-client"}
+
+	// Two API keys and a bearer token are one machine bucket.
+	for i, a := range []*Actor{keyA, keyB, bearer} {
 		_, reached := actorRoute(t, mw, a, http.MethodPost)
-		require.True(t, reached, "write %d", i)
+		require.True(t, reached, "machine write %d", i)
 	}
 	rr, reached := actorRoute(t, mw, keyA, http.MethodPost)
-	require.False(t, reached, "the fourth write by the same account, on any credential, is refused")
+	require.False(t, reached, "the fourth machine write is refused, on any machine credential")
 	require.Equal(t, http.StatusTooManyRequests, rr.Code)
-	require.Equal(t, 1, len(st.n))
-	require.Contains(t, st.n, "actor:user:"+id.String())
+
+	// The session has its own, untouched.
+	for i := 0; i < 3; i++ {
+		_, reached = actorRoute(t, mw, session, http.MethodPost)
+		require.True(t, reached, "session write %d", i)
+	}
+	_, reached = actorRoute(t, mw, session, http.MethodPost)
+	require.False(t, reached)
+
+	require.Equal(t, 2, len(st.n))
+	require.Contains(t, st.n, "actor:user:"+id.String()+":session")
+	require.Contains(t, st.n, "actor:user:"+id.String()+":machine")
 }
 
 // A session that holds only a person's password must not be able to spend that
@@ -180,10 +195,10 @@ func TestActorLimit_StoreFailureIs500(t *testing.T) {
 	require.NotContains(t, rr.Body.String(), "store down", "the cause is logged, not echoed")
 }
 
-// spentStore is a store whose "actor:user:<zero id>" key has used its one slot.
+// spentStore is a store whose "actor:user:<zero id>:session" key has used its one slot.
 func spentStore() *memStore {
 	st := newMemStore()
-	_, _ = st.Take(context.Background(), "actor:user:"+uuid.Nil.String(), time.Minute, time.Now())
+	_, _ = st.Take(context.Background(), "actor:user:"+uuid.Nil.String()+":session", time.Minute, time.Now())
 	return st
 }
 

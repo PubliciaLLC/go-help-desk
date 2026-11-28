@@ -558,7 +558,7 @@ func TestActorLimit_HTTP(t *testing.T) {
 		}
 	})
 
-	t.Run("a session and two keys of one account share a bucket", func(t *testing.T) {
+	t.Run("two keys of one account share the machine bucket; the session has its own", func(t *testing.T) {
 		h, cleanup := newActorHarness(t, 3)
 		defer cleanup()
 		second, secondHash, err := auth.GenerateToken()
@@ -566,23 +566,32 @@ func TestActorLimit_HTTP(t *testing.T) {
 		require.NoError(t, h.authStore.CreateAPIKey(context.Background(), auth.APIKey{
 			ID: uuid.New(), Name: "second", HashedToken: secondHash, UserID: h.staffID, Scopes: []string{"tickets:write"}, CreatedAt: time.Now(),
 		}))
-		creds := []map[string]string{
-			{"Cookie": h.session(t, asStaff)},
+		keys := []map[string]string{
 			{"Authorization": "ApiKey " + h.apiKey},
 			{"Authorization": "ApiKey " + second},
+			{"Authorization": "ApiKey " + h.apiKey},
 		}
-		for _, c := range creds {
+		for _, c := range keys {
 			res := writeAs(h, c)
 			require.NotEqual(t, http.StatusTooManyRequests, res.StatusCode)
 			res.Body.Close()
 		}
-		for _, c := range creds {
+		for _, c := range keys[:2] {
 			res := writeAs(h, c)
-			require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "the account's budget is spent, on any credential")
+			require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "the machine budget is spent, on either key")
 			res.Body.Close()
 		}
+		// The session is a bucket of its own, whole.
+		for i := 0; i < 3; i++ {
+			res := writeAs(h, map[string]string{"Cookie": h.session(t, asStaff)})
+			require.NotEqual(t, http.StatusTooManyRequests, res.StatusCode, "session write %d", i)
+			res.Body.Close()
+		}
+		res := writeAs(h, map[string]string{"Cookie": h.session(t, asStaff)})
+		require.Equal(t, http.StatusTooManyRequests, res.StatusCode)
+		res.Body.Close()
 		// Another account is not affected.
-		res := h.send(newReq("DELETE", followPath(uuid.New()), "", map[string]string{"Authorization": "ApiKey " + h.adminKey}))
+		res = h.send(newReq("DELETE", followPath(uuid.New()), "", map[string]string{"Authorization": "ApiKey " + h.adminKey}))
 		require.NotEqual(t, http.StatusTooManyRequests, res.StatusCode)
 	})
 
@@ -671,12 +680,71 @@ func TestActorLimit_HTTP(t *testing.T) {
 
 // The harness default: no per-account limit, so a suite that writes hundreds
 // of times from one account is not an attack (H3-H5's parity matrix relies on it).
+// Pinned two ways, each of which fails if the default were the production 300.
 func TestActorLimit_HarnessDefaultIsOff(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	for i := 0; i < 20; i++ {
+	require.Equal(t, 0, h.cfg.ActorRateLimitPerMinute, "the harness config leaves the per-account limit off")
+	// A limiter that is on would refuse this with a 500, because the count
+	// cannot be taken; one that is off never asks.
+	h.failRateCounts()
+	for i := 0; i < 400; i++ {
 		res := writeAs(h, map[string]string{"Authorization": "ApiKey " + h.apiKey})
-		require.NotEqual(t, http.StatusTooManyRequests, res.StatusCode)
+		require.NotEqual(t, http.StatusTooManyRequests, res.StatusCode, "write %d", i+1)
+		require.NotEqual(t, http.StatusInternalServerError, res.StatusCode, "write %d", i+1)
 		res.Body.Close()
 	}
+}
+
+// A leaked low-privilege key spends the machine budget as fast as it likes. It
+// must not stop its owner from revoking it or from signing out: those are
+// session requests, and the session's budget is not the key's.
+func TestActorLimit_LeakedKeyCannotLockOutItsOwner(t *testing.T) {
+	h, cleanup := newActorHarness(t, 5)
+	defer cleanup()
+	ro, roHash, err := auth.GenerateToken()
+	require.NoError(t, err)
+	roID := uuid.New()
+	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), auth.APIKey{
+		ID: roID, Name: "ro", HashedToken: roHash, UserID: h.staffID, Scopes: []string{"tickets:read"}, CreatedAt: time.Now(),
+	}))
+	leaked := map[string]string{"Authorization": "ApiKey " + ro, "Content-Type": "application/json"}
+	for i := 1; i <= 5; i++ {
+		res := h.send(newReq("POST", "/api/v1/tickets", `{}`, leaked))
+		require.Equal(t, http.StatusForbidden, res.StatusCode, "write %d is refused by scope, and counted", i)
+		res.Body.Close()
+	}
+	res := h.send(newReq("POST", "/api/v1/tickets", `{}`, leaked))
+	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "the key's budget is spent")
+	res.Body.Close()
+
+	res = h.send(newReq("DELETE", "/api/v1/me/api-keys/"+roID.String(), "", map[string]string{"Cookie": h.session(t, asStaff)}))
+	body := readBody(t, res)
+	require.Less(t, res.StatusCode, 300, "the owner's session can still revoke the key: %s", body)
+	res = h.send(newReq("POST", "/api/v1/auth/local/logout", "", map[string]string{"Cookie": h.session(t, asStaff)}))
+	require.NotEqual(t, http.StatusTooManyRequests, res.StatusCode, "and sign out")
+	res.Body.Close()
+}
+
+// Signing out is a session request: it spends the session's budget and leaves
+// the machine bucket as it found it.
+func TestActorLimit_LogoutIsNotCountedAgainstTheMachineBucket(t *testing.T) {
+	h, cleanup := newActorHarness(t, 2)
+	defer cleanup()
+	key := map[string]string{"Authorization": "ApiKey " + h.apiKey}
+	res := writeAs(h, key)
+	require.NotEqual(t, http.StatusTooManyRequests, res.StatusCode)
+	res.Body.Close()
+	for i := 0; i < 2; i++ {
+		res = h.send(newReq("POST", "/api/v1/auth/local/logout", "", map[string]string{"Cookie": h.session(t, asStaff)}))
+		require.NotEqual(t, http.StatusTooManyRequests, res.StatusCode, "logout %d", i+1)
+		res.Body.Close()
+	}
+	// One machine write used, one left: logout did not draw on it.
+	res = writeAs(h, key)
+	require.NotEqual(t, http.StatusTooManyRequests, res.StatusCode, "the machine bucket still has its second write")
+	res.Body.Close()
+	res = writeAs(h, key)
+	require.Equal(t, http.StatusTooManyRequests, res.StatusCode)
+	res.Body.Close()
 }

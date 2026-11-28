@@ -81,6 +81,7 @@ func allScopes() []string {
 
 // harness is a test server wired against a real (rolled-back) DB transaction.
 type harness struct {
+	cfg             *config.Config
 	srv             *server.Server
 	apiKey          string // raw token for the seeded staff user
 	adminKey        string // raw token for the seeded admin user
@@ -464,6 +465,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	resetNow.Dispatcher = notify.NewVerificationDispatcher(registrationSvc.SendVerification).
 		WithPasswordReset(srv.SendPasswordReset)
 	h := &harness{
+		cfg:             cfg,
 		verifyMail:      verifyMail,
 		resetMail:       resetMail,
 		resetQueue:      resetNow,
