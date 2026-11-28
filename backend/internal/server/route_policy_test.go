@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -280,6 +281,34 @@ func measuredRule(ra routeAuth) routeRule {
 	return rule
 }
 
+// pasteRow is the line to add to routePolicy for a route the router serves and
+// the table does not list, built from what the router measures. A builder who
+// adds a route by decision pastes it in (keeping the map sorted and running
+// gofmt) and reads it once. The router cannot see a conditional step-up, which
+// the handler decides, so that mark is added by hand: the line says so.
+func pasteRow(key string, rule routeRule) string {
+	list := func(v []string) string {
+		q := make([]string, len(v))
+		for i, x := range v {
+			q[i] = strconv.Quote(x)
+		}
+		return "[]string{" + strings.Join(q, ", ") + "}"
+	}
+	fields := []string{"class: " + map[routeClass]string{
+		classPublic: "classPublic", classGuest: "classGuest", classSession: "classSession", classMachine: "classMachine",
+	}[rule.class]}
+	if len(rule.keyScopes) > 0 {
+		fields = append(fields, "keyScopes: "+list(rule.keyScopes))
+	}
+	if rule.oauthScopes != nil {
+		fields = append(fields, "oauthScopes: "+list(rule.oauthScopes))
+	}
+	if rule.stepUp == stepUpAlways {
+		fields = append(fields, "stepUp: stepUpAlways")
+	}
+	return strconv.Quote(key) + ": {" + strings.Join(fields, ", ") + "},"
+}
+
 func scopesString(s []string, refused bool) string {
 	if refused {
 		return "refused"
@@ -298,12 +327,13 @@ func TestRoutePolicy_EveryMachineRouteIsListed(t *testing.T) {
 	var problems []string
 	for key, r := range routes {
 		want, listed := routePolicy[key]
-		if !listed {
-			problems = append(problems, key+" is served but has no row in routePolicy")
-			continue
-		}
 		ra := probeRoute(t, r, keys)
 		got := measuredRule(ra)
+		if !listed {
+			problems = append(problems, key+" is served but has no row in routePolicy. As the router measures it, paste:\n\t"+
+				pasteRow(key, got)+"\n\t(a handler that asks for a fresh proof for some bodies needs stepUp: stepUpConditional added by hand)")
+			continue
+		}
 		bad := func(format string, args ...any) {
 			problems = append(problems, key+": "+fmt.Sprintf(format, args...))
 		}
@@ -368,25 +398,47 @@ func TestRoutePolicy_NamesRealScopes(t *testing.T) {
 	}
 }
 
-// The totals the contract's Appendix B reports (guest 4, machine 106, public
-// 24, session 58), plus the routes it predates: the icon routes (three session
-// writes, one machine read), the two public branding reads and PATCH
-// /me/appearance (session). A shift here is a route that moved class.
-func TestRoutePolicy_Totals(t *testing.T) {
-	got := map[routeClass]int{}
+// What stays pinned by count, and what does not. The step-up counts are
+// pinned: stepUpConditional is the one mark the router cannot measure (the
+// handler decides, and three handler tests hold it), so a row that gains or
+// loses it silently would pass every other check. The class totals are not:
+// every row's class is measured against the router by
+// TestRoutePolicy_EveryMachineRouteIsListed, in both directions, so a route
+// that moved class fails there with its name; a total on top of that only made
+// every route added by decision edit four numbers as well as one row.
+//
+// Update the two numbers below, and DESIGN's fresh-proof section, when a route
+// that asks is added by decision.
+func TestRoutePolicy_StepUpCounts(t *testing.T) {
 	steps := map[stepUp]int{}
 	for _, rule := range routePolicy {
-		got[rule.class]++
 		steps[rule.stepUp]++
-	}
-	want := map[routeClass]int{classGuest: 4, classMachine: 107, classPublic: 26, classSession: 62}
-	for c, n := range want {
-		if got[c] != n {
-			t.Errorf("%s routes: %d, want %d", c, got[c], n)
-		}
 	}
 	// DESIGN, Fresh proof: seventeen routes always ask, three ask for some bodies.
 	if steps[stepUpAlways] != 17 || steps[stepUpConditional] != 3 {
-		t.Errorf("step-up rows: %d always, %d conditional; want 17 and 3", steps[stepUpAlways], steps[stepUpConditional])
+		t.Errorf("step-up rows: %d always, %d conditional; want 17 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
+	}
+}
+
+func TestPasteRow(t *testing.T) {
+	for _, tc := range []struct {
+		key  string
+		rule routeRule
+		want string
+	}{
+		{"GET /api/v1/x", routeRule{class: classMachine, keyScopes: []string{"tickets:read"}, oauthScopes: []string{"tickets:read"}},
+			`"GET /api/v1/x": {class: classMachine, keyScopes: []string{"tickets:read"}, oauthScopes: []string{"tickets:read"}},`},
+		{"POST /api/v1/y", routeRule{class: classMachine, keyScopes: []string{"a:read", "b:write"}, oauthScopes: nil},
+			`"POST /api/v1/y": {class: classMachine, keyScopes: []string{"a:read", "b:write"}},`},
+		{"GET /api/v1/me", routeRule{class: classMachine, oauthScopes: []string{}},
+			`"GET /api/v1/me": {class: classMachine, oauthScopes: []string{}},`},
+		{"POST /api/v1/z", routeRule{class: classSession, stepUp: stepUpAlways},
+			`"POST /api/v1/z": {class: classSession, stepUp: stepUpAlways},`},
+		{"GET /api/v1/p", routeRule{class: classPublic}, `"GET /api/v1/p": {class: classPublic},`},
+		{"GET /api/v1/g", routeRule{class: classGuest}, `"GET /api/v1/g": {class: classGuest},`},
+	} {
+		if got := pasteRow(tc.key, tc.rule); got != tc.want {
+			t.Errorf("pasteRow(%s):\n got %s\nwant %s", tc.key, got, tc.want)
+		}
 	}
 }

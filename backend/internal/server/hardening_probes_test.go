@@ -17,7 +17,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
-	"github.com/publiciallc/go-help-desk/backend/internal/safehttp"
 )
 
 // The 1.3.0 hardening's confirmed probes (API hardening H1/H2), replayed through
@@ -270,15 +269,36 @@ func probeC11(t *testing.T) {
 
 // ── C-15 ───────────────────────────────────────────────────────────────────
 
+// The literals that parse as a public address in one library and as a private
+// one on the wire (an IPv4-compatible 0.0.0.1, a 6to4 address embedding
+// 127.0.0.1, a Teredo address) are refused as a webhook's address, on create
+// and on edit, by a signed-in administrator who has just proved themselves (a
+// fresh session, so the step-up is no excuse). A public literal is accepted.
 func probeC15(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+
 	for _, u := range []string{
 		"http://0.0.0.1/",
 		"http://[2002:7f00:1::]/",
 		"http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/",
 	} {
-		require.Error(t, safehttp.ValidateURL(u), u)
+		res := h.doAsAdminSession(t, http.MethodPost, hooksPath, map[string]any{"url": u, "events": []string{"*"}})
+		b := readAll(t, res)
+		require.Equal(t, http.StatusBadRequest, res.StatusCode, "%s: %s", u, b)
+		require.Equal(t, "invalid_url", errCodeOf(t, b), u)
 	}
-	require.NoError(t, safehttp.ValidateURL("https://8.8.8.8/hook"))
+
+	res := h.doAsAdminSession(t, http.MethodPost, hooksPath, map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}})
+	b := readAll(t, res)
+	require.Equal(t, http.StatusCreated, res.StatusCode, "%s", b)
+	var made struct{ ID string }
+	require.NoError(t, json.Unmarshal(b, &made))
+
+	res = h.doAsAdminSession(t, http.MethodPatch, hooksPath+"/"+made.ID, map[string]any{"url": "http://[2002:7f00:1::]/"})
+	b = readAll(t, res)
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "an edit may not point it there either: %s", b)
+	require.Equal(t, "invalid_url", errCodeOf(t, b))
 }
 
 // ── tokens ─────────────────────────────────────────────────────────────────

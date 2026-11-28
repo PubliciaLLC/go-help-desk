@@ -7021,17 +7021,25 @@ no row, when a row has no route, when the probe's answer differs from the
 row's class or scopes (a route wrongly placed in a public group is caught as a
 `public` answer on a non-`public` row), when a `machine` row admits a
 credential with no scope at all (rule 2) other than `GET /me`, and when an
-`always` row does not refuse a session whose proof is 16 minutes old. The
+`always` row does not refuse a session whose proof is 30 minutes old (twice the
+window, so no clock edge decides it). The
 `conditional` mark cannot be probed (the handler decides) and is held to the
 handler tests and to OpenAPI. `TestOpenAPISpec_AuthMatchesRouter` already holds
 each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table, as decided for
-1.3.0, is in the build contract; at the beta it is 189 routes, 117 of them
-machine-reachable, and after the rulings below 106.
+1.3.0, is in the build contract; at the beta it was 189 routes, 117 of them
+machine-reachable; with the rulings below and the routes merged since (the icon
+and branding routes, `PATCH /me/appearance`) it is 199 routes, 107 of them
+machine-reachable (the `machine` class). A route that fails the walk for having
+no row prints the line to paste, as the router measures it. The counts of
+`always` (17) and `conditional` (3) rows stay pinned in
+`TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
+class is already measured in both directions.
 
 Outside the walk, and so outside this table: the MCP mounts (`/mcp`,
 `/mcp/sse`, `/mcp/message`, on the bare mux; what each tool needs is the H3-H5
-tool table's), the SPA and static files, and `/health`. The OAuth
+tool table's) and the SPA and static files. `GET /health` is in the walk and has
+a `public` row. The OAuth
 authorization routes of H6 add their rows when they are built.
 
 Rulings this package makes on machine access:

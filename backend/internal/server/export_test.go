@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"sort"
 
 	"github.com/go-chi/chi/v5"
 
@@ -212,4 +214,31 @@ func (s *Server) RouterForTest() chi.Routes { return s.router }
 // authentication layers that would answer first on some sub-routers.
 func (s *Server) MethodNotAllowedForTest(w http.ResponseWriter, r *http.Request) {
 	s.methodNotAllowed(w, r)
+}
+
+// RoutePolicyRow is one row of routePolicy for package server_test (the
+// H3-H5 parity matrix, which needs the database harness and so cannot live in
+// package server). Class is "public", "guest", "session" or "machine"; StepUp
+// is "none", "always" or "conditional". OAuthScopes is nil where an OAuth
+// client's role is refused and the empty non-nil slice where it needs no scope.
+type RoutePolicyRow struct {
+	Key         string // "METHOD /api/v1/path"
+	Class       string
+	KeyScopes   []string
+	OAuthScopes []string
+	StepUp      string
+}
+
+// RoutePolicyForTest returns every row of routePolicy, sorted by Key, with the
+// slices copied so a caller cannot edit the table.
+func RoutePolicyForTest() []RoutePolicyRow {
+	out := make([]RoutePolicyRow, 0, len(routePolicy))
+	for key, r := range routePolicy {
+		out = append(out, RoutePolicyRow{
+			Key: key, Class: r.class.String(), StepUp: r.stepUp.String(),
+			KeyScopes: slices.Clone(r.keyScopes), OAuthScopes: slices.Clone(r.oauthScopes),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
 }
