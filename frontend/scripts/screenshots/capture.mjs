@@ -88,7 +88,7 @@ const ticketPath = (k) => (s) => `/tickets/${s.tickets[k].id}`
 const extraTicketPath = (k) => (s) => `/tickets/${s.extras.tickets[k].id}`
 
 // The quarantined-attachment row for the EICAR archive (shots 12, 13).
-const quarantinedRow = (page) => page.locator('div.border-red-300').filter({ hasText: 'invoice-2026-0417.txt.zip' })
+const quarantinedRow = (page) => page.locator('div.border-danger-border.bg-danger-soft').filter({ hasText: 'invoice-2026-0417.txt.zip' })
 
 function cardOf(page, title) {
   // Card is <div class="rounded-lg ..."> wrapping a CardHeader whose h3 is the title.
