@@ -7,7 +7,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -72,134 +71,59 @@ func TestSetRole_InvalidRoleTouchesNothing(t *testing.T) {
 	require.Empty(t, store.keepScopes)
 }
 
-// TestSetRole_LastAdminRefusalRevokesNothing: the statement reports no row, the
-// service says why, and writes no entry for keys that were not touched. (That
-// the statement deletes nothing on a refusal is pinned against Postgres in
-// userstore.)
+// TestSetRole_LastAdminRefusalRevokesNothing: the statement reports no row and
+// the service says why. (That the statement deletes nothing and writes no entry
+// on a refusal is pinned against Postgres in userstore.)
 func TestSetRole_LastAdminRefusalRevokesNothing(t *testing.T) {
 	store := newFakeUserStore()
 	sole := user.User{ID: uuid.New(), Email: "sole@example.com", Role: user.RoleAdmin}
 	store.seed(sole)
 	store.keysRevoked = 4
-	au := &fakeAuditStore{}
 
-	svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
+	svc := user.NewService(store, testCeiling)
 	require.ErrorIs(t, svc.SetRole(context.Background(), sole.ID, user.RoleStaff, nil), user.ErrLastAdmin)
 	require.ErrorIs(t, svc.Disable(context.Background(), sole.ID, nil), user.ErrLastAdmin)
 	require.ErrorIs(t, svc.SoftDelete(context.Background(), sole.ID, nil), user.ErrLastAdmin)
-	require.Empty(t, au.entries, "a refusal deleted nothing, so there is nothing to record")
 }
 
-// TestKeyRevocation_IsAudited: one api_keys_revoked entry on the account, with
-// the count and why, who did it, and only when something went.
-func TestKeyRevocation_IsAudited(t *testing.T) {
+// The revocation entry is the store's, written in the transaction that deletes
+// the keys (userstore.TestKeyRevocation_AuditIsInTheSameTransaction pins that
+// against Postgres). What the service owes it is who asked: the actor goes to
+// the store on all three paths, and a service built with no audit store writes
+// no entry of its own.
+func TestKeyRevocation_TheServiceHandsTheStoreTheActor(t *testing.T) {
 	actor := uuid.New()
 	cases := []struct {
-		name   string
-		act    func(*user.Service, uuid.UUID, *uuid.UUID) error
-		reason string
+		name string
+		act  func(*user.Service, uuid.UUID, *uuid.UUID) error
 	}{
 		{"role change", func(s *user.Service, id uuid.UUID, a *uuid.UUID) error {
 			return s.SetRole(context.Background(), id, user.RoleUser, a)
-		}, "role_change"},
+		}},
 		{"disable", func(s *user.Service, id uuid.UUID, a *uuid.UUID) error {
 			return s.Disable(context.Background(), id, a)
-		}, "disabled"},
+		}},
 		{"delete", func(s *user.Service, id uuid.UUID, a *uuid.UUID) error {
 			return s.SoftDelete(context.Background(), id, a)
-		}, "deleted"},
+		}},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			store := newFakeUserStore()
-			target := user.User{ID: uuid.New(), Email: "t@example.com", Role: user.RoleStaff}
-			store.seed(target)
-			store.keysRevoked = 3
-			au := &fakeAuditStore{}
-			svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
+		for _, given := range []*uuid.UUID{&actor, nil} {
+			name := tc.name + ", no actor"
+			if given != nil {
+				name = tc.name + ", an actor"
+			}
+			t.Run(name, func(t *testing.T) {
+				store := newFakeUserStore()
+				target := user.User{ID: uuid.New(), Email: "t@example.com", Role: user.RoleStaff}
+				store.seed(target)
+				au := &fakeAuditStore{}
+				svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 
-			require.NoError(t, tc.act(svc, target.ID, &actor))
-			require.Len(t, au.entries, 1)
-			e := au.entries[0]
-			require.Equal(t, "user", e.EntityType)
-			require.Equal(t, target.ID, e.EntityID, "the entry is on the account whose keys went")
-			require.Equal(t, "api_keys_revoked", e.Action)
-			require.Equal(t, &actor, e.ActorID)
-			require.Equal(t, map[string]any{"keys_revoked": int64(3), "key_revocation_reason": tc.reason}, e.After)
-
-			// And the allow-list shows exactly those two.
-			_, shown := audit.Redact(nil, e.After)
-			require.Equal(t, e.After, shown, "audit.Redact must show both keys of an api_keys_revoked entry")
-		})
+				require.NoError(t, tc.act(svc, target.ID, given))
+				require.Equal(t, []*uuid.UUID{given}, store.actors)
+				require.Empty(t, au.entries, "the entry is the store's, in its transaction; the service writes none")
+			})
+		}
 	}
-
-	t.Run("no actor is allowed (a script or the scheduler)", func(t *testing.T) {
-		store := newFakeUserStore()
-		target := user.User{ID: uuid.New(), Email: "t@example.com", Role: user.RoleStaff}
-		store.seed(target)
-		store.keysRevoked = 1
-		au := &fakeAuditStore{}
-		require.NoError(t, user.NewService(store, testCeiling, user.WithAuditStore(au)).Disable(context.Background(), target.ID, nil))
-		require.Len(t, au.entries, 1)
-		require.Nil(t, au.entries[0].ActorID)
-	})
-
-	t.Run("nothing revoked, nothing written", func(t *testing.T) {
-		store := newFakeUserStore()
-		target := user.User{ID: uuid.New(), Email: "t@example.com", Role: user.RoleStaff}
-		store.seed(target)
-		store.keysRevoked = 0
-		store.seed(user.User{ID: uuid.New(), Email: "other-admin@example.com", Role: user.RoleAdmin})
-		au := &fakeAuditStore{}
-		svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
-		require.NoError(t, svc.SetRole(context.Background(), target.ID, user.RoleAdmin, &actor))
-		require.NoError(t, svc.Disable(context.Background(), target.ID, &actor))
-		require.Empty(t, au.entries)
-	})
-
-	t.Run("a failing audit store does not undo the revocation", func(t *testing.T) {
-		store := newFakeUserStore()
-		target := user.User{ID: uuid.New(), Email: "t@example.com", Role: user.RoleStaff}
-		store.seed(target)
-		store.keysRevoked = 2
-		au := &fakeAuditStore{err: context.DeadlineExceeded}
-		require.NoError(t, user.NewService(store, testCeiling, user.WithAuditStore(au)).Disable(context.Background(), target.ID, &actor))
-	})
-
-	t.Run("a hung-up request still leaves the entry", func(t *testing.T) {
-		store := newFakeUserStore()
-		target := user.User{ID: uuid.New(), Email: "t@example.com", Role: user.RoleStaff}
-		store.seed(target)
-		store.keysRevoked = 2
-		au := &ctxCheckingAudit{}
-		ctx, cancel := context.WithCancel(context.Background())
-		svc := user.NewService(&cancelOnDisable{fakeUserStore: store, cancel: cancel}, testCeiling, user.WithAuditStore(au))
-		require.NoError(t, svc.Disable(ctx, target.ID, &actor))
-		require.Len(t, au.entries, 1)
-		require.NoError(t, au.ctxErr, "the entry is written on a context the request cannot cancel")
-	})
-}
-
-// ctxCheckingAudit records the context error each Create saw.
-type ctxCheckingAudit struct {
-	fakeAuditStore
-	ctxErr error
-}
-
-func (a *ctxCheckingAudit) Create(ctx context.Context, e audit.Entry) error {
-	a.ctxErr = ctx.Err()
-	return a.fakeAuditStore.Create(ctx, e)
-}
-
-// cancelOnDisable cancels the request's context as the statement commits, the
-// moment a client hanging up could suppress the entry.
-type cancelOnDisable struct {
-	*fakeUserStore
-	cancel context.CancelFunc
-}
-
-func (c *cancelOnDisable) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, int64, error) {
-	applied, n, err := c.fakeUserStore.DisableUnlessLastAdmin(ctx, id)
-	c.cancel()
-	return applied, n, err
 }

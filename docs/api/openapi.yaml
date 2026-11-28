@@ -2939,7 +2939,8 @@ paths:
             bad_request (a body that does not decode, or user_id present), scopes_required,
             invalid_scope (not a catalogue scope, or one the caller's role cannot use),
             invalid_expires_at, expires_at_required, expires_at_too_far (the message names
-            the limit).
+            the limit). user_disabled or requester_cannot_own_key when the account became one
+            while the request was being handled.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -2951,6 +2952,14 @@ paths:
             requester), mfa_required, session_required (a machine credential). The handler
             refuses with application/json: api_keys_not_allowed, for staff while
             staff_can_create_api_keys is off.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: >-
+            too_many_keys: the account already holds 25 keys, expired ones included; revoke
+            one before creating another. conflict: the account changed (its role, most
+            likely) while the key was being created; ask again.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -7690,7 +7699,9 @@ paths:
             requester_cannot_own_key, cannot_issue_for_administrator (an account
             other than the caller that is an administrator) and
             service_account_cannot_own_key when user_id names an account that may not
-            own a key: a key can be issued for a staff member or for yourself.
+            own a key: a key can be issued for a staff member or for yourself. The same
+            user_disabled and requester_cannot_own_key are answered when the owner became one
+            while the request was being handled.
           content:
             application/json:
               schema:
@@ -7712,6 +7723,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            too_many_keys: the account already holds 25 keys, expired ones included; revoke
+            one before creating another. conflict: the account changed (its role, most
+            likely) while the key was being created; ask again.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':

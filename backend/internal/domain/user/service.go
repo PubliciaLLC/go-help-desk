@@ -394,7 +394,8 @@ func (s *Service) refusalFor(ctx context.Context, id uuid.UUID) error {
 // SetRole changes an account's role, and in the same statement deletes every
 // key of the account that holds a scope the new role may not (all of them for a
 // requester), so a demotion cannot leave a credential the person could no
-// longer have been given. actorID is who asked, nil for no signed-in person.
+// longer have been given. actorID is who asked, nil for no signed-in person; the
+// store writes the api_keys_revoked audit entry in the same transaction.
 func (s *Service) SetRole(ctx context.Context, id uuid.UUID, role Role, actorID *uuid.UUID) error {
 	if !role.Valid() {
 		return fmt.Errorf("%w: invalid role", ErrValidation)
@@ -402,36 +403,14 @@ func (s *Service) SetRole(ctx context.Context, id uuid.UUID, role Role, actorID 
 	// Never nil, whatever the ceiling returns: an empty array in the statement
 	// means "no key survives", and a NULL one is not an array at all.
 	keep := append([]string{}, s.ceiling(role)...)
-	applied, revoked, err := s.store.SetRoleUnlessLastAdmin(ctx, id, string(role), keep)
+	applied, _, err := s.store.SetRoleUnlessLastAdmin(ctx, id, string(role), keep, actorID)
 	if err != nil {
 		return err
 	}
 	if !applied {
 		return s.refusalFor(ctx, id)
 	}
-	s.auditKeysRevoked(ctx, actorID, id, revoked, "role_change")
 	return nil
-}
-
-// auditKeysRevoked records the keys a role change, disable or delete deleted
-// with the account. Written only when some went, detached from the request
-// and best effort, like ResetMFA's entry: the statement has committed, and a
-// client hanging up now must not decide whether it leaves a trace.
-//
-// The reason is under key_revocation_reason, not a bare "reason": the audit
-// view's allow-list shows a key wherever it is written, and a bare name would
-// be shown for every entry of every type that ever used it.
-func (s *Service) auditKeysRevoked(ctx context.Context, actorID *uuid.UUID, id uuid.UUID, revoked int64, reason string) {
-	if revoked == 0 {
-		return
-	}
-	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
-		ActorID:    actorID,
-		EntityType: "user",
-		EntityID:   id,
-		Action:     "api_keys_revoked",
-		After:      map[string]any{"keys_revoked": revoked, "key_revocation_reason": reason},
-	})
 }
 
 // EmailIsTaken reports whether an address already belongs to an account here,
@@ -833,6 +812,15 @@ var (
 
 	// ErrUserDisabled is returned when the matched account may not authenticate.
 	ErrUserDisabled = errors.New("user account is disabled")
+
+	// ErrRoleChanged is returned by the API key insert when the owner's role is
+	// no longer the one the key's scopes were checked against: a role change
+	// landed between the check and the insert. It is also what a refused insert
+	// is told when nothing it can see explains the refusal any more (the owner
+	// was disabled for the insert and enabled again before the owner was read
+	// back): the account changed under the request. The caller asks again and is
+	// judged against the account as it is now.
+	ErrRoleChanged = errors.New("the account changed while the key was being created")
 
 	// ErrAccountLinkRefused is returned when an external identity asks to adopt
 	// an existing local account that must not be handed over.
@@ -1331,14 +1319,13 @@ func (s *Service) List(ctx context.Context, limit, offset int) ([]User, error) {
 // their API keys in the same statement. actorID is who asked, nil for no
 // signed-in person.
 func (s *Service) SoftDelete(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	applied, revoked, err := s.store.SoftDeleteUnlessLastAdmin(ctx, id)
+	applied, _, err := s.store.SoftDeleteUnlessLastAdmin(ctx, id, actorID)
 	if err != nil {
 		return err
 	}
 	if !applied {
 		return s.refusalFor(ctx, id)
 	}
-	s.auditKeysRevoked(ctx, actorID, id, revoked, "deleted")
 	return nil
 }
 
@@ -1405,14 +1392,13 @@ func (s *Service) ListActiveAdmins(ctx context.Context) ([]User, error) {
 // refusalFor for why the guard is in the statement rather than in front of it.
 // actorID is who asked, nil for no signed-in person.
 func (s *Service) Disable(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	applied, revoked, err := s.store.DisableUnlessLastAdmin(ctx, id)
+	applied, _, err := s.store.DisableUnlessLastAdmin(ctx, id, actorID)
 	if err != nil {
 		return err
 	}
 	if !applied {
 		return s.refusalFor(ctx, id)
 	}
-	s.auditKeysRevoked(ctx, actorID, id, revoked, "disabled")
 	return nil
 }
 

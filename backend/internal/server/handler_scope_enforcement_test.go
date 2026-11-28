@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,7 +60,7 @@ func mintLegacyKey(t *testing.T, h *harness) string {
 		// NULL and violates the not-null constraint — that was issue #143.
 		Scopes:    []string{},
 		CreatedAt: time.Now(),
-	}))
+	}, user.RoleAdmin))
 	return raw
 }
 
@@ -381,7 +382,7 @@ func TestAdminAudit_StoredAuditWriteDoesNotReachTheView(t *testing.T) {
 	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), auth.APIKey{
 		ID: uuid.New(), Name: "pre-#371 key", HashedToken: auth.HashToken(raw),
 		UserID: h.adminID, Scopes: []string{"audit:write"}, CreatedAt: time.Now(),
-	}))
+	}, user.RoleAdmin))
 
 	resp := withKey(t, h, raw, http.MethodGet, "/api/v1/admin/audit", nil)
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)

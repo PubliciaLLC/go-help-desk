@@ -14,6 +14,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
@@ -264,9 +265,107 @@ func TestSetRoleUnlessLastAdmin_NilCeilingMeansNoKeySurvives(t *testing.T) {
 	target := f.person(user.RoleStaff)
 	f.key(target, "tickets:read")
 
-	applied, n, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "user", nil)
+	applied, n, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "user", nil, nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.EqualValues(t, 1, n)
 	require.Empty(t, f.keysOf(target))
+}
+
+// The revocation entry is written in the transaction that changes the account
+// and deletes the keys, by the store, not afterwards by the service on a
+// context of its own: an audit entry committed apart from the change it
+// describes is not an audit trail. So when the entry cannot be written the
+// whole change is undone, the account as it was and every key still there,
+// and the administrator is told it failed rather than left with N dead
+// integrations and no record of why.
+func TestKeyRevocation_AuditIsInTheSameTransaction(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	t.Cleanup(closeDB)
+	ctx := context.Background()
+	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL)
+	// Deliberately no audit store on the service: whatever lands in audit_log
+	// was written by the store.
+	svc := user.NewService(store, auth.KeyCeiling, user.WithBcryptCost(4))
+
+	person := func(role user.Role) user.User {
+		now := time.Now().UTC()
+		u := user.User{ID: uuid.New(), Email: "atomic-" + uuid.NewString() + "@test.local", DisplayName: "A", Role: role, CreatedAt: now, UpdatedAt: now}
+		require.NoError(t, store.Create(ctx, u))
+		return u
+	}
+	key := func(owner user.User, scope string) {
+		id := uuid.New()
+		_, err := db.SQL.ExecContext(ctx, `INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, created_at)
+			VALUES ($1, 'k', $2, $3, $4, now())`, id, "h-"+id.String(), owner.ID, pq.Array([]string{scope}))
+		require.NoError(t, err)
+	}
+	count := func(q string, args ...any) int {
+		var n int
+		require.NoError(t, db.SQL.QueryRowContext(ctx, q, args...).Scan(&n))
+		return n
+	}
+	actor := person(user.RoleAdmin)
+	person(user.RoleAdmin) // never the last administrator
+
+	_, err := db.SQL.ExecContext(ctx, `
+		CREATE FUNCTION refuse_revocation_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'audit_log refused'; END $$;
+		CREATE TRIGGER refuse_revocation_audit BEFORE INSERT ON audit_log
+			FOR EACH ROW WHEN (NEW.action = 'api_keys_revoked') EXECUTE FUNCTION refuse_revocation_audit()`)
+	require.NoError(t, err)
+
+	ops := []struct {
+		name  string
+		act   func(id uuid.UUID) error
+		state string // true while the account is as it was
+		after string
+	}{
+		{"disable", func(id uuid.UUID) error { return svc.Disable(ctx, id, &actor.ID) },
+			`SELECT count(*) FROM users WHERE id = $1 AND NOT disabled`, "disabled"},
+		{"delete", func(id uuid.UUID) error { return svc.SoftDelete(ctx, id, &actor.ID) },
+			`SELECT count(*) FROM users WHERE id = $1 AND deleted_at IS NULL`, "deleted"},
+		{"role change", func(id uuid.UUID) error { return svc.SetRole(ctx, id, user.RoleUser, &actor.ID) },
+			`SELECT count(*) FROM users WHERE id = $1 AND role = 'staff'`, "role_change"},
+	}
+	for _, op := range ops {
+		t.Run(op.name, func(t *testing.T) {
+			target := person(user.RoleStaff)
+			key(target, "tickets:read")
+			key(target, "tickets:write")
+
+			err := op.act(target.ID)
+			require.Error(t, err, "an entry that cannot be written fails the change")
+			require.Equal(t, 1, count(op.state, target.ID), "the account is as it was")
+			require.Equal(t, 2, count(`SELECT count(*) FROM api_keys WHERE user_id = $1`, target.ID), "every key is still there")
+			require.Zero(t, count(`SELECT count(*) FROM audit_log WHERE entity_id = $1 AND action = 'api_keys_revoked'`, target.ID))
+
+			_, err = db.SQL.ExecContext(ctx, `ALTER TABLE audit_log DISABLE TRIGGER refuse_revocation_audit`)
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				_, _ = db.SQL.ExecContext(ctx, `ALTER TABLE audit_log ENABLE TRIGGER refuse_revocation_audit`)
+			})
+			require.NoError(t, op.act(target.ID))
+			require.Zero(t, count(`SELECT count(*) FROM api_keys WHERE user_id = $1`, target.ID))
+			var after []byte
+			var actorID uuid.UUID
+			require.NoError(t, db.SQL.QueryRowContext(ctx, `SELECT actor_id, after FROM audit_log
+				WHERE entity_id = $1 AND action = 'api_keys_revoked'`, target.ID).Scan(&actorID, &after))
+			require.Equal(t, actor.ID, actorID, "the store wrote it, and with the actor")
+			require.JSONEq(t, `{"keys_revoked": 2, "key_revocation_reason": "`+op.after+`"}`, string(after))
+			_, err = db.SQL.ExecContext(ctx, `ALTER TABLE audit_log ENABLE TRIGGER refuse_revocation_audit`)
+			require.NoError(t, err)
+		})
+	}
+
+	t.Run("a refusal never reaches the audit insert", func(t *testing.T) {
+		// The last administrator: the statement applies nothing, so nothing is
+		// recorded and the answer is the refusal, not the trigger's error.
+		_, err := db.SQL.ExecContext(ctx, `UPDATE users SET disabled = TRUE WHERE role = 'admin' AND id <> $1`, actor.ID)
+		require.NoError(t, err)
+		key(actor, "settings:write")
+		require.ErrorIs(t, svc.SetRole(ctx, actor.ID, user.RoleStaff, nil), user.ErrLastAdmin)
+		require.ErrorIs(t, svc.Disable(ctx, actor.ID, nil), user.ErrLastAdmin)
+		require.Equal(t, 1, count(`SELECT count(*) FROM api_keys WHERE user_id = $1`, actor.ID))
+	})
 }

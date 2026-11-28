@@ -35,7 +35,7 @@ func TestWebhook_PausedWhenOwnerDisabled(t *testing.T) {
 	future := time.Now().UTC().Add(24 * time.Hour)
 	key := auth.APIKey{ID: uuid.New(), Name: "k", HashedToken: "h-" + uuid.NewString(), UserID: owner.ID,
 		Scopes: []string{"webhooks:write"}, ExpiresAt: &future, CreatedAt: time.Now().UTC()}
-	require.NoError(t, as.CreateAPIKey(ctx, key))
+	require.NoError(t, as.CreateAPIKey(ctx, key, user.RoleStaff))
 	hook := authstore.WebhookConfig{ID: uuid.New(), URL: "https://example.com/h", Events: []string{"ticket.created"},
 		Secret: "s", Enabled: true, CreatedAt: time.Now().UTC(), APIKeyID: &key.ID}
 	require.NoError(t, as.CreateWebhook(ctx, hook))

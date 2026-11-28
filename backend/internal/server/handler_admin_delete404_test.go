@@ -16,6 +16,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // DELETE on an id that names nothing answers 404 not_found, not 204 (#418).
@@ -65,7 +66,7 @@ func deleteCases() []deleteCase {
 				require.NoError(t, err)
 				k := auth.APIKey{ID: uuid.New(), Name: "k", HashedToken: hashed, UserID: h.adminID,
 					Scopes: allScopes(), CreatedAt: time.Now()}
-				require.NoError(t, h.authStore.CreateAPIKey(context.Background(), k))
+				require.NoError(t, h.authStore.CreateAPIKey(context.Background(), k, user.RoleAdmin))
 				return admin + "/api-keys/" + k.ID.String(), nil
 			},
 			func(t *testing.T, h *harness) (string, any) {

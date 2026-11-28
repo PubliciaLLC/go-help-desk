@@ -299,7 +299,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, apiKey))
+	require.NoError(t, authSt.CreateAPIKey(ctx, apiKey, user.RoleStaff))
 
 	// Seed an admin API key.
 	adminRawToken, adminHashedToken, err := auth.GenerateToken()
@@ -312,7 +312,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, adminAPIKey))
+	require.NoError(t, authSt.CreateAPIKey(ctx, adminAPIKey, user.RoleAdmin))
 
 	// Seed a reporting (RoleUser) user + API key.
 	reportingUser, err := userSvc.Create(ctx, user.CreateUserInput{

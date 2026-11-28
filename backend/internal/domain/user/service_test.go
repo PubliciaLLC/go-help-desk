@@ -51,6 +51,7 @@ type fakeUserStore struct {
 	// SetRoleUnlessLastAdmin was handed, in order.
 	keysRevoked int64
 	keepScopes  [][]string
+	actors      []*uuid.UUID // the actor each guarded write was handed
 
 	// Rehash injection, for the sign-in upgrade tests.
 	rehashCalls  int
@@ -439,21 +440,24 @@ func (f *fakeUserStore) lastActiveAdmin(id uuid.UUID) bool {
 // it was handed. Which keys a statement deletes is SQL, and is tested against
 // Postgres in internal/database/userstore; here the question is only what the
 // service passes and what it does with the count.
-func (f *fakeUserStore) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, int64, error) {
+func (f *fakeUserStore) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+	f.actors = append(f.actors, actorID)
 	if f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
 		return false, 0, nil
 	}
 	return true, f.keysRevoked, f.Disable(ctx, id)
 }
 
-func (f *fakeUserStore) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, int64, error) {
+func (f *fakeUserStore) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+	f.actors = append(f.actors, actorID)
 	if f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
 		return false, 0, nil
 	}
 	return true, f.keysRevoked, f.SoftDelete(ctx, id)
 }
 
-func (f *fakeUserStore) SetRoleUnlessLastAdmin(_ context.Context, id uuid.UUID, role string, keepScopes []string) (bool, int64, error) {
+func (f *fakeUserStore) SetRoleUnlessLastAdmin(_ context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (bool, int64, error) {
+	f.actors = append(f.actors, actorID)
 	f.keepScopes = append(f.keepScopes, keepScopes)
 	if role != string(user.RoleAdmin) && f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
 		return false, 0, nil

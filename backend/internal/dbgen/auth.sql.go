@@ -15,10 +15,23 @@ import (
 	"github.com/lib/pq"
 )
 
+const countAPIKeysByUser = `-- name: CountAPIKeysByUser :one
+SELECT count(*) FROM api_keys WHERE user_id = $1
+`
+
+// Every key the account holds, expired ones included: what the cap counts.
+func (q *Queries) CountAPIKeysByUser(ctx context.Context, userID uuid.UUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAPIKeysByUser, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAPIKey = `-- name: CreateAPIKey :execrows
 WITH owner AS (
     SELECT u.id FROM users u
-    WHERE u.id = $4 AND NOT u.disabled AND u.deleted_at IS NULL AND u.role <> 'user'
+    WHERE u.id = $4 AND NOT u.disabled AND u.deleted_at IS NULL AND NOT u.service_account
+      AND u.role <> 'user' AND u.role = $9
     FOR SHARE
 )
 INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, expires_at, created_at, created_by)
@@ -35,21 +48,31 @@ type CreateAPIKeyParams struct {
 	ExpiresAt   sql.NullTime  `json:"expires_at"`
 	CreatedAt   time.Time     `json:"created_at"`
 	CreatedBy   uuid.NullUUID `json:"created_by"`
+	Role        string        `json:"role"`
 }
 
-// The owner must still be able to hold a key when the key is written: the
-// owner's row is read FOR SHARE, which waits for a concurrent disable, delete
-// or role change (each an UPDATE of that row) and then sees its result, so a
-// key cannot slip in beside the statement that deleted the others. At most 25
-// keys per account (C-13); the count can be passed by creates at the same
-// instant, accepted as a tidiness cap. 0 rows: refused (the caller re-reads
-// the owner to say why).
+// The owner must still be able to hold a key, and still be who the caller
+// checked the scopes against, when the key is written: the owner's row is read
+// FOR SHARE, which waits for a concurrent disable, delete or role change (each
+// an UPDATE of that row) and then sees its result, so a key cannot slip in
+// beside the statement that deleted the others.
 //
-// The other order is not covered by the lock: a disable that STARTS while a
-// create is mid-statement has taken its snapshot before the key committed, so
-// its DELETE does not see it. The window is the length of this one statement;
-// the key it leaves is refused while the account is disabled (the active check)
-// and is the one a re-enable would revive.
+//   - role = $9 is the role the scopes were checked against (WithinRole). A
+//     demotion that lands between that check and this insert leaves a key the
+//     new role could not have been issued; the caller is told the role changed
+//     and asks again.
+//   - NOT service_account: a service user (an OAuth client's identity) has its
+//     own credential and never holds a key.
+//   - At most 25 keys per account (C-13), expired ones included; the count can
+//     be passed by creates at the same instant, accepted as a tidiness cap.
+//
+// 0 rows: refused (the caller re-reads the owner to say why).
+//
+// The other order, a disable, delete or role change that STARTS while this
+// statement is mid-flight, is not covered by this lock: that statement took its
+// snapshot before this key committed, so its own DELETE does not see it. It is
+// covered by the lifecycle statements (users.sql), which delete again, in a
+// second statement of the same transaction, once they hold the owner's row.
 func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, createAPIKey,
 		arg.ID,
@@ -60,6 +83,7 @@ func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int
 		arg.ExpiresAt,
 		arg.CreatedAt,
 		arg.CreatedBy,
+		arg.Role,
 	)
 	if err != nil {
 		return 0, err

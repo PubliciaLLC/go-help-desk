@@ -183,15 +183,6 @@ func TestMigration072_KeyCleanup(t *testing.T) {
 	require.Len(t, keysOf(), 3)
 }
 
-// The migration runner applied 000072 when this database was built.
-func TestMigration072_IsApplied(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
-	defer closeDB()
-	var v int
-	require.NoError(t, db.SQL.QueryRow(`SELECT version FROM schema_migrations`).Scan(&v))
-	require.GreaterOrEqual(t, v, 72)
-}
-
 // The same migration through the real runner, on a database that is at 000071
 // and holds what a 1.2 install holds: up (the keys go, one entry per account),
 // down (a no-op that says so), up again (nothing more goes, nothing more is

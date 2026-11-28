@@ -59,7 +59,7 @@ func TestGuardedWrite_SurvivesADeadlock(t *testing.T) {
 	}
 	disabled := make(chan answer, 1)
 	go func() {
-		applied, _, err := store.DisableUnlessLastAdmin(ctx, victim)
+		applied, _, err := store.DisableUnlessLastAdmin(ctx, victim, nil)
 		disabled <- answer{applied, err}
 	}()
 
@@ -162,11 +162,15 @@ func TestGuardedWrite_SurvivesTwoDeadlocks(t *testing.T) {
 	first, second := holdVictim(), holdVictim()
 
 	// The guarded statements are the only ones that mention the CTE.
+	// Returns false on an error: require.Eventually runs this off the test's
+	// goroutine, where a failed require would not stop the test.
 	guardedWaiting := func() bool {
 		var n int
-		require.NoError(t, db.SQL.QueryRow(`
+		if err := db.SQL.QueryRow(`
 			SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%admins%'`).Scan(&n))
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%admins%'`).Scan(&n); err != nil {
+			return false
+		}
 		return n == 1
 	}
 	// closeCycle reaches for an administrator row from a partner transaction
@@ -210,7 +214,7 @@ func TestGuardedWrite_SurvivesTwoDeadlocks(t *testing.T) {
 	}
 	disabled := make(chan answer, 1)
 	go func() {
-		applied, _, err := store.DisableUnlessLastAdmin(ctx, victim)
+		applied, _, err := store.DisableUnlessLastAdmin(ctx, victim, nil)
 		disabled <- answer{applied, err}
 	}()
 

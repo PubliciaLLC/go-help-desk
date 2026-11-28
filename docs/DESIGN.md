@@ -6733,7 +6733,7 @@ change cannot apply without it. Approved by the owner (2026-11-26), replacing
 
 | Change | Keys |
 |---|---|
-| Role change | Deleted when not every scope is within `auth.ScopesForRole(new role)`; all deleted when the new role is `user`. Promotion deletes nothing. |
+| Role change | Deleted when not every scope is within `auth.ScopesForRole(new role)`; all deleted when the new role is `user`. Promotion deletes nothing of a key whose scopes are all in the vocabulary; a key holding a scope string the table does not list at all (a retired or unknown one, such as a legacy `*`) is outside every ceiling and goes on **any** role change, a promotion included. |
 | Disable | All deleted. |
 | Delete (soft) | All deleted. |
 | Re-enable | Nothing comes back. |
@@ -6749,11 +6749,22 @@ change cannot apply without it. Approved by the owner (2026-11-26), replacing
   confirmation on the user page names what goes: "This also deletes their N API
   keys; webhooks they set up with those keys stop until an administrator
   re-approves them."
-- **No key is created for an owner who is going.** The key insert reads the
-  owner's row `FOR SHARE` and requires it not disabled, not deleted and not a
-  requester, so a key created at the same moment as a disable or demotion waits
-  for it and is then refused, rather than slipping in after the statement that
-  deleted the others.
+- **No key outlives an owner who is going, in either order.** The key insert
+  reads the owner's row `FOR SHARE` and requires it not disabled, not deleted,
+  not a service account, not a requester, and **still the role the scopes were
+  checked against** (the store takes that role as an argument; a demotion that
+  lands between the handler's scope check and the insert is refused, `409
+  conflict`, "try again"). So a create that begins after a disable, delete or
+  demotion has the row waits for it and is refused. The other order is closed by
+  the lifecycle write itself: each of the three statements is followed, in the
+  **same transaction**, by a second `DELETE` of the account's keys (all of them,
+  or the ones outside the new role's ceiling) that takes a fresh snapshot after
+  the first statement has the row, so a key whose create was mid-flight when the
+  change began, and committed while the change waited, is deleted too. The one
+  survivor is by design: a key created in the narrow window of a change to a role
+  that **still covers its scopes** (an administrator demoted to staff, a key
+  holding only `tickets:read`) is the key of a person who still holds that role.
+  Enable, unlock and restore delete nothing; they are not lifecycle ends.
 - **The ceiling comes from `auth`.** `internal/domain/user` cannot import
   `auth` (which imports `user`), so `user.NewService` takes the table as a
   **required** argument (`auth.KeyCeiling`, the strings of
@@ -6762,10 +6773,23 @@ change cannot apply without it. Approved by the owner (2026-11-26), replacing
   alternative, a ceiling that silently revokes every key on every role change,
   destroys data the moment the wiring is forgotten.
 - **Audited** as `api_keys_revoked` on the account (`entity_type` `user`),
-  `keys_revoked` the count and `reason` one of `role_change`, `disabled`,
-  `deleted`, `upgrade`; written only when the count is above zero. The
-  `user.Service` entries are best effort and detached, like the reset-time entry
-  they sit beside; the upgrade's are written by the migration itself.
+  `keys_revoked` the count and `key_revocation_reason` one of `role_change`,
+  `disabled`, `deleted`, `upgrade` (not a bare `reason`: a shown key is shown for
+  every entity type); written only when the count is above zero. The entry is
+  written **in the same transaction** as the change and the deletions (by
+  the store, with the actor), so it cannot be lost to a failure after the fact:
+  if the entry cannot be written the whole change is undone, the account and
+  every key as they were, and the administrator is told it failed. A refusal
+  (the last administrator) deletes nothing and writes nothing. The upgrade's
+  entries are written by the migration in its own statement.
+- **The cap is 25 keys per account, expired keys included.** Someone holding 25
+  expired keys revokes one before creating another; an account already above 25
+  keeps its keys and cannot add one. The 26th create answers `409
+  too_many_keys` ("Revoke a key before creating another; an account holds at
+  most 25."). The other two refusals the insert can make, for an owner who
+  changed after the handler looked, are `400 user_disabled` and `400
+  requester_cannot_own_key`; a changed role is `409 conflict`. Two creates at the
+  same instant can both pass the count: it is a tidiness limit, not a boundary.
 - **Defence in depth in `APIKeyAuth`.** A key whose owner's role may hold no key
   (`len(auth.ScopesForRole(role)) == 0`, today `user`) authenticates nobody.
   It cannot exist after the rules above and migration 000072, and if it ever
@@ -6783,7 +6807,7 @@ change cannot apply without it. Approved by the owner (2026-11-26), replacing
   role being `user`.
 - **Upgrade.** Migration 000072 deletes the keys whose owner is deleted,
   disabled or a requester, and writes one `api_keys_revoked` entry per affected
-  account (`reason: upgrade`, `keys_revoked`, no actor), in the same statement.
+  account (`key_revocation_reason: upgrade`, `keys_revoked`, no actor), in the same statement.
   It does not touch staff keys that hold a scope staff are no longer offered
   (a `users:read` from before #290): those keys work today within the role
   check, and deleting a working integration at upgrade is not this release's

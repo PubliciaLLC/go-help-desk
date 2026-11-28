@@ -155,7 +155,7 @@ type OAuthClientLookup interface {
 
 // AuthStoreIface is the server-facing interface for auth key management.
 type AuthStoreIface interface {
-	CreateAPIKey(ctx context.Context, k auth.APIKey) error
+	CreateAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role) error
 	// UpdateLastUsed records a key's use; APIKeyAuth calls it, throttled.
 	UpdateLastUsed(ctx context.Context, id uuid.UUID, at time.Time) error
 	Delete(ctx context.Context, id uuid.UUID) error

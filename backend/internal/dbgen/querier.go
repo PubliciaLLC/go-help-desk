@@ -143,6 +143,8 @@ type Querier interface {
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
 	// prior failed attempts once the user authenticates successfully.
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
+	// Every key the account holds, expired ones included: what the cap counts.
+	CountAPIKeysByUser(ctx context.Context, userID uuid.UUID) (int64, error)
 	// Every row, including disabled and soft-deleted accounts.
 	//
 	// This is what gates /setup, and the filtered count above is why it had to
@@ -242,19 +244,28 @@ type Querier interface {
 	// by TOTP, and it is a count rather than an EXISTS because the same question
 	// is asked when deciding whether removing one leaves the account with none.
 	CountWebAuthnCredentialsForUser(ctx context.Context, userID uuid.UUID) (int64, error)
-	// The owner must still be able to hold a key when the key is written: the
-	// owner's row is read FOR SHARE, which waits for a concurrent disable, delete
-	// or role change (each an UPDATE of that row) and then sees its result, so a
-	// key cannot slip in beside the statement that deleted the others. At most 25
-	// keys per account (C-13); the count can be passed by creates at the same
-	// instant, accepted as a tidiness cap. 0 rows: refused (the caller re-reads
-	// the owner to say why).
+	// The owner must still be able to hold a key, and still be who the caller
+	// checked the scopes against, when the key is written: the owner's row is read
+	// FOR SHARE, which waits for a concurrent disable, delete or role change (each
+	// an UPDATE of that row) and then sees its result, so a key cannot slip in
+	// beside the statement that deleted the others.
 	//
-	// The other order is not covered by the lock: a disable that STARTS while a
-	// create is mid-statement has taken its snapshot before the key committed, so
-	// its DELETE does not see it. The window is the length of this one statement;
-	// the key it leaves is refused while the account is disabled (the active check)
-	// and is the one a re-enable would revive.
+	//   * role = $9 is the role the scopes were checked against (WithinRole). A
+	//     demotion that lands between that check and this insert leaves a key the
+	//     new role could not have been issued; the caller is told the role changed
+	//     and asks again.
+	//   * NOT service_account: a service user (an OAuth client's identity) has its
+	//     own credential and never holds a key.
+	//   * At most 25 keys per account (C-13), expired ones included; the count can
+	//     be passed by creates at the same instant, accepted as a tidiness cap.
+	//
+	// 0 rows: refused (the caller re-reads the owner to say why).
+	//
+	// The other order, a disable, delete or role change that STARTS while this
+	// statement is mid-flight, is not covered by this lock: that statement took its
+	// snapshot before this key committed, so its own DELETE does not see it. It is
+	// covered by the lifecycle statements (users.sql), which delete again, in a
+	// second statement of the same transaction, once they hold the owner's row.
 	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error)
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
 	CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error
@@ -414,18 +425,29 @@ type Querier interface {
 	// administrator. Returns the id and how many keys went when it applied,
 	// nothing when it did not.
 	//
-	// Keys (1.3.0 hardening, C-03): every key of the account is deleted in this
-	// statement. Re-enabling an account is "this person may sign in again", not
-	// "and every credential they had is good again": keys are cheap to re-issue
-	// and dangerous to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin
-	// below, and for SetUserRoleUnlessLastAdmin where the new role may not hold
-	// the key. Data-modifying CTEs share the statement's snapshot and run whether
-	// or not they are referenced, so the account cannot change without the keys
-	// going too, and a refusal (no row from upd) deletes nothing. Later changes
-	// that must go with a disable, a delete or a role change (a user's OAuth
-	// connections, once they exist) are added to these three statements as CTEs
-	// beside revoked, each adding its count to the final SELECT, not to new
-	// statements.
+	// Keys (1.3.0 hardening, C-03): every key of the account is deleted with it.
+	// Re-enabling an account is "this person may sign in again", not "and every
+	// credential they had is good again": keys are cheap to re-issue and dangerous
+	// to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin below, and for
+	// SetUserRoleUnlessLastAdmin where the new role may not hold the key.
+	//
+	// In two steps, which the store (userstore.guardedWrite) runs in ONE
+	// transaction:
+	//   1. This statement. The data-modifying CTE shares the statement's snapshot
+	//      and runs whether or not it is referenced, so the account cannot change
+	//      without the keys it can see going too, and a refusal (no row from upd)
+	//      deletes nothing. It also holds the account's row until commit.
+	//   2. A DELETE of the same keys, run only when step 1 applied (DeleteAllAPIKeysForUser,
+	//      RevokeAPIKeysOutsideScopes), in a statement of its own. A key whose
+	//      create was mid-flight when this statement began is not in step 1's
+	//      snapshot; step 2 starts after step 1 has the row, so after that create
+	//      has committed (it held the row FOR SHARE, which step 1's UPDATE waited
+	//      for), and sees it. Without step 2 that key would outlive the account's
+	//      disable and be revived by the next enable.
+	// The counts of both go to the audit entry, written in the same transaction.
+	// Later changes that must go with a disable, a delete or a role change (a
+	// user's OAuth connections, once they exist) are added to these three
+	// statements as CTEs beside revoked, each adding its count to the final SELECT.
 	//
 	// Count and write in one statement, locking every active administrator row
 	// first. Counting in Go and then writing was two statements with nothing
@@ -1246,6 +1268,11 @@ type Querier interface {
 	RestoreTag(ctx context.Context, id uuid.UUID) (int64, error)
 	RestoreUser(ctx context.Context, id uuid.UUID) error
 	RetryNotification(ctx context.Context, arg RetryNotificationParams) error
+	// Step 2 of SetUserRoleUnlessLastAdmin: the keys of the account that hold a
+	// scope outside keep_scopes (all of them when it is empty), as that statement's
+	// own CTE deletes them, but with the snapshot of a statement that starts after
+	// the account's row is held. See DisableUserUnlessLastAdmin. Returns how many.
+	RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIKeysOutsideScopesParams) (int64, error)
 	// Replaces a row's event. The webhook dispatcher clears the content of a row
 	// whose delivery has finally failed, so it does not sit for the 30 days failed
 	// rows are kept (#448).
@@ -1410,9 +1437,15 @@ type Querier interface {
 	// Keys (1.3.0 hardening, C-03): every key of the account whose scopes are not
 	// all in keep_scopes is deleted in this statement, and every key when
 	// keep_scopes is empty (the requester role). keep_scopes is what the NEW role
-	// may hold (auth.KeyCeiling), so a promotion deletes nothing. A key with no
-	// scopes holds nothing outside any list and stays: it is refused on every
-	// route already, and the creation form never makes one.
+	// may hold (auth.KeyCeiling), so a promotion deletes nothing of a key whose
+	// scopes are all in the vocabulary. A key holding a scope string the ceiling
+	// does not list at all (a retired or unknown one, such as a legacy `*`) goes on
+	// ANY role change, a promotion included: it is outside every ceiling. A key
+	// with no scopes holds nothing outside any list and stays: it is refused on
+	// every route already, and the creation form never makes one.
+	//
+	// Step 2 of the pair described at DisableUserUnlessLastAdmin is
+	// RevokeAPIKeysOutsideScopes, with the same keep_scopes.
 	SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error)
 	// The person's own appearance choice (#709): light, dark or device.
 	// Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
@@ -1566,6 +1599,9 @@ type Querier interface {
 	UpdateTicket(ctx context.Context, arg UpdateTicketParams) error
 	UpdateTicketCTI(ctx context.Context, arg UpdateTicketCTIParams) error
 	UpdateType(ctx context.Context, arg UpdateTypeParams) error
+	// Writes role among the rest and deletes no API key (C-03): a role change goes
+	// through SetUserRoleUnlessLastAdmin, which does. The same holds for
+	// SoftDeleteUser and DisableUser below.
 	UpdateUser(ctx context.Context, arg UpdateUserParams) error
 	// The parts of a user an administrator edits: the address and the name.
 	//

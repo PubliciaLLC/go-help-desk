@@ -1,6 +1,9 @@
 package auth_test
 
 import (
+	"errors"
+	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -30,8 +33,19 @@ func TestKeyCeiling_IsScopesForRoleAsStrings(t *testing.T) {
 	require.NotContains(t, auth.KeyCeiling(user.RoleStaff), "settings:write")
 }
 
-func TestErrTooManyKeys_IsItsOwnError(t *testing.T) {
-	require.Error(t, auth.ErrTooManyKeys)
-	require.NotErrorIs(t, auth.ErrTooManyKeys, auth.ErrNotFound)
-	require.Contains(t, auth.ErrTooManyKeys.Error(), "25")
+// The three refusals of a key insert are told apart by errors.Is however they
+// are wrapped (the store wraps them with the owner's id), and none of them is
+// mistaken for another or for "not found", which the handlers answer as 404.
+// The cap's message names the cap the code enforces.
+func TestKeyInsertRefusals_AreToldApartThroughWrapping(t *testing.T) {
+	refusals := []error{auth.ErrTooManyKeys, auth.ErrRequesterCannotOwnKey, user.ErrUserDisabled, user.ErrRoleChanged}
+	for i, a := range refusals {
+		wrapped := fmt.Errorf("creating API key for x: %w", a)
+		for j, b := range refusals {
+			require.Equal(t, i == j, errors.Is(wrapped, b), "%v vs %v", a, b)
+		}
+		require.NotErrorIs(t, wrapped, auth.ErrNotFound)
+		require.NotErrorIs(t, wrapped, user.ErrNotFound)
+	}
+	require.Contains(t, auth.ErrTooManyKeys.Error(), strconv.Itoa(auth.MaxKeysPerAccount))
 }

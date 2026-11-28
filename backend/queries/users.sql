@@ -55,6 +55,9 @@ SELECT * FROM users WHERE saml_subject = $1 AND saml_subject != '' AND deleted_a
 SELECT * FROM users WHERE oidc_subject = $1 AND oidc_subject != '' AND deleted_at IS NULL AND NOT service_account;
 
 -- name: UpdateUser :exec
+-- Writes role among the rest and deletes no API key (C-03): a role change goes
+-- through SetUserRoleUnlessLastAdmin, which does. The same holds for
+-- SoftDeleteUser and DisableUser below.
 UPDATE users
 SET email = $2, display_name = $3, role = $4, password_hash = $5,
     mfa_secret = $6,
@@ -226,18 +229,29 @@ ORDER BY display_name;
 -- administrator. Returns the id and how many keys went when it applied,
 -- nothing when it did not.
 --
--- Keys (1.3.0 hardening, C-03): every key of the account is deleted in this
--- statement. Re-enabling an account is "this person may sign in again", not
--- "and every credential they had is good again": keys are cheap to re-issue
--- and dangerous to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin
--- below, and for SetUserRoleUnlessLastAdmin where the new role may not hold
--- the key. Data-modifying CTEs share the statement's snapshot and run whether
--- or not they are referenced, so the account cannot change without the keys
--- going too, and a refusal (no row from upd) deletes nothing. Later changes
--- that must go with a disable, a delete or a role change (a user's OAuth
--- connections, once they exist) are added to these three statements as CTEs
--- beside revoked, each adding its count to the final SELECT, not to new
--- statements.
+-- Keys (1.3.0 hardening, C-03): every key of the account is deleted with it.
+-- Re-enabling an account is "this person may sign in again", not "and every
+-- credential they had is good again": keys are cheap to re-issue and dangerous
+-- to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin below, and for
+-- SetUserRoleUnlessLastAdmin where the new role may not hold the key.
+--
+-- In two steps, which the store (userstore.guardedWrite) runs in ONE
+-- transaction:
+--   1. This statement. The data-modifying CTE shares the statement's snapshot
+--      and runs whether or not it is referenced, so the account cannot change
+--      without the keys it can see going too, and a refusal (no row from upd)
+--      deletes nothing. It also holds the account's row until commit.
+--   2. A DELETE of the same keys, run only when step 1 applied (DeleteAllAPIKeysForUser,
+--      RevokeAPIKeysOutsideScopes), in a statement of its own. A key whose
+--      create was mid-flight when this statement began is not in step 1's
+--      snapshot; step 2 starts after step 1 has the row, so after that create
+--      has committed (it held the row FOR SHARE, which step 1's UPDATE waited
+--      for), and sees it. Without step 2 that key would outlive the account's
+--      disable and be revived by the next enable.
+-- The counts of both go to the audit entry, written in the same transaction.
+-- Later changes that must go with a disable, a delete or a role change (a
+-- user's OAuth connections, once they exist) are added to these three
+-- statements as CTEs beside revoked, each adding its count to the final SELECT.
 --
 -- Count and write in one statement, locking every active administrator row
 -- first. Counting in Go and then writing was two statements with nothing
@@ -333,9 +347,15 @@ SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd;
 -- Keys (1.3.0 hardening, C-03): every key of the account whose scopes are not
 -- all in keep_scopes is deleted in this statement, and every key when
 -- keep_scopes is empty (the requester role). keep_scopes is what the NEW role
--- may hold (auth.KeyCeiling), so a promotion deletes nothing. A key with no
--- scopes holds nothing outside any list and stays: it is refused on every
--- route already, and the creation form never makes one.
+-- may hold (auth.KeyCeiling), so a promotion deletes nothing of a key whose
+-- scopes are all in the vocabulary. A key holding a scope string the ceiling
+-- does not list at all (a retired or unknown one, such as a legacy `*`) goes on
+-- ANY role change, a promotion included: it is outside every ceiling. A key
+-- with no scopes holds nothing outside any list and stays: it is refused on
+-- every route already, and the creation form never makes one.
+--
+-- Step 2 of the pair described at DisableUserUnlessLastAdmin is
+-- RevokeAPIKeysOutsideScopes, with the same keep_scopes.
 WITH admins AS (
     SELECT u.id AS admin_id FROM users u
     WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
@@ -357,6 +377,16 @@ WITH admins AS (
     RETURNING k.id
 )
 SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd;
+
+-- name: RevokeAPIKeysOutsideScopes :execrows
+-- Step 2 of SetUserRoleUnlessLastAdmin: the keys of the account that hold a
+-- scope outside keep_scopes (all of them when it is empty), as that statement's
+-- own CTE deletes them, but with the snapshot of a statement that starts after
+-- the account's row is held. See DisableUserUnlessLastAdmin. Returns how many.
+DELETE FROM api_keys k
+WHERE k.user_id = sqlc.arg(user_id)
+  AND (cardinality(sqlc.arg(keep_scopes)::text[]) = 0
+       OR NOT (k.scopes <@ sqlc.arg(keep_scopes)::text[]));
 
 -- name: CountOtherActiveAdmins :one
 -- How many administrators this instance would still have if $1 stopped being

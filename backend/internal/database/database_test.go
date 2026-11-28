@@ -1622,7 +1622,7 @@ func TestAuthStore_APIKeys(t *testing.T) {
 		Scopes:      scopeStringsForTest(),
 		CreatedAt:   time.Now().UTC().Truncate(time.Millisecond),
 	}
-	require.NoError(t, as.CreateAPIKey(ctx, k))
+	require.NoError(t, as.CreateAPIKey(ctx, k, u.Role))
 
 	got, err := as.GetByHash(ctx, hashed)
 	require.NoError(t, err)
@@ -1676,7 +1676,7 @@ func TestAuthStore_APIKeys_CreatedByAndOwnerScopedDelete(t *testing.T) {
 			CreatedBy: createdBy, Scopes: []string{"tickets:read"},
 			CreatedAt: time.Now().UTC().Truncate(time.Millisecond),
 		}
-		require.NoError(t, as.CreateAPIKey(ctx, k))
+		require.NoError(t, as.CreateAPIKey(ctx, k, user.RoleStaff))
 		return k
 	}
 

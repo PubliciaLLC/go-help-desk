@@ -258,8 +258,8 @@ func (s *Server) issueAPIKey(w http.ResponseWriter, r *http.Request, owner owner
 		CreatedAt:   time.Now(),
 		CreatedBy:   &a.UserID,
 	}
-	if err := s.authStore.CreateAPIKey(r.Context(), key); err != nil {
-		handleError(w, err)
+	if err := s.authStore.CreateAPIKey(r.Context(), key, owner.role); err != nil {
+		keyCreateError(w, err)
 		return
 	}
 	s.auditAPIKey(r.Context(), a.UserID, "api_key_issued", key.ID, owner.id, scopes, expiresAt)
@@ -272,6 +272,29 @@ func (s *Server) issueAPIKey(w http.ResponseWriter, r *http.Request, owner owner
 		"user_id":    key.UserID,
 		"created_by": key.CreatedBy,
 	})
+}
+
+// keyCreateError answers a failed key insert. The insert refuses an owner who
+// cannot hold a key (the owner's row is read inside it, FOR SHARE, so a
+// disable, a delete or a role change that is racing the request has the last
+// word), and refuses the 26th key. The handlers judge most of this first and
+// say it more specifically; these are the answers for the ones that changed
+// after they looked, and for the cap, which only the insert counts. The codes
+// are the ones the handlers' own checks use.
+func keyCreateError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, auth.ErrTooManyKeys):
+		Error(w, http.StatusConflict, "too_many_keys",
+			"Revoke a key before creating another; an account holds at most "+strconv.Itoa(auth.MaxKeysPerAccount)+".")
+	case errors.Is(err, auth.ErrRequesterCannotOwnKey):
+		Error(w, http.StatusBadRequest, "requester_cannot_own_key", "a requester cannot own an API key")
+	case errors.Is(err, user.ErrUserDisabled):
+		Error(w, http.StatusBadRequest, "user_disabled", "that account is disabled; enable it before issuing it a key")
+	case errors.Is(err, user.ErrRoleChanged):
+		Error(w, http.StatusConflict, "conflict", "the account changed (its role, most likely) while the key was being created; try again")
+	default:
+		handleError(w, err)
+	}
 }
 
 // auditAPIKey records a key being issued or revoked (#450), for the caller's

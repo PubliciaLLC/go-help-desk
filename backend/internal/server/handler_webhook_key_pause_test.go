@@ -276,7 +276,7 @@ func TestWebhookKeyPause_FailsClosedWhateverEndsTheKey(t *testing.T) {
 			require.NoError(t, h.authStore.CreateAPIKey(context.Background(), auth.APIKey{
 				ID: keyID, Name: "k", HashedToken: auth.HashToken(raw), UserID: owner.ID,
 				Scopes: []string{"webhooks:write", "webhooks:read"}, ExpiresAt: &future, CreatedAt: time.Now(),
-			}))
+			}, user.RoleAdmin))
 			id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) })
 			require.True(t, h.firing(t, id), "fires while its key is live")
 
