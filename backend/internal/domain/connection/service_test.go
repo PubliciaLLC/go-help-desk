@@ -530,6 +530,22 @@ func TestAuthorize_PendingCaps(t *testing.T) {
 			t.Errorf("after expiry: %+v", r)
 		}
 	})
+	t.Run("an approved request is not pending: a shared address is not used up by success", func(t *testing.T) {
+		e := newEnv(t)
+		c := e.register("Claude", webRedirect)
+		for i := 0; i < MaxPendingPerOriginClient+3; i++ {
+			in := authParams(c, webRedirect)
+			in.OriginKey = "office"
+			r := e.authorize(in)
+			if r.Kind != ResultPending {
+				t.Fatalf("connection %d: %+v", i, r)
+			}
+			if _, err := e.svc.Approve(ctx, ApproveInput{Handle: r.Handle, Binding: r.Binding, UserID: e.user.id,
+				ShownRole: e.user.role, Scopes: Grantable()}); err != nil {
+				t.Fatalf("approve %d: %v", i, err)
+			}
+		}
+	})
 	t.Run("per origin in all", func(t *testing.T) {
 		e := newEnv(t)
 		c := e.register("Claude", webRedirect)

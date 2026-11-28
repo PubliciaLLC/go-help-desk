@@ -373,3 +373,66 @@ func TestService_TextThePostgresCannotTakeIsNotAFault(t *testing.T) {
 		require.ErrorIs(t, err, connection.ErrUnknownClient)
 	}
 }
+
+// Every revoke path over the real store, with its audit entry in the same
+// transaction, the entry for "every connection of everyone" included (it names no
+// entity, so its entity id is the zero UUID).
+func TestService_RevokePathsOverTheRealStore(t *testing.T) {
+	r := newRaceEnv(t)
+	svc, ctx := r.svc, r.ctx
+	other := uuid.New()
+	_, err := r.db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'Other', 'staff')`, other, other.String()+"@example.com")
+	require.NoError(t, err)
+	grants := func() int { return r.count(`SELECT count(*) FROM oauth_grants`) }
+	entries := func(entityType, action string) int {
+		return r.count(`SELECT count(*) FROM audit_log WHERE entity_type = $1 AND action = $2`, entityType, action)
+	}
+
+	t.Run("one connection, by its owner", func(t *testing.T) {
+		_, _, g := r.connect()
+		require.ErrorIs(t, svc.RevokeOne(ctx, other, other, g, connection.ReasonOwner), connection.ErrNotFound, "somebody else's is not found")
+		require.Equal(t, 1, grants())
+		require.NoError(t, svc.RevokeOne(ctx, r.owner, r.owner, g, connection.ReasonOwner))
+		require.Zero(t, grants())
+		require.Equal(t, 1, r.audited(g, connection.ActionRevoked))
+	})
+
+	t.Run("everything one person holds", func(t *testing.T) {
+		r.connect()
+		r.connect()
+		n, err := svc.RevokeAllForUser(ctx, r.owner, r.owner, connection.ReasonOwnerSignOut)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, n)
+		require.Zero(t, grants())
+		require.Equal(t, 1, entries(connection.EntityUser, connection.ActionUserRevoked), "one entry for the lot")
+		var reason string
+		require.NoError(t, r.db.SQL.QueryRowContext(ctx,
+			`SELECT after->>'reason' FROM audit_log WHERE action = $1 ORDER BY created_at DESC LIMIT 1`, connection.ActionUserRevoked).Scan(&reason))
+		require.Equal(t, connection.ReasonOwnerSignOut, reason)
+	})
+
+	t.Run("everyone's connections to one app", func(t *testing.T) {
+		r.connect()
+		r.connect()
+		before := entries(connection.EntityGrant, connection.ActionRevoked)
+		n, err := svc.RevokeAllForClient(ctx, r.owner, r.client.ID)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, n)
+		require.Zero(t, grants())
+		require.Equal(t, before+2, entries(connection.EntityGrant, connection.ActionRevoked), "one entry per connection")
+	})
+
+	t.Run("every connection of everyone", func(t *testing.T) {
+		r.connect()
+		n, err := svc.RevokeAll(ctx, r.owner)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+		require.Zero(t, grants())
+		require.Equal(t, 1, r.count(`SELECT count(*) FROM audit_log WHERE entity_type = $1 AND action = $2 AND entity_id = $3`,
+			connection.EntityConnections, connection.ActionAllRevoked, uuid.Nil))
+		n, err = svc.RevokeAll(ctx, r.owner)
+		require.NoError(t, err)
+		require.Zero(t, n)
+		require.Equal(t, 1, entries(connection.EntityConnections, connection.ActionAllRevoked), "nothing to revoke, nothing audited")
+	})
+}

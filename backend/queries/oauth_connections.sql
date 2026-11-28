@@ -31,18 +31,20 @@ UPDATE oauth_public_clients SET last_used_at = now() WHERE id = $1;
 
 -- name: InsertAuthorizationRequestUnderCaps :execrows
 -- Pending and error requests alike. 0 rows (the rate_limited page): this
--- origin holds max_per_origin_client live requests for this client, or
--- max_per_origin in all, or max_total are live in all (a last-resort row
--- bound, far above anything honest). Every expiry is written here, from the
+-- origin holds max_per_origin_client live unapproved requests for this client,
+-- or max_per_origin in all, or max_total rows are live in all (a last-resort
+-- bound, far above anything honest). An approved request no longer counts
+-- against its origin: it took a session, and a shared address (an office) must
+-- not run out of room by people connecting successfully. Every expiry is written here, from the
 -- database's clock and a lifetime: the application's clock never meets it.
 INSERT INTO oauth_authorization_requests
     (id, handle_hash, binding_hash, client_id, origin_key, redirect_uri, redirect_sent, state, error_code,
      code_challenge, scopes, resource, expires_at)
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now() + make_interval(secs => sqlc.arg(ttl_seconds)::float8)
 WHERE (SELECT count(*) FROM oauth_authorization_requests
-       WHERE origin_key = $5 AND client_id = $4 AND expires_at > now()) < sqlc.arg(max_per_origin_client)::int
+       WHERE origin_key = $5 AND client_id = $4 AND user_id IS NULL AND expires_at > now()) < sqlc.arg(max_per_origin_client)::int
   AND (SELECT count(*) FROM oauth_authorization_requests
-       WHERE origin_key = $5 AND expires_at > now()) < sqlc.arg(max_per_origin)::int
+       WHERE origin_key = $5 AND user_id IS NULL AND expires_at > now()) < sqlc.arg(max_per_origin)::int
   AND (SELECT count(*) FROM oauth_authorization_requests
        WHERE expires_at > now()) < sqlc.arg(max_total)::int;
 
@@ -65,10 +67,13 @@ SELECT NOT EXISTS (SELECT 1 FROM oauth_grants WHERE client_id = $1);
 SELECT count(*) FROM oauth_grants WHERE user_id = $1 AND client_id = $2;
 
 -- name: LockUserForGrant :one
--- First statement of the approval transaction.
+-- First statement of the approval transaction. NO KEY UPDATE is enough to
+-- serialise one person's approvals, and unlike FOR UPDATE it does not block
+-- every other transaction's foreign-key insert naming this person
+-- (audit_log.actor_id among others) until the approval commits.
 SELECT id, role FROM users
 WHERE id = $1 AND deleted_at IS NULL AND NOT disabled AND NOT service_account
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: DeleteGrantsForUserClient :many
 -- "Also disconnect my older connections to this app".
@@ -93,6 +98,18 @@ DELETE FROM oauth_authorization_requests
 WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND expires_at > now()
 RETURNING redirect_uri, state;
 
+-- name: LockGrantOfCode :one
+-- Lock order: the connection's row first, then the code's row. A delete of the
+-- connection takes the connection and then reaches for the request row its
+-- cascade clears; a spend that took the request row first and then needed the
+-- connection (the token insert's foreign key) would close a cycle. NO KEY UPDATE
+-- is enough: it excludes a delete and another spend, not the key-share lock the
+-- token insert takes. No row: the code is unknown, or its connection is gone.
+SELECT g.id FROM oauth_authorization_requests r
+JOIN oauth_grants g ON g.id = r.grant_id
+WHERE r.code_hash = $1
+FOR NO KEY UPDATE OF g;
+
 -- name: SpendAuthorizationCode :one
 UPDATE oauth_authorization_requests r
 SET code_used_at = now()
@@ -114,6 +131,16 @@ VALUES ($1, $2, $3, $4,
         LEAST(now() + make_interval(secs => sqlc.arg(ttl_seconds)::float8),
               (SELECT g.expires_at FROM oauth_grants g WHERE g.id = $2)))
 RETURNING floor(extract(epoch FROM expires_at - now()))::int AS expires_in;
+
+-- name: LockGrantOfRefreshToken :one
+-- The same lock order as LockGrantOfCode, for a refresh token: the connection
+-- first, then the token's row. It also serialises two parallel refreshes of one
+-- connection, which is what lets the second find the first's spend and land in
+-- the grace window.
+SELECT g.id FROM oauth_tokens t
+JOIN oauth_grants g ON g.id = t.grant_id
+WHERE t.token_hash = $1
+FOR NO KEY UPDATE OF g;
 
 -- name: SpendRefreshToken :one
 -- used_at is clock_timestamp(), the moment of the spend, and SpentRefreshToken

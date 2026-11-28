@@ -516,9 +516,9 @@ INSERT INTO oauth_authorization_requests
      code_challenge, scopes, resource, expires_at)
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now() + make_interval(secs => $13::float8)
 WHERE (SELECT count(*) FROM oauth_authorization_requests
-       WHERE origin_key = $5 AND client_id = $4 AND expires_at > now()) < $14::int
+       WHERE origin_key = $5 AND client_id = $4 AND user_id IS NULL AND expires_at > now()) < $14::int
   AND (SELECT count(*) FROM oauth_authorization_requests
-       WHERE origin_key = $5 AND expires_at > now()) < $15::int
+       WHERE origin_key = $5 AND user_id IS NULL AND expires_at > now()) < $15::int
   AND (SELECT count(*) FROM oauth_authorization_requests
        WHERE expires_at > now()) < $16::int
 `
@@ -543,9 +543,11 @@ type InsertAuthorizationRequestUnderCapsParams struct {
 }
 
 // Pending and error requests alike. 0 rows (the rate_limited page): this
-// origin holds max_per_origin_client live requests for this client, or
-// max_per_origin in all, or max_total are live in all (a last-resort row
-// bound, far above anything honest). Every expiry is written here, from the
+// origin holds max_per_origin_client live unapproved requests for this client,
+// or max_per_origin in all, or max_total rows are live in all (a last-resort
+// bound, far above anything honest). An approved request no longer counts
+// against its origin: it took a session, and a shared address (an office) must
+// not run out of room by people connecting successfully. Every expiry is written here, from the
 // database's clock and a lifetime: the application's clock never meets it.
 func (q *Queries) InsertAuthorizationRequestUnderCaps(ctx context.Context, arg InsertAuthorizationRequestUnderCapsParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, insertAuthorizationRequestUnderCaps,
@@ -798,10 +800,48 @@ func (q *Queries) ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]Li
 	return items, nil
 }
 
+const lockGrantOfCode = `-- name: LockGrantOfCode :one
+SELECT g.id FROM oauth_authorization_requests r
+JOIN oauth_grants g ON g.id = r.grant_id
+WHERE r.code_hash = $1
+FOR NO KEY UPDATE OF g
+`
+
+// Lock order: the connection's row first, then the code's row. A delete of the
+// connection takes the connection and then reaches for the request row its
+// cascade clears; a spend that took the request row first and then needed the
+// connection (the token insert's foreign key) would close a cycle. NO KEY UPDATE
+// is enough: it excludes a delete and another spend, not the key-share lock the
+// token insert takes. No row: the code is unknown, or its connection is gone.
+func (q *Queries) LockGrantOfCode(ctx context.Context, codeHash sql.NullString) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, lockGrantOfCode, codeHash)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockGrantOfRefreshToken = `-- name: LockGrantOfRefreshToken :one
+SELECT g.id FROM oauth_tokens t
+JOIN oauth_grants g ON g.id = t.grant_id
+WHERE t.token_hash = $1
+FOR NO KEY UPDATE OF g
+`
+
+// The same lock order as LockGrantOfCode, for a refresh token: the connection
+// first, then the token's row. It also serialises two parallel refreshes of one
+// connection, which is what lets the second find the first's spend and land in
+// the grace window.
+func (q *Queries) LockGrantOfRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, lockGrantOfRefreshToken, tokenHash)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockUserForGrant = `-- name: LockUserForGrant :one
 SELECT id, role FROM users
 WHERE id = $1 AND deleted_at IS NULL AND NOT disabled AND NOT service_account
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
 type LockUserForGrantRow struct {
@@ -809,7 +849,10 @@ type LockUserForGrantRow struct {
 	Role string    `json:"role"`
 }
 
-// First statement of the approval transaction.
+// First statement of the approval transaction. NO KEY UPDATE is enough to
+// serialise one person's approvals, and unlike FOR UPDATE it does not block
+// every other transaction's foreign-key insert naming this person
+// (audit_log.actor_id among others) until the approval commits.
 func (q *Queries) LockUserForGrant(ctx context.Context, id uuid.UUID) (LockUserForGrantRow, error) {
 	row := q.db.QueryRowContext(ctx, lockUserForGrant, id)
 	var i LockUserForGrantRow

@@ -90,4 +90,7 @@ CREATE TABLE oauth_tokens (
     CONSTRAINT oauth_tokens_only_refresh_is_spent CHECK (kind = 'refresh' OR used_at IS NULL)
 );
 CREATE INDEX oauth_tokens_grant_idx ON oauth_tokens (grant_id);
+-- The cleanup asks "has this connection an unspent refresh token?"; a connection
+-- holds about 720 spent ones in steady state, which this index leaves out.
+CREATE INDEX oauth_tokens_live_refresh_idx ON oauth_tokens (grant_id) WHERE kind = 'refresh' AND used_at IS NULL;
 CREATE INDEX oauth_tokens_expires_idx ON oauth_tokens (expires_at);

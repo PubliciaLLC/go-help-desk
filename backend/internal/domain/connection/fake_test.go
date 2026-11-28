@@ -266,7 +266,7 @@ func (f *fake) InsertRequest(_ context.Context, r NewRequest, caps RequestCaps) 
 	for _, x := range f.s.requests {
 		if f.live(x.expiresAt) {
 			total++
-			if x.originKey == r.OriginKey {
+			if x.originKey == r.OriginKey && x.userID == nil {
 				perOrigin++
 				if x.clientID == r.ClientRowID {
 					perOriginClient++

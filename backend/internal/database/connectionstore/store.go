@@ -245,6 +245,11 @@ func (s *Store) InsertGrant(ctx context.Context, g connection.NewGrant, maxGrant
 // SpendCode marks an unspent, unexpired code used and returns what the token
 // request is checked against. False: no such live code (see ReplayedCodeGrant).
 func (s *Store) SpendCode(ctx context.Context, codeHash string) (connection.SpentCode, bool, error) {
+	// The connection's lock first, so a spend and a delete of the connection
+	// cannot deadlock. No row (unknown code, connection gone) is no lock to take.
+	if _, err := s.q.LockGrantOfCode(ctx, sql.NullString{String: codeHash, Valid: true}); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return connection.SpentCode{}, false, fmt.Errorf("locking connection of code: %w", err)
+	}
 	r, err := s.q.SpendAuthorizationCode(ctx, sql.NullString{String: codeHash, Valid: true})
 	r, ok, err := one(r, err, "spending authorization code")
 	if !ok || err != nil {
@@ -284,6 +289,10 @@ func (s *Store) InsertToken(ctx context.Context, t connection.NewToken) (int, er
 // SpendRefresh marks an unspent, unexpired refresh token of this app used.
 // False: see SpentRefresh.
 func (s *Store) SpendRefresh(ctx context.Context, tokenHash, publicClientID string) (connection.SpentRefresh, bool, error) {
+	// The connection's lock first: see SpendCode.
+	if _, err := s.q.LockGrantOfRefreshToken(ctx, tokenHash); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return connection.SpentRefresh{}, false, fmt.Errorf("locking connection of refresh token: %w", err)
+	}
 	r, err := s.q.SpendRefreshToken(ctx, dbgen.SpendRefreshTokenParams{TokenHash: tokenHash, PublicClientID: publicClientID})
 	r, ok, err := one(r, err, "spending refresh token")
 	if !ok || err != nil {

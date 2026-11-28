@@ -165,6 +165,15 @@ func TestMigration076_MCPConnections(t *testing.T) {
 		refused("the same hash twice", insertToken, hex64, grantID, "refresh", nil)
 	})
 
+	t.Run("the cleanup's probe has its index", func(t *testing.T) {
+		var def string
+		require.NoError(t, tx.QueryRowContext(ctx,
+			`SELECT indexdef FROM pg_indexes WHERE indexname = 'oauth_tokens_live_refresh_idx'`).Scan(&def))
+		require.Contains(t, def, "(grant_id)")
+		require.Contains(t, def, "kind = 'refresh'")
+		require.Contains(t, def, "used_at IS NULL")
+	})
+
 	t.Run("deleting a grant", func(t *testing.T) {
 		must(`DELETE FROM oauth_grants WHERE id = $1`, grantID)
 		require.Zero(t, count("oauth_tokens"), "tokens go with their grant")

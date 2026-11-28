@@ -721,9 +721,11 @@ type Querier interface {
 	GetWebhookDeliveryEvent(ctx context.Context, arg GetWebhookDeliveryEventParams) (json.RawMessage, error)
 	GrantByTokenAndClient(ctx context.Context, arg GrantByTokenAndClientParams) (uuid.UUID, error)
 	// Pending and error requests alike. 0 rows (the rate_limited page): this
-	// origin holds max_per_origin_client live requests for this client, or
-	// max_per_origin in all, or max_total are live in all (a last-resort row
-	// bound, far above anything honest). Every expiry is written here, from the
+	// origin holds max_per_origin_client live unapproved requests for this client,
+	// or max_per_origin in all, or max_total rows are live in all (a last-resort
+	// bound, far above anything honest). An approved request no longer counts
+	// against its origin: it took a session, and a shared address (an office) must
+	// not run out of room by people connecting successfully. Every expiry is written here, from the
 	// database's clock and a lifetime: the application's clock never meets it.
 	InsertAuthorizationRequestUnderCaps(ctx context.Context, arg InsertAuthorizationRequestUnderCapsParams) (int64, error)
 	// After LockUserForGrant (and any DeleteGrantsForUserClient) in the same
@@ -1094,6 +1096,18 @@ type Querier interface {
 	// Locks the row (if any) so the audit entry's "before" is the row this
 	// transaction then replaces. Taken after LockEmailTemplateName.
 	LockEmailTemplateOverride(ctx context.Context, name string) (EmailTemplateOverride, error)
+	// Lock order: the connection's row first, then the code's row. A delete of the
+	// connection takes the connection and then reaches for the request row its
+	// cascade clears; a spend that took the request row first and then needed the
+	// connection (the token insert's foreign key) would close a cycle. NO KEY UPDATE
+	// is enough: it excludes a delete and another spend, not the key-share lock the
+	// token insert takes. No row: the code is unknown, or its connection is gone.
+	LockGrantOfCode(ctx context.Context, codeHash sql.NullString) (uuid.UUID, error)
+	// The same lock order as LockGrantOfCode, for a refresh token: the connection
+	// first, then the token's row. It also serialises two parallel refreshes of one
+	// connection, which is what lets the second find the first's spend and land in
+	// the grace window.
+	LockGrantOfRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, error)
 	// Locks the group row so nothing can be assigned to it until the transaction
 	// ends. A ticket's assignee_group_id takes a share lock on the group it names,
 	// and this conflicts with that. Without it a ticket assigned between
@@ -1114,7 +1128,10 @@ type Querier interface {
 	//
 	// No row for a deleted account: there is nothing to write a factor onto.
 	LockUserForFactorWrite(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
-	// First statement of the approval transaction.
+	// First statement of the approval transaction. NO KEY UPDATE is enough to
+	// serialise one person's approvals, and unlike FOR UPDATE it does not block
+	// every other transaction's foreign-key insert naming this person
+	// (audit_log.actor_id among others) until the approval commits.
 	LockUserForGrant(ctx context.Context, id uuid.UUID) (LockUserForGrantRow, error)
 	LookupConnectionToken(ctx context.Context, tokenHash string) (LookupConnectionTokenRow, error)
 	// The same lookup by id (the ticket list's requester chip after a reload).
