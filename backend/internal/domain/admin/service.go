@@ -680,9 +680,31 @@ func (s *Service) SiteNames(ctx context.Context) (name, home string, err error) 
 	return name, home, errors.Join(nameErr, shortErr)
 }
 
-// SiteLogoURL returns the configured logo URL (empty if not set).
+// logoPath is the route the logo upload serves from, and the only place a
+// stored logo URL may point.
+const logoPath = "/api/v1/logo"
+
+// SiteLogoURL returns the stored logo URL when it is the upload's own path
+// (/api/v1/logo, optionally followed by a query), and "" otherwise: unset, or a
+// value an earlier release accepted, which could be any https URL (the content
+// security policy blocks it) or a path that only looks local.
+//
+// The upload is the only writer and stores "/api/v1/logo?v=<time>", so the rule
+// is that shape and nothing wider. A looser "a path on this site" rule is not
+// safe: a browser deletes every tab, line feed and carriage return from a URL
+// before parsing it, so "/\t/evil.example" is "//evil.example", and it reads
+// a backslash as a slash. Any control byte, DEL or backslash is refused.
 func (s *Service) SiteLogoURL(ctx context.Context) string {
 	v, _ := s.GetString(ctx, KeySiteLogoURL)
+	rest, ok := strings.CutPrefix(v, logoPath)
+	if !ok || (rest != "" && rest[0] != '?') {
+		return ""
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x20 || v[i] == 0x7f || v[i] == '\\' {
+			return ""
+		}
+	}
 	return v
 }
 

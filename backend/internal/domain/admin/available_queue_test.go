@@ -76,5 +76,6 @@ func TestAvailableQueueRoles(t *testing.T) {
 // it, and PATCH /admin/settings must accept it at all.
 func TestAvailableQueueRoles_IsKnownAndSessionOnly(t *testing.T) {
 	require.Contains(t, admin.KnownKeys(), admin.KeyAvailableQueueRoles)
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyAvailableQueueRoles)
+	p, _ := admin.Policy(admin.KeyAvailableQueueRoles)
+	require.Equal(t, admin.WriterSession, p.Writer)
 }

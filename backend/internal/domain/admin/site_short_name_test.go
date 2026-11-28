@@ -63,9 +63,12 @@ func TestValidSiteShortName(t *testing.T) {
 func TestSiteShortNameKey(t *testing.T) {
 	require.Equal(t, "site_short_name", admin.KeySiteShortName)
 	require.True(t, admin.IsKnownKey(admin.KeySiteShortName))
-	// A branding setting, not a credential: an API key with the settings scope
-	// may change it, as it may the site name.
-	require.NotContains(t, admin.AuthCriticalKeys(), admin.KeySiteShortName)
+	// The name under the icon is identity, like site_name: a signed-in session
+	// writes it, and no key does (C-04).
+	pol, ok := admin.Policy(admin.KeySiteShortName)
+	require.True(t, ok)
+	require.Equal(t, admin.WriterSession, pol.Writer)
+	require.Equal(t, admin.DumpShown, pol.Dump)
 }
 
 func TestSiteNames_HomeScreenName(t *testing.T) {

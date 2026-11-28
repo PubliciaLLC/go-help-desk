@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,10 @@ func createOIDCAdmin(t *testing.T, oh *oidcHarness, email, subject string) []*ht
 		Email:         email,
 		EmailVerified: true,
 		Name:          "OIDC Admin",
+		// The provider says the person just authenticated, as a real one does:
+		// the SSO keys now ask for a fresh proof (C-02), and a session with none
+		// would be told to confirm it is them before the guard under test runs.
+		AuthTime: time.Now(),
 	})
 	require.Equal(t, http.StatusSeeOther, resp.StatusCode, "OIDC login for the seeded admin must succeed")
 	return resp.Cookies()
@@ -660,9 +665,10 @@ func TestSaveOIDCConfig_WarnsEvenWhenFieldsLookComplete(t *testing.T) {
 //
 // PATCH /admin/settings reaches every one of these same keys through
 // handleUpdateSettings/ssoSettingsWarning rather than the two dedicated PUT
-// endpoints above, and AuthCriticalKeys() only blocks MACHINE credentials
-// from touching them (see TestMachineCredential_CannotRepointTheIdentityProvider
-// in handler_me_machine_test.go) — a signed-in human session reaches this
+// endpoints above, and the settings table only refuses a MACHINE credential
+// these keys, and asks a session for a fresh proof (see
+// TestMachineCredential_CannotRepointTheIdentityProvider in
+// handler_me_machine_test.go) — a signed-in human session reaches this
 // route exactly as freely as the dedicated ones. Before #300's own review
 // found this, that made it a complete, unconditional bypass of the guard
 // above: a caller could set oidc_enabled to false, or blank any SAML field,

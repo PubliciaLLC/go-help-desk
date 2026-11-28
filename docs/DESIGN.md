@@ -1826,7 +1826,7 @@ Routing is best-effort in one respect: a candidate that cannot be given a ticket
 - **Logo** — uploaded via **Admin → System → Branding**. Accepted formats: PNG, JPEG, GIF. Max 2 MB. Images are proportionally scaled to fit within **320 × 64 px** and re-encoded as PNG. When set, the logo replaces the site name text in the sidebar. **SVG is not accepted** (#165): the logo is the only upload rendered inline in this origin, and pattern-matching SVG for scripts is a game you have to keep winning. An SVG logo uploaded by an earlier release stops being served after the upgrade — the route serves PNG and nothing else, so the sidebar falls back to the site name. The settings page says so where the logo would be: the file picker no longer offers SVG, a sentence explains why it went, and an instance whose stored logo can no longer be loaded is told that rather than shown an empty space.
 - Both are managed via **Admin → System → Branding**. The site name and the logo's URL are settings in the database; the logo image itself is a file, `ATTACHMENT_DIR/site/logo.png`, so it is backed up with the attachments volume, not with the database. (The icon below is kept differently, in the database, for the reasons given there.)
 - A public `GET /api/v1/site` endpoint returns `{name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, guests_show_types, guests_show_items}` (the last two, #711, are the effective values: `false` while guest submission is off, items also while types is, and they reveal only what opening `/submit` shows anyone), plus `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket` and `guest_attachment_uploads_per_hour` while guests may attach (#445) — no authentication required, so the shell and the login page render correctly before login (`guest_submission_enabled` is what decides whether the login page links to `/submit`; it reveals only what an unauthenticated `POST /guest/tickets` would reveal by answering 404). `guest_attachments_enabled` and the three figures are different: `POST /guest/attachments` answers the same `404` whether the setting or the token failed, so it never says whether uploads are on, but `/site` does, together with the effective per-file limit, to anyone. That disclosure was accepted (#445): it is low sensitivity, and it keeps the guest ticket response's allow-list unchanged.
-- A public `GET /api/v1/logo` endpoint serves the stored logo file with a 5-minute cache header. `logo_url` in the site response points here when a logo is uploaded. `site_logo_url` is written only by the upload and delete (server-kept since the 1.3.0 hardening: `PATCH /admin/settings` refuses it), and `/site` reports it only when it is a path on this site, because the content security policy blocks any other.
+- A public `GET /api/v1/logo` endpoint serves the stored logo file with a 5-minute cache header. `logo_url` in the site response points here when a logo is uploaded. `site_logo_url` is written only by the upload and delete (server-kept since the 1.3.0 hardening: `PATCH /admin/settings` refuses it), and `/site` reports it only when it is the upload's own path (`/api/v1/logo`, optionally with a query, no control byte or backslash), because the content security policy blocks any other.
 - **Icon** and **home screen name** (#708, 1.3.0): below.
 
 #### Icon and home screen (#708)
@@ -4589,9 +4589,10 @@ reads as **25**, so a damaged row can neither lift the limit nor drop it to
 zero. Constants beside the guest ones in `domain/admin/settings.go`:
 `AttachmentMaxMBDefault = 25`, `AttachmentMaxMBMin = 1`, `AttachmentMaxMBMax =
 100`, and `ValidAttachmentMaxMB(v int) bool`. It is listed in `KnownKeys` and in
-`AuthCriticalKeys` (session-only), for the reason `attachment_allowed_types` is:
-a leaked API key must not be able to widen what this instance accepts and then
-upload it. A machine credential that sends it gets `403 session_required`.
+a session-written row of the settings table (`attachment_allowed_types` is a
+step-up row, since 1.3.0's review): a leaked API key must not be able to widen
+what this instance accepts and then upload it. A machine credential that sends
+it gets `403 session_required`.
 
 **One limit, one place.** `attachMaxBytes` is removed. The server reads the
 limit through one method, `(*Server).attachmentMaxBytes(ctx) int64` (=
@@ -6929,11 +6930,11 @@ writes it). There is no "machine" writer: the review ruled on every key a key
 could still change and none of them was ordinary configuration. A future key
 that is gets a fourth value then, by the same test.
 
-| Writer | Keys (66 on the beta line: 21 step-up, 3 server, 42 session) |
+| Writer | Keys (70 with the merged rows below: 25 step-up, 3 server, 42 session; 66 on the beta line) |
 |---|---|
-| step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence) |
+| step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
-| session | every other key, including the nine keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
+| session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced` and the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`), which stay session by the same review, and the nine keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
 
 Rows for the settings that arrive with the branches merging before or after
 this one, decided here so each merge only adds its row:
@@ -6954,8 +6955,11 @@ the merge of whichever of the two lands second, with a test that a
 - **`site_logo_url` is server-kept.** Only the logo upload and delete write it.
   It accepted any `https` URL that the content security policy (`img-src 'self'
   data:`) then blocked, so it never worked for anything but the upload's own
-  path. `GET /site` reports `logo_url` only when the stored value is a path on
-  this site (it starts with `/` and not with `//` or `/\`), so a value stored by
+  path. `GET /site` reports `logo_url` only when the stored value is the upload's
+  own path: it starts with `/api/v1/logo`, is followed by nothing or by `?`, and
+  holds no byte below `0x20`, no `DEL` and no backslash (a browser deletes tab,
+  line feed and carriage return from a URL before parsing it, so `/<TAB>/evil.example`
+  would otherwise be `//evil.example`, and it reads `\` as `/`). A value stored by
   an earlier release reads as no logo; no migration.
 - **The dump is an allow-list (DE-9).** Dump visibility is the table's second
   column: **shown**, **flag** (a write-only secret, reported as `<key>_set`) or

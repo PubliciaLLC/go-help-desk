@@ -170,13 +170,14 @@ func (f Filter) DetailsSkippedReason() string {
 // render in a browser — including to an admin. This is not "hide it from
 // staff", the rule #129 and the per-ticket feed's own staff gate already
 // cover; it is "this value must never render at all", the same class of rule
-// as the write-only settings in handler_admin_settings.go's secretSettingKeys.
+// as the write-only settings, admin.SecretKeys (the DumpFlag rows of the
+// settings table).
 //
 // A key is sensitive when its normalised form (see normaliseKey) contains any
 // of these, or ends in "key" or "pass". The suffixes exist because the real
 // write-only secrets here are named attachment_reputation_virustotal_key and
 // smtp_pass, which no stem reaches; a test feeds every entry of
-// secretSettingKeys through Redact so the two lists cannot drift. Substring
+// admin.SecretKeys through Redact so the two lists cannot drift. Substring
 // rather than exact, so passwordHash, PASSWORD_HASH and user.password land
 // alongside password_hash, and a field nobody listed by name (access_token,
 // key_pem) still lands on its stem. The cost is over-redaction — "hash" hides

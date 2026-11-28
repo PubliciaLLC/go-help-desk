@@ -1075,7 +1075,7 @@ func TestUpdateSettings_SiteShortName(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	patch := func(v any) *http.Response {
-		return h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"site_short_name": v})
+		return h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"site_short_name": v})
 	}
 
 	for name, v := range map[string]any{
@@ -1110,8 +1110,9 @@ func TestUpdateSettings_SiteShortName(t *testing.T) {
 	require.NoError(t, json.NewDecoder(res.Body).Decode(&dump))
 	require.Equal(t, "Help", dump["site_short_name"])
 
-	// A machine credential may set it, as it may the site name.
+	// A machine credential may not set it, as it may not set the site name
+	// (C-04): the name under the icon is identity.
 	res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"site_short_name": "API"})
 	res.Body.Close()
-	require.Equal(t, http.StatusNoContent, res.StatusCode)
+	require.Equal(t, http.StatusForbidden, res.StatusCode)
 }

@@ -1799,7 +1799,7 @@ func TestUpdateSettings_AsAdmin(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{
 		"reopen_window_days": 14,
 	})
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)

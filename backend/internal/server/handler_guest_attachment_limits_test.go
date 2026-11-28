@@ -175,7 +175,7 @@ func TestGuestUploadLimits_AreSessionOnly(t *testing.T) {
 		b := readAll(t, res)
 		require.Equal(t, http.StatusForbidden, res.StatusCode, key)
 		require.Equal(t, "session_required", errCode(t, b), key)
-		require.True(t, slices.Contains(admin.AuthCriticalKeys(), key), key)
+		requireWriter(t, admin.WriterSession, key)
 		require.True(t, slices.Contains(admin.KnownKeys(), key), key)
 	}
 }

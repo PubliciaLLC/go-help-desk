@@ -28,7 +28,7 @@ func TestVisibilitySettings_AreSessionOnly(t *testing.T) {
 		t.Run(tc.key, func(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
-			require.Contains(t, admin.AuthCriticalKeys(), tc.key)
+			requireWriter(t, admin.WriterSession, tc.key)
 
 			res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{tc.key: tc.value})
 			b := readAll(t, res)

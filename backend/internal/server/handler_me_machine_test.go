@@ -284,11 +284,11 @@ func TestMachineCredential_CannotChangeAuthCriticalSettings(t *testing.T) {
 			"auth-critical setting %v must be refused", body)
 	}
 
-	// Ordinary configuration is still automatable.
+	// And so is everything else (C-04): no setting is machine-writable.
 	resp := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings",
 		map[string]any{"site_name": "Renamed By Automation"})
-	require.Equal(t, http.StatusNoContent, resp.StatusCode,
-		"non-auth settings must stay available to automation")
+	require.Equal(t, http.StatusForbidden, resp.StatusCode,
+		"no setting may be changed by a machine credential")
 }
 
 // credentials:write was every scope: hold only that, mint a key with

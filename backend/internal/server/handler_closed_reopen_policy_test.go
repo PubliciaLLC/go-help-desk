@@ -146,7 +146,7 @@ func TestClosedReopenPolicy_SettingIsValidatedAndSessionGated(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyClosedReopenPolicy)
+	requireWriter(t, admin.WriterSession, admin.KeyClosedReopenPolicy)
 
 	// An API key is refused before validation is reached.
 	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings",

@@ -237,7 +237,7 @@ func TestCTIChoice_SettingsAreSessionOnly(t *testing.T) {
 	ctx := context.Background()
 
 	for _, key := range showKeys {
-		require.Contains(t, admin.AuthCriticalKeys(), key)
+		requireWriter(t, admin.WriterSession, key)
 		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{key: true})
 		body := string(readAll(t, res))
 		require.Equal(t, http.StatusForbidden, res.StatusCode, body)

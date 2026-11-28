@@ -118,21 +118,21 @@ func TestReputationSettings_AnUnknownProviderIsNothing(t *testing.T) {
 	require.Empty(t, svc.ReputationKey(ctx, "hybridanalysis"))
 }
 
-// All seven settings are session-gated. A leaked API key must not be able to
+// All seven settings are written by a session, none by a key. A leaked API key must not be able to
 // turn a provider on — that decides where customers' file hashes go — nor to
 // paste a key, which decides whether they go anywhere.
-func TestAuthCriticalKeys_CoverEveryReputationSetting(t *testing.T) {
-	critical := map[string]bool{}
-	for _, k := range admin.AuthCriticalKeys() {
-		critical[k] = true
+func TestSettingPolicy_EveryReputationSettingIsSessionWritten(t *testing.T) {
+	critical := func(k string) bool {
+		p, ok := admin.Policy(k)
+		return ok && p.Writer == admin.WriterSession
 	}
 
 	for _, p := range admin.ReputationProviders() {
 		enabledKey, apiKeyKey, ok := admin.ReputationSettingKeys(p)
 		require.True(t, ok)
-		require.True(t, critical[enabledKey], "%s is not session-gated", enabledKey)
+		require.True(t, critical(enabledKey), "%s is not session-gated", enabledKey)
 		if apiKeyKey != "" {
-			require.True(t, critical[apiKeyKey], "%s is not session-gated", apiKeyKey)
+			require.True(t, critical(apiKeyKey), "%s is not session-gated", apiKeyKey)
 		}
 	}
 }

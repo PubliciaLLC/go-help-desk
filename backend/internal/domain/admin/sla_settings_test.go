@@ -2,7 +2,6 @@ package admin_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,18 +10,20 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
-// The SLA alert settings (#670) are auth-neutral: they decide what staff are
-// told, not who may sign in. Like their siblings (sla_enabled, the three
-// staff_email_*_override keys) they are known to PATCH and absent from
-// AuthCriticalKeys, so an API key may change them.
-func TestSLASettings_KnownAndAuthNeutral(t *testing.T) {
+// The SLA alert settings (#670) decide what staff are told, not who may sign
+// in, so they need a session and no fresh proof. Like their siblings
+// (sla_enabled, the staff_email_*_override keys) they are known to PATCH and
+// session writes: since 1.3.0 no key may change them (C-04).
+func TestSLASettings_KnownAndSessionWritten(t *testing.T) {
 	require.Equal(t, "staff_email_sla_override", admin.KeyStaffEmailSLAOverride)
 	for _, key := range []string{admin.KeySLAAlertsEnabled, admin.KeyStaffEmailSLAOverride} {
 		require.True(t, admin.IsKnownKey(key), key)
-		require.False(t, slices.Contains(admin.AuthCriticalKeys(), key), key)
+		pol, _ := admin.Policy(key)
+		require.Equal(t, admin.WriterSession, pol.Writer, key)
 	}
 	for _, key := range []string{admin.KeyStaffEmailAssignedOverride, admin.KeyStaffEmailActivityOverride, admin.KeyStaffEmailGroupOverride} {
-		require.False(t, slices.Contains(admin.AuthCriticalKeys(), key), "sibling %s", key)
+		pol, _ := admin.Policy(key)
+		require.Equal(t, admin.WriterSession, pol.Writer, "sibling %s", key)
 	}
 }
 
