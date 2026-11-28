@@ -907,6 +907,16 @@ export interface SecurityWarnings {
    * check (#170). Absent when none was found or the check is off.
    */
   update?: { current: string; latest: string; url: string }
+
+  /**
+   * Browser requests the origin guard refused in the last 24 hours (at most
+   * five, kept in memory since the server started). What was received, not
+   * verified: render it as text only. Absent from a server that predates it.
+   */
+  origin_refused?: RefusedOrigin[]
+
+  /** Webhooks whose signing secret is under 16 characters. Absent from a server that predates it. */
+  webhook_short_secret?: ShortSecretWebhook[]
 }
 
 export interface EmailWarning {
@@ -928,16 +938,6 @@ export interface EmailWarning {
    * that predates the editor reads as healthy.
    */
   broken_templates?: BrokenEmailTemplate[]
-
-  /**
-   * Browser requests the origin guard refused in the last 24 hours (at most
-   * five, kept in memory since the server started). What was received, not
-   * verified: render it as text only. Absent from a server that predates it.
-   */
-  origin_refused?: RefusedOrigin[]
-
-  /** Webhooks whose signing secret is under 16 characters. Absent from a server that predates it. */
-  webhook_short_secret?: ShortSecretWebhook[]
 }
 
 export interface RefusedOrigin {

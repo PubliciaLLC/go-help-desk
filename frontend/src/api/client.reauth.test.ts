@@ -247,13 +247,13 @@ describe('401 after a proof', () => {
     let release!: () => void
     const gate = new Promise<void>((r) => { release = r })
     let polls = 0
-    serve(async (c) => {
+    serve(async (c, n) => {
       if (c.url === pollUrl) {
         polls++
         if (polls === 1) { await gate; return unauthorized } // sent with the old cookie
         return { status: 200, data: { tickets: [] } }
       }
-      return rotationAnswer(c)
+      return rotationAnswer(c, n)
     })
     const poll = api.get(pollUrl)
     await tick()

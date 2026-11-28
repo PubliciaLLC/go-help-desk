@@ -41,7 +41,7 @@ describe('the dashboard route after a re-authentication', () => {
   ])('sends the person back to %s exactly, and forgets it', async (back) => {
     signInAs('staff')
     sessionStorage.setItem(RETURN_TO_KEY, back)
-    const thrown = await runGuard().catch((e) => e)
+    const thrown = (await runGuard().catch((e) => e)) as { options: { to?: unknown; search?: unknown } }
     expect(thrown).toMatchObject({ options: { href: back } })
     expect(thrown.options.to).toBeUndefined()
     expect(thrown.options.search).toBeUndefined()
