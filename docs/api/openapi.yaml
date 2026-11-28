@@ -3499,13 +3499,18 @@ paths:
       summary: Prove who you are again with the password.
       description: |
         The routes that create or replace a way to act as someone (keys, OAuth clients, users, second factors,
-        SSO settings, and the rest of the list in the API section) refuse a session whose last proof of identity
+        SSO settings, and the rest of the list in DESIGN.md, "Fresh proof for actions that make credentials
+        (C-02)") refuse a session whose last proof of identity
         is older than 15 minutes: 403 reauth_required. This is how a person proves it again with their password.
         The session is rewritten with the proof dated now and everything else as it was; the new session cookie
         is set. A code or passkey from a factor the account already had (POST /auth/local/mfa/verify,
         /auth/local/passkey/finish) proves it too, and GET /auth/oidc/login?reauth=1 and
         GET /auth/saml/login?reauth=1 prove it through the identity provider. GET /me lists, in reauth_methods,
-        which of password, totp, passkey and sso this account can use now.
+        which of password, totp, passkey and sso this account can use now, and in reauth_sso which provider
+        (oidc or saml) the sso method means. A re-authentication through the provider is refused with
+        /login?error=reauth_not_proved when the provider does not say it authenticated the person in the
+        last five minutes, and with /login?error=reauth_wrong_account when it names a different account than
+        the session's own; the session is kept either way.
         Session only, and the second factor must have passed. A wrong password answers 400
         invalid_current_password (never 401) and is counted against the same per-account budget as a wrong
         current_password on PATCH /me/password, with the same 429 once it is spent; the correct password is
@@ -12555,7 +12560,17 @@ components:
                 it names), in the order password, totp, passkey, sso. Always present for a
                 session, possibly empty (then there is no way from this session, and the
                 answer is another administrator or the server console). Absent for an API
-                key, which has nothing to prove.
+                key, which has nothing to prove. sso is listed only where an SSO sign-in
+                would be accepted for the account (the provider is up; with saml_enabled on,
+                a role other than administrator may use SAML and not OIDC).
+            reauth_sso:
+              type: string
+              enum: [oidc, saml]
+              description: >-
+                Which provider the sso method in reauth_methods means: open
+                /auth/oidc/login?reauth=1 or /auth/saml/login?reauth=1. Present only when
+                sso is listed. An account with both subjects and both providers usable gets
+                saml. Absent for an API key.
             needs_backup_factor:
               type: boolean
               description: >-
