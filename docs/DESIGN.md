@@ -3079,7 +3079,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 |---|---|---|
 | sign-in, and a wrong current password (the Account page's change form and the step-up re-authentication share it) | `auth:login:<email>`, `auth:change-password:<user id>` | `AUTH_RATE_LIMIT_PER_MINUTE` a minute, failures only |
 | signup, guest form, guest form field lookup (`GET /guest/fields`), guest resend form, forgot-password request, reset-password, verify-email (`GET` and `POST`) | `auth:<route>:<client address>` | the same figure, per address (the client address is the connecting address, or with `TRUSTED_PROXIES` the forwarded one; API hardening → Rate limits) |
-| authenticated writes and MCP calls, fully signed-in callers only | `actor:user:<user id>` (one per account, every credential it uses) | `ACTOR_RATE_LIMIT_PER_MINUTE` a minute (default 300, `0` off) |
+| authenticated writes and MCP calls, fully signed-in callers only | `actor:user:<user id>:session` (a browser session) and `actor:user:<user id>:machine` (every API key and OAuth connection of the account together) | `ACTOR_RATE_LIMIT_PER_MINUTE` a minute each (default 300, `0` off) |
 | `reporter_email` | `on-behalf:<staff user id>` | 40 an hour |
 | guest uploads | `guest-upload:<ticket id>` | `guest_attachment_uploads_per_hour` an hour |
 | refused guest uploads | `guest-refusal:<ticket id>` | 20 an hour |
@@ -6468,6 +6468,10 @@ covers:
     but this help desk is configured as <BASE_URL origin>. If that is not the
     address in your browser, the administrator must set BASE_URL to it." (The
     configured address is public anyway: it is in every link the server mails.)
+    The configured origin is written as an operator would write `BASE_URL`: the
+    default port is left off (`https://help.example.com`, not
+    `https://help.example.com:443`); an explicit non-default port stays. The
+    comparison itself is on the canonical form, which always has the port.
   - the sign-in page and the setup page show that message as it is, rather
     than a generic failure;
   - the server logs a `WARN` naming both origins, at most once a minute per
@@ -6477,7 +6481,15 @@ covers:
   - the security warnings list (`GET /admin/security-warnings`, id
     `origin_refused`) names up to five origins refused in the last 24 hours
     with counts, kept in memory per process, so an administrator who can still
-    sign in from the right address sees that others cannot;
+    sign in from the right address sees that others cannot. What a stranger
+    sends is not trusted into that list: only a value that parses as an origin
+    is remembered (as `scheme://host[:port]`, default port left off), plus the
+    two `Sec-Fetch-Site` values a browser sends (`cross-site`, `same-site`),
+    each entry says which kind it is so the page can word it as "what was
+    received, not verified", at most 200 bytes each, the entry with the fewest
+    refusals evicted first so a burst of one-off values cannot push out an
+    origin that keeps coming back; the log still gets one `WARN` per distinct
+    value per minute;
   - the 1.3.0 upgrade notes lead with it.
 - Not covered, and stated: a browser that sends neither `Origin` nor
   `Sec-Fetch-Site` and also ignores `SameSite` (none in support), and a proxy
@@ -7047,12 +7059,18 @@ clients, RFC 6749's error shape, its own CORS), not by new cases here.
   submission and password reset for everyone.
 - **Per person.** Every authenticated request with a method other than `GET`,
   `HEAD` or `OPTIONS`, and every MCP `POST`, counts against
-  `actor:user:<user id>`: `ACTOR_RATE_LIMIT_PER_MINUTE` a minute, default 300,
-  `0` off. One bucket per account, whatever it came in on (session, any of its
-  API keys, any OAuth connection of H6 acting as it: there is no per-key or
-  per-connection bucket), shared by REST and MCP, so twenty-five keys or twenty
-  connections are not twenty-five or twenty budgets; an OAuth client's service user is its own
-  account. It counts only callers who are fully signed in (a session that has
+  one of two buckets of the account, by the kind of credential that
+  authenticated it: `actor:user:<user id>:session` for a browser session and
+  `actor:user:<user id>:machine` for every machine credential together (all its
+  API keys and any OAuth connection of H6 acting as it: there is no per-key or
+  per-connection bucket). Each is `ACTOR_RATE_LIMIT_PER_MINUTE` a minute,
+  default 300, `0` off (a negative value stops the server at start). The
+  machine bucket is shared by REST and MCP, so twenty-five keys or twenty
+  connections are not twenty-five or twenty budgets; an OAuth client's service
+  user is its own account. The split is so that a leaked key, which can spend
+  the machine bucket as fast as it likes (a refused request counts too), cannot
+  stop its owner from revoking it or signing out: those are session requests,
+  and no key can spend the session's budget. It counts only callers who are fully signed in (a session that has
   passed its second factor and owes no password change, or a machine
   credential): in `ProtectMCP` it sits after `RequireMFA`, and in
   `buildRouter`, where `RequireMFA` is per group, it skips a half-signed-in
