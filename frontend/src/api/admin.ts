@@ -50,23 +50,41 @@ export async function getSiteConfig(): Promise<SiteConfig> {
 
 // ── Users ────────────────────────────────────────────────────────────────────
 
-export async function listUsers(limit = 200, offset = 0): Promise<AdminUser[]> {
-  const res = await api.get<AdminUser[]>('/admin/users', { params: { limit, offset } })
+/**
+ * The first 200 accounts, newest first, in one answer.
+ *
+ * GET /admin/users without `page` is page 1 of 50 (C-14), and `limit`/`offset`
+ * are no longer read, so this says `page` and `per_page` outright. 200 is the
+ * most the server gives in a page. It is not "all": a screen that needs every
+ * account, or one kind of account, reads `listAllUsers`, and one that shows a
+ * list pages with `listUsersPage`.
+ */
+export async function listUsers(): Promise<AdminUser[]> {
+  const res = await api.get<AdminUser[]>('/admin/users', { params: { page: 1, per_page: MOST_USERS_PER_PAGE } })
   return res.data
 }
 
 export const USERS_PER_PAGE = 50
+// The most the server returns in a page; it clamps anything larger.
+const MOST_USERS_PER_PAGE = 200
+
+export interface UserFilters {
+  q?: string
+  role?: Role | ''
+  serviceAccount?: boolean
+  perPage?: number
+}
 
 /**
- * One page of the admin user list (#449). Sending `page` is what switches the
- * server into paged mode; without it the endpoint answers the first 200 and
- * ignores everything else. The total is in X-Total-Count, not the body.
+ * One page of the admin user list (#449). The total is in X-Total-Count, not
+ * the body. A request without `page` is page 1 of 50 too (C-14), but every
+ * caller says what it wants.
  */
 export async function listUsersPage(
   page: number,
-  filters: { q?: string; role?: Role | ''; serviceAccount?: boolean } = {},
+  filters: UserFilters = {},
 ): Promise<{ users: AdminUser[]; total: number }> {
-  const params: Record<string, string | number | boolean> = { page, per_page: USERS_PER_PAGE }
+  const params: Record<string, string | number | boolean> = { page, per_page: filters.perPage ?? USERS_PER_PAGE }
   if (filters.q) params.q = filters.q
   if (filters.role) params.role = filters.role
   // true is only service accounts, false only people; absent is everyone (#420).
@@ -74,6 +92,21 @@ export async function listUsersPage(
   const res = await api.get<AdminUser[]>('/admin/users', { params })
   const total = Number(res.headers?.['x-total-count'])
   return { users: res.data, total: Number.isFinite(total) ? total : res.data.length }
+}
+
+/**
+ * Every account that matches, read a page at a time. For a picker that must
+ * offer everyone of one kind (the staff who can join a group), not for a list of
+ * all accounts: that is a page count, not a request count, away from slow.
+ * Stops at the total, or at an empty page if the total was wrong.
+ */
+export async function listAllUsers(filters: Omit<UserFilters, 'perPage'> = {}): Promise<AdminUser[]> {
+  const all: AdminUser[] = []
+  for (let page = 1; ; page++) {
+    const { users, total } = await listUsersPage(page, { ...filters, perPage: MOST_USERS_PER_PAGE })
+    all.push(...users)
+    if (users.length === 0 || all.length >= total) return all
+  }
 }
 
 export async function getUser(id: string): Promise<AdminUser> {

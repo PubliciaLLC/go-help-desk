@@ -1,11 +1,17 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { listUsers, updateUser } from '@/api/admin'
+import { useState } from 'react'
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
+import { listUsersPage, updateUser } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import type { AdminUser, Role } from '@/api/types'
+
+// The most the server gives in a page. GET /admin/users is paged (C-14), so
+// this page reads a page at a time and says how many accounts there are.
+const ROLES_PER_PAGE = 200
 
 const ROLES: { role: Role; label: string; description: string }[] = [
   {
@@ -76,12 +82,15 @@ function RoleCard({
   description,
   users,
   currentUserRole,
+  onlyPage,
 }: {
   role: Role
   label: string
   description: string
   users: AdminUser[]
   currentUserRole: Role
+  // Everyone is on this page, so an empty card means there is nobody.
+  onlyPage: boolean
 }) {
   return (
     <div className="rounded-lg border bg-card overflow-x-auto">
@@ -92,7 +101,9 @@ function RoleCard({
         <p className="text-sm text-fg-faint">{description}</p>
       </div>
       {users.length === 0 ? (
-        <p className="px-5 py-4 text-sm text-fg-faint">No {label.toLowerCase()}s.</p>
+        <p className="px-5 py-4 text-sm text-fg-faint">
+          {onlyPage ? `No ${label.toLowerCase()}s.` : `No ${label.toLowerCase()}s on this page.`}
+        </p>
       ) : (
         <table className="w-full text-sm">
           <thead className="bg-subtle text-xs text-fg-faint uppercase">
@@ -115,10 +126,16 @@ function RoleCard({
 }
 
 export function RolesPage() {
-  const { data: users = [], isLoading } = useQuery({
-    queryKey: ['admin', 'users'],
-    queryFn: () => listUsers(500),
+  const [page, setPage] = useState(1)
+  const { data, isLoading } = useQuery({
+    queryKey: ['admin', 'users', 'roles', page],
+    queryFn: () => listUsersPage(page, { perPage: ROLES_PER_PAGE }),
+    placeholderData: keepPreviousData,
   })
+  const users = data?.users ?? []
+  const total = data?.total ?? 0
+  const firstShown = (page - 1) * ROLES_PER_PAGE + 1
+  const lastShown = (page - 1) * ROLES_PER_PAGE + users.length
 
   if (isLoading) {
     return (
@@ -155,8 +172,19 @@ export function RolesPage() {
             description={description}
             users={users.filter((u) => u.role === role)}
             currentUserRole={currentUserRole}
+            onlyPage={total <= ROLES_PER_PAGE}
           />
         ))}
+
+        {total > ROLES_PER_PAGE && (
+          <div className="flex items-center justify-between text-sm text-fg-muted">
+            <span>Showing {firstShown}-{lastShown} of {total}</span>
+            <div className="flex gap-2">
+              <Button variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+              <Button variant="outline" disabled={lastShown >= total} onClick={() => setPage(page + 1)}>Next</Button>
+            </div>
+          </div>
+        )}
       </div>
     </Layout>
   )

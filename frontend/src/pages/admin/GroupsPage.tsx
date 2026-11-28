@@ -9,7 +9,7 @@ import {
   addGroupMember,
   removeGroupMember,
 } from '@/api/admin'
-import { listUsers } from '@/api/admin'
+import { listAllUsers } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
 import { Button } from '@/components/ui/button'
@@ -231,9 +231,15 @@ export function GroupsPage() {
     queryFn: listGroups,
   })
 
+  // Only staff and administrators can be members, and the picker has to offer
+  // every one of them: GET /admin/users is paged, so this reads all its pages
+  // (for these two roles, not for every account).
   const { data: allUsers = [] } = useQuery({
-    queryKey: ['users'],
-    queryFn: () => listUsers(),
+    queryKey: ['users', 'group-members-picker'],
+    queryFn: async () => [
+      ...(await listAllUsers({ role: 'staff' })),
+      ...(await listAllUsers({ role: 'admin' })),
+    ],
   })
 
   const createMutation = useMutation({
