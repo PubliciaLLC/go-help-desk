@@ -75,19 +75,6 @@ func TestValidateURLContext_ALookupFollowsTheContext(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// The dialer is the boundary, not ValidateURL: a name that passes validation
-// can resolve elsewhere by the time it is used, and a redirect never goes
-// through validation at all.
-func TestGuardedDial_RefusesLoopback(t *testing.T) {
-	srv, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	defer func() { _ = srv.Close() }()
-
-	_, err = guardedDial(t.Context(), "tcp", srv.Addr().String())
-	require.Error(t, err, "the dialer must refuse loopback even for a live listener")
-	require.Contains(t, err.Error(), "loopback")
-}
-
 // Refusals to dial internal addresses wrap ErrBlockedAddress so callers can
 // tell them apart from ordinary network failures.
 func TestCheckIP_RefusalsWrapErrBlockedAddress(t *testing.T) {

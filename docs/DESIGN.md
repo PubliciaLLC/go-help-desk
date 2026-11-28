@@ -6383,9 +6383,21 @@ so they are not removed as dead weight:
   and multicast addresses, the refused ranges are `0.0.0.0/8`,
   `100.64.0.0/10`, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`,
   `64:ff9b::/96`, and since the 1.3.0 hardening `2002::/16` (6to4, which
-  embeds an IPv4 address: `2002:7f00:1::` is 127.0.0.1) and `2001::/32`
-  (Teredo). The SAML metadata and OIDC issuer URLs are
-  deliberately *not* address-checked — a self-hosted identity provider on a
+  embeds an IPv4 address: `2002:7f00:1::` is 127.0.0.1), `2001::/32`
+  (Teredo), `64:ff9b:1::/48` (local-use NAT64, which an operator may map to
+  any IPv4 address), `::/96` (deprecated IPv4-compatible), `fec0::/10`
+  (deprecated site-local), `100::/64` (discard-only), `2001:db8::/32`
+  (documentation), the three IPv4 documentation networks `192.0.2.0/24`,
+  `198.51.100.0/24` and `203.0.113.0/24`, and `192.88.99.0/24` (deprecated 6to4
+  relay anycast). The list is closed and cannot be complete: a NAT64 prefix an
+  operator chose for their own network (any `/96`) is just a public-looking
+  address, and so is an ISATAP address; neither can be listed. `2001::/23` is
+  not refused as a whole because it holds globally reachable assignments.
+  Outbound ports are not restricted, and the error class stored with a failed
+  delivery (`timeout`, `connection`, `tls`) tells the administrator who
+  configured the hook whether a host and port answered. That is accepted:
+  only an administrator can configure a hook, and the class is all they see.
+  The SAML metadata and OIDC issuer URLs are deliberately *not* address-checked — a self-hosted identity provider on a
   private network is a normal topology — and are restricted by who may set them
   instead.
 - **Webhook payloads never carry the text of an internal note.** A staff-only
@@ -6979,7 +6991,12 @@ Rulings this package makes on machine access:
   by the signature, so a replay cannot pass the de-duplication with a fresh
   id). The body-only headers stay, unchanged, so no receiver breaks, and are
   deprecated: removed no earlier than 2.0, with notice in the release notes
-  before. **A receiver that has started verifying V2 must then require it**: one
+  before. A receiver requires the timestamp to be digits only and the delivery
+  id to be UUID-shaped before it recomputes, compares signatures in constant
+  time, and may accept a signature made with either of two secrets while a
+  secret is being rotated (a delivery retried after the rotation is signed
+  with the new secret, whatever secret it was first sent with). **A receiver
+  that has started verifying V2 must then require it**: one
   that falls back to the body-only header when V2 is missing can still be
   replayed, and the upgrade notes say so.
 - **A secret is at least 16 characters** when one is set or changed (`400
