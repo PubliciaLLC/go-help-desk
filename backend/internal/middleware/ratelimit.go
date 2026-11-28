@@ -29,11 +29,15 @@ func ClientAddr(r *http.Request) string {
 	return transportAddr(r)
 }
 
-// transportAddr is RemoteAddr without its port.
+// transportAddr is RemoteAddr without its port, unmapped like every other
+// address here so one client has one spelling: ::ffff:1.2.3.4 is 1.2.3.4.
 func transportAddr(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if a, ok := parseAddr(host); ok {
+		return a.String()
 	}
 	return host
 }
@@ -45,6 +49,8 @@ func transportAddr(r *http.Request) string {
 // and is found in X-Forwarded-For: every line of the header, joined in order
 // and split on commas, read from the right; entries that are themselves
 // trusted proxies are skipped, and the first one that is not is the client. An
+// entry may carry a port or brackets, which some proxies write
+// ("1.2.3.4:5678", "[2001:db8::1]:443", "[2001:db8::1]"); they are removed. An
 // entry that is not an address stops the walk and the connecting address is
 // the client, because nothing to its left can be believed. A client that sends
 // an X-Forwarded-For of its own gets it appended to by the proxy, so what it
@@ -71,7 +77,7 @@ func clientFor(trusted []netip.Prefix, r *http.Request) string {
 	}
 	entries := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(entries) - 1; i >= 0; i-- {
-		a, ok := parseAddr(strings.TrimSpace(entries[i]))
+		a, ok := parseEntry(strings.TrimSpace(entries[i]))
 		if !ok {
 			return conn
 		}
@@ -90,6 +96,26 @@ func parseAddr(s string) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	return a.Unmap().WithZone(""), true
+}
+
+// parseEntry is parseAddr for an X-Forwarded-For entry, which a proxy may
+// have written with a port ("1.2.3.4:5678", "[2001:db8::1]:443") or, for an
+// IPv6 address, brackets alone.
+func parseEntry(s string) (netip.Addr, bool) {
+	if a, ok := parseAddr(s); ok {
+		return a, true
+	}
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		return ap.Addr().Unmap().WithZone(""), true
+	}
+	if inner, ok := strings.CutPrefix(s, "["); ok {
+		if inner, ok = strings.CutSuffix(inner, "]"); ok {
+			if a, ok := parseAddr(inner); ok && a.Is6() {
+				return a, true
+			}
+		}
+	}
+	return netip.Addr{}, false
 }
 
 func isTrusted(trusted []netip.Prefix, a netip.Addr) bool {

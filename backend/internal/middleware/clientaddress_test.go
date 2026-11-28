@@ -63,6 +63,19 @@ func TestClientAddress(t *testing.T) {
 		{"an empty entry stops the walk", proxies, "10.0.0.1:5555", []string{"1.2.3.4,"}, "10.0.0.1"},
 		{"IPv6 client", prefixes("fd00::/8"), "[fd00::1]:5555", []string{"2001:db8::7"}, "2001:db8::7"},
 		{"a zone on a trusted entry does not defeat the match", prefixes("fd00::/8"), "[fd00::1]:5555", []string{"2001:db8::7, fd00::9%eth0"}, "2001:db8::7"},
+		// Some proxies write a port or brackets after the address (Azure
+		// Application Gateway, IIS ARR); they are removed, not mistaken for junk.
+		{"an entry with a port", proxies, "10.0.0.1:5555", []string{"1.2.3.4:5678"}, "1.2.3.4"},
+		{"an IPv6 entry with brackets and a port", prefixes("fd00::/8"), "[fd00::1]:5555", []string{"[2001:db8::7]:443"}, "2001:db8::7"},
+		{"an IPv6 entry with brackets only", prefixes("fd00::/8"), "[fd00::1]:5555", []string{"[2001:db8::7]"}, "2001:db8::7"},
+		{"a mapped entry with a port is unmapped", proxies, "10.0.0.1:5555", []string{"[::ffff:1.2.3.4]:80"}, "1.2.3.4"},
+		{"a trusted hop with a port is skipped", proxies, "10.0.0.1:5555", []string{"1.2.3.4, 10.1.2.3:99"}, "1.2.3.4"},
+		{"a port that is not a number stops the walk", proxies, "10.0.0.1:5555", []string{"1.2.3.4, 5.6.7.8:abc"}, "10.0.0.1"},
+		{"brackets around an IPv4 address are junk", proxies, "10.0.0.1:5555", []string{"1.2.3.4, [5.6.7.8]"}, "10.0.0.1"},
+		// One client, one spelling, whichever way its address was found.
+		{"a mapped connecting address is unmapped, no proxies", nil, "[::ffff:1.2.3.4]:5555", nil, "1.2.3.4"},
+		{"a mapped connecting address is unmapped, not a proxy", proxies, "[::ffff:192.0.2.9]:1", []string{"6.6.6.6"}, "192.0.2.9"},
+		{"a mapped connecting address is unmapped, all trusted", proxies, "[::ffff:10.0.0.1]:5555", []string{"10.1.0.7"}, "10.0.0.1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
