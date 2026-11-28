@@ -259,7 +259,7 @@ func run() error {
 	// adminSvc supplies the deadline after which an old password hash is
 	// refused at sign-in (#453).
 	adminSvc := admin.NewService(aStore)
-	userSvc := user.NewService(uStore, user.WithAuditStore(auStore), user.WithPasswordExpiry(adminSvc))
+	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithAuditStore(auStore), user.WithPasswordExpiry(adminSvc))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
 	tagSvc := tag.NewService(tagStore)

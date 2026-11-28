@@ -145,7 +145,7 @@ func TestAdminUsers_DisabledAccountsStayInPagedList(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	require.NoError(t, h.userSvc.Disable(ctx, h.staffID))
+	require.NoError(t, h.userSvc.Disable(ctx, h.staffID, nil))
 
 	got := listUsersAt(t, h, "?page=1&role=staff")
 	require.Len(t, got.users, 1)

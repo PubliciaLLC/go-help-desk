@@ -99,7 +99,7 @@ func TestCreateUser_ATakenAddressIsAConflict(t *testing.T) {
 
 		existing, err := h.userSvc.Create(ctx, userInput("taken@test.local", "Already Here"))
 		require.NoError(t, err)
-		require.NoError(t, h.userSvc.SoftDelete(ctx, existing.ID))
+		require.NoError(t, h.userSvc.SoftDelete(ctx, existing.ID, nil))
 
 		res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/users", map[string]any{
 			"email": "taken@test.local", "display_name": "The Returner",

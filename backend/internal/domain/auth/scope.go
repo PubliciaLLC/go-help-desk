@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // Scopes narrow what a credential may do. They never widen it.
@@ -239,6 +241,20 @@ func ScopesForRole(role string) []Scope {
 	// rule about who may hold a key, so it is stated here rather than derived
 	// from the router, which would say tickets:read|write.
 	return nil
+}
+
+// KeyCeiling is ScopesForRole as the strings an api_keys row stores. It is what
+// user.NewService is given (user.KeyCeiling): internal/domain/user cannot import
+// this package, so the table is passed in, and the three statements that change
+// what an account may be (role, disable, delete) use it to delete the keys the
+// account's new role could not have been issued (1.3.0 hardening, C-03).
+func KeyCeiling(role user.Role) []string {
+	scopes := ScopesForRole(string(role))
+	out := make([]string, len(scopes))
+	for i, s := range scopes {
+		out[i] = s.String()
+	}
+	return out
 }
 
 // WithinRole returns an error naming the first scope in want that a key owned

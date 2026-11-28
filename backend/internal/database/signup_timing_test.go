@@ -10,6 +10,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/registrationstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/registration"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -68,7 +69,7 @@ func TestSignup_FreshAndTakenAddressesDoTheSameDatabaseWork(t *testing.T) {
 	defer rollback()
 	ctx := context.Background()
 
-	users := user.NewService(userstore.New(q))
+	users := user.NewService(userstore.New(q), auth.KeyCeiling)
 	_, err := users.Create(ctx, user.CreateUserInput{
 		Email: "taken@signup.test", DisplayName: "Has an account", Role: user.RoleUser, Password: "a-long-enough-password",
 	})

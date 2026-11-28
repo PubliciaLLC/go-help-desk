@@ -115,7 +115,7 @@ func TestCataloguePolicy_MatrixOverTicketRoutes(t *testing.T) {
 	adminSess := h.session(t, asAdmin)
 	sc := h.newServiceClient(t, "staff client", "tickets:read", "tickets:write")
 	reqClient := h.newServiceClient(t, "requester client", "tickets:read", "tickets:write")
-	if err := h.userSvc.SetRole(ctx, reqClient.UserID, user.RoleUser); err != nil {
+	if err := h.userSvc.SetRole(ctx, reqClient.UserID, user.RoleUser, nil); err != nil {
 		t.Logf("a service account cannot be made a requester (%v); the requester-role OAuth caller is skipped", err)
 		reqClient = serviceClient{}
 	}
@@ -254,7 +254,7 @@ func TestCataloguePolicy_HalfSignedInAndDisabledSeeNothing(t *testing.T) {
 	require.NoError(t, json.Unmarshal(b, &k))
 	disabledOwner := h.keySend(t, k.Token)
 	noMFA := h.sessionCookieFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: false})
-	require.NoError(t, h.userSvc.Disable(ctx, h.staffID))
+	require.NoError(t, h.userSvc.Disable(ctx, h.staffID, nil))
 
 	catalogue := map[string]bool{"/api/v1/categories": true, tree.typesPath(): true, tree.itemsPath(): true}
 	paths := []string{

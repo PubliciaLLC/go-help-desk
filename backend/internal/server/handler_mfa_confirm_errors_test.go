@@ -12,6 +12,7 @@ import (
 	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -65,7 +66,7 @@ func TestMFAEnrollConfirm_SplitsMistakesFromFaults(t *testing.T) {
 		s, secret := enrol(t, h)
 		code, err := totp.GenerateCode(secret, time.Now())
 		require.NoError(t, err)
-		h.srv.SetUsersForTest(user.NewService(failFirstMFA{h.userStore}))
+		h.srv.SetUsersForTest(user.NewService(failFirstMFA{h.userStore}, auth.KeyCeiling))
 
 		res, body := s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm", map[string]any{"code": code})
 		require.Equal(t, http.StatusInternalServerError, res.StatusCode, string(body))

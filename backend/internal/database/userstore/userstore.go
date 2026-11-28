@@ -339,21 +339,6 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]user.User, error
 	return out, nil
 }
 
-func (s *Store) ListAdmin(ctx context.Context, limit, offset int) ([]user.User, error) {
-	rows, err := s.q.ListUsersAdmin(ctx, dbgen.ListUsersAdminParams{
-		Limit:  pageInt32(limit),
-		Offset: pageInt32(offset),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("listing users (admin): %w", err)
-	}
-	out := make([]user.User, len(rows))
-	for i, r := range rows {
-		out[i] = fromRow(r)
-	}
-	return out, nil
-}
-
 // likeEscaper makes %, _ and the escape character itself match literally in
 // an ILIKE pattern, so searching for "50%" finds "50%" rather than everyone.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
@@ -416,24 +401,35 @@ func (s *Store) Count(ctx context.Context) (int64, error) {
 
 // DisableUnlessLastAdmin, SoftDeleteUnlessLastAdmin and SetRoleUnlessLastAdmin
 // each do their check and their write in one statement, so two of them racing
-// cannot both decide they are allowed. Each reports whether it applied.
-func (s *Store) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error) {
-	return s.guardedWrite(ctx, func() (uuid.UUID, error) {
-		return s.q.DisableUserUnlessLastAdmin(ctx, id)
+// cannot both decide they are allowed. Each reports whether it applied, and how
+// many API keys the same statement deleted (C-03: a key outlives nothing its
+// owner lost). keepScopes is the ceiling of the NEW role: a key holding a scope
+// outside it goes, and with an empty list every key goes.
+func (s *Store) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, int64, error) {
+	return s.guardedWrite(ctx, func() (int64, error) {
+		row, err := s.q.DisableUserUnlessLastAdmin(ctx, id)
+		return row.KeysRevoked, err
 	})
 }
 
-func (s *Store) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error) {
-	return s.guardedWrite(ctx, func() (uuid.UUID, error) {
-		return s.q.SoftDeleteUserUnlessLastAdmin(ctx, id)
+func (s *Store) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, int64, error) {
+	return s.guardedWrite(ctx, func() (int64, error) {
+		row, err := s.q.SoftDeleteUserUnlessLastAdmin(ctx, id)
+		return row.KeysRevoked, err
 	})
 }
 
-func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string) (bool, error) {
-	return s.guardedWrite(ctx, func() (uuid.UUID, error) {
-		return s.q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{
-			ID: id, Role: role,
+func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string) (bool, int64, error) {
+	if keepScopes == nil {
+		// A NULL array makes cardinality() NULL, which is neither "empty" nor
+		// "not empty": the statement would delete nothing for a requester.
+		keepScopes = []string{}
+	}
+	return s.guardedWrite(ctx, func() (int64, error) {
+		row, err := s.q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{
+			ID: id, Role: role, KeepScopes: keepScopes,
 		})
+		return row.KeysRevoked, err
 	})
 }
 
@@ -460,21 +456,25 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 // (Disable, SoftDelete, SetRole in domain/user) run it outside any
 // transaction of their own.
 //
-// "No row came back" is not an error: these statements return the id when
-// they applied and nothing when the guard stopped them, which database/sql
-// reports as ErrNoRows.
-func (s *Store) guardedWrite(ctx context.Context, write func() (uuid.UUID, error)) (bool, error) {
+// "No row came back" is not an error: these statements return the id (and the
+// count of keys deleted with it) when they applied and nothing when the guard
+// stopped them, which database/sql reports as ErrNoRows. The deletion of the
+// keys is in the same statement, so a refusal deleted none and a deadlock
+// victim deleted none.
+func (s *Store) guardedWrite(ctx context.Context, write func() (int64, error)) (bool, int64, error) {
+	var revoked int64
 	err := dbretry.Do(ctx, s.retryPause, func() error {
-		_, err := write()
+		n, err := write()
+		revoked = n // read only after a nil error: a killed attempt changed nothing
 		return err
 	})
 	switch {
 	case err == nil:
-		return true, nil
+		return true, revoked, nil
 	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
+		return false, 0, nil
 	}
-	return false, fmt.Errorf("guarded write: %w", inertViolation(err))
+	return false, 0, fmt.Errorf("guarded write: %w", inertViolation(err))
 }
 
 // CountOtherActiveAdmins counts the administrators this instance would still

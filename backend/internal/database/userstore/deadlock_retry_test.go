@@ -59,7 +59,7 @@ func TestGuardedWrite_SurvivesADeadlock(t *testing.T) {
 	}
 	disabled := make(chan answer, 1)
 	go func() {
-		applied, err := store.DisableUnlessLastAdmin(ctx, victim)
+		applied, _, err := store.DisableUnlessLastAdmin(ctx, victim)
 		disabled <- answer{applied, err}
 	}()
 
@@ -210,7 +210,7 @@ func TestGuardedWrite_SurvivesTwoDeadlocks(t *testing.T) {
 	}
 	disabled := make(chan answer, 1)
 	go func() {
-		applied, err := store.DisableUnlessLastAdmin(ctx, victim)
+		applied, _, err := store.DisableUnlessLastAdmin(ctx, victim)
 		disabled <- answer{applied, err}
 	}()
 

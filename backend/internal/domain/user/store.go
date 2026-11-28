@@ -80,9 +80,14 @@ type Store interface {
 	// it applied. Counting first and writing second lost that race: measured,
 	// one administrator sending "remove Bob" and "remove me" together left
 	// the instance with no administrator every time.
-	DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error)
-	SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error)
-	SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string) (bool, error)
+	//
+	// Each also deletes, in that statement, the API keys the change takes
+	// away, and reports how many (0 when it did not apply): every key for a
+	// disable or a delete, and for a role change every key holding a scope not
+	// in keepScopes (all of them when keepScopes is empty).
+	DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID) (applied bool, keysRevoked int64, err error)
+	SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID) (applied bool, keysRevoked int64, err error)
+	SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string) (applied bool, keysRevoked int64, err error)
 
 	// GetByEmailAnyState is the row holding this address, ignoring case, live
 	// or deleted, person or service account (ErrNotFound when none does). When
@@ -120,7 +125,6 @@ type Store interface {
 	Disable(ctx context.Context, id uuid.UUID) error
 	Enable(ctx context.Context, id uuid.UUID) error
 	List(ctx context.Context, limit, offset int) ([]User, error)
-	ListAdmin(ctx context.Context, limit, offset int) ([]User, error)
 	// SearchAdmin is the paged admin list: one page of the accounts matching
 	// role ("" = any) and q (a substring of email or display name, "" = all),
 	// and how many match in total.

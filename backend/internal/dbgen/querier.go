@@ -242,7 +242,20 @@ type Querier interface {
 	// by TOTP, and it is a count rather than an EXISTS because the same question
 	// is asked when deciding whether removing one leaves the account with none.
 	CountWebAuthnCredentialsForUser(ctx context.Context, userID uuid.UUID) (int64, error)
-	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) error
+	// The owner must still be able to hold a key when the key is written: the
+	// owner's row is read FOR SHARE, which waits for a concurrent disable, delete
+	// or role change (each an UPDATE of that row) and then sees its result, so a
+	// key cannot slip in beside the statement that deleted the others. At most 25
+	// keys per account (C-13); the count can be passed by creates at the same
+	// instant, accepted as a tidiness cap. 0 rows: refused (the caller re-reads
+	// the owner to say why).
+	//
+	// The other order is not covered by the lock: a disable that STARTS while a
+	// create is mid-statement has taken its snapshot before the key committed, so
+	// its DELETE does not see it. The window is the length of this one statement;
+	// the key it leaves is refused while the account is disabled (the active check)
+	// and is the one a re-enable would revive.
+	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error)
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
 	CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error
 	CreateCannedResponse(ctx context.Context, arg CreateCannedResponseParams) (CannedResponse, error)
@@ -398,7 +411,21 @@ type Querier interface {
 	DeleteWebhookDeliveries(ctx context.Context, webhookID uuid.UUID) error
 	DisableUser(ctx context.Context, id uuid.UUID) error
 	// Disables a user, refusing if that would leave the instance with no active
-	// administrator. Returns the id when it applied, nothing when it did not.
+	// administrator. Returns the id and how many keys went when it applied,
+	// nothing when it did not.
+	//
+	// Keys (1.3.0 hardening, C-03): every key of the account is deleted in this
+	// statement. Re-enabling an account is "this person may sign in again", not
+	// "and every credential they had is good again": keys are cheap to re-issue
+	// and dangerous to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin
+	// below, and for SetUserRoleUnlessLastAdmin where the new role may not hold
+	// the key. Data-modifying CTEs share the statement's snapshot and run whether
+	// or not they are referenced, so the account cannot change without the keys
+	// going too, and a refusal (no row from upd) deletes nothing. Later changes
+	// that must go with a disable, a delete or a role change (a user's OAuth
+	// connections, once they exist) are added to these three statements as CTEs
+	// beside revoked, each adding its count to the final SELECT, not to new
+	// statements.
 	//
 	// Count and write in one statement, locking every active administrator row
 	// first. Counting in Go and then writing was two statements with nothing
@@ -443,7 +470,7 @@ type Querier interface {
 	// deadlock. When the second one unblocks, Postgres re-checks the locked rows
 	// against the WHERE, so a row the first request just demoted is no longer
 	// counted.
-	DisableUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	DisableUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (DisableUserUnlessLastAdminRow, error)
 	// Whether any row holds this address, INCLUDING a deleted one.
 	//
 	// GetUserByEmail hides deleted rows, which is right for logging in and wrong
@@ -1379,7 +1406,14 @@ type Querier interface {
 	// operation from renaming somebody: it revokes sessions, it is refused to
 	// machine credentials, and it is the one that can leave an instance with no
 	// administrator.
-	SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (uuid.UUID, error)
+	//
+	// Keys (1.3.0 hardening, C-03): every key of the account whose scopes are not
+	// all in keep_scopes is deleted in this statement, and every key when
+	// keep_scopes is empty (the requester role). keep_scopes is what the NEW role
+	// may hold (auth.KeyCeiling), so a promotion deletes nothing. A key with no
+	// scopes holds nothing outside any list and stays: it is refused on every
+	// route already, and the creation form never makes one.
+	SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error)
 	// The person's own appearance choice (#709): light, dark or device.
 	// Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
 	// row from an earlier read. updated_at is left alone; the account did not change.
@@ -1392,7 +1426,7 @@ type Querier interface {
 	//
 	// Never a service user (#420): it goes when its OAuth client does, in
 	// DeleteOAuthClient. Deleting it alone would leave the client listed and dead.
-	SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (SoftDeleteUserUnlessLastAdminRow, error)
 	// One row affected: this is the cookie's first use. Zero: it was spent before.
 	// ON CONFLICT rather than SELECT-then-INSERT, so that two concurrent requests
 	// carrying the same cookie cannot both see "not spent" (#337).

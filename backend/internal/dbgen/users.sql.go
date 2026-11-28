@@ -381,17 +381,40 @@ WITH admins AS (
     WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
     ORDER BY u.id
     FOR UPDATE
+), upd AS (
+    UPDATE users AS t
+    SET disabled = TRUE, updated_at = now()
+    WHERE t.id = $1
+      AND t.deleted_at IS NULL
+      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0
+    RETURNING t.id
+), revoked AS (
+    DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
 )
-UPDATE users AS t
-SET disabled = TRUE, updated_at = now()
-WHERE t.id = $1
-  AND t.deleted_at IS NULL
-  AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0
-RETURNING t.id
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd
 `
 
+type DisableUserUnlessLastAdminRow struct {
+	ID          uuid.UUID `json:"id"`
+	KeysRevoked int64     `json:"keys_revoked"`
+}
+
 // Disables a user, refusing if that would leave the instance with no active
-// administrator. Returns the id when it applied, nothing when it did not.
+// administrator. Returns the id and how many keys went when it applied,
+// nothing when it did not.
+//
+// Keys (1.3.0 hardening, C-03): every key of the account is deleted in this
+// statement. Re-enabling an account is "this person may sign in again", not
+// "and every credential they had is good again": keys are cheap to re-issue
+// and dangerous to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin
+// below, and for SetUserRoleUnlessLastAdmin where the new role may not hold
+// the key. Data-modifying CTEs share the statement's snapshot and run whether
+// or not they are referenced, so the account cannot change without the keys
+// going too, and a refusal (no row from upd) deletes nothing. Later changes
+// that must go with a disable, a delete or a role change (a user's OAuth
+// connections, once they exist) are added to these three statements as CTEs
+// beside revoked, each adding its count to the final SELECT, not to new
+// statements.
 //
 // Count and write in one statement, locking every active administrator row
 // first. Counting in Go and then writing was two statements with nothing
@@ -436,11 +459,11 @@ RETURNING t.id
 // deadlock. When the second one unblocks, Postgres re-checks the locked rows
 // against the WHERE, so a row the first request just demoted is no longer
 // counted.
-func (q *Queries) DisableUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+func (q *Queries) DisableUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (DisableUserUnlessLastAdminRow, error) {
 	row := q.db.QueryRowContext(ctx, disableUserUnlessLastAdmin, id)
-	var id_2 uuid.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
+	var i DisableUserUnlessLastAdminRow
+	err := row.Scan(&i.ID, &i.KeysRevoked)
+	return i, err
 }
 
 const emailIsTaken = `-- name: EmailIsTaken :one
@@ -1552,18 +1575,33 @@ WITH admins AS (
     WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
     ORDER BY u.id
     FOR UPDATE
+), upd AS (
+    UPDATE users AS t
+    SET role = $1, updated_at = now()
+    WHERE t.id = $2
+      AND t.deleted_at IS NULL
+      AND ($1 = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> $2) > 0)
+    RETURNING t.id
+), revoked AS (
+    DELETE FROM api_keys k
+    USING upd
+    WHERE k.user_id = upd.id
+      AND (cardinality($3::text[]) = 0
+           OR NOT (k.scopes <@ $3::text[]))
+    RETURNING k.id
 )
-UPDATE users AS t
-SET role = $2, updated_at = now()
-WHERE t.id = $1
-  AND t.deleted_at IS NULL
-  AND ($2 = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0)
-RETURNING t.id
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd
 `
 
 type SetUserRoleUnlessLastAdminParams struct {
-	ID   uuid.UUID `json:"id"`
-	Role string    `json:"role"`
+	Role       string    `json:"role"`
+	ID         uuid.UUID `json:"id"`
+	KeepScopes []string  `json:"keep_scopes"`
+}
+
+type SetUserRoleUnlessLastAdminRow struct {
+	ID          uuid.UUID `json:"id"`
+	KeysRevoked int64     `json:"keys_revoked"`
 }
 
 // The same guard for a role change. See DisableUserUnlessLastAdmin.
@@ -1572,11 +1610,18 @@ type SetUserRoleUnlessLastAdminParams struct {
 // operation from renaming somebody: it revokes sessions, it is refused to
 // machine credentials, and it is the one that can leave an instance with no
 // administrator.
-func (q *Queries) SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, setUserRoleUnlessLastAdmin, arg.ID, arg.Role)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+//
+// Keys (1.3.0 hardening, C-03): every key of the account whose scopes are not
+// all in keep_scopes is deleted in this statement, and every key when
+// keep_scopes is empty (the requester role). keep_scopes is what the NEW role
+// may hold (auth.KeyCeiling), so a promotion deletes nothing. A key with no
+// scopes holds nothing outside any list and stays: it is refused on every
+// route already, and the creation form never makes one.
+func (q *Queries) SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error) {
+	row := q.db.QueryRowContext(ctx, setUserRoleUnlessLastAdmin, arg.Role, arg.ID, pq.Array(arg.KeepScopes))
+	var i SetUserRoleUnlessLastAdminRow
+	err := row.Scan(&i.ID, &i.KeysRevoked)
+	return i, err
 }
 
 const setUserTheme = `-- name: SetUserTheme :execrows
@@ -1615,25 +1660,34 @@ WITH admins AS (
     WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
     ORDER BY u.id
     FOR UPDATE
+), upd AS (
+    UPDATE users AS t
+    SET deleted_at = now(), updated_at = now()
+    WHERE t.id = $1
+      AND t.deleted_at IS NULL
+      AND NOT t.service_account
+      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0
+    RETURNING t.id
+), revoked AS (
+    DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
 )
-UPDATE users AS t
-SET deleted_at = now(), updated_at = now()
-WHERE t.id = $1
-  AND t.deleted_at IS NULL
-  AND NOT t.service_account
-  AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0
-RETURNING t.id
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd
 `
+
+type SoftDeleteUserUnlessLastAdminRow struct {
+	ID          uuid.UUID `json:"id"`
+	KeysRevoked int64     `json:"keys_revoked"`
+}
 
 // The same guard for deletion. See DisableUserUnlessLastAdmin.
 //
 // Never a service user (#420): it goes when its OAuth client does, in
 // DeleteOAuthClient. Deleting it alone would leave the client listed and dead.
-func (q *Queries) SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+func (q *Queries) SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (SoftDeleteUserUnlessLastAdminRow, error) {
 	row := q.db.QueryRowContext(ctx, softDeleteUserUnlessLastAdmin, id)
-	var id_2 uuid.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
+	var i SoftDeleteUserUnlessLastAdminRow
+	err := row.Scan(&i.ID, &i.KeysRevoked)
+	return i, err
 }
 
 const syncFederatedUser = `-- name: SyncFederatedUser :exec

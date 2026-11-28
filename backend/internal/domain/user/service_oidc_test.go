@@ -350,7 +350,7 @@ func TestUpsertOIDCUser(t *testing.T) {
 			store.errGetByOIDC = tc.errGetByOIDC
 			store.errGetByEmail = tc.errGetByEmail
 
-			svc := user.NewService(store)
+			svc := user.NewService(store, testCeiling)
 
 			got, err := svc.UpsertOIDCUser(context.Background(), tc.subject, tc.email, tc.displayName)
 
@@ -407,7 +407,7 @@ func TestUpsertSAMLUser_RejectsDisabled(t *testing.T) {
 	u.Disabled = true
 	store.seed(u)
 
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	_, err := svc.UpsertSAMLUser(
 		context.Background(),
@@ -426,7 +426,7 @@ func TestUpsertSAMLUser_RejectsDisabled(t *testing.T) {
 // new account is created.
 func TestUpsertSAMLUser_DomainNotAllowed(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	_, err := svc.UpsertSAMLUser(
 		context.Background(),

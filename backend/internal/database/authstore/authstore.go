@@ -85,8 +85,19 @@ func writeEntry(ctx context.Context, q *dbgen.Queries, e audit.Entry) error {
 
 // ── APIKeyStore ──────────────────────────────────────────────────────────────
 
+// CreateAPIKey stores k, unless its owner may not hold one or already holds the
+// most an account may (queries/auth.sql, CreateAPIKey: the insert reads the
+// owner FOR SHARE, so a create that meets a concurrent disable, delete or role
+// change waits for it and then sees the result).
+//
+// A refused insert writes no row and is not an error to Postgres, so the owner
+// is read again to say why, with the errors the handlers already answer:
+// user.ErrNotFound (deleted, or no such account), user.ErrUserDisabled,
+// auth.ErrRequesterCannotOwnKey, and otherwise auth.ErrTooManyKeys. The re-read
+// is a choice of message on the failure path, not a decision: the insert has
+// already been refused.
 func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey) error {
-	return s.q.CreateAPIKey(ctx, dbgen.CreateAPIKeyParams{
+	n, err := s.q.CreateAPIKey(ctx, dbgen.CreateAPIKeyParams{
 		ID:          k.ID,
 		Name:        k.Name,
 		HashedToken: k.HashedToken,
@@ -96,6 +107,26 @@ func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey) error {
 		CreatedAt:   k.CreatedAt,
 		CreatedBy:   database.NullUUID(k.CreatedBy),
 	})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	owner, err := s.q.GetUserByIDAdmin(ctx, k.UserID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("creating API key for %s: %w", k.UserID, user.ErrNotFound)
+	case err != nil:
+		return fmt.Errorf("creating API key: reading its owner: %w", err)
+	case owner.DeletedAt.Valid:
+		return fmt.Errorf("creating API key for %s: %w", k.UserID, user.ErrNotFound)
+	case owner.Disabled:
+		return fmt.Errorf("creating API key for %s: %w", k.UserID, user.ErrUserDisabled)
+	case owner.Role == string(user.RoleUser):
+		return fmt.Errorf("creating API key for %s: %w", k.UserID, auth.ErrRequesterCannotOwnKey)
+	}
+	return fmt.Errorf("creating API key for %s: %w", k.UserID, auth.ErrTooManyKeys)
 }
 
 func (s *Store) GetByHash(ctx context.Context, hashed string) (auth.APIKey, error) {

@@ -48,7 +48,7 @@ func TestSession_TakesTheRoleFromTheDatabase(t *testing.T) {
 	// Demote them in the database WITHOUT revoking, which is what an
 	// in-flight request effectively reproduces: the revocation has happened
 	// and a cookie minted from the old role is in play.
-	require.NoError(t, h.userSvc.SetRole(ctx, victim.ID, user.RoleUser))
+	require.NoError(t, h.userSvc.SetRole(ctx, victim.ID, user.RoleUser, nil))
 
 	// The same cookie must no longer be an administrator's.
 	res, body = theirs.send(t, http.MethodGet, "/api/v1/admin/users", nil)
@@ -76,7 +76,7 @@ func TestSession_APromotionAlsoTakesEffect(t *testing.T) {
 	res, _ = staff.send(t, http.MethodGet, "/api/v1/admin/users", nil)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "precondition: not an admin")
 
-	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleAdmin))
+	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleAdmin, nil))
 
 	res, body = staff.send(t, http.MethodGet, "/api/v1/admin/users", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode,

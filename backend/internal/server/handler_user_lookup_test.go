@@ -200,7 +200,7 @@ func TestUserLookup_LeavesOutDeletedAccountsAndServiceIdentities(t *testing.T) {
 		Email: "gone@test.local", DisplayName: "Zed Gone", Role: user.RoleUser, Password: "a-real-passphrase",
 	})
 	require.NoError(t, err)
-	require.NoError(t, h.userSvc.SoftDelete(ctx, gone.ID))
+	require.NoError(t, h.userSvc.SoftDelete(ctx, gone.ID, nil))
 	require.Empty(t, decodeLookup(t, staffLookup(t, h, lookupPath("Zed Gone"))))
 
 	// A service identity, built the way an OAuth client's is.
@@ -226,7 +226,7 @@ func TestUserLookup_LeavesOutDisabledAccounts(t *testing.T) {
 		})
 		require.NoError(t, err)
 		if i >= 12 { // the newest, which the list puts first
-			require.NoError(t, h.userSvc.Disable(ctx, u.ID))
+			require.NoError(t, h.userSvc.Disable(ctx, u.ID, nil))
 		}
 	}
 
@@ -372,9 +372,9 @@ func TestUserLookupByID_UnknownAndExcludedAccountsAreTheSame404(t *testing.T) {
 		return u.ID
 	}
 	deleted := mk("gone-byid@test.local", "Gone ById")
-	require.NoError(t, h.userSvc.SoftDelete(ctx, deleted))
+	require.NoError(t, h.userSvc.SoftDelete(ctx, deleted, nil))
 	disabled := mk("off-byid@test.local", "Off ById")
-	require.NoError(t, h.userSvc.Disable(ctx, disabled))
+	require.NoError(t, h.userSvc.Disable(ctx, disabled, nil))
 	service := uuid.New()
 	_, err := h.tx.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role, service_account)
 		VALUES ($1, 'svc-byid@test.local', 'Svc ById', 'staff', true)`, service)

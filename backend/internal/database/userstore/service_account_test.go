@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
@@ -77,7 +78,7 @@ func TestServiceUser_LoginLookupsDoNotSeeIt(t *testing.T) {
 
 func TestServiceUser_PasswordLoginFails(t *testing.T) {
 	store, svc, _ := newServiceUserFixture(t)
-	service := user.NewService(store, user.WithBcryptCost(4))
+	service := user.NewService(store, auth.KeyCeiling, user.WithBcryptCost(4))
 
 	_, err := service.VerifyPassword(context.Background(), svc.Email, "anything-at-all")
 	require.Error(t, err)
@@ -98,7 +99,7 @@ func TestServiceUser_WritesThatGiveAWayInAreRefused(t *testing.T) {
 			return err
 		}},
 		{"promote to admin", func(st *userstore.Store, u user.User) error {
-			_, err := st.SetRoleUnlessLastAdmin(ctx, u.ID, "admin")
+			_, _, err := st.SetRoleUnlessLastAdmin(ctx, u.ID, "admin", nil)
 			return err
 		}},
 		{"whole-row update with a password", func(st *userstore.Store, u user.User) error {
@@ -121,11 +122,11 @@ func TestServiceUser_WritesThatGiveAWayInAreRefused(t *testing.T) {
 func TestServiceUser_CannotBeSoftDeletedDirectly(t *testing.T) {
 	store, svc, person := newServiceUserFixture(t)
 	ctx := context.Background()
-	applied, err := store.SetRoleUnlessLastAdmin(ctx, person(t).ID, "admin")
+	applied, _, err := store.SetRoleUnlessLastAdmin(ctx, person(t).ID, "admin", nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 
-	applied, err = store.SoftDeleteUnlessLastAdmin(ctx, svc.ID)
+	applied, _, err = store.SoftDeleteUnlessLastAdmin(ctx, svc.ID)
 	require.NoError(t, err)
 	require.False(t, applied)
 
@@ -134,7 +135,7 @@ func TestServiceUser_CannotBeSoftDeletedDirectly(t *testing.T) {
 	require.Nil(t, got.DeletedAt)
 
 	// And the service says why, not "this is the only administrator".
-	err = user.NewService(store).SoftDelete(ctx, svc.ID)
+	err = user.NewService(store, auth.KeyCeiling).SoftDelete(ctx, svc.ID, nil)
 	require.ErrorIs(t, err, user.ErrServiceAccount)
 }
 
@@ -143,12 +144,12 @@ func TestServiceUser_MayBeRenamedAndMovedBetweenStaffAndUser(t *testing.T) {
 	ctx := context.Background()
 
 	// Every guarded write wants one other administrator to exist.
-	applied, err := store.SetRoleUnlessLastAdmin(ctx, person(t).ID, "admin")
+	applied, _, err := store.SetRoleUnlessLastAdmin(ctx, person(t).ID, "admin", nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 
 	require.NoError(t, store.UpdateProfile(ctx, svc.ID, svc.Email, "Nagios (prod)"))
-	applied, err = store.SetRoleUnlessLastAdmin(ctx, svc.ID, "user")
+	applied, _, err = store.SetRoleUnlessLastAdmin(ctx, svc.ID, "user", nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 
@@ -180,14 +181,14 @@ func TestServiceUser_IsNotAnAdministratorForTheLastAdminGuard(t *testing.T) {
 	// One real administrator exists, so the guard lets the service user be
 	// disabled; and the count of administrators does not move.
 	adm := person(t)
-	applied, err := store.SetRoleUnlessLastAdmin(ctx, adm.ID, "admin")
+	applied, _, err := store.SetRoleUnlessLastAdmin(ctx, adm.ID, "admin", nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 
 	before, err := store.CountOtherActiveAdmins(ctx, svc.ID)
 	require.NoError(t, err)
 
-	applied, err = store.DisableUnlessLastAdmin(ctx, svc.ID)
+	applied, _, err = store.DisableUnlessLastAdmin(ctx, svc.ID)
 	require.NoError(t, err)
 	require.True(t, applied)
 
@@ -197,7 +198,7 @@ func TestServiceUser_IsNotAnAdministratorForTheLastAdminGuard(t *testing.T) {
 }
 
 // Everything that is a list of colleagues leaves the service user out; the
-// administrator's list (ListAdmin) keeps it, so it can be edited.
+// administrator's list (SearchAdmin) keeps it, so it can be edited.
 func TestServiceUser_ListedForAdministratorsOnly(t *testing.T) {
 	store, svc, person := newServiceUserFixture(t)
 	ctx := context.Background()
@@ -223,7 +224,7 @@ func TestServiceUser_ListedForAdministratorsOnly(t *testing.T) {
 	require.Contains(t, plainIDs, p.ID)
 	require.NotContains(t, plainIDs, svc.ID)
 
-	admin, err := store.ListAdmin(ctx, 1000, 0)
+	admin, _, err := store.SearchAdmin(ctx, "", "", nil, 1000, 0)
 	require.NoError(t, err)
 	var adminIDs []uuid.UUID
 	for _, u := range admin {

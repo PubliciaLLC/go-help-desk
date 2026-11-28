@@ -223,7 +223,21 @@ ORDER BY display_name;
 
 -- name: DisableUserUnlessLastAdmin :one
 -- Disables a user, refusing if that would leave the instance with no active
--- administrator. Returns the id when it applied, nothing when it did not.
+-- administrator. Returns the id and how many keys went when it applied,
+-- nothing when it did not.
+--
+-- Keys (1.3.0 hardening, C-03): every key of the account is deleted in this
+-- statement. Re-enabling an account is "this person may sign in again", not
+-- "and every credential they had is good again": keys are cheap to re-issue
+-- and dangerous to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin
+-- below, and for SetUserRoleUnlessLastAdmin where the new role may not hold
+-- the key. Data-modifying CTEs share the statement's snapshot and run whether
+-- or not they are referenced, so the account cannot change without the keys
+-- going too, and a refusal (no row from upd) deletes nothing. Later changes
+-- that must go with a disable, a delete or a role change (a user's OAuth
+-- connections, once they exist) are added to these three statements as CTEs
+-- beside revoked, each adding its count to the final SELECT, not to new
+-- statements.
 --
 -- Count and write in one statement, locking every active administrator row
 -- first. Counting in Go and then writing was two statements with nothing
@@ -273,13 +287,17 @@ WITH admins AS (
     WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
     ORDER BY u.id
     FOR UPDATE
+), upd AS (
+    UPDATE users AS t
+    SET disabled = TRUE, updated_at = now()
+    WHERE t.id = sqlc.arg(id)
+      AND t.deleted_at IS NULL
+      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)) > 0
+    RETURNING t.id
+), revoked AS (
+    DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
 )
-UPDATE users AS t
-SET disabled = TRUE, updated_at = now()
-WHERE t.id = $1
-  AND t.deleted_at IS NULL
-  AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0
-RETURNING t.id;
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd;
 
 -- name: SoftDeleteUserUnlessLastAdmin :one
 -- The same guard for deletion. See DisableUserUnlessLastAdmin.
@@ -291,14 +309,18 @@ WITH admins AS (
     WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
     ORDER BY u.id
     FOR UPDATE
+), upd AS (
+    UPDATE users AS t
+    SET deleted_at = now(), updated_at = now()
+    WHERE t.id = sqlc.arg(id)
+      AND t.deleted_at IS NULL
+      AND NOT t.service_account
+      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)) > 0
+    RETURNING t.id
+), revoked AS (
+    DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
 )
-UPDATE users AS t
-SET deleted_at = now(), updated_at = now()
-WHERE t.id = $1
-  AND t.deleted_at IS NULL
-  AND NOT t.service_account
-  AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0
-RETURNING t.id;
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd;
 
 -- name: SetUserRoleUnlessLastAdmin :one
 -- The same guard for a role change. See DisableUserUnlessLastAdmin.
@@ -307,18 +329,34 @@ RETURNING t.id;
 -- operation from renaming somebody: it revokes sessions, it is refused to
 -- machine credentials, and it is the one that can leave an instance with no
 -- administrator.
+--
+-- Keys (1.3.0 hardening, C-03): every key of the account whose scopes are not
+-- all in keep_scopes is deleted in this statement, and every key when
+-- keep_scopes is empty (the requester role). keep_scopes is what the NEW role
+-- may hold (auth.KeyCeiling), so a promotion deletes nothing. A key with no
+-- scopes holds nothing outside any list and stays: it is refused on every
+-- route already, and the creation form never makes one.
 WITH admins AS (
     SELECT u.id AS admin_id FROM users u
     WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
     ORDER BY u.id
     FOR UPDATE
+), upd AS (
+    UPDATE users AS t
+    SET role = sqlc.arg(role), updated_at = now()
+    WHERE t.id = sqlc.arg(id)
+      AND t.deleted_at IS NULL
+      AND (sqlc.arg(role) = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)) > 0)
+    RETURNING t.id
+), revoked AS (
+    DELETE FROM api_keys k
+    USING upd
+    WHERE k.user_id = upd.id
+      AND (cardinality(sqlc.arg(keep_scopes)::text[]) = 0
+           OR NOT (k.scopes <@ sqlc.arg(keep_scopes)::text[]))
+    RETURNING k.id
 )
-UPDATE users AS t
-SET role = $2, updated_at = now()
-WHERE t.id = $1
-  AND t.deleted_at IS NULL
-  AND ($2 = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0)
-RETURNING t.id;
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd;
 
 -- name: CountOtherActiveAdmins :one
 -- How many administrators this instance would still have if $1 stopped being

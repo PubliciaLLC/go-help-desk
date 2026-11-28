@@ -91,7 +91,7 @@ func TestDisabledUser_SessionWrittenBeforeDisable_DoesNotAuthenticate(t *testing
 
 	// Disable the user WITHOUT going through the handler, so no DeleteForUser
 	// runs — exactly what the race leaves behind.
-	require.NoError(t, h.userSvc.Disable(context.Background(), h.staffID))
+	require.NoError(t, h.userSvc.Disable(context.Background(), h.staffID, nil))
 
 	require.Equal(t, http.StatusUnauthorized,
 		h.doWithCookie(t, cookie, "/api/v1/tickets").StatusCode,

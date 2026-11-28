@@ -520,7 +520,7 @@ func TestFollowers_ServiceUsersAndDisabledAccountsAreNeverMailed(t *testing.T) {
 		_, err := h.ticketStore.AddFollower(ctx, tk.ID, id)
 		require.NoError(t, err)
 	}
-	require.NoError(t, h.userSvc.Disable(ctx, gone.ID))
+	require.NoError(t, h.userSvc.Disable(ctx, gone.ID, nil))
 	m := wireStaffMail(t, h)
 
 	requesterReplies(t, h, tk)

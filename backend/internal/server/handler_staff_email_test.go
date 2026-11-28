@@ -197,7 +197,7 @@ func TestStaffEmail_ADisabledAccountIsNotMailed(t *testing.T) {
 	res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
 
-	require.NoError(t, h.userSvc.Disable(context.Background(), h.staffID))
+	require.NoError(t, h.userSvc.Disable(context.Background(), h.staffID, nil))
 
 	require.Empty(t, m.recipients(t))
 }

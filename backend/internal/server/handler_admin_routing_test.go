@@ -74,7 +74,7 @@ func TestAutoAssignUsers_SaveIsChecked(t *testing.T) {
 	staff, admin := h.staffID.String(), h.adminID.String()
 	gone, err := h.userSvc.Create(ctx, userInput("gone@test.local", "Gone"))
 	require.NoError(t, err)
-	require.NoError(t, h.userSvc.SoftDelete(ctx, gone.ID))
+	require.NoError(t, h.userSvc.SoftDelete(ctx, gone.ID, nil))
 
 	t.Run("staff and admin accounts are saved, in order", func(t *testing.T) {
 		status, body := patchSettings(t, h, map[string]any{"auto_assign_user_ids": []string{staff, admin}})

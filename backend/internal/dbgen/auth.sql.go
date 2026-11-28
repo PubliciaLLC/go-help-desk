@@ -15,9 +15,15 @@ import (
 	"github.com/lib/pq"
 )
 
-const createAPIKey = `-- name: CreateAPIKey :exec
+const createAPIKey = `-- name: CreateAPIKey :execrows
+WITH owner AS (
+    SELECT u.id FROM users u
+    WHERE u.id = $4 AND NOT u.disabled AND u.deleted_at IS NULL AND u.role <> 'user'
+    FOR SHARE
+)
 INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, expires_at, created_at, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+SELECT $1, $2, $3, owner.id, $5, $6, $7, $8 FROM owner
+WHERE (SELECT count(*) FROM api_keys held WHERE held.user_id = $4) < 25
 `
 
 type CreateAPIKeyParams struct {
@@ -31,8 +37,21 @@ type CreateAPIKeyParams struct {
 	CreatedBy   uuid.NullUUID `json:"created_by"`
 }
 
-func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) error {
-	_, err := q.db.ExecContext(ctx, createAPIKey,
+// The owner must still be able to hold a key when the key is written: the
+// owner's row is read FOR SHARE, which waits for a concurrent disable, delete
+// or role change (each an UPDATE of that row) and then sees its result, so a
+// key cannot slip in beside the statement that deleted the others. At most 25
+// keys per account (C-13); the count can be passed by creates at the same
+// instant, accepted as a tidiness cap. 0 rows: refused (the caller re-reads
+// the owner to say why).
+//
+// The other order is not covered by the lock: a disable that STARTS while a
+// create is mid-statement has taken its snapshot before the key committed, so
+// its DELETE does not see it. The window is the length of this one statement;
+// the key it leaves is refused while the account is disabled (the active check)
+// and is the one a re-enable would revive.
+func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createAPIKey,
 		arg.ID,
 		arg.Name,
 		arg.HashedToken,
@@ -42,7 +61,10 @@ func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) erro
 		arg.CreatedAt,
 		arg.CreatedBy,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const createOAuthClient = `-- name: CreateOAuthClient :exec

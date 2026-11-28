@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -54,11 +55,13 @@ func (failingUserBatchLookup) GetByIDs(context.Context, []uuid.UUID) ([]user.Use
 // FailUserBatchLookupForTest makes the one-query lookup of many accounts fail as
 // a database outage would, in front of the store the harness built.
 func (s *Server) FailUserBatchLookupForTest(real user.Store) {
-	s.users = user.NewService(failingUserBatchLookup{real})
+	s.users = user.NewService(failingUserBatchLookup{real}, auth.KeyCeiling)
 }
 
 // FailUserLookupForTest makes user lookups fail as a database outage would.
-func (s *Server) FailUserLookupForTest() { s.users = user.NewService(failingUserLookup{}) }
+func (s *Server) FailUserLookupForTest() {
+	s.users = user.NewService(failingUserLookup{}, auth.KeyCeiling)
+}
 
 // FailGroupLookupForTest makes group lookups fail as a database outage would,
 // injected for the reason given on FailSAMLSpendForTest.

@@ -54,7 +54,7 @@ func TestScopeEnforcement_SaveWarnsWhichClientsWillSeeNothing(t *testing.T) {
 	g, err := h.groupSvc.Create(ctx, "Monitoring", "")
 	require.NoError(t, err)
 	require.NoError(t, h.groupSvc.AddMember(ctx, g.ID, covered.UserID))
-	require.NoError(t, h.userSvc.Disable(ctx, off.UserID))
+	require.NoError(t, h.userSvc.Disable(ctx, off.UserID, nil))
 
 	status, body := patchScope(t, h, true)
 	require.Equal(t, http.StatusOK, status, "a warning is a 200 with a body, not a refusal")
@@ -100,7 +100,7 @@ func TestScopeEnforcement_BannerStaysUntilEveryClientHasAGroupOrIsOff(t *testing
 	// ...or by switching it off.
 	require.NoError(t, h.groupSvc.RemoveMember(ctx, g.ID, c.UserID))
 	require.Equal(t, []string{"Nagios"}, securityBanner(t, h))
-	require.NoError(t, h.userSvc.Disable(ctx, c.UserID))
+	require.NoError(t, h.userSvc.Disable(ctx, c.UserID, nil))
 	require.Empty(t, securityBanner(t, h))
 }
 
