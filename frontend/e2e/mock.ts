@@ -715,7 +715,17 @@ export async function mockAdminApi(
     '/api/v1/groups': [group],
   }
   await page.route('**/api/v1/**', async (route) => {
-    const path = new URL(route.request().url()).pathname
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    if (route.request().method() === 'GET' && path === '/api/v1/admin/users') {
+      // The list is paged (C-14): the server answers one kind of account when
+      // asked for a role, with the number of matches in X-Total-Count, which
+      // the add-member picker, the Roles page and By Client read.
+      const role = url.searchParams.get('role')
+      const rows = (byPath[path] as { role: string }[]).filter((u) => !role || u.role === role)
+      await route.fulfill({ json: rows, headers: { 'X-Total-Count': String(rows.length) } })
+      return
+    }
     if (route.request().method() === 'GET' && path in byPath) {
       await route.fulfill({ json: byPath[path] })
       return
