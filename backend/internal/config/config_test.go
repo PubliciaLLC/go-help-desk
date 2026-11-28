@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"os"
+	"strconv"
 	"testing"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
@@ -126,6 +127,43 @@ func TestLoad_OAuthRateLimitPerMinute(t *testing.T) {
 	cfg, err := config.Load()
 	require.NoError(t, err)
 	require.Equal(t, 1200, cfg.OAuthRateLimitPerMinute)
+}
+
+// A negative budget used to mean "off" by accident (the limiter treats any
+// limit at or below zero as unlimited). Only 0 is the documented switch; a
+// negative value is a typo that would silently remove the limit, so it stops
+// the server instead.
+func TestLoad_OAuthRateLimitPerMinuteRefusesNegative(t *testing.T) {
+	keys := []string{"DATABASE_URL", "BASE_URL", "SESSION_SECRET", "JWT_SECRET", "OAUTH_RATE_LIMIT_PER_MINUTE"}
+	for _, tc := range []struct {
+		value   string
+		wantErr bool
+	}{{"-1", true}, {"-600", true}, {"0", false}, {"1", false}} {
+		t.Run(tc.value, func(t *testing.T) {
+			for _, key := range keys {
+				os.Unsetenv(key)
+			}
+			os.Setenv("DATABASE_URL", "postgres://user:pass@localhost/db")
+			os.Setenv("BASE_URL", "https://helpdesk.example.com")
+			os.Setenv("SESSION_SECRET", "s")
+			os.Setenv("JWT_SECRET", "j")
+			os.Setenv("OAUTH_RATE_LIMIT_PER_MINUTE", tc.value)
+			t.Cleanup(func() {
+				for _, key := range keys {
+					os.Unsetenv(key)
+				}
+			})
+			cfg, err := config.Load()
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "OAUTH_RATE_LIMIT_PER_MINUTE")
+				return
+			}
+			require.NoError(t, err)
+			want, _ := strconv.Atoi(tc.value)
+			require.Equal(t, want, cfg.OAuthRateLimitPerMinute)
+		})
+	}
 }
 
 func TestConfig_EmailEnabled(t *testing.T) {

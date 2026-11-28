@@ -105,6 +105,13 @@ func Load() (*Config, error) {
 		}
 	}
 
+	// Validate OAUTH_RATE_LIMIT_PER_MINUTE: 0 is the documented "off"; a negative
+	// number would also switch the limit off (the limiter treats any limit at or
+	// below zero as unlimited), which is a typo and not a choice.
+	if cfg.OAuthRateLimitPerMinute < 0 {
+		return nil, fmt.Errorf("OAUTH_RATE_LIMIT_PER_MINUTE must be 0 (no limit) or a positive number of requests a minute, got %d", cfg.OAuthRateLimitPerMinute)
+	}
+
 	return &cfg, nil
 }
 
