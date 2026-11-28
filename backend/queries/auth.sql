@@ -89,6 +89,11 @@ VALUES (sqlc.arg(id), sqlc.arg(client_id), sqlc.arg(hashed_secret), sqlc.arg(nam
 -- name: GetOAuthClientByClientID :one
 SELECT * FROM oauth_clients WHERE client_id = $1;
 
+-- name: TouchOAuthClient :exec
+-- Stamps a client's use: a token was issued to it. Best effort at the caller; the
+-- column is only there so an administrator can find an integration nobody uses.
+UPDATE oauth_clients SET last_used_at = now() WHERE id = $1;
+
 -- name: GetOAuthClientWithUser :one
 -- The client and the service user it acts as, in one round trip: BearerAuth
 -- runs this on every request. A deleted client matches nothing, which is what

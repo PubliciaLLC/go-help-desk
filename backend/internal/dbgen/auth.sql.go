@@ -266,7 +266,7 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, hashedToken string) (ApiK
 }
 
 const getOAuthClientByClientID = `-- name: GetOAuthClientByClientID :one
-SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id FROM oauth_clients WHERE client_id = $1
+SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id, last_used_at FROM oauth_clients WHERE client_id = $1
 `
 
 func (q *Queries) GetOAuthClientByClientID(ctx context.Context, clientID string) (OauthClient, error) {
@@ -280,12 +280,13 @@ func (q *Queries) GetOAuthClientByClientID(ctx context.Context, clientID string)
 		pq.Array(&i.Scopes),
 		&i.CreatedAt,
 		&i.UserID,
+		&i.LastUsedAt,
 	)
 	return i, err
 }
 
 const getOAuthClientForUpdate = `-- name: GetOAuthClientForUpdate :one
-SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id FROM oauth_clients WHERE id = $1 FOR UPDATE
+SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id, last_used_at FROM oauth_clients WHERE id = $1 FOR UPDATE
 `
 
 // The client as it is while its delete is written, for the audit entry that
@@ -302,6 +303,7 @@ func (q *Queries) GetOAuthClientForUpdate(ctx context.Context, id uuid.UUID) (Oa
 		pq.Array(&i.Scopes),
 		&i.CreatedAt,
 		&i.UserID,
+		&i.LastUsedAt,
 	)
 	return i, err
 }
@@ -320,7 +322,7 @@ func (q *Queries) GetOAuthClientNameByUser(ctx context.Context, userID uuid.UUID
 }
 
 const getOAuthClientWithUser = `-- name: GetOAuthClientWithUser :one
-SELECT oauth_clients.id, oauth_clients.client_id, oauth_clients.hashed_secret, oauth_clients.name, oauth_clients.scopes, oauth_clients.created_at, oauth_clients.user_id, users.id, users.email, users.display_name, users.role, users.password_hash, users.mfa_secret, users.mfa_enabled, users.saml_subject, users.created_at, users.updated_at, users.deleted_at, users.disabled, users.oidc_subject, users.mfa_failed_attempts, users.mfa_locked_until, users.service_account, users.email_notify_assigned, users.email_notify_activity, users.email_notify_group, users.must_change_password, users.email_notify_sla, users.theme
+SELECT oauth_clients.id, oauth_clients.client_id, oauth_clients.hashed_secret, oauth_clients.name, oauth_clients.scopes, oauth_clients.created_at, oauth_clients.user_id, oauth_clients.last_used_at, users.id, users.email, users.display_name, users.role, users.password_hash, users.mfa_secret, users.mfa_enabled, users.saml_subject, users.created_at, users.updated_at, users.deleted_at, users.disabled, users.oidc_subject, users.mfa_failed_attempts, users.mfa_locked_until, users.service_account, users.email_notify_assigned, users.email_notify_activity, users.email_notify_group, users.must_change_password, users.email_notify_sla, users.theme
 FROM oauth_clients
 JOIN users ON users.id = oauth_clients.user_id
 WHERE oauth_clients.client_id = $1
@@ -346,6 +348,7 @@ func (q *Queries) GetOAuthClientWithUser(ctx context.Context, clientID string) (
 		pq.Array(&i.OauthClient.Scopes),
 		&i.OauthClient.CreatedAt,
 		&i.OauthClient.UserID,
+		&i.OauthClient.LastUsedAt,
 		&i.User.ID,
 		&i.User.Email,
 		&i.User.DisplayName,
@@ -598,7 +601,7 @@ func (q *Queries) ListOAuthClientGroups(ctx context.Context) ([]ListOAuthClientG
 }
 
 const listOAuthClients = `-- name: ListOAuthClients :many
-SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id FROM oauth_clients ORDER BY name
+SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id, last_used_at FROM oauth_clients ORDER BY name
 `
 
 func (q *Queries) ListOAuthClients(ctx context.Context) ([]OauthClient, error) {
@@ -618,6 +621,7 @@ func (q *Queries) ListOAuthClients(ctx context.Context) ([]OauthClient, error) {
 			pq.Array(&i.Scopes),
 			&i.CreatedAt,
 			&i.UserID,
+			&i.LastUsedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -821,6 +825,17 @@ func (q *Queries) SetOAuthClientSecret(ctx context.Context, arg SetOAuthClientSe
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const touchOAuthClient = `-- name: TouchOAuthClient :exec
+UPDATE oauth_clients SET last_used_at = now() WHERE id = $1
+`
+
+// Stamps a client's use: a token was issued to it. Best effort at the caller; the
+// column is only there so an administrator can find an integration nobody uses.
+func (q *Queries) TouchOAuthClient(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.ExecContext(ctx, touchOAuthClient, id)
+	return err
 }
 
 const updateAPIKeyLastUsed = `-- name: UpdateAPIKeyLastUsed :exec

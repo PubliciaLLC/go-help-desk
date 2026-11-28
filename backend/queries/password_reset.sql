@@ -53,3 +53,22 @@ WITH spent AS (
     DELETE FROM sessions WHERE sessions.user_id IN (SELECT id FROM changed) RETURNING sessions.id
 )
 SELECT id FROM changed;
+
+-- name: PasswordResetTokenIsLive :one
+-- Whether RedeemPasswordResetToken would find a link for this hash, without
+-- spending it: the check Reset makes before it pays for a bcrypt hash, so an
+-- anonymous caller with a made-up link costs one indexed read (C-05). The
+-- conditions are Redeem's, copied: the hash and the deadline on the link, and
+-- an account that can take the change. Redeem still decides, atomically; this
+-- only lets a link that cannot work stop early.
+SELECT EXISTS (
+    SELECT 1
+    FROM password_reset_tokens
+    JOIN users ON users.id = password_reset_tokens.user_id
+    WHERE password_reset_tokens.token_hash = $1
+      AND password_reset_tokens.expires_at > clock_timestamp()
+      AND users.deleted_at IS NULL
+      AND NOT users.disabled
+      AND NOT users.service_account
+      AND users.password_hash <> ''
+) AS live;
