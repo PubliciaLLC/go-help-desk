@@ -1,8 +1,10 @@
 package server
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
@@ -32,7 +34,7 @@ func (s *Server) OAuthHandler() http.Handler {
 	r.Use(securityHeaders)
 	r.Use(chimw.RequestID)
 	r.Use(jsonRecoverer)
-	r.Use(requestLogger)
+	r.Use(oauthRequestLogger)
 	r.Use(oauthCORS)
 
 	r.NotFound(oauthNotFound)
@@ -48,8 +50,30 @@ func (s *Server) OAuthHandler() http.Handler {
 	// Registration (oauth_register.go).
 	r.Post("/oauth/register", s.handleOAuthRegister)
 
-	// WP-2b adds authorize, token and revoke here.
+	// The flow (oauth_authorize.go, oauth_token.go, oauth_revoke.go).
+	r.Get(authorizePath, s.handleConnectionAuthorize)
+	r.Post("/oauth/token", s.handleConnectionToken)
+	r.Post("/oauth/revoke", s.handleConnectionRevoke)
 	return r
+}
+
+// oauthRequestLogger is requestLogger without its cookie fields. requestLogger
+// writes the Set-Cookie header into a debug line to help diagnose sessions; on
+// this router that header carries the consent binding, a secret of the browser
+// that started the request, and the log must never hold one. The path is
+// logged and never the query, which holds the app's state and challenge.
+func oauthRequestLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		start := time.Now()
+		next.ServeHTTP(rec, r)
+		slog.Info("request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", rec.status,
+			"ms", time.Since(start).Milliseconds(),
+		)
+	})
 }
 
 // oauthNotFound is the answer for a path that does not exist and for one that
@@ -66,7 +90,7 @@ func (s *Server) oauthMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case r.URL.Path == "/oauth/register":
+	case r.URL.Path == "/oauth/register", r.URL.Path == "/oauth/token", r.URL.Path == "/oauth/revoke":
 		w.Header().Set("Allow", "POST")
 	default:
 		w.Header().Set("Allow", "GET")
