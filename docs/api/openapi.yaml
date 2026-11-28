@@ -16,19 +16,26 @@ info:
       answers 413 request_too_large (components.responses.PayloadTooLarge), and
       a body that is not JSON answers 400. A JSON body sent under another
       Content-Type answers 415 unsupported_media_type
-      (components.responses.UnsupportedMediaType).
+      (components.responses.UnsupportedMediaType). Today only POST
+      /admin/tags and POST /tickets/{id}/tags answer 413; every other JSON
+      route, and every 415, arrives with the JSON decoder change, and until
+      then those routes answer 400 for an oversize body and read any
+      Content-Type.
     - Every HTTP-level error under /api/ is the one envelope in
       components.schemas.Error, served as application/json: a handler's, the
       authentication middleware's (401 unauthorized, 403 forbidden /
       mfa_required / password_change_required / insufficient_scope /
-      session_required) and the router's (404 not_found, 405
+      session_required) and the router's (404 no_such_route, 405
       method_not_allowed). A JSON-RPC error inside an MCP tool result is MCP's
-      own shape and is not this.
+      own shape and is not this. Five answers are plain text and say so on their
+      operations: the SAML assertion consumer's 403, the SAML hand-over and
+      login-request failures, and the 404 for a missing logo or site icon file.
     - Any operation may answer 500 internal_error ("an internal error
       occurred"); it is listed only where a handler has a 5xx of its own. A
       handler that panics is answered the same way (the panic is logged, never
       sent), unless the response had already begun.
-    - An unknown path is 404 not_found ("no such route"), and a known path
+    - An unknown path is 404 no_such_route ("no such route"; not_found is
+      reserved for a thing that was named and is not there), and a known path
       with the wrong method is 405 method_not_allowed, but only for a caller
       that the enclosing group of routes admits. Under /api/v1/admin,
       /api/v1/tickets, /api/v1/me and /api/v1/groups the group's own checks
@@ -736,12 +743,10 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           description: >-
-            Either no session (unauthorized, text/plain, from the auth middleware)
+            Either no session (unauthorized, from the auth middleware)
             or a code that does not match (invalid_mfa_code, application/json,
             from the handler).
           content:
-            text/plain:
-              schema: {$ref: '#/components/schemas/Error'}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '403':
@@ -801,14 +806,12 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '401':
           description: >-
-            Either no session (unauthorized, text/plain, from the auth middleware)
+            Either no session (unauthorized, from the auth middleware)
             or an answer that did not verify, including a body that is not JSON
             (assertion_refused, application/json, from the handler), or a key whose
             sign count did not advance (passkey_suspect, application/json): the
             sessions of the account have all been ended.
           content:
-            text/plain:
-              schema: {$ref: '#/components/schemas/Error'}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '403':
@@ -1495,7 +1498,7 @@ paths:
         '401':
           description: >-
             Nobody is signed in and guest submission is off (unauthorized). Sent as
-            application/json, unlike the text/plain 401 of other operations.
+            application/json, like every other refusal.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -2867,13 +2870,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Two sources. The authentication middleware refuses with text/plain: forbidden (a
+            Two sources. The authentication middleware refuses with the JSON envelope: forbidden (a
             requester), mfa_required, session_required (a machine credential). The handler
             refuses with application/json: api_keys_not_allowed, for staff while
             staff_can_create_api_keys is off.
           content:
-            text/plain:
-              schema: {$ref: '#/components/schemas/Error'}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
   /api/v1/me/api-keys/scopes:
@@ -3071,13 +3072,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Two sources. The authentication middleware refuses a machine credential with session_required, as
-            text/plain. mfa_required, as application/json, when the account already has a second factor (TOTP
+            Two sources. The authentication middleware refuses a machine credential with session_required.
+            mfa_required, when the account already has a second factor (TOTP
             or a passkey) and this session has not proved one. mfa_already_enrolled, as application/json, is
             the same refusal reached by a narrow race and is rarely seen.
           content:
-            text/plain:
-              schema: {$ref: '#/components/schemas/Error'}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
@@ -3126,12 +3125,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Two sources. The authentication middleware refuses a machine credential with session_required, as
-            text/plain. mfa_required, as application/json, when the account already has a second factor and
+            Two sources. The authentication middleware refuses a machine credential with session_required.
+            mfa_required, when the account already has a second factor and
             this session has not proved one, including one gained while the enrolment was pending.
           content:
-            text/plain:
-              schema: {$ref: '#/components/schemas/Error'}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
@@ -3227,14 +3224,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Three sources. The authentication middleware refuses a machine credential with session_required, as
-            text/plain. mfa_required, as application/json, when the account already has a second factor and
+            Three sources. The authentication middleware refuses a machine credential with session_required.
+            mfa_required, when the account already has a second factor and
             this session has not proved one. passkey_required, as application/json, when the sign-in owes a
             passkey the account already holds (the role is in passkey_required_roles): that session must use
             the key it has, and can neither add a passkey nor remove one until it has.
           content:
-            text/plain:
-              schema: {$ref: '#/components/schemas/Error'}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
@@ -3282,14 +3277,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Three sources. The authentication middleware refuses a machine credential with session_required, as
-            text/plain. mfa_required, as application/json, when the account already has a second factor and
+            Three sources. The authentication middleware refuses a machine credential with session_required.
+            mfa_required, when the account already has a second factor and
             this session has not proved one. passkey_required, as application/json, when the sign-in owes a
             passkey the account already holds (the role is in passkey_required_roles): that session must use
             the key it has, and can neither add a passkey nor remove one until it has.
           content:
-            text/plain:
-              schema: {$ref: '#/components/schemas/Error'}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
@@ -3327,14 +3320,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Three sources. The authentication middleware refuses a machine credential with session_required, as
-            text/plain. mfa_required, as application/json, when the account already has a second factor and
+            Three sources. The authentication middleware refuses a machine credential with session_required.
+            mfa_required, when the account already has a second factor and
             this session has not proved one. passkey_required, as application/json, when the sign-in owes a
             passkey the account already holds (the role is in passkey_required_roles): that session must use
             the key it has, and can neither add a passkey nor remove one until it has.
           content:
-            text/plain:
-              schema: {$ref: '#/components/schemas/Error'}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
@@ -3393,9 +3384,9 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '401':
-          description: No session (unauthorized, text/plain, from the auth middleware).
+          description: No session (unauthorized, from the auth middleware).
           content:
-            text/plain:
+            application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '403':
           $ref: '#/components/responses/Forbidden'
@@ -4041,7 +4032,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain): the role or MFA or scope check
+            Refused by the middleware: the role or MFA or scope check
             failed. Or refused by the handler (application/json, `forbidden`):
             users cannot list group tickets; `<param> is not available to requesters`
             for a staff-only filter; `item_id is not available to this account` (or `type_id ...`)
@@ -4052,9 +4043,6 @@ paths:
             `insufficient_scope` (application/json): `requester` from an API key or OAuth
             client that does not carry the requester_search:read scope.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -4271,16 +4259,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain). Or, from the handler
+            Refused by the middleware. Or, from the handler
             (application/json): `user_identity_required`, for a credential
             that arrives with no user behind it. An OAuth client always has one,
             its service user, so it is not refused this way. Or `forbidden`:
             reporter_user_id or reporter_email was sent by a caller who is not
             staff or an administrator.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -4489,7 +4474,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -4558,16 +4543,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain). Or, from the handler
+            Refused by the middleware. Or, from the handler
             (application/json): `forbidden` for a reporting user changing the
             status, assigning, reclassifying or changing the priority, and for
             anyone but an administrator setting the status to Closed;
             `user_identity_required` for a credential with no user behind it (not
             an OAuth client, which acts as its service user).
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -4618,7 +4600,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -4671,7 +4653,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. Of the text/plain 403s from the auth
+        visible but the action is refused. Of the 403s from the auth
         middleware, mfa_required and insufficient_scope are decided before the
         ticket is looked up and say nothing about it; the role refusal
         (forbidden) is decided after it.
@@ -4701,7 +4683,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. Of the text/plain 403s from the auth
+        visible but the action is refused. Of the 403s from the auth
         middleware, mfa_required and insufficient_scope are decided before the
         ticket is looked up and say nothing about it; the role refusal
         (forbidden) is decided after it.
@@ -4737,7 +4719,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. Of the text/plain 403s from the auth
+        visible but the action is refused. Of the 403s from the auth
         middleware, mfa_required and insufficient_scope are decided before the
         ticket is looked up and say nothing about it; the role refusal
         (forbidden) is decided after it.
@@ -4802,7 +4784,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. Of the text/plain 403s from the auth
+        visible but the action is refused. Of the 403s from the auth
         middleware, mfa_required and insufficient_scope are decided before the
         ticket is looked up and say nothing about it; the role refusal
         (forbidden) is decided after it.
@@ -4848,7 +4830,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. Of the text/plain 403s from the auth
+        visible but the action is refused. Of the 403s from the auth
         middleware, mfa_required and insufficient_scope are decided before the
         ticket is looked up and say nothing about it; the role refusal
         (forbidden) is decided after it.
@@ -4888,7 +4870,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. Of the text/plain 403s from the auth
+        visible but the action is refused. Of the 403s from the auth
         middleware, mfa_required and insufficient_scope are decided before the
         ticket is looked up and say nothing about it; the role refusal
         (forbidden) is decided after it.
@@ -4938,7 +4920,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -4960,14 +4942,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain). Or, from the handler
+            Refused by the middleware. Or, from the handler
             (application/json): `forbidden`, "only admins can close tickets", for
             anyone who is not an administrator, an OAuth client included;
             `user_identity_required` for a credential with no user behind it.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -4985,7 +4964,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5045,7 +5024,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5126,7 +5105,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5157,14 +5136,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain). Or, from the handler
+            Refused by the middleware. Or, from the handler
             (application/json): `user_identity_required` for a credential with no
             user behind it; or `forbidden` for a reporting user who did not report
             the ticket.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -5199,7 +5175,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5238,7 +5214,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5290,7 +5266,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5344,14 +5320,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain). Or, from the handler
+            Refused by the middleware. Or, from the handler
             (application/json): `user_identity_required` for a credential with no
             user behind it, or `forbidden` for a reporting user using
             resolve_as_duplicate.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -5399,7 +5372,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5425,12 +5398,9 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain). Or, from the handler
+            Refused by the middleware. Or, from the handler
             (application/json), `forbidden`: only staff can remove a ticket link.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -5459,7 +5429,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5487,14 +5457,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain). Or, from the handler
+            Refused by the middleware. Or, from the handler
             (application/json): `forbidden`, "users cannot directly reopen
             tickets", for a reporting user; `user_identity_required` for a
             credential with no user behind it.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -5522,7 +5489,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5576,7 +5543,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5628,14 +5595,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain). Or, from the handler
+            Refused by the middleware. Or, from the handler
             (application/json): `forbidden`, "only staff can post internal notes",
             for a reporting user; `user_identity_required` for a credential with
             no user behind it.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -5669,7 +5633,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. The text/plain 403s from the auth
+        visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
       tags: ['Tickets']
@@ -5707,14 +5671,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain). Or, from the handler
+            Refused by the middleware. Or, from the handler
             (application/json): `forbidden` for a reporting user (message "you do
             not have permission to perform this action"); `user_identity_required`
             for a credential with no user behind it.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -5741,7 +5702,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. Of the text/plain 403s from the auth
+        visible but the action is refused. Of the 403s from the auth
         middleware, mfa_required and insufficient_scope are decided before the
         ticket is looked up and say nothing about it; the role refusal
         (forbidden) is decided after it.
@@ -5790,7 +5751,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. Of the text/plain 403s from the auth
+        visible but the action is refused. Of the 403s from the auth
         middleware, mfa_required and insufficient_scope are decided before the
         ticket is looked up and say nothing about it; the role refusal
         (forbidden) is decided after it.
@@ -5830,12 +5791,9 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware (text/plain). Or, from the handler
+            Refused by the middleware. Or, from the handler
             (application/json), `tag_deleted`: the named tag has been deactivated.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -5870,7 +5828,7 @@ paths:
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
-        visible but the action is refused. Of the text/plain 403s from the auth
+        visible but the action is refused. Of the 403s from the auth
         middleware, mfa_required and insufficient_scope are decided before the
         ticket is looked up and say nothing about it; the role refusal
         (forbidden) is decided after it.
@@ -6519,14 +6477,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the authentication middleware (text/plain): forbidden (role),
+            Refused by the authentication middleware: forbidden (role),
             mfa_required (session without its second factor), insufficient_scope
             (the key lacks settings:write). Or refused by the handler (JSON):
             session_required, when a machine credential sends a session-only key.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -7256,13 +7211,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the authentication middleware (text/plain): mfa_required,
+            Refused by the authentication middleware: mfa_required,
             insufficient_scope. Or refused by the handler (JSON): not_downloadable,
             when Sec-Fetch-Dest asks for a rendering context.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -7611,13 +7563,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            Two sources. The authentication middleware refuses with text/plain:
+            Two sources. The authentication middleware refuses with the JSON envelope:
             forbidden (role), mfa_required (second factor not passed) or
             session_required (an API key). Keys cannot create keys.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -8431,13 +8380,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            Two sources. The authentication middleware refuses with text/plain:
+            Two sources. The authentication middleware refuses with the JSON envelope:
             forbidden (role), mfa_required (second factor not passed) or
             session_required (an API key). Keys cannot create OAuth clients.
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -8908,13 +8854,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            The authentication middleware refuses with text/plain: forbidden (role),
+            The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed), insufficient_scope (an API key without the
             route's scope, which is checked first) or session_required (an API key).
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -9048,13 +8991,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            The authentication middleware refuses with text/plain: forbidden (role),
+            The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed), insufficient_scope (an API key without the
             route's scope, which is checked first) or session_required (an API key).
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -9120,13 +9060,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            The authentication middleware refuses with text/plain: forbidden (role),
+            The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed), insufficient_scope (an API key without the
             route's scope, which is checked first) or session_required (an API key).
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -9252,12 +9189,9 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            The authentication middleware refuses with text/plain: forbidden (role),
+            The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed) or session_required (an API key).
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -9340,13 +9274,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            The authentication middleware refuses with text/plain: forbidden (role),
+            The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed), insufficient_scope (an API key without the
             route's scope, which is checked first) or session_required (an API key).
           content:
-            text/plain:
-              schema:
-                $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
@@ -12056,13 +11987,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            Refused in two ways. The auth middleware refuses the caller as text/plain
+            Refused in two ways. The auth middleware refuses the caller
             with the JSON envelope (forbidden, mfa_required or insufficient_scope). The
             handler refuses a rename, or any active value, of a system status as
             application/json with code forbidden.
           content:
-            text/plain:
-              schema: {$ref: '#/components/schemas/Error'}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
@@ -12097,12 +12026,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            Refused in two ways. The auth middleware refuses the caller as text/plain
+            Refused in two ways. The auth middleware refuses the caller
             with the JSON envelope (forbidden, mfa_required or insufficient_scope). The
             handler refuses a system status as application/json with code forbidden.
           content:
-            text/plain:
-              schema: {$ref: '#/components/schemas/Error'}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '404':

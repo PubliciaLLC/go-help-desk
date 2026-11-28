@@ -13,6 +13,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -534,6 +535,18 @@ func TestCallerSentence(t *testing.T) {
 	}
 }
 
+// plainTextOps are the operations that answer in text/plain, by design: the
+// SAML library's own refusals (the assertion consumer's 403, the hand-over
+// read, the login request that could not be built) and the two files' 404s.
+// Every other error is the JSON envelope.
+var plainTextOps = map[string]bool{
+	"POST /api/v1/auth/saml/acs":        true,
+	"GET /api/v1/auth/saml/complete":    true,
+	"GET /api/v1/auth/saml/login":       true,
+	"GET /api/v1/logo":                  true,
+	"GET /api/v1/branding/icons/{file}": true,
+}
+
 func TestOpenAPISpec_IsWellFormed(t *testing.T) {
 	doc := loadSpec(t)
 	root := doc.root
@@ -579,6 +592,14 @@ func TestOpenAPISpec_IsWellFormed(t *testing.T) {
 			if _, ok := x["nullable"].(bool); ok {
 				fail("%s: nullable is OpenAPI 3.0; in 3.1 write type: [<type>, 'null']", at)
 			}
+			// C-11: an error is the envelope, as application/json. A
+			// text/plain content key is for the few answers that are plain
+			// text (plainTextOps), and those are not the Error schema.
+			if tp, ok := x["text/plain"].(map[string]any); ok {
+				if sc, _ := tp["schema"].(map[string]any); sc["$ref"] == "#/components/schemas/Error" {
+					fail("%s: text/plain with the Error schema: the envelope is application/json", at)
+				}
+			}
 			for k, c := range x {
 				walk(c, at+"/"+k)
 			}
@@ -608,6 +629,39 @@ func TestOpenAPISpec_IsWellFormed(t *testing.T) {
 			} else {
 				walk(c, p+" "+k)
 			}
+		}
+	}
+
+	// "text/plain" in prose only where an operation really answers in plain
+	// text. Everywhere else it is a stale sentence about the old middleware.
+	var mentions func(v any, at string)
+	mentions = func(v any, at string) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, c := range x {
+				if str, ok := c.(string); ok && (k == "description" || k == "summary") && strings.Contains(str, "text/plain") {
+					fail("%s: %s says text/plain; every error is the JSON envelope (only %s answer in plain text)", at, k, "the operations in plainTextOps")
+				}
+				mentions(c, at+"/"+k)
+			}
+		case map[any]any:
+			for k, c := range x {
+				mentions(c, fmt.Sprintf("%s/%v", at, k))
+			}
+		case []any:
+			for i, c := range x {
+				mentions(c, fmt.Sprintf("%s/%d", at, i))
+			}
+		}
+	}
+	for k, v := range root {
+		if k != "paths" {
+			mentions(v, "#/"+k)
+		}
+	}
+	for key, o := range doc.ops {
+		if !plainTextOps[key] {
+			mentions(o.op, o.String())
 		}
 	}
 
@@ -977,6 +1031,18 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
+		// C-11: a refusal from the authentication chain is the envelope,
+		// whatever the route and whatever the credential.
+		if !reached && (rec.Code == http.StatusUnauthorized || rec.Code == http.StatusForbidden) {
+			var env struct {
+				Error struct{ Code, Message string } `json:"error"`
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+				t.Errorf("%s %s: a %d from the middleware is served as %q, not application/json: %q", r.method, r.path, rec.Code, ct, rec.Body.String())
+			} else if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.Error.Code == "" {
+				t.Errorf("%s %s: a %d from the middleware is not the envelope: %q", r.method, r.path, rec.Code, rec.Body.String())
+			}
+		}
 		return reached, rec.Code
 	}
 	admits := func(header, value string) bool {

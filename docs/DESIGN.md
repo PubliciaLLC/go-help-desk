@@ -5795,7 +5795,7 @@ Everything else under `/api/v1` requires a session, API key or OAuth token, and 
 
 **Unknown settings keys.** `PATCH /admin/settings` accepts only the keys declared as `Key*` constants in `internal/domain/admin/settings.go` (`admin.KnownKeys()`, held equal to the constants by a test, with further tests that every key the settings pages send and every key a migration seeds is in it). A body with any other key is refused whole with `400 unknown_setting` naming the first such key (sorted), and nothing is written, the valid keys beside it included. A key ending in `_set` keeps its own `400 readonly_setting`. Before 1.3.0 any key was stored, so a typo answered 204 and changed nothing (#421).
 
-**Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 not_found`, a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy).
+**Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 no_such_route` (`not_found` is kept for a thing that was named and is not there, so a client may read it as "already gone"), a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy). The exceptions are listed there too (One error shape).
 
 **Settings dump and choice-list settings.** Six settings take one value from a fixed list: `closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_reputation_refresh`. `PATCH /admin/settings` refuses any other value, `null` and a non-string included. `GET /admin/settings` reports each one as the value in force, not the stored bytes. A stored value the `PATCH` would refuse (only a direct database edit can put one there) is reported as what the server does with it instead: `off`, `everywhere`, `refuse`, `refuse` and `biweekly` respectively. The exception is `attachment_scan_policy`, which is reported as unset, because an unrecognised scan policy follows the scanner address exactly as an unset one does. Echoing the stored value made every save on every tab fail until someone changed that one dropdown, because the settings page sent every setting on each save ([#383](https://github.com/PubliciaLLC/go-help-desk/issues/383)). The page now sends only the settings the operator changed ([#394](https://github.com/PubliciaLLC/go-help-desk/issues/394)), so a damaged value of any kind blocks only a save that changes it. The dump still reports the value in force, for clients that send it back whole. An unset setting stays absent from the dump.
 
@@ -6531,14 +6531,33 @@ longer write "invalid JSON" for every kind of failure:
 **3. One error shape (C-11).** `{"error":{"code","message"}}` as
 `application/json` for every HTTP-level refusal. The authentication middleware
 wrote that JSON with `http.Error`, as `text/plain`; it now writes through the
-same writer as the handlers (`internal/apierr`, which `server.Error` wraps). An
-unknown path under `/api/` (`/api/nope` as well as `/api/v1/nope`) is `404
-not_found` and a wrong method `405 method_not_allowed`; before, chi answered
-"404 page not found" in plain text and 405 with no body. chi does not hand a
-custom 405 handler the allowed methods, so the handler rebuilds `Allow` by
-asking the router which methods match the path, one line per method as before
-(`handler_tickets_allow_test.go` stays green). The SPA shell and static files
-are unchanged.
+same writer as the handlers (`internal/apierr`, which `server.Error` and MCP's
+writer wrap). An unknown path under `/api/` (`/api/nope` as well as
+`/api/v1/nope`) is `404 no_such_route` and a wrong method `405
+method_not_allowed`; before, chi answered "404 page not found" in plain text
+and 405 with no body. The router's 404 has its own code because `not_found`
+means a thing the caller named is not there, and a client may act on that: the
+SPA's delete helper treats `not_found` on a `DELETE` as "already gone" (#418),
+and a mistyped URL must not read as success. chi does not hand a custom 405
+handler the allowed methods, so the handler finds them by looking the path up,
+once per method, in a flat copy of the route table taken when the router is
+built (`allowProbe`). chi's own `Routes.Match` cannot be asked instead: at a
+mount point itself (`/tickets`, `/tickets/{id}`) it reports every method. The
+lookup uses `RawPath` when set, as chi routes on it, so `%2F` in a segment is
+one segment. One line per method as before (`handler_tickets_allow_test.go`
+stays green); a test walks the real router and checks `Allow` for every route.
+The SPA shell and static files are unchanged.
+
+*Exceptions, all deliberate.* The logo and site-icon file routes answer a missing
+file with `http.NotFound`, plain text (`handler_site_icon_test.go` pins it), so
+`/api/v1/branding/icons/` is a JSON 404 and `/api/v1/branding/icons/foo.png` is
+a text one. The SAML routes' refusals that the SAML library writes (the
+assertion consumer's `403 Forbidden`, the hand-over session, a login request
+that could not be built) are plain text. Each is marked on its operation in
+`openapi.yaml`, and a source-scan test (`TestNoPlainTextErrorWriters`) fails on
+any other `http.Error` or `http.NotFound` under `internal/server` and
+`internal/middleware`. MCP's own refusals use `apierr` too, the body that could
+not be read included; a JSON-RPC error inside a `200` is MCP's own shape.
 
 **Cache and transport headers (C-10).** `Cache-Control: no-store` on every
 `/api/`, `/mcp` and `/oauth/` response unless the handler sets its own, and HSTS
@@ -7079,7 +7098,13 @@ clients, RFC 6749's error shape, its own CORS), not by new cases here.
 - A bad `limit` or `offset` is `400`, not the first page. `GET /admin/users`
   without `page` answers 50 with `X-Total-Count`.
 - Errors from the authentication middleware are `application/json`, and an
-  unknown path's 404 is JSON.
+  unknown path's 404 is JSON with the code `no_such_route`.
+- A `405` now has a JSON body (`method_not_allowed`) as well as its `Allow`
+  header, which still lists one line per method.
+- A JSON body over 1 MiB is `413 request_too_large`, not `400`; the first routes
+  to say so are the two tag routes, and the decoder change brings the rest.
+- Adding a tag to a ticket answers `500 internal_error` for a failure that is not
+  the caller's, not `500 add_failed` with the database's message.
 - Keys can no longer write settings or statuses, upload a logo or icon, delete
   OAuth clients, install plugins, list a person's passkeys, re-check reputation,
   or create or edit webhooks; the catalogue needs `tickets:read`; redelivery

@@ -38,6 +38,7 @@ import (
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
@@ -499,8 +500,9 @@ func limitBody(w http.ResponseWriter, r *http.Request) bool {
 	_, err := buf.ReadFrom(io.LimitReader(r.Body, MaxRequestBody+1))
 	body := buf.Bytes()
 	if err != nil {
-		// A client that hung up mid-body: nothing to answer.
-		http.Error(w, "bad request", http.StatusBadRequest)
+		// A client that hung up mid-body is unlikely to read this, but the
+		// answer is still the envelope: nothing under /mcp is plain text.
+		apierr.Write(w, http.StatusBadRequest, "bad_request", "the request body could not be read")
 		return false
 	}
 	if len(body) > MaxRequestBody {
@@ -511,27 +513,18 @@ func limitBody(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// writeError uses the REST API's envelope ({"error":{"code","message"}}).
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"error": map[string]string{"code": code, "message": message},
-	})
-}
-
 func writeTooLarge(w http.ResponseWriter) {
 	// The body is not drained; closing the connection is how the client learns
 	// to stop sending it.
 	w.Header().Set("Connection", "close")
-	writeError(w, http.StatusRequestEntityTooLarge, "request_too_large",
+	apierr.Write(w, http.StatusRequestEntityTooLarge, "request_too_large",
 		"MCP request body exceeds the 1 MiB limit")
 }
 
 // writeSessionRefused is the one answer for an unknown, closed, missing or
 // someone else's sessionId, so it cannot be used to learn which ids exist.
 func writeSessionRefused(w http.ResponseWriter) {
-	writeError(w, http.StatusForbidden, "forbidden", "session not available to this caller")
+	apierr.Write(w, http.StatusForbidden, "forbidden", "session not available to this caller")
 }
 
 // sessionOwner is who opened an SSE stream: the account and the credential it

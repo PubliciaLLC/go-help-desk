@@ -148,7 +148,7 @@ func isTooLarge(err error) bool {
 // is named; the rest is "invalid JSON".
 func refuseJSON(w http.ResponseWriter, err error) bool {
 	if isTooLarge(err) {
-		Error(w, http.StatusRequestEntityTooLarge, "request_too_large", "the request body is larger than 1 MiB")
+		Error(w, http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("the request body is larger than %d MiB", maxJSONBody>>20))
 		return false
 	}
 	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
