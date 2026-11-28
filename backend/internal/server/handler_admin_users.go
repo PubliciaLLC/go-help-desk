@@ -39,13 +39,14 @@ type adminUserSummary struct {
 	// ServiceAccount: the identity an OAuth client acts as. Listed here so an
 	// administrator can rename it, give it groups and switch it off, and
 	// badged "Service" because it can never sign in.
+	//
+	// No appearance choice (#709) is shown here: it is the person's own, no
+	// administrator route writes it, and an administrator has no use for it
+	// (B-01, TestAdminUserView_HasNoTheme). GET /me carries it.
 	ServiceAccount bool      `json:"service_account"`
 	MFAEnabled     bool      `json:"mfa_enabled"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
-	// Theme is the person's own appearance choice (#709), shown read-only: no
-	// administrator route writes it.
-	Theme user.Theme `json:"theme"`
 }
 
 // adminUserDetail extends the summary with group memberships.
@@ -102,7 +103,6 @@ func toAdminSummary(u user.User) adminUserSummary {
 		MFAEnabled:     u.MFAEnabled,
 		CreatedAt:      u.CreatedAt,
 		UpdatedAt:      u.UpdatedAt,
-		Theme:          u.Theme,
 	}
 }
 
@@ -316,7 +316,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	emailUnchanged := body.Email != nil && strings.TrimSpace(*body.Email) == target.Email
+	emailUnchanged := body.Email != nil && strings.EqualFold(strings.TrimSpace(*body.Email), target.Email)
 	if emailErr != nil && !emailUnchanged {
 		handleError(w, emailErr)
 		return
@@ -407,6 +407,20 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A fresh proof for what changes who can sign in as this account or how
+	// (C-02): a new role or address, an MFA reset, re-enabling. Not for a
+	// rename and not for disabling, which only ever removes access. Asked last
+	// of the refusals and before the first write, so a body that mixes a rename
+	// with a role change does neither, and the request is never half done and
+	// answered twice. The route has already refused a machine credential;
+	// RecentAuthOrRefuse refuses one too, so this does not rest on it.
+	roleChanges := body.Role != nil && user.Role(*body.Role) != target.Role
+	reEnables := body.Disabled != nil && !*body.Disabled && target.Disabled
+	if (roleChanges || (body.Email != nil && !emailUnchanged) || body.ResetMFA || reEnables) &&
+		!authmw.RecentAuthOrRefuse(w, r, time.Now) {
+		return
+	}
+
 	// Disable/enable toggle (processed before any profile update).
 	if body.Disabled != nil {
 		if *body.Disabled {
@@ -423,7 +437,11 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 				handleError(w, err)
 				return
 			}
-		} else {
+		} else if reEnables {
+			// Only what the proof check above was made for. Enable ran for any
+			// disabled:false before, so a body that asked for nothing (the
+			// account read as enabled) could still undo a disable that landed
+			// between that read and this write, with no proof.
 			if err := s.users.Enable(r.Context(), id); err != nil {
 				handleError(w, err)
 				return
@@ -491,7 +509,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		// goes through the statement that checks and writes together. Folding
 		// it into the general update would put the guard back in front of the
 		// write, which is where it lost.
-		roleChanged := body.Role != nil && user.Role(*body.Role) != originalRole
+		//
+		// And only when the row the proof check was made on said the role
+		// changes too (roleChanges): the second read can differ from the
+		// first when another request lands between them, and a role written
+		// because THIS read differed is a role nobody was asked to prove.
+		roleChanged := roleChanges && user.Role(*body.Role) != originalRole
 		if roleChanged {
 			if err := s.users.SetRole(r.Context(), id, user.Role(*body.Role), actorIDOf(r)); err != nil {
 				handleError(w, err)

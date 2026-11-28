@@ -53,7 +53,7 @@ func TestDeletedOAuthClient_TokenStopsWorking(t *testing.T) {
 	}
 	require.NotEmpty(t, id, "created client should be listed")
 
-	resp = h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+id, nil)
+	resp = h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+id, nil)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 	// The token is still cryptographically valid and unexpired. It must not work.

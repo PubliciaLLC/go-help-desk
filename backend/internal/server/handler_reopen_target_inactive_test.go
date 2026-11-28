@@ -43,7 +43,7 @@ func retiredReopenTarget(t *testing.T, h *harness, active bool) string {
 	id := mkStatus(t, h, retiredTarget)
 	require.NoError(t, h.adminSvc.SetString(context.Background(), admin.KeyReopenTargetStatusName, retiredTarget))
 	if !active {
-		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+id, map[string]any{"active": false})
+		res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+id, map[string]any{"active": false})
 		res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)
 	}
@@ -146,10 +146,10 @@ func TestReopenTarget_DeactivatingTheTargetWarnsInTheResponse(t *testing.T) {
 	target := retiredReopenTarget(t, h, true)
 	other := mkStatus(t, h, "Something else")
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+other, map[string]any{"active": false})
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+other, map[string]any{"active": false})
 	require.Nil(t, respMap(t, res)["warning"], "deactivating a status that is not the target says nothing")
 
-	res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+target, map[string]any{"active": false})
+	res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+target, map[string]any{"active": false})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	got := respMap(t, res)
 	require.Equal(t, false, got["active"], "the status itself still comes back at the top level")
@@ -168,7 +168,7 @@ func TestReopenTarget_WarningCheckFailingDoesNotFailASavedStatus(t *testing.T) {
 	id := retiredReopenTarget(t, h, true)
 	h.srv.FailReopenTargetCheckForTest()
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+id, map[string]any{"active": false})
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+id, map[string]any{"active": false})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	got := respMap(t, res)
 	require.Equal(t, false, got["active"], "the change was saved and is returned")

@@ -219,7 +219,7 @@ func TestWebhook_URLChangeAsksForFreshProof(t *testing.T) {
 	for name, body := range map[string]map[string]any{
 		"events only":            {"events": []string{"ticket.closed"}},
 		"enabled only":           {"enabled": false},
-		"the address, unchanged": {"url": stored, "enabled": true},
+		"the address, unchanged": {"url": stored, "enabled": false},
 	} {
 		res, b = stale.send(t, http.MethodPatch, path, body)
 		require.Equal(t, http.StatusOK, res.StatusCode, "%s: %s", name, b)
@@ -229,6 +229,35 @@ func TestWebhook_URLChangeAsksForFreshProof(t *testing.T) {
 	res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode, "a fresh session may re-point it")
 	require.Equal(t, "https://8.8.8.8/elsewhere", h.hook(t, id).URL)
+}
+
+// Turning a hook that a person switched off back on re-opens a channel the way
+// reapprove does, so it asks too; switching one off never does.
+func TestWebhook_EnablingADisabledHookAsksForFreshProof(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	id := h.seedHookWithURL(t, "https://8.8.8.8/hook", nil)
+	path := hooksPath + "/" + id.String()
+	stale := h.staleAdmin(t)
+
+	res, b := stale.send(t, http.MethodPatch, path, map[string]any{"enabled": false})
+	require.Equal(t, http.StatusOK, res.StatusCode, "a stale session may switch a hook off: %s", b)
+	require.False(t, h.hook(t, id).Enabled)
+
+	res, b = stale.send(t, http.MethodPatch, path, map[string]any{"enabled": true, "events": []string{"ticket.closed"}})
+	require.Equal(t, http.StatusForbidden, res.StatusCode, string(b))
+	require.Equal(t, "reauth_required", errCode(t, b))
+	got := h.hook(t, id)
+	require.False(t, got.Enabled, "a refused edit changes nothing")
+	require.Equal(t, []string{"ticket.created"}, got.Events, "nor does the rest of the body")
+
+	res = h.doAsAdminSession(t, http.MethodPatch, path, map[string]any{"enabled": true})
+	res.Body.Close()
+	require.Equal(t, http.StatusOK, res.StatusCode, "a fresh session may turn it on")
+	require.True(t, h.hook(t, id).Enabled)
+
+	res, b = stale.send(t, http.MethodPatch, path, map[string]any{"enabled": true})
+	require.Equal(t, http.StatusOK, res.StatusCode, "enabled:true on a hook that is on asks nothing: %s", b)
 }
 
 func TestWebhook_SecretMinimum(t *testing.T) {

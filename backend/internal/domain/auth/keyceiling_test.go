@@ -49,3 +49,28 @@ func TestKeyInsertRefusals_AreToldApartThroughWrapping(t *testing.T) {
 	}
 	require.Contains(t, auth.ErrTooManyKeys.Error(), strconv.Itoa(auth.MaxKeysPerAccount))
 }
+
+// settings:write is accepted and not offered (the users:write precedent): no
+// route a key can reach asks for it since 1.3.0, so offering it handed out a
+// second label for settings:read that looked like more. A key that already
+// holds it keeps working; nobody can be given a new one.
+func TestSettingsWrite_IsAcceptedButNotOffered(t *testing.T) {
+	const sw = "settings:write"
+	has := func(scopes []auth.Scope) bool {
+		for _, s := range scopes {
+			if s.String() == sw {
+				return true
+			}
+		}
+		return false
+	}
+	require.False(t, has(auth.All()), "the catalogue does not offer it")
+	require.False(t, has(auth.ScopesForRole("admin")), "nor to an administrator's key")
+	require.NotContains(t, auth.KeyCeiling(user.RoleAdmin), sw)
+	require.Error(t, auth.WithinRole("admin", []string{sw}), "so a new key cannot carry it")
+	require.Contains(t, auth.KeyCeiling(user.RoleAdmin), "settings:read", "reading is still offered")
+
+	// Stored keys: still parsed, still read.
+	require.NoError(t, auth.ValidateScopes([]string{sw}))
+	require.True(t, auth.Allows([]string{sw}, auth.Scope{Resource: auth.ResourceSettings, Action: auth.ActionRead}), "write still implies read")
+}

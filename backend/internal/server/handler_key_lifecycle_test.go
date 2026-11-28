@@ -190,7 +190,7 @@ func TestKeyLifecycle_AdminToStaffKeepsOnlyWhatStaffMayHold(t *testing.T) {
 	require.NoError(t, err)
 	mine := h.sessionOf(t, target)
 	staffKey := h.mintMine(t, mine, "tickets:read")
-	adminKey := h.mintMine(t, mine, "settings:write")
+	adminKey := h.mintMine(t, mine, "settings:read")
 	require.Equal(t, 2, h.keyCount(t, target.ID))
 
 	res := h.doSession(t, h.session(t, asAdmin), http.MethodPatch, "/api/v1/admin/users/"+target.ID.String(), map[string]any{"role": "staff"})

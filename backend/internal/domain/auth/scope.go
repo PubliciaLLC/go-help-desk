@@ -100,14 +100,22 @@ func writable(resource string) bool {
 }
 
 // offeredWritable reports whether the catalogue and the pickers offer a write
-// scope for a resource. users:write is not offered: keys can't write users
-// (2026-10-16), so it opens nothing to a key. ParseScope still accepts it, so a
-// stored key or a script that names it keeps working.
-func offeredWritable(resource string) bool { return writable(resource) && resource != ResourceUsers }
+// scope for a resource. Two are not offered, and ParseScope still accepts
+// both, so a stored key or a script that names one keeps working:
+//
+//   - users:write: keys can't write users (2026-10-16), so it opens nothing to
+//     a key.
+//   - settings:write: since 1.3.0 no setting, logo, icon or status is
+//     machine-writable (C-04, R-4), so no route a key can reach asks for it.
+//     It was a second label for settings:read that looked like more. A key
+//     that holds it reads settings, as write has always implied read.
+func offeredWritable(resource string) bool {
+	return writable(resource) && resource != ResourceUsers && resource != ResourceSettings
+}
 
 // All returns every scope the catalogue offers, for the admin UI's picker.
 // Every one of them is also valid to ParseScope; the reverse is not quite true
-// (users:write is accepted but no longer offered).
+// (users:write and settings:write are accepted but no longer offered).
 func All() []Scope {
 	out := make([]Scope, 0, len(resources)*2)
 	for _, r := range resources {

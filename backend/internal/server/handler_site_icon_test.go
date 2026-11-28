@@ -134,11 +134,12 @@ func (h *harness) serve(req *http.Request) *http.Response {
 	return rr.Result()
 }
 
-// uploadIcon posts as the administrator.
+// uploadIcon posts as the administrator's session (the icon routes refuse a
+// key since 1.3.0: TestIconRoutes_RefuseKeys).
 func (h *harness) uploadIcon(t *testing.T, u iconUpload) *http.Response {
 	t.Helper()
 	req := iconRequest(t, http.MethodPost, "/api/v1/admin/settings/icon", u)
-	req.Header.Set("Authorization", "ApiKey "+h.adminKey)
+	req.Header.Set("Cookie", h.session(t, asAdmin))
 	return h.serve(req)
 }
 
@@ -494,7 +495,7 @@ func TestUploadSiteIcon_Refusals(t *testing.T) {
 	t.Run("not multipart", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/settings/icon", strings.NewReader("icon=1"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", "ApiKey "+h.adminKey)
+		req.Header.Set("Cookie", h.session(t, asAdmin))
 		status, code, _ := readAPIError(t, h.serve(req))
 		require.Equal(t, 400, status)
 		require.Equal(t, "invalid_form", code)
@@ -531,7 +532,7 @@ func TestUploadSiteIcon_DecompressionBombNeverDecodes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			require.Less(t, len(data), 1<<10, "the attack is that the file is small")
 			req := iconRequest(t, http.MethodPost, "/api/v1/admin/settings/icon", newIconUpload(data))
-			req.Header.Set("Authorization", "ApiKey "+h.adminKey)
+			req.Header.Set("Cookie", h.session(t, asAdmin))
 
 			runtime.GC()
 			var before, after runtime.MemStats
@@ -573,7 +574,7 @@ func TestUploadSiteIcon_LargestAcceptedImageStaysInTheSlotBudget(t *testing.T) {
 	img = nil
 	require.Less(t, len(data), siteicon.MaxUploadBytes, "the fixture must be an acceptable upload")
 	req := iconRequest(t, http.MethodPost, "/api/v1/admin/settings/icon", newIconUpload(data))
-	req.Header.Set("Authorization", "ApiKey "+h.adminKey)
+	req.Header.Set("Cookie", h.session(t, asAdmin))
 
 	defer debug.SetGCPercent(debug.SetGCPercent(5))
 	runtime.GC()
@@ -623,7 +624,7 @@ func TestUploadSiteIcon_Background(t *testing.T) {
 	require.Equal(t, "#aabbcc", st.Background)
 
 	// After the icon is removed, the default again.
-	res := h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/settings/icon", nil)
+	res := h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/settings/icon", nil)
 	res.Body.Close()
 	st = readStatus(t, h.uploadIcon(t, newIconUpload(src)))
 	require.Equal(t, "#ffffff", st.Background)
@@ -751,7 +752,7 @@ func TestSiteIconRoutes_Unknown(t *testing.T) {
 
 func (h *harness) patchIcon(t *testing.T, body any) *http.Response {
 	t.Helper()
-	return h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings/icon", body)
+	return h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/settings/icon", body)
 }
 
 func TestUpdateSiteIconBackground(t *testing.T) {
@@ -815,7 +816,7 @@ func TestUpdateSiteIconBackground(t *testing.T) {
 		require.Equal(t, "invalid_background", code, name)
 	}
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/settings/icon", strings.NewReader("{not json"))
-	req.Header.Set("Authorization", "ApiKey "+h.adminKey)
+	req.Header.Set("Cookie", h.session(t, asAdmin))
 	req.Header.Set("Content-Type", "application/json")
 	status, code, _ = readAPIError(t, h.serve(req))
 	require.Equal(t, http.StatusBadRequest, status)
@@ -836,7 +837,7 @@ func TestDeleteSiteIcon(t *testing.T) {
 	defer cleanup()
 
 	del := func() *http.Response {
-		res := h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/settings/icon", nil)
+		res := h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/settings/icon", nil)
 		res.Body.Close()
 		return res
 	}
@@ -909,7 +910,11 @@ func TestSiteIconAdmin_Auth(t *testing.T) {
 				req.Header.Set("Content-Type", "application/json")
 			}
 		}
-		if key != "" {
+		switch key {
+		case "":
+		case "session:admin":
+			req.Header.Set("Cookie", h.session(t, asAdmin))
+		default:
 			h.authorize(t, req, key)
 		}
 		return h.serve(req)
@@ -929,12 +934,22 @@ func TestSiteIconAdmin_Auth(t *testing.T) {
 	}
 	require.False(t, h.iconStatus(t).Set, "none of the refused calls wrote anything")
 
-	// An administrator's API key with the settings scope is allowed all four,
-	// as it is for the logo.
-	for _, name := range []string{"POST", "GET", "PATCH", "DELETE"} {
+	// An administrator's API key with the settings scope reads the icon and
+	// writes nothing: the three writes are session only since 1.3.0 (C-04), as
+	// the logo's are. The administrator's session is allowed all four.
+	res := send(calls["GET"], h.adminKey)
+	res.Body.Close()
+	require.Less(t, res.StatusCode, 300, "GET with a key")
+	for _, name := range []string{"POST", "PATCH", "DELETE"} {
 		res := send(calls[name], h.adminKey)
+		b := readAll(t, res)
+		require.Equal(t, http.StatusForbidden, res.StatusCode, name)
+		require.Equal(t, "session_required", errCodeOf(t, b), name)
+	}
+	for _, name := range []string{"POST", "GET", "PATCH", "DELETE"} {
+		res := send(calls[name], "session:admin")
 		res.Body.Close()
-		require.Less(t, res.StatusCode, 300, name)
+		require.Less(t, res.StatusCode, 300, name+" with the administrator's session")
 	}
 }
 

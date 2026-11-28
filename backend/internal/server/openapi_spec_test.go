@@ -970,6 +970,9 @@ type routeAuth struct {
 	// (RequireRecentAuth). Measured from the router, for x-ghd-step-up.
 	stepUp   bool
 	refusals map[int]bool
+	// stepUpAnswer is what the stale session was answered with: its status and
+	// the envelope's code. Empty when nothing was refused.
+	stepUpAnswer string
 }
 
 // Middleware the probe does not need to run: not authentication.
@@ -1015,6 +1018,10 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 			ra.ticketAccess = true
 		case strings.Contains(name, ".requireSignedInOrGuestsEnabled"):
 			ra.anonymousWhenGuests = true
+		// Runs: it asks a key for tickets:read and nobody else for anything
+		// (C-06), and uses nothing of the server it is a method of.
+		case strings.Contains(name, ".catalogueScope"):
+			chain = append(chain, m)
 		case strings.Contains(name, "internal/middleware.GuestAuth"):
 			ra.guest = true
 		case strings.Contains(name, "internal/middleware."):
@@ -1028,6 +1035,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 	}
 	// reach runs the chain and reports whether the sentinel was reached and,
 	// when it was not, the status the router answered with instead.
+	var lastAnswer string
 	reach := func(header, value string) (bool, int) {
 		reached := false
 		var h http.Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
@@ -1052,6 +1060,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 				t.Errorf("%s %s: a %d from the middleware is not the envelope: %q", r.method, r.path, rec.Code, rec.Body.String())
 			}
 		}
+		lastAnswer = fmt.Sprintf("%d %s", rec.Code, envelopeCode(rec.Body.Bytes()))
 		return reached, rec.Code
 	}
 	admits := func(header, value string) bool {
@@ -1102,6 +1111,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 			// spec has to document before R says which routes ask.
 			if ok, _ := reach("X-Probe-Session", string(role)+":mfa:stale"); !ok {
 				ra.stepUp = true
+				ra.stepUpAnswer = lastAnswer
 			}
 		}
 	}
@@ -1193,6 +1203,28 @@ func TestOpenAPISpec_AuthMatchesRouter(t *testing.T) {
 		refIs := func(code, name string) bool {
 			m, _ := resps[code].(map[string]any)
 			return m["$ref"] == responsesPrefix+name
+		}
+		// x-ghd-step-up (C-02): "always" where the router asks every session
+		// whose proof is stale (measured), "conditional" where the handler asks
+		// for some bodies (the table's mark; nothing in a middleware chain can
+		// see it), absent everywhere else. Both kinds say, in the 403, what the
+		// refusal is called.
+		gotStep, _ := o.op["x-ghd-step-up"].(string)
+		wantStep := ""
+		if rule, listed := routePolicy[key]; listed && rule.stepUp != stepUpNone {
+			wantStep = rule.stepUp.String()
+		}
+		if ra.stepUp {
+			wantStep = "always"
+		}
+		if gotStep != wantStep {
+			bad("x-ghd-step-up is %q; the router asks for a fresh proof: %q (always where a stale session is refused, conditional where the handler asks for some bodies, absent otherwise)", gotStep, wantStep)
+		}
+		if wantStep != "" {
+			r403, _ := resps["403"].(map[string]any)
+			if d, _ := r403["description"].(string); !strings.Contains(d, "reauth_required") {
+				bad("an operation that asks for a fresh proof must say in its 403 that the answer is reauth_required")
+			}
 		}
 		gated := !ra.public && !ra.guest
 		if gated && !has("401") {
@@ -1572,11 +1604,14 @@ func TestOpenAPISpec_TicketListViews(t *testing.T) {
 		if want := map[string]bool{"admin": true, "staff": true}; !reflect.DeepEqual(specEnum(items), want) {
 			fail("available_queue_roles items enum is %v, want admin and staff", specEnum(items))
 		}
-		if d, _ := p["description"].(string); !strings.Contains(d, "Session only.") {
-			fail("available_queue_roles description does not say Session only: %q", d)
+		// No "Session only" marker on a key: since 1.3.0 every setting is session only,
+		// said once on updateSettings and in SettingsValues, and a marker per key
+		// would claim a difference there is not.
+		if d, _ := p["description"].(string); strings.Contains(d, "Session only") {
+			fail("available_queue_roles description carries a per-key Session only marker, which is true of every key: %q", d)
 		}
 		if op := doc.ops["PATCH /api/v1/admin/settings"]; !strings.Contains(fmt.Sprint(op.op["description"]), "available_queue_roles") {
-			fail("%s does not list available_queue_roles among the session-only keys", op)
+			fail("%s does not describe available_queue_roles", op)
 		}
 	})
 }
@@ -1596,6 +1631,11 @@ func TestOpenAPISpec_JSONBodiesListTheDecodersRefusals(t *testing.T) {
 	ownReader := map[string]bool{
 		"POST /api/v1/me/passkeys/register/finish": true,
 		"POST /api/v1/auth/local/passkey/finish":   true,
+		// The token endpoint reads a form as well as JSON: 64 KiB for a form, 415
+		// for neither, so the shared responses (which name the JSON cap and
+		// application/json alone) would be wrong here. Its 413 and 415 are
+		// written inline and say so (H, review; R).
+		"POST /api/v1/auth/oauth/token": true,
 	}
 	checked := 0
 	for key, o := range doc.ops {
@@ -1650,5 +1690,68 @@ func TestOpenAPISpec_RequestBodyIsRequiredExceptOnThreeRoutes(t *testing.T) {
 	}
 	for key := range optional {
 		t.Errorf("%s is not an operation with a JSON body", key)
+	}
+}
+
+// envelopeCode is the code of an API error envelope, or "" for anything else.
+func envelopeCode(body []byte) string {
+	var env struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	if json.Unmarshal(body, &env) != nil {
+		return ""
+	}
+	return env.Error.Code
+}
+
+// The frame says what x-ghd-step-up means and what the refusals are called, so
+// a client author does not have to read the operations to learn the rule.
+func TestOpenAPISpec_StepUpAndOriginAreInTheFrame(t *testing.T) {
+	doc := loadSpec(t)
+	info, _ := doc.root["info"].(map[string]any)
+	d, _ := info["description"].(string)
+	for _, want := range []string{
+		"x-ghd-step-up", "reauth_required", "session_required", "POST /me/reauth",
+		"origin_not_allowed", "Retry-After", "user:<id>",
+	} {
+		if !strings.Contains(d, want) {
+			t.Errorf("%s: info.description does not mention %q", specFile, want)
+		}
+	}
+	// x-ghd-step-up takes two values and an operation carries it only on a route in the table.
+	for key, o := range doc.ops {
+		v, present := o.op["x-ghd-step-up"]
+		if !present {
+			continue
+		}
+		if s, _ := v.(string); s != "always" && s != "conditional" {
+			t.Errorf("%s: x-ghd-step-up is %v, not always or conditional", o, v)
+		}
+		if rule, ok := routePolicy[key]; ok && rule.stepUp == stepUpNone {
+			t.Errorf("%s: x-ghd-step-up is set but routePolicy has no step-up for it", o)
+		}
+	}
+}
+
+// B-01: the administrator's view of an account carries no appearance choice
+// (TestAdminUserView_HasNoTheme holds the handler); the spec must not promise
+// one either, as a required field or a property.
+func TestOpenAPISpec_AdminUserSummaryHasNoTheme(t *testing.T) {
+	doc := loadSpec(t)
+	comps, _ := doc.root["components"].(map[string]any)
+	schemas, _ := comps["schemas"].(map[string]any)
+	sum, _ := schemas["AdminUserSummary"].(map[string]any)
+	if sum == nil {
+		t.Fatal("components.schemas.AdminUserSummary is missing")
+	}
+	props, _ := sum["properties"].(map[string]any)
+	if _, ok := props["theme"]; ok {
+		t.Error("AdminUserSummary declares theme: the handler does not return it")
+	}
+	req, _ := sum["required"].([]any)
+	for _, r := range req {
+		if r == "theme" {
+			t.Error("AdminUserSummary requires theme: the handler does not return it")
+		}
 	}
 }

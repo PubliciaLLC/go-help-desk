@@ -5961,7 +5961,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 | `tags` | Tag administration |
 | `canned_responses` | Canned response templates |
 | `sla` | SLA policies |
-| `settings` | Instance settings, statuses, and SAML/OIDC configuration |
+| `settings` | Reading instance settings, statuses, and SAML/OIDC configuration. **Read only for keys:** since 1.3.0 no setting, logo, icon or status is machine-writable, so `settings:write` is no longer offered by the catalogue or the pickers, and a new key cannot carry it (`400 invalid_scope`). It still parses, so a stored key keeps working: write has always implied read, so such a key reads settings and writes nothing (owner ruling, review of WP-R) |
 | `plugins` | Plugin administration |
 | `webhooks` | Webhook subscriptions |
 | `credentials` | API keys and OAuth clients |
@@ -6198,7 +6198,8 @@ one is a permission decision with one switch and no per-user exceptions.
   proof, which can cost a prompt but never lets a change through. An edit that
   resends the URL as it is (the Webhooks page sends the whole form on every
   save) is no approval: it keeps the link, and a paused hook stays paused. So
-  does any other session edit (events, filter, enabled, secret). The decision
+  does any other session edit (events, filter, enabled, secret), except that
+  turning a switched-off hook on asks for the proof and leaves the link alone. The decision
   is made on the hook as it is when the change is written (the row is locked
   first), so an edit that raced with a re-point neither puts the old address
   back nor skips the proof. `POST /admin/webhooks/{id}/reapprove` (session only; it
@@ -6721,7 +6722,8 @@ ask: incident response must not wait for a prompt.
 - **Routes that ask for some bodies:** `PATCH /admin/users/{id}` when it changes
   `role` or `email`, sets `reset_mfa: true`, or sets `disabled: false`
   (re-enabling); not for a rename or for disabling. `PATCH /admin/webhooks/{id}`
-  when it changes `url`. `PATCH /admin/settings` when the body names a step-up
+  when it changes `url` or sends `enabled: true` for a hook that is switched
+  off (turning one back on re-opens a channel, as re-approving does). `PATCH /admin/settings` when the body names a step-up
   key (Settings, below). In OpenAPI these carry `x-ghd-step-up: conditional`
   and the description says which bodies; the always-ask routes carry
   `x-ghd-step-up: always`.
@@ -6964,7 +6966,8 @@ this one, decided here so each merge only adds its row:
 The icon branch's routes (`POST`, `PATCH` and `DELETE /admin/settings/icon`)
 are session-only like the logo's: `DenyMachineCredentials` is added to them in
 the merge of whichever of the two lands second, with a test that a
-`settings:write` key gets `403 session_required` on each.
+key that holds `settings:write` (one stored before the scope was retired; it is
+not offered) gets `403 session_required` on each.
 
 - **`site_logo_url` is server-kept.** Only the logo upload and delete write it.
   It accepted any `https` URL that the content security policy (`img-src 'self'
@@ -7020,17 +7023,25 @@ no row, when a row has no route, when the probe's answer differs from the
 row's class or scopes (a route wrongly placed in a public group is caught as a
 `public` answer on a non-`public` row), when a `machine` row admits a
 credential with no scope at all (rule 2) other than `GET /me`, and when an
-`always` row does not refuse a session whose proof is 16 minutes old. The
+`always` row does not refuse a session whose proof is 30 minutes old (twice the
+window, so no clock edge decides it). The
 `conditional` mark cannot be probed (the handler decides) and is held to the
 handler tests and to OpenAPI. `TestOpenAPISpec_AuthMatchesRouter` already holds
 each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table, as decided for
-1.3.0, is in the build contract; at the beta it is 189 routes, 117 of them
-machine-reachable, and after the rulings below 106.
+1.3.0, is in the build contract; at the beta it was 189 routes, 117 of them
+machine-reachable; with the rulings below and the routes merged since (the icon
+and branding routes, `PATCH /me/appearance`) it is 199 routes, 107 of them
+machine-reachable (the `machine` class). A route that fails the walk for having
+no row prints the line to paste, as the router measures it. The counts of
+`always` (17) and `conditional` (3) rows stay pinned in
+`TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
+class is already measured in both directions.
 
 Outside the walk, and so outside this table: the MCP mounts (`/mcp`,
 `/mcp/sse`, `/mcp/message`, on the bare mux; what each tool needs is the H3-H5
-tool table's), the SPA and static files, and `/health`. The OAuth
+tool table's) and the SPA and static files. `GET /health` is in the walk and has
+a `public` row. The OAuth
 authorization routes of H6 add their rows when they are built.
 
 Rulings this package makes on machine access:
@@ -7064,7 +7075,8 @@ Rulings this package makes on machine access:
   one could leave a `*` hook behind that keeps receiving every ticket event
   after the key is revoked (it would pause, but only once someone noticed).
   `POST /admin/webhooks` asks always; `PATCH /admin/webhooks/{id}` is refused
-  to machine credentials and asks a session when it changes `url`. Machine
+  to machine credentials and asks a session when it changes `url` or turns a
+  switched-off hook on. Machine
   credentials keep what does not open a channel: list and delivery history
   (`webhooks:read`), delete (`webhooks:write`), and redelivery, which resends
   ticket data to the existing address and so needs `tickets:read` as well as
@@ -7073,11 +7085,14 @@ Rulings this package makes on machine access:
   it and the pause rule. The handlers refuse a machine credential themselves
   (`403 session_required`, the same text as the route's), so the rule does not
   rest on the route table alone.
-- **Step-up covers the address only, deliberately.** A stale session can still
-  widen what an approved hook receives (events to `*`, clearing the filter),
-  switch it on (`enabled`) or change or clear its signing secret, because none
-  of those opens a channel to a new destination; the person re-proves when they
-  point it somewhere else. A new or changed secret is held to 16 characters
+- **Step-up covers the address and switching a hook back on** (owner decision,
+  review of WP-R). A stale session can still widen what an approved hook
+  receives (events to `*`, clearing the filter), switch it off, or change or
+  clear its signing secret, because none of those opens a channel to a new
+  destination; the person re-proves when they point it somewhere else or turn
+  a switched-off hook on again (`enabled: true` where the stored value is
+  false; `enabled: true` on a hook that is on asks nothing). Both decisions are
+  made on the locked row, in the write. A new or changed secret is held to 16 characters
   (`400 secret_too_short`), counted as characters; a blank one clears it.
 - **The address is a secret to a key.** For Slack, Teams and Discord the URL is
   the credential, and the code already treats it as one in audit (host only),
