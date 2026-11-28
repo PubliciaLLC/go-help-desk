@@ -414,10 +414,12 @@ func (f *fake) SpendCode(_ context.Context, codeHash string) (SpentCode, bool, e
 		t := f.now
 		r.codeUsed = &t
 		c := f.s.clients[r.clientID]
+		u := f.s.users[*r.userID]
 		return SpentCode{
 			GrantID: g.id, UserID: *r.userID, RedirectURI: r.redirectURI, RedirectSent: r.redirectSent,
 			CodeChallenge: *r.challenge, Resource: *r.resource, Scopes: r.scopes,
 			PublicClientID: c.ClientID, ClientRowID: c.ID,
+			Disabled: u.disabled, Deleted: u.deleted != nil, ServiceAccount: u.service,
 		}, true, nil
 	}
 	return SpentCode{}, false, nil

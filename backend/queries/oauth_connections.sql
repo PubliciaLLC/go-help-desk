@@ -82,11 +82,12 @@ RETURNING redirect_uri, state;
 -- name: SpendAuthorizationCode :one
 UPDATE oauth_authorization_requests r
 SET code_used_at = now()
-FROM oauth_grants g, oauth_public_clients c
+FROM oauth_grants g, oauth_public_clients c, users u
 WHERE r.code_hash = $1 AND r.code_used_at IS NULL AND r.code_expires_at > now()
-  AND g.id = r.grant_id AND c.id = r.client_id
+  AND g.id = r.grant_id AND c.id = r.client_id AND u.id = r.user_id
 RETURNING r.grant_id, r.user_id, r.redirect_uri, r.redirect_sent, r.code_challenge, r.resource, r.scopes,
-          c.client_id AS public_client_id, c.id AS client_row_id;
+          c.client_id AS public_client_id, c.id AS client_row_id,
+          u.disabled, u.deleted_at, u.service_account;
 
 -- name: ReplayedCodeGrant :one
 SELECT grant_id FROM oauth_authorization_requests WHERE code_hash = $1 AND code_used_at IS NOT NULL;

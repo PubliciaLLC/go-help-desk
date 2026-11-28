@@ -444,6 +444,26 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, grant, replayed)
 
+	t.Run("the owner's state is reported, not filtered", func(t *testing.T) {
+		require.False(t, got.Disabled || got.Deleted || got.ServiceAccount)
+		other := f.user("user")
+		g3 := f.grant(other, c.ID)
+		_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, "hx"), 100, 100)
+		require.NoError(t, err)
+		_, err = f.s.ApproveRequest(f.ctx, connection.Approval{
+			HandleHash: "hx", BindingHash: "bind-hx", UserID: other, GrantID: g3,
+			Scopes: []string{"tickets:read"}, CodeHash: "owner-gone", CodeTTL: time.Minute,
+		})
+		require.NoError(t, err)
+		f.exec(`UPDATE users SET disabled = true, deleted_at = now(), service_account = true WHERE id = $1`, other)
+		spent, found, err := f.s.SpendCode(f.ctx, "owner-gone")
+		require.NoError(t, err)
+		require.True(t, found, "the statement spends it; the Service refuses")
+		require.True(t, spent.Disabled)
+		require.True(t, spent.Deleted)
+		require.True(t, spent.ServiceAccount)
+	})
+
 	t.Run("an expired code is not spent", func(t *testing.T) {
 		_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, "h2"), 100, 100)
 		require.NoError(t, err)

@@ -843,3 +843,31 @@ func TestExpiries_IgnoreTheAppClock(t *testing.T) {
 		t.Errorf("the access token is not live by the database's clock: %v", err)
 	}
 }
+
+// The owner is judged at the exchange, as it is at a refresh: a person disabled,
+// deleted or turned into a service account inside the code's minute gets no
+// pair. The code stays spent.
+func TestCode_InactiveOwnerRefused(t *testing.T) {
+	cases := map[string]func(*fakeUser){
+		"disabled":        func(u *fakeUser) { u.disabled = true },
+		"deleted":         func(u *fakeUser) { n := time.Now(); u.deleted = &n },
+		"service account": func(u *fakeUser) { u.service = true },
+	}
+	for name, mod := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			done := e.approved(webRedirect, "")
+			mod(e.user)
+			p, out, err := e.exchangeWith(done, nil)
+			if err != nil || out != Refused || p.Access != "" {
+				t.Fatalf("out=%v err=%v pair=%+v", out, err, p)
+			}
+			if len(e.f.s.tokens) != 0 {
+				t.Error("nothing is issued for an inactive owner")
+			}
+			if !e.spent(done.code) {
+				t.Error("the refusal leaves the code spent")
+			}
+		})
+	}
+}

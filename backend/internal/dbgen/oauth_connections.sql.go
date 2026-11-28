@@ -875,11 +875,12 @@ func (q *Queries) RequestHandleExists(ctx context.Context, handleHash string) (b
 const spendAuthorizationCode = `-- name: SpendAuthorizationCode :one
 UPDATE oauth_authorization_requests r
 SET code_used_at = now()
-FROM oauth_grants g, oauth_public_clients c
+FROM oauth_grants g, oauth_public_clients c, users u
 WHERE r.code_hash = $1 AND r.code_used_at IS NULL AND r.code_expires_at > now()
-  AND g.id = r.grant_id AND c.id = r.client_id
+  AND g.id = r.grant_id AND c.id = r.client_id AND u.id = r.user_id
 RETURNING r.grant_id, r.user_id, r.redirect_uri, r.redirect_sent, r.code_challenge, r.resource, r.scopes,
-          c.client_id AS public_client_id, c.id AS client_row_id
+          c.client_id AS public_client_id, c.id AS client_row_id,
+          u.disabled, u.deleted_at, u.service_account
 `
 
 type SpendAuthorizationCodeRow struct {
@@ -892,6 +893,9 @@ type SpendAuthorizationCodeRow struct {
 	Scopes         []string       `json:"scopes"`
 	PublicClientID string         `json:"public_client_id"`
 	ClientRowID    uuid.UUID      `json:"client_row_id"`
+	Disabled       bool           `json:"disabled"`
+	DeletedAt      sql.NullTime   `json:"deleted_at"`
+	ServiceAccount bool           `json:"service_account"`
 }
 
 func (q *Queries) SpendAuthorizationCode(ctx context.Context, codeHash sql.NullString) (SpendAuthorizationCodeRow, error) {
@@ -907,6 +911,9 @@ func (q *Queries) SpendAuthorizationCode(ctx context.Context, codeHash sql.NullS
 		pq.Array(&i.Scopes),
 		&i.PublicClientID,
 		&i.ClientRowID,
+		&i.Disabled,
+		&i.DeletedAt,
+		&i.ServiceAccount,
 	)
 	return i, err
 }

@@ -65,8 +65,11 @@ func (s *Service) Exchange(ctx context.Context, in ExchangeInput) (TokenPair, Ou
 			return err
 		}
 
-		// The spend stands whatever the rest says.
-		if sp.PublicClientID != in.ClientID ||
+		// The spend stands whatever the rest says. The owner is judged here as at
+		// a refresh: a person disabled, deleted or made a service account inside
+		// the code's minute gets no pair.
+		if sp.Disabled || sp.Deleted || sp.ServiceAccount ||
+			sp.PublicClientID != in.ClientID ||
 			(sp.RedirectSent && in.RedirectURI != sp.RedirectURI) ||
 			!VerifyPKCE(sp.CodeChallenge, in.CodeVerifier) {
 			return nil

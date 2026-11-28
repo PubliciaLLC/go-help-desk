@@ -253,6 +253,7 @@ func (s *Store) SpendCode(ctx context.Context, codeHash string) (connection.Spen
 		GrantID: r.GrantID.UUID, UserID: r.UserID.UUID, RedirectURI: r.RedirectUri, RedirectSent: r.RedirectSent,
 		CodeChallenge: r.CodeChallenge.String, Resource: r.Resource.String, Scopes: r.Scopes,
 		PublicClientID: r.PublicClientID, ClientRowID: r.ClientRowID,
+		Disabled: r.Disabled, Deleted: r.DeletedAt.Valid, ServiceAccount: r.ServiceAccount,
 	}, true, nil
 }
 

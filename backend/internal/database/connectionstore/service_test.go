@@ -228,6 +228,26 @@ func TestService_OverTheRealStore(t *testing.T) {
 		require.Equal(t, 1, e.audited(grantID, connection.ActionRevoked))
 	})
 
+	t.Run("an owner disabled inside the code's minute gets no pair", func(t *testing.T) {
+		before := e.count(`SELECT count(*) FROM oauth_tokens`)
+		handle, binding := e.authorize()
+		redirect, err := e.approve(svc, handle, binding, false)
+		require.NoError(t, err)
+		code := codeOf(t, redirect)
+		_, err = db.SQL.ExecContext(ctx, `UPDATE users SET disabled = true WHERE id = $1`, owner)
+		require.NoError(t, err)
+		defer func() {
+			_, err := db.SQL.ExecContext(ctx, `UPDATE users SET disabled = false WHERE id = $1`, owner)
+			require.NoError(t, err)
+		}()
+		pair, out := e.exchange(code)
+		require.Equal(t, connection.Refused, out)
+		require.Empty(t, pair.Access)
+		require.Equal(t, before, e.count(`SELECT count(*) FROM oauth_tokens`), "no token was issued")
+		_, err = db.SQL.ExecContext(ctx, `DELETE FROM oauth_grants`) // the refused exchange left its connection to the cleanup
+		require.NoError(t, err)
+	})
+
 	t.Run("a failed audit entry undoes the approval and what it replaced", func(t *testing.T) {
 		_, _, older := e.connect()
 		require.Equal(t, 1, grants())

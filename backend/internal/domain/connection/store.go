@@ -207,7 +207,9 @@ type DeletedGrant struct {
 }
 
 // SpentCode is what spending an authorization code returns: the connection it
-// belongs to and what the token request is checked against.
+// belongs to and what the token request is checked against. Disabled, Deleted
+// and ServiceAccount are the owner's state, reported and not filtered: the
+// Service refuses.
 type SpentCode struct {
 	GrantID, UserID uuid.UUID
 	RedirectURI     string
@@ -217,6 +219,9 @@ type SpentCode struct {
 	Scopes          []string
 	PublicClientID  string
 	ClientRowID     uuid.UUID
+	Disabled        bool
+	Deleted         bool
+	ServiceAccount  bool
 }
 
 // NewToken is an access or refresh token to insert; TokenHash is the SHA-256
