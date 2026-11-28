@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/cannedresponsestore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/connectionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/customfieldstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/emailtemplatestore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/groupstore"
@@ -38,9 +41,11 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/webauthnstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
@@ -112,6 +117,49 @@ type harness struct {
 	resetMail       *resetMailbox       // the password reset links sent, so a test can follow one
 	resetQueue      *lateDispatcher     // where a reset request goes; swap in the real outbox to drive it through the worker
 	rateFault       *rateFault          // set its err to make every rate-limit count fail, without touching the transaction
+	connections     *connection.Service // the MCP connection service, over the real store (see joiningConnectionTx)
+	connAtomic      connection.Atomic   // what connections runs its changes through, for a test that drives the store directly
+}
+
+// joiningConnectionTx is connection.Atomic for the harness: it runs each change
+// in a SAVEPOINT of the harness transaction instead of beginning one.
+//
+// The production runner (connectionstore.Runner) begins a transaction of its
+// own, which on another connection could not see the harness's uncommitted
+// rows (testutil.JoiningTxRunner says why). Joining the transaction as is would
+// work until the first store fault: Postgres then refuses every statement of
+// the transaction until a rollback, so one refused change (a 23503, a unique
+// violation) would fail the rest of the test. A savepoint makes the failure
+// local, as a real transaction does: the error rolls back to it and the test
+// goes on. A change that returns nil is released and stays.
+//
+// Not exercised by it: commit, and the retry on a deadlock (one connection has
+// no cycle to break). connectionstore's own tests cover the runner.
+type joiningConnectionTx struct {
+	tx  *sql.Tx
+	seq atomic.Int64
+}
+
+func (j *joiningConnectionTx) InTx(ctx context.Context, fn func(connection.Store, audit.Store) error) error {
+	name := fmt.Sprintf("conn_tx_%d", j.seq.Add(1))
+	if _, err := j.tx.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
+		return fmt.Errorf("opening savepoint: %w", err)
+	}
+	q := dbgen.New(j.tx)
+	if err := fn(connectionstore.New(q), auditstore.New(q)); err != nil {
+		if _, rbErr := j.tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+name); rbErr != nil {
+			return errors.Join(err, fmt.Errorf("rolling back to savepoint: %w", rbErr))
+		}
+		// The savepoint outlives ROLLBACK TO; release it so they do not pile up.
+		if _, relErr := j.tx.ExecContext(ctx, "RELEASE SAVEPOINT "+name); relErr != nil {
+			return errors.Join(err, fmt.Errorf("releasing savepoint: %w", relErr))
+		}
+		return err
+	}
+	if _, err := j.tx.ExecContext(ctx, "RELEASE SAVEPOINT "+name); err != nil {
+		return fmt.Errorf("releasing savepoint: %w", err)
+	}
+	return nil
 }
 
 // harnessReplyTimeout is the time limit on the reply arm of a search in a
@@ -371,6 +419,10 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		// times from one address in a few seconds, which is not an attack;
 		// TestAuthRateLimit covers the limiter with it switched on.
 		AuthRateLimitPerMinute: authRateLimit,
+		// The token endpoint's production default. The OAuth endpoints'
+		// other budgets are fixed, so this is the only one a test could
+		// have left at zero, which would switch it off.
+		OAuthRateLimitPerMinute: 600,
 		// The tarpit's duration, not its existence: the queueing and the
 		// bound still apply at 1ms, and the suite does not spend a second per
 		// over-budget login proving that time passes.
@@ -427,6 +479,19 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	// Through rateFault, which is transparent until a test sets its err.
 	rateFault := &rateFault{Store: ratelimitstore.New(q)}
 	srvOpts = append(srvOpts, server.WithRateLimitStore(rateFault))
+	// The MCP connection service (H6) over the real store. In the ordinary
+	// harness its changes join the harness transaction in savepoints; in the
+	// committed one they use the production runner on the pool. The issuer is
+	// BASE_URL's origin.
+	var connAtomic connection.Atomic
+	if committed {
+		connAtomic = connectionstore.NewRunner(db.SQL)
+	} else {
+		connAtomic = &joiningConnectionTx{tx: tx}
+	}
+	connSvc := connection.NewService(connectionstore.New(q), connAtomic,
+		connection.Config{Issuer: strings.TrimSuffix(cfg.BaseURL, "/")}, time.Now)
+	srvOpts = append(srvOpts, server.WithConnections(connSvc))
 	// The template editor (#158) over the harness transaction, so a test's
 	// saves roll back with it. The dispatcher is the real one: SMTP is off
 	// unless a test sets it, and preview needs none.
@@ -493,6 +558,8 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		sessions:        sessionStore,
 		authStore:       authSt,
 		rateFault:       rateFault,
+		connections:     connSvc,
+		connAtomic:      connAtomic,
 		auditStore:      auStore,
 		attachDir:       cfg.AttachmentDir,
 	}

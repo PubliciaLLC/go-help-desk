@@ -27,6 +27,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/emailtemplate"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
@@ -272,6 +273,20 @@ type Server struct {
 	// templateTestLimiter caps template test sends per administrator
 	// (templateTestsPerWindow in templateTestWindow).
 	templateTestLimiter *ratelimit.Limiter
+
+	// connections is the MCP connection service (H6): OAuth clients,
+	// authorization requests and approved connections. Nil unless
+	// WithConnections gave one, in which case connections are off
+	// (connectionsEffective).
+	connections *connection.Service
+	// The OAuth endpoints' limiters (H6), built by buildOAuthLimiters. Each
+	// endpoint has a bucket of its own, keyed by oauthLimitKey (register also by
+	// client name).
+	oauthRegisterLimiter     *ratelimit.Limiter
+	oauthRegisterAddrLimiter *ratelimit.Limiter
+	oauthAuthorizeLimiter    *ratelimit.Limiter
+	oauthTokenLimiter        *ratelimit.Limiter
+	oauthRevokeLimiter       *ratelimit.Limiter
 
 	// rateStore is where every limiter above counts. See WithRateLimitStore.
 	rateStore ratelimit.Store
@@ -578,6 +593,7 @@ func New(
 	// The same shape and the same reasoning (#451).
 	s.passwordResetLimiter = ratelimit.New(s.rateStore, "password-reset", 1, 5*time.Minute)
 	s.templateTestLimiter = ratelimit.New(s.rateStore, "template-test", templateTestsPerWindow, templateTestWindow)
+	s.buildOAuthLimiters()
 	s.router = s.buildRouter()
 	return s
 }
