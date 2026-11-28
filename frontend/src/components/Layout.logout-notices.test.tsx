@@ -4,6 +4,7 @@ import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { DISMISS_PREFIX } from '@/lib/noticeDismissal'
+import { RETURN_TO_KEY } from '@/lib/returnTo'
 
 vi.mock('@tanstack/react-router', () => ({
   useRouterState: () => ({ location: { pathname: '/dashboard' } }),
@@ -46,5 +47,17 @@ describe('signing out', () => {
 
     await waitFor(() => expect(window.location.href).toBe('/login'))
     expect(sessionStorage.getItem(DISMISS_PREFIX + 'passkeys|config|')).toBeNull()
+  })
+
+  // Where person A was going is not where person B, signing in next in this
+  // tab, should be taken (and a consent handle is not B's to use).
+  it('forgets where the last person was going', async () => {
+    sessionStorage.setItem(RETURN_TO_KEY, '/connect?request=abc')
+    renderWithQuery(<Layout>content</Layout>)
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Sign out' })[0])
+
+    await waitFor(() => expect(window.location.href).toBe('/login'))
+    expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull()
   })
 })
