@@ -21,7 +21,7 @@ func TestWebhookCreate_DefaultsPayloadFormatToRaw(t *testing.T) {
 	defer cleanup()
 
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
-		map[string]any{"url": "https://example.com/hook", "events": []string{"ticket.created"}})
+		map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"ticket.created"}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 
@@ -42,7 +42,7 @@ func TestWebhookCreate_AcceptsAKnownPayloadFormat(t *testing.T) {
 	defer cleanup()
 
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
-		map[string]any{"url": "https://example.com/hook", "events": []string{"ticket.created"}, "payload_format": "slack"})
+		map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"ticket.created"}, "payload_format": "slack"})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 
@@ -63,7 +63,7 @@ func TestWebhookCreate_RejectsAnUnknownPayloadFormat(t *testing.T) {
 	defer cleanup()
 
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
-		map[string]any{"url": "https://example.com/hook", "events": []string{"ticket.created"}, "payload_format": "xml"})
+		map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"ticket.created"}, "payload_format": "xml"})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusBadRequest, res.StatusCode)
 
@@ -137,7 +137,7 @@ func TestWebhookCreate_RejectsWithoutEvents(t *testing.T) {
 	defer cleanup()
 
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
-		map[string]any{"url": "https://example.com/hook"})
+		map[string]any{"url": "https://8.8.8.8/hook"})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusBadRequest, res.StatusCode)
 
@@ -153,7 +153,7 @@ func TestWebhookCreate_RejectsWithEmptyEvents(t *testing.T) {
 	defer cleanup()
 
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
-		map[string]any{"url": "https://example.com/hook", "events": []string{}})
+		map[string]any{"url": "https://8.8.8.8/hook", "events": []string{}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusBadRequest, res.StatusCode)
 
@@ -169,7 +169,7 @@ func TestWebhookCreate_AcceptsWithNonEmptyEvents(t *testing.T) {
 	defer cleanup()
 
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
-		map[string]any{"url": "https://example.com/hook", "events": []string{"ticket.created"}})
+		map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"ticket.created"}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 
@@ -239,7 +239,7 @@ func TestWebhookCreate_RejectsUnknownEventName(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
-				map[string]any{"url": "https://example.com/hook", "events": tc.events})
+				map[string]any{"url": "https://8.8.8.8/hook", "events": tc.events})
 			defer res.Body.Close()
 			require.Equal(t, http.StatusBadRequest, res.StatusCode)
 
@@ -273,7 +273,7 @@ func TestWebhookCreate_AcceptsEveryKnownEventName(t *testing.T) {
 
 	// Test with "*"
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
-		map[string]any{"url": "https://example.com/hook1", "events": []string{"*"}})
+		map[string]any{"url": "https://8.8.8.8/hook1", "events": []string{"*"}})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 
@@ -290,7 +290,7 @@ func TestWebhookCreate_AcceptsEveryKnownEventName(t *testing.T) {
 	}
 
 	res = h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
-		map[string]any{"url": "https://example.com/hook2", "events": eventNames})
+		map[string]any{"url": "https://8.8.8.8/hook2", "events": eventNames})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 

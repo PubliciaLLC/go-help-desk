@@ -192,7 +192,7 @@ type AuthStoreIface interface {
 	UpdateWebhook(ctx context.Context, wh authstore.WebhookConfig) error
 	DeleteWebhook(ctx context.Context, id uuid.UUID) error
 	CreateWebhookAudited(ctx context.Context, wh authstore.WebhookConfig, entry audit.Entry) error
-	UpdateWebhookAudited(ctx context.Context, wh authstore.WebhookConfig, entry func(before authstore.WebhookConfig) *audit.Entry) error
+	UpdateWebhookAudited(ctx context.Context, id uuid.UUID, mutate func(before authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error)) error
 	DeleteWebhookAudited(ctx context.Context, id uuid.UUID, entry func(before authstore.WebhookConfig) audit.Entry) error
 	ReapproveWebhookAudited(ctx context.Context, id uuid.UUID, entry func(before authstore.WebhookConfig) audit.Entry) error
 	// ReapproveWebhook clears the hook's link to the API key that made it.

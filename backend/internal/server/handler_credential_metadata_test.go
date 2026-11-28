@@ -51,21 +51,43 @@ func TestCreateAPIKey_NameRules(t *testing.T) {
 		{"100 runes", strings.Repeat("a", 100), true},
 		{"a newline", "a\nb", false},
 		{"200,000 characters", strings.Repeat("x", 200000), false},
+		{"a right-to-left override", "backup\u202Eyek-nimda", false},
+		{"only a zero-width space", "\u200b", false},
+		{"a line separator", "a\u2028b", false},
 	}
+	// One harness per route: a refusal writes nothing, and the one name that is
+	// accepted is made once, so the cases cannot disturb each other.
 	for _, path := range keyRoutes {
-		for _, tc := range cases {
-			t.Run(path+" "+tc.name, func(t *testing.T) {
-				h, cleanup := newHarness(t)
-				defer cleanup()
-				res, b := h.createKeyAt(t, path, tc.in, []string{"tickets:read"})
-				if tc.ok {
-					require.Equal(t, http.StatusCreated, res.StatusCode, "body: %s", b)
-					return
-				}
-				require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %.300s", b)
-				require.Equal(t, "invalid_name", errCode(t, b))
-			})
-		}
+		t.Run(path, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					res, b := h.createKeyAt(t, path, tc.in, []string{"tickets:read"})
+					if tc.ok {
+						require.Equal(t, http.StatusCreated, res.StatusCode, "body: %s", b)
+						return
+					}
+					require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %.300s", b)
+					require.Equal(t, "invalid_name", errCode(t, b))
+				})
+			}
+		})
+	}
+}
+
+// A body wrong in two ways gets one answer on every credential route, so the
+// name is judged first on the key routes as it is on the OAuth client one.
+func TestCreateAPIKey_NameIsJudgedFirst(t *testing.T) {
+	for _, path := range keyRoutes {
+		t.Run(path, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			res := h.createCredential(t, path, map[string]any{"name": "", "scopes": []string{}, "expires_at": "not a date"})
+			b := readAll(t, res)
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %.300s", b)
+			require.Equal(t, "invalid_name", errCode(t, b))
+		})
 	}
 }
 
@@ -105,11 +127,14 @@ func TestCreateOAuthClient_NameRules(t *testing.T) {
 		{"100 runes", strings.Repeat("a", 100), true},
 		{"a newline", "a\nb", false},
 		{"200,000 characters", strings.Repeat("x", 200000), false},
+		{"a right-to-left override", "backup\u202Eyek-nimda", false},
+		{"only a zero-width space", "\u200b", false},
+		{"a line separator", "a\u2028b", false},
 	}
+	h, cleanup := newHarness(t)
+	defer cleanup()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cleanup := newHarness(t)
-			defer cleanup()
 			res := h.createCredential(t, "/api/v1/admin/oauth-clients", map[string]any{"name": tc.in, "scopes": []string{"tickets:read"}})
 			b := readAll(t, res)
 			if tc.ok {

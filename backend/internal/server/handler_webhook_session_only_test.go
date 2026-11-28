@@ -21,6 +21,12 @@ import (
 // table; these tests hold the handlers to it with or without them, so the rule
 // does not depend on one file being right.
 
+// publicHookURL is an address the handlers accept without a name lookup: a
+// literal public IP is not resolved, so a test that does not care about the
+// host does not need the network. A test that needs a name seeds the hook
+// through the store, which does not validate.
+const publicHookURL = "https://8.8.8.8/hook"
+
 // staleAdmin is an administrator whose last proof is outside the window.
 func (h *harness) staleAdmin(t *testing.T) *session {
 	t.Helper()
@@ -43,7 +49,7 @@ func TestWebhook_KeyCannotCreateOrEdit(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	writer, _ := h.mintAdminKey(t, "webhooks:write", "webhooks:read")
-	id := h.seedHookWithURL(t, "https://example.com/hook", nil)
+	id := h.seedHookWithURL(t, "https://8.8.8.8/hook", nil)
 
 	for name, do := range map[string]func(method, path string, body any) *http.Response{
 		"the harness's administrator key": func(m, p string, b any) *http.Response { return h.doAsAdmin(t, m, p, b) },
@@ -57,7 +63,7 @@ func TestWebhook_KeyCannotCreateOrEdit(t *testing.T) {
 
 			// Any edit, not only a new address: the route is closed to keys.
 			for _, patch := range []map[string]any{
-				{"url": "https://example.com/elsewhere"},
+				{"url": "https://8.8.8.8/elsewhere"},
 				{"events": []string{"ticket.created"}},
 				{"enabled": false},
 			} {
@@ -72,22 +78,50 @@ func TestWebhook_KeyCannotCreateOrEdit(t *testing.T) {
 	hooks, err := h.authStore.ListWebhooks(context.Background())
 	require.NoError(t, err)
 	require.Len(t, hooks, 1, "nothing was created")
-	require.Equal(t, "https://example.com/hook", hooks[0].URL, "and nothing was changed")
+	require.Equal(t, "https://8.8.8.8/hook", hooks[0].URL, "and nothing was changed")
 	require.True(t, hooks[0].Enabled)
 	require.Nil(t, hooks[0].APIKeyID, "and no key owns it now")
 
-	t.Run("an OAuth client is refused as well", func(t *testing.T) {
+	// An OAuth client's service user is staff, so the administrator role check
+	// refuses it before the handler is reached (openapi: the admin routes are
+	// closed to a client). This pins that answer, not the handler's; the
+	// handler's own refusal is pinned in TestWebhookHandlers_RefuseAMachineWithoutTheRouter.
+	t.Run("an OAuth client is turned away by the role check", func(t *testing.T) {
 		client := h.newOverScopedServiceClient(t, "hooker", allScopes()...)
-		res := h.doBearer(t, client.Token, http.MethodPost, hooksPath, map[string]any{"url": "https://example.com/hook", "events": []string{"*"}})
-		res.Body.Close()
-		require.Equal(t, http.StatusForbidden, res.StatusCode)
+		res := h.doBearer(t, client.Token, http.MethodPost, hooksPath, map[string]any{"url": publicHookURL, "events": []string{"*"}})
+		b := readAll(t, res)
+		require.Equal(t, http.StatusForbidden, res.StatusCode, string(b))
+		require.Equal(t, "forbidden", errCode(t, b))
 	})
+}
+
+// The refusal for a machine credential says the same thing, in the same words,
+// whichever layer writes it: a client that matches on the message or shows it to
+// a person sees one text (the router's, from the step-up rule).
+func TestWebhook_MachineRefusalIsOneText(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	id := h.seedHookWithURL(t, publicHookURL, nil)
+	message := func(res *http.Response) string {
+		b := readAll(t, res)
+		require.Equal(t, http.StatusForbidden, res.StatusCode, string(b))
+		require.Equal(t, "session_required", errCode(t, b))
+		var out struct{ Error struct{ Message string } }
+		require.NoError(t, json.Unmarshal(b, &out))
+		return out.Error.Message
+	}
+	create := message(h.doAsAdmin(t, http.MethodPost, hooksPath, map[string]any{"url": publicHookURL, "events": []string{"*"}}))
+	patch := message(h.doAsAdmin(t, http.MethodPatch, hooksPath+"/"+id.String(), map[string]any{"enabled": false}))
+	reapprove := message(h.doAsAdmin(t, http.MethodPost, hooksPath+"/"+id.String()+"/reapprove", nil))
+	require.NotEmpty(t, create)
+	require.Equal(t, create, patch)
+	require.Equal(t, create, reapprove)
 }
 
 func TestWebhook_KeyListsAndDeletes(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	id := h.seedHookWithURL(t, "https://example.com/hook", nil)
+	id := h.seedHookWithURL(t, "https://8.8.8.8/hook", nil)
 
 	res := h.doAsAdmin(t, http.MethodGet, hooksPath, nil)
 	b := readAll(t, res)
@@ -143,19 +177,19 @@ func TestWebhook_SessionReadsFullURL(t *testing.T) {
 	require.Equal(t, full, one["url"])
 	require.Equal(t, "https://example.com:22/…", one["url_masked"])
 
-	res = h.doAsAdminSession(t, http.MethodPost, hooksPath, map[string]any{"url": "https://example.com/new?k=v", "events": []string{"*"}})
+	res = h.doAsAdminSession(t, http.MethodPost, hooksPath, map[string]any{"url": "https://8.8.8.8/new?k=v", "events": []string{"*"}})
 	b = readAll(t, res)
 	require.Equal(t, http.StatusCreated, res.StatusCode, string(b))
 	one = nil
 	require.NoError(t, json.Unmarshal(b, &one))
-	require.Equal(t, "https://example.com/new?k=v", one["url"])
-	require.Equal(t, "https://example.com/…", one["url_masked"])
+	require.Equal(t, "https://8.8.8.8/new?k=v", one["url"])
+	require.Equal(t, "https://8.8.8.8/…", one["url_masked"])
 }
 
 func TestWebhook_CreateAsksForFreshProof(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	body := map[string]any{"url": "https://example.com/hook", "events": []string{"*"}}
+	body := map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}}
 
 	res, b := h.staleAdmin(t).send(t, http.MethodPost, hooksPath, body)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, string(b))
@@ -172,12 +206,12 @@ func TestWebhook_CreateAsksForFreshProof(t *testing.T) {
 func TestWebhook_URLChangeAsksForFreshProof(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	const stored = "https://example.com/hook"
+	const stored = "https://8.8.8.8/hook"
 	id := h.seedHookWithURL(t, stored, nil)
 	path := hooksPath + "/" + id.String()
 	stale := h.staleAdmin(t)
 
-	res, b := stale.send(t, http.MethodPatch, path, map[string]any{"url": "https://example.com/elsewhere"})
+	res, b := stale.send(t, http.MethodPatch, path, map[string]any{"url": "https://8.8.8.8/elsewhere"})
 	require.Equal(t, http.StatusForbidden, res.StatusCode, string(b))
 	require.Equal(t, "reauth_required", errCode(t, b))
 	require.Equal(t, stored, h.hook(t, id).URL, "a refused re-point changes nothing")
@@ -191,10 +225,10 @@ func TestWebhook_URLChangeAsksForFreshProof(t *testing.T) {
 		require.Equal(t, http.StatusOK, res.StatusCode, "%s: %s", name, b)
 	}
 
-	res = h.doAsAdminSession(t, http.MethodPatch, path, map[string]any{"url": "https://example.com/elsewhere"})
+	res = h.doAsAdminSession(t, http.MethodPatch, path, map[string]any{"url": "https://8.8.8.8/elsewhere"})
 	res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode, "a fresh session may re-point it")
-	require.Equal(t, "https://example.com/elsewhere", h.hook(t, id).URL)
+	require.Equal(t, "https://8.8.8.8/elsewhere", h.hook(t, id).URL)
 }
 
 func TestWebhook_SecretMinimum(t *testing.T) {
@@ -217,7 +251,7 @@ func TestWebhook_SecretMinimum(t *testing.T) {
 				h, cleanup := newHarness(t)
 				defer cleanup()
 				res := h.doAsAdminSession(t, http.MethodPost, hooksPath,
-					map[string]any{"url": "https://example.com/hook", "events": []string{"*"}, "secret": tc.secret})
+					map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}, "secret": tc.secret})
 				b := readAll(t, res)
 				if tc.ok {
 					require.Equal(t, http.StatusCreated, res.StatusCode, string(b))
@@ -235,7 +269,7 @@ func TestWebhook_SecretMinimum(t *testing.T) {
 	t.Run("update", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
-		id := h.seedHookWithURL(t, "https://example.com/hook", nil)
+		id := h.seedHookWithURL(t, "https://8.8.8.8/hook", nil)
 		path := hooksPath + "/" + id.String()
 
 		res := h.doAsAdminSession(t, http.MethodPatch, path, map[string]any{"secret": short15})
@@ -266,7 +300,7 @@ func TestWebhook_SecretMinimum(t *testing.T) {
 		defer cleanup()
 		id := uuid.New()
 		require.NoError(t, h.authStore.CreateWebhook(context.Background(), authstore.WebhookConfig{
-			ID: id, URL: "https://example.com/hook", Events: []string{"*"}, Secret: "old-short", Enabled: true, CreatedAt: time.Now(),
+			ID: id, URL: "https://8.8.8.8/hook", Events: []string{"*"}, Secret: "old-short", Enabled: true, CreatedAt: time.Now(),
 		}))
 		res := h.doAsAdminSession(t, http.MethodPatch, hooksPath+"/"+id.String(), map[string]any{"events": []string{"ticket.created"}})
 		res.Body.Close()

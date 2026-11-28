@@ -78,7 +78,7 @@ func TestWebhookCreate_StoresTheFilter(t *testing.T) {
 		Invert:      true,
 	}
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
-		"url": "https://example.com/hook", "events": []string{"*"}, "filter": want,
+		"url": "https://8.8.8.8/hook", "events": []string{"*"}, "filter": want,
 	})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
@@ -103,9 +103,9 @@ func TestWebhookCreate_WithoutAFilterHasAnEmptyOne(t *testing.T) {
 		name string
 		body map[string]any
 	}{
-		{"absent", map[string]any{"url": "https://example.com/hook", "events": []string{"*"}}},
-		{"null", map[string]any{"url": "https://example.com/hook", "events": []string{"*"}, "filter": nil}},
-		{"empty object", map[string]any{"url": "https://example.com/hook", "events": []string{"*"}, "filter": map[string]any{}}},
+		{"absent", map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}}},
+		{"null", map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}, "filter": nil}},
+		{"empty object", map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}, "filter": map[string]any{}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, cleanup := newHarness(t)
@@ -134,7 +134,7 @@ func TestWebhookCreate_RefusesABadFilter(t *testing.T) {
 			require.NoError(t, err)
 
 			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
-				"url": "https://example.com/hook", "events": []string{"*"}, "filter": tc.filter,
+				"url": "https://8.8.8.8/hook", "events": []string{"*"}, "filter": tc.filter,
 			})
 			defer res.Body.Close()
 			require.Equal(t, http.StatusBadRequest, res.StatusCode)
@@ -239,7 +239,7 @@ func TestWebhookUpdate_RefusesABadFilter(t *testing.T) {
 			require.NoError(t, err)
 
 			res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
-				map[string]any{"url": "https://example.com/other", "filter": tc.filter})
+				map[string]any{"url": "https://8.8.8.8/other", "filter": tc.filter})
 			defer res.Body.Close()
 			require.Equal(t, http.StatusBadRequest, res.StatusCode)
 			require.Equal(t, tc.code, filterRefusalCode(t, res))
@@ -316,7 +316,7 @@ func TestWebhookCreate_AcceptsAnInactiveCategory(t *testing.T) {
 	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
 
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
-		"url": "https://example.com/hook", "events": []string{"*"},
+		"url": "https://8.8.8.8/hook", "events": []string{"*"},
 		"filter": map[string]any{"category_ids": []uuid.UUID{cat.ID}},
 	})
 	defer res.Body.Close()
@@ -375,7 +375,7 @@ func TestWebhookFilter_RefusalOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
-				"url": "https://example.com/hook", "events": []string{"*"}, "filter": tc.filter,
+				"url": "https://8.8.8.8/hook", "events": []string{"*"}, "filter": tc.filter,
 			})
 			defer res.Body.Close()
 			require.Equal(t, http.StatusBadRequest, res.StatusCode)

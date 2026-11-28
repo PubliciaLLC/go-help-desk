@@ -122,7 +122,7 @@ func TestWebhookCreate_ResponseHasNullLastDelivery(t *testing.T) {
 	defer cleanup()
 
 	body := map[string]any{
-		"url":    "https://example.com/webhook",
+		"url":    "https://8.8.8.8/webhook",
 		"events": []string{"ticket.created"},
 	}
 

@@ -81,6 +81,13 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
+	// First, as on the OAuth client route: a body wrong in two ways gets the
+	// same answer from every route that makes a credential.
+	name, ok := validateCredentialName(body.Name)
+	if !ok {
+		invalidName(w)
+		return
+	}
 
 	// The key's owner is the caller unless an administrator names someone else
 	// (#450). Only a signed-in person reaches this route (see routes.go), so
@@ -133,7 +140,7 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.issueAPIKey(w, r, owner, body.Name, scopes, expiresAt)
+	s.issueAPIKey(w, r, owner, name, scopes, expiresAt)
 }
 
 // ownerOfKey is who a key will act as. The role is what limits its scopes.
@@ -142,14 +149,17 @@ type ownerOfKey struct {
 	role user.Role
 }
 
-// maxCredentialNameRunes is how long a key's, client's or hook's name may be.
+// maxCredentialNameRunes is how long a key's or client's name may be.
 // Counted in characters, not bytes: a name in any script gets the same room.
 const maxCredentialNameRunes = 100
 
 // validateCredentialName is the one rule for what a credential is called (C-13):
-// trimmed, one to maxCredentialNameRunes characters, no control character
-// anywhere (a newline or an escape sequence in a name is a line of forged log or
-// a mangled terminal for whoever lists it). It returns the name to store.
+// trimmed, one to maxCredentialNameRunes characters, and nothing that does not
+// print as itself anywhere: no control character (a newline or an escape
+// sequence is a line of forged log or a mangled terminal for whoever lists
+// it), no format character (a right-to-left override makes "backup\u202Eyek-nimda"
+// read as something else in a list; a zero-width space makes a name that looks
+// empty), and no line or paragraph separator. It returns the name to store.
 func validateCredentialName(name string) (string, bool) {
 	name = strings.TrimSpace(name)
 	// A cheap bound first: a megabyte of name is refused without being walked.
@@ -159,16 +169,24 @@ func validateCredentialName(name string) (string, bool) {
 	if utf8.RuneCountInString(name) > maxCredentialNameRunes {
 		return "", false
 	}
-	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+	if strings.IndexFunc(name, unprintableInName) >= 0 {
 		return "", false
 	}
 	return name, true
 }
 
+// unprintableInName is the characters a credential name may not hold: Cc
+// (controls), Cf (format: bidi overrides and isolates, zero-width characters,
+// the byte order mark) and Zl, Zp (U+2028, U+2029). A name made only of them is
+// empty after the trim, so it is refused with the rest.
+func unprintableInName(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
 // invalidName writes the refusal validateCredentialName's callers share.
 func invalidName(w http.ResponseWriter) {
 	Error(w, http.StatusBadRequest, "invalid_name",
-		"name must be 1 to "+strconv.Itoa(maxCredentialNameRunes)+" characters, with no control characters")
+		"name must be 1 to "+strconv.Itoa(maxCredentialNameRunes)+" characters, with no control, invisible or direction-changing characters")
 }
 
 // dedupeScopes drops repeats, keeping the first of each and the order given. A
@@ -289,13 +307,9 @@ func beyondLimit(years int, expiresAt *time.Time, now time.Time) bool {
 }
 
 // issueAPIKey stores a validated key for owner, audits it, and answers 201 with
-// the raw token, which is shown once and never again.
+// the raw token, which is shown once and never again. name is the one
+// validateCredentialName returned.
 func (s *Server) issueAPIKey(w http.ResponseWriter, r *http.Request, owner ownerOfKey, name string, scopes []string, expiresAt *time.Time) {
-	name, ok := validateCredentialName(name)
-	if !ok {
-		invalidName(w)
-		return
-	}
 	a := authmw.GetActor(r)
 	raw, _, err := auth.GenerateToken()
 	if err != nil {
@@ -923,14 +937,84 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	JSON(w, http.StatusCreated, newWebhookView(wh, true))
 }
 
+// webhookPatch is a PATCH body that has been read and judged, ready to be laid
+// on the hook as the database holds it. A nil field is one the request did not
+// send.
+type webhookPatch struct {
+	url           *string
+	events        []string
+	secret        *string
+	enabled       *bool
+	payloadFormat *string
+	filter        *notification.WebhookFilter
+}
+
+// errRepointNeedsProof is what applyTo answers when the edit would change the
+// address and the session has no fresh proof. The handler turns it into the
+// step-up refusal once the transaction has been rolled back.
+var errRepointNeedsProof = errors.New("changing a webhook's address needs a fresh proof of identity")
+
+// applyTo lays the patch on before, the hook as it is at the moment of the
+// write (locked, so no other edit can change it until this one is done), and
+// returns the hook to store. Both the merge and the step-up decision are made
+// here, on that row, not on the copy the request read first: an edit that
+// raced with a re-point must neither put the old address back nor skip the
+// proof for a re-point that is only one against the newer row.
+//
+// A change of address is a re-point and needs fresh; one that resends the
+// address the hook has is an ordinary edit and keeps the link to the key that
+// made the hook (and so its pause). The comparison is on the raw string, so an
+// equivalent spelling asks for proof: it can fail to spare a prompt but never
+// lets a change through. A person who chooses the destination approves it, so
+// a re-point unties the hook from the key (a hook a key made before 1.3.0 keeps
+// that tie until here, or until it is re-approved).
+func (p webhookPatch) applyTo(before authstore.WebhookConfig, fresh bool) (authstore.WebhookConfig, error) {
+	after := before
+	if p.url != nil && *p.url != before.URL {
+		if !fresh {
+			return authstore.WebhookConfig{}, errRepointNeedsProof
+		}
+		after.URL = *p.url
+		after.APIKeyID = nil
+	}
+	if p.events != nil {
+		after.Events = p.events
+	}
+	if p.secret != nil {
+		after.Secret = *p.secret
+	}
+	if p.enabled != nil {
+		after.Enabled = *p.enabled
+	}
+	if p.payloadFormat != nil {
+		after.PayloadFormat = *p.payloadFormat
+		if after.PayloadFormat == "" {
+			after.PayloadFormat = string(notify.FormatRaw)
+		}
+	}
+	if p.filter != nil {
+		after.Filter = *p.filter
+	}
+	return after, nil
+}
+
+// refuseMachine answers 403 session_required and returns true when the caller is
+// an API key or OAuth client. It is written by the step-up rule itself, so the
+// text is the router's and the create handler's, one message for one code.
+func refuseMachine(w http.ResponseWriter, r *http.Request) bool {
+	if !isMachine(r) {
+		return false
+	}
+	authmw.RecentAuthOrRefuse(w, r, time.Now) // a machine never has proof: it writes session_required
+	return true
+}
+
 func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	// Editing a hook is a person's act (C-08): a key that could re-point or
 	// re-sign one could leave a channel behind that outlives it. The route
 	// refuses machine credentials as well; this keeps the handler safe without
 	// it, and says the same thing.
-	if isMachine(r) {
-		Error(w, http.StatusForbidden, "session_required",
-			"an API key or OAuth client cannot change a webhook; this requires a signed-in session")
+	if refuseMachine(w, r) {
 		return
 	}
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
@@ -938,7 +1022,9 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusBadRequest, "bad_request", "invalid ID")
 		return
 	}
-	existing, err := s.authStore.GetWebhook(r.Context(), id)
+	// Read only to answer 404 early and to ask for proof before the address is
+	// judged. It is not what the write is built on (see webhookPatch.applyTo).
+	peek, err := s.authStore.GetWebhook(r.Context(), id)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -956,12 +1042,13 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// Re-pointing a hook opens a channel to a new destination, so it asks for a
 	// fresh proof; an edit that leaves the address alone (or sends the one it
-	// has) does not. Before anything is written, and before the address is
-	// judged, so a stale session learns nothing about it.
-	repointed := body.URL != nil && *body.URL != existing.URL
-	if repointed && !authmw.RecentAuthOrRefuse(w, r, time.Now) {
+	// has) does not. Asked before the address is judged, so a stale session
+	// learns nothing about it. This is the early answer; the decision that
+	// counts is made again on the locked row, inside the write.
+	if body.URL != nil && *body.URL != peek.URL && !authmw.RecentAuthOrRefuse(w, r, time.Now) {
 		return
 	}
+	patch := webhookPatch{url: body.URL}
 	if body.URL != nil {
 		// Checked here for the same reason as on create, and it was missing:
 		// an existing hook could be repointed at a private address and accepted
@@ -973,14 +1060,6 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 			Error(w, http.StatusBadRequest, "invalid_url", err.Error())
 			return
 		}
-		existing.URL = *body.URL
-	}
-	// A person who chooses the destination approves it, so the hook is no
-	// longer tied to whichever key made it before (a hook a key made before
-	// 1.3.0 keeps that tie until here, or until it is re-approved). Any other
-	// edit leaves the link as it was.
-	if repointed {
-		existing.APIKeyID = nil
 	}
 	if body.Events != nil {
 		// Validated only when sent, like url above: a PATCH of {"enabled":
@@ -988,7 +1067,7 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		if !checkEvents(w, body.Events) {
 			return
 		}
-		existing.Events = body.Events
+		patch.events = body.Events
 	}
 	if body.Secret != nil {
 		// A blank secret clears it (by design, see DESIGN); anything else is
@@ -997,23 +1076,16 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		if !checkWebhookSecret(w, *body.Secret) {
 			return
 		}
-		existing.Secret = *body.Secret
+		patch.secret = body.Secret
 	}
-	if body.Enabled != nil {
-		existing.Enabled = *body.Enabled
-	}
+	patch.enabled = body.Enabled
 	if body.PayloadFormat != nil {
-		// Validated only when sent, like url above: a PATCH of {"enabled":
-		// false} must not be gated on a field it does not touch.
 		if !validPayloadFormat(*body.PayloadFormat) {
 			Error(w, http.StatusBadRequest, "invalid_payload_format",
 				"payload_format must be one of: raw, slack, teams, discord, jira")
 			return
 		}
-		existing.PayloadFormat = *body.PayloadFormat
-		if existing.PayloadFormat == "" {
-			existing.PayloadFormat = string(notify.FormatRaw)
-		}
+		patch.payloadFormat = body.PayloadFormat
 	}
 	if len(body.Filter) > 0 {
 		// Validated only when sent, like the fields above. An object replaces
@@ -1022,12 +1094,27 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		existing.Filter = f
+		patch.filter = &f
 	}
-	actor := authmw.GetActor(r).UserID
-	if err := s.authStore.UpdateWebhookAudited(r.Context(), existing, func(before authstore.WebhookConfig) *audit.Entry {
-		return webhookUpdatedEntry(actor, before, existing)
-	}); err != nil {
+	actor := authmw.GetActor(r)
+	fresh := authmw.RecentAuth(actor, time.Now())
+	err = s.authStore.UpdateWebhookAudited(r.Context(), id, func(before authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error) {
+		after, err := patch.applyTo(before, fresh)
+		if err != nil {
+			return authstore.WebhookConfig{}, nil, err
+		}
+		return after, webhookUpdatedEntry(actor.UserID, before, after), nil
+	})
+	if errors.Is(err, errRepointNeedsProof) {
+		// The hook moved between the early look and the write, so this edit is
+		// a re-point after all. Nothing was written; answer as for any stale
+		// session (the same function writes the same refusal).
+		if authmw.RecentAuthOrRefuse(w, r, time.Now) {
+			handleError(w, err) // proof arrived in the meantime: not a case worth a retry loop
+		}
+		return
+	}
+	if err != nil {
 		handleError(w, err)
 		return
 	}
@@ -1048,9 +1135,7 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleReapproveWebhook(w http.ResponseWriter, r *http.Request) {
 	// The route already refuses machine credentials; this keeps the handler
 	// safe if it is ever mounted somewhere that does not.
-	if isMachine(r) {
-		Error(w, http.StatusForbidden, "session_required",
-			"an API key or OAuth client cannot re-approve a webhook; this requires a signed-in session")
+	if refuseMachine(w, r) {
 		return
 	}
 	id, err := uuid.Parse(chi.URLParam(r, "id"))

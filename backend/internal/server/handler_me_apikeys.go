@@ -96,6 +96,12 @@ func (s *Server) handleCreateMyAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
+	// First, as on the other routes that make a credential.
+	name, ok := validateCredentialName(body.Name)
+	if !ok {
+		invalidName(w)
+		return
+	}
 	if body.UserID != nil {
 		Error(w, http.StatusBadRequest, "bad_request",
 			"user_id is not accepted here: this route issues a key for you. An administrator can issue one for someone else at POST /api/v1/admin/api-keys")
@@ -109,7 +115,7 @@ func (s *Server) handleCreateMyAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.issueAPIKey(w, r, ownerOfKey{id: a.UserID, role: a.Role}, body.Name, scopes, expiresAt)
+	s.issueAPIKey(w, r, ownerOfKey{id: a.UserID, role: a.Role}, name, scopes, expiresAt)
 }
 
 func (s *Server) handleDeleteMyAPIKey(w http.ResponseWriter, r *http.Request) {

@@ -6186,13 +6186,22 @@ one is a permission decision with one switch and no per-user exceptions.
   foreign key**, so deleting the key cannot null it and make the hook look
   session-made: a missing key counts the same as a revoked one, and so does a
   key whose owner is disabled or deleted (it no longer authenticates). Every one
-  of those fails closed. A key cannot lift the pause by editing: any `PATCH` of a
-  paused hook with a key is `403 webhook_paused` (re-pointing it would tie it to
-  the editing key and un-pause it unseen); a key may still delete it. Changing a hook's URL in a session is an
-  approval of that destination, by a person who typed it, so it clears the link;
-  any other session edit (events, filter, enabled) does not, and a paused hook
-  stays paused until it is re-approved explicitly. A key changing something else
-  leaves the link as it was. `POST /admin/webhooks/{id}/reapprove` (session only) clears the link,
+  of those fails closed. A key cannot lift the pause by editing: it cannot edit
+  a hook at all (`403 session_required`; before 1.3.0 a key's `PATCH` of a paused
+  hook was `403 webhook_paused`, because re-pointing it would have tied it to the
+  editing key and un-paused it unseen); a key may still delete it. Changing a
+  hook's URL in a session is an approval of that destination, by a person who
+  typed it and has just proved it is them, so it clears the link. The URL is
+  compared as the raw string: a spelling that differs only in case, a trailing
+  slash, userinfo, a default port or a fragment counts as a change and asks for
+  proof, which can cost a prompt but never lets a change through. An edit that
+  resends the URL as it is (the Webhooks page sends the whole form on every
+  save) is no approval: it keeps the link, and a paused hook stays paused. So
+  does any other session edit (events, filter, enabled, secret). The decision
+  is made on the hook as it is when the change is written (the row is locked
+  first), so an edit that raced with a re-point neither puts the old address
+  back nor skips the proof. `POST /admin/webhooks/{id}/reapprove` (session only; it
+  answers `204` and has no body) clears the link,
   and the hook fires again; the Webhooks page shows a Paused badge with the
   reason and a Re-approve button. Nothing is written to the delivery history for
   a skipped delivery, as for a disabled hook; #518's dropped-delivery record was
@@ -6880,8 +6889,11 @@ change cannot apply without it. Approved by the owner (2026-11-26), replacing
   reputation. These are narrowings by credential type, which no scope can
   lift, so the person minting a key sees them before choosing scopes.
 - **Key and client metadata (C-13).** A key's or OAuth client's `name` is 1 to
-  100 characters after trimming, with no control characters (`400
-  invalid_name`); scopes are de-duplicated before they are checked and stored;
+  100 characters after trimming, with no control, format or separator
+  characters (Unicode categories Cc, Cf, Zl and Zp: so no newline or escape, no
+  right-to-left override or isolate, no zero-width space, joiner or byte order
+  mark, no U+2028 or U+2029; a name that is only such characters is empty) (`400
+  invalid_name`), and is stored trimmed; scopes are de-duplicated before they are checked and stored;
   an account holds at most **25** keys, counted in the insert itself (`409
   too_many_keys`, "Revoke a key before creating another"; two creates at the
   same instant can pass 25, which is accepted: it is a tidiness cap).
@@ -7040,13 +7052,22 @@ Rulings this package makes on machine access:
   ticket data to the existing address and so needs `tickets:read` as well as
   `webhooks:write` (review C-08: `webhooks:write` alone must not be read access
   to tickets by another name). Hooks a key made before 1.3.0 keep their link to
-  it and the pause rule.
+  it and the pause rule. The handlers refuse a machine credential themselves
+  (`403 session_required`, the same text as the route's), so the rule does not
+  rest on the route table alone.
+- **Step-up covers the address only, deliberately.** A stale session can still
+  widen what an approved hook receives (events to `*`, clearing the filter),
+  switch it on (`enabled`) or change or clear its signing secret, because none
+  of those opens a channel to a new destination; the person re-proves when they
+  point it somewhere else. A new or changed secret is held to 16 characters
+  (`400 secret_too_short`), counted as characters; a blank one clears it.
 - **The address is a secret to a key.** For Slack, Teams and Discord the URL is
   the credential, and the code already treats it as one in audit (host only),
   the outbox (a hash) and logs. Every webhook response now carries
-  `url_masked` (scheme, host and port, and `/…` when there is a path or query;
-  userinfo dropped); `url` is returned to a signed-in session only, which is
-  what the Webhooks page shows an administrator. A key never reads it.
+  `url_masked` (scheme, host and port, and `/…` when there is a path, query or
+  fragment; userinfo dropped); `url` is returned to a signed-in session only,
+  which is what the Webhooks page shows an administrator. A key never reads it.
+  The one answer with no body, re-approve, carries neither.
 - **Signatures carry a timestamp and the delivery id.** The existing
   `X-GHD-Signature` (and its deprecated twin `X-OHD-Signature`) sign the body
   alone, so a captured delivery verified for ever. Each attempt now also

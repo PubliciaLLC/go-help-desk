@@ -2,6 +2,8 @@ package database_test
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,17 +161,17 @@ func TestWebhookAudit_CommitsWithTheChange(t *testing.T) {
 	next := wh
 	next.Enabled = false
 	var seen authstore.WebhookConfig
-	require.NoError(t, f.store.UpdateWebhookAudited(ctx, next, func(before authstore.WebhookConfig) *audit.Entry {
+	require.NoError(t, f.store.UpdateWebhookAudited(ctx, wh.ID, func(before authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error) {
 		seen = before
 		e := f.entry(f.admin, "webhook", wh.ID, "webhook_updated")
-		return &e
+		return next, &e, nil
 	}))
 	require.True(t, seen.Enabled, "the entry is built from the row as it was in the transaction")
 	got, err := f.store.GetWebhook(ctx, wh.ID)
 	require.NoError(t, err)
 	require.False(t, got.Enabled)
 
-	require.NoError(t, f.store.UpdateWebhookAudited(ctx, next, func(authstore.WebhookConfig) *audit.Entry { return nil }))
+	require.NoError(t, f.store.UpdateWebhookAudited(ctx, wh.ID, func(authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error) { return next, nil, nil }))
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM audit_log WHERE entity_id = $1 AND action = 'webhook_updated'`, wh.ID), "a nil entry writes none")
 
 	require.NoError(t, f.store.DeleteWebhookAudited(ctx, wh.ID, func(authstore.WebhookConfig) audit.Entry {
@@ -177,6 +179,93 @@ func TestWebhookAudit_CommitsWithTheChange(t *testing.T) {
 	}))
 	require.Zero(t, f.count(`SELECT count(*) FROM webhook_configs WHERE id = $1`, wh.ID))
 	require.Equal(t, 3, f.count(`SELECT count(*) FROM audit_log WHERE entity_id = $1`, wh.ID))
+}
+
+// The decision to write, and what is written, are made against the locked row
+// (S1): two edits of one hook run one after the other, and the second one's
+// mutate sees what the first one wrote. Two real transactions, so it needs the
+// database that commits.
+func TestWebhookUpdate_IsDecidedOnTheLockedRow(t *testing.T) {
+	f := newCredFixture(t)
+	ctx := context.Background()
+	staleKey := uuid.New()
+	wh := f.hook()
+	wh.APIKeyID = &staleKey
+	require.NoError(t, f.store.CreateWebhookAudited(ctx, wh, f.entry(f.admin, "webhook", wh.ID, "webhook_created")))
+
+	const moved = "https://example.com/moved"
+	repointEntered, releaseRepoint := make(chan struct{}), make(chan struct{})
+	repointDone := make(chan error, 1)
+	var release sync.Once
+	letGo := func() { release.Do(func() { close(releaseRepoint) }) }
+	// A failure below must not leave the first transaction holding the row, or
+	// the database cannot be closed.
+	t.Cleanup(func() { letGo() })
+	go func() {
+		// A fresh session re-points the hook and unties it from its key. It holds
+		// the row until released.
+		repointDone <- f.store.UpdateWebhookAudited(ctx, wh.ID, func(before authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error) {
+			close(repointEntered)
+			<-releaseRepoint
+			after := before
+			after.URL, after.APIKeyID = moved, nil
+			return after, nil, nil
+		})
+	}()
+	<-repointEntered
+
+	// A stale session saves an edit of the events meanwhile.
+	var seen authstore.WebhookConfig
+	editEntered := make(chan struct{})
+	editDone := make(chan error, 1)
+	go func() {
+		editDone <- f.store.UpdateWebhookAudited(ctx, wh.ID, func(before authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error) {
+			close(editEntered)
+			seen = before
+			after := before
+			after.Events = []string{"ticket.closed"}
+			e := f.entry(f.admin, "webhook", wh.ID, "webhook_updated")
+			return after, &e, nil
+		})
+	}()
+	select {
+	case <-editEntered:
+		letGo()
+		t.Fatal("the second edit looked at the hook while the first held it: it would decide on a row that is about to change")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	letGo()
+	require.NoError(t, <-repointDone)
+	require.NoError(t, <-editDone)
+
+	require.Equal(t, moved, seen.URL, "the second edit saw the re-point")
+	require.Nil(t, seen.APIKeyID)
+	got, err := f.store.GetWebhook(ctx, wh.ID)
+	require.NoError(t, err)
+	require.Equal(t, moved, got.URL, "an edit of the events must not put the old address back")
+	require.Nil(t, got.APIKeyID, "nor the old key link")
+	require.Equal(t, []string{"ticket.closed"}, got.Events)
+}
+
+func TestWebhookUpdate_AMutateErrorWritesNothingAndComesBackAsItIs(t *testing.T) {
+	f := newCredFixture(t)
+	ctx := context.Background()
+	wh := f.hook()
+	require.NoError(t, f.store.CreateWebhookAudited(ctx, wh, f.entry(f.admin, "webhook", wh.ID, "webhook_created")))
+	refused := errors.New("refused")
+
+	err := f.store.UpdateWebhookAudited(ctx, wh.ID, func(before authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error) {
+		after := before
+		after.Enabled = false
+		e := f.entry(f.admin, "webhook", wh.ID, "webhook_updated")
+		return after, &e, refused
+	})
+	require.ErrorIs(t, err, refused)
+	got, err := f.store.GetWebhook(ctx, wh.ID)
+	require.NoError(t, err)
+	require.True(t, got.Enabled)
+	require.Zero(t, f.count(`SELECT count(*) FROM audit_log WHERE entity_id = $1 AND action = 'webhook_updated'`, wh.ID))
 }
 
 func TestWebhookAudit_RolledBackWithTheChange(t *testing.T) {
@@ -199,7 +288,7 @@ func TestWebhookAudit_RolledBackWithTheChange(t *testing.T) {
 		next.URL = "https://example.com/elsewhere"
 		next.Enabled = false
 		e := f.entry(f.ghost, "webhook", wh.ID, "webhook_updated")
-		require.Error(t, f.store.UpdateWebhookAudited(ctx, next, func(authstore.WebhookConfig) *audit.Entry { return &e }))
+		require.Error(t, f.store.UpdateWebhookAudited(ctx, wh.ID, func(authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error) { return next, &e, nil }))
 		got, err := f.store.GetWebhook(ctx, wh.ID)
 		require.NoError(t, err)
 		require.Equal(t, wh.URL, got.URL, "the hook must not change without its entry")
@@ -215,7 +304,12 @@ func TestWebhookAudit_RolledBackWithTheChange(t *testing.T) {
 	})
 	t.Run("updating or deleting a hook that is not there is a not-found", func(t *testing.T) {
 		gone := f.hook()
-		require.ErrorIs(t, f.store.UpdateWebhookAudited(ctx, gone, func(authstore.WebhookConfig) *audit.Entry { return nil }), auth.ErrNotFound)
+		mutated := false
+		require.ErrorIs(t, f.store.UpdateWebhookAudited(ctx, gone.ID, func(b authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error) {
+			mutated = true
+			return b, nil, nil
+		}), auth.ErrNotFound)
+		require.False(t, mutated, "there is no row to decide against")
 		require.ErrorIs(t, f.store.DeleteWebhookAudited(ctx, gone.ID, func(authstore.WebhookConfig) audit.Entry {
 			return f.entry(f.admin, "webhook", gone.ID, "webhook_deleted")
 		}), auth.ErrNotFound)

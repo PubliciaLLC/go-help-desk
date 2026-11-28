@@ -18,7 +18,7 @@ func TestWebhookRedeliver_APausedHookSaysItIsPausedAndNotDisabled(t *testing.T) 
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	_, keyID := h.mintAdminKey(t, "webhooks:write", "webhooks:read")
-	id := h.seedHookWithURL(t, "https://example.com/hook", &keyID)
+	id := h.seedHookWithURL(t, "https://8.8.8.8/hook", &keyID)
 	hook := h.hook(t, id)
 	delivery := recordDelivery(t, h, hook, time.Now().UTC(), 200, "")
 

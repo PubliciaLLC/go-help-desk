@@ -31,6 +31,21 @@ func TestValidateCredentialName(t *testing.T) {
 		{"an escape", "a\x1b[31mb", "", false},
 		{"a DEL", "a\x7fb", "", false},
 		{"200,000 characters", strings.Repeat("x", 200000), "", false},
+		// Invisible and direction-changing characters: a name that reads as
+		// something else, or as nothing, in a list.
+		{"a right-to-left override", "backup\u202Eyek-nimda", "", false},
+		{"a left-to-right embedding", "a\u202Ab", "", false},
+		{"a left-to-right isolate", "a\u2066b", "", false},
+		{"a pop directional isolate", "a\u2069b", "", false},
+		{"a zero-width space inside", "a\u200bb", "", false},
+		{"a zero-width non-joiner", "a\u200cb", "", false},
+		{"a zero-width joiner", "a\u200db", "", false},
+		{"a byte order mark inside", "a\ufeffb", "", false},
+		{"only a zero-width space", "\u200b", "", false},
+		{"spaces around a zero-width space", "  \u200b\u200b  ", "", false},
+		{"a line separator", "a\u2028b", "", false},
+		{"a paragraph separator", "a\u2029b", "", false},
+		{"non-Latin names are names", "\u30c1\u30b1\u30c3\u30c8 \u0431\u043e\u0442", "\u30c1\u30b1\u30c3\u30c8 \u0431\u043e\u0442", true},
 		{"punctuation and spaces are names", "Zapier (prod) - #2", "Zapier (prod) - #2", true},
 	}
 	for _, tc := range cases {
