@@ -86,6 +86,11 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
   // shows each client's groups and its service user.
   const blindClients = data?.oauth_clients_without_groups ?? []
 
+  // 1.3.0 request policy: origins the guard refused, and webhooks signed with a
+  // secret shorter than the server now accepts.
+  const refusedOrigins = data?.origin_refused ?? []
+  const shortSecrets = data?.webhook_short_secret ?? []
+
   const reopenTarget = data?.reopen_target
   const reopenInactive = !!reopenTarget?.inactive
 
@@ -425,6 +430,64 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       ),
     })
   }
+  if (refusedOrigins.length > 0) {
+    const title = 'Requests from other addresses were refused'
+    notices.push({
+      id: 'origin-refused',
+      severity: 'config',
+      signature: refusedOrigins.map((o) => `${o.kind}:${o.received}:${o.count}`).join(','),
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1">
+            Someone could not sign in, or use the help desk, from an address that is not{' '}
+            <code className={CODE}>BASE_URL</code>. If one of these is the address people use, set{' '}
+            <code className={CODE}>BASE_URL</code> to it.
+          </p>
+          <ul className="mt-1 list-disc space-y-1 pl-5">
+            {refusedOrigins.map((o) => (
+              <li key={`${o.kind}:${o.received}`} className="[overflow-wrap:anywhere]">
+                {o.kind === 'fetch_site' ? (
+                  <>{fetchSiteWords(o.received)} requests with no Origin header were refused</>
+                ) : (
+                  <>Sign-in attempts from <code className={CODE}>{visible(o.received)}</code> were refused because it is not BASE_URL</>
+                )}
+                {' '}({o.count} {o.count === 1 ? 'time' : 'times'}, last {fmtWhen(o.last)}).
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs">
+            A sample: at most five values from the last 24 hours, counted since the server started. What was received is
+            shown as sent, not verified.
+          </p>
+        </>
+      ),
+    })
+  }
+  if (shortSecrets.length > 0) {
+    const hosts = shortSecrets.map((w) => visible(w.host)).join(', ')
+    const one = shortSecrets.length === 1
+    const title = `${one ? 'A webhook uses' : 'Webhooks use'} a short signing secret`
+    notices.push({
+      id: 'webhook-short-secret',
+      severity: 'config',
+      signature: shortSecrets.map((w) => w.id).join(','),
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1 [overflow-wrap:anywhere]">
+            {one ? 'Webhook' : 'Webhooks'} to {hosts} {one ? 'uses' : 'use'} a signing secret shorter than 16 characters.{' '}
+            <a className="font-medium underline" href="/admin/webhooks">
+              Open Webhooks
+            </a>{' '}
+            to set a longer one. It keeps working until you do.
+          </p>
+        </>
+      ),
+    })
+  }
   if (staleOff) {
     notices.push({
       id: 'scanning-off-by-default',
@@ -478,6 +541,26 @@ function BrokenTemplateNotice({ template, title, onReverted }: { template: Broke
       {revert.error && <p className="mt-1">Could not revert: {extractError(revert.error)}</p>}
     </>
   )
+}
+
+// What a stranger sent is shown as text, and a character that reorders or hides
+// text is shown as its code instead of being obeyed: bidirectional controls,
+// zero-width characters and the other format controls.
+// eslint-disable-next-line no-control-regex
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g
+function visible(s: string): string {
+  return s.replace(INVISIBLE, (c) => `\\u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`)
+}
+
+function fetchSiteWords(v: string): string {
+  if (v === 'cross-site') return 'Cross-site'
+  if (v === 'same-site') return 'Same-site'
+  return visible(v)
+}
+
+function fmtWhen(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? 'recently' : d.toLocaleString()
 }
 
 const CODE = 'rounded bg-code px-1 py-0.5 font-mono text-xs [overflow-wrap:anywhere]'

@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRoundIcon, SmartphoneIcon, LockIcon, TrashIcon } from 'lucide-react'
+import { KeyRoundIcon, SmartphoneIcon, LockIcon, LogOutIcon, TrashIcon } from 'lucide-react'
 import { changePassword, enrollMFAStart, enrollMFAConfirm, verifyMFA } from '@/api/auth'
+import { revokeAllSessions } from '@/api/sessions'
 import {
   addPasskey,
   listPasskeys,
@@ -16,12 +17,16 @@ import { Layout } from '@/components/Layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ApiKeysSection } from '@/components/ApiKeysSection'
+import { showsApiKeys } from '@/lib/apiKeysSection'
+import { listMyAPIKeys } from '@/api/apikeys'
 import { AppearanceSection } from '@/components/AppearanceSection'
 import { EmailNotificationsSection } from '@/components/EmailNotificationsSection'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuthStore } from '@/store/auth'
+import { clearDismissedNotices } from '@/lib/noticeDismissal'
+import { forgetReturnTo } from '@/lib/returnTo'
 
 // Everything a signed-in person can change about their own sign-in, in one
 // place. Before this existed there was nowhere to do any of it: enrolment
@@ -350,6 +355,8 @@ function PasskeySection() {
   const [pending, setPending] = useState<Passkey | null>(null)
   const supported = browserSupportsPasskeys()
   const stepUp = useStepUp()
+  const user = useAuthStore((s) => s.user)
+  const setUser = useAuthStore((s) => s.setUser)
 
   const passkeys = useQuery({ queryKey: ['passkeys'], queryFn: listPasskeys, enabled: supported })
 
@@ -357,6 +364,8 @@ function PasskeySection() {
     mutationFn: () => addPasskey(name.trim()),
     onSuccess: () => {
       setName('')
+      // A passkey is a way to confirm it is you: the notice has done its job.
+      if (user?.needs_backup_factor) setUser({ ...user, needs_backup_factor: false })
       qc.invalidateQueries({ queryKey: ['passkeys'] })
     },
     onError: (err) => {
@@ -494,7 +503,7 @@ function AuthenticatorSection() {
       setSecret('')
       setQR('')
       setCode('')
-      if (user) setUser({ ...user, mfa_enabled: true })
+      if (user) setUser({ ...user, mfa_enabled: true, needs_backup_factor: false })
     },
     onError: (err) => setError(extractError(err)),
   })
@@ -572,6 +581,68 @@ function AuthenticatorSection() {
   )
 }
 
+// ── Sign out everywhere ───────────────────────────────────────────────────────
+
+function SignOutEverywhereSection() {
+  const clear = useAuthStore((s) => s.clear)
+  const [open, setOpen] = useState(false)
+  const user = useAuthStore((s) => s.user)
+  // The same read the API keys section makes (one request), so the link is
+  // offered exactly when that section is on the page.
+  const keys = useQuery({ queryKey: ['me', 'api-keys'], queryFn: listMyAPIKeys, enabled: user !== null })
+  const hasKeys = showsApiKeys(user, keys)
+
+  const revoke = useMutation({
+    mutationFn: revokeAllSessions,
+    onSuccess: () => {
+      // Every session is gone, this one too: the same tidy-up as signing out.
+      clearDismissedNotices()
+      forgetReturnTo()
+      clear()
+      window.location.href = '/login'
+    },
+  })
+
+  return (
+    <Section
+      icon={<LogOutIcon className="h-4 w-4" />}
+      title="Sign out everywhere"
+      description="For a session you did not end, or a device you no longer have."
+    >
+      <Button
+        variant="outline"
+        onClick={() => {
+          revoke.reset()
+          setOpen(true)
+        }}
+      >
+        Sign out everywhere
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={(next) => { if (!revoke.isPending) setOpen(next) }}
+        title="Sign out everywhere?"
+        description={
+          <>
+            Ends every session, including this one. API keys are not affected; manage them under{' '}
+            {hasKeys ? (
+              <a href="#api-keys" className="text-link underline" onClick={() => setOpen(false)}>API keys</a>
+            ) : (
+              'API keys'
+            )}
+            .
+          </>
+        }
+        confirmLabel="Sign out everywhere"
+        destructive
+        isPending={revoke.isPending}
+        error={revoke.isError ? extractError(revoke.error) : undefined}
+        onConfirm={() => revoke.mutate()}
+      />
+    </Section>
+  )
+}
+
 export function AccountPage() {
   const user = useAuthStore((s) => s.user)
 
@@ -582,11 +653,17 @@ export function AccountPage() {
           <h1 className="text-xl font-semibold text-fg">Your account</h1>
           <p className="mt-1 text-sm text-fg-faint">{user?.email}</p>
         </div>
+        {user?.needs_backup_factor && (
+          <div role="note" className="rounded-md border border-warning-border bg-warning-soft px-4 py-3 text-sm text-warning-fg-strong">
+            Add an authenticator app or a passkey, so you can confirm it&apos;s you if your identity provider is unavailable.
+          </div>
+        )}
         <AppearanceSection />
         <EmailNotificationsSection />
         <PasswordSection />
         <PasskeySection />
         <AuthenticatorSection />
+        <SignOutEverywhereSection />
         <ApiKeysSection />
       </div>
     </Layout>

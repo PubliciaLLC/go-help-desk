@@ -13,6 +13,7 @@ import { useSiteBranding } from '@/hooks/useSiteBranding'
 import { signInWithPasskey, wasCancelled } from '@/api/passkeys'
 import { MFAEnrollForm } from '@/components/MFAEnrollForm'
 import { PasskeyEnrollForm } from '@/components/PasskeyEnrollForm'
+import { peekReturnTo, takeReturnTo } from '@/lib/returnTo'
 
 type Step = 'credentials' | 'verify' | 'enroll' | 'passkey' | 'passkey-enroll' | 'newpassword'
 
@@ -38,7 +39,16 @@ const SSO_ERRORS = new Map<string, string>([
   ['missing_id_token', 'The response from your identity provider could not be checked. Please try again.'],
   ['invalid_id_token', 'The response from your identity provider could not be checked. Please try again.'],
   ['internal_error', 'Something went wrong while signing you in. Please try again.'],
+  // A re-authentication asked for by the "Confirm it's you" dialog that the provider
+  // did not give. The person still holds a valid session (see REAUTH_ERRORS).
+  // A passkey whose counter went backwards ends every session (see api/client.ts).
+  ['passkey_suspect', "A passkey's signature counter did not advance, which can mean it has been copied. You have been signed out everywhere. Sign in another way, or ask an administrator to remove the key."],
+  ['reauth_not_proved', 'Your identity provider did not confirm a fresh sign-in.'],
+  ['reauth_wrong_account', 'That is a different account from the one you are signed in with.'],
 ])
+// The two refusals above leave the session they were asked from untouched, so
+// the page offers the way back to what the person was doing.
+const REAUTH_ERRORS = new Set(['reauth_not_proved', 'reauth_wrong_account'])
 const SSO_ERROR_FALLBACK = 'Single sign-on did not finish. Please try again, or ask an administrator.'
 
 // The step the server wants shown after a single sign-on that still owes a
@@ -56,6 +66,11 @@ const SSO_STEPS = new Map<string, { step: Step; thenPasskeyEnrol: boolean }>([
 function ssoStep(search: string) {
   const code = new URLSearchParams(search).get('sso_step')
   return code === null ? undefined : SSO_STEPS.get(code)
+}
+
+function isReauthError(search: string): boolean {
+  const code = new URLSearchParams(search).get('error')
+  return code !== null && REAUTH_ERRORS.has(code)
 }
 
 function ssoErrorMessage(search: string): string {
@@ -95,6 +110,10 @@ export function LoginPage() {
   // Seeded from ?error= so a refused single sign-on says why; handleLogin
   // clears it when the person tries again.
   const [error, setError] = useState(() => ssoErrorMessage(window.location.search))
+  // Where the "Confirm it's you" dialog was opened, when this page is what a
+  // refused re-authentication came back to. Read once: the address is not the
+  // person's to retype.
+  const [backTo] = useState(() => (isReauthError(window.location.search) ? (peekReturnTo() ?? '/dashboard') : null))
   const [loading, setLoading] = useState(false)
   const [signupEnabled, setSignupEnabled] = useState(false)
   const [guestEnabled, setGuestEnabled] = useState(false)
@@ -326,6 +345,14 @@ export function LoginPage() {
                 </p>
               )}
               {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
+              {backTo && (
+                <p className="text-sm">
+                  {/* A plain link: a full-page navigation, and the session was never lost. */}
+                  <a href={backTo} onClick={() => { takeReturnTo() }} className="text-link hover:underline">
+                    Go back to what you were doing
+                  </a>
+                </p>
+              )}
               <Button type="submit" className="w-full" disabled={loading}>
                 {loading ? 'Signing in…' : 'Sign in'}
               </Button>

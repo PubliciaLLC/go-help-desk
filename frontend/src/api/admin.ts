@@ -928,6 +928,29 @@ export interface EmailWarning {
    * that predates the editor reads as healthy.
    */
   broken_templates?: BrokenEmailTemplate[]
+
+  /**
+   * Browser requests the origin guard refused in the last 24 hours (at most
+   * five, kept in memory since the server started). What was received, not
+   * verified: render it as text only. Absent from a server that predates it.
+   */
+  origin_refused?: RefusedOrigin[]
+
+  /** Webhooks whose signing secret is under 16 characters. Absent from a server that predates it. */
+  webhook_short_secret?: ShortSecretWebhook[]
+}
+
+export interface RefusedOrigin {
+  /** An origin (`scheme://host[:port]`) for kind `origin`, or `cross-site` / `same-site` for `fetch_site`. */
+  received: string
+  kind: 'origin' | 'fetch_site'
+  count: number
+  last: string
+}
+
+export interface ShortSecretWebhook {
+  id: string
+  host: string
 }
 
 export interface BrokenEmailTemplate {

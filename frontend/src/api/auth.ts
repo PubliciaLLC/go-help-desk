@@ -123,3 +123,14 @@ export async function getAuthProviders(): Promise<AuthProviders> {
   return res.data
 }
 
+
+/**
+ * Proves the password again for a session that is already signed in (step-up,
+ * 1.3.0). 204 on success, and the session id changes. The refusals worth
+ * naming: 400 `invalid_current_password`, 429 when the password budget is
+ * spent, 409 `no_password` and 403 `password_not_allowed` for an account that
+ * cannot use one (the methods list should not have offered it).
+ */
+export async function reauthWithPassword(password: string): Promise<void> {
+  await api.post('/me/reauth', { password })
+}

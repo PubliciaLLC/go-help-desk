@@ -8,18 +8,23 @@ import { ExpiryField } from '@/components/admin/ExpiryField'
 import { ExpiryCell } from '@/components/admin/ExpiryCell'
 import { expiryToISO, maxExpiryDate, pastLimit, DEFAULT_MAX_YEARS } from '@/lib/expiry'
 import { TokenBanner } from '@/components/admin/TokenBanner'
+import { KeyLimits } from '@/components/admin/KeyLimits'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import type { MyAPIKey } from '@/api/types'
+import { showsApiKeys } from '@/lib/apiKeysSection'
 import { useAuthStore } from '@/store/auth'
 
 // The caller's own API keys (#450).
 //
-// Shown to administrators, and to staff who may create keys or already hold
-// one (an administrator can issue one for them, and they must be able to see
-// and revoke it whatever the setting says). A requester never sees it and the
-// page does not ask the server about it.
+// Every role lists and revokes its own keys (1.3.0), so the section is for any
+// signed-in person who holds one. It is shown to administrators, to staff who
+// may create keys, and to anybody who already has one: an administrator can
+// issue a key for staff, and an upgraded install may still hold a requester's.
+// They must be able to see and revoke it whatever the setting says. Creating is
+// the form, and the server says who gets it (`can_create_api_keys`, which a
+// requester's /me does not carry).
 
 function fmt(date?: string) {
   return date ? new Date(date).toLocaleDateString() : '—'
@@ -56,8 +61,11 @@ function Form({ onCreated }: { onCreated: (token: string) => void }) {
         placeholder="Key name (e.g. my script)"
         value={name}
         onChange={(e) => { setName(e.target.value); setError('') }}
+        maxLength={100}
         className="max-w-xs"
       />
+      {/* Before the scopes (DESIGN, UXP-11): no scope lifts these. */}
+      <KeyLimits />
       <ScopePicker catalogue={catalogue} selected={scopes} onChange={setScopes} disabled={create.isPending} />
       <ExpiryField value={expires} onChange={setExpires} maxYears={maxYears} disabled={create.isPending} />
       <Button onClick={() => create.mutate()} disabled={
@@ -78,12 +86,12 @@ export function ApiKeysSection() {
   const [token, setToken] = useState<string | null>(null)
   const [pending, setPending] = useState<MyAPIKey | null>(null)
 
-  const eligible = user?.role === 'admin' || user?.role === 'staff'
-  const { data: keys = [], isSuccess } = useQuery({
+  const keysQuery = useQuery({
     queryKey: ['me', 'api-keys'],
     queryFn: listMyAPIKeys,
-    enabled: eligible,
+    enabled: user !== null,
   })
+  const keys = keysQuery.data ?? []
 
   const revoke = useMutation({
     mutationFn: (id: string) => deleteMyAPIKey(id),
@@ -94,10 +102,10 @@ export function ApiKeysSection() {
   })
 
   const canCreate = user?.can_create_api_keys === true
-  if (!eligible || !isSuccess || (!canCreate && keys.length === 0)) return null
+  if (!showsApiKeys(user, keysQuery)) return null
 
   return (
-    <section className="rounded-lg border bg-card">
+    <section id="api-keys" className="rounded-lg border bg-card">
       <div className="flex items-start gap-3 border-b p-4">
         <div className="mt-0.5 text-fg-faint"><KeyIcon className="h-4 w-4" /></div>
         <div className="min-w-0">
@@ -114,7 +122,9 @@ export function ApiKeysSection() {
           <Form onCreated={setToken} />
         ) : (
           <p className="text-sm text-fg-muted">
-            An administrator has not allowed staff to create their own API keys. You can still revoke the ones below.
+            {user?.role === 'staff'
+              ? 'An administrator has not allowed staff to create their own API keys. You can still revoke the ones below.'
+              : 'Your account cannot create API keys. You can still revoke the ones below.'}
           </p>
         )}
 

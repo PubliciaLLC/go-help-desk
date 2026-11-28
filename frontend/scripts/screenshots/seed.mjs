@@ -1,4 +1,4 @@
-// Usage: SHOTS_BASE_URL=http://localhost:18080 DATABASE_URL=postgres://... [SHOTS_PASSWORD SHOTS_OUT SHOTS_REPUTATION=0] node frontend/scripts/screenshots/seed.mjs
+// Usage: SHOTS_BASE_URL=http://localhost:18080 SHOTS_MAIL_DIR=<fake-smtp.mjs's FAKE_SMTP_DIR> [SHOTS_PASSWORD SHOTS_OUT SHOTS_REPUTATION=0] node frontend/scripts/screenshots/seed.mjs
 //        ... SHOTS_MAIL_DIR=<fake-smtp.mjs's FAKE_SMTP_DIR> node frontend/scripts/screenshots/seed.mjs --extras
 //
 // The first form seeds the instance for shots 01 to 28. --extras adds what the
@@ -17,15 +17,15 @@
 // reads (scripts/screenshots.sh runs it between the extras seed and the extras
 // capture).
 import { request } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { waitForVerifyToken } from './mail.mjs'
 
 const env = (k, d) => process.env[k] || d
 const BASE = env('SHOTS_BASE_URL', 'http://localhost:18080')
 const PASSWORD = env('SHOTS_PASSWORD', 'Screenshots-2026!')
-const DATABASE_URL = process.env.DATABASE_URL
+const MAIL_DIR = process.env.SHOTS_MAIL_DIR
 const OUT = env('SHOTS_OUT', join(tmpdir(), 'ghd-shots'))
 const REPUTATION = env('SHOTS_REPUTATION', '1') !== '0'
 // Decoded at runtime so the repo never contains the EICAR string itself.
@@ -79,6 +79,16 @@ async function upload(ctx, path, name, buffer) {
   return JSON.parse(text)
 }
 
+// 1.3.0: creating a user, a webhook or a key, setting a password and saving a
+// step-up setting each need a proof of identity from the last 15 minutes
+// (403 reauth_required otherwise). Signing in is one; a seed that runs longer
+// takes a fresh one before each block that needs it. `POST /me/reauth` checks
+// the password again, answers 204, and rotates the session cookie, which the
+// request context keeps by itself.
+async function reauth(ctx) {
+  await call(ctx, 'POST', '/api/v1/me/reauth', { password: PASSWORD }, 204)
+}
+
 async function login(email) {
   const c = await newContext()
   const r = await call(c, 'POST', '/api/v1/auth/local/login', { email, password: PASSWORD }, 200)
@@ -128,14 +138,21 @@ const BODY = {
 }
 
 async function main() {
-  if (!DATABASE_URL) throw new Error('DATABASE_URL is required (psql reads the signup token)')
+  if (!MAIL_DIR) throw new Error('SHOTS_MAIL_DIR is required (the directory fake-smtp.mjs writes to: the signup token is in its mail)')
   mkdirSync(OUT, { recursive: true })
   const anon = await newContext()
   const setup = await call(anon, 'GET', '/api/v1/setup/status', null, 200)
   if (!setup.needed) throw new Error('instance already has users: the seed needs a fresh database')
 
-  // A. Instance: setup creates the admin and the first category.
-  await call(anon, 'POST', '/api/v1/setup', { email: P.admin.email, display_name: P.admin.name, password: PASSWORD, category: 'Hardware' }, 201)
+  // A. Instance: setup creates the admin and the first category. A server
+  // started with SETUP_TOKEN wants it (screenshots.sh starts none); say so
+  // rather than failing with a bare 403.
+  const setupToken = process.env.SHOTS_SETUP_TOKEN
+  if (setup.token_required && !setupToken) throw new Error('the server was started with SETUP_TOKEN: set SHOTS_SETUP_TOKEN to it')
+  await call(anon, 'POST', '/api/v1/setup', {
+    email: P.admin.email, display_name: P.admin.name, password: PASSWORD, category: 'Hardware',
+    ...(setup.token_required ? { setup_token: setupToken } : {}),
+  }, 201)
   const admin = await login(P.admin.email)
   await call(admin, 'PATCH', '/api/v1/admin/settings', SETTINGS(), 204)
   console.log('A. instance configured')
@@ -173,6 +190,7 @@ async function main() {
   console.log('B. catalogue created')
 
   // C. People: users, then the disabled account, then groups with scopes (scopes before tickets, or auto-assign does nothing).
+  await reauth(admin)
   const U = {}
   for (const key of ['jordan', 'sam', 'morgan', 'casey', 'taylor', 'drew']) {
     const p = P[key]
@@ -201,6 +219,7 @@ async function main() {
   ]
   for (const cr of canned) await call(admin, 'POST', '/api/v1/admin/canned-responses', clean(cr), 201)
 
+  await reauth(admin) // creating a webhook always asks (C-08)
   const features = { webhooks: true, webhookDelivered: false, webhookOk: false, reputation: REPUTATION }
   const hookIDs = []
   for (const wh of WEBHOOKS) {
@@ -307,6 +326,7 @@ async function main() {
     // F. Audit tail: the newest entries, in this order.
     await call(admin, 'POST', `/api/v1/tickets/${T.T9.id}/close`, null, 200)
     await call(jordan, 'POST', `/api/v1/tickets/${T.T6.id}/resolve`, { notes: 'Reset the portal password and confirmed sign-in with the requester.' }, 200)
+    await reauth(admin) // the tickets above took a while; setting a password asks
     await call(admin, 'POST', `/api/v1/admin/users/${U.casey}/password`, { new_password: PASSWORD }, 204)
     await patch(sam, 'T2', { assignee_user_id: U.sam })
     await patch(jordan, 'T4', { status_id: S.Pending })
@@ -360,21 +380,13 @@ async function main() {
     else console.log('H. attachment reputation recorded')
   }
 
-  // Signup: the address only, then the token from the database (no mail server here).
+  // Signup: the address only. The token is made by the outbox worker when it
+  // sends the verification mail (and again when a send is retried), and only its
+  // SHA-256 is stored, so the mail fake-smtp.mjs saved is the one place the live
+  // token exists. Wait for it and read the link, as the guest link is read below;
+  // writing a token of our own to the row would race the worker.
   await call(anon, 'POST', '/api/v1/auth/signup', { email: RILEY }, 202)
-  // The password goes in the child's environment (PGPASSWORD), not in argv, where `ps` would show it.
-  const db = new URL(DATABASE_URL)
-  const pgenv = {
-    ...process.env,
-    PGHOST: db.hostname,
-    PGPORT: db.port || '5432',
-    PGUSER: decodeURIComponent(db.username),
-    PGPASSWORD: decodeURIComponent(db.password),
-    PGDATABASE: decodeURIComponent(db.pathname.slice(1)),
-    PGSSLMODE: db.searchParams.get('sslmode') || 'prefer',
-  }
-  const token = execFileSync('psql', ['-Atc', `select token from pending_registrations where lower(email)='${RILEY}'`], { encoding: 'utf8', env: pgenv }).trim()
-  if (!token) throw new Error('no pending registration found for the signup address')
+  const token = await waitForVerifyToken(MAIL_DIR, RILEY)
   const verify = await call(anon, 'GET', `/api/v1/auth/verify-email?token=${encodeURIComponent(token)}`, null, 200)
   if (verify.email !== RILEY) throw new Error('verify-email returned an unexpected address')
 
@@ -612,7 +624,8 @@ async function history(admin, seed, U) {
     hist.push({ id: t.id, c: p.c, fr: p.fr, res: p.res, ro: p.ro })
   }
 
-  // ── SLA phase.
+  // ── SLA phase. The filing above took a while.
+  await reauth(admin)
   await call(admin, 'PATCH', '/api/v1/admin/settings', {
     sla_enabled: true,
     // The auto-close sweep (every five minutes in the server) closes a Resolved
@@ -687,6 +700,8 @@ async function extras() {
   if (!casey) throw new Error('Casey Nguyen not found in the user list')
 
   // Staff may create their own API keys (shot 36), and guests may attach files (shot 40).
+  // staff_can_create_api_keys is a step-up setting (1.3.0).
+  await reauth(admin)
   await call(admin, 'PATCH', '/api/v1/admin/settings', { staff_can_create_api_keys: true, guest_attachments_enabled: true }, 204)
 
   // A category that was retired: archived, so the page shows its Restore button (shot 33).

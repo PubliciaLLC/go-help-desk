@@ -1,5 +1,5 @@
 import { Section } from '@/components/admin/Section'
-import { SettingRow, Toggle } from '@/pages/admin/settings/primitives'
+import { SettingRow, StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
 import { useEffect, useState } from 'react'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EmailStatusNote } from '@/pages/admin/settings/primitives'
@@ -17,6 +17,7 @@ export function RegistrationSection({ draft }: { draft: SettingsDraft }) {
     <Section title="Registration">
       <SettingRow
         label="Allow self-service signup"
+        settingKey="self_signup_enabled"
         description="Let users create their own accounts without an admin invitation. Requires email verification."
       >
         <Toggle checked={bool('self_signup_enabled')} onChange={(v) => setBool('self_signup_enabled', v)} />
@@ -25,7 +26,7 @@ export function RegistrationSection({ draft }: { draft: SettingsDraft }) {
       {bool('self_signup_enabled') && (
         <>
           <div className="border-t px-5 py-4 space-y-2">
-            <div className="text-sm font-medium text-fg">Allowed email domains</div>
+            <div className="flex items-center gap-1.5 text-sm font-medium text-fg">Allowed email domains <StepUpLock settingKey="allowed_email_domains" /></div>
             <div className="text-sm text-fg-faint">
               One domain per line (e.g. <span className="font-mono">company.com</span>). Leave empty and enable open registration to allow any email.
             </div>
@@ -45,6 +46,7 @@ export function RegistrationSection({ draft }: { draft: SettingsDraft }) {
           </div>
           <SettingRow
             label="Allow open registration"
+            settingKey="open_registration_enabled"
             description={
               domainsLocked
                 ? 'Clear the domain list above to enable open registration.'
