@@ -482,15 +482,18 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	// The MCP connection service (H6) over the real store. In the ordinary
 	// harness its changes join the harness transaction in savepoints; in the
 	// committed one they use the production runner on the pool. The issuer is
-	// BASE_URL's origin.
+	// the one main builds (server.Issuer), not a trimmed BASE_URL: they differ
+	// for a default port or capitals, and a harness that disagreed with
+	// production would test the wrong string.
 	var connAtomic connection.Atomic
 	if committed {
 		connAtomic = connectionstore.NewRunner(db.SQL)
 	} else {
 		connAtomic = &joiningConnectionTx{tx: tx}
 	}
+	issuer, _ := server.Issuer(cfg.BaseURL)
 	connSvc := connection.NewService(connectionstore.New(q), connAtomic,
-		connection.Config{Issuer: strings.TrimSuffix(cfg.BaseURL, "/")}, time.Now)
+		connection.Config{Issuer: issuer}, time.Now)
 	srvOpts = append(srvOpts, server.WithConnections(connSvc))
 	// The template editor (#158) over the harness transaction, so a test's
 	// saves roll back with it. The dispatcher is the real one: SMTP is off

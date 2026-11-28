@@ -123,6 +123,11 @@ func TestRootMux_Paths(t *testing.T) {
 	// is a 404; what matters is that it is never the SPA shell.
 	rr := h.oauth(t, oauthReq{path: "/oauth"})
 	require.NotEqual(t, "spa", rr.Header().Get("X-Stub"))
+	require.Contains(t, []int{http.StatusNotFound, http.StatusMovedPermanently, http.StatusTemporaryRedirect, http.StatusPermanentRedirect}, rr.Code,
+		"a redirect to /oauth/ or a 404, never a 200 shell")
+	if rr.Code != http.StatusNotFound {
+		require.Equal(t, "/oauth/", rr.Header().Get("Location"))
+	}
 }
 
 // OAuth answers get the outer stack every root handler gets.
@@ -212,8 +217,6 @@ func TestOAuthCORS(t *testing.T) {
 			require.Empty(t, rr.Header().Get("Access-Control-Allow-Methods"), method)
 		}
 	})
-	t.Run("not on mcp", func(t *testing.T) {
-		rr := h.oauth(t, oauthReq{method: http.MethodOptions, path: "/mcp", header: map[string]string{"Origin": "https://evil.example"}})
-		require.Empty(t, rr.Header().Get("Access-Control-Allow-Origin"))
-	})
+	// "Not on /mcp" is TestOAuthCORS_NotOnTheRealMCPChain, which goes through
+	// the real ProtectMCP chain; a stub proved nothing.
 }

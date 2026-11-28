@@ -24,16 +24,39 @@ import (
 const maxRegisterBody = 16 << 10
 
 // registerRetryAfter is what a refused registration is told to wait. Both
-// registration limits are hourly and Exceeded does not say when the window
-// ends, so it is the whole window: an upper bound, never too early.
+// registration limits are hourly; it is the whole window, an upper bound and
+// never too early (DESIGN: at most the window's length).
 const registerRetryAfter = time.Hour
+
+// registerCharge is one attempt taken from one of the registration buckets.
+type registerCharge struct {
+	lim   *ratelimit.Limiter
+	key   string
+	taken ratelimit.Taken
+}
+
+// refund gives back every attempt in cs. A refund that fails is logged and
+// forgotten: the worst it does is leave a bucket one attempt fuller, which is
+// the safe direction.
+func refund(ctx context.Context, cs []registerCharge) {
+	for _, c := range cs {
+		if err := c.lim.Refund(ctx, c.key, c.taken.Window); err != nil {
+			slog.WarnContext(ctx, "oauth registration charge could not be given back", "error", err)
+		}
+	}
+}
 
 // handleOAuthRegister is POST /oauth/register, RFC 7591 for public clients.
 //
 // Order: unavailable (feature off, or the allow-list unreadable: both a plain
-// 404) -> media type and body -> both rate buckets, asked and not yet charged
-// -> the Service -> charge both, only if a row was created. A refusal or a
-// repeat of identical metadata costs nothing.
+// 404) -> media type and body -> both rate buckets, charged FIRST -> the
+// Service -> the charge is given back unless a row was created.
+//
+// Charging first is what makes the limits hold when requests overlap: "ask,
+// create, then charge" lets every request of a burst see a count under the
+// budget. Taking is one atomic increment in the database, so the budget is
+// decided there. A refusal, a validation error and a repeat of identical
+// metadata create nothing and so cost nothing: their attempt is refunded.
 func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !s.connectionsEffective(ctx) {
@@ -58,18 +81,23 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	in.Allow = allow
 
 	addr := oauthLimitKey(r)
-	nameKey := addr + ":" + nameDigest(in.Name)
-	for _, l := range []struct {
-		lim *ratelimit.Limiter
-		key string
-	}{{s.oauthRegisterLimiter, nameKey}, {s.oauthRegisterAddrLimiter, addr}} {
-		over, err := l.lim.Exceeded(ctx, l.key)
+	charges := []registerCharge{
+		{lim: s.oauthRegisterLimiter, key: addr + ":" + nameDigest(in.Name)},
+		{lim: s.oauthRegisterAddrLimiter, key: addr},
+	}
+	for i := range charges {
+		t, err := charges[i].lim.Take(ctx, charges[i].key)
 		if err != nil {
+			refund(ctx, charges[:i])
 			slog.ErrorContext(ctx, "oauth registration limit could not be checked; refusing", "error", err)
 			oauthError(w, http.StatusInternalServerError, "server_error", "")
 			return
 		}
-		if over {
+		charges[i].taken = t
+		if !t.Allowed {
+			// This attempt was counted too (Take counts, then decides): give
+			// back all of them so a flood does not push the count past the budget.
+			refund(ctx, charges[:i+1])
 			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(registerRetryAfter.Seconds()))))
 			oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many requests; try again later")
 			return
@@ -77,6 +105,9 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	c, created, err := s.connections.Register(ctx, in)
+	if err != nil || !created {
+		refund(ctx, charges)
+	}
 	switch {
 	case errors.Is(err, connection.ErrRedirectNotAllowed):
 		oauthError(w, http.StatusBadRequest, "invalid_redirect_uri",
@@ -92,19 +123,6 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(ctx, "registering an OAuth client failed", "error", err)
 		oauthError(w, http.StatusInternalServerError, "server_error", "")
 		return
-	}
-
-	if created {
-		// The row exists; a counter that fails now cannot undo it, and the next
-		// request's check will see whatever was counted.
-		for _, l := range []struct {
-			lim *ratelimit.Limiter
-			key string
-		}{{s.oauthRegisterLimiter, nameKey}, {s.oauthRegisterAddrLimiter, addr}} {
-			if _, err := l.lim.Take(ctx, l.key); err != nil {
-				slog.WarnContext(ctx, "oauth registration could not be counted", "error", err)
-			}
-		}
 	}
 
 	body := map[string]any{

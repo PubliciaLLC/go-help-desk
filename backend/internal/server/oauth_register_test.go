@@ -386,7 +386,9 @@ func TestRegister_Limits(t *testing.T) {
 		for i := 0; i < 30; i++ {
 			requireOAuthError(t, h.reg(t, app("Bad", "http://x.example/cb")), http.StatusBadRequest, "invalid_redirect_uri")
 		}
-		require.Empty(t, rateRows(t, h, "oauth-register"))
+		// The attempt is charged first and given back, so a row may exist; what
+		// matters is that nothing is spent.
+		require.Zero(t, rowsCharged(t, h, "oauth-register"))
 	})
 
 	t.Run("a counter fault refuses", func(t *testing.T) {

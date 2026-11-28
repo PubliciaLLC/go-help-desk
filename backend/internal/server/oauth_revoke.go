@@ -31,7 +31,7 @@ func (s *Server) handleConnectionRevoke(w http.ResponseWriter, r *http.Request) 
 		oauthError(w, http.StatusBadRequest, "invalid_request", "token is required")
 		return
 	}
-	clientID, _ := oauthClientID(r, f)
+	clientID, _, _ := oauthClientID(r, f)
 	if err := s.connections.Revoke(ctx, clientID, token); err != nil {
 		slog.ErrorContext(ctx, "revoking an OAuth token failed", "error", err)
 		oauthError(w, http.StatusInternalServerError, "server_error", "")

@@ -182,3 +182,22 @@ func oauthError(w http.ResponseWriter, status int, code, desc string) {
 		slog.Warn("oauth error body could not be written", "error", err)
 	}
 }
+
+// LogConnectionsNotice writes the one startup line about MCP connections, when
+// they are effective (the switch is on and BASE_URL is usable); otherwise it
+// writes nothing.
+//
+// Until the request-policy package (H1/H2) lands, oauthLimitKey reads the
+// transport address, so behind a reverse proxy every OAuth rate limit and the
+// pending-request caps are keyed by the proxy's address and are instance-wide.
+// The line says so, so an operator who sees it knows what the limits count.
+// When H1/H2 lands the key honours TRUSTED_PROXIES and this line is reworded
+// (see the contract's "Rebase on H1/H2").
+func (s *Server) LogConnectionsNotice(ctx context.Context, log *slog.Logger) {
+	if !s.connectionsEffective(ctx) {
+		return
+	}
+	log.InfoContext(ctx, "MCP connections are on: their rate limits and pending-request caps are keyed by the connecting address, "+
+		"which behind a reverse proxy is the proxy's address, so they are shared by every user; "+
+		"TRUSTED_PROXIES is not honoured for them yet")
+}

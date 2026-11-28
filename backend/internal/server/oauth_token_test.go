@@ -154,10 +154,9 @@ func TestToken_FormOnly(t *testing.T) {
 	code := h.codeFor(t, c)
 	good := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {c.ClientID}, "code_verifier": {pkceVerifier}, "redirect_uri": {c.RedirectURIs[0]}}
 
-	for name, ct := range map[string]string{"json": "application/json", "none": "", "text": "text/plain", "multipart": "multipart/form-data; boundary=x", "garbled": "application/x-www-form-urlencodedx"} {
+	for _, ct := range []string{"application/json", "", "text/plain", "multipart/form-data; boundary=x", "application/x-www-form-urlencodedx"} {
 		rr := h.tokenReq(t, good, func(q *oauthReq) { q.contentType = ct })
 		requireOAuthError(t, rr, http.StatusBadRequest, "invalid_request")
-		_ = name
 	}
 	// A JSON body is refused even when it says it is a form.
 	rr := h.tokenReq(t, nil, func(q *oauthReq) { q.body = `{"grant_type":"authorization_code"}` })
@@ -219,9 +218,7 @@ func TestToken_UnknownClientIsInvalidClient(t *testing.T) {
 	}
 	// With Basic, the challenge says so.
 	basic := base64.StdEncoding.EncodeToString([]byte("garbage:pw"))
-	rr := h.exchange(t, c, code, "client_id", "")
-	_ = rr
-	rr = h.tokenReq(t, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {pkceVerifier}},
+	rr := h.tokenReq(t, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {pkceVerifier}},
 		func(q *oauthReq) { q.header = map[string]string{"Authorization": "Basic " + basic} })
 	requireOAuthError(t, rr, http.StatusUnauthorized, "invalid_client")
 	require.Contains(t, rr.Header().Get("WWW-Authenticate"), "Basic")
@@ -245,12 +242,13 @@ func TestToken_IgnoresClientSecretAndBasicPassword(t *testing.T) {
 	rr = h.tokenReq(t, f, func(q *oauthReq) { q.header = map[string]string{"Authorization": "Basic " + basic} })
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 
-	// The body's client_id wins over a different Basic username.
+	// A Basic username that is not the body's client_id is refused, not
+	// settled in the body's favour (TestToken_BasicUsernameMustMatchBodyClientID).
 	other := base64.StdEncoding.EncodeToString([]byte("ghd_pc_" + strings.Repeat("1", 32) + ":x"))
 	f.Set("code", h.codeFor(t, c))
 	f.Set("client_id", c.ClientID)
 	rr = h.tokenReq(t, f, func(q *oauthReq) { q.header = map[string]string{"Authorization": "Basic " + other} })
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	requireOAuthError(t, rr, http.StatusBadRequest, "invalid_request")
 
 	// A Bearer header is not client authentication either.
 	f.Set("code", h.codeFor(t, c))

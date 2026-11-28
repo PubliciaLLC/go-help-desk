@@ -49,16 +49,23 @@ func readOAuthForm(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
 
 // oauthClientID is the client_id of a token or revocation request: the body's,
 // else the username of HTTP Basic. A Basic password and a client_secret are
-// never read: every client is public. basic says Basic supplied it, which only
-// matters to the challenge on invalid_client.
-func oauthClientID(r *http.Request, f url.Values) (id string, basic bool) {
-	if id = f.Get("client_id"); id != "" {
-		return id, false
+// never read: every client is public.
+//
+// basic says an Authorization: Basic header was presented at all, which is what
+// RFC 6749 section 5.2 ties the challenge on invalid_client to. conflict says
+// the body and the header name different clients: a client authenticates one
+// way (section 2.3), so that request is ambiguous and the token endpoint
+// refuses it rather than let one of the two win.
+func oauthClientID(r *http.Request, f url.Values) (id string, basic, conflict bool) {
+	body := f.Get("client_id")
+	user, _, ok := r.BasicAuth()
+	switch {
+	case body != "":
+		return body, ok, ok && user != body
+	case ok:
+		return user, true, false
 	}
-	if u, _, ok := r.BasicAuth(); ok {
-		return u, true
-	}
-	return "", false
+	return "", false, false
 }
 
 // handleConnectionToken is POST /oauth/token for the authorization_code and
@@ -94,7 +101,11 @@ func (s *Server) handleConnectionToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clientID, basic := oauthClientID(r, f)
+	clientID, basic, conflict := oauthClientID(r, f)
+	if conflict {
+		oauthError(w, http.StatusBadRequest, "invalid_request", "the client_id and the Basic username name different clients")
+		return
+	}
 	if _, err := s.connections.Client(ctx, clientID); err != nil {
 		if errors.Is(err, connection.ErrUnknownClient) {
 			if basic {
