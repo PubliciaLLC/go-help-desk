@@ -86,18 +86,20 @@ func (f *fx) grant(userID, clientRow uuid.UUID, scopes ...string) uuid.UUID {
 	id := uuid.New()
 	ok, err := f.s.InsertGrant(f.ctx, connection.NewGrant{
 		ID: id, UserID: userID, ClientRowID: clientRow, Scopes: scopes,
-		Resource: "https://h.example/mcp", ExpiresAt: time.Now().Add(90 * 24 * time.Hour),
+		Resource: "https://h.example/mcp", TTL: 90 * 24 * time.Hour,
 	}, 1000)
 	require.NoError(f.t, err)
 	require.True(f.t, ok)
 	return id
 }
 
-func (f *fx) token(grant uuid.UUID, kind string, hash string, expires time.Time) {
+// token inserts a token that lives ttl from now (a negative ttl: already expired).
+func (f *fx) token(grant uuid.UUID, kind string, hash string, ttl time.Duration) {
 	f.t.Helper()
-	require.NoError(f.t, f.s.InsertToken(f.ctx, connection.NewToken{
-		TokenHash: hash, GrantID: grant, Kind: kind, Scopes: []string{"tickets:read"}, ExpiresAt: expires,
-	}))
+	_, err := f.s.InsertToken(f.ctx, connection.NewToken{
+		TokenHash: hash, GrantID: grant, Kind: kind, Scopes: []string{"tickets:read"}, TTL: ttl,
+	})
+	require.NoError(f.t, err)
 }
 
 func newReq(clientRow uuid.UUID, handle string) connection.NewRequest {
@@ -105,7 +107,7 @@ func newReq(clientRow uuid.UUID, handle string) connection.NewRequest {
 		ID: uuid.New(), HandleHash: handle, BindingHash: "bind-" + handle, ClientRowID: clientRow,
 		RedirectURI: "https://app.example/cb", RedirectSent: true,
 		CodeChallenge: ptr(hex(43, "c")), Scopes: []string{"tickets:read"}, Resource: ptr("https://h.example/mcp"),
-		ExpiresAt: time.Now().Add(10 * time.Minute),
+		TTL: 10 * time.Minute,
 	}
 }
 
@@ -228,7 +230,7 @@ func TestRequests_InsertCaps(t *testing.T) {
 	t.Run("an error request is stored without a challenge", func(t *testing.T) {
 		r := connection.NewRequest{
 			ID: uuid.New(), HandleHash: "e1", BindingHash: "b", ClientRowID: a.ID, RedirectURI: "https://app.example/cb",
-			ErrorCode: ptr("invalid_scope"), ExpiresAt: time.Now().Add(time.Minute),
+			ErrorCode: ptr("invalid_scope"), TTL: time.Minute,
 		}
 		ok, err := f.s.InsertRequest(f.ctx, r, 100, 100)
 		require.NoError(t, err)
@@ -346,7 +348,7 @@ func TestApprove_Transaction(t *testing.T) {
 
 		ok, err := f.s.InsertGrant(f.ctx, connection.NewGrant{
 			ID: uuid.New(), UserID: uid, ClientRowID: c.ID, Scopes: []string{"tickets:read"},
-			Resource: "r", ExpiresAt: time.Now().Add(time.Hour),
+			Resource: "r", TTL: time.Hour,
 		}, 1)
 		require.NoError(t, err)
 		require.False(t, ok, "the person holds the maximum")
@@ -361,7 +363,7 @@ func TestApprove_Transaction(t *testing.T) {
 
 		ok, err = f.s.InsertGrant(f.ctx, connection.NewGrant{
 			ID: uuid.New(), UserID: uid, ClientRowID: c.ID, Scopes: []string{"tickets:read"},
-			Resource: "r", ExpiresAt: time.Now().Add(time.Hour),
+			Resource: "r", TTL: time.Hour,
 		}, 1)
 		require.NoError(t, err)
 		require.True(t, ok, "room again after the older one went")
@@ -371,7 +373,7 @@ func TestApprove_Transaction(t *testing.T) {
 		grant := f.grant(uid, c.ID, "tickets:read", "tickets:write")
 		a := connection.Approval{
 			HandleHash: "h1", BindingHash: "wrong", UserID: uid, GrantID: grant,
-			Scopes: []string{"tickets:read"}, CodeHash: "code1", CodeExpiresAt: time.Now().Add(time.Minute),
+			Scopes: []string{"tickets:read"}, CodeHash: "code1", CodeTTL: time.Minute,
 		}
 		ok, err := f.s.ApproveRequest(f.ctx, a)
 		require.NoError(t, err)
@@ -390,12 +392,12 @@ func TestApprove_Transaction(t *testing.T) {
 
 		_, err = f.s.InsertRequest(f.ctx, connection.NewRequest{
 			ID: uuid.New(), HandleHash: "e1", BindingHash: "b", ClientRowID: c.ID, RedirectURI: "https://app.example/cb",
-			ErrorCode: ptr("invalid_scope"), ExpiresAt: time.Now().Add(time.Minute),
+			ErrorCode: ptr("invalid_scope"), TTL: time.Minute,
 		}, 100, 100)
 		require.NoError(t, err)
 		ok, err = f.s.ApproveRequest(f.ctx, connection.Approval{
 			HandleHash: "e1", BindingHash: "b", UserID: uid, GrantID: grant, Scopes: []string{"tickets:read"},
-			CodeHash: "code2", CodeExpiresAt: time.Now().Add(time.Minute),
+			CodeHash: "code2", CodeTTL: time.Minute,
 		})
 		require.NoError(t, err)
 		require.False(t, ok, "an error request cannot be approved")
@@ -411,7 +413,7 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 	require.NoError(t, err)
 	ok, err := f.s.ApproveRequest(f.ctx, connection.Approval{
 		HandleHash: "h1", BindingHash: "bind-h1", UserID: uid, GrantID: grant,
-		Scopes: []string{"tickets:read"}, CodeHash: "code", CodeExpiresAt: time.Now().Add(time.Minute),
+		Scopes: []string{"tickets:read"}, CodeHash: "code", CodeTTL: time.Minute,
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -447,7 +449,7 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 		require.NoError(t, err)
 		_, err = f.s.ApproveRequest(f.ctx, connection.Approval{
 			HandleHash: "h2", BindingHash: "bind-h2", UserID: uid, GrantID: grant,
-			Scopes: []string{"tickets:read"}, CodeHash: "late", CodeExpiresAt: time.Now().Add(-time.Second),
+			Scopes: []string{"tickets:read"}, CodeHash: "late", CodeTTL: -time.Second,
 		})
 		require.NoError(t, err)
 		_, found, _ := f.s.SpendCode(f.ctx, "late")
@@ -460,7 +462,7 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 		require.NoError(t, err)
 		_, err = f.s.ApproveRequest(f.ctx, connection.Approval{
 			HandleHash: "h3", BindingHash: "bind-h3", UserID: uid, GrantID: g2,
-			Scopes: []string{"tickets:read"}, CodeHash: "orphan", CodeExpiresAt: time.Now().Add(time.Minute),
+			Scopes: []string{"tickets:read"}, CodeHash: "orphan", CodeTTL: time.Minute,
 		})
 		require.NoError(t, err)
 		_, found, err := f.s.DeleteGrant(f.ctx, g2)
@@ -475,11 +477,61 @@ func TestCode_SpendOnceThenReplayed(t *testing.T) {
 
 func TestInsertToken_ConnectionGoneIsErrGrantGone(t *testing.T) {
 	f := newFx(t)
-	err := f.s.InsertToken(f.ctx, connection.NewToken{
+	_, err := f.s.InsertToken(f.ctx, connection.NewToken{
 		TokenHash: hex(64, "a"), GrantID: uuid.New(), Kind: "access", Scopes: []string{"tickets:read"},
-		ExpiresAt: time.Now().Add(time.Hour),
+		TTL: time.Hour,
 	})
 	require.ErrorIs(t, err, connection.ErrGrantGone, "SQLSTATE 23503 on the grant")
+}
+
+// Every expiry is the database's clock plus a lifetime, and a token never
+// outlives its connection; expires_in is what is left of that.
+func TestInsertToken_ExpiryIsTheDatabasesAndCappedAtTheConnection(t *testing.T) {
+	f := newFx(t)
+	c := f.client("A")
+	g := f.grant(f.user("user"), c.ID)
+
+	left, err := f.s.InsertToken(f.ctx, connection.NewToken{TokenHash: hex(64, "a"), GrantID: g, Kind: "access", Scopes: []string{"tickets:read"}, TTL: time.Hour})
+	require.NoError(t, err)
+	require.Equal(t, 3600, left)
+	var exp, now time.Time
+	require.NoError(t, f.tx.QueryRowContext(f.ctx, `SELECT expires_at, now() FROM oauth_tokens WHERE token_hash = $1`, hex(64, "a")).Scan(&exp, &now))
+	require.WithinDuration(t, now.Add(time.Hour), exp, time.Second)
+
+	f.exec(`UPDATE oauth_grants SET expires_at = now() + interval '10 minutes' WHERE id = $1`, g)
+	left, err = f.s.InsertToken(f.ctx, connection.NewToken{TokenHash: hex(64, "b"), GrantID: g, Kind: "refresh", Scopes: []string{"tickets:read"}, TTL: 30 * 24 * time.Hour})
+	require.NoError(t, err)
+	require.Equal(t, 600, left, "capped at the connection's expiry")
+	var capped bool
+	require.NoError(t, f.tx.QueryRowContext(f.ctx,
+		`SELECT t.expires_at = g.expires_at FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.token_hash = $1`, hex(64, "b")).Scan(&capped))
+	require.True(t, capped)
+}
+
+// The grace is decided in SQL, by the clock that wrote used_at.
+func TestSpentRefresh_GraceIsDecidedByTheDatabase(t *testing.T) {
+	f := newFx(t)
+	c := f.client("A")
+	g := f.grant(f.user("user"), c.ID)
+	rt := hex(64, "1")
+	f.token(g, "refresh", rt, time.Hour)
+	_, found, err := f.s.SpendRefresh(f.ctx, rt, c.ClientID)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	prior, _, err := f.s.SpentRefresh(f.ctx, rt, 10*time.Second)
+	require.NoError(t, err)
+	require.True(t, prior.InGrace)
+
+	f.exec(`UPDATE oauth_tokens SET used_at = clock_timestamp() - interval '9 seconds' WHERE token_hash = $1`, rt)
+	prior, _, _ = f.s.SpentRefresh(f.ctx, rt, 10*time.Second)
+	require.True(t, prior.InGrace, "9 seconds ago is within 10")
+	f.exec(`UPDATE oauth_tokens SET used_at = clock_timestamp() - interval '11 seconds' WHERE token_hash = $1`, rt)
+	prior, _, _ = f.s.SpentRefresh(f.ctx, rt, 10*time.Second)
+	require.False(t, prior.InGrace, "11 seconds ago is not")
+	prior, _, _ = f.s.SpentRefresh(f.ctx, rt, 12*time.Second)
+	require.True(t, prior.InGrace, "the window is the argument's")
+	require.Equal(t, g, prior.GrantID)
 }
 
 func TestRefresh_SpendThenSpent(t *testing.T) {
@@ -488,13 +540,13 @@ func TestRefresh_SpendThenSpent(t *testing.T) {
 	uid := f.user("staff")
 	g := f.grant(uid, c.ID, "tickets:read", "tickets:write")
 	rt := hex(64, "1")
-	f.token(g, "refresh", rt, time.Now().Add(time.Hour))
+	f.token(g, "refresh", rt, time.Hour)
 
 	_, found, _ := f.s.SpendRefresh(f.ctx, rt, "ghd_pc_"+hex(32, "9"))
 	require.False(t, found, "another client")
 	_, found, _ = f.s.SpendRefresh(f.ctx, hex(64, "2"), c.ClientID)
 	require.False(t, found, "unknown token")
-	_, found, _ = f.s.SpentRefresh(f.ctx, rt)
+	_, found, _ = f.s.SpentRefresh(f.ctx, rt, connection.RefreshGrace)
 	require.False(t, found, "not spent yet")
 
 	got, found, err := f.s.SpendRefresh(f.ctx, rt, c.ClientID)
@@ -504,22 +556,21 @@ func TestRefresh_SpendThenSpent(t *testing.T) {
 	require.Equal(t, uid, got.UserID)
 	require.Equal(t, []string{"tickets:read", "tickets:write"}, got.Scopes, "the connection's scopes")
 	require.Equal(t, "https://h.example/mcp", got.Resource)
-	require.True(t, got.ExpiresAt.After(time.Now().Add(80*24*time.Hour)), "the connection's expiry")
 	require.False(t, got.Disabled)
 	require.False(t, got.Deleted)
 	require.False(t, got.ServiceAccount)
 
 	_, found, _ = f.s.SpendRefresh(f.ctx, rt, c.ClientID)
 	require.False(t, found, "spent")
-	prior, found, err := f.s.SpentRefresh(f.ctx, rt)
+	prior, found, err := f.s.SpentRefresh(f.ctx, rt, connection.RefreshGrace)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, g, prior.GrantID)
-	require.WithinDuration(t, time.Now(), prior.UsedAt, time.Minute)
+	require.True(t, prior.InGrace, "spent a moment ago, by the database's clock")
 
 	t.Run("owner state is reported, not filtered", func(t *testing.T) {
 		rt2 := hex(64, "3")
-		f.token(g, "refresh", rt2, time.Now().Add(time.Hour))
+		f.token(g, "refresh", rt2, time.Hour)
 		f.exec(`UPDATE users SET disabled = true, deleted_at = now() WHERE id = $1`, uid)
 		got, found, err := f.s.SpendRefresh(f.ctx, rt2, c.ClientID)
 		require.NoError(t, err)
@@ -530,17 +581,17 @@ func TestRefresh_SpendThenSpent(t *testing.T) {
 
 	t.Run("expired token, expired connection, access token", func(t *testing.T) {
 		old := hex(64, "4")
-		f.token(g, "refresh", old, time.Now().Add(-time.Second))
+		f.token(g, "refresh", old, -time.Second)
 		_, found, _ := f.s.SpendRefresh(f.ctx, old, c.ClientID)
 		require.False(t, found, "expired token")
 
 		acc := hex(64, "5")
-		f.token(g, "access", acc, time.Now().Add(time.Hour))
+		f.token(g, "access", acc, time.Hour)
 		_, found, _ = f.s.SpendRefresh(f.ctx, acc, c.ClientID)
 		require.False(t, found, "an access token is not a refresh token")
 
 		live := hex(64, "6")
-		f.token(g, "refresh", live, time.Now().Add(time.Hour))
+		f.token(g, "refresh", live, time.Hour)
 		f.exec(`UPDATE oauth_grants SET expires_at = now() - interval '1 second' WHERE id = $1`, g)
 		_, found, _ = f.s.SpendRefresh(f.ctx, live, c.ClientID)
 		require.False(t, found, "expired connection")
@@ -553,8 +604,8 @@ func TestLookupToken(t *testing.T) {
 	uid := f.user("admin")
 	g := f.grant(uid, c.ID, "tickets:read", "tickets:write")
 	at, rt := hex(64, "a"), hex(64, "b")
-	f.token(g, "access", at, time.Now().Add(time.Hour))
-	f.token(g, "refresh", rt, time.Now().Add(time.Hour))
+	f.token(g, "access", at, time.Hour)
+	f.token(g, "refresh", rt, time.Hour)
 
 	got, found, err := f.s.LookupToken(f.ctx, at)
 	require.NoError(t, err)
@@ -596,7 +647,7 @@ func TestGrantByTokenAndClient(t *testing.T) {
 	c, other := f.client("A"), f.client("B")
 	g := f.grant(f.user("user"), c.ID)
 	rt := hex(64, "a")
-	f.token(g, "refresh", rt, time.Now().Add(time.Hour))
+	f.token(g, "refresh", rt, time.Hour)
 
 	got, found, err := f.s.GrantByTokenAndClient(f.ctx, rt, c.ClientID)
 	require.NoError(t, err)
@@ -670,7 +721,7 @@ func TestGrants_ListAndDelete(t *testing.T) {
 
 	t.Run("deletes", func(t *testing.T) {
 		at := hex(64, "a")
-		f.token(g1, "access", at, time.Now().Add(time.Hour))
+		f.token(g1, "access", at, time.Hour)
 
 		_, found, err := f.s.DeleteGrantForUser(f.ctx, g1, u2)
 		require.NoError(t, err)
@@ -743,10 +794,10 @@ func TestCleanup_Tokens(t *testing.T) {
 	f := newFx(t)
 	c := f.client("A")
 	g := f.grant(f.user("user"), c.ID)
-	f.token(g, "access", hex(64, "a"), time.Now().Add(-time.Second))
-	f.token(g, "refresh", hex(64, "b"), time.Now().Add(-time.Hour))
-	f.token(g, "access", hex(64, "c"), time.Now().Add(time.Minute))
-	f.token(g, "refresh", hex(64, "d"), time.Now().Add(time.Minute))
+	f.token(g, "access", hex(64, "a"), -time.Second)
+	f.token(g, "refresh", hex(64, "b"), -time.Hour)
+	f.token(g, "access", hex(64, "c"), time.Minute)
+	f.token(g, "refresh", hex(64, "d"), time.Minute)
 	n, err := f.s.CleanupTokens(f.ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, n)
@@ -757,7 +808,7 @@ func TestCleanup_Grants(t *testing.T) {
 	f := newFx(t)
 	c := f.client("A")
 	u := f.user("user")
-	live := time.Now().Add(time.Hour)
+	live := time.Hour
 
 	expired := f.grant(u, c.ID)
 	f.exec(`UPDATE oauth_grants SET expires_at = now() - interval '1 second' WHERE id = $1`, expired)
@@ -774,7 +825,7 @@ func TestCleanup_Grants(t *testing.T) {
 	f.token(oldLiveRefresh, "refresh", hex(64, "1"), live)
 	f.token(oldSpentRefresh, "refresh", hex(64, "2"), live)
 	f.exec(`UPDATE oauth_tokens SET used_at = now() WHERE token_hash = $1`, hex(64, "2"))
-	f.token(oldExpiredRefresh, "refresh", hex(64, "3"), time.Now().Add(-time.Second))
+	f.token(oldExpiredRefresh, "refresh", hex(64, "3"), -time.Second)
 	f.token(oldAccessOnly, "access", hex(64, "4"), live)
 
 	n, err := f.s.CleanupGrants(f.ctx)

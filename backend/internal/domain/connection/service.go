@@ -301,7 +301,7 @@ func (s *Service) Authorize(ctx context.Context, in AuthorizeInput) (AuthorizeRe
 	req := NewRequest{
 		ID: uuid.New(), HandleHash: handleHash, BindingHash: bindingHash, ClientRowID: c.ID,
 		RedirectURI: target, RedirectSent: in.RedirectURI != "", State: state,
-		ExpiresAt: s.now().Add(RequestTTL),
+		TTL: RequestTTL,
 	}
 
 	if appErr != "" {
@@ -495,7 +495,7 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (string, error) 
 		}
 		g := NewGrant{
 			ID: uuid.New(), UserID: in.UserID, ClientRowID: r.Client.ID, Scopes: chosen,
-			Resource: r.Resource, ExpiresAt: now.Add(GrantTTL),
+			Resource: r.Resource, TTL: GrantTTL,
 		}
 		ok, err := st.InsertGrant(ctx, g, MaxGrantsPerUser)
 		if err != nil {
@@ -507,7 +507,7 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (string, error) 
 		ok, err = st.ApproveRequest(ctx, Approval{
 			HandleHash: HashSecret(in.Handle), BindingHash: HashSecret(in.Binding),
 			UserID: in.UserID, GrantID: g.ID, Scopes: chosen,
-			CodeHash: codeHash, CodeExpiresAt: now.Add(CodeTTL),
+			CodeHash: codeHash, CodeTTL: CodeTTL,
 		})
 		if err != nil {
 			return fmt.Errorf("approving request: %w", err)

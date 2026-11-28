@@ -16,18 +16,19 @@ import (
 
 const approveAuthorizationRequest = `-- name: ApproveAuthorizationRequest :execrows
 UPDATE oauth_authorization_requests
-SET user_id = $3, grant_id = $4, scopes = $5, code_hash = $6, code_expires_at = $7
+SET user_id = $3, grant_id = $4, scopes = $5, code_hash = $6,
+    code_expires_at = now() + make_interval(secs => $7::float8)
 WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND error_code IS NULL AND expires_at > now()
 `
 
 type ApproveAuthorizationRequestParams struct {
-	HandleHash    string         `json:"handle_hash"`
-	BindingHash   string         `json:"binding_hash"`
-	UserID        uuid.NullUUID  `json:"user_id"`
-	GrantID       uuid.NullUUID  `json:"grant_id"`
-	Scopes        []string       `json:"scopes"`
-	CodeHash      sql.NullString `json:"code_hash"`
-	CodeExpiresAt sql.NullTime   `json:"code_expires_at"`
+	HandleHash     string         `json:"handle_hash"`
+	BindingHash    string         `json:"binding_hash"`
+	UserID         uuid.NullUUID  `json:"user_id"`
+	GrantID        uuid.NullUUID  `json:"grant_id"`
+	Scopes         []string       `json:"scopes"`
+	CodeHash       sql.NullString `json:"code_hash"`
+	CodeTtlSeconds float64        `json:"code_ttl_seconds"`
 }
 
 func (q *Queries) ApproveAuthorizationRequest(ctx context.Context, arg ApproveAuthorizationRequestParams) (int64, error) {
@@ -38,7 +39,7 @@ func (q *Queries) ApproveAuthorizationRequest(ctx context.Context, arg ApproveAu
 		arg.GrantID,
 		pq.Array(arg.Scopes),
 		arg.CodeHash,
-		arg.CodeExpiresAt,
+		arg.CodeTtlSeconds,
 	)
 	if err != nil {
 		return 0, err
@@ -488,7 +489,7 @@ const insertAuthorizationRequestUnderCaps = `-- name: InsertAuthorizationRequest
 INSERT INTO oauth_authorization_requests
     (id, handle_hash, binding_hash, client_id, redirect_uri, redirect_sent, state, error_code,
      code_challenge, scopes, resource, expires_at)
-SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(secs => $12::float8)
 WHERE (SELECT count(*) FROM oauth_authorization_requests
        WHERE client_id = $4 AND expires_at > now()) < $13::int
   AND (SELECT count(*) FROM oauth_authorization_requests
@@ -507,11 +508,13 @@ type InsertAuthorizationRequestUnderCapsParams struct {
 	CodeChallenge sql.NullString `json:"code_challenge"`
 	Scopes        []string       `json:"scopes"`
 	Resource      sql.NullString `json:"resource"`
-	ExpiresAt     time.Time      `json:"expires_at"`
+	TtlSeconds    float64        `json:"ttl_seconds"`
 	MaxPerClient  int32          `json:"max_per_client"`
 	MaxTotal      int32          `json:"max_total"`
 }
 
+// Every expiry is written here, from the database's clock and a lifetime: the
+// application's clock never meets the database's.
 // Pending and error requests alike. 0 rows: max_per_client live requests for
 // this client, or max_total in all (rate_limited page).
 func (q *Queries) InsertAuthorizationRequestUnderCaps(ctx context.Context, arg InsertAuthorizationRequestUnderCapsParams) (int64, error) {
@@ -527,7 +530,7 @@ func (q *Queries) InsertAuthorizationRequestUnderCaps(ctx context.Context, arg I
 		arg.CodeChallenge,
 		pq.Array(arg.Scopes),
 		arg.Resource,
-		arg.ExpiresAt,
+		arg.TtlSeconds,
 		arg.MaxPerClient,
 		arg.MaxTotal,
 	)
@@ -539,18 +542,18 @@ func (q *Queries) InsertAuthorizationRequestUnderCaps(ctx context.Context, arg I
 
 const insertGrantUnderCap = `-- name: InsertGrantUnderCap :execrows
 INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, expires_at)
-SELECT $1, $2, $3, $4, $5, $6
+SELECT $1, $2, $3, $4, $5, now() + make_interval(secs => $6::float8)
 WHERE (SELECT count(*) FROM oauth_grants g WHERE g.user_id = $2) < $7::int
 `
 
 type InsertGrantUnderCapParams struct {
-	ID        uuid.UUID `json:"id"`
-	UserID    uuid.UUID `json:"user_id"`
-	ClientID  uuid.UUID `json:"client_id"`
-	Scopes    []string  `json:"scopes"`
-	Resource  string    `json:"resource"`
-	ExpiresAt time.Time `json:"expires_at"`
-	MaxGrants int32     `json:"max_grants"`
+	ID         uuid.UUID `json:"id"`
+	UserID     uuid.UUID `json:"user_id"`
+	ClientID   uuid.UUID `json:"client_id"`
+	Scopes     []string  `json:"scopes"`
+	Resource   string    `json:"resource"`
+	TtlSeconds float64   `json:"ttl_seconds"`
+	MaxGrants  int32     `json:"max_grants"`
 }
 
 // After LockUserForGrant (and any DeleteGrantsForUserClient) in the same
@@ -562,7 +565,7 @@ func (q *Queries) InsertGrantUnderCap(ctx context.Context, arg InsertGrantUnderC
 		arg.ClientID,
 		pq.Array(arg.Scopes),
 		arg.Resource,
-		arg.ExpiresAt,
+		arg.TtlSeconds,
 		arg.MaxGrants,
 	)
 	if err != nil {
@@ -608,27 +611,35 @@ func (q *Queries) InsertPublicClientUnderCap(ctx context.Context, arg InsertPubl
 	return result.RowsAffected()
 }
 
-const insertToken = `-- name: InsertToken :exec
-INSERT INTO oauth_tokens (token_hash, grant_id, kind, scopes, expires_at) VALUES ($1, $2, $3, $4, $5)
+const insertToken = `-- name: InsertToken :one
+INSERT INTO oauth_tokens (token_hash, grant_id, kind, scopes, expires_at)
+VALUES ($1, $2, $3, $4,
+        LEAST(now() + make_interval(secs => $5::float8),
+              (SELECT g.expires_at FROM oauth_grants g WHERE g.id = $2)))
+RETURNING floor(extract(epoch FROM expires_at - now()))::int AS expires_in
 `
 
 type InsertTokenParams struct {
-	TokenHash string    `json:"token_hash"`
-	GrantID   uuid.UUID `json:"grant_id"`
-	Kind      string    `json:"kind"`
-	Scopes    []string  `json:"scopes"`
-	ExpiresAt time.Time `json:"expires_at"`
+	TokenHash  string    `json:"token_hash"`
+	GrantID    uuid.UUID `json:"grant_id"`
+	Kind       string    `json:"kind"`
+	Scopes     []string  `json:"scopes"`
+	TtlSeconds float64   `json:"ttl_seconds"`
 }
 
-func (q *Queries) InsertToken(ctx context.Context, arg InsertTokenParams) error {
-	_, err := q.db.ExecContext(ctx, insertToken,
+// The token lives ttl_seconds, or until its connection ends if that is sooner.
+// Returns the seconds it has left, the token response's expires_in.
+func (q *Queries) InsertToken(ctx context.Context, arg InsertTokenParams) (int32, error) {
+	row := q.db.QueryRowContext(ctx, insertToken,
 		arg.TokenHash,
 		arg.GrantID,
 		arg.Kind,
 		pq.Array(arg.Scopes),
-		arg.ExpiresAt,
+		arg.TtlSeconds,
 	)
-	return err
+	var expires_in int32
+	err := row.Scan(&expires_in)
+	return expires_in, err
 }
 
 const listGrants = `-- name: ListGrants :many
@@ -902,13 +913,13 @@ func (q *Queries) SpendAuthorizationCode(ctx context.Context, codeHash sql.NullS
 
 const spendRefreshToken = `-- name: SpendRefreshToken :one
 UPDATE oauth_tokens t
-SET used_at = now()
+SET used_at = clock_timestamp()
 FROM oauth_grants g, oauth_public_clients c, users u
 WHERE t.token_hash = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.expires_at > now()
   AND g.id = t.grant_id AND g.expires_at > now()
   AND c.id = g.client_id AND c.client_id = $2
   AND u.id = g.user_id
-RETURNING g.id AS grant_id, g.user_id, g.scopes, g.resource, g.expires_at,
+RETURNING g.id AS grant_id, g.user_id, g.scopes, g.resource,
           u.disabled, u.deleted_at, u.service_account
 `
 
@@ -922,12 +933,13 @@ type SpendRefreshTokenRow struct {
 	UserID         uuid.UUID    `json:"user_id"`
 	Scopes         []string     `json:"scopes"`
 	Resource       string       `json:"resource"`
-	ExpiresAt      time.Time    `json:"expires_at"`
 	Disabled       bool         `json:"disabled"`
 	DeletedAt      sql.NullTime `json:"deleted_at"`
 	ServiceAccount bool         `json:"service_account"`
 }
 
+// used_at is clock_timestamp(), the moment of the spend, and SpentRefreshToken
+// reads the same clock: the grace window is decided by one clock.
 func (q *Queries) SpendRefreshToken(ctx context.Context, arg SpendRefreshTokenParams) (SpendRefreshTokenRow, error) {
 	row := q.db.QueryRowContext(ctx, spendRefreshToken, arg.TokenHash, arg.PublicClientID)
 	var i SpendRefreshTokenRow
@@ -936,7 +948,6 @@ func (q *Queries) SpendRefreshToken(ctx context.Context, arg SpendRefreshTokenPa
 		&i.UserID,
 		pq.Array(&i.Scopes),
 		&i.Resource,
-		&i.ExpiresAt,
 		&i.Disabled,
 		&i.DeletedAt,
 		&i.ServiceAccount,
@@ -945,21 +956,28 @@ func (q *Queries) SpendRefreshToken(ctx context.Context, arg SpendRefreshTokenPa
 }
 
 const spentRefreshToken = `-- name: SpentRefreshToken :one
-SELECT grant_id, used_at FROM oauth_tokens
+SELECT grant_id,
+       (clock_timestamp() - used_at) <= make_interval(secs => $2::float8) AS in_grace
+FROM oauth_tokens
 WHERE token_hash = $1 AND kind = 'refresh' AND used_at IS NOT NULL
 `
 
+type SpentRefreshTokenParams struct {
+	TokenHash    string  `json:"token_hash"`
+	GraceSeconds float64 `json:"grace_seconds"`
+}
+
 type SpentRefreshTokenRow struct {
-	GrantID uuid.UUID    `json:"grant_id"`
-	UsedAt  sql.NullTime `json:"used_at"`
+	GrantID uuid.UUID `json:"grant_id"`
+	InGrace bool      `json:"in_grace"`
 }
 
 // After SpendRefreshToken found nothing: a rotated token presented again.
-// used_at decides between the grace window and reuse.
-func (q *Queries) SpentRefreshToken(ctx context.Context, tokenHash string) (SpentRefreshTokenRow, error) {
-	row := q.db.QueryRowContext(ctx, spentRefreshToken, tokenHash)
+// in_grace decides between the grace window and reuse, by the database's clock.
+func (q *Queries) SpentRefreshToken(ctx context.Context, arg SpentRefreshTokenParams) (SpentRefreshTokenRow, error) {
+	row := q.db.QueryRowContext(ctx, spentRefreshToken, arg.TokenHash, arg.GraceSeconds)
 	var i SpentRefreshTokenRow
-	err := row.Scan(&i.GrantID, &i.UsedAt)
+	err := row.Scan(&i.GrantID, &i.InGrace)
 	return i, err
 }
 

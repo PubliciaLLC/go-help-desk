@@ -59,12 +59,11 @@ func exchange(ctx context.Context, r *connectionstore.Runner, codeHash, accessHa
 			out = replayed
 			return nil
 		}
-		exp := time.Now().Add(time.Hour)
 		for _, tk := range []connection.NewToken{
-			{TokenHash: accessHash, GrantID: spent.GrantID, Kind: "access", Scopes: spent.Scopes, ExpiresAt: exp},
-			{TokenHash: refreshHash, GrantID: spent.GrantID, Kind: "refresh", Scopes: spent.Scopes, ExpiresAt: exp},
+			{TokenHash: accessHash, GrantID: spent.GrantID, Kind: "access", Scopes: spent.Scopes, TTL: time.Hour},
+			{TokenHash: refreshHash, GrantID: spent.GrantID, Kind: "refresh", Scopes: spent.Scopes, TTL: time.Hour},
 		} {
-			if err := s.InsertToken(ctx, tk); err != nil {
+			if _, err := s.InsertToken(ctx, tk); err != nil {
 				return err
 			}
 		}
@@ -91,7 +90,7 @@ func seedApproved(t *testing.T, ctx context.Context, r *connectionstore.Runner, 
 	require.NoError(t, r.InTx(ctx, func(s connection.Store, _ audit.Store) error {
 		if ok, err := s.InsertGrant(ctx, connection.NewGrant{
 			ID: grant, UserID: uid, ClientRowID: clientRow, Scopes: []string{"tickets:read"},
-			Resource: "https://h.example/mcp", ExpiresAt: time.Now().Add(time.Hour),
+			Resource: "https://h.example/mcp", TTL: time.Hour,
 		}, 20); err != nil || !ok {
 			return errors.Join(err, errors.New("grant not inserted"))
 		}
@@ -100,7 +99,7 @@ func seedApproved(t *testing.T, ctx context.Context, r *connectionstore.Runner, 
 		}
 		if ok, err := s.ApproveRequest(ctx, connection.Approval{
 			HandleHash: handle, BindingHash: "bind-" + handle, UserID: uid, GrantID: grant,
-			Scopes: []string{"tickets:read"}, CodeHash: code, CodeExpiresAt: time.Now().Add(time.Minute),
+			Scopes: []string{"tickets:read"}, CodeHash: code, CodeTTL: time.Minute,
 		}); err != nil || !ok {
 			return errors.Join(err, errors.New("request not approved"))
 		}
@@ -214,10 +213,11 @@ func TestToken_ErrGrantGoneRollsTheSpendBack(t *testing.T) {
 		if _, found, err := s.SpendCode(ctx, "code1"); err != nil || !found {
 			return errors.Join(err, errors.New("not spent"))
 		}
-		return s.InsertToken(ctx, connection.NewToken{
+		_, err := s.InsertToken(ctx, connection.NewToken{
 			TokenHash: hex(64, "a"), GrantID: uuid.New(), Kind: "access", Scopes: []string{"tickets:read"},
-			ExpiresAt: time.Now().Add(time.Hour),
+			TTL: time.Hour,
 		})
+		return err
 	})
 	require.ErrorIs(t, err, connection.ErrGrantGone)
 

@@ -3,6 +3,7 @@ package connection
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -780,5 +781,65 @@ func TestAuditEntriesCarryNoSecrets(t *testing.T) {
 		if hex64.MatchString(text) || strings.Contains(text, AccessPrefix) || strings.Contains(text, RefreshPrefix) {
 			t.Errorf("entry %s/%s holds something token-like: %s", a.EntityType, a.Action, text)
 		}
+	}
+}
+
+// The grace window is the database's call: used_at is written and compared by
+// one clock. A Service whose own clock is wrong by minutes must neither revoke a
+// legitimate parallel refresh nor stretch the window.
+func TestRefresh_GraceIgnoresTheAppClock(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		skew  time.Duration // the Service's clock minus the database's
+		after time.Duration // database time since the rotation
+		want  Outcome
+	}{
+		{"app ahead, a parallel refresh is in grace", 30 * time.Second, time.Second, InGrace},
+		{"app behind, a late replay is reuse", -30 * time.Second, 20 * time.Second, Replayed},
+		{"app behind, the edge is in grace", -30 * time.Second, RefreshGrace, InGrace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			done := e.approved(webRedirect, "")
+			first, _ := e.exchange(done)
+			if _, out, err := e.refresh(done.client, first.Refresh, nil); err != nil || out != Issued {
+				t.Fatalf("rotation: out=%v err=%v", out, err)
+			}
+			rotated := e.f.now
+			skewed := NewService(e.f, e.f, Config{Issuer: testIssuer}, func() time.Time { return e.f.now.Add(tc.skew) })
+			e.f.now = rotated.Add(tc.after)
+			_, out, err := skewed.Refresh(ctx, RefreshInput{RefreshToken: first.Refresh, ClientID: done.client.ClientID})
+			if err != nil || out != tc.want {
+				t.Fatalf("out=%v err=%v, want %v", out, err, tc.want)
+			}
+		})
+	}
+}
+
+// Expiries are the database's to write too: a Service whose clock is behind
+// must still issue a code that lives its 60 seconds and tokens that live their
+// hour, by the database's clock.
+func TestExpiries_IgnoreTheAppClock(t *testing.T) {
+	e := newEnv(t)
+	skewed := NewService(e.f, e.f, Config{Issuer: testIssuer}, func() time.Time { return e.f.now.Add(-time.Hour) })
+	c := e.register("Claude", webRedirect)
+	r, err := skewed.Authorize(ctx, authParams(c, webRedirect))
+	if err != nil || r.Kind != ResultPending {
+		t.Fatalf("authorize: %v %v", r, err)
+	}
+	to, err := skewed.Approve(ctx, ApproveInput{Handle: r.Handle, Binding: r.Binding, UserID: e.user.id, ShownRole: e.user.role, Scopes: Grantable()})
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	u, _ := url.Parse(to)
+	pair, out, err := skewed.Exchange(ctx, ExchangeInput{Code: u.Query().Get("code"), ClientID: c.ClientID, CodeVerifier: testVerifier, RedirectURI: webRedirect})
+	if err != nil || out != Issued {
+		t.Fatalf("exchange: out=%v err=%v", out, err)
+	}
+	if pair.ExpiresIn != 3600 {
+		t.Errorf("expires_in = %d, want 3600 whatever the app's clock says", pair.ExpiresIn)
+	}
+	if _, err := skewed.LookupToken(ctx, pair.Access); err != nil {
+		t.Errorf("the access token is not live by the database's clock: %v", err)
 	}
 }

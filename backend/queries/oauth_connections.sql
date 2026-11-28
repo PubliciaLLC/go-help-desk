@@ -19,12 +19,14 @@ UPDATE oauth_public_clients SET last_used_at = now() WHERE id = $1;
 UPDATE oauth_public_clients SET last_used_at = now(), redeemed_at = COALESCE(redeemed_at, now()) WHERE id = $1;
 
 -- name: InsertAuthorizationRequestUnderCaps :execrows
+-- Every expiry is written here, from the database's clock and a lifetime: the
+-- application's clock never meets the database's.
 -- Pending and error requests alike. 0 rows: max_per_client live requests for
 -- this client, or max_total in all (rate_limited page).
 INSERT INTO oauth_authorization_requests
     (id, handle_hash, binding_hash, client_id, redirect_uri, redirect_sent, state, error_code,
      code_challenge, scopes, resource, expires_at)
-SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(secs => sqlc.arg(ttl_seconds)::float8)
 WHERE (SELECT count(*) FROM oauth_authorization_requests
        WHERE client_id = $4 AND expires_at > now()) < sqlc.arg(max_per_client)::int
   AND (SELECT count(*) FROM oauth_authorization_requests
@@ -62,12 +64,13 @@ DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id, sco
 -- After LockUserForGrant (and any DeleteGrantsForUserClient) in the same
 -- transaction. 0 rows: the person holds max_grants connections.
 INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, expires_at)
-SELECT $1, $2, $3, $4, $5, $6
+SELECT $1, $2, $3, $4, $5, now() + make_interval(secs => sqlc.arg(ttl_seconds)::float8)
 WHERE (SELECT count(*) FROM oauth_grants g WHERE g.user_id = $2) < sqlc.arg(max_grants)::int;
 
 -- name: ApproveAuthorizationRequest :execrows
 UPDATE oauth_authorization_requests
-SET user_id = $3, grant_id = $4, scopes = $5, code_hash = $6, code_expires_at = $7
+SET user_id = $3, grant_id = $4, scopes = $5, code_hash = $6,
+    code_expires_at = now() + make_interval(secs => sqlc.arg(code_ttl_seconds)::float8)
 WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND error_code IS NULL AND expires_at > now();
 
 -- name: DeleteConnectRequest :one
@@ -88,24 +91,34 @@ RETURNING r.grant_id, r.user_id, r.redirect_uri, r.redirect_sent, r.code_challen
 -- name: ReplayedCodeGrant :one
 SELECT grant_id FROM oauth_authorization_requests WHERE code_hash = $1 AND code_used_at IS NOT NULL;
 
--- name: InsertToken :exec
-INSERT INTO oauth_tokens (token_hash, grant_id, kind, scopes, expires_at) VALUES ($1, $2, $3, $4, $5);
+-- name: InsertToken :one
+-- The token lives ttl_seconds, or until its connection ends if that is sooner.
+-- Returns the seconds it has left, the token response's expires_in.
+INSERT INTO oauth_tokens (token_hash, grant_id, kind, scopes, expires_at)
+VALUES ($1, $2, $3, $4,
+        LEAST(now() + make_interval(secs => sqlc.arg(ttl_seconds)::float8),
+              (SELECT g.expires_at FROM oauth_grants g WHERE g.id = $2)))
+RETURNING floor(extract(epoch FROM expires_at - now()))::int AS expires_in;
 
 -- name: SpendRefreshToken :one
+-- used_at is clock_timestamp(), the moment of the spend, and SpentRefreshToken
+-- reads the same clock: the grace window is decided by one clock.
 UPDATE oauth_tokens t
-SET used_at = now()
+SET used_at = clock_timestamp()
 FROM oauth_grants g, oauth_public_clients c, users u
 WHERE t.token_hash = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.expires_at > now()
   AND g.id = t.grant_id AND g.expires_at > now()
   AND c.id = g.client_id AND c.client_id = sqlc.arg(public_client_id)
   AND u.id = g.user_id
-RETURNING g.id AS grant_id, g.user_id, g.scopes, g.resource, g.expires_at,
+RETURNING g.id AS grant_id, g.user_id, g.scopes, g.resource,
           u.disabled, u.deleted_at, u.service_account;
 
 -- name: SpentRefreshToken :one
 -- After SpendRefreshToken found nothing: a rotated token presented again.
--- used_at decides between the grace window and reuse.
-SELECT grant_id, used_at FROM oauth_tokens
+-- in_grace decides between the grace window and reuse, by the database's clock.
+SELECT grant_id,
+       (clock_timestamp() - used_at) <= make_interval(secs => sqlc.arg(grace_seconds)::float8) AS in_grace
+FROM oauth_tokens
 WHERE token_hash = $1 AND kind = 'refresh' AND used_at IS NOT NULL;
 
 -- name: LookupConnectionToken :one

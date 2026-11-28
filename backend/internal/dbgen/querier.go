@@ -716,6 +716,8 @@ type Querier interface {
 	GetWebhookConfigForUpdate(ctx context.Context, id uuid.UUID) (WebhookConfig, error)
 	GetWebhookDeliveryEvent(ctx context.Context, arg GetWebhookDeliveryEventParams) (json.RawMessage, error)
 	GrantByTokenAndClient(ctx context.Context, arg GrantByTokenAndClientParams) (uuid.UUID, error)
+	// Every expiry is written here, from the database's clock and a lifetime: the
+	// application's clock never meets the database's.
 	// Pending and error requests alike. 0 rows: max_per_client live requests for
 	// this client, or max_total in all (rate_limited page).
 	InsertAuthorizationRequestUnderCaps(ctx context.Context, arg InsertAuthorizationRequestUnderCapsParams) (int64, error)
@@ -734,7 +736,9 @@ type Querier interface {
 	// (#670) are carried like the breach stamps, so a crossing already announced is
 	// not announced again.
 	InsertSLARecord(ctx context.Context, arg InsertSLARecordParams) error
-	InsertToken(ctx context.Context, arg InsertTokenParams) error
+	// The token lives ttl_seconds, or until its connection ends if that is sooner.
+	// Returns the seconds it has left, the token response's expires_in.
+	InsertToken(ctx context.Context, arg InsertTokenParams) (int32, error)
 	// Whether a group can be given a ticket. An unknown id used to reach the
 	// foreign key and answer 500 for what is a caller's typo.
 	IsAssignableGroup(ctx context.Context, id uuid.UUID) (bool, error)
@@ -1438,14 +1442,16 @@ type Querier interface {
 	// DeleteOAuthClient. Deleting it alone would leave the client listed and dead.
 	SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	SpendAuthorizationCode(ctx context.Context, codeHash sql.NullString) (SpendAuthorizationCodeRow, error)
+	// used_at is clock_timestamp(), the moment of the spend, and SpentRefreshToken
+	// reads the same clock: the grace window is decided by one clock.
 	SpendRefreshToken(ctx context.Context, arg SpendRefreshTokenParams) (SpendRefreshTokenRow, error)
 	// One row affected: this is the cookie's first use. Zero: it was spent before.
 	// ON CONFLICT rather than SELECT-then-INSERT, so that two concurrent requests
 	// carrying the same cookie cannot both see "not spent" (#337).
 	SpendSAMLHandover(ctx context.Context, tokenHash []byte) (int64, error)
 	// After SpendRefreshToken found nothing: a rotated token presented again.
-	// used_at decides between the grace window and reuse.
-	SpentRefreshToken(ctx context.Context, tokenHash string) (SpentRefreshTokenRow, error)
+	// in_grace decides between the grace window and reuse, by the database's clock.
+	SpentRefreshToken(ctx context.Context, arg SpentRefreshTokenParams) (SpentRefreshTokenRow, error)
 	// Deprecated (#670): it reports rows affected, which is 1 whenever the record is
 	// current, even when every column was already set, so a caller cannot tell what
 	// it newly stamped and cannot announce only that. StampSLACrossings below

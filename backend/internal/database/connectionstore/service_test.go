@@ -251,3 +251,37 @@ func TestService_OverTheRealStore(t *testing.T) {
 		require.Equal(t, 1, e.audited(older, connection.ActionRevoked))
 	})
 }
+
+// A Service whose clock is an hour out, over the real store: the code, the
+// tokens and the grace window all run on the database's clock, so nothing
+// notices.
+func TestService_AppClockIsIrrelevant(t *testing.T) {
+	for _, skew := range []time.Duration{-time.Hour, time.Hour} {
+		t.Run(skew.String(), func(t *testing.T) {
+			db, closeDB := testutil.NewIsolatedDB(t)
+			defer closeDB()
+			ctx := context.Background()
+			owner := uuid.New()
+			_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'Owner', 'staff')`,
+				owner, owner.String()+"@example.com")
+			require.NoError(t, err)
+			svc := connection.NewService(connectionstore.New(db.Queries), connectionstore.NewRunner(db.SQL),
+				connection.Config{Issuer: e2eIssuer}, func() time.Time { return time.Now().Add(skew) })
+			name := "Skewed"
+			client, _, err := svc.Register(ctx, connection.RegistrationInput{Name: &name, RedirectURIs: []string{e2eRedirect}})
+			require.NoError(t, err)
+			e := &e2e{t: t, ctx: ctx, db: db.SQL, svc: svc, owner: owner, client: client, verifier: strings.Repeat("v", 43)}
+
+			pair, _, _ := e.connect()
+			require.Equal(t, 3600, pair.ExpiresIn)
+			rotated, out, err := svc.Refresh(ctx, connection.RefreshInput{RefreshToken: pair.Refresh, ClientID: client.ClientID})
+			require.NoError(t, err)
+			require.Equal(t, connection.Issued, out)
+			_, out, err = svc.Refresh(ctx, connection.RefreshInput{RefreshToken: pair.Refresh, ClientID: client.ClientID})
+			require.NoError(t, err)
+			require.Equal(t, connection.InGrace, out, "a parallel refresh is in grace by the database's clock, whatever the app's says")
+			_, err = svc.LookupToken(ctx, rotated.Access)
+			require.NoError(t, err)
+		})
+	}
+}

@@ -28,8 +28,10 @@ type ExchangeInput struct {
 // back. A resource that is not this help desk's /mcp is ErrInvalidTarget before
 // anything is spent: it is a malformed request, not a wrong grant.
 //
-// Lifetimes are capped by the connection's expiry in Refresh; here the
-// connection is at most a minute old, so its 90 days never bind.
+// Lifetimes are capped by the connection's expiry in the statement that inserts
+// a token; here the connection is at most a minute old, so its 90 days never
+// bind. Every expiry is the database's clock plus a lifetime: the Service's
+// clock stamps audit entries and nothing else.
 func (s *Service) Exchange(ctx context.Context, in ExchangeInput) (TokenPair, Outcome, error) {
 	if in.Resource != "" {
 		if _, err := Resource(s.issuer, in.Resource); err != nil {
@@ -78,14 +80,11 @@ func (s *Service) Exchange(ctx context.Context, in ExchangeInput) (TokenPair, Ou
 		if err != nil {
 			return err
 		}
-		accessExp, refreshExp := now.Add(AccessTTL), now.Add(RefreshTTL)
-		for _, t := range []NewToken{
-			{TokenHash: accessHash, GrantID: sp.GrantID, Kind: string(KindAccess), Scopes: sp.Scopes, ExpiresAt: accessExp},
-			{TokenHash: refreshHash, GrantID: sp.GrantID, Kind: string(KindRefresh), Scopes: sp.Scopes, ExpiresAt: refreshExp},
-		} {
-			if err := st.InsertToken(ctx, t); err != nil {
-				return err // ErrGrantGone is turned into Refused below
-			}
+		expiresIn, err := insertPair(ctx, st, sp.GrantID,
+			NewToken{TokenHash: accessHash, Kind: string(KindAccess), Scopes: sp.Scopes, TTL: AccessTTL},
+			NewToken{TokenHash: refreshHash, Kind: string(KindRefresh), Scopes: sp.Scopes, TTL: RefreshTTL})
+		if err != nil {
+			return err // ErrGrantGone is turned into Refused below
 		}
 		if err := st.MarkClientRedeemed(ctx, sp.ClientRowID); err != nil {
 			return fmt.Errorf("marking client redeemed: %w", err)
@@ -93,7 +92,7 @@ func (s *Service) Exchange(ctx context.Context, in ExchangeInput) (TokenPair, Ou
 		if err := st.TouchGrant(ctx, sp.GrantID); err != nil {
 			return fmt.Errorf("touching connection: %w", err)
 		}
-		pair = TokenPair{Access: access, Refresh: refresh, Scopes: sp.Scopes, ExpiresIn: seconds(accessExp.Sub(now))}
+		pair = TokenPair{Access: access, Refresh: refresh, Scopes: sp.Scopes, ExpiresIn: expiresIn}
 		out = Issued
 		return nil
 	})
@@ -140,14 +139,14 @@ func (s *Service) Refresh(ctx context.Context, in RefreshInput) (TokenPair, Outc
 			return fmt.Errorf("spending refresh token: %w", err)
 		}
 		if !spent {
-			prior, was, err := st.SpentRefresh(ctx, tokenHash)
+			prior, was, err := st.SpentRefresh(ctx, tokenHash, RefreshGrace)
 			if err != nil {
 				return fmt.Errorf("checking for a reused refresh token: %w", err)
 			}
 			if !was {
 				return nil // unknown, expired, another app's or not yet spent: Refused
 			}
-			if now.Sub(prior.UsedAt) <= RefreshGrace {
+			if prior.InGrace {
 				out = InGrace
 				return nil
 			}
@@ -179,17 +178,13 @@ func (s *Service) Refresh(ctx context.Context, in RefreshInput) (TokenPair, Outc
 		if err != nil {
 			return err
 		}
-		accessExp := capAt(now.Add(AccessTTL), sp.ExpiresAt)
-		refreshExp := capAt(now.Add(RefreshTTL), sp.ExpiresAt)
-		for _, t := range []NewToken{
-			{TokenHash: accessHash, GrantID: sp.GrantID, Kind: string(KindAccess), Scopes: scopes, ExpiresAt: accessExp},
-			{TokenHash: refreshHash, GrantID: sp.GrantID, Kind: string(KindRefresh), Scopes: sp.Scopes, ExpiresAt: refreshExp},
-		} {
-			if err := st.InsertToken(ctx, t); err != nil {
-				return err
-			}
+		expiresIn, err := insertPair(ctx, st, sp.GrantID,
+			NewToken{TokenHash: accessHash, Kind: string(KindAccess), Scopes: scopes, TTL: AccessTTL},
+			NewToken{TokenHash: refreshHash, Kind: string(KindRefresh), Scopes: sp.Scopes, TTL: RefreshTTL})
+		if err != nil {
+			return err
 		}
-		pair = TokenPair{Access: access, Refresh: refresh, Scopes: scopes, ExpiresIn: seconds(accessExp.Sub(now))}
+		pair = TokenPair{Access: access, Refresh: refresh, Scopes: scopes, ExpiresIn: expiresIn}
 		out = Issued
 		return nil
 	})
@@ -275,18 +270,17 @@ func (s *Service) Revoke(ctx context.Context, clientID, token string) error {
 	})
 }
 
-// capAt is t, or limit if limit is sooner: a token never outlives its connection.
-func capAt(t, limit time.Time) time.Time {
-	if limit.Before(t) {
-		return limit
+// insertPair stores an access and a refresh token of one connection and returns
+// the access token's seconds left. The statement caps each at the connection's
+// own expiry: a token never outlives its connection.
+func insertPair(ctx context.Context, st Store, grantID uuid.UUID, access, refresh NewToken) (int, error) {
+	access.GrantID, refresh.GrantID = grantID, grantID
+	expiresIn, err := st.InsertToken(ctx, access)
+	if err != nil {
+		return 0, err
 	}
-	return t
-}
-
-// seconds is d in whole seconds, never negative.
-func seconds(d time.Duration) int {
-	if d < 0 {
-		return 0
+	if _, err := st.InsertToken(ctx, refresh); err != nil {
+		return 0, err
 	}
-	return int(d / time.Second)
+	return expiresIn, nil
 }

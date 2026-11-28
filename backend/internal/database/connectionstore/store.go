@@ -135,7 +135,7 @@ func (s *Store) InsertRequest(ctx context.Context, r connection.NewRequest, maxP
 		ID: r.ID, HandleHash: r.HandleHash, BindingHash: r.BindingHash, ClientID: r.ClientRowID,
 		RedirectUri: r.RedirectURI, RedirectSent: r.RedirectSent, State: database.NullString(r.State),
 		ErrorCode: database.NullString(r.ErrorCode), CodeChallenge: database.NullString(r.CodeChallenge),
-		Scopes: r.Scopes, Resource: database.NullString(r.Resource), ExpiresAt: r.ExpiresAt,
+		Scopes: r.Scopes, Resource: database.NullString(r.Resource), TtlSeconds: r.TTL.Seconds(),
 		MaxPerClient: i32(maxPerClient), MaxTotal: i32(maxTotal),
 	})
 	if err != nil {
@@ -183,12 +183,11 @@ func (s *Store) DeleteConnectRequest(ctx context.Context, handleHash, bindingHas
 // approved, or an error request).
 func (s *Store) ApproveRequest(ctx context.Context, a connection.Approval) (bool, error) {
 	cs := a.CodeHash
-	exp := a.CodeExpiresAt
 	n, err := s.q.ApproveAuthorizationRequest(ctx, dbgen.ApproveAuthorizationRequestParams{
 		HandleHash: a.HandleHash, BindingHash: a.BindingHash,
 		UserID: uuid.NullUUID{UUID: a.UserID, Valid: true}, GrantID: uuid.NullUUID{UUID: a.GrantID, Valid: true},
 		Scopes:   a.Scopes,
-		CodeHash: sql.NullString{String: cs, Valid: true}, CodeExpiresAt: sql.NullTime{Time: exp, Valid: true},
+		CodeHash: sql.NullString{String: cs, Valid: true}, CodeTtlSeconds: a.CodeTTL.Seconds(),
 	})
 	if err != nil {
 		return false, fmt.Errorf("approving authorization request: %w", err)
@@ -232,7 +231,7 @@ func (s *Store) DeleteGrantsForUserClient(ctx context.Context, userID, clientRow
 func (s *Store) InsertGrant(ctx context.Context, g connection.NewGrant, maxGrants int) (bool, error) {
 	n, err := s.q.InsertGrantUnderCap(ctx, dbgen.InsertGrantUnderCapParams{
 		ID: g.ID, UserID: g.UserID, ClientID: g.ClientRowID, Scopes: g.Scopes, Resource: g.Resource,
-		ExpiresAt: g.ExpiresAt, MaxGrants: i32(maxGrants),
+		TtlSeconds: g.TTL.Seconds(), MaxGrants: i32(maxGrants),
 	})
 	if err != nil {
 		return false, fmt.Errorf("inserting connection: %w", err)
@@ -268,16 +267,16 @@ func (s *Store) ReplayedCodeGrant(ctx context.Context, codeHash string) (uuid.UU
 	return g.UUID, true, nil
 }
 
-// InsertToken stores a token hash. A connection deleted concurrently (SQLSTATE
-// 23503) is ErrGrantGone.
-func (s *Store) InsertToken(ctx context.Context, t connection.NewToken) error {
-	err := s.q.InsertToken(ctx, dbgen.InsertTokenParams{
-		TokenHash: t.TokenHash, GrantID: t.GrantID, Kind: t.Kind, Scopes: t.Scopes, ExpiresAt: t.ExpiresAt,
+// InsertToken stores a token hash and returns the seconds it has left. A
+// connection deleted concurrently (SQLSTATE 23503) is ErrGrantGone.
+func (s *Store) InsertToken(ctx context.Context, t connection.NewToken) (int, error) {
+	left, err := s.q.InsertToken(ctx, dbgen.InsertTokenParams{
+		TokenHash: t.TokenHash, GrantID: t.GrantID, Kind: t.Kind, Scopes: t.Scopes, TtlSeconds: t.TTL.Seconds(),
 	})
 	if pe := pgError(err); pe != nil && pe.Code == pgForeignKeyViolation {
-		return connection.ErrGrantGone
+		return 0, connection.ErrGrantGone
 	}
-	return wrap(err, "inserting token")
+	return int(left), wrap(err, "inserting token")
 }
 
 // SpendRefresh marks an unspent, unexpired refresh token of this app used.
@@ -289,24 +288,21 @@ func (s *Store) SpendRefresh(ctx context.Context, tokenHash, publicClientID stri
 		return connection.SpentRefresh{}, false, err
 	}
 	return connection.SpentRefresh{
-		GrantID: r.GrantID, UserID: r.UserID, Scopes: r.Scopes, Resource: r.Resource, ExpiresAt: r.ExpiresAt,
+		GrantID: r.GrantID, UserID: r.UserID, Scopes: r.Scopes, Resource: r.Resource,
 		Disabled: r.Disabled, Deleted: r.DeletedAt.Valid, ServiceAccount: r.ServiceAccount,
 	}, true, nil
 }
 
 // SpentRefresh finds a refresh token that was already spent, after SpendRefresh
-// found nothing. UsedAt decides between the grace window and reuse.
-func (s *Store) SpentRefresh(ctx context.Context, tokenHash string) (connection.PriorRefresh, bool, error) {
-	r, err := s.q.SpentRefreshToken(ctx, tokenHash)
+// found nothing, and reports whether the database's clock puts the spend within
+// grace of now.
+func (s *Store) SpentRefresh(ctx context.Context, tokenHash string, grace time.Duration) (connection.PriorRefresh, bool, error) {
+	r, err := s.q.SpentRefreshToken(ctx, dbgen.SpentRefreshTokenParams{TokenHash: tokenHash, GraceSeconds: grace.Seconds()})
 	r, ok, err := one(r, err, "reading spent refresh token")
 	if !ok || err != nil {
 		return connection.PriorRefresh{}, false, err
 	}
-	var used time.Time
-	if r.UsedAt.Valid {
-		used = r.UsedAt.Time
-	}
-	return connection.PriorRefresh{GrantID: r.GrantID, UsedAt: used}, true, nil
+	return connection.PriorRefresh{GrantID: r.GrantID, InGrace: r.InGrace}, true, nil
 }
 
 // LookupToken resolves an unexpired access token of an unexpired connection to

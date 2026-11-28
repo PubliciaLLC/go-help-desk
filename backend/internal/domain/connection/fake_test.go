@@ -252,7 +252,7 @@ func (f *fake) InsertRequest(_ context.Context, r NewRequest, maxPerClient, maxT
 	f.s.requests[r.ID] = &fakeRequest{
 		id: r.ID, handleHash: r.HandleHash, bindingHash: r.BindingHash, clientID: r.ClientRowID,
 		redirectURI: r.RedirectURI, redirectSent: r.RedirectSent, state: r.State, errorCode: r.ErrorCode,
-		challenge: r.CodeChallenge, scopes: r.Scopes, resource: r.Resource, createdAt: f.now, expiresAt: r.ExpiresAt,
+		challenge: r.CodeChallenge, scopes: r.Scopes, resource: r.Resource, createdAt: f.now, expiresAt: f.now.Add(r.TTL),
 	}
 	return true, nil
 }
@@ -366,7 +366,7 @@ func (f *fake) InsertGrant(_ context.Context, g NewGrant, maxGrants int) (bool, 
 	}
 	f.s.grants[g.ID] = &fakeGrant{
 		id: g.ID, userID: g.UserID, clientID: g.ClientRowID, scopes: g.Scopes,
-		resource: g.Resource, createdAt: f.now, expiresAt: g.ExpiresAt,
+		resource: g.Resource, createdAt: f.now, expiresAt: f.now.Add(g.TTL),
 	}
 	return true, nil
 }
@@ -378,7 +378,7 @@ func (f *fake) ApproveRequest(_ context.Context, a Approval) (bool, error) {
 	for _, r := range f.s.requests {
 		if r.handleHash == a.HandleHash && r.bindingHash == a.BindingHash && r.userID == nil &&
 			r.errorCode == nil && f.live(r.expiresAt) {
-			uid, gid, ch, ce := a.UserID, a.GrantID, a.CodeHash, a.CodeExpiresAt
+			uid, gid, ch, ce := a.UserID, a.GrantID, a.CodeHash, f.now.Add(a.CodeTTL)
 			r.userID, r.grantID, r.scopes, r.codeHash, r.codeExpires = &uid, &gid, a.Scopes, &ch, &ce
 			return true, nil
 		}
@@ -435,15 +435,22 @@ func (f *fake) ReplayedCodeGrant(_ context.Context, codeHash string) (uuid.UUID,
 	return uuid.Nil, false, nil
 }
 
-func (f *fake) InsertToken(_ context.Context, t NewToken) error {
+// InsertToken is the statement's LEAST(now + ttl, the connection's expiry), and
+// its expires_in is the whole seconds left of that.
+func (f *fake) InsertToken(_ context.Context, t NewToken) (int, error) {
 	if err := f.enter("InsertToken"); err != nil {
-		return err
+		return 0, err
 	}
-	if f.s.grants[t.GrantID] == nil {
-		return ErrGrantGone
+	g := f.s.grants[t.GrantID]
+	if g == nil {
+		return 0, ErrGrantGone
 	}
-	f.s.tokens[t.TokenHash] = &fakeToken{hash: t.TokenHash, grantID: t.GrantID, kind: TokenKind(t.Kind), scopes: t.Scopes, expiresAt: t.ExpiresAt}
-	return nil
+	exp := f.now.Add(t.TTL)
+	if g.expiresAt.Before(exp) {
+		exp = g.expiresAt
+	}
+	f.s.tokens[t.TokenHash] = &fakeToken{hash: t.TokenHash, grantID: t.GrantID, kind: TokenKind(t.Kind), scopes: t.Scopes, expiresAt: exp}
+	return int(exp.Sub(f.now) / time.Second), nil
 }
 
 func (f *fake) SpendRefresh(_ context.Context, tokenHash, publicClientID string) (SpentRefresh, bool, error) {
@@ -462,12 +469,13 @@ func (f *fake) SpendRefresh(_ context.Context, tokenHash, publicClientID string)
 	now := f.now
 	t.usedAt = &now
 	return SpentRefresh{
-		GrantID: g.id, UserID: g.userID, Scopes: g.scopes, Resource: g.resource, ExpiresAt: g.expiresAt,
+		GrantID: g.id, UserID: g.userID, Scopes: g.scopes, Resource: g.resource,
 		Disabled: u.disabled, Deleted: u.deleted != nil, ServiceAccount: u.service,
 	}, true, nil
 }
 
-func (f *fake) SpentRefresh(_ context.Context, tokenHash string) (PriorRefresh, bool, error) {
+// SpentRefresh decides the grace by the fake's clock, the one that wrote used_at.
+func (f *fake) SpentRefresh(_ context.Context, tokenHash string, grace time.Duration) (PriorRefresh, bool, error) {
 	if err := f.enter("SpentRefresh"); err != nil {
 		return PriorRefresh{}, false, err
 	}
@@ -475,7 +483,7 @@ func (f *fake) SpentRefresh(_ context.Context, tokenHash string) (PriorRefresh, 
 	if t == nil || t.kind != KindRefresh || t.usedAt == nil {
 		return PriorRefresh{}, false, nil
 	}
-	return PriorRefresh{GrantID: t.grantID, UsedAt: *t.usedAt}, true, nil
+	return PriorRefresh{GrantID: t.grantID, InGrace: f.now.Sub(*t.usedAt) <= grace}, true, nil
 }
 
 func (f *fake) LookupToken(_ context.Context, tokenHash string) (TokenOwner, bool, error) {

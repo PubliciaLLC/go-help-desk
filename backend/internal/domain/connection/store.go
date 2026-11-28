@@ -140,7 +140,8 @@ type NewClient struct {
 
 // NewRequest is a pending or error authorization request. An error request has
 // ErrorCode and no CodeChallenge, Scopes or Resource; a pending one has all
-// three and no ErrorCode.
+// three and no ErrorCode. TTL is how long it lives, counted by the database's
+// clock: no expiry is ever an instant the Service computed.
 type NewRequest struct {
 	ID                      uuid.UUID
 	HandleHash, BindingHash string
@@ -150,7 +151,7 @@ type NewRequest struct {
 	State, ErrorCode        *string
 	CodeChallenge, Resource *string
 	Scopes                  []string
-	ExpiresAt               time.Time
+	TTL                     time.Duration
 }
 
 // ConnectRequest is the consent page's read: a live request with the facts
@@ -181,7 +182,7 @@ type Approval struct {
 	UserID, GrantID         uuid.UUID
 	Scopes                  []string
 	CodeHash                string
-	CodeExpiresAt           time.Time
+	CodeTTL                 time.Duration
 }
 
 // LockedUser is the person an approval is for, read FOR UPDATE.
@@ -195,7 +196,7 @@ type NewGrant struct {
 	ID, UserID, ClientRowID uuid.UUID
 	Scopes                  []string
 	Resource                string
-	ExpiresAt               time.Time
+	TTL                     time.Duration
 }
 
 // DeletedGrant is what a delete of connections returns, for the audit entries.
@@ -219,13 +220,14 @@ type SpentCode struct {
 }
 
 // NewToken is an access or refresh token to insert; TokenHash is the SHA-256
-// of the token, hex.
+// of the token, hex. It lives TTL, or until its connection ends if that is
+// sooner: the statement caps it, by the database's clock.
 type NewToken struct {
 	TokenHash string
 	GrantID   uuid.UUID
 	Kind      string // "access" | "refresh"
 	Scopes    []string
-	ExpiresAt time.Time
+	TTL       time.Duration
 }
 
 // SpentRefresh is a refresh token just spent, with the connection and owner
@@ -235,17 +237,18 @@ type SpentRefresh struct {
 	GrantID, UserID uuid.UUID
 	Scopes          []string // the connection's
 	Resource        string
-	ExpiresAt       time.Time // the connection's
 	Disabled        bool
 	Deleted         bool
 	ServiceAccount  bool
 }
 
-// PriorRefresh is a refresh token that was already spent. UsedAt decides
-// between the grace window and reuse.
+// PriorRefresh is a refresh token that was already spent. InGrace is the
+// database's answer to "was it spent within the grace window": the spend and the
+// comparison use the one clock, so a Service whose own clock is wrong cannot
+// widen the window or revoke a legitimate parallel refresh.
 type PriorRefresh struct {
 	GrantID uuid.UUID
-	UsedAt  time.Time
+	InGrace bool
 }
 
 // TokenOwner is what an access token resolves to: the connection, the token's
@@ -281,9 +284,10 @@ type GrantRow struct {
 // Store is what the Service needs from storage: one method per statement of
 // queries/oauth_connections.sql (the contract's 3.2). A bool result false means
 // "no such row" (or, for the Insert methods, "a cap was reached"); it is never
-// an error. "Now" in a statement is the database's: the Service computes only
-// the instants it writes (expiries), and whether a row is live is the
-// statement's call.
+// an error. "Now" in a statement is the database's: the Service passes
+// lifetimes, never instants, and whether a row is live, or a spent refresh token
+// is still in its grace, is the statement's call. The Service's own clock only
+// stamps audit entries.
 type Store interface {
 	// Clients.
 	ClientByMetadataHash(ctx context.Context, hash string) (Client, bool, error)
@@ -329,14 +333,16 @@ type Store interface {
 	// ReplayedCodeGrant returns the connection a spent code produced; false
 	// when the code was never spent or its connection is gone.
 	ReplayedCodeGrant(ctx context.Context, codeHash string) (uuid.UUID, bool, error)
-	// InsertToken returns ErrGrantGone for SQLSTATE 23503. That aborts the
+	// InsertToken returns the seconds the token has left (the response's
+	// expires_in), and ErrGrantGone for SQLSTATE 23503. That aborts the
 	// transaction, so the Service returns it out of the InTx function.
-	InsertToken(ctx context.Context, t NewToken) error
+	InsertToken(ctx context.Context, t NewToken) (expiresIn int, err error)
 	// SpendRefresh marks an unused, unexpired refresh token of a live
 	// connection of this client used. The owner's state comes back unfiltered.
 	SpendRefresh(ctx context.Context, tokenHash, publicClientID string) (SpentRefresh, bool, error)
-	// SpentRefresh finds a refresh token that was already spent.
-	SpentRefresh(ctx context.Context, tokenHash string) (PriorRefresh, bool, error)
+	// SpentRefresh finds a refresh token that was already spent and says whether
+	// that was within grace of now.
+	SpentRefresh(ctx context.Context, tokenHash string, grace time.Duration) (PriorRefresh, bool, error)
 	// LookupToken returns a live access token of a live connection with its
 	// owner's state, unfiltered.
 	LookupToken(ctx context.Context, tokenHash string) (TokenOwner, bool, error)
