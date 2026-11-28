@@ -77,6 +77,9 @@ var extraInternalRanges = func() []*net.IPNet {
 		"198.18.0.0/15", // benchmarking
 		"240.0.0.0/4",   // reserved
 		"64:ff9b::/96",  // NAT64, which maps straight onto IPv4 space
+		"0.0.0.0/8",     // "this network": 0.0.0.1 and its neighbours are not routable but some stacks send them to the local host
+		"2002::/16",     // 6to4: embeds an IPv4 address (2002:7f00:1:: is 127.0.0.1) that a relay may deliver
+		"2001::/32",     // Teredo: tunnels IPv4 and embeds server and client addresses
 	}
 	out := make([]*net.IPNet, 0, len(cidrs))
 	for _, c := range cidrs {
@@ -108,6 +111,9 @@ func checkIP(ip net.IP) error {
 		// 169.254.169.254 is the cloud metadata endpoint on every major
 		// provider, and it hands out credentials to anyone who asks.
 		return fmt.Errorf("%w to link-local address %s", ErrBlockedAddress, ip)
+	// Before the ranges: 0.0.0.0 is inside 0.0.0.0/8 but keeps its own message.
+	case ip.IsUnspecified():
+		return fmt.Errorf("%w to unspecified address %s", ErrBlockedAddress, ip)
 	case inExtraInternalRange(ip):
 		// net.IP.IsPrivate covers only RFC1918 and IPv6 ULA. The ranges below
 		// are not "private" by that definition but are just as internal in
@@ -115,8 +121,6 @@ func checkIP(ip net.IP) error {
 		// is the metadata endpoint on Alibaba and Tencent clouds, which the
 		// link-local check does not catch.
 		return fmt.Errorf("%w to internal address %s", ErrBlockedAddress, ip)
-	case ip.IsUnspecified():
-		return fmt.Errorf("%w to unspecified address %s", ErrBlockedAddress, ip)
 	case ip.IsMulticast(), ip.IsInterfaceLocalMulticast():
 		return fmt.Errorf("%w to multicast address %s", ErrBlockedAddress, ip)
 	}
