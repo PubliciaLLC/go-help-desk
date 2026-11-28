@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -250,6 +251,10 @@ func (s *Server) handleUpdateType(w http.ResponseWriter, r *http.Request) {
 		Description *string `json:"description"`
 		SortOrder   *int    `json:"sort_order"`
 		Active      *bool   `json:"active"`
+		// accepted and ignored since 1.3.0: the documentation promised a
+		// category_id here is ignored (a type does not move between
+		// categories), and a client that sends the whole row back sends one.
+		CategoryID json.RawMessage `json:"category_id"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -340,6 +345,10 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 		Description *string `json:"description"`
 		SortOrder   *int    `json:"sort_order"`
 		Active      *bool   `json:"active"`
+		// accepted and ignored since 1.3.0: the documentation promised a
+		// type_id here is ignored (an item does not move between types), and a
+		// client that sends the whole row back sends one.
+		TypeID json.RawMessage `json:"type_id"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return

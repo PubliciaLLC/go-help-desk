@@ -72,11 +72,18 @@ func TestDecodeJSON_Refusals(t *testing.T) {
 		{"a second value on its own line", "application/json", "{\"name\":\"a\"}\n[]", 400, "bad_request", "unexpected data after the JSON body"},
 		{"malformed", "application/json", `{"name":`, 400, "bad_request", "invalid JSON"},
 		{"not JSON", "application/json", `garbage`, 400, "bad_request", "invalid JSON"},
-		{"the wrong type", "application/json", `{"name":5}`, 400, "bad_request", "invalid JSON"},
+		{"the wrong type names the field", "application/json", `{"name":5}`, 400, "bad_request", `"name" must be a string`},
+		{"the wrong type in a nested object names the path", "application/json", `{"inner":{"n":"x"}}`, 400, "bad_request", `"inner.n" must be a number`},
+		{"an object where a string goes", "application/json", `{"name":{}}`, 400, "bad_request", `"name" must be a string`},
+		{"a name too long to echo is cut at 100 characters", "application/json", `{"` + strings.Repeat("n", 300) + `":1}`, 400, "unknown_field", `unknown field "` + strings.Repeat("n", 100) + `..."`},
 		{"an array for an object", "application/json", `[1]`, 400, "bad_request", "invalid JSON"},
 		{"nothing at all", "application/json", ``, 400, "bad_request", "a JSON body is required"},
 		{"nothing at all, no Content-Type", "-", ``, 400, "bad_request", "a JSON body is required"},
 		{"only white space", "application/json", " \n\t", 400, "bad_request", "a JSON body is required"},
+		// White space alone is empty, so there is nothing to name a media type for.
+		{"only white space, no Content-Type", "-", "\n", 400, "bad_request", "a JSON body is required"},
+		{"only white space, text/plain", "text/plain", " \r\n\t ", 400, "bad_request", "a JSON body is required"},
+		{"white space and then a body, no Content-Type", "-", "\n {\"name\":\"a\"}", 415, "unsupported_media_type", ""},
 		{"over 1 MiB", "application/json", `{"name":"` + strings.Repeat("a", maxJSONBody) + `"}`, 413, "request_too_large", ""},
 		// The first value fits and the bytes after it are what push it over.
 		{"over 1 MiB, in the part after the value", "application/json", `{}` + strings.Repeat(" ", maxJSONBody), 413, "request_too_large", ""},
@@ -136,9 +143,13 @@ func TestDecodeOptionalJSON(t *testing.T) {
 			require.Equal(t, decodeTarget{}, dst)
 		}
 	})
-	t.Run("white space alone is empty", func(t *testing.T) {
-		_, _, ok := runDecode(t, true, "application/json", " \n")
-		require.True(t, ok)
+	t.Run("white space alone is empty, whatever the Content-Type", func(t *testing.T) {
+		for _, ct := range []string{"-", "application/json", "text/plain"} {
+			rr, dst, ok := runDecode(t, true, ct, " \n\t\r")
+			require.True(t, ok, ct)
+			require.Empty(t, rr.Body.String())
+			require.Equal(t, decodeTarget{}, dst)
+		}
 	})
 	t.Run("a body is read", func(t *testing.T) {
 		_, dst, ok := runDecode(t, true, "application/json", `{"name":"a"}`)
@@ -165,6 +176,25 @@ func TestDecodeOptionalJSON(t *testing.T) {
 			require.Equal(t, tc.code, code)
 		})
 	}
+}
+
+// A route may keep its own words for a value of the wrong type (the email
+// switches), and only for that: every other refusal is the decoder's.
+func TestDecodeJSONOr_KeepsARoutesWordsForATypeError(t *testing.T) {
+	run := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		var dst decodeTarget
+		require.False(t, decodeJSONOr(rr, req, &dst, "the name must be a string"))
+		return rr
+	}
+	code, msg := envelope(t, run(`{"name":5}`))
+	require.Equal(t, "bad_request", code)
+	require.Equal(t, "the name must be a string", msg)
+	code, msg = envelope(t, run(`{"nmae":"a"}`))
+	require.Equal(t, "unknown_field", code)
+	require.Equal(t, `unknown field "nmae"`, msg)
 }
 
 // A map target takes any key, so rule 3 does not apply to it by construction

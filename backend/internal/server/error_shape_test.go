@@ -204,6 +204,20 @@ func TestDecodeJSON_OversizeIs413(t *testing.T) {
 	})
 }
 
+// A name of the wrong type says which field is wrong (the decoder names it),
+// where it used to answer with Go's own words or "invalid JSON".
+func TestAddTicketTag_NameOfTheWrongTypeNamesTheField(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ticketID := createTicketIDAsAdmin(t, h)
+
+	resp := h.doRawBody(t, http.MethodPost, "/api/v1/tickets/"+ticketID+"/tags", h.apiKey, `{"name":5}`)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	code, msg := envelopeOf(t, resp)
+	require.Equal(t, "bad_request", code)
+	require.Equal(t, `"name" must be a string`, msg)
+}
+
 // F11: a tag with no name is the caller's mistake, not a server fault.
 func TestAddTicketTag_EmptyNameIs400(t *testing.T) {
 	h, cleanup := newHarness(t)

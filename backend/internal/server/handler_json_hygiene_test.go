@@ -118,6 +118,18 @@ func TestJSONHygiene_EmptyBodyRoutes(t *testing.T) {
 		})
 	}
 
+	// White space alone is as empty as nothing, with or without a media type to
+	// name for it.
+	t.Run("white space alone is an empty body", func(t *testing.T) {
+		for _, tc := range cases {
+			for _, ct := range []string{"", "text/plain"} {
+				res := h.sendAs(t, tc.key, tc.method, tc.path, ct, " \n")
+				res.Body.Close()
+				require.Equal(t, tc.ok, res.StatusCode, "%s: white space, Content-Type %q", tc.name, ct)
+			}
+		}
+	})
+
 	t.Run("a body on those routes is held to the rules", func(t *testing.T) {
 		for _, tc := range cases {
 			res := h.sendAs(t, tc.key, tc.method, tc.path, "text/plain", `{}`)
@@ -182,6 +194,40 @@ func TestJSONHygiene_DeclaredFieldsAreAcceptedAndIgnored(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, res.StatusCode)
 		code, _ := envelopeOf(t, res)
 		require.Equal(t, "unknown_field", code)
+	})
+
+	// The documentation said a category_id (on a type) and a type_id (on an
+	// item) in the PATCH body is ignored, so both stay accepted and ignored.
+	t.Run("a type's category_id and an item's type_id", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		ctx := context.Background()
+		c, tp, it := mkCTI(t, h)
+		other, otherType, _ := mkCTI(t, h)
+
+		res := h.doAsAdmin(t, http.MethodPatch, ctiBase+"/"+c.ID.String()+"/types/"+tp.ID.String(),
+			map[string]any{"name": "Renamed type", "category_id": other.ID.String()})
+		res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		gotType, err := h.categorySvc.GetType(ctx, tp.ID)
+		require.NoError(t, err)
+		require.Equal(t, "Renamed type", gotType.Name, "the rest of the body is applied")
+		require.Equal(t, c.ID, gotType.CategoryID, "the category_id changed nothing")
+
+		res = h.doAsAdmin(t, http.MethodPatch, ctiBase+"/"+c.ID.String()+"/types/"+tp.ID.String()+"/items/"+it.ID.String(),
+			map[string]any{"name": "Renamed item", "type_id": otherType.ID.String()})
+		res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		gotItem, err := h.categorySvc.GetItem(ctx, it.ID)
+		require.NoError(t, err)
+		require.Equal(t, "Renamed item", gotItem.Name)
+		require.Equal(t, tp.ID, gotItem.TypeID, "the type_id changed nothing")
+
+		// Whatever the value is: it is ignored, not read.
+		res = h.doAsAdmin(t, http.MethodPatch, ctiBase+"/"+c.ID.String()+"/types/"+tp.ID.String(),
+			map[string]any{"category_id": 7})
+		res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
 	})
 
 	t.Run("signup's password and display name", func(t *testing.T) {

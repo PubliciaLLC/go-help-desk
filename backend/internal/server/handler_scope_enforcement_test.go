@@ -316,6 +316,26 @@ func TestCredentialCreation_RequiresScopes(t *testing.T) {
 	}
 }
 
+// An OAuth client has no expiry to set. The body used to carry one that the
+// handler never read; since 1.3.0 (C-12) it is refused, and no client is made.
+func TestAdminCreateOAuthClient_RefusesExpiresAt(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	before, err := h.authStore.ListOAuthClients(context.Background())
+	require.NoError(t, err)
+
+	resp := h.createCredential(t, "/api/v1/admin/oauth-clients",
+		map[string]any{"name": "dated", "scopes": []string{"tickets:read"}, "expires_at": inYears(1)})
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	code, msg := envelopeOf(t, resp)
+	require.Equal(t, "unknown_field", code)
+	require.Contains(t, msg, "expires_at")
+
+	after, err := h.authStore.ListOAuthClients(context.Background())
+	require.NoError(t, err)
+	require.Len(t, after, len(before), "a refused request made a client")
+}
+
 // #371: only the running server writes the audit log, so no API key or OAuth
 // client may be granted audit:write. Refused like an unknown scope, naming it.
 func TestCredentialCreation_RefusesAuditWrite(t *testing.T) {

@@ -112,6 +112,9 @@ func TestOwnPasswordChange_NeverTouchesKeys(t *testing.T) {
 		"current_password": "password", "new_password": "a-brand-new-password", "revoke_api_keys": true,
 	})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", b)
+	// The flag is why, not a weak password or a wrong current one.
+	require.Equal(t, "unknown_field", errCode(t, b))
+	require.Contains(t, string(b), "revoke_api_keys")
 	require.Equal(t, 1, h.keyCount(t, h.staffID), "the flag means nothing on a person's own change")
 
 	res, b = s.send(t, http.MethodPatch, "/api/v1/me/password", map[string]any{

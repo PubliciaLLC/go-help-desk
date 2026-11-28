@@ -92,7 +92,6 @@ func TestMe_AppearanceRefusesWhatIsNotATheme(t *testing.T) {
 	cookie := h.session(t, asStaff)
 
 	for name, body := range map[string]string{
-		"no body":      ``,
 		"empty object": `{}`,
 		"null":         `{"theme":null}`,
 		"a number":     `{"theme":1}`,
@@ -127,6 +126,10 @@ func TestMe_AppearanceRefusesABodyItDoesNotRead(t *testing.T) {
 	cookie := h.session(t, asStaff)
 
 	for name, tc := range map[string]struct{ body, code string }{
+		// Strict, like every body but the three optional ones: no body is not
+		// "a body with no theme".
+		"no body":                {``, "bad_request"},
+		"white space only":       {" \n", "bad_request"},
 		"bad JSON":               {`{"theme":`, "bad_request"},
 		"not an object":          {`"dark"`, "bad_request"},
 		"an array":               {`["dark"]`, "bad_request"},
@@ -140,6 +143,9 @@ func TestMe_AppearanceRefusesABodyItDoesNotRead(t *testing.T) {
 			res, b := rawPatch(t, h, cookie, tc.body)
 			require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", b)
 			require.Equal(t, tc.code, errCode(t, b))
+			if tc.body == "" {
+				require.Contains(t, string(b), "a JSON body is required")
+			}
 		})
 	}
 	u, err := h.userSvc.GetByID(context.Background(), h.staffID)

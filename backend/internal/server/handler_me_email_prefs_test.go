@@ -240,6 +240,8 @@ func TestMe_PatchRefusesAnSLAValueThatIsNotABoolean(t *testing.T) {
 
 	res, b := s.send(t, http.MethodPatch, "/api/v1/me/email-preferences", map[string]any{"email_notify_sla": "no"})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", b)
+	require.Equal(t, "bad_request", errCode(t, b))
+	require.Contains(t, string(b), "the email switches must be true or false")
 	u, err := h.userSvc.GetByID(context.Background(), h.staffID)
 	require.NoError(t, err)
 	require.True(t, u.EmailNotifySLA, "a refusal changed something")

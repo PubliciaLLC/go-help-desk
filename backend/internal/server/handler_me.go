@@ -144,7 +144,7 @@ func (s *Server) handleUpdateEmailPreferences(w http.ResponseWriter, r *http.Req
 		Group    *bool `json:"email_notify_group"`
 		SLA      *bool `json:"email_notify_sla"`
 	}
-	if !decodeJSON(w, r, &body) {
+	if !decodeJSONOr(w, r, &body, "the email switches must be true or false") {
 		return
 	}
 	if err := s.users.SetEmailPreferences(r.Context(), a.UserID, user.EmailPreferencesPatch{
@@ -165,8 +165,8 @@ func (s *Server) handleUpdateEmailPreferences(w http.ResponseWriter, r *http.Req
 //
 // The caller's own choice of how the web UI looks (#709): {"theme": "light" |
 // "dark" | "device"}. A missing, null, non-string or unknown value is
-// 400 invalid_theme; a body that is not JSON, or names another field, is the
-// decoder's 400. The answer is the /me view as saved. Not audited: it is a
+// 400 invalid_theme; no body, a body that is not JSON, or one that names
+// another field, is the decoder's 400. The answer is the /me view as saved. Not audited: it is a
 // display preference and changes nothing anyone else sees. Any role.
 func (s *Server) handleUpdateAppearance(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
@@ -175,9 +175,9 @@ func (s *Server) handleUpdateAppearance(w http.ResponseWriter, r *http.Request) 
 	var body struct {
 		Theme json.RawMessage `json:"theme"`
 	}
-	// No body is a body with no theme, and answers as one. A body that is not
-	// a JSON object with only this key is the decoder's refusal (C-12).
-	if !decodeOptionalJSON(w, r, &body) {
+	// A body that is not a JSON object with only this key is the decoder's
+	// refusal (C-12), and so is no body at all.
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	var theme string

@@ -50,7 +50,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 
 	var body struct {
 		Email string `json:"email"`
-		// Accepted and ignored since 1.3.0: no password (#360) and no display
+		// accepted and ignored since 1.3.0: no password (#360) and no display
 		// name (#374) are taken here, both are chosen on the verification
 		// page. An older client still sends them, and the documentation
 		// promises they are ignored, so they are declared rather than refused.
