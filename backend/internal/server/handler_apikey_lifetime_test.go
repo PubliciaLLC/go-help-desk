@@ -12,6 +12,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // The longest a new API key may live (#450): 2 years unless an administrator
@@ -124,7 +125,7 @@ func TestAPIKeyLifetime_ExistingKeysKeepWorkingAndAreMarked(t *testing.T) {
 		require.NoError(t, h.authStore.CreateAPIKey(ctx, auth.APIKey{
 			ID: uuid.New(), Name: name, HashedToken: auth.HashToken(raw), UserID: userID,
 			Scopes: []string{"tickets:read"}, ExpiresAt: exp, CreatedAt: time.Now(),
-		}))
+		}, user.RoleStaff))
 		return raw
 	}
 	in18Months := time.Now().Add(18 * 30 * 24 * time.Hour)

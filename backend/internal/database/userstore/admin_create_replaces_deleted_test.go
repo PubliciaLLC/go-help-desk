@@ -35,7 +35,7 @@ func (e *samlEnv) seedDeleted(t *testing.T, kind, addr string) user.User {
 		u, err = e.svc.Create(e.ctx, user.CreateUserInput{Email: addr, DisplayName: "Old SAML", Role: user.RoleUser, SAMLSubject: "old-" + uuid.NewString()})
 	}
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SoftDelete(e.ctx, u.ID))
+	require.NoError(t, e.svc.SoftDelete(e.ctx, u.ID, nil))
 	return u
 }
 
@@ -182,7 +182,7 @@ func TestAdminCreate_OverADeletedOIDCAccountLeavesTheOIDCSubjectFree(t *testing.
 
 	first, err := e.svc.UpsertOIDCUser(e.ctx, sub, addr, "Oidc Person")
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SoftDelete(e.ctx, first.ID))
+	require.NoError(t, e.svc.SoftDelete(e.ctx, first.ID, nil))
 
 	created, err := e.svc.CreateByAdmin(e.ctx, user.CreateUserInput{Email: addr, DisplayName: "Oidc Person", Role: user.RoleUser}, nil)
 	require.NoError(t, err)
@@ -201,7 +201,7 @@ func TestAdminCreate_OverADeletedSAMLAccountMakesALocalAccountSAMLRefuses(t *tes
 	addr := uniqueAddr("saml-gone")
 	old, err := e.signIn("p-1", addr, "Person")
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SoftDelete(e.ctx, old.ID))
+	require.NoError(t, e.svc.SoftDelete(e.ctx, old.ID, nil))
 
 	created, err := e.adminCreate(addr, "Person", nil)
 	require.NoError(t, err)

@@ -514,7 +514,7 @@ func TestAPIKeys_AKeyListsOnlyItself(t *testing.T) {
 	// A second key of the same owner: still not the calling key.
 	sibling := auth.APIKey{ID: uuid.New(), Name: "sibling", HashedToken: auth.HashToken("s" + uuid.NewString()),
 		UserID: h.adminID, Scopes: allScopes(), CreatedAt: time.Now()}
-	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), sibling))
+	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), sibling, user.RoleAdmin))
 
 	res := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/api-keys", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode)
@@ -534,7 +534,7 @@ func TestAPIKeys_AKeyRevokesOnlyItself(t *testing.T) {
 	mine := keyIDsOf(t, h, h.adminID)[0]
 	sibling := auth.APIKey{ID: uuid.New(), Name: "sibling", HashedToken: auth.HashToken("s" + uuid.NewString()),
 		UserID: h.adminID, Scopes: allScopes(), CreatedAt: time.Now()}
-	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), sibling))
+	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), sibling, user.RoleAdmin))
 
 	for name, id := range map[string]uuid.UUID{"another user's key": other, "its owner's other key": sibling.ID} {
 		res := h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/api-keys/"+id.String(), nil)

@@ -36,7 +36,7 @@ import (
 func TestUpsertSAMLUser_StoreFailureIsNotNotFound(t *testing.T) {
 	store := newFakeUserStore()
 	store.errGetBySAML = errStoreDown
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	_, err := svc.UpsertSAMLUser(context.Background(),
 		"saml-subject-1", "person@example.com", "A Person", nil)
@@ -60,7 +60,7 @@ func TestUpsertSAMLUser_StoreFailureIsNotNotFound(t *testing.T) {
 func TestUpsertSAMLUser_RejectsEmptySubject(t *testing.T) {
 	for _, subject := range []string{"", "   "} {
 		store := newFakeUserStore()
-		svc := user.NewService(store)
+		svc := user.NewService(store, testCeiling)
 
 		_, err := svc.UpsertSAMLUser(context.Background(),
 			subject, "nameless@example.com", "No Subject", nil)
@@ -86,7 +86,7 @@ func TestUpsertSAMLUser_DoesNotBlankStoredEmail(t *testing.T) {
 
 	store := newFakeUserStore()
 	store.seed(existing)
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	got, err := svc.UpsertSAMLUser(context.Background(),
 		"saml-keep-email", "", "Keep Me", nil)
@@ -109,7 +109,7 @@ func TestUpsertSAMLUser_DoesNotBlankStoredDisplayName(t *testing.T) {
 
 	store := newFakeUserStore()
 	store.seed(existing)
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	got, err := svc.UpsertSAMLUser(context.Background(),
 		"saml-keep-name", "keepname@example.com", "", nil)
@@ -126,7 +126,7 @@ func TestUpsertSAMLUser_DoesNotBlankStoredDisplayName(t *testing.T) {
 // way the OIDC path did.
 func TestUpsertSAMLUser_NewUserGetsRoleUser(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	got, err := svc.UpsertSAMLUser(context.Background(),
 		"saml-new", "new@example.com", "New Person", nil)
@@ -145,7 +145,7 @@ func TestUpsertSAMLUser_NeverAdoptsAnAccountByEmail(t *testing.T) {
 
 	store := newFakeUserStore()
 	store.seed(admin)
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	got, err := svc.UpsertSAMLUser(context.Background(),
 		"attacker-subject", "admin@example.com", "Not The Admin", nil)
@@ -168,7 +168,7 @@ func TestUpsertSAMLUser_NeverAdoptsAnAccountByEmail(t *testing.T) {
 // the domain check on it directly, so a mixed-case domain must still match.
 func TestUpsertSAMLUser_DomainCheckIsCaseInsensitive(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	_, err := svc.UpsertSAMLUser(context.Background(),
 		"saml-mixed-case", "Person@Example.COM", "Mixed Case", []string{"example.com"})
@@ -187,7 +187,7 @@ func TestUpsertSAMLUser_ExistingUserKeepsStoredEmailWhenIdPSendsQuotedAddress(t 
 
 		store := newFakeUserStore()
 		store.seed(existing)
-		svc := user.NewService(store)
+		svc := user.NewService(store, testCeiling)
 
 		got, err := svc.UpsertSAMLUser(context.Background(),
 			"saml-existing", idpEmail, "New Name", nil)
@@ -213,7 +213,7 @@ func TestUpsertSAMLUser_ExistingUserSyncStoresTheBareAddress(t *testing.T) {
 
 		store := newFakeUserStore()
 		store.seed(existing)
-		svc := user.NewService(store)
+		svc := user.NewService(store, testCeiling)
 
 		got, err := svc.UpsertSAMLUser(context.Background(), "saml-existing", in, "Real Name", nil)
 		require.NoError(t, err)

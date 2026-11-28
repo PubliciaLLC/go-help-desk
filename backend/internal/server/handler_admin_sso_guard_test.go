@@ -52,7 +52,7 @@ func TestSaveOIDCConfig_RefusesWhenItWouldOrphanTheInstance(t *testing.T) {
 	// Demote the seeded local admin so the OIDC-only admin above becomes the
 	// LAST active administrator — otherwise this is #300's recoverable case
 	// (see the warning test below), not its orphaning one.
-	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff))
+	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 
 	sess := &session{h: oh.harness, jar: cookies}
 	res, body := sess.send(t, http.MethodPut, "/api/v1/admin/oidc", map[string]any{
@@ -141,7 +141,7 @@ func TestSaveOIDCConfig_RefusesEnabledButIncompleteConfig(t *testing.T) {
 	ctx := context.Background()
 
 	cookies := createOIDCAdmin(t, oh, "sole-oidc-admin-incomplete@test.local", "sole-oidc-admin-incomplete-sub")
-	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff))
+	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 
 	sess := &session{h: oh.harness, jar: cookies}
 	res, body := sess.send(t, http.MethodPut, "/api/v1/admin/oidc", map[string]any{
@@ -194,7 +194,7 @@ func TestSaveOIDCConfig_RefusesWhenCandidateFailsToBuildEvenIfOldProviderIsLive(
 	ctx := context.Background()
 
 	cookies := createOIDCAdmin(t, oh, "sole-oidc-admin-stale-live@test.local", "sole-oidc-admin-stale-live-sub")
-	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff))
+	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 
 	// oh's own working fake IdP (from newOIDCHarness's setup) is still loaded
 	// live in this process. This candidate points somewhere that will not
@@ -330,7 +330,7 @@ func TestUpdateSettings_RefusesNullOIDCEnabled(t *testing.T) {
 	ctx := context.Background()
 
 	cookies := createOIDCAdmin(t, oh, "sole-oidc-admin-null@test.local", "sole-oidc-admin-null-sub")
-	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff))
+	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 
 	sess := &session{h: oh.harness, jar: cookies}
 	res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings",
@@ -677,7 +677,7 @@ func TestUpdateSettings_RefusesWhenItWouldOrphanTheInstance(t *testing.T) {
 	ctx := context.Background()
 
 	cookies := createOIDCAdmin(t, oh, "sole-oidc-admin-settings@test.local", "sole-oidc-admin-settings-sub")
-	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff))
+	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 
 	sess := &session{h: oh.harness, jar: cookies}
 	res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings",

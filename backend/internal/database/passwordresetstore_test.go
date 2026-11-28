@@ -10,6 +10,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/passwordresetstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/passwordreset"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
@@ -34,7 +35,7 @@ func newResetRig(t *testing.T) *resetRig {
 	t.Cleanup(rollback)
 	return &resetRig{
 		ctx:   context.Background(),
-		users: user.NewService(userstore.New(q), user.WithBcryptCost(4)),
+		users: user.NewService(userstore.New(q), auth.KeyCeiling, user.WithBcryptCost(4)),
 		store: passwordresetstore.New(q),
 		query: func(sql string, args ...any) *scanner {
 			return &scanner{scan: func(dest ...any) error { return tx.QueryRow(sql, args...).Scan(dest...) }}

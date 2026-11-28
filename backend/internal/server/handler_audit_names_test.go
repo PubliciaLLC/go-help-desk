@@ -157,7 +157,7 @@ func TestAuditNames_DeletedUserIsNotNamed(t *testing.T) {
 	require.NoError(t, err)
 	id := createTicketVia(t, h, h.doAsUser)
 	plantEntry(t, h, id, "planted_left", map[string]any{"assignee_user_id": u.ID.String()}, nil)
-	require.NoError(t, h.userSvc.SoftDelete(ctx, u.ID))
+	require.NoError(t, h.userSvc.SoftDelete(ctx, u.ID, nil))
 
 	body, es := namesView(t, h, h.doAsAdmin, "admin", id)
 	require.Equal(t, map[string]namesResolve{u.ID.String(): {Name: "Deleted account"}}, entryNamed(t, es, "planted_left").Names)
@@ -227,7 +227,7 @@ func TestAuditNames_MaskFollowsTheRoleNow(t *testing.T) {
 	id := createTicketVia(t, h, h.doAsUser)
 	plantEntry(t, h, id, "planted_role", map[string]any{"assignee_user_id": h.staffID.String()}, nil)
 
-	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleUser))
+	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleUser, nil))
 	_, es := namesView(t, h, h.doAsAdmin, "admin", id)
 	require.Equal(t, namesResolve{Name: "Requester", Masked: true},
 		entryNamed(t, es, "planted_role").Names[h.staffID.String()])

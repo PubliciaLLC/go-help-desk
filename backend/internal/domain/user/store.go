@@ -80,9 +80,18 @@ type Store interface {
 	// it applied. Counting first and writing second lost that race: measured,
 	// one administrator sending "remove Bob" and "remove me" together left
 	// the instance with no administrator every time.
-	DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error)
-	SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error)
-	SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string) (bool, error)
+	//
+	// Each also deletes, in the same transaction, the API keys the change takes
+	// away, and reports how many (0 when it did not apply): every key for a
+	// disable or a delete, and for a role change every key holding a scope not
+	// in keepScopes (all of them when keepScopes is empty). When any went, the
+	// store writes the account's api_keys_revoked audit entry in that same
+	// transaction, with actorID (nil: no signed-in person), so the entry and the
+	// change stand or fall together: an entry that cannot be written fails the
+	// change.
+	DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
+	SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
+	SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
 
 	// GetByEmailAnyState is the row holding this address, ignoring case, live
 	// or deleted, person or service account (ErrNotFound when none does). When
@@ -114,13 +123,18 @@ type Store interface {
 	GetByEmail(ctx context.Context, email string) (User, error)
 	GetBySAMLSubject(ctx context.Context, subject string) (User, error)
 	GetByOIDCSubject(ctx context.Context, subject string) (User, error)
+	// Update, SoftDelete and Disable below do NOT delete the account's API keys
+	// (C-03), and Update writes the role without doing so either. They are not
+	// the way to change a role, delete an account or disable one: those are
+	// SetRoleUnlessLastAdmin, SoftDeleteUnlessLastAdmin and
+	// DisableUnlessLastAdmin, which also hold the last-administrator guard. Do
+	// not call these three for that, however convenient they look.
 	Update(ctx context.Context, u User) error
 	SoftDelete(ctx context.Context, id uuid.UUID) error
 	Restore(ctx context.Context, id uuid.UUID) error
 	Disable(ctx context.Context, id uuid.UUID) error
 	Enable(ctx context.Context, id uuid.UUID) error
 	List(ctx context.Context, limit, offset int) ([]User, error)
-	ListAdmin(ctx context.Context, limit, offset int) ([]User, error)
 	// SearchAdmin is the paged admin list: one page of the accounts matching
 	// role ("" = any) and q (a substring of email or display name, "" = all),
 	// and how many match in total.

@@ -85,8 +85,20 @@ func writeEntry(ctx context.Context, q *dbgen.Queries, e audit.Entry) error {
 
 // ── APIKeyStore ──────────────────────────────────────────────────────────────
 
-func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey) error {
-	return s.q.CreateAPIKey(ctx, dbgen.CreateAPIKeyParams{
+// CreateAPIKey stores k, unless its owner may not hold one, is not the role the
+// caller checked the key's scopes against (ownerRole), or already holds the most
+// an account may (queries/auth.sql, CreateAPIKey: the insert reads the owner
+// FOR SHARE, so a create that meets a concurrent disable, delete or role change
+// waits for it and then sees the result).
+//
+// A refused insert writes no row and is not an error to Postgres, so the owner
+// is read again to say why, with the errors the handlers answer:
+// user.ErrNotFound (deleted, or no such account), user.ErrUserDisabled,
+// user.ErrServiceAccount, auth.ErrRequesterCannotOwnKey, user.ErrRoleChanged
+// and auth.ErrTooManyKeys. The re-read is a choice of message on the failure
+// path, not a decision: the insert has already been refused. See refusal.
+func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role) error {
+	n, err := s.q.CreateAPIKey(ctx, dbgen.CreateAPIKeyParams{
 		ID:          k.ID,
 		Name:        k.Name,
 		HashedToken: k.HashedToken,
@@ -95,7 +107,51 @@ func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey) error {
 		ExpiresAt:   database.NullTime(k.ExpiresAt),
 		CreatedAt:   k.CreatedAt,
 		CreatedBy:   database.NullUUID(k.CreatedBy),
+		Role:        string(ownerRole),
 	})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	owner, err := s.q.GetUserByIDAdmin(ctx, k.UserID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("creating API key for %s: %w", k.UserID, user.ErrNotFound)
+	case err != nil:
+		return fmt.Errorf("creating API key: reading its owner: %w", err)
+	}
+	held, err := s.q.CountAPIKeysByUser(ctx, k.UserID)
+	if err != nil {
+		return fmt.Errorf("creating API key: counting the owner's keys: %w", err)
+	}
+	return fmt.Errorf("creating API key for %s: %w", k.UserID, refusal(owner, held, ownerRole))
+}
+
+// refusal says why an insert that wrote no row was refused, from the owner as
+// the re-read found it and how many keys the account holds. The owner is judged
+// before the count, in the order of the statement's own conditions; a refusal
+// whose cause has gone by the time of the re-read (the owner was disabled for
+// the insert and enabled again before the read) is NOT "too many keys" unless
+// the count says so: it is the account having changed under the request, and the
+// caller is told to ask again.
+func refusal(owner dbgen.User, held int64, checkedAgainst user.Role) error {
+	switch {
+	case owner.DeletedAt.Valid:
+		return user.ErrNotFound
+	case owner.Disabled:
+		return user.ErrUserDisabled
+	case owner.ServiceAccount:
+		return user.ErrServiceAccount
+	case owner.Role == string(user.RoleUser):
+		return auth.ErrRequesterCannotOwnKey
+	case owner.Role != string(checkedAgainst):
+		return user.ErrRoleChanged
+	case held >= auth.MaxKeysPerAccount:
+		return auth.ErrTooManyKeys
+	}
+	return user.ErrRoleChanged
 }
 
 func (s *Store) GetByHash(ctx context.Context, hashed string) (auth.APIKey, error) {

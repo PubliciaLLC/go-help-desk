@@ -130,7 +130,7 @@ func TestOIDCCallback_RequireSAML_DisabledAdminIsStillDisabled(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	a := createFederated(t, oh, "gone-boss@test.local", user.RoleAdmin, "gone-boss-sub")
-	require.NoError(t, oh.userSvc.Disable(ctx, a.ID))
+	require.NoError(t, oh.userSvc.Disable(ctx, a.ID, nil))
 	require.NoError(t, oh.adminSvc.SetSAMLEnabled(ctx, true))
 
 	resp := oh.login(t, fakeOIDCClaims{

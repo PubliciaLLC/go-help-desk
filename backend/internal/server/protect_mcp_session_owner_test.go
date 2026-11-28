@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // An SSE stream belongs to the credential that opened it, not just the user
@@ -37,7 +38,7 @@ func TestMCPSSE_SessionBoundToCredentialNotJustUser(t *testing.T) {
 		UserID:      h.staffID,
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
-	}))
+	}, user.RoleStaff))
 
 	// post sends a ping to the owner's stream with whatever credential is given.
 	post := func(t *testing.T, mutate func(*http.Request)) *http.Response {

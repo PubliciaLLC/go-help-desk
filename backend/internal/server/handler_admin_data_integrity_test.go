@@ -257,8 +257,8 @@ func deletedStaff(t *testing.T, h *harness) uuid.UUID {
 	ctx := context.Background()
 	u, err := h.userSvc.Create(ctx, userInput("gone-"+uuid.NewString()[:8]+"@test.local", "Gone"))
 	require.NoError(t, err)
-	require.NoError(t, h.userSvc.Disable(ctx, u.ID))
-	require.NoError(t, h.userSvc.SoftDelete(ctx, u.ID))
+	require.NoError(t, h.userSvc.Disable(ctx, u.ID, nil))
+	require.NoError(t, h.userSvc.SoftDelete(ctx, u.ID, nil))
 	return u.ID
 }
 

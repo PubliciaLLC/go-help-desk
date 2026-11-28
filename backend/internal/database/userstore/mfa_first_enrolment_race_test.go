@@ -12,6 +12,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
@@ -34,7 +35,7 @@ func TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins(t *testing.T) {
 	defer closeDB()
 
 	store := userstore.New(dbgen.New(db.SQL))
-	svc := user.NewService(store)
+	svc := user.NewService(store, auth.KeyCeiling)
 	id := seedUserForClaim(t, store)
 
 	const confirms = 20
@@ -94,7 +95,7 @@ func TestConfirmMFAEnrollment_RotationStillReplacesTheSecret(t *testing.T) {
 	defer closeDB()
 
 	store := userstore.New(dbgen.New(db.SQL))
-	svc := user.NewService(store)
+	svc := user.NewService(store, auth.KeyCeiling)
 	id := seedUserForClaim(t, store)
 
 	// allowReplace=true is what the handler passes for a session that proved
@@ -122,7 +123,7 @@ func TestConfirmFirstMFAEnrollment_RefusedOnceAnAccountHasATOTP(t *testing.T) {
 	defer closeDB()
 
 	store := userstore.New(dbgen.New(db.SQL))
-	svc := user.NewService(store)
+	svc := user.NewService(store, auth.KeyCeiling)
 	id := seedUserForClaim(t, store)
 
 	newCode := func() (string, string) {

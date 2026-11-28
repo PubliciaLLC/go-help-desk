@@ -8,7 +8,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 )
+
+func nothingToSweep(*dbgen.Queries) (int64, error) { return 0, nil }
 
 // guardedWrite never touches the Store's fields, so these need no database:
 // they pin how many times it asks, which a real deadlock cannot be made to
@@ -34,11 +38,11 @@ func TestGuardedWrite_Attempts(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			applied, err := (&Store{}).guardedWrite(context.Background(), func() (uuid.UUID, error) {
+			applied, _, err := (&Store{}).guardedWrite(context.Background(), uuid.New(), nil, "disabled", func(*dbgen.Queries) (int64, error) {
 				i := min(calls, len(tc.answers)-1)
 				calls++
-				return uuid.Nil, tc.answers[i]
-			})
+				return 0, tc.answers[i]
+			}, nothingToSweep)
 			require.Equal(t, tc.wantCalls, calls)
 			require.Equal(t, tc.wantApplied, applied)
 			if tc.wantErr == nil {
@@ -53,11 +57,11 @@ func TestGuardedWrite_Attempts(t *testing.T) {
 func TestGuardedWrite_CancelledContextStopsTheRetries(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	calls := 0
-	_, err := (&Store{}).guardedWrite(ctx, func() (uuid.UUID, error) {
+	_, _, err := (&Store{}).guardedWrite(ctx, uuid.New(), nil, "disabled", func(*dbgen.Queries) (int64, error) {
 		calls++
 		cancel() // gone after the first kill: no reason to wait for a second go
-		return uuid.Nil, &pgconn.PgError{Code: "40P01"}
-	})
+		return 0, &pgconn.PgError{Code: "40P01"}
+	}, nothingToSweep)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, 1, calls)
 }

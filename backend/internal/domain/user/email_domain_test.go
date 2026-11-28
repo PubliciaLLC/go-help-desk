@@ -63,7 +63,7 @@ func TestIsEmailDomainAllowed_AnAddressThatCannotBeStoredIsJudgedAsBefore(t *tes
 
 func TestUpsertSAMLUser_ANewAccountWithAnAddressThatCannotBeStoredIsRefused(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	_, err := svc.UpsertSAMLUser(context.Background(),
 		"saml-quoted", `"a b"@example.com`, "Quoted", []string{"example.com"})
@@ -84,7 +84,7 @@ func TestIsEmailDomainAllowed_EmptyListIsUnrestricted(t *testing.T) {
 
 func TestUpsertSAMLUser_BracketedAddressInAnAllowedDomain(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	got, err := svc.UpsertSAMLUser(context.Background(),
 		"saml-bracketed", "<Person@Example.COM>", "Bracketed", []string{"example.com"})
@@ -94,7 +94,7 @@ func TestUpsertSAMLUser_BracketedAddressInAnAllowedDomain(t *testing.T) {
 
 func TestUpsertSAMLUser_BracketedAddressInADisallowedDomainIsStillRefused(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	_, err := svc.UpsertSAMLUser(context.Background(),
 		"saml-bracketed", "<person@other.test>", "Bracketed", []string{"example.com"})

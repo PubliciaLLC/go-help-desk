@@ -12,8 +12,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 
@@ -339,21 +341,6 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]user.User, error
 	return out, nil
 }
 
-func (s *Store) ListAdmin(ctx context.Context, limit, offset int) ([]user.User, error) {
-	rows, err := s.q.ListUsersAdmin(ctx, dbgen.ListUsersAdminParams{
-		Limit:  pageInt32(limit),
-		Offset: pageInt32(offset),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("listing users (admin): %w", err)
-	}
-	out := make([]user.User, len(rows))
-	for i, r := range rows {
-		out[i] = fromRow(r)
-	}
-	return out, nil
-}
-
 // likeEscaper makes %, _ and the escape character itself match literally in
 // an ILIKE pattern, so searching for "50%" finds "50%" rather than everyone.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
@@ -416,25 +403,52 @@ func (s *Store) Count(ctx context.Context) (int64, error) {
 
 // DisableUnlessLastAdmin, SoftDeleteUnlessLastAdmin and SetRoleUnlessLastAdmin
 // each do their check and their write in one statement, so two of them racing
-// cannot both decide they are allowed. Each reports whether it applied.
-func (s *Store) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error) {
-	return s.guardedWrite(ctx, func() (uuid.UUID, error) {
-		return s.q.DisableUserUnlessLastAdmin(ctx, id)
-	})
+// cannot both decide they are allowed. Each reports whether it applied, and how
+// many API keys it deleted (C-03: a key outlives nothing its owner lost).
+// keepScopes is the ceiling of the NEW role: a key holding a scope outside it
+// goes, and with an empty list every key goes. actorID is who asked, for the
+// audit entry the store writes in the same transaction; nil for no signed-in
+// person.
+//
+// The deletion is the CTE in the statement plus a second DELETE in the same
+// transaction (see guardedWrite), and the entry is written in that transaction
+// too: it is all one change or none.
+func (s *Store) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+	return s.guardedWrite(ctx, id, actorID, "disabled",
+		func(q *dbgen.Queries) (int64, error) {
+			row, err := q.DisableUserUnlessLastAdmin(ctx, id)
+			return row.KeysRevoked, err
+		},
+		func(q *dbgen.Queries) (int64, error) { return q.DeleteAllAPIKeysForUser(ctx, id) })
 }
 
-func (s *Store) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error) {
-	return s.guardedWrite(ctx, func() (uuid.UUID, error) {
-		return s.q.SoftDeleteUserUnlessLastAdmin(ctx, id)
-	})
+func (s *Store) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+	return s.guardedWrite(ctx, id, actorID, "deleted",
+		func(q *dbgen.Queries) (int64, error) {
+			row, err := q.SoftDeleteUserUnlessLastAdmin(ctx, id)
+			return row.KeysRevoked, err
+		},
+		func(q *dbgen.Queries) (int64, error) { return q.DeleteAllAPIKeysForUser(ctx, id) })
 }
 
-func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string) (bool, error) {
-	return s.guardedWrite(ctx, func() (uuid.UUID, error) {
-		return s.q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{
-			ID: id, Role: role,
+func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (bool, int64, error) {
+	if keepScopes == nil {
+		// A NULL array makes cardinality() NULL, which is neither "empty" nor
+		// "not empty": the statement would delete nothing for a requester.
+		keepScopes = []string{}
+	}
+	return s.guardedWrite(ctx, id, actorID, "role_change",
+		func(q *dbgen.Queries) (int64, error) {
+			row, err := q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{
+				ID: id, Role: role, KeepScopes: keepScopes,
+			})
+			return row.KeysRevoked, err
+		},
+		func(q *dbgen.Queries) (int64, error) {
+			return q.RevokeAPIKeysOutsideScopes(ctx, dbgen.RevokeAPIKeysOutsideScopesParams{
+				UserID: id, KeepScopes: keepScopes,
+			})
 		})
-	})
 }
 
 // guardedWrite runs one of the three statements above and reads its answer.
@@ -455,26 +469,61 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 // other transaction woke and was killed again, reproduced by delaying that
 // wake-up by under a second.
 //
-// Safe to repeat: each attempt is one autocommit statement, and a statement
-// Postgres kills for a deadlock has changed nothing. The three callers
-// (Disable, SoftDelete, SetRole in domain/user) run it outside any
-// transaction of their own.
+// One attempt is one transaction, and three steps in it:
 //
-// "No row came back" is not an error: these statements return the id when
-// they applied and nothing when the guard stopped them, which database/sql
-// reports as ErrNoRows.
-func (s *Store) guardedWrite(ctx context.Context, write func() (uuid.UUID, error)) (bool, error) {
+//  1. first, the guarded statement. It applied (a row came back) or it did not:
+//     "no row" is not an error, it is database/sql's ErrNoRows, and the
+//     transaction ends there having written nothing, so a refusal deleted no
+//     key and wrote no entry.
+//  2. sweep, a DELETE of the same keys with a snapshot of its own. The
+//     statement's CTE cannot see a key whose create was in flight when the
+//     statement began (see DisableUserUnlessLastAdmin); this one starts after
+//     the statement has the account's row, so after that create has committed.
+//  3. the api_keys_revoked audit entry, when either step deleted anything,
+//     inserted here and not afterwards: an entry committed apart from the change
+//     it describes is not an audit trail. If it cannot be written the whole
+//     change is undone and the caller is told it failed, with the account and
+//     every key as they were.
+//
+// Safe to repeat: a transaction Postgres killed for a deadlock changed nothing,
+// and the retry starts it afresh. Without a database handle (the integration
+// harness, which runs everything in one rolled-back transaction) the steps run
+// on the Queries as they are, in the caller's transaction.
+func (s *Store) guardedWrite(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string,
+	first, sweep func(q *dbgen.Queries) (int64, error)) (bool, int64, error) {
+	var revoked int64
 	err := dbretry.Do(ctx, s.retryPause, func() error {
-		_, err := write()
-		return err
+		revoked = 0
+		return database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+			n, err := first(q)
+			if err != nil {
+				return err
+			}
+			m, err := sweep(q)
+			if err != nil {
+				return fmt.Errorf("deleting the keys the statement could not see: %w", err)
+			}
+			total := n + m
+			if total > 0 {
+				if err := auditstore.New(q).Create(ctx, audit.Entry{
+					ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
+					Action: "api_keys_revoked",
+					After:  map[string]any{"keys_revoked": total, "key_revocation_reason": reason},
+				}); err != nil {
+					return fmt.Errorf("writing the key revocation entry: %w", err)
+				}
+			}
+			revoked = total // read only after a nil error: a killed attempt changed nothing
+			return nil
+		})
 	})
 	switch {
 	case err == nil:
-		return true, nil
+		return true, revoked, nil
 	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
+		return false, 0, nil
 	}
-	return false, fmt.Errorf("guarded write: %w", inertViolation(err))
+	return false, 0, fmt.Errorf("guarded write: %w", inertViolation(err))
 }
 
 // CountOtherActiveAdmins counts the administrators this instance would still

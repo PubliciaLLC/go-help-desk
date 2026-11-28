@@ -413,7 +413,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			// Disable refuses the last active administrator itself — the
 			// check and the write are one statement, because asking first
 			// and writing second lost the race to two parallel requests.
-			if err := s.users.Disable(r.Context(), id); err != nil {
+			if err := s.users.Disable(r.Context(), id, actorIDOf(r)); err != nil {
 				handleError(w, err)
 				return
 			}
@@ -493,7 +493,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		// write, which is where it lost.
 		roleChanged := body.Role != nil && user.Role(*body.Role) != originalRole
 		if roleChanged {
-			if err := s.users.SetRole(r.Context(), id, user.Role(*body.Role)); err != nil {
+			if err := s.users.SetRole(r.Context(), id, user.Role(*body.Role), actorIDOf(r)); err != nil {
 				handleError(w, err)
 				return
 			}
@@ -692,7 +692,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	// SoftDelete refuses the last active administrator itself: setup does not
 	// reopen, so the instance would be left with no way in at all.
-	if err := s.users.SoftDelete(r.Context(), id); err != nil {
+	if err := s.users.SoftDelete(r.Context(), id, actorIDOf(r)); err != nil {
 		handleError(w, err)
 		return
 	}

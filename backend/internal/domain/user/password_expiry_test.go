@@ -37,7 +37,7 @@ func seedAdminWithCost(t *testing.T, store *fakeUserStore, email, password strin
 func TestVerifyPasswordForSignIn_BeforeDeadlineRehashes(t *testing.T) {
 	store := newFakeUserStore()
 	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
-	svc := user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(futureDeadline()))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(futureDeadline()))
 
 	_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
 	require.NoError(t, err)
@@ -47,7 +47,7 @@ func TestVerifyPasswordForSignIn_BeforeDeadlineRehashes(t *testing.T) {
 func TestVerifyPasswordForSignIn_AfterDeadlineRefusesOldHash(t *testing.T) {
 	store := newFakeUserStore()
 	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
-	svc := user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
 	got, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
 	require.ErrorIs(t, err, user.ErrPasswordResetRequired)
@@ -59,7 +59,7 @@ func TestVerifyPasswordForSignIn_AfterDeadlineRefusesOldHash(t *testing.T) {
 func TestVerifyPasswordForSignIn_AfterDeadlineWrongPasswordIsStillInvalidCredentials(t *testing.T) {
 	store := newFakeUserStore()
 	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
-	svc := user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
 	_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "wrong")
 	require.Error(t, err)
@@ -70,7 +70,7 @@ func TestVerifyPasswordForSignIn_AfterDeadlineWrongPasswordIsStillInvalidCredent
 func TestVerifyPasswordForSignIn_AfterDeadlineCurrentCostSignsIn(t *testing.T) {
 	store := newFakeUserStore()
 	u := seedWithCost(t, store, "new@example.com", "correct horse", 6)
-	svc := user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
 	_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
 	require.NoError(t, err)
@@ -83,11 +83,11 @@ func TestVerifyPasswordForSignIn_RehashedAccountIsUnaffectedAfterDeadline(t *tes
 	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
 	ctx := context.Background()
 
-	before := user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(futureDeadline()))
+	before := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(futureDeadline()))
 	_, err := before.VerifyPasswordForSignIn(ctx, u.Email, "correct horse")
 	require.NoError(t, err)
 
-	after := user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
+	after := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 	_, err = after.VerifyPasswordForSignIn(ctx, u.Email, "correct horse")
 	require.NoError(t, err)
 }
@@ -99,7 +99,7 @@ func TestVerifyPasswordForSignIn_AllAdministratorsAreExempt(t *testing.T) {
 	store := newFakeUserStore()
 	a := seedAdminWithCost(t, store, "a@example.com", "correct horse", 4)
 	b := seedAdminWithCost(t, store, "b@example.com", "correct horse", 4)
-	svc := user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
 	for _, u := range []user.User{a, b} {
 		_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
@@ -116,7 +116,7 @@ func TestVerifyPasswordForSignIn_StaffAndRequestersAreStillRefused(t *testing.T)
 		u := seedWithCost(t, store, string(role)+"@example.com", "correct horse", 4)
 		u.Role = role
 		store.seed(u)
-		svc := user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
+		svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 		_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
 		require.ErrorIs(t, err, user.ErrPasswordResetRequired, string(role))
 	}
@@ -128,8 +128,8 @@ func TestVerifyPasswordForSignIn_NoDeadlineNoRefusal(t *testing.T) {
 	store := newFakeUserStore()
 	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
 	for name, svc := range map[string]*user.Service{
-		"no policy":       user.NewService(store, user.WithBcryptCost(6)),
-		"policy, no date": user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(fixedExpiry{})),
+		"no policy":       user.NewService(store, testCeiling, user.WithBcryptCost(6)),
+		"policy, no date": user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(fixedExpiry{})),
 	} {
 		_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
 		require.NoError(t, err, name)
@@ -141,7 +141,7 @@ func TestVerifyPasswordForSignIn_NoDeadlineNoRefusal(t *testing.T) {
 func TestVerifyPassword_NeverRefusesForExpiry(t *testing.T) {
 	store := newFakeUserStore()
 	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
-	svc := user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
 	_, err := svc.VerifyPassword(context.Background(), u.Email, "correct horse")
 	require.NoError(t, err)
@@ -154,7 +154,7 @@ func TestVerifyPasswordForSignIn_RefusalSpendsTheSameWorkAsAWrongPassword(t *tes
 	store := newFakeUserStore()
 	seedWithCost(t, store, "old@example.com", "correct horse", 4)
 
-	svc := user.NewService(store, user.WithBcryptCost(target), user.WithPasswordExpiry(pastDeadline()))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(target), user.WithPasswordExpiry(pastDeadline()))
 	var work int
 	user.SetCompareHook(svc, func(hash, plain []byte) error {
 		if c, err := bcrypt.Cost(hash); err == nil {
@@ -188,7 +188,7 @@ func TestVerifyPasswordForSignIn_RefusalSpendsTheSameWorkAsAWrongPassword(t *tes
 func TestVerifyPasswordForSignIn_ServiceAccountIsNeverAffected(t *testing.T) {
 	store := newFakeUserStore()
 	store.seed(user.User{ID: uuid.New(), Email: "oauth-1@service-account.invalid", DisplayName: "svc", Role: user.RoleStaff, ServiceAccount: true})
-	svc := user.NewService(store, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
 	for _, pw := range []string{"anything", user.DummyPassword, ""} {
 		_, err := svc.VerifyPasswordForSignIn(context.Background(), "oauth-1@service-account.invalid", pw)

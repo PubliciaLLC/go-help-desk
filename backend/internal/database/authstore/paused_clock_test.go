@@ -8,7 +8,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
@@ -25,14 +27,14 @@ func TestPausedWebhooks_AgreeWithAuthenticationAboutWhenAKeyIsDead(t *testing.T)
 	s := New(q)
 
 	owner := uuid.New()
-	c := auth.OAuthClient{ID: uuid.New(), ClientID: "c-" + uuid.NewString(), HashedSecret: "h", Name: "owner",
-		Scopes: []string{"tickets:read"}, CreatedAt: time.Now().UTC(), UserID: owner}
-	require.NoError(t, s.CreateOAuthClient(ctx, c)) // also creates the user row the key needs
+	now := time.Now().UTC()
+	require.NoError(t, userstore.New(q).Create(ctx, user.User{ID: owner, Email: "paused-" + owner.String() + "@test.local",
+		DisplayName: "owner", Role: user.RoleStaff, CreatedAt: now, UpdatedAt: now}))
 
 	expiry := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
 	key := auth.APIKey{ID: uuid.New(), Name: "k", HashedToken: "h-" + uuid.NewString(), UserID: owner,
 		Scopes: []string{"tickets:read"}, ExpiresAt: &expiry, CreatedAt: time.Now().UTC()}
-	require.NoError(t, s.CreateAPIKey(ctx, key))
+	require.NoError(t, s.CreateAPIKey(ctx, key, user.RoleStaff))
 
 	hook := WebhookConfig{ID: uuid.New(), URL: "https://example.com/h", Events: []string{"ticket.created"},
 		Secret: "s", Enabled: true, CreatedAt: time.Now().UTC(), APIKeyID: &key.ID}

@@ -13,6 +13,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/webauthnstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
@@ -122,7 +123,7 @@ func (r *factorRig) newPasskey() webauthn.Credential {
 // it does when the passkey was there before it started.
 func TestFirstFactor_TOTPConfirmLosesToAPasskeyCommittedWhileItWaited(t *testing.T) {
 	r := newFactorRig(t)
-	svc := user.NewService(r.users)
+	svc := user.NewService(r.users, auth.KeyCeiling)
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: "test", AccountName: "race@test.local"})
 	require.NoError(t, err)
 	code, err := totp.GenerateCode(key.Secret(), time.Now())

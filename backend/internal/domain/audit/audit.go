@@ -275,8 +275,13 @@ var shownKeys = map[string]bool{
 	// was acting on someone else's account, the scopes (a fixed vocabulary) and
 	// the expiry. The key's name is free text and is not written.
 	"owneruserid": true, "onbehalf": true, "scopes": true, "expiresat": true,
-	// How many keys an administrator's password reset revoked with it (#450).
-	"keysrevoked": true,
+	// How many keys an administrator's password reset revoked with it (#450),
+	// or a role change, a disable or a delete did (1.3.0, C-03), and why in the
+	// second case: role_change, disabled, deleted or upgrade, a fixed
+	// vocabulary. Named key_revocation_reason and not "reason": a shown key is
+	// shown for every entity type, so a bare "reason" would publish whatever
+	// the next writer puts under it.
+	"keysrevoked": true, "keyrevocationreason": true,
 	// A reply or internal note (reply_added, note_added): the reply's id and
 	// whether it was internal. The text is never written, and no key that could
 	// carry it is allow-listed.

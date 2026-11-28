@@ -44,7 +44,7 @@ func TestUser_CanReceiveStaffMail(t *testing.T) {
 func TestService_SetEmailPreferences(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeUserStore()
-	svc := user.NewService(store, user.WithBcryptCost(4))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(4))
 	id := uuid.New()
 	store.seed(user.User{ID: id, Email: "s@example.com", DisplayName: "S", Role: user.RoleStaff,
 		EmailNotifyAssigned: true, EmailNotifyActivity: true, EmailNotifyGroup: true})

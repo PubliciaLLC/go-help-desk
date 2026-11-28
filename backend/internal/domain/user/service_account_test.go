@@ -29,7 +29,7 @@ func seedServiceUser(store *fakeUserStore) user.User {
 func TestServiceAccount_RefusedEveryWayIn(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeUserStore()
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 	u := seedServiceUser(store)
 
 	t.Run("set password", func(t *testing.T) {
@@ -48,13 +48,13 @@ func TestServiceAccount_RefusedEveryWayIn(t *testing.T) {
 	})
 	t.Run("administrator resets the password", func(t *testing.T) {
 		au := &fakeAuditStore{}
-		svc := user.NewService(store, user.WithAuditStore(au))
+		svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 		require.ErrorIs(t, svc.AdminSetPassword(ctx, u.ID, "a-long-enough-passphrase", nil), user.ErrServiceAccount)
 		require.Empty(t, au.entries, "a refused reset is not recorded as done")
 	})
 	t.Run("administrator resets MFA", func(t *testing.T) {
 		au := &fakeAuditStore{}
-		svc := user.NewService(store, user.WithAuditStore(au))
+		svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 		require.ErrorIs(t, svc.ResetMFA(ctx, u.ID, nil), user.ErrServiceAccount)
 		require.Empty(t, au.entries)
 	})
@@ -66,7 +66,7 @@ func TestServiceAccount_RefusedEveryWayIn(t *testing.T) {
 // itself, so that it still holds if a lookup ever does.
 func TestServiceAccount_OIDCDoesNotAdoptByEmail(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 	u := seedServiceUser(store)
 
 	_, err := svc.UpsertOIDCUser(context.Background(), "sub-1", u.Email, "Mallory")

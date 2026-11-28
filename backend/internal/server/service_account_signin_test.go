@@ -76,7 +76,7 @@ func TestServiceAccount_SessionAdminCannotPromoteItEither(t *testing.T) {
 	defer cleanup()
 	c := h.newServiceClient(t, "Nagios", "tickets:read")
 
-	err := h.userSvc.SetRole(t.Context(), c.UserID, user.RoleAdmin)
+	err := h.userSvc.SetRole(t.Context(), c.UserID, user.RoleAdmin, nil)
 	require.ErrorIs(t, err, user.ErrServiceAccount)
 }
 

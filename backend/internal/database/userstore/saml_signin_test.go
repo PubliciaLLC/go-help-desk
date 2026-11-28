@@ -15,6 +15,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
@@ -50,7 +51,7 @@ func newSAMLEnv(t *testing.T) *samlEnv {
 	au := auditstore.New(q)
 	e := &samlEnv{
 		ctx:   context.Background(),
-		svc:   user.NewService(store, user.WithBcryptCost(4), user.WithAuditStore(au)),
+		svc:   user.NewService(store, auth.KeyCeiling, user.WithBcryptCost(4), user.WithAuditStore(au)),
 		store: store, audit: au, tx: tx,
 	}
 	e.localUser(t, uniqueAddr("base-admin"))
@@ -68,7 +69,7 @@ func newCommittedSAMLEnv(t *testing.T) *samlEnv {
 	au := auditstore.New(q)
 	e := &samlEnv{
 		ctx:   context.Background(),
-		svc:   user.NewService(store, user.WithBcryptCost(4), user.WithAuditStore(au)),
+		svc:   user.NewService(store, auth.KeyCeiling, user.WithBcryptCost(4), user.WithAuditStore(au)),
 		store: store, audit: au, db: db.SQL,
 	}
 	e.localUser(t, uniqueAddr("base-admin"))
@@ -143,7 +144,7 @@ func TestSAMLSignIn_PromotedThenSameSubject(t *testing.T) {
 
 	first, err := e.signIn("persistent-2", addr, "Entra User")
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SetRole(e.ctx, first.ID, user.RoleAdmin))
+	require.NoError(t, e.svc.SetRole(e.ctx, first.ID, user.RoleAdmin, nil))
 
 	again, err := e.signIn("persistent-2", addr, "Entra User")
 	require.NoError(t, err)
@@ -173,7 +174,7 @@ func TestSAMLSignIn_NewSubjectSameAddressRelinks(t *testing.T) {
 			require.NoError(t, err)
 			wantRole := user.RoleUser
 			if tc.promote {
-				require.NoError(t, e.svc.SetRole(e.ctx, first.ID, user.RoleAdmin))
+				require.NoError(t, e.svc.SetRole(e.ctx, first.ID, user.RoleAdmin, nil))
 				wantRole = user.RoleAdmin
 			}
 
@@ -244,7 +245,7 @@ func TestSAMLSignIn_DisabledAccountIsRefused(t *testing.T) {
 			addr := uniqueAddr("disabled")
 			first, err := e.signIn("disabled-subject", addr, "Disabled Person")
 			require.NoError(t, err)
-			require.NoError(t, e.svc.Disable(e.ctx, first.ID))
+			require.NoError(t, e.svc.Disable(e.ctx, first.ID, nil))
 			before := e.row(t, first.ID)
 
 			_, err = e.signIn(tc.subject, addr, "Disabled Person")
@@ -279,7 +280,7 @@ func TestSAMLSignIn_DeletedSAMLAccountIsTombstonedAndRecreated(t *testing.T) {
 			require.NoError(t, e.audit.Create(e.ctx, audit.Entry{
 				ID: uuid.New(), EntityType: "user", EntityID: old.ID, Action: "history", CreatedAt: time.Now(),
 			}))
-			require.NoError(t, e.svc.SoftDelete(e.ctx, old.ID))
+			require.NoError(t, e.svc.SoftDelete(e.ctx, old.ID, nil))
 
 			got, err := e.signIn(tc.subject, addr, "Back Again")
 			require.NoError(t, err)
@@ -313,7 +314,7 @@ func TestSAMLSignIn_DeletedSAMLAccountRespectsTheDomainAllowlist(t *testing.T) {
 	addr := uniqueAddr("domain")
 	old, err := e.signIn("domain-subject", addr, "Gone Person")
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SoftDelete(e.ctx, old.ID))
+	require.NoError(t, e.svc.SoftDelete(e.ctx, old.ID, nil))
 	before := e.row(t, old.ID)
 
 	_, err = e.svc.UpsertSAMLUser(e.ctx, "domain-subject-2", addr, "Gone Person", []string{"other.example"})
@@ -341,7 +342,7 @@ func TestSAMLSignIn_DeletedLocalAccountStillBlocks(t *testing.T) {
 	e.localUser(t, uniqueAddr("other-admin"))
 	local, err := e.svc.Create(e.ctx, user.CreateUserInput{Email: addr, DisplayName: "Old Local", Role: user.RoleStaff, Password: "correct horse battery"})
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SoftDelete(e.ctx, local.ID))
+	require.NoError(t, e.svc.SoftDelete(e.ctx, local.ID, nil))
 	before := e.row(t, local.ID)
 
 	_, err = e.signIn("any-subject", addr, "Someone")
@@ -367,7 +368,7 @@ func TestSAMLSignIn_RelinkAndTombstoneAreAudited(t *testing.T) {
 	require.Equal(t, true, relinked.After["saml_subject_changed"])
 	requireNoSecrets(t, relinked, "audit-subject-1", "audit-subject-2", addr)
 
-	require.NoError(t, e.svc.SoftDelete(e.ctx, first.ID))
+	require.NoError(t, e.svc.SoftDelete(e.ctx, first.ID, nil))
 	again, err := e.signIn("audit-subject-3", addr, "Audited")
 	require.NoError(t, err)
 
@@ -439,7 +440,7 @@ func TestSAMLSignIn_ConcurrentSignInsAfterDeleteMakeOneAccount(t *testing.T) {
 	addr := uniqueAddr("race-deleted")
 	old, err := e.signIn("race-old", addr, "Gone")
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SoftDelete(e.ctx, old.ID))
+	require.NoError(t, e.svc.SoftDelete(e.ctx, old.ID, nil))
 
 	ids, errs := e.concurrently(16, func(i int) (user.User, error) {
 		return e.signIn("race-new-"+uuid.NewString(), addr, "Back")

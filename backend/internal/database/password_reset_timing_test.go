@@ -13,6 +13,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/outboxstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/passwordresetstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/passwordreset"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
@@ -59,7 +60,7 @@ func TestPasswordResetRequest_KnownAndUnknownAddressesDoTheSameDatabaseWork(t *t
 	defer rollback()
 	ctx := context.Background()
 
-	users := user.NewService(userstore.New(q), user.WithBcryptCost(4))
+	users := user.NewService(userstore.New(q), auth.KeyCeiling, user.WithBcryptCost(4))
 	_, err := users.Create(ctx, user.CreateUserInput{
 		Email: "known@reset.test", DisplayName: "Has an account", Role: user.RoleUser, Password: "a-long-enough-password",
 	})

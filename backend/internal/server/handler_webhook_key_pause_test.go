@@ -253,11 +253,11 @@ func TestWebhookKeyPause_FailsClosedWhateverEndsTheKey(t *testing.T) {
 			require.Zero(t, n, "precondition: the key went with its owner")
 		}},
 		{"the owner is soft-deleted", func(t *testing.T, h *harness, _, ownerID uuid.UUID) {
-			require.NoError(t, h.userSvc.Disable(context.Background(), ownerID))
-			require.NoError(t, h.userSvc.SoftDelete(context.Background(), ownerID))
+			require.NoError(t, h.userSvc.Disable(context.Background(), ownerID, nil))
+			require.NoError(t, h.userSvc.SoftDelete(context.Background(), ownerID, nil))
 		}},
 		{"the owner is disabled", func(t *testing.T, h *harness, _, ownerID uuid.UUID) {
-			require.NoError(t, h.userSvc.Disable(context.Background(), ownerID))
+			require.NoError(t, h.userSvc.Disable(context.Background(), ownerID, nil))
 		}},
 	}
 	for _, tc := range cases {
@@ -276,7 +276,7 @@ func TestWebhookKeyPause_FailsClosedWhateverEndsTheKey(t *testing.T) {
 			require.NoError(t, h.authStore.CreateAPIKey(context.Background(), auth.APIKey{
 				ID: keyID, Name: "k", HashedToken: auth.HashToken(raw), UserID: owner.ID,
 				Scopes: []string{"webhooks:write", "webhooks:read"}, ExpiresAt: &future, CreatedAt: time.Now(),
-			}))
+			}, user.RoleAdmin))
 			id := createHookWith(t, h, func(m, p string, b any) *http.Response { return keyDo(t, h, raw, m, p, b) })
 			require.True(t, h.firing(t, id), "fires while its key is live")
 

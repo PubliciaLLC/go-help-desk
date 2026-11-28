@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
+	"github.com/lib/pq"
 	"github.com/pquerna/otp/totp"
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
@@ -245,7 +246,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	// Services
 	// bcrypt at the production cost dominates this suite's runtime — ~140s of
 	// 152s under -race, hashing passwords no assertion depends on.
-	userSvc := user.NewService(uStore, user.WithBcryptCost(bcrypt.MinCost), user.WithAuditStore(auStore))
+	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithBcryptCost(bcrypt.MinCost), user.WithAuditStore(auStore))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
 	adminSvc := admin.NewService(aStore)
@@ -299,7 +300,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, apiKey))
+	require.NoError(t, authSt.CreateAPIKey(ctx, apiKey, user.RoleStaff))
 
 	// Seed an admin API key.
 	adminRawToken, adminHashedToken, err := auth.GenerateToken()
@@ -312,7 +313,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, adminAPIKey))
+	require.NoError(t, authSt.CreateAPIKey(ctx, adminAPIKey, user.RoleAdmin))
 
 	// Seed a reporting (RoleUser) user + API key.
 	reportingUser, err := userSvc.Create(ctx, user.CreateUserInput{
@@ -333,7 +334,21 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, userAPIKey))
+	// Written with SQL of its own: authstore.CreateAPIKey refuses a requester as
+	// an owner (C-03), and this key is the fixture of the tests that prove what
+	// a requester's key can and cannot reach (the keys that predate the rule and
+	// migration 000072 are why that is still asked).
+	{
+		var exec func(ctx context.Context, q string, args ...any) (sql.Result, error)
+		if tx != nil {
+			exec = tx.ExecContext
+		} else {
+			exec = adminDB.ExecContext
+		}
+		_, err := exec(ctx, `INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6)`, userAPIKey.ID, userAPIKey.Name, userAPIKey.HashedToken, userAPIKey.UserID, pq.Array(userAPIKey.Scopes), userAPIKey.CreatedAt)
+		require.NoError(t, err)
+	}
 
 	// Seed a category.
 	cat, err := categorySvc.CreateCategory(ctx, "General", 1)
@@ -1929,7 +1944,7 @@ func newBareHarness(t *testing.T) (*harness, func()) {
 
 	// bcrypt at the production cost dominates this suite's runtime — ~140s of
 	// 152s under -race, hashing passwords no assertion depends on.
-	userSvc := user.NewService(uStore, user.WithBcryptCost(bcrypt.MinCost))
+	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithBcryptCost(bcrypt.MinCost))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
 	adminSvc := admin.NewService(aStore)
