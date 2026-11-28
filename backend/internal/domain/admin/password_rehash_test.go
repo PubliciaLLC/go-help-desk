@@ -75,8 +75,11 @@ func TestPasswordRehashKeysAreKnown(t *testing.T) {
 	require.True(t, admin.IsKnownKey(admin.KeyPasswordRehashStartedAt), "a migration seeds it")
 }
 
-// A leaked API key must not be able to push the deadline out or restart it.
-func TestAuthCriticalKeys_IncludesPasswordRehashKeys(t *testing.T) {
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyPasswordRehashGraceDays)
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyPasswordRehashStartedAt)
+// Pushing the deadline out needs a fresh proof; restarting it is the server's
+// alone, so nobody may write it.
+func TestPasswordRehashKeys_Writers(t *testing.T) {
+	grace, _ := admin.Policy(admin.KeyPasswordRehashGraceDays)
+	require.Equal(t, admin.WriterStepUp, grace.Writer)
+	started, _ := admin.Policy(admin.KeyPasswordRehashStartedAt)
+	require.Equal(t, admin.WriterServer, started.Writer)
 }

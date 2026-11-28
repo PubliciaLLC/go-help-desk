@@ -61,8 +61,9 @@ func TestSettings_TheOlderKeysAreTypeChecked(t *testing.T) {
 	}
 }
 
-// The other half: what the settings page and the logo upload really store must
-// still be accepted, or the check would break every save.
+// The other half: what the settings page really sends must still be accepted,
+// or the check would break every save. (site_logo_url is not among them: since
+// 1.3.0 only the logo upload writes it.)
 func TestSettings_TheOlderKeysStillAcceptTheirRealValues(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -78,14 +79,6 @@ func TestSettings_TheOlderKeysStillAcceptTheirRealValues(t *testing.T) {
 		"reopen_window_days":        0,
 		"mfa_enforced_roles":        []string{"admin"},
 		"reopen_target_status_name": "New",
-		// The logo upload stores a path on this origin, and the settings page
-		// sends the whole object back.
-		"site_logo_url": "/api/v1/logo?v=1700000000",
 	})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
-
-	for _, logo := range []string{"", "https://cdn.example.com/logo.png", "http://intranet.example/logo.png"} {
-		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"site_logo_url": logo})
-		require.Equal(t, http.StatusNoContent, res.StatusCode, "%q: %s", logo, body)
-	}
 }

@@ -680,9 +680,15 @@ func (s *Service) SiteNames(ctx context.Context) (name, home string, err error) 
 	return name, home, errors.Join(nameErr, shortErr)
 }
 
-// SiteLogoURL returns the configured logo URL (empty if not set).
+// SiteLogoURL returns the stored logo URL when it is a path on this site, and
+// "" otherwise (unset, or a value an earlier release accepted: any https URL,
+// which the content security policy blocks). A path starts with "/" and not
+// "//" or "/\", which a browser reads as another origin.
 func (s *Service) SiteLogoURL(ctx context.Context) string {
 	v, _ := s.GetString(ctx, KeySiteLogoURL)
+	if len(v) < 1 || v[0] != '/' || (len(v) > 1 && (v[1] == '/' || v[1] == '\\')) {
+		return ""
+	}
 	return v
 }
 

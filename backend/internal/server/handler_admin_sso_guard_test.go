@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,10 @@ func createOIDCAdmin(t *testing.T, oh *oidcHarness, email, subject string) []*ht
 		Email:         email,
 		EmailVerified: true,
 		Name:          "OIDC Admin",
+		// The provider says the person just authenticated, as a real one does:
+		// the SSO keys now ask for a fresh proof (C-02), and a session with none
+		// would be told to confirm it is them before the guard under test runs.
+		AuthTime: time.Now(),
 	})
 	require.Equal(t, http.StatusSeeOther, resp.StatusCode, "OIDC login for the seeded admin must succeed")
 	return resp.Cookies()

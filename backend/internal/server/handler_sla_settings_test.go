@@ -90,19 +90,27 @@ func TestStaffEmailSLAOverride_RefusesAnythingElse(t *testing.T) {
 	}
 }
 
-// Both keys are auth-neutral, so an API key may set them, as it may set their
-// siblings. The machine credential gets the same answer as a session.
-func TestSLASettings_AMachineCredentialMayChangeThem(t *testing.T) {
+// Both keys decide what staff are told, not who may sign in, so a session may
+// set them without a fresh proof, as it may set their siblings. Since 1.3.0 an
+// API key may not (C-04): mail forced on every staff member is not ordinary
+// configuration.
+func TestSLASettings_ASessionMayChangeThemAndAKeyMayNot(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{
+	body := map[string]any{
 		admin.KeySLAAlertsEnabled:           true,
 		admin.KeyStaffEmailSLAOverride:      "on",
 		admin.KeySLAEnabled:                 true,
 		admin.KeyStaffEmailAssignedOverride: "off",
-	})
+	}
+	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", body)
+	res.Body.Close()
+	require.Equal(t, http.StatusForbidden, res.StatusCode)
+	require.NotEqual(t, notification.OverrideOn, h.adminSvc.StaffEmailSLAOverride(ctx), "the key wrote nothing")
+
+	res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/settings", body)
 	res.Body.Close()
 	require.Equal(t, http.StatusNoContent, res.StatusCode)
 
