@@ -6648,9 +6648,25 @@ ask: incident response must not wait for a prompt.
     already uses to prove a factor, #336);
   - an SSO sign-in, at **the moment the provider says it authenticated the
     person**: the OIDC `auth_time` claim or the SAML `AuthnInstant`, never
-    later than now; a provider that sends neither gives the sign-in time. A
-    silent sign-in on an old provider session therefore carries the old time
-    and is asked again;
+    later than now. A silent sign-in on an old provider session therefore
+    carries the old time and is asked again. An **OIDC sign-in whose ID token
+    has no `auth_time` carries no proof at all** (`ProvedAt` stays zero): OIDC
+    Core obliges a provider to send it only when `max_age` was asked for, so
+    "no time" must not read as "just now", or a silent round trip through a
+    borrowed browser that still holds a live provider session would mint a
+    fresh proof without ever asking for re-authentication. The session works
+    and the first step-up action asks. `auth_time` is read as any JSON number
+    (RFC 7519 NumericDate, whole or not, truncated to seconds); anything else
+    reads as absent; a sign-in never fails because of it. SAML is unchanged:
+    `AuthnInstant` is mandatory, and an assertion without one is malformed and
+    read as now. **One exception**: an SSO sign-in that leaves the session
+    **pending for a second factor** (the role must hold a passkey or
+    authenticator and the person must still enrol or verify it) is stamped now,
+    as the password step is, whatever the provider said. The enrolment routes
+    ask for a recent proof, and an hour-old provider session is the normal
+    case; without this the person could not finish signing in. It buys nothing
+    else (a pending session can only enrol or verify) and ages from the
+    sign-in like any other once the person is in;
   - a password change on the Account page (it takes the current password) and
     signup verification (it sets the password);
   - `POST /me/reauth`.
@@ -6688,7 +6704,10 @@ ask: incident response must not wait for a prompt.
   and the description says which bodies; the always-ask routes carry
   `x-ghd-step-up: always`.
 - **`PATCH /me/password`** is not behind the rule: it demands the current
-  password itself and sets `ProvedAt`.
+  password itself and sets `ProvedAt`, but only where sign-in would accept a
+  password for the account (`user.IsLocalAuthAllowed`, the check
+  `POST /me/reauth` makes); where it would not (SAML is required for the role)
+  the change still goes through and the earlier `ProvedAt` is carried.
 - **Proving it again.** With a factor: the mid-session verify routes above.
   With a password: `POST /me/reauth` takes `{"password"}` and answers `204`,
   rewriting the session with `ProvedAt` now. Session only, behind
@@ -6705,16 +6724,39 @@ ask: incident response must not wait for a prompt.
   `ForceAuthn="true"` (a per-request copy of the service provider with
   `ForceAuthn` set; crewjam/saml v0.5.1 has the field). The pre-login session
   remembers that a re-authentication was asked for, and the callback then
-  requires the provider's `auth_time` or `AuthnInstant` to be present and at
-  most five minutes old; otherwise the sign-in is refused with "Your identity
-  provider did not confirm a fresh sign-in" and the existing session is kept as
-  it was (fail closed). An ordinary SSO sign-in is not held to this; it sets
-  `ProvedAt` from the provider's time as above. The action the person was
+  requires the provider's `auth_time` or `AuthnInstant` to be present, at
+  most five minutes old and not more than a minute ahead of this server;
+  otherwise the sign-in is refused (`/login?error=reauth_not_proved`, "Your
+  identity provider did not confirm a fresh sign-in") and the existing
+  session's content is kept as it was (fail closed; the session id rotates).
+  The callback also requires the provider to name **the same account** as the
+  session that asked: a different one (or a subject nobody holds, which would
+  be provisioned) is refused with `/login?error=reauth_wrong_account`, again
+  keeping the session. Both checks run before anything is provisioned, adopted
+  or updated, SAML included: a refused re-authentication writes nothing. An
+  ordinary SSO sign-in is not held to this (it may be a different person
+  signing in); it sets `ProvedAt` from the provider's time as above. The SAML
+  flag rides in the URL the library records in its signed tracking cookie
+  (`/saml/complete?reauth=1`), a constant and the only place the return trip
+  is decided; dropping it gives an ordinary sign-in, which is the milder check.
+  Whether a given provider honours `prompt=login`/`ForceAuthn` and sends
+  `auth_time` is **a manual pre-beta check against Microsoft Entra ID and
+  Google** (the contract's release gates): an OIDC-only account on a provider
+  that does neither can never satisfy `reauth=1`, and the operator is told to
+  add `auth_time` to the ID token (Entra: optional claim) or to have
+  administrators add an authenticator or passkey. The action the person was
   doing is not replayed across the redirect: the SPA returns them to the page
   they were on and they press the button again.
 - **What the browser sees.** `GET /me` reports `reauth_methods`, the subset of
   `password`, `totp`, `passkey` and `sso` this account can use now, possibly
-  empty. The SPA's API client catches `403 reauth_required`, opens one dialog
+  empty. `sso` is listed only where an SSO sign-in would be accepted for the
+  account: the provider is up, and with SAML required a role other than
+  administrator may use SAML and not OIDC. Beside it `reauth_sso` says which
+  provider to send the person to, `"oidc"` or `"saml"`, present only when
+  `sso` is listed; an account with both subjects and both providers usable gets
+  `"saml"` (the provider an administrator can require, and the one whose
+  authentication time is mandatory). The dialog opens
+  `/auth/<reauth_sso>/login?reauth=1`. The SPA's API client catches `403 reauth_required`, opens one dialog
   ("Confirm it's you") offering those methods, and on success re-sends the
   refused request once, unchanged (multipart bodies included); on cancel the
   original refusal goes back to the page, which shows it as it would any error.

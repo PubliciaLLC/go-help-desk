@@ -215,7 +215,7 @@ func TestMCPOrigin_RefusalComesBeforeAuthentication(t *testing.T) {
 		plainBody   string
 	}{
 		{"valid staff key", h.apiKey, nil, http.StatusOK, ""},
-		{"valid reporting-user key", h.userKey, nil, http.StatusOK, ""},
+		{"valid reporting-user session", h.asRequester, nil, http.StatusOK, ""},
 		{"garbage key", "not-a-real-key", nil, http.StatusUnauthorized, "unauthorized"},
 		{"no credential", "", nil, http.StatusUnauthorized, "unauthorized"},
 		{"session owing MFA", "", pending, http.StatusForbidden, "mfa_required"},
@@ -226,7 +226,7 @@ func TestMCPOrigin_RefusalComesBeforeAuthentication(t *testing.T) {
 		mk := func() *streamConn {
 			c := &streamConn{base: base, url: base + "/mcp", header: http.Header{}, cookies: tc.cookies}
 			if tc.token != "" {
-				c.header.Set("Authorization", "ApiKey "+tc.token)
+				h.authorizeHeader(t, c.header, tc.token)
 			}
 			return c
 		}

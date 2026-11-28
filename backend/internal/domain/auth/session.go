@@ -64,6 +64,28 @@ type SessionData struct {
 	// replace the password of an account that has a factor (#498).
 	PasswordChangeNeedsNoFactor bool
 
+	// ProvedAt is the last moment this session's holder proved who they are:
+	// a password, a code or passkey from a factor the account already had, a
+	// provider's own sign-in time, or POST /me/reauth (C-02). The routes that
+	// make or replace a credential refuse a session whose proof is older than
+	// RecentAuthWindow (middleware.RequireRecentAuth).
+	//
+	// Enrolling a factor never sets it: a TOTP enrolment or a passkey
+	// registration carries the earlier value, so a factor added by a borrowed
+	// session cannot manufacture a fresh proof. Every other rewrite of a
+	// session carries it unchanged.
+	//
+	// Zero for a session saved before it existed, which fails closed: the
+	// holder is asked to confirm it is them.
+	ProvedAt time.Time
+
+	// ReauthRequested is set on the pre-login session when an SSO sign-in was
+	// started as a re-authentication (GET /auth/oidc/login?reauth=1). The
+	// callback then requires the provider to say the person authenticated in
+	// the last SSOFreshProofWindow, and refuses the sign-in, keeping the
+	// session that exists, when it does not.
+	ReauthRequested bool
+
 	// OIDCState stores the temporary OAuth2 state value used during login.
 	// It is cleared after callback validation.
 	OIDCState string
@@ -143,6 +165,55 @@ const (
 	// only has to outlast one trip to the identity provider.
 	PreLoginWindow = 10 * time.Minute
 )
+
+const (
+	// RecentAuthWindow is how old a session's proof of identity may be for the
+	// routes that make or replace a credential. A constant, not a setting
+	// (C-02): a knob here is a knob an attacker with an admin session turns.
+	RecentAuthWindow = 15 * time.Minute
+	// SSOFreshProofWindow is how old an identity provider's own authentication
+	// time may be when a sign-in was started as a re-authentication. Shorter
+	// than RecentAuthWindow because the person has just been sent to the
+	// provider to prove it.
+	SSOFreshProofWindow = 5 * time.Minute
+)
+
+// ProofClockSkew is how far ahead of this server's clock a proof's time may be
+// and still count: a provider or a replica whose clock runs a little fast is
+// not a reason to refuse a person. Anything further ahead is not a proof.
+const ProofClockSkew = time.Minute
+
+// SSOProvedAt is the ProvedAt of an SSO sign-in: the moment the provider says
+// it authenticated the person (the OIDC auth_time claim, the SAML
+// AuthnInstant), never later than now, and ZERO from a provider that says
+// nothing (C-02). A silent sign-in on an old provider session therefore carries
+// the old time, and one with no time at all carries none: the session works and
+// the routes that need a proof ask for one. Calling "no time" now would let a
+// borrowed browser with a live provider session mint a fresh proof by simply
+// not asking for re-authentication, on any provider that leaves auth_time out
+// of an ordinary ID token (OIDC Core requires it only when max_age was sent).
+//
+// A caller that has its own reason to call the moment a proof (the password
+// step, a session pending enrolment) sets ProvedAt itself and does not ask
+// here.
+func SSOProvedAt(asserted, now time.Time) time.Time {
+	if asserted.IsZero() {
+		return time.Time{}
+	}
+	if asserted.After(now) {
+		return now
+	}
+	return asserted
+}
+
+// SSOFresh reports whether a provider's authentication time is recent enough
+// to answer a re-authentication: present, at most SSOFreshProofWindow old, and
+// not further ahead of now than ProofClockSkew.
+func SSOFresh(asserted, now time.Time) bool {
+	return !asserted.IsZero() &&
+		now.Sub(asserted) <= SSOFreshProofWindow &&
+		asserted.Sub(now) <= ProofClockSkew
+}
 
 // PendingDeadline is the PendingUntil for a session created now that has
 // passed the password but owes a second factor. enrolment is true when the

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -38,8 +39,16 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	// a usable session, and an undecodable cookie simply carries no data.
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	sd, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
+	// ?reauth=1 makes this a re-authentication (C-02): the provider is asked to
+	// prompt, and the callback holds it to a fresh auth_time. The flag is set
+	// either way, so an ordinary login never inherits an earlier request's.
+	reauth := r.URL.Query().Get("reauth") == "1"
 	req := provider.AuthorizationURL(state)
+	if reauth {
+		req = provider.AuthorizationURLForReauth(state)
+	}
 
+	sd.ReauthRequested = reauth
 	sd.OIDCState = state
 	sd.OIDCNonce = req.Nonce
 	sd.OIDCCodeVerifier = req.Verifier
@@ -97,6 +106,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// drops it from the session before reporting the failure, so a state left
 	// behind by a failed callback cannot be completed later with another code.
 	fail := func(code string) {
+		sd.ReauthRequested = false
 		sd.OIDCState = ""
 		sd.OIDCNonce = ""
 		sd.OIDCCodeVerifier = ""
@@ -169,6 +179,35 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if err := idToken.Claims(&claims); err != nil {
 		failInternal(err)
 		return
+	}
+
+	// A sign-in that was started as a re-authentication is only worth anything
+	// if the provider says it asked the person just now (C-02). Decided before
+	// anything is provisioned or replaced: a refusal leaves the session the
+	// person already holds as it was.
+	if sd.ReauthRequested && !auth.SSOFresh(claims.AuthenticatedAt(), time.Now()) {
+		fail("reauth_not_proved")
+		return
+	}
+	// ...and it has to be the same person. "Confirm it's you" answered by a
+	// different provider account must not swap this tab's identity: it is
+	// refused, with the session kept, before UpsertOIDCUser could provision or
+	// adopt anything for the other account. An account is known by its bound
+	// subject; a subject nobody holds would be provisioned, so it is another
+	// account too.
+	if sd.ReauthRequested && sd.UserID != uuid.Nil {
+		known, err := s.users.GetByOIDCSubject(r.Context(), claims.Subject)
+		switch {
+		case errors.Is(err, user.ErrNotFound):
+			fail("reauth_wrong_account")
+			return
+		case err != nil:
+			failInternal(err)
+			return
+		case known.ID != sd.UserID:
+			fail("reauth_wrong_account")
+			return
+		}
 	}
 
 	// Not normalised here: ValidateEmail does that.
@@ -282,7 +321,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// identity the provider vouched for.
 	// Counts as MFA, except for a role that must use a passkey and was not
 	// given a passkey-grade assertion (#616c): see signInSSO.
-	to, err := s.signInSSO(w, r, u, claims.AssertedMFA(), claims.AssertedPasskey())
+	to, err := s.signInSSO(w, r, u, claims.AssertedMFA(), claims.AssertedPasskey(), claims.AuthenticatedAt())
 	if err != nil {
 		handleError(w, err)
 		return

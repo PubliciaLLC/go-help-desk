@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -61,7 +62,25 @@ func (h *harness) newServiceClient(t *testing.T, name string, scopes ...string) 
 // sessionCookieFor writes a session row straight into the store and returns
 // the cookie for it, skipping every sign-in path. It is how a test builds the
 // state a forged or leftover session would be in.
+//
+// A session with no ProvedAt gets a fresh one, as a session that has just
+// signed in does (C-02): a test about a route that asks for a recent proof
+// does not have to say so on every session it makes, and one about a stale
+// proof says how stale (a non-zero ProvedAt is kept as given; use
+// staleProof for one that is certainly out of the window).
 func (h *harness) sessionCookieFor(t *testing.T, sd auth.SessionData) string {
+	t.Helper()
+	if sd.ProvedAt.IsZero() {
+		sd.ProvedAt = time.Now()
+	}
+	return h.legacySessionCookieFor(t, sd)
+}
+
+// legacySessionCookieFor is sessionCookieFor that writes the session exactly as
+// given: a zero ProvedAt stays zero, which is the session an install holds
+// after the upgrade that introduced ProvedAt (C-02). The unit tests cover that
+// shape; this lets a server-level test build it.
+func (h *harness) legacySessionCookieFor(t *testing.T, sd auth.SessionData) string {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

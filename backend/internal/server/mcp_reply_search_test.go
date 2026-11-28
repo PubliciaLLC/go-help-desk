@@ -100,7 +100,7 @@ func TestMCP_ReplySearch_RequesterNeverMatchesInternalNotes(t *testing.T) {
 
 	for _, tr := range mcpTransports {
 		t.Run(tr.name, func(t *testing.T) {
-			requester := tr.open(t, h, h.userKey)
+			requester := tr.open(t, h, h.asRequester)
 			staff := tr.open(t, h, h.apiKey)
 
 			t.Run("only an internal note matches", func(t *testing.T) {
@@ -143,7 +143,7 @@ func TestMCP_ReplySearch_RequesterResultsDoNotDependOnInternalNotes(t *testing.T
 	search := func() run {
 		out := run{}
 		for _, tr := range mcpTransports {
-			c := tr.open(t, h, h.userKey)
+			c := tr.open(t, h, h.asRequester)
 			out[tr.name] = map[string][]mcpListed{}
 			for _, q := range queries {
 				out[tr.name][q] = searchMCP(t, c, q, nil)

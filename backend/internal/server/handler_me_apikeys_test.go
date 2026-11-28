@@ -480,7 +480,14 @@ func TestMe_ReportsWhetherTheCallerMayCreateKeys(t *testing.T) {
 			Can *bool `json:"can_create_api_keys"`
 		}
 		require.NoError(t, json.Unmarshal(b, &me))
-		require.NotNil(t, me.Can, "the field is always present: %s", b)
+		if w == asReporter {
+			// A requester can never have a key, so is told nothing about them
+			// (REST-AUTHZ F13).
+			require.Nil(t, me.Can, "absent for a requester: %s", b)
+			require.NotContains(t, string(b), "api_key_max_lifetime_years")
+			return false
+		}
+		require.NotNil(t, me.Can, "present for staff and administrators: %s", b)
 		return *me.Can
 	}
 	require.True(t, can(asAdmin))

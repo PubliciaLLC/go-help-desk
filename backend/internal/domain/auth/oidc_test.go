@@ -475,3 +475,28 @@ func TestExchange(t *testing.T) {
 	require.Equal(t, "the-verifier", form.Get("code_verifier"),
 		"the PKCE code_verifier must be sent on exchange")
 }
+
+// A re-authentication asks the provider to prompt for credentials and to treat
+// no earlier sign-in as good enough (C-02); an ordinary login asks for neither.
+func TestAuthorizationURLForReauth_AsksTheProviderToPromptAndForgetItsSession(t *testing.T) {
+	idp := newFakeIDP(t)
+	p, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
+	require.NoError(t, err)
+
+	plain, err := url.Parse(p.AuthorizationURL("s").URL)
+	require.NoError(t, err)
+	require.Empty(t, plain.Query().Get("prompt"))
+	require.Empty(t, plain.Query().Get("max_age"))
+
+	req := p.AuthorizationURLForReauth("state-r")
+	u, err := url.Parse(req.URL)
+	require.NoError(t, err)
+	q := u.Query()
+	require.Equal(t, "login", q.Get("prompt"))
+	require.Equal(t, "0", q.Get("max_age"))
+	// Everything else a login sends is still sent.
+	require.Equal(t, "state-r", q.Get("state"))
+	require.Equal(t, req.Nonce, q.Get("nonce"))
+	require.NotEmpty(t, q.Get("code_challenge"))
+	require.NotEmpty(t, req.Verifier)
+}

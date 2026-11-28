@@ -365,7 +365,7 @@ func TestGuestUploadLimits_AReportersFileIsNotAGuestFile(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	res := uploadAttachmentAs(t, h, h.userKey, tk.ID.String(), "mine.txt", []byte("x"))
+	res := uploadAttachmentAs(t, h, h.asRequester, tk.ID.String(), "mine.txt", []byte("x"))
 	require.Equal(t, http.StatusCreated, res.StatusCode, readBody(t, res))
 	atts, err := h.ticketSvc.ListAttachments(context.Background(), tk.ID)
 	require.NoError(t, err)

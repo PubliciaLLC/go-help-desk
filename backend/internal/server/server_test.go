@@ -82,11 +82,23 @@ func allScopes() []string {
 
 // harness is a test server wired against a real (rolled-back) DB transaction.
 type harness struct {
-	cfg             *config.Config
-	srv             *server.Server
-	apiKey          string // raw token for the seeded staff user
-	adminKey        string // raw token for the seeded admin user
-	userKey         string // raw token for the seeded reporting (RoleUser) user
+	cfg      *config.Config
+	srv      *server.Server
+	apiKey   string // raw token for the seeded staff user
+	adminKey string // raw token for the seeded admin user
+	// userKeyRow is the raw token of an API key row for the seeded reporting
+	// (RoleUser) user. It opens nothing (C-03: a requester owns no working key)
+	// and is sent as a key by exactly one test,
+	// TestAPIKeyAuth_RequesterKeyIsRefusedByTheServer. A test that wants "the
+	// requester" uses asRequester, which is a session, not this.
+	userKeyRow string
+	// asRequester is the credential name for "the seeded requester, signed in
+	// by session": pass it wherever a helper takes a key (authorize, openMCP,
+	// uploadAttachmentAs, ...) and the request carries a cookie session for the
+	// requester instead of an Authorization header. Not a secret and not a key;
+	// a requester's machine credential is an OAuth client whose service user has
+	// role user (TestRequesterOAuthClient_IsStillScopeLimited).
+	asRequester     string
 	staffID         uuid.UUID
 	adminID         uuid.UUID
 	catID           uuid.UUID
@@ -491,7 +503,8 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		slaSvc:          slaPolicySvc,
 		apiKey:          rawToken,
 		adminKey:        adminRawToken,
-		userKey:         userRawToken,
+		userKeyRow:      userRawToken,
+		asRequester:     "session:requester",
 		staffID:         staffUser.ID,
 		adminID:         adminUser.ID,
 		catID:           cat.ID,
@@ -594,6 +607,30 @@ func (h *harness) oauthToken(t *testing.T, clientID, clientSecret string) string
 	return out.AccessToken
 }
 
+// authorize makes req carry the credential a test names by key.
+//
+// A requester can no longer own a working API key (C-03: APIKeyAuth refuses a
+// key whose owner's role may hold none), but the suite is full of requesters
+// calling the API and MCP. Those tests name h.asRequester, which signs the
+// request in as the requester's session. Every other value is sent as a key.
+func (h *harness) authorize(t *testing.T, req *http.Request, key string) {
+	t.Helper()
+	h.authorizeHeader(t, req.Header, key)
+}
+
+// authorizeHeader is authorize for a client that builds its headers apart from
+// the request.
+func (h *harness) authorizeHeader(t *testing.T, hdr http.Header, key string) {
+	t.Helper()
+	if key != h.asRequester {
+		hdr.Set("Authorization", "ApiKey "+key)
+		return
+	}
+	// A session of its own for every request: some routes end the session they
+	// were called with and issue another, which a key never did.
+	hdr.Set("Cookie", h.sessionCookieFor(t, auth.SessionData{UserID: h.userID, Role: user.RoleUser, MFAPassed: true}))
+}
+
 // doAsUser sends a request authenticated as the seeded reporting (RoleUser) user.
 func (h *harness) doAsUser(t *testing.T, method, path string, body any) *http.Response {
 	t.Helper()
@@ -602,7 +639,7 @@ func (h *harness) doAsUser(t *testing.T, method, path string, body any) *http.Re
 		require.NoError(t, json.NewEncoder(&buf).Encode(body))
 	}
 	req := httptest.NewRequest(method, path, &buf)
-	req.Header.Set("Authorization", "ApiKey "+h.userKey)
+	h.authorize(t, req, h.asRequester)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

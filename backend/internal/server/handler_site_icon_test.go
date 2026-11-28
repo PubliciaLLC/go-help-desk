@@ -910,14 +910,14 @@ func TestSiteIconAdmin_Auth(t *testing.T) {
 			}
 		}
 		if key != "" {
-			req.Header.Set("Authorization", "ApiKey "+key)
+			h.authorize(t, req, key)
 		}
 		return h.serve(req)
 	}
 
 	for name, c := range calls {
 		t.Run(name, func(t *testing.T) {
-			for who, key := range map[string]string{"staff": h.apiKey, "reporter": h.userKey} {
+			for who, key := range map[string]string{"staff": h.apiKey, "reporter (session)": h.asRequester} {
 				res := send(c, key)
 				res.Body.Close()
 				require.Equal(t, http.StatusForbidden, res.StatusCode, who)

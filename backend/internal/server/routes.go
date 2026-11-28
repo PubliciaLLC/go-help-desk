@@ -482,6 +482,9 @@ func (s *Server) meRouter() *chi.Mux {
 			// nobody's business but the person's. Refused to machine
 			// credentials with the rest of this group; a key has no screen.
 			r.Patch("/appearance", s.handleUpdateAppearance)
+			// Prove who you are again (C-02). Session only and behind
+			// RequireMFA: a half-signed-in session finishes signing in first.
+			r.Post("/reauth", s.handleReauth)
 		})
 	})
 

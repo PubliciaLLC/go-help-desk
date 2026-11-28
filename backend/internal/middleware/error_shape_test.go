@@ -35,6 +35,10 @@ func TestErrorShape_MiddlewareRefusalsAreJSON(t *testing.T) {
 		{"RequireMFA no MFA", RequireMFA, &Actor{}, 403, "mfa_required", "MFA verification required"},
 		{"RequireMFA without an actor", RequireMFA, nil, 403, "mfa_required", "MFA verification required"},
 		{"RequireMFA password owed", RequireMFA, &Actor{MustChangePassword: true}, 403, "password_change_required", "the password must be changed before anything else"},
+		{"RequireRecentAuth stale", RequireRecentAuth(func() time.Time { return time.Unix(10_000, 0) }),
+			&Actor{ProvedAt: time.Unix(1, 0)}, 403, "reauth_required", "Confirm it's you to continue."},
+		{"RequireRecentAuth without an actor", RequireRecentAuth(time.Now), nil, 401, "unauthorized", "authentication required"},
+		{"RequireRecentAuth machine", RequireRecentAuth(time.Now), &Actor{Machine: true, ProvedAt: time.Now()}, 403, "session_required", "this action requires a signed-in session, not an API key or OAuth client"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

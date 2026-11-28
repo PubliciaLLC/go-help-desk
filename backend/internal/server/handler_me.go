@@ -7,7 +7,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
+	"github.com/google/uuid"
 	qrcode "github.com/skip2/go-qrcode"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -47,7 +49,15 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, s.meView(r.Context(), u))
+	v := s.meView(r.Context(), u)
+	// A key has nothing to prove and is not told how: the fields below are for
+	// the dialog a session's holder is shown (C-02).
+	if a.Machine {
+		v.ReauthMethods = nil
+		v.ReauthSSO = ""
+		v.NeedsBackupFactor = false
+	}
+	JSON(w, http.StatusOK, v)
 }
 
 // meUser is the signed-in account as /me reports it: the user itself, plus for
@@ -56,11 +66,27 @@ type meUser struct {
 	user.User
 	EmailNotifications *emailNotifications `json:"email_notifications,omitempty"`
 	// CanCreateAPIKeys is whether the Account page should offer to make a key
-	// (#450). Always present, so a client can tell false from an old server.
-	CanCreateAPIKeys bool `json:"can_create_api_keys"`
+	// (#450). Present for staff and administrators, so a client can tell false
+	// from an old server; absent for a requester, who can never have a key
+	// (REST-AUTHZ F13), and so is told nothing about them.
+	CanCreateAPIKeys *bool `json:"can_create_api_keys,omitempty"`
 	// APIKeyMaxLifetimeYears is the longest a new key may live: 1 to 5, or -1
-	// for no limit (#450). The create forms cap the expiry with it.
-	APIKeyMaxLifetimeYears int `json:"api_key_max_lifetime_years"`
+	// for no limit (#450). The create forms cap the expiry with it. Absent for
+	// a requester, like CanCreateAPIKeys.
+	APIKeyMaxLifetimeYears *int `json:"api_key_max_lifetime_years,omitempty"`
+	// ReauthMethods is how this person can prove who they are now (C-02), in
+	// the order password, totp, passkey, sso. A pointer so that an empty list
+	// is sent as [] (the dialog says there is no way) while a machine
+	// credential, which has nothing to prove, gets no field at all.
+	ReauthMethods *[]string `json:"reauth_methods,omitempty"`
+	// ReauthSSO is the provider "sso" in ReauthMethods means: "oidc" or "saml".
+	// Present only when "sso" is listed, so the dialog never has to guess which
+	// login route to send the person to.
+	ReauthSSO string `json:"reauth_sso,omitempty"`
+	// NeedsBackupFactor: an administrator with no password, no authenticator and
+	// no passkey, who could not confirm it is them if the identity provider
+	// were unavailable. The Account page tells them to add one.
+	NeedsBackupFactor bool `json:"needs_backup_factor"`
 	// CanUseAvailableQueue is whether the Available view (scope=unassigned) is
 	// open to this person (#676): an administrator always, staff while the
 	// available_queue_roles setting lists them, a requester never. Always
@@ -102,12 +128,19 @@ type emailNotifications struct {
 // staff mail, so has none to report.
 func (s *Server) meView(ctx context.Context, u user.User) meUser {
 	v := meUser{
-		User:                   u,
-		APIKeyMaxLifetimeYears: s.adminSvc.APIKeyMaxLifetimeYears(ctx),
-		AttachmentMaxBytes:     s.attachmentMaxBytes(ctx),
+		User:               u,
+		AttachmentMaxBytes: s.attachmentMaxBytes(ctx),
 	}
+	methods, sso, noFactor := s.reauthMethods(ctx, u)
+	v.ReauthMethods = &methods
+	v.ReauthSSO = sso
+	v.NeedsBackupFactor = u.Role == user.RoleAdmin && u.PasswordHash == "" && noFactor
 	v.CanChooseItem = s.levelsOf(ctx, catalogue.WhoOfRole(u.Role)).Items
-	v.CanCreateAPIKeys = u.Role == user.RoleAdmin || (u.Role == user.RoleStaff && s.adminSvc.StaffCanCreateAPIKeys(ctx))
+	if u.Role != user.RoleUser {
+		can := u.Role == user.RoleAdmin || s.adminSvc.StaffCanCreateAPIKeys(ctx)
+		years := s.adminSvc.APIKeyMaxLifetimeYears(ctx)
+		v.CanCreateAPIKeys, v.APIKeyMaxLifetimeYears = &can, &years
+	}
 	v.CanUseAvailableQueue = s.adminSvc.AvailableQueueAllowed(ctx, string(u.Role))
 	if u.Role == user.RoleUser {
 		return v
@@ -197,6 +230,31 @@ func (s *Server) handleUpdateAppearance(w http.ResponseWriter, r *http.Request) 
 	JSON(w, http.StatusOK, s.meView(r.Context(), u))
 }
 
+// verifyOwnPassword checks the password a signed-in person types to prove it is
+// them: the Account page's change form and POST /me/reauth share it, and so
+// share the budget. It answers the refusal itself and returns false.
+//
+// Guessing it from a held session is throttled like guessing it at sign-in:
+// per user, failures only, and an over-budget caller waits rather than being
+// refused before the check, so the right password always works and nothing
+// here can keep somebody out of their own account. See handleLocalLogin for the
+// reasoning behind that ordering.
+func (s *Server) verifyOwnPassword(w http.ResponseWriter, r *http.Request, id uuid.UUID, email, password string) bool {
+	throttleKey := "change-password:" + id.String()
+	s.tarpitIfExceeded(r.Context(), throttleKey)
+	if _, err := s.users.VerifyPassword(r.Context(), email, password); err != nil {
+		if !allowOrRefuse(r.Context(), w, s.loginLimiter, throttleKey) {
+			return false
+		}
+		// 400, not 401 (#555): the session is good and a field in the body is
+		// wrong. The web client treats any 401 as an expired session and signs
+		// the person out, so a mistyped current password ended their session.
+		Error(w, http.StatusBadRequest, "invalid_current_password", "current password is incorrect")
+		return false
+	}
+	return true
+}
+
 // PATCH /api/v1/me/password
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
@@ -237,21 +295,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	// Guessing the current password from a held session is throttled like
-	// guessing it at sign-in: per user, failures only, and an over-budget
-	// caller waits rather than being refused before the check, so the right
-	// password always works and nothing here can keep somebody out of their own
-	// account. See handleLocalLogin for the reasoning behind that ordering.
-	throttleKey := "change-password:" + a.UserID.String()
-	s.tarpitIfExceeded(r.Context(), throttleKey)
-	if _, err := s.users.VerifyPassword(r.Context(), u.Email, body.CurrentPassword); err != nil {
-		if !allowOrRefuse(r.Context(), w, s.loginLimiter, throttleKey) {
-			return
-		}
-		// 400, not 401 (#555): the session is good and a field in the body is
-		// wrong. The web client treats any 401 as an expired session and signs
-		// the person out, so a mistyped current password ended their session.
-		Error(w, http.StatusBadRequest, "invalid_current_password", "current password is incorrect")
+	if !s.verifyOwnPassword(w, r, a.UserID, u.Email, body.CurrentPassword) {
 		return
 	}
 
@@ -279,6 +323,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		Role:           a.Role,
 		MFAPassed:      a.MFAPassed,
 		FactorVerified: a.FactorVerified,
+		// The current password was just checked: a proof (C-02), where sign-in
+		// would accept that password. Where it would not (SAML is required
+		// for this role) the password is no more a proof here than at POST
+		// /me/reauth, and the earlier one is carried.
+		ProvedAt: provedByPassword(u, s.adminSvc.SAMLEnabled(r.Context()), prev.ProvedAt, time.Now()),
 		// Carried, or a session that owes a passkey could change its password
 		// and then pass MFA with a TOTP code (#616c).
 		PasskeyOwed: owedPasskey,
@@ -286,7 +335,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only a session that owed the change can get here without having passed
 	// MFA (RequireMFAOrPasswordChange), and it still owes the enrolment or the
-	// key. It keeps the deadline its sign-in gave, as afterTOTP does (#452): a
+	// key. It keeps the deadline its sign-in gave, as afterTOTPFields does (#452): a
 	// change that minted a fresh one would be a way to hold a pending session
 	// open indefinitely.
 	if !sd.MFAPassed {
@@ -298,6 +347,15 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// provedByPassword is the ProvedAt after a correct password: now where sign-in
+// would accept a password for the account, otherwise the earlier value.
+func provedByPassword(u user.User, samlEnabled bool, earlier, now time.Time) time.Time {
+	if user.IsLocalAuthAllowed(u, samlEnabled) {
+		return now
+	}
+	return earlier
 }
 
 // POST /api/v1/me/mfa/enroll
@@ -427,7 +485,7 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 	//
 	// Unless the sign-in owes a passkey (#616c): an authenticator proves a
 	// factor there, which lets a key be registered, but only the key passes.
-	if err := s.writeSessionAfterNewFactor(w, r, afterTOTP(sd, a)); err != nil {
+	if err := s.writeSessionAfterNewFactor(w, r, afterTOTPEnrol(sd, a)); err != nil {
 		handleError(w, err)
 		return
 	}

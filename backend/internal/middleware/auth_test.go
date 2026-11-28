@@ -433,3 +433,93 @@ func TestBearerAuth_NilLookup_RefusesRatherThanTrusts(t *testing.T) {
 
 	require.Nil(t, captured, "no lookup means no way to check revocation, so refuse")
 }
+
+// ── UXP-13: an explicit credential wins over the cookie ──────────────────────
+
+// sessionSeen runs SessionAuth over a stored, fully signed-in session and
+// reports whether the handler saw an actor (the session's) for the given
+// Authorization header.
+func sessionSeen(t *testing.T, header string) bool {
+	t.Helper()
+	st := &stubStore{data: auth.SessionData{UserID: uuid.New(), Role: user.RoleAdmin, MFAPassed: true}}
+	var got *Actor
+	h := SessionAuth(st)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = GetActor(r) }))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	if header != "" {
+		req.Header.Set("Authorization", header)
+	}
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	return got != nil
+}
+
+func TestSessionAuth_KeyHeaderWins(t *testing.T) {
+	cases := []struct {
+		header      string
+		wantSession bool
+	}{
+		{"", true},
+		{"ApiKey whatever", false},
+		{"Bearer whatever", false},
+		// Not schemes this server authenticates: the session still counts, so
+		// a reverse proxy doing HTTP Basic does not sign everyone out.
+		{"Basic dXNlcjpwYXNz", true},
+		{"Guest sometoken", true},
+		{"Negotiate abc", true},
+		// The prefixes are exactly those APIKeyAuth and BearerAuth read.
+		{"apikey whatever", true},
+		{"ApiKey", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.header, func(t *testing.T) {
+			require.Equal(t, tc.wantSession, sessionSeen(t, tc.header))
+		})
+	}
+}
+
+// A request that names a key is not given the session's reach when the key is
+// bad either: nothing authenticates it.
+func TestSessionAuth_KeyHeaderDoesNotReadTheSession(t *testing.T) {
+	st := &stubStore{data: auth.SessionData{UserID: uuid.New(), Role: user.RoleStaff, PendingUntil: time.Now().Add(-time.Hour)}}
+	h := SessionAuth(st)(ok200)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "ApiKey whatever")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	require.False(t, st.deleted, "the session is not even looked at, so an expired one is not swept by a key request")
+}
+
+// ── C-03 defence in depth ────────────────────────────────────────────────────
+
+func apiKeyActor(t *testing.T, role user.Role) *Actor {
+	t.Helper()
+	const raw = "deadbeefdeadbeefdeadbeef12345679"
+	lookup := APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, error) {
+		return auth.APIKey{ID: uuid.New(), Scopes: []string{"tickets:read"}}, user.User{ID: uuid.New(), Role: role}, nil
+	})
+	var got *Actor
+	h := APIKeyAuth(lookup, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = GetActor(r) }))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "ApiKey "+raw)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	return got
+}
+
+// A key's owner must hold a role that may hold keys at all. Migration 000072
+// and the lifecycle statements delete requesters' keys; this is the belt to
+// their braces, for a row that gets past both.
+func TestAPIKeyAuth_RequesterOwnedKeyAuthenticatesNobody(t *testing.T) {
+	require.NotNil(t, apiKeyActor(t, user.RoleAdmin))
+	require.NotNil(t, apiKeyActor(t, user.RoleStaff))
+	require.Nil(t, apiKeyActor(t, user.RoleUser), "a key owned by a requester must authenticate nobody")
+	require.Nil(t, apiKeyActor(t, user.Role("")), "nor one whose owner has no recognised role")
+}
+
+// The asymmetry is deliberate: a service user set to the user role is a
+// requester's integration (DESIGN, A credential's life follows its owner's),
+// so BearerAuth serves it, and a user-consented token (H6) acts at the owner's
+// current role.
+func TestBearerAuth_UserRoleServiceUserIsServed(t *testing.T) {
+	a := bearerActor(t, serviceUser(func(u *user.User) { u.Role = user.RoleUser }), nil)
+	require.NotNil(t, a)
+	require.Equal(t, user.RoleUser, a.Role)
+	require.True(t, a.Machine)
+}

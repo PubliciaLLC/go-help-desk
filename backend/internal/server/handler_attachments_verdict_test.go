@@ -144,7 +144,7 @@ func TestListAttachments_ACustomerRenderSpendsNoLookup(t *testing.T) {
 	tk := rig.ticketFor(t, h.userID)
 	rig.attach(t, tk, "sample.exe.zip")
 
-	got := rig.list(t, h.userKey, tk)
+	got := rig.list(t, h.asRequester, tk)
 	require.Len(t, got, 1)
 	require.Nil(t, got[0].Reputation)
 	require.NotNil(t, got[0].ReputationURL)
@@ -293,7 +293,7 @@ func (r *verdictRig) list(t *testing.T, apiKey string, ticketID uuid.UUID) []tic
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/v1/tickets/"+ticketID.String()+"/attachments", nil)
-	req.Header.Set("Authorization", "ApiKey "+apiKey)
+	r.h.authorize(t, req, apiKey)
 	rr := httptest.NewRecorder()
 	r.srv.ServeHTTP(rr, req)
 

@@ -3502,6 +3502,73 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/me/reauth:
+    post:
+      operationId: reauthenticate
+      summary: Prove who you are again with the password.
+      description: |
+        The routes that create or replace a way to act as someone (keys, OAuth clients, users, second factors,
+        SSO settings, and the rest of the list in DESIGN.md, "Fresh proof for actions that make credentials
+        (C-02)") refuse a session whose last proof of identity
+        is older than 15 minutes: 403 reauth_required. This is how a person proves it again with their password.
+        The session is rewritten with the proof dated now and everything else as it was; the new session cookie
+        is set. A code or passkey from a factor the account already had (POST /auth/local/mfa/verify,
+        /auth/local/passkey/finish) proves it too, and GET /auth/oidc/login?reauth=1 and
+        GET /auth/saml/login?reauth=1 prove it through the identity provider. GET /me lists, in reauth_methods,
+        which of password, totp, passkey and sso this account can use now, and in reauth_sso which provider
+        (oidc or saml) the sso method means. A re-authentication through the provider is refused with
+        /login?error=reauth_not_proved when the provider does not say it authenticated the person in the
+        last five minutes, and with /login?error=reauth_wrong_account when it names a different account than
+        the session's own; the session is kept either way.
+        Session only, and the second factor must have passed. A wrong password answers 400
+        invalid_current_password (never 401) and is counted against the same per-account budget as a wrong
+        current_password on PATCH /me/password, with the same 429 once it is spent; the correct password is
+        still accepted. An account with no password answers 409 no_password. A password is accepted only where
+        sign-in would accept one: with saml_enabled on, only administrators, and anyone else gets
+        403 password_not_allowed.
+      tags: ['Account']
+      x-ghd-handler: handleReauth
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  description: The account password.
+      responses:
+        '204':
+          description: Proved. A new session cookie is set.
+        '400':
+          description: The body is not valid, or the password is wrong (invalid_current_password).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: No session (unauthorized, from the auth middleware).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The account has no password (no_password). Prove it another way.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /api/v1/reports/kpi:
     get:
       operationId: getKpiReport
@@ -12488,7 +12555,7 @@ components:
       allOf:
         - {$ref: '#/components/schemas/User'}
         - type: object
-          required: [can_use_available_queue, can_choose_item]
+          required: [can_use_available_queue, can_choose_item, needs_backup_factor]
           properties:
             api_key_max_lifetime_years:
               type: integer
@@ -12496,13 +12563,38 @@ components:
               description: >-
                 The longest a new API key may live, in years, or -1 for no limit (the
                 api_key_max_lifetime_years setting). Present on GET /me and PATCH
-                /me/email-preferences, beside can_create_api_keys.
+                /me/email-preferences, beside can_create_api_keys. Absent for a requester.
             can_create_api_keys:
               type: boolean
               description: >-
                 Whether this account may create its own API keys: always for an
                 administrator, for staff only while staff_can_create_api_keys is on,
-                never for a requester. Present on GET /me and PATCH /me/email-preferences.
+                never for a requester. Present on GET /me and PATCH /me/email-preferences,
+                except for a requester, who gets neither this nor api_key_max_lifetime_years.
+            reauth_methods:
+              type: array
+              items: {type: string, enum: [password, totp, passkey, sso]}
+              description: >-
+                How this person can prove who they are now (POST /me/reauth and the routes
+                it names), in the order password, totp, passkey, sso. Always present for a
+                session, possibly empty (then there is no way from this session, and the
+                answer is another administrator or the server console). Absent for an API
+                key, which has nothing to prove. sso is listed only where an SSO sign-in
+                would be accepted for the account (the provider is up; with saml_enabled on,
+                a role other than administrator may use SAML and not OIDC).
+            reauth_sso:
+              type: string
+              enum: [oidc, saml]
+              description: >-
+                Which provider the sso method in reauth_methods means: open
+                /auth/oidc/login?reauth=1 or /auth/saml/login?reauth=1. Present only when
+                sso is listed. An account with both subjects and both providers usable gets
+                saml. Absent for an API key.
+            needs_backup_factor:
+              type: boolean
+              description: >-
+                True for an administrator with no password, no authenticator and no passkey,
+                who could not confirm it is them if the identity provider were unavailable.
             sla_enabled:
               type: boolean
               description: >-

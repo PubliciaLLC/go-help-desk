@@ -193,15 +193,18 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		PasskeysUsable:  s.passkeysAvailable(),
 	})
 
+	now := time.Now()
 	sd := auth.SessionData{
 		UserID:      u.ID,
 		Role:        u.Role,
 		MFAPassed:   owed.Passed(),
 		PasskeyOwed: owed.PasskeyOwed(),
 		PasskeyHeld: owed.PasskeyHeld(),
+		// The person has just chosen the password, so this is a proof (C-02).
+		ProvedAt: now,
 	}
 	if !sd.MFAPassed {
-		sd.PendingUntil = auth.PendingDeadline(time.Now(), true)
+		sd.PendingUntil = auth.PendingDeadline(now, true)
 	}
 
 	if err := s.writeSession(w, r, sd); err != nil {

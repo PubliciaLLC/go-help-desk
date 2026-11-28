@@ -189,7 +189,7 @@ func TestRecheckReputation_ACustomerCannotSpendTheAllowance(t *testing.T) {
 	attID := rig.attach(t, tk, "sample.exe.zip")
 	rig.seed(t, cleanRecheckVerdict(), 30*recheckDay)
 
-	res, body := rig.recheck(t, h.userKey, tk, attID)
+	res, body := rig.recheck(t, h.asRequester, tk, attID)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "%s", body)
 	require.Equal(t, int64(0), rig.hits.Load())
 }
@@ -405,7 +405,7 @@ func (r *recheckRig) recheckProvider(t *testing.T, apiKey string, ticketID, attI
 		url += "?provider=" + provider
 	}
 	req := httptest.NewRequest(http.MethodPost, url, nil)
-	req.Header.Set("Authorization", "ApiKey "+apiKey)
+	r.h.authorize(t, req, apiKey)
 	rr := httptest.NewRecorder()
 	r.srv.ServeHTTP(rr, req)
 
@@ -418,7 +418,7 @@ func (r *recheckRig) list(t *testing.T, apiKey string, ticketID uuid.UUID) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/v1/tickets/"+ticketID.String()+"/attachments", nil)
-	req.Header.Set("Authorization", "ApiKey "+apiKey)
+	r.h.authorize(t, req, apiKey)
 	rr := httptest.NewRecorder()
 	r.srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code)

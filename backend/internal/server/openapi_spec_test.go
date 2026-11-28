@@ -160,14 +160,23 @@ type walkedRoute struct {
 }
 
 // probeSessionStore answers Get from the X-Probe-Session header, "role:mfa"
-// or "role:nomfa", so the auth probe can present any session it likes.
+// or "role:nomfa", so the auth probe can present any session it likes. A third
+// part, "role:mfa:stale", is a session whose proof of identity is older than
+// the step-up window (C-02); without it the proof is fresh, so a route behind
+// RequireRecentAuth is admitted like any other and the probe measures who may
+// call it, not whether this session is recent.
 type probeSessionStore struct{ SessionStore }
 
 func (probeSessionStore) Get(r *http.Request, name string) (*sessions.Session, error) {
 	s := sessions.NewSession(nil, name)
-	role, mfa, ok := strings.Cut(r.Header.Get("X-Probe-Session"), ":")
-	if !ok {
+	parts := strings.Split(r.Header.Get("X-Probe-Session"), ":")
+	if len(parts) < 2 {
 		return s, nil // IsNew: no session
+	}
+	role, mfa := parts[0], parts[1]
+	provedAt := time.Now()
+	if len(parts) > 2 && parts[2] == "stale" {
+		provedAt = provedAt.Add(-2 * auth.RecentAuthWindow)
 	}
 	s.IsNew = false
 	// A half-signed-in session needs a live deadline: without one it counts as
@@ -176,6 +185,7 @@ func (probeSessionStore) Get(r *http.Request, name string) (*sessions.Session, e
 	s.Values[auth.SessionDataKey] = auth.SessionData{
 		UserID: uuid.New(), Role: user.Role(role), MFAPassed: mfa == "mfa",
 		PendingUntil: time.Now().Add(time.Hour),
+		ProvedAt:     provedAt,
 	}
 	return s, nil
 }
@@ -964,7 +974,10 @@ type routeAuth struct {
 	apiKey, oauth                                    bool
 	keyScopes, oauthScopes                           []string // a smallest set that is admitted
 	anonStatus                                       int      // what a caller with no credential got
-	refusals                                         map[int]bool
+	// stepUp: a fresh session is admitted and one whose proof is stale is not
+	// (RequireRecentAuth). Measured from the router, for x-ghd-step-up.
+	stepUp   bool
+	refusals map[int]bool
 }
 
 // Middleware the probe does not need to run: not authentication.
@@ -1091,6 +1104,12 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 			}
 			if !admits("X-Probe-Session", string(role)+":nomfa") {
 				ra.mfa = true
+			}
+			// Admitted fresh, refused stale: only a recency rule can tell them apart.
+			// Not through admits, which would file the refusal as a status the
+			// spec has to document before R says which routes ask.
+			if ok, _ := reach("X-Probe-Session", string(role)+":mfa:stale"); !ok {
+				ra.stepUp = true
 			}
 		}
 	}
