@@ -229,8 +229,8 @@ it.)
 - **Settings API.** The keys are accepted by `PATCH /admin/settings` and
   returned by `GET /admin/settings` once saved (absent before; the page reads
   absent as `false`). A value that is not a JSON boolean is a `400`, null
-  included, and nothing is stored. All three are in `AuthCriticalKeys`:
-  **session only**, an API key or OAuth client sending one gets `403
+  included, and nothing is stored. All three are **session only**
+  (API hardening → Settings: one table): an API key or OAuth client sending one gets `403
   session_required`, because turning one on publishes names to the anonymous
   internet or to every registered user, and a leaked key must not be able to.
   Changes are **not audited**, like the plain settings beside them (settings
@@ -881,7 +881,7 @@ Entries with the same timestamp are ordered by id, so the order is exact. Paging
 
 **Retention is opt-in and off by default.** `audit_retention_days` (admin setting) governs a daily sweep that hard-deletes anything older, with no archive table. The delete runs in batches of 5,000 (oldest first, `FOR UPDATE SKIP LOCKED`, the context checked between batches), so the first sweep over a large log is many short statements and not one that holds every expired row; a shutdown stops it between batches, and what was already deleted is reported. The first sweep runs two minutes after start rather than only on the 24-hour tick, so an instance restarted more often than daily still prunes, and startup logs the window when one is set. **Unset, zero, negative or unreadable means keep forever**, which is what every release before retention did by having nothing prune at all. The default is deliberate: a 365-day default would delete the first year of history on any instance older than that, a day after upgrading, from a setting the operator never touched (the "existing behaviour must not change" rule), and an audit log is the worst thing in the system to shorten by accident because it cannot be reconstructed. The upper bound is **36,525 days** (`admin.AuditRetentionMaxDays`, a Gregorian century): the settings endpoint refuses anything above it, and a stored value above it (written before the check existed, or directly in the database) is read as the cap, because a cutoff computed from a larger number can overflow into the future and delete everything.
 
-`audit_retention_days` is **auth-critical** (`admin.AuthCriticalKeys`), so a machine credential cannot change it. Shortening retention is the one setting that destroys evidence rather than merely widening access: set it to 1 and tomorrow's sweep removes every `mfa_reset` and `password_reset_by_admin` entry, so a leaked API key that performed a credential reset could erase the record of having done it. That is #306's reasoning about `ResetMFA` ("the exact action an attacker would want unrecorded") applied to the record rather than the act.
+`audit_retention_days` is **step-up** (API hardening → Settings: one table: no machine credential writes any setting, and a session must also have proved itself in the last 15 minutes). Shortening retention is the one setting that destroys evidence rather than merely widening access: set it to 1 and tomorrow's sweep removes every `mfa_reset` and `password_reset_by_admin` entry, so a leaked API key that performed a credential reset could erase the record of having done it. That is #306's reasoning about `ResetMFA` ("the exact action an attacker would want unrecorded") applied to the record rather than the act.
 
 ### Tags
 
@@ -1018,7 +1018,7 @@ It is relative to the caller, so it needs no account id and a page can send it w
 - **The setting.** `available_queue_roles`, a JSON array of role names, the same shape as `mfa_enforced_roles`. Accepted values are `admin` and `staff`; any other value (`user` included: a requester has no queues) is `400 bad_request` "available_queue_roles may list only admin and staff", and a value that is not an array of strings is `400` as for every typed setting. `[]` is accepted. Duplicates are harmless and stored as sent. Roles are a fixed set of three until v3's custom roles, which will extend the accepted values.
 - **Administrators always.** The rule is `role == admin OR role is listed`, so an administrator's access does not depend on what is stored. The settings control shows Administrators ticked and disabled and sends `["admin","staff"]` or `["admin"]`, so the stored value reads as what is in force.
 - **Default: admins only.** The key is absent on every install, fresh or upgraded, and absent reads as `[]`. So is a stored value that cannot be read or parsed: the reader fails closed. There is **no migration** and no setting changes value on upgrade (what the page shows does change; see **Upgrade**).
-- **Session-only.** It is in `admin.AuthCriticalKeys`, with `ticket_scope_enforced`, so an API key or OAuth client that sends it is `403 session_required`: widening who sees which tickets is a permission change, and a leaked key must not make it.
+- **Session-only.** It is a session row in the settings table (API hardening → Settings: one table), as `ticket_scope_enforced` is, so an API key or OAuth client that sends it is `403 session_required`: widening who sees which tickets is a permission change, and a leaked key must not make it.
 - **Domain.** `admin.KeyAvailableQueueRoles`, listed in `KnownKeys`; `Service.AvailableQueueRoles(ctx) []string` (a missing or damaged row reads as none); `Service.AvailableQueueAllowed(ctx, role string) bool`. One function decides it for REST, MCP, `/me` and the sidebar.
 - **Machine credentials** take the role they act as: an API key its owner's, an OAuth client its service user's (staff). So ticking Staff opens `scope=unassigned` to an OAuth client too, as it opens it to every staff member.
 
@@ -1113,7 +1113,7 @@ The `scope` key is dropped in the rewrite; the API `scope` is derived from the v
 - Under scope enforcement a staff member's `mine` still means everything their scope admits; only the new values are narrow. Rejected: narrowing `mine`, a breaking change.
 - The setting is a role list with `admin` implicit and always allowed, accepting only `admin` and `staff`. Rejected: a boolean (the owner asked for the role-list pattern), and accepting `user` (a requester has no queues).
 - No migration: the absent key reads as admins only (the reader treats a missing row as an empty list). Rejected: a migration seeding `[]`, which costs a migration number and changes nothing. (The open #616 branch seeds its `passkey_required_roles` in migration 000066; that is its own choice and does not bind this one, and nothing here takes a migration number.)
-- The setting is session-only (`AuthCriticalKeys`). Rejected: automatable, since it widens who sees tickets, the family `ticket_scope_enforced` is in.
+- The setting is session-only (a session row in the settings table). Rejected: automatable, since it widens who sees tickets, the family `ticket_scope_enforced` is in.
 - MCP `list_tickets` gains `scope`, defaulting to `visible`, and refuses an unknown value. Rejected: no `scope` (no parity), or a default of `mine` (would change every existing caller's answer).
 - `/me` carries `can_use_available_queue` in every answer for a person (an OAuth client's machine answer has no such field). Rejected: the page reading the setting (staff cannot read settings) or guessing from a `403`.
 - Queue views narrow within the queue and the "Only <queue>" chip is retired; Search is the wide search. Rejected: keeping the widening on every view, which makes a queue stop being that queue the moment something is typed, and gives two ways to do what Search does.
@@ -2250,7 +2250,7 @@ logo they upload.
 
 An administrator can have the server check for newer releases. It is **off unless chosen**, on a fresh install and on an upgraded one alike, and **while it is off the server makes no request at all**. That is how this respects an air-gapped or no-outbound deployment: DESIGN.md has no separate no-outbound rule (the only other outbound call is the reputation lookup, which is also opt-in), so there is nothing to configure, and the setting never needs to be hunted down and disabled.
 
-- **Setting.** `update_check_enabled` (boolean; PATCH refuses any other JSON type, null included; unset reads as off), under Admin → System → General → Updates. It is in `AuthCriticalKeys`, so an API key or OAuth client cannot change it (403 `session_required`): it decides what leaves the server, the same family as the reputation toggles. Choosing it is a decision for a signed-in person.
+- **Setting.** `update_check_enabled` (boolean; PATCH refuses any other JSON type, null included; unset reads as off), under Admin → System → General → Updates. It is session-only (a row in the settings table), so an API key or OAuth client cannot change it (403 `session_required`): it decides what leaves the server, the same family as the reputation toggles. Choosing it is a decision for a signed-in person.
 - **The request.** At most once every 7 days, `GET https://api.github.com/repos/PubliciaLLC/go-help-desk/releases/latest`. Its own headers are exactly `User-Agent: go-help-desk` (fixed, **no version**) and `Accept: application/vnd.github+json`; no query string, body, cookie or identifier. Ten-second timeout. GitHub learns that an IP address fetched the file, once a week, and nothing about the instance, which is what the checkbox says ("contacts GitHub once a week; sends nothing about your server"). A change to what is sent must change that wording; a test pins the exact headers. Issue #170 asks for no version in the User-Agent because a version turns "an instance exists here" into "an instance running 1.2.0 exists here", a list of applicable CVEs. An earlier draft of this feature sent the version; it does not.
 - **When.** A background goroutine started in `cmd/server/main.go` wakes hourly and does nothing unless the setting is on and the stored `checked_at` is more than 7 days old. Rendering an admin page never causes a request. A restart cannot re-check, because the time is stored (`update_check_result` in the settings table: `checked_at` and the newest stable `latest`). `checked_at` is written **before** the request, detached from the caller's context, so a process killed mid-request (SIGTERM, a crash loop) cannot ask again on restart. A failed check consumes the window too, so an instance with no egress does not retry hourly; the previous answer is kept. If the record cannot be read at all, that tick is skipped rather than treated as "never checked".
 - **What counts.** The endpoint already skips drafts and prereleases, and the checker ignores a response flagged either. The tag must be exactly `v?MAJOR.MINOR.PATCH` with no leading zeros, no `+build` part and no prerelease; anything else is no answer. What is stored and shown is rebuilt from the parsed numbers (`%d.%d.%d`), never the tag's text, and the link is built from that, so a hostile response cannot choose where an administrator is sent. The stored value is re-checked the same way when read. Versions are compared as semantic versions against `internal/version`, so `1.3.0-beta` is behind `1.3.0` and `1.10.0` is ahead of `1.9.0`.
@@ -3650,7 +3650,7 @@ upgrade leaves it (migration 000066), every path behaves as before.
   or removed, an unchanged list) is never refused. A refused
   save writes nothing. It applies whether or not `mfa_enabled` is on, because
   switching it on later would otherwise activate the policy under the saver. A
-  machine credential cannot reach the key at all (`AuthCriticalKeys`; `a machine
+  machine credential cannot reach the key at all (no setting is machine-writable; `a machine
   credential is refused` in `TestPatchSettings_PasskeyRequiredRoles`), so the saver
   is always a signed-in person. Server-side only: the settings page shows the
   refusal through its existing error display. The same narrow race as #300 is
@@ -4056,7 +4056,7 @@ in 1.2.0.
   - **Size.** `guest_attachment_max_mb` is a per-file maximum for guests, 5 MB by default, set with a slider that runs from 1 MB to the per-file limit every upload has (`attachment_max_mb`, 25 MB by default; see Per-file size limit, #673). The server holds the guest to the **lower** of the two. A value outside 1 to that limit is refused at save (`400 bad_request`) and not stored; a stored value that the limit was later lowered beneath is kept, and the limit applies until one of them changes (the page says so). An unreadable stored value, or one outside 1 to 100, reads as 5. Over the limit is `413 too_large`, with the limit that applied in the message ("file exceeds 5 MB limit"); the body is capped while it is read, as for every upload.
   - **Per-ticket cap and hourly rate** (Erik, 2026-10-19). `guest_attachment_max_per_ticket` is the most files guests may attach to one ticket (1 to 50, default 5); `guest_attachment_uploads_per_hour` is how many uploads one guest link may make per hour (1 to 30, default 3). Both are set under the uploads switch in Settings, unavailable while it is off, session-only, validated at save (`400`, nothing stored) and read as their defaults when unset or damaged, so an upgraded install gets 5 and 3 as soon as an administrator turns uploads on. Both are checked on the guest upload route after the setting, the token and the lifecycle check, the cap first: a full ticket answers `409 guest_attachment_limit` ("This ticket already has the most files a guest can attach"), and the cap does not spend the hour. Past the hourly figure the answer is `429 rate_limited` with `Retry-After` in whole seconds. The rate is keyed by the **ticket the link names**, not the address, so a guest behind a shared address cannot use up another's hour; it counts in the database like every limiter (see Rate limits), through `ratelimit.Limiter.TakeWithLimit`, because the figure is an admin setting that changes while the server runs. The window is the ticket's own, opened by its first upload in an hour, so `Retry-After` is the time left in that ticket's window; a restart does not clear it and every replica shares it. The unit is spent before the work, so parallel uploads cannot all pass a budget with one slot left, and **given back only when the refusal was decided before the scanner**: a wrong type, an over-size file, a name or request the parser refuses (`unsupported_type`, `too_large`, `invalid_filename`, `bad_request`). Those cost the server a body read and nothing more. Everything decided after the scan keeps its unit: `invalid_image`, `invalid_file` (a content mismatch), a malware verdict (`422 infected`), a scanner or storage fault (`503`) and any 5xx, and so does the cap refusal that comes from inside the transaction. Refunding a post-scan refusal let a guest make the server scan without limit (measured: twenty bad PNGs at a budget of one were twenty scans). Because a pre-scan refusal is free of the hour, **every refused attempt also draws on a second, fixed budget of 20 per hour per ticket** (`guestRefusalLimiter`, not a setting), whether or not its unit came back; it is charged up front in one locked step (so parallel refusals cannot overshoot it) and given back when the upload is accepted, and it is charged before the hourly budget, so an attempt turned away by it never spends an hourly upload (#559). Once spent, the route answers `429 rate_limited` with `Retry-After` before reading anything, a good file included, until the window ends. It is in the database too, with the window of its own ticket. The cap counts **only guest uploads**, for which `attachments.uploaded_by_guest` (migration 000054) records the fact, because nothing recorded who uploaded a file; staff and reporter files never count. Files a guest attached before the migration are not counted (the column defaults to false). The cap is **exact**: the authority is `ticket.Service.CreateGuestAttachment`, which counts inside the transaction that already locks the ticket row, so uploads racing for the last slot leave exactly one file there (`TestCreateGuestAttachment_ParallelUploadsCannotOvershootTheCap`). A cheaper count before the file is read and scanned only saves that work. `GET /site` carries the cap and the hourly figure with the size, and the page offers at most the lower of what the ticket has room for and the hour allows, worded "up to 3 files now (5 per ticket)" when they differ.
   - **Refusal.** With uploads off the route answers the generic `404 not_found`, byte-identical to a bad link and to guest submission being off, like every other guest refusal: a different status would tell an anonymous caller which setting is in force.
-  - **Session only.** All four keys are in `AuthCriticalKeys`: they widen what anonymous people can do, and a leaked API key must not be able to turn them on and use them. They are in `KnownKeys`.
+  - **Session only.** All four keys are session-only (a session row in the settings table): they widen what anonymous people can do, and a leaked API key must not be able to turn them on and use them. They are in `KnownKeys`.
   - **One migration.** 000054 adds `attachments.uploaded_by_guest BOOLEAN NOT NULL DEFAULT false`, so the cap can count only guest uploads (nothing recorded who uploaded a file). The settings themselves are rows read with defaults and need none; files guests attached before the upgrade are not counted.
   - **Where the control is.** The guest ticket page (`/g`) shows **Add files** on an open ticket when `GET /site` says `guest_attachments_enabled`, with the effective per-file limit in `guest_attachment_max_bytes` (the lower of the two figures, so the page never promises more than the server takes). Files go up one after another as they are chosen, to `POST /guest/attachments` with the `Authorization: Guest` header; there is no draft, because a guest's attachment belongs to the ticket and not to a reply. The server's own reason is shown for a refusal. There is no control on the submission page (`/submit`): the link that identifies the ticket is emailed after the ticket exists, so a guest attaches from that link. The page does not list the guest's uploads (the guest read has no attachment list) and renders none of their content; attachments stay download-only.
 - Unauthenticated users submit a ticket at `/submit` and receive a **tracking number**
@@ -4908,9 +4908,9 @@ say "an upload".
 **Tests.**
 
 - `domain/admin`: `AttachmentMaxMB` reads 25 when unset and for 0, -1, 101 and a
-  string; reads a stored 1, 50, 100 as stored. `KnownKeys` and
-  `AuthCriticalKeys` contain it (the existing reflection test covers the
-  first).
+  string; reads a stored 1, 50, 100 as stored. `KnownKeys` contains it and
+  it is a session row in `settingPolicy` (the reflection tests of
+  API hardening → Settings cover both).
 - `server` (Postgres): **default 25 behaves as today**: a 25 MiB file is `201`,
   25 MiB + 1 is `413` naming "25 MB", with the setting unset. **A lower limit
   refuses larger files** naming it: at 10, a 10 MiB file is `201` and 10 MiB + 1
@@ -6068,8 +6068,8 @@ Four more things are off limits to a machine credential, for the same reason:
   what the sign-in page says and how tickets are numbered. Every key is now
   classified in one table (API hardening → Settings), and no key is
   machine-writable today. The auth-critical set described next is the reasoning
-  behind most of the table and survives as `admin.AuthCriticalKeys()`, derived
-  from it. These decide who may authenticate and how, or
+  behind most of the table; `admin.AuthCriticalKeys()` survives only as a
+  deprecated name for every key that is not server-kept, derived from the table. These decide who may authenticate and how, or
   what the instance will accept and keep: MFA enablement and enforcement; the
   SAML and OIDC keys; the email-domain allowlist and the signup toggles; guest
   submission (#177: it decides not just whether anonymous people can file a
@@ -6223,9 +6223,9 @@ one is a permission decision with one switch and no per-user exceptions.
   account delete its keys the same way, and `APIKeyAuth` refuses a key whose
   owner's role may hold no key at all. See API hardening → A credential's life
   follows its owner's.
-- **`staff_can_create_api_keys` is auth-critical** (`admin.AuthCriticalKeys`; in
-  the settings table it is a step-up key, so a session saving it must also have
-  proved itself in the last 15 minutes), so a machine credential cannot change it. Switching it on widens who may hold a
+- **`staff_can_create_api_keys` is a step-up setting** (API hardening → Settings:
+  one table: a session saving it must have proved itself in the last 15
+  minutes, and no machine credential writes any setting). Switching it on widens who may hold a
   bearer credential, the same kind of change as `closed_reopen_policy`, and a
   leaked administrator key must not be able to switch it on and then use it.
   (The alternative, session-gated detail for settings that only widen what staff
@@ -6768,7 +6768,12 @@ ask: incident response must not wait for a prompt.
   Google** (the contract's release gates): an OIDC-only account on a provider
   that does neither can never satisfy `reauth=1`, and the operator is told to
   add `auth_time` to the ID token (Entra: optional claim) or to have
-  administrators add an authenticator or passkey. The action the person was
+  administrators add an authenticator or passkey **before the upgrade to 1.3.0**:
+  afterwards, enrolling either asks for the very proof such an account cannot
+  give (the enrolment routes are step-up, and an OIDC sign-in with no
+  `auth_time` carries none), so the advice is circular once the upgrade has
+  happened, and the way out is then another administrator or `server unlock
+  <email>` (Break-glass, below). The action the person was
   doing is not replayed across the redirect: the SPA returns them to the page
   they were on and they press the button again.
 - **What the browser sees.** `GET /me` reports `reauth_methods`, the subset of
@@ -6795,7 +6800,12 @@ ask: incident response must not wait for a prompt.
   administrator keeps password sign-in under SAML) and proves it. The Account
   page shows an administrator with no password and no second factor a notice:
   "Add an authenticator app or a passkey, so you can confirm it's you if your
-  identity provider is unavailable."
+  identity provider is unavailable." **The notice is only useful while the
+  administrator can still prove who they are** (a provider that sends
+  `auth_time`, or a fresh sign-in): for one who cannot, enrolment itself asks
+  for the proof they lack, so the notice's advice has to be followed before
+  the provider fails, and the upgrade notes tell operators to have every
+  SSO-only administrator enrol a factor before upgrading.
 - **Credentials that act as a person through OAuth (H6, designed separately).**
   A user-consented OAuth token is a machine credential (`Machine` true), so
   every route here refuses it. Granting one at the consent screen creates a
