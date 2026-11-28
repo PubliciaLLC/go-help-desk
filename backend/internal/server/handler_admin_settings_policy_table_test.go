@@ -87,7 +87,7 @@ func TestUpdateSettings_RefusesAnOAuthClientItself(t *testing.T) {
 	lookup := authmw.OAuthClientLookupFunc(func(context.Context, string) (auth.OAuthClient, user.User, error) {
 		return client, svcUser, nil
 	})
-	token, err := auth.IssueAccessToken(client, jwtSecret)
+	token, err := auth.IssueAccessToken(client, client.Scopes, jwtSecret)
 	if err != nil {
 		t.Fatal(err)
 	}
