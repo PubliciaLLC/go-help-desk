@@ -23,7 +23,7 @@ func TestMCP_ClosedIsReadOnlyForRequestersAndTerminalForEveryone(t *testing.T) {
 	id := tk.ID.String()
 
 	t.Run("a reporting user can write nothing, on their own closed ticket", func(t *testing.T) {
-		c := openMCP(t, h, h.userKey)
+		c := openMCP(t, h, h.asRequester)
 		defer c.closeBody()
 		for tool, args := range map[string]map[string]any{
 			"add_reply":            {"ticket_id": id, "body": "still broken"},

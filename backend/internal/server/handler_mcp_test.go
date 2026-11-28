@@ -28,8 +28,11 @@ func TestProtectMCP(t *testing.T) {
 	cases := []struct {
 		name       string
 		authHeader string
-		wantStatus int
-		wantReach  bool
+		// asRequester signs the request in as the seeded requester's session.
+		// A requester's API key opens nothing (C-03), so there is no key case.
+		asRequester bool
+		wantStatus  int
+		wantReach   bool
 	}{
 		{
 			name:       "no credentials are refused",
@@ -49,10 +52,10 @@ func TestProtectMCP(t *testing.T) {
 			// TestWriteTools_RefuseReportingUsers and
 			// TestBuildListFilter_CallerCannotWidenVisibility, which are the
 			// checks that make widening here safe.
-			name:       "a reporting user is admitted, and gated per tool",
-			authHeader: "ApiKey " + h.userKey,
-			wantStatus: http.StatusOK,
-			wantReach:  true,
+			name:        "a reporting user's session is admitted, and gated per tool",
+			asRequester: true,
+			wantStatus:  http.StatusOK,
+			wantReach:   true,
 		},
 		{
 			name:       "staff are allowed through",
@@ -77,7 +80,9 @@ func TestProtectMCP(t *testing.T) {
 			})
 
 			req := httptest.NewRequest(http.MethodGet, "/mcp/sse", nil)
-			if key, ok := strings.CutPrefix(tc.authHeader, "ApiKey "); ok {
+			if tc.asRequester {
+				h.authorize(t, req, h.asRequester)
+			} else if key, ok := strings.CutPrefix(tc.authHeader, "ApiKey "); ok {
 				h.authorize(t, req, key)
 			} else if tc.authHeader != "" {
 				req.Header.Set("Authorization", tc.authHeader)

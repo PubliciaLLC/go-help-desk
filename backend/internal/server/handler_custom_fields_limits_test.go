@@ -367,7 +367,7 @@ func TestMCPGetTicket_CustomFieldValuesAreStaffOnly(t *testing.T) {
 		wantReads int
 		wantValue bool
 	}{
-		{"a requester key", h.userKey, 0, false},
+		{"a requester session", h.asRequester, 0, false},
 		{"a staff key", h.apiKey, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

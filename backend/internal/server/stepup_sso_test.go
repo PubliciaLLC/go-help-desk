@@ -3,7 +3,10 @@ package server_test
 import (
 	"bytes"
 	"compress/flate"
+	"context"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 // C-02, through the identity provider.
@@ -45,19 +49,22 @@ func (oh *oidcHarness) finishWith(t *testing.T, loc *url.URL, cookies []*http.Co
 }
 
 func TestProvedAt_OIDCSignIn(t *testing.T) {
+	// The check is against the value staged in the token, truncated to the
+	// second the claim carries, never against a second reading of the clock
+	// taken after the harness has been built.
 	cases := []struct {
 		name     string
 		authTime time.Time
-		check    func(t *testing.T, got time.Time)
+		want     string // "staged", "zero" or "now"
 	}{
-		{"the provider's auth_time", time.Now().Add(-3 * time.Minute), func(t *testing.T, got time.Time) {
-			require.WithinDuration(t, time.Now().Add(-3*time.Minute), got, 2*time.Second)
-		}},
-		{"an old provider session keeps its age: a silent sign-in is asked again", time.Now().Add(-48 * time.Hour), func(t *testing.T, got time.Time) {
-			require.WithinDuration(t, time.Now().Add(-48*time.Hour), got, 2*time.Second)
-		}},
-		{"no auth_time is now", time.Time{}, func(t *testing.T, got time.Time) { requireJustNow(t, got, "") }},
-		{"never later than now", time.Now().Add(time.Hour), func(t *testing.T, got time.Time) { requireJustNow(t, got, "") }},
+		{"the provider's auth_time", time.Now().Add(-3 * time.Minute), "staged"},
+		{"an old provider session keeps its age: a silent sign-in is asked again", time.Now().Add(-48 * time.Hour), "staged"},
+		// An ordinary sign-in whose token has no auth_time proves nothing fresh:
+		// OIDC Core only obliges the provider to send it when max_age was asked
+		// for, so "no time" must not be read as "just now" (it would let a silent
+		// round trip through a borrowed browser mint a proof).
+		{"no auth_time is no proof", time.Time{}, "zero"},
+		{"never later than now", time.Now().Add(time.Hour), "now"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,7 +76,49 @@ func TestProvedAt_OIDCSignIn(t *testing.T) {
 			res.Body.Close()
 			require.Equal(t, http.StatusSeeOther, res.StatusCode)
 			require.Equal(t, "/", res.Header.Get("Location"))
-			tc.check(t, sessionFrom(t, oh.harness, res.Cookies()).ProvedAt)
+			got := sessionFrom(t, oh.harness, res.Cookies()).ProvedAt
+			switch tc.want {
+			case "staged":
+				require.True(t, got.Equal(tc.authTime.Truncate(time.Second)), "ProvedAt %v, want the staged %v", got, tc.authTime.Truncate(time.Second))
+			case "zero":
+				require.True(t, got.IsZero(), "ProvedAt %v, want none", got)
+				require.False(t, authmw.RecentAuth(&authmw.Actor{ProvedAt: got}, time.Now()), "and so no step-up route is open to it")
+			case "now":
+				requireJustNow(t, got, "")
+			}
+		})
+	}
+}
+
+// auth_time is a NumericDate: any JSON number. A sign-in never fails because of
+// it, whatever shape it comes in.
+func TestProvedAt_OIDCAuthTimeShapes(t *testing.T) {
+	at := time.Now().Add(-3 * time.Minute).Truncate(time.Second)
+	cases := []struct {
+		name string
+		raw  any
+		want time.Time // zero: no proof
+	}{
+		{"integer", at.Unix(), at},
+		{"float with a fraction", json.RawMessage(fmt.Sprintf("%d.5", at.Unix())), at},
+		{"float in exponent form", json.RawMessage("1.7e9"), time.Unix(1700000000, 0)},
+		{"a string reads as absent", fmt.Sprint(at.Unix()), time.Time{}},
+		{"null reads as absent", json.RawMessage("null"), time.Time{}},
+		{"an array reads as absent", []int64{at.Unix()}, time.Time{}},
+		{"absent", nil, time.Time{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			oh, cleanup := newOIDCHarness(t)
+			defer cleanup()
+			c := ssoClaims
+			c.AuthTimeRaw = tc.raw
+			res := oh.login(t, c)
+			res.Body.Close()
+			require.Equal(t, http.StatusSeeOther, res.StatusCode)
+			require.Equal(t, "/", res.Header.Get("Location"), "the sign-in itself must never fail because of auth_time")
+			got := sessionFrom(t, oh.harness, res.Cookies()).ProvedAt
+			require.True(t, got.Equal(tc.want), "ProvedAt %v, want %v", got, tc.want)
 		})
 	}
 }
@@ -158,6 +207,11 @@ func TestOIDCSignIn_OldAuthTimeIsNotRefusedWithoutReauth(t *testing.T) {
 	res := oh.login(t, c)
 	res.Body.Close()
 	require.Equal(t, "/", res.Header.Get("Location"))
+	// Signed in, and the old time is what the session carries: the routes that
+	// need a proof will ask.
+	got := sessionFrom(t, oh.harness, res.Cookies()).ProvedAt
+	require.True(t, got.Equal(c.AuthTime.Truncate(time.Second)), "ProvedAt %v", got)
+	require.False(t, authmw.RecentAuth(&authmw.Actor{ProvedAt: got}, time.Now()))
 }
 
 // ── SAML ─────────────────────────────────────────────────────────────────────
@@ -182,6 +236,12 @@ func (f *fakeIdP) signAt(t *testing.T, redirect, email string, authnAt time.Time
 // returns the IdP-bound redirect and the final response.
 func samlRoundTrip(t *testing.T, h *harness, idp *fakeIdP, loginQuery string, authnAt time.Time, existing []*http.Cookie) (*url.URL, *http.Response) {
 	t.Helper()
+	return samlRoundTripAs(t, h, idp, loginQuery, authnAt, existing, "sso@test.local")
+}
+
+// samlRoundTripAs is samlRoundTrip for the person the provider signs in.
+func samlRoundTripAs(t *testing.T, h *harness, idp *fakeIdP, loginQuery string, authnAt time.Time, existing []*http.Cookie, email string) (*url.URL, *http.Response) {
+	t.Helper()
 	res := h.rawGet(t, "/api/v1/auth/saml/login"+loginQuery, existing)
 	res.Body.Close()
 	require.Equal(t, http.StatusFound, res.StatusCode)
@@ -195,7 +255,7 @@ func samlRoundTrip(t *testing.T, h *harness, idp *fakeIdP, loginQuery string, au
 	}
 	require.NotNil(t, tracking)
 
-	form := idp.signAt(t, res.Header.Get("Location"), "sso@test.local", authnAt)
+	form := idp.signAt(t, res.Header.Get("Location"), email, authnAt)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/acs", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(tracking)
@@ -224,11 +284,11 @@ func TestProvedAt_SAMLSignIn(t *testing.T) {
 	cases := []struct {
 		name    string
 		authnAt time.Time
-		want    time.Time // zero means now
+		none    bool // an assertion without an AuthnInstant is malformed; it is read as now
 	}{
-		{"the assertion's AuthnInstant", time.Now().Add(-3 * time.Minute), time.Now().Add(-3 * time.Minute)},
-		{"an old identity provider session keeps its age", time.Now().Add(-48 * time.Hour), time.Now().Add(-48 * time.Hour)},
-		{"none is now", time.Time{}, time.Now()},
+		{"the assertion's AuthnInstant", time.Now().Add(-3 * time.Minute), false},
+		{"an old identity provider session keeps its age", time.Now().Add(-48 * time.Hour), false},
+		{"none is now", time.Time{}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -238,7 +298,13 @@ func TestProvedAt_SAMLSignIn(t *testing.T) {
 			_, res := samlRoundTrip(t, h, idp, "", tc.authnAt, nil)
 			require.Equal(t, http.StatusSeeOther, res.StatusCode)
 			require.Equal(t, "/", res.Header.Get("Location"))
-			require.WithinDuration(t, tc.want, sessionFrom(t, h, appCookies(res)).ProvedAt, 3*time.Second)
+			got := sessionFrom(t, h, appCookies(res)).ProvedAt
+			if tc.none {
+				requireJustNow(t, got, "")
+				return
+			}
+			// The AuthnInstant travels as RFC 3339, to the second.
+			require.True(t, got.Equal(tc.authnAt.Truncate(time.Second)), "ProvedAt %v, want the staged %v", got, tc.authnAt.Truncate(time.Second))
 		})
 	}
 }
@@ -281,13 +347,12 @@ func TestSAMLReauth_FreshAuthnInstantProves(t *testing.T) {
 	defer cleanup()
 	idp := samlIdPFor(t, h)
 	first := samlSignedIn(t, h, idp)
-	require.WithinDuration(t, time.Now().Add(-time.Hour), sessionFrom(t, h, first).ProvedAt, 3*time.Second)
 
 	at := time.Now().Add(-30 * time.Second)
 	_, res := samlRoundTrip(t, h, idp, "?reauth=1", at, first)
 	require.Equal(t, http.StatusSeeOther, res.StatusCode)
 	require.Equal(t, "/", res.Header.Get("Location"))
-	require.WithinDuration(t, at, sessionFrom(t, h, appCookies(res)).ProvedAt, 3*time.Second)
+	require.True(t, sessionFrom(t, h, appCookies(res)).ProvedAt.Equal(at.Truncate(time.Second)))
 }
 
 func TestSAMLReauth_StaleAuthnInstantRefused(t *testing.T) {
@@ -362,4 +427,165 @@ func (f *fakeIdP) signWithAttrsAt(t *testing.T, redirect, email string, attrs []
 	form, err := req.PostBinding()
 	require.NoError(t, err)
 	return url.Values{"SAMLResponse": {form.SAMLResponse}, "RelayState": {form.RelayState}}
+}
+
+// ── forced enrolment (B1) ────────────────────────────────────────────────────
+
+// An SSO sign-in that leaves the session pending for a second factor it has
+// none of is the person's one way in, and the enrolment routes it must use will
+// ask for a recent proof. The provider's own time (an hour-old session is the
+// normal case) is no reason to refuse the enrolment: the pending session is
+// stamped now, as the password step stamps it.
+func TestProvedAt_SSOPendingEnrolment(t *testing.T) {
+	old := time.Now().Add(-3 * time.Hour)
+
+	t.Run("OIDC", func(t *testing.T) {
+		oh, cleanup := newOIDCHarness(t)
+		defer cleanup()
+		require.NoError(t, oh.adminSvc.SetBool(context.Background(), "mfa_enabled", true))
+		first := oh.login(t, ssoClaims) // provisions the requester
+		first.Body.Close()
+		requirePasskeysFor(t, oh.harness, "user")
+
+		c := ssoClaims
+		c.AuthTime = old
+		res := oh.login(t, c)
+		res.Body.Close()
+		require.Equal(t, "/login?sso_step=passkey_enroll", res.Header.Get("Location"))
+		sd := sessionFrom(t, oh.harness, res.Cookies())
+		require.False(t, sd.MFAPassed, "pending")
+		requireJustNow(t, sd.ProvedAt, "a pending enrolment is stamped now, not 3 hours ago")
+		require.True(t, authmw.RecentAuth(&authmw.Actor{ProvedAt: sd.ProvedAt}, time.Now()), "so the enrolment routes accept it")
+	})
+
+	t.Run("SAML, and the stamp ages normally once the person is in", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		idp := samlIdPFor(t, h)
+		requirePasskeysFor(t, h, "user")
+
+		_, res := samlRoundTrip(t, h, idp, "", old, nil)
+		require.Equal(t, "/login?sso_step=passkey_enroll", res.Header.Get("Location"))
+		s := &session{h: h, jar: appCookies(res)}
+		pending := sessionFrom(t, h, s.jar)
+		require.False(t, pending.MFAPassed)
+		requireJustNow(t, pending.ProvedAt, "stamped now while it owes the enrolment")
+
+		// Registering the key finishes the sign-in and does not refresh the proof:
+		// the window is measured from the sign-in, not from the enrolment.
+		reg, body := registerKey(t, s)
+		require.Equal(t, http.StatusNoContent, reg.StatusCode, "body: %s", body)
+		keepLastCookies(s)
+		in := sessionFrom(t, h, s.jar)
+		require.True(t, in.MFAPassed)
+		require.True(t, in.ProvedAt.Equal(pending.ProvedAt), "registering a key carries the proof it was given")
+		require.True(t, authmw.RecentAuth(&authmw.Actor{ProvedAt: in.ProvedAt}, in.ProvedAt.Add(14*time.Minute)))
+		require.False(t, authmw.RecentAuth(&authmw.Actor{ProvedAt: in.ProvedAt}, in.ProvedAt.Add(16*time.Minute)),
+			"the stamp given to a pending session gives a signed-in one no more than the 15 minutes")
+	})
+
+	t.Run("a sign-in that owes nothing keeps the provider's time", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		idp := samlIdPFor(t, h)
+		_, res := samlRoundTrip(t, h, idp, "", old, nil)
+		require.Equal(t, "/", res.Header.Get("Location"))
+		require.True(t, sessionFrom(t, h, appCookies(res)).ProvedAt.Equal(old.Truncate(time.Second)))
+	})
+}
+
+// ── a re-authentication is the same person (S-7) ─────────────────────────────
+
+// The provider answers a "confirm it's you" with a different account: that must
+// not swap the tab's identity, provision the other account, or leave anything
+// but the session the person already had.
+func TestOIDCReauth_AnotherAccountIsRefused(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	first := oh.signedInViaOIDC(t)
+	before := sessionFrom(t, oh.harness, first)
+
+	loc, cookies, _ := oh.reauthStart(t, first, "?reauth=1")
+	other := fakeOIDCClaims{Subject: "someone-else-sub", Email: "other@sso.test", EmailVerified: true, Name: "Someone Else", AuthTime: time.Now()}
+	res := oh.finishWith(t, loc, cookies, other)
+	require.Equal(t, http.StatusSeeOther, res.StatusCode)
+	require.Equal(t, "/login?error=reauth_wrong_account", res.Header.Get("Location"))
+
+	after := sessionFrom(t, oh.harness, res.Cookies())
+	require.Equal(t, before.UserID, after.UserID, "still the person who asked")
+	require.True(t, after.ProvedAt.Equal(before.ProvedAt), "and nothing was proved")
+	require.False(t, after.ReauthRequested)
+	require.Equal(t, http.StatusOK, meStatus(t, oh.harness, res.Cookies()))
+	_, provisioned := findUser(t, oh.harness, "other@sso.test")
+	require.False(t, provisioned, "the other account was not provisioned")
+}
+
+// A known account that is not the session's own is refused the same way.
+func TestOIDCReauth_AnotherExistingAccountIsRefused(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	first := oh.signedInViaOIDC(t)
+	who := sessionFrom(t, oh.harness, first).UserID // read now: starting the flow rotates the session
+	oh.makeSSOOnly(t, oh.staffID, "staff-sub")
+
+	loc, cookies, _ := oh.reauthStart(t, first, "?reauth=1")
+	staff, err := oh.userSvc.GetByID(context.Background(), oh.staffID)
+	require.NoError(t, err)
+	res := oh.finishWith(t, loc, cookies, fakeOIDCClaims{Subject: "staff-sub", Email: staff.Email, EmailVerified: true, Name: "Staff", AuthTime: time.Now()})
+	require.Equal(t, "/login?error=reauth_wrong_account", res.Header.Get("Location"))
+	require.Equal(t, who, sessionFrom(t, oh.harness, res.Cookies()).UserID)
+}
+
+// An ordinary sign-in as someone else is just a sign-in (the account switcher's
+// ordinary use): only a re-authentication has to come back as the same person.
+func TestOIDCSignIn_AnotherAccountWithoutReauthIsASignIn(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	first := oh.signedInViaOIDC(t)
+	who := sessionFrom(t, oh.harness, first).UserID
+	loc, cookies, _ := oh.reauthStart(t, first, "")
+	other := fakeOIDCClaims{Subject: "someone-else-sub", Email: "other@sso.test", EmailVerified: true, Name: "Someone Else"}
+	res := oh.finishWith(t, loc, cookies, other)
+	require.Equal(t, "/", res.Header.Get("Location"))
+	require.NotEqual(t, who, sessionFrom(t, oh.harness, res.Cookies()).UserID)
+}
+
+func TestSAMLReauth_AnotherAccountIsRefused(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	idp := samlIdPFor(t, h)
+	first := samlSignedIn(t, h, idp)
+	before := sessionFrom(t, h, first)
+
+	_, res := samlRoundTripAs(t, h, idp, "?reauth=1", time.Now(), first, "other@sso.test")
+	require.Equal(t, http.StatusSeeOther, res.StatusCode)
+	require.Equal(t, "/login?error=reauth_wrong_account", res.Header.Get("Location"))
+	require.Empty(t, appCookies(res), "the session the person holds is not replaced")
+	require.Equal(t, before, sessionFrom(t, h, first))
+	require.Equal(t, http.StatusOK, meStatus(t, h, first))
+	_, provisioned := findUser(t, h, "other@sso.test")
+	require.False(t, provisioned, "the other account was not provisioned")
+}
+
+// A refused re-authentication writes nothing: the freshness check runs before
+// the user is provisioned or updated.
+func TestSAMLReauth_RefusedBeforeAnythingIsProvisioned(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	idp := samlIdPFor(t, h)
+
+	_, res := samlRoundTripAs(t, h, idp, "?reauth=1", time.Now().Add(-time.Hour), nil, "newcomer@sso.test")
+	require.Equal(t, "/login?error=reauth_not_proved", res.Header.Get("Location"))
+	_, provisioned := findUser(t, h, "newcomer@sso.test")
+	require.False(t, provisioned, "a refused re-authentication must not provision an account")
+}
+
+func TestOIDCReauth_RefusedBeforeAnythingIsProvisioned(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	loc, cookies, _ := oh.reauthStart(t, nil, "?reauth=1")
+	res := oh.finishWith(t, loc, cookies, fakeOIDCClaims{Subject: "new-sub", Email: "newcomer@sso.test", EmailVerified: true, Name: "N", AuthTime: time.Now().Add(-time.Hour)})
+	require.Equal(t, "/login?error=reauth_not_proved", res.Header.Get("Location"))
+	_, provisioned := findUser(t, oh.harness, "newcomer@sso.test")
+	require.False(t, provisioned)
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 // C-02: ProvedAt, the moment a session last proved who it is, is set by the
@@ -19,6 +20,12 @@ import (
 
 // staleProof is a ProvedAt certainly outside auth.RecentAuthWindow.
 func staleProof() time.Time { return time.Now().Add(-20 * time.Minute) }
+
+// agedProof is a ProvedAt old enough to tell "carried" from "refreshed" and
+// still inside the window. The enrolment routes will sit behind
+// RequireRecentAuth (WP-R), so a test that drives them must not use a proof
+// that route refuses: it would answer 403 the day that middleware lands.
+func agedProof() time.Time { return time.Now().Add(-10 * time.Minute) }
 
 // cookiesFrom is the cookie a sessionCookieFor Set-Cookie header sets.
 func cookiesFrom(setCookie string) []*http.Cookie {
@@ -29,6 +36,14 @@ func cookiesFrom(setCookie string) []*http.Cookie {
 func (h *harness) staleSessionFor(t *testing.T, sd auth.SessionData) (*session, time.Time) {
 	t.Helper()
 	sd.ProvedAt = staleProof()
+	return &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, sd))}, sd.ProvedAt
+}
+
+// agedSessionFor is a signed-in session whose proof is agedProof old: inside the
+// window, so the enrolment routes accept it, and not fresh.
+func (h *harness) agedSessionFor(t *testing.T, sd auth.SessionData) (*session, time.Time) {
+	t.Helper()
+	sd.ProvedAt = agedProof()
 	return &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, sd))}, sd.ProvedAt
 }
 
@@ -139,7 +154,7 @@ func TestProvedAt_EnrolmentNeverRefreshesIt(t *testing.T) {
 	defer cleanup()
 	mfaOptionalForStaff(t, h)
 
-	s, stale := h.staleSessionFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})
+	s, stale := h.agedSessionFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})
 	enrolTOTP(t, s)
 
 	sd := sessionFrom(t, h, s.jar)
@@ -150,9 +165,11 @@ func TestProvedAt_EnrolmentNeverRefreshesIt(t *testing.T) {
 // Every rewrite of a session that is not a proof leaves ProvedAt as it found
 // it. Each subtest is one rewrite site.
 func TestProvedAt_CarriedByEveryRewrite(t *testing.T) {
+	// The enrolment routes will ask for a recent proof, so these use one that is
+	// old (to tell carried from refreshed) but inside the window.
 	newStale := func(t *testing.T) (*harness, *session, time.Time, func()) {
 		h, cleanup := newHarness(t)
-		s, stale := h.staleSessionFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})
+		s, stale := h.agedSessionFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})
 		return h, s, stale, cleanup
 	}
 	carried := func(t *testing.T, h *harness, s *session, stale time.Time) {
@@ -205,4 +222,26 @@ func TestProvedAt_CarriedByEveryRewrite(t *testing.T) {
 		require.Equal(t, http.StatusSeeOther, res.StatusCode)
 		carried(t, oh.harness, &session{h: oh.harness, jar: res.Cookies()}, stale)
 	})
+}
+
+// The session an install holds after the upgrade has no ProvedAt. It stays
+// signed in, has no proof (so step-up asks once), and POST /me/reauth is the
+// way out.
+func TestProvedAt_SessionSavedBeforeTheUpgrade(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	s := &session{h: h, jar: cookiesFrom(h.legacySessionCookieFor(t, auth.SessionData{
+		UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true,
+	}))}
+
+	sd := sessionFrom(t, h, s.jar)
+	require.True(t, sd.ProvedAt.IsZero(), "the helper wrote it exactly as given")
+	require.False(t, authmw.RecentAuth(&authmw.Actor{ProvedAt: sd.ProvedAt}, time.Now()), "a zero ProvedAt is stale")
+
+	res, body := s.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "nobody is signed out by the upgrade: %s", body)
+
+	res, body = s.send(t, http.MethodPost, reauthPath, map[string]any{"password": "password"})
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	requireJustNow(t, sessionFrom(t, h, s.jar).ProvedAt, "confirming it is them ends the asking")
 }

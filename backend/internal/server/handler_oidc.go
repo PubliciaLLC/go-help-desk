@@ -189,6 +189,26 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		fail("reauth_not_proved")
 		return
 	}
+	// ...and it has to be the same person. "Confirm it's you" answered by a
+	// different provider account must not swap this tab's identity: it is
+	// refused, with the session kept, before UpsertOIDCUser could provision or
+	// adopt anything for the other account. An account is known by its bound
+	// subject; a subject nobody holds would be provisioned, so it is another
+	// account too.
+	if sd.ReauthRequested && sd.UserID != uuid.Nil {
+		known, err := s.users.GetByOIDCSubject(r.Context(), claims.Subject)
+		switch {
+		case errors.Is(err, user.ErrNotFound):
+			fail("reauth_wrong_account")
+			return
+		case err != nil:
+			failInternal(err)
+			return
+		case known.ID != sd.UserID:
+			fail("reauth_wrong_account")
+			return
+		}
+	}
 
 	// Not normalised here: ValidateEmail does that.
 	email := strings.TrimSpace(claims.Email)

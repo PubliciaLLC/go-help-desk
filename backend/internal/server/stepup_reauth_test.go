@@ -3,6 +3,8 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 )
 
 const reauthPath = "/api/v1/me/reauth"
@@ -138,12 +141,72 @@ func TestReauth_Password_HalfSignedInIsMFARequired(t *testing.T) {
 	require.Equal(t, "mfa_required", errCodeOf(t, body))
 }
 
+// Anonymous callers are 401 and a machine credential is 403 session_required.
+// The second half fails if the route is missing (an administrator's key would
+// then reach a 404/405 instead), which the anonymous half alone cannot tell:
+// the /me group answers an anonymous caller before it looks for the route.
 func TestReauth_RequiresASession(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	res := h.doUnauth(t, http.MethodPost, reauthPath, map[string]any{"password": "password"})
+	body, _ := io.ReadAll(res.Body)
 	res.Body.Close()
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+	require.Equal(t, "unauthorized", errCodeOf(t, body))
+
+	res = h.doAsAdmin(t, http.MethodPost, reauthPath, map[string]any{"password": "password"})
+	body, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
+	require.Equal(t, "session_required", errCodeOf(t, body))
+}
+
+// S-1: the change form takes the current password as a proof only where
+// sign-in would accept that password (the check POST /me/reauth makes).
+func TestChangePassword_ProvesOnlyWhereSignInAcceptsAPassword(t *testing.T) {
+	change := map[string]any{"current_password": "password", "new_password": "a-better-password-1"}
+
+	t.Run("refused by SAML-required: the change goes through and proves nothing", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeySAMLEnabled, true))
+		s, stale := h.staleSessionFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})
+		res, body := s.send(t, http.MethodPatch, "/api/v1/me/password", change)
+		require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+		sd := sessionFrom(t, h, s.jar)
+		require.True(t, sd.ProvedAt.Equal(stale), "ProvedAt %v: a password sign-in would refuse, so it is no proof; want the earlier %v", sd.ProvedAt, stale)
+	})
+
+	t.Run("an administrator keeps the password under SAML, so it proves", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeySAMLEnabled, true))
+		s, stale := h.staleSessionFor(t, auth.SessionData{UserID: h.adminID, Role: user.RoleAdmin, MFAPassed: true})
+		res, body := s.send(t, http.MethodPatch, "/api/v1/me/password", change)
+		require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+		sd := sessionFrom(t, h, s.jar)
+		require.True(t, sd.ProvedAt.After(stale))
+		requireJustNow(t, sd.ProvedAt, "")
+	})
+}
+
+// A failure to count passkeys must not be turned into "holds no factor": that
+// would tell an administrator to add a backup they may already have.
+func TestGetMe_NeedsBackupFactor_IsFalseWhenThePasskeysCannotBeCounted(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	h.makeSSOOnly(t, h.adminID, "sub-admin")
+	require.NoError(t, h.passkeyStore.Create(context.Background(), passkeyFor(h.adminID, "k")))
+	h.srv.SetPasskeyStoreForTest(countFails{h.passkeyStore})
+
+	m := meBody(t, h.sessionFor(t, h.adminID, user.RoleAdmin))
+	require.Equal(t, false, m["needs_backup_factor"], "do not guess true: %v", m)
+}
+
+type countFails struct{ webauthn.Store }
+
+func (countFails) CountForUser(context.Context, uuid.UUID) (int64, error) {
+	return 0, errors.New("the database went away")
 }
 
 // ── GET /me ──────────────────────────────────────────────────────────────────
@@ -251,6 +314,102 @@ func TestGetMe_ReauthMethods(t *testing.T) {
 		var m map[string]any
 		require.NoError(t, json.NewDecoder(res.Body).Decode(&m))
 		require.NotContains(t, m, "reauth_methods")
+	})
+}
+
+func reauthSSO(m map[string]any) string {
+	v, _ := m["reauth_sso"].(string)
+	return v
+}
+
+func (h *harness) setSubjects(t *testing.T, id uuid.UUID, saml, oidc string) {
+	t.Helper()
+	_, err := h.tx.Exec(`UPDATE users SET password_hash = '', saml_subject = $2, oidc_subject = $3 WHERE id = $1`, id, saml, oidc)
+	require.NoError(t, err)
+}
+
+// "sso" is listed only where an SSO sign-in would be accepted, and reauth_sso
+// says which provider the dialog sends the person to. Both subjects set and both
+// providers up: SAML (the provider an administrator can require, and the one
+// whose time of authentication is mandatory).
+func TestGetMe_ReauthSSO(t *testing.T) {
+	staff := func(h *harness) map[string]any { return meBody(t, h.sessionFor(t, h.staffID, user.RoleStaff)) }
+
+	t.Run("OIDC only", func(t *testing.T) {
+		oh, cleanup := newOIDCHarness(t)
+		defer cleanup()
+		oh.setSubjects(t, oh.staffID, "", "sub-staff")
+		m := staff(oh.harness)
+		require.Equal(t, []string{"sso"}, reauthMethods(t, m))
+		require.Equal(t, "oidc", reauthSSO(m))
+	})
+
+	t.Run("SAML only", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		samlIdPFor(t, h)
+		h.setSubjects(t, h.staffID, "sso-staff", "")
+		m := staff(h)
+		require.Equal(t, []string{"sso"}, reauthMethods(t, m))
+		require.Equal(t, "saml", reauthSSO(m))
+	})
+
+	t.Run("both subjects and both providers: SAML", func(t *testing.T) {
+		oh, cleanup := newOIDCHarness(t)
+		defer cleanup()
+		samlIdPFor(t, oh.harness)
+		oh.setSubjects(t, oh.staffID, "sso-staff", "sub-staff")
+		m := staff(oh.harness)
+		require.Equal(t, "saml", reauthSSO(m))
+	})
+
+	t.Run("SAML required: staff with an OIDC subject cannot sign in by OIDC, so it is not offered", func(t *testing.T) {
+		oh, cleanup := newOIDCHarness(t)
+		defer cleanup()
+		require.NoError(t, oh.adminSvc.SetBool(context.Background(), admin.KeySAMLEnabled, true))
+		oh.setSubjects(t, oh.staffID, "", "sub-staff")
+		m := staff(oh.harness)
+		require.Equal(t, []string{}, reauthMethods(t, m))
+		require.Equal(t, "", reauthSSO(m))
+		_, present := m["reauth_sso"]
+		require.False(t, present, "absent, not empty, when sso is not listed")
+	})
+
+	t.Run("SAML required: staff with both subjects is sent to SAML", func(t *testing.T) {
+		oh, cleanup := newOIDCHarness(t)
+		defer cleanup()
+		samlIdPFor(t, oh.harness)
+		require.NoError(t, oh.adminSvc.SetBool(context.Background(), admin.KeySAMLEnabled, true))
+		oh.setSubjects(t, oh.staffID, "sso-staff", "sub-staff")
+		m := staff(oh.harness)
+		require.Equal(t, []string{"sso"}, reauthMethods(t, m))
+		require.Equal(t, "saml", reauthSSO(m))
+	})
+
+	t.Run("SAML required: an administrator may still use OIDC", func(t *testing.T) {
+		oh, cleanup := newOIDCHarness(t)
+		defer cleanup()
+		require.NoError(t, oh.adminSvc.SetBool(context.Background(), admin.KeySAMLEnabled, true))
+		oh.setSubjects(t, oh.adminID, "", "sub-admin")
+		m := meBody(t, oh.sessionFor(t, oh.adminID, user.RoleAdmin))
+		require.Equal(t, "oidc", reauthSSO(m))
+	})
+
+	t.Run("no password and no provider up: no sso, no reauth_sso", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		h.setSubjects(t, h.staffID, "sso-staff", "sub-staff")
+		m := staff(h)
+		require.Equal(t, []string{}, reauthMethods(t, m))
+		_, present := m["reauth_sso"]
+		require.False(t, present)
+	})
+
+	t.Run("a password account has none", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		_, present := staff(h)["reauth_sso"]
+		require.False(t, present)
 	})
 }
 

@@ -525,6 +525,32 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	nameID := claims.Subject
 	email, displayName := samlIdentity(nameID, claims.Attributes)
 
+	// When the person was sent to the provider to prove who they are, the
+	// provider has to say it asked them just now, and it has to be the same
+	// person. Both are decided BEFORE the user is provisioned or updated: a
+	// refused re-authentication writes nothing, and the session the person
+	// already holds keeps its content (the browser keeps its cookie).
+	authnAt := auth.SAMLAuthnInstant(claims.Attributes)
+	if r.URL.RawQuery == samlReauthQuery {
+		if !auth.SSOFresh(authnAt, time.Now()) {
+			http.Redirect(w, r, "/login?error=reauth_not_proved", http.StatusSeeOther)
+			return
+		}
+		current, _ := s.sessions.Get(r, auth.SessionName)
+		held, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
+		if held.UserID != uuid.Nil {
+			known, err := s.users.GetBySAMLSubject(r.Context(), nameID)
+			switch {
+			case errors.Is(err, user.ErrNotFound) || (err == nil && known.ID != held.UserID):
+				http.Redirect(w, r, "/login?error=reauth_wrong_account", http.StatusSeeOther)
+				return
+			case err != nil:
+				handleError(w, err)
+				return
+			}
+		}
+	}
+
 	allowedDomains := s.adminSvc.AllowedEmailDomains(r.Context())
 	u, err := s.users.UpsertSAMLUser(r.Context(), nameID, email, displayName, allowedDomains)
 	if err != nil {
@@ -559,18 +585,14 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// When the person was sent to the provider to prove who they are, the
-	// provider has to say it asked them just now. Otherwise the sign-in is
-	// refused before it replaces anything: the session the person already holds
-	// stays exactly as it was.
-	authnAt := auth.SAMLAuthnInstant(claims.Attributes)
-	if r.URL.RawQuery == samlReauthQuery && !auth.SSOFresh(authnAt, time.Now()) {
-		http.Redirect(w, r, "/login?error=reauth_not_proved", http.StatusSeeOther)
-		return
-	}
-
 	// SAML authentication counts as MFA, except for a role that must use a
 	// passkey and was not given a passkey-grade assertion (#616c).
+	// AuthnInstant is mandatory in SAML, so an assertion without one is
+	// malformed and is read as now, as it always was: unlike OIDC's optional
+	// auth_time, "none" here is not a provider that merely says nothing.
+	if authnAt.IsZero() {
+		authnAt = time.Now()
+	}
 	to, err := s.signInSSO(w, r, u,
 		auth.SAMLAssertedMFA(claims.Attributes), auth.SAMLAssertedPasskey(claims.Attributes), authnAt)
 	if err != nil {
@@ -630,6 +652,14 @@ func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, 
 			sd.PasskeyOwed = owed.PasskeyOwed()
 			sd.PasskeyHeld = owed.PasskeyHeld()
 			sd.PendingUntil = auth.PendingDeadline(now, owed.PasskeyEnrol)
+			// A session pending for a second factor is stamped now, as the
+			// password step stamps it, whatever the provider said about when it
+			// last authenticated the person: the enrolment routes ask for a
+			// recent proof, and an hour-old provider session (the normal case)
+			// must not shut the person out of the only step left to them. It
+			// buys nothing else: the session can do nothing but enrol or
+			// verify, and once signed in it ages from here like any other.
+			sd.ProvedAt = now
 			to = "/login?sso_step=" + ssoStepCode(owed)
 		}
 	}

@@ -265,7 +265,7 @@ func TestMCPStreamable_MFAPendingSessionRefused(t *testing.T) {
 func TestMCPStreamable_ReportingUserCannotWrite(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	c := openStream(t, h, h.userKey)
+	c := openStream(t, h, h.asRequester)
 
 	reply := c.call(t, "create_ticket", map[string]any{"subject": "x", "category_id": h.catID.String()})
 	require.Equal(t, "this tool requires a staff or administrator account", toolText(t, reply))
@@ -299,7 +299,7 @@ func TestMCPStreamable_ActorIsTakenFromEachRequest(t *testing.T) {
 	resp, body := admin.rpc(t, "initialize", initializeParams)
 	require.Equal(t, http.StatusOK, resp.StatusCode, body)
 
-	reporting := as(h.userKey)
+	reporting := as(h.asRequester)
 	// A well-formed session id, as a client that was handed one would send.
 	reporting.header.Set("Mcp-Session-Id", "mcp-session-"+uuid.New().String())
 	require.Equal(t, "this tool requires a staff or administrator account",
@@ -325,9 +325,9 @@ func TestMCPStreamable_HiddenTicketAnswersLikeSSE(t *testing.T) {
 	require.NoError(t, err)
 
 	want := "not found: ticket " + tk.ID.String()
-	viaStream := toolText(t, openStream(t, h, h.userKey).call(t, "get_ticket", map[string]any{"id": tk.ID.String()}))
+	viaStream := toolText(t, openStream(t, h, h.asRequester).call(t, "get_ticket", map[string]any{"id": tk.ID.String()}))
 
-	sse := openMCP(t, h, h.userKey)
+	sse := openMCP(t, h, h.asRequester)
 	defer sse.closeBody()
 	viaSSE := toolText(t, sse.call(t, "get_ticket", map[string]any{"id": tk.ID.String()}))
 
@@ -336,7 +336,7 @@ func TestMCPStreamable_HiddenTicketAnswersLikeSSE(t *testing.T) {
 
 	missing := uuid.New().String()
 	require.Equal(t, "not found: ticket "+missing,
-		toolText(t, openStream(t, h, h.userKey).call(t, "get_ticket", map[string]any{"id": missing})))
+		toolText(t, openStream(t, h, h.asRequester).call(t, "get_ticket", map[string]any{"id": missing})))
 }
 
 // Pins the cross-site surface of /mcp (docs/DESIGN.md, "MCP Interface" ->

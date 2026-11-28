@@ -73,6 +73,15 @@ func (h *harness) sessionCookieFor(t *testing.T, sd auth.SessionData) string {
 	if sd.ProvedAt.IsZero() {
 		sd.ProvedAt = time.Now()
 	}
+	return h.legacySessionCookieFor(t, sd)
+}
+
+// legacySessionCookieFor is sessionCookieFor that writes the session exactly as
+// given: a zero ProvedAt stays zero, which is the session an install holds
+// after the upgrade that introduced ProvedAt (C-02). The unit tests cover that
+// shape; this lets a server-level test build it.
+func (h *harness) legacySessionCookieFor(t *testing.T, sd auth.SessionData) string {
+	t.Helper()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	sess, err := h.sessions.New(req, auth.SessionName)

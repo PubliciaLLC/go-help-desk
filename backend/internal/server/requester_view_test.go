@@ -100,7 +100,7 @@ func TestRequester_MCPHasNoReopenCount(t *testing.T) {
 
 	for _, tr := range mcpTransports {
 		t.Run(tr.name, func(t *testing.T) {
-			req := tr.open(t, h, h.userKey)
+			req := tr.open(t, h, h.asRequester)
 
 			got := req.call(t, "get_ticket", map[string]any{"id": tk.ID.String()})
 			require.Contains(t, got, "Printer", "the requester reads their own ticket: %s", got)
@@ -177,7 +177,7 @@ func TestRequester_GetsNoPauseFields(t *testing.T) {
 
 	for _, tr := range mcpTransports {
 		t.Run("MCP "+tr.name, func(t *testing.T) {
-			req := tr.open(t, h, h.userKey)
+			req := tr.open(t, h, h.asRequester)
 			got := req.call(t, "get_ticket", map[string]any{"id": tk.ID.String()})
 			require.Contains(t, got, "Printer", got)
 			require.NotContains(t, got, "sla_paused_seconds", "get_ticket")

@@ -174,7 +174,7 @@ func TestMCPSSE_SessionBoundToActor(t *testing.T) {
 
 	var mismatched string
 	t.Run("a different actor is refused", func(t *testing.T) {
-		for name, tok := range map[string]string{"admin": h.adminKey, "reporting user": h.userKey} {
+		for name, tok := range map[string]string{"admin": h.adminKey, "reporting user (session)": h.asRequester} {
 			mismatched = refusedBody(t, ping(t, owner.messageURL, tok))
 			require.NotEmpty(t, mismatched, name)
 		}

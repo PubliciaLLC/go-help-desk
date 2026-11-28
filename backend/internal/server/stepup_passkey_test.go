@@ -12,10 +12,13 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// C-02. The passkey halves cannot run a WebAuthn ceremony in this suite, so the
-// two session steps are pinned directly.
+// C-02, helper level. These pin the two pure session steps (what the session
+// looks like after an assertion, and after a registration); the handlers that
+// call them are exercised end to end, with a software authenticator, in
+// stepup_passkey_handler_test.go. A pass here says nothing about whether the
+// handlers still call the helpers.
 
-func TestProvedAt_PasskeySteps(t *testing.T) {
+func TestProvedAt_PasskeyStepsHelperLevel(t *testing.T) {
 	stale := time.Now().Add(-20 * time.Minute)
 	prev := auth.SessionData{
 		UserID: uuid.New(), Role: user.RoleStaff, ProvedAt: stale, PasskeyOwed: true, PasskeyHeld: true,

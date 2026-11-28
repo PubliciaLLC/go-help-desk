@@ -54,6 +54,7 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 	// the dialog a session's holder is shown (C-02).
 	if a.Machine {
 		v.ReauthMethods = nil
+		v.ReauthSSO = ""
 		v.NeedsBackupFactor = false
 	}
 	JSON(w, http.StatusOK, v)
@@ -78,6 +79,10 @@ type meUser struct {
 	// is sent as [] (the dialog says there is no way) while a machine
 	// credential, which has nothing to prove, gets no field at all.
 	ReauthMethods *[]string `json:"reauth_methods,omitempty"`
+	// ReauthSSO is the provider "sso" in ReauthMethods means: "oidc" or "saml".
+	// Present only when "sso" is listed, so the dialog never has to guess which
+	// login route to send the person to.
+	ReauthSSO string `json:"reauth_sso,omitempty"`
 	// NeedsBackupFactor: an administrator with no password, no authenticator and
 	// no passkey, who could not confirm it is them if the identity provider
 	// were unavailable. The Account page tells them to add one.
@@ -126,8 +131,9 @@ func (s *Server) meView(ctx context.Context, u user.User) meUser {
 		User:               u,
 		AttachmentMaxBytes: s.attachmentMaxBytes(ctx),
 	}
-	methods, noFactor := s.reauthMethods(ctx, u)
+	methods, sso, noFactor := s.reauthMethods(ctx, u)
 	v.ReauthMethods = &methods
+	v.ReauthSSO = sso
 	v.NeedsBackupFactor = u.Role == user.RoleAdmin && u.PasswordHash == "" && noFactor
 	v.CanChooseItem = s.levelsOf(ctx, catalogue.WhoOfRole(u.Role)).Items
 	if u.Role != user.RoleUser {
@@ -317,8 +323,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		Role:           a.Role,
 		MFAPassed:      a.MFAPassed,
 		FactorVerified: a.FactorVerified,
-		// The current password was just checked: a proof (C-02).
-		ProvedAt: time.Now(),
+		// The current password was just checked: a proof (C-02), where sign-in
+		// would accept that password. Where it would not (SAML is required
+		// for this role) the password is no more a proof here than at POST
+		// /me/reauth, and the earlier one is carried.
+		ProvedAt: provedByPassword(u, s.adminSvc.SAMLEnabled(r.Context()), prev.ProvedAt, time.Now()),
 		// Carried, or a session that owes a passkey could change its password
 		// and then pass MFA with a TOTP code (#616c).
 		PasskeyOwed: owedPasskey,
@@ -338,6 +347,15 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// provedByPassword is the ProvedAt after a correct password: now where sign-in
+// would accept a password for the account, otherwise the earlier value.
+func provedByPassword(u user.User, samlEnabled bool, earlier, now time.Time) time.Time {
+	if user.IsLocalAuthAllowed(u, samlEnabled) {
+		return now
+	}
+	return earlier
 }
 
 // POST /api/v1/me/mfa/enroll

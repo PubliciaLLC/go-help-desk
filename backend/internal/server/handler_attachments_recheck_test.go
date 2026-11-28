@@ -189,7 +189,7 @@ func TestRecheckReputation_ACustomerCannotSpendTheAllowance(t *testing.T) {
 	attID := rig.attach(t, tk, "sample.exe.zip")
 	rig.seed(t, cleanRecheckVerdict(), 30*recheckDay)
 
-	res, body := rig.recheck(t, h.userKey, tk, attID)
+	res, body := rig.recheck(t, h.asRequester, tk, attID)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "%s", body)
 	require.Equal(t, int64(0), rig.hits.Load())
 }

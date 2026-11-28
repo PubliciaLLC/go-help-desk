@@ -69,7 +69,7 @@ func TestMCP_ListTickets_AwaitingReply(t *testing.T) {
 		t.Run(tr.name, func(t *testing.T) {
 			staff := tr.open(t, h, h.apiKey)
 			admin := tr.open(t, h, h.adminKey)
-			user := tr.open(t, h, h.userKey)
+			user := tr.open(t, h, h.asRequester)
 
 			for _, who := range []struct {
 				as string

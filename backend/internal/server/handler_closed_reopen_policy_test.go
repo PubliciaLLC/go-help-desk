@@ -285,7 +285,7 @@ func TestClosedReopenPolicy_OverMCP(t *testing.T) {
 	defer staff.closeBody()
 	adm := openMCP(t, h, h.adminKey)
 	defer adm.closeBody()
-	rep := openMCP(t, h, h.userKey)
+	rep := openMCP(t, h, h.asRequester)
 	defer rep.closeBody()
 
 	move := func(c *mcpConn, id string) string {

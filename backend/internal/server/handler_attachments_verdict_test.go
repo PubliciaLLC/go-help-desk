@@ -144,7 +144,7 @@ func TestListAttachments_ACustomerRenderSpendsNoLookup(t *testing.T) {
 	tk := rig.ticketFor(t, h.userID)
 	rig.attach(t, tk, "sample.exe.zip")
 
-	got := rig.list(t, h.userKey, tk)
+	got := rig.list(t, h.asRequester, tk)
 	require.Len(t, got, 1)
 	require.Nil(t, got[0].Reputation)
 	require.NotNil(t, got[0].ReputationURL)

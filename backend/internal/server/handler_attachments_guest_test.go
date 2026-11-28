@@ -83,7 +83,7 @@ func TestUploadAttachment_ReporterRefusedOnTheirOwnClosedTicket(t *testing.T) {
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 	require.NoError(t, h.ticketSvc.Close(ctx, tk.ID, staff))
 
-	res := uploadAttachmentAs(t, h, h.userKey, tk.ID.String(), "shot.txt", []byte("log"))
+	res := uploadAttachmentAs(t, h, h.asRequester, tk.ID.String(), "shot.txt", []byte("log"))
 	defer res.Body.Close()
 	require.Equal(t, http.StatusConflict, res.StatusCode,
 		"a reply to this ticket is already refused (#315); an attachment must be too")
@@ -123,7 +123,7 @@ func TestUploadAttachment_ReporterStillRefusedOnSomeoneElsesTicket(t *testing.T)
 	})
 	require.NoError(t, err)
 
-	res := uploadAttachmentAs(t, h, h.userKey, tk.ID.String(), "shot.txt", []byte("log"))
+	res := uploadAttachmentAs(t, h, h.asRequester, tk.ID.String(), "shot.txt", []byte("log"))
 	defer res.Body.Close()
 	// Not 403: see #174. A ticket this reporter cannot see answers the same
 	// as one that does not exist.

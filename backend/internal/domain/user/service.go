@@ -900,6 +900,13 @@ func (s *Service) UpsertFederatedUser(
 	)
 }
 
+// GetBySAMLSubject returns the live account bound to a SAML NameID, or
+// ErrNotFound. Like GetByOIDCSubject it reads nothing else, so a caller can ask
+// who a sign-in would be before UpsertSAMLUser provisions or updates anything.
+func (s *Service) GetBySAMLSubject(ctx context.Context, subject string) (User, error) {
+	return s.store.GetBySAMLSubject(ctx, strings.TrimSpace(subject))
+}
+
 // GetByOIDCSubject returns the live account bound to an OIDC subject, or
 // ErrNotFound. It reads and writes nothing else, so a caller can ask who a
 // sign-in would be before UpsertOIDCUser provisions or adopts anything.
