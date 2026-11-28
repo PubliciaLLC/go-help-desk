@@ -170,9 +170,10 @@ services:
       # Behind a reverse proxy: its address, so visitors are told apart by
       # X-Forwarded-For. Empty trusts no header. See .env.example.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
-      # Authenticated writes and MCP calls per account per minute; 0 is off.
+      # Authenticated writes and MCP calls per minute, in two budgets per
+      # account (session; all keys and OAuth connections); 0 is off.
       ACTOR_RATE_LIMIT_PER_MINUTE: ${ACTOR_RATE_LIMIT_PER_MINUTE:-300}
-      # Optional: first-run setup then needs this token. See .env.example.
+      # Reserved: nothing reads it yet. See .env.example.
       SETUP_TOKEN: ${SETUP_TOKEN:-}
       CLAMAV_ADDR: ${CLAMAV_ADDR:-}
       # Optional — set in .env to enable email notifications

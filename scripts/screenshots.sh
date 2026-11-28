@@ -553,6 +553,7 @@ start_server() {
     export SMTP_PORT="$smtp_port"
     export SMTP_FROM=helpdesk@example.com
     export AUTH_RATE_LIMIT_PER_MINUTE=0
+    export ACTOR_RATE_LIMIT_PER_MINUTE=0
     export GHD_ALLOW_ZERO_AUTH_THROTTLE=1
     export AUTH_THROTTLE_DELAY=0
     export LOG_LEVEL=info
