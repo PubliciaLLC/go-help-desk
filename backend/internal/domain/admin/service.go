@@ -348,6 +348,79 @@ func (s *Service) TicketPrefix(ctx context.Context) string {
 	return v
 }
 
+// ManyGetter is what a Store implements to read several settings in one
+// statement (Service.Snapshot). It is optional, as SPPairStore is: a Store
+// without it is read key by key. The map holds the keys that have a row and
+// only those.
+type ManyGetter interface {
+	GetMany(ctx context.Context, keys []string) (map[string][]byte, error)
+}
+
+// Snapshot is a handful of settings read together, for the caller that asks the
+// same few questions many times in one request (the request viewer). It answers
+// exactly as the Service's own readers do: a key with no row, or one that does
+// not parse, is off. It satisfies catalogue.Settings.
+//
+// A key the snapshot was not asked for is read from the store on demand, so a
+// forgotten key costs a read and is never wrongly answered "off".
+type Snapshot struct {
+	svc  *Service
+	vals map[string][]byte // every key asked for; a key with no row maps to nil
+}
+
+// Snapshot reads keys in one statement when the store can (ManyGetter), else
+// one read per key. A batch that fails is an error; it is not "every setting is
+// off". On the per-key path a failed read is "off", as Service.GetBool's
+// callers treat it everywhere else.
+func (s *Service) Snapshot(ctx context.Context, keys ...string) (Snapshot, error) {
+	vals := make(map[string][]byte, len(keys))
+	if mg, ok := s.store.(ManyGetter); ok {
+		got, err := mg.GetMany(ctx, keys)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("reading settings: %w", err)
+		}
+		for _, k := range keys {
+			vals[k] = got[k]
+		}
+		return Snapshot{svc: s, vals: vals}, nil
+	}
+	for _, k := range keys {
+		raw, err := s.store.Get(ctx, k)
+		if err != nil {
+			raw = nil
+		}
+		vals[k] = raw
+	}
+	return Snapshot{svc: s, vals: vals}, nil
+}
+
+func (n Snapshot) bool(ctx context.Context, key string) bool {
+	raw, asked := n.vals[key]
+	if !asked {
+		v, _ := n.svc.GetBool(ctx, key)
+		return v
+	}
+	var v bool
+	if raw == nil || json.Unmarshal(raw, &v) != nil {
+		return false
+	}
+	return v
+}
+
+// GuestSubmissionEnabled, GuestsShowTypes, GuestsShowItems and UsersShowItems
+// are the stored values catalogue.VisibleLevels combines.
+func (n Snapshot) GuestSubmissionEnabled(ctx context.Context) bool {
+	return n.bool(ctx, KeyGuestSubmissionEnabled)
+}
+func (n Snapshot) GuestsShowTypes(ctx context.Context) bool { return n.bool(ctx, KeyGuestsShowTypes) }
+func (n Snapshot) GuestsShowItems(ctx context.Context) bool { return n.bool(ctx, KeyGuestsShowItems) }
+func (n Snapshot) UsersShowItems(ctx context.Context) bool  { return n.bool(ctx, KeyUsersShowItems) }
+
+// TicketScopeEnforced is Service.TicketScopeEnforced from the snapshot.
+func (n Snapshot) TicketScopeEnforced(ctx context.Context) bool {
+	return n.bool(ctx, KeyTicketScopeEnforced)
+}
+
 // TicketScopeEnforced reports whether staff ticket visibility is limited to
 // their group scope.
 //

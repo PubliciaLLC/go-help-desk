@@ -1,0 +1,62 @@
+package viewer_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
+)
+
+func TestKindOfRole(t *testing.T) {
+	cases := []struct {
+		name          string
+		role          user.Role
+		fullySignedIn bool
+		want          viewer.Kind
+	}{
+		{"admin", user.RoleAdmin, true, viewer.Admin},
+		{"staff", user.RoleStaff, true, viewer.Staff},
+		{"user", user.RoleUser, true, viewer.Requester},
+		{"unrecognised role is a requester", user.Role("auditor"), true, viewer.Requester},
+		{"empty role is a requester", user.Role(""), true, viewer.Requester},
+		{"half-signed-in admin is a requester", user.RoleAdmin, false, viewer.Requester},
+		{"half-signed-in staff is a requester", user.RoleStaff, false, viewer.Requester},
+		{"half-signed-in user is a requester", user.RoleUser, false, viewer.Requester},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, viewer.KindOfRole(tc.role, tc.fullySignedIn))
+		})
+	}
+}
+
+func TestViewer_ZeroValueIsAnonymous(t *testing.T) {
+	var v viewer.Viewer
+	require.Equal(t, viewer.Anonymous, v.Kind)
+	require.False(t, v.IsStaff())
+	require.Equal(t, catalogue.Unknown, v.Who())
+	require.Equal(t, catalogue.Levels{}, v.Levels)
+}
+
+func TestViewer_IsStaffAndWho(t *testing.T) {
+	cases := []struct {
+		kind  viewer.Kind
+		staff bool
+		who   catalogue.Who
+	}{
+		{viewer.Anonymous, false, catalogue.Unknown},
+		{viewer.Guest, false, catalogue.Guest},
+		{viewer.Requester, false, catalogue.Requester},
+		{viewer.Staff, true, catalogue.Staff},
+		{viewer.Admin, true, catalogue.Staff},
+		{viewer.Kind(99), false, catalogue.Unknown}, // a kind nobody defined sees the least
+	}
+	for _, tc := range cases {
+		v := viewer.Viewer{Kind: tc.kind}
+		require.Equal(t, tc.staff, v.IsStaff(), "kind %d", tc.kind)
+		require.Equal(t, tc.who, v.Who(), "kind %d", tc.kind)
+	}
+}

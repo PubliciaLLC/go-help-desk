@@ -1,0 +1,210 @@
+package capability
+
+// Table is what each persona gets for each capability: DESIGN.md's capability
+// table, row for row, one rule per persona in the order Anonymous, Guest,
+// Requester, CC, Staff, Admin.
+//
+// Where a row says "no tool" the persona's reach is by REST only, a declared
+// narrowing whose reason is in Why. A tool is recorded only for the personas that
+// can hold an MCP session (requester and above) and only where the cell is
+// reachable.
+//
+// The step-up a row needs (the "reauth" column of routePolicy) and the machine
+// scope a REST route needs are not here: routePolicy owns the first and the
+// route's group the second.
+var Table = buildTable()
+
+// cell is one persona's cell as a row is written, before the row's tool and
+// reasons are spread over it.
+type cell struct {
+	c    Cell
+	gate string
+	msg  string
+}
+
+var (
+	y     = cell{c: Allowed}
+	no    = cell{c: Refused}
+	own   = cell{c: Own}
+	scope = cell{c: InScope}
+	sess  = cell{c: SessionOnly}
+	na    = cell{c: NoSuchDoor}
+)
+
+// set is a cell open while the setting is on.
+func set(key string) cell { return cell{c: Gated, gate: key} }
+
+// refuse is a refusal with the words the caller is told.
+func refuse(msg string) cell { return cell{c: Refused, msg: msg} }
+
+func reachable(c Cell) bool {
+	switch c {
+	case Allowed, Own, InScope, SessionOnly, Gated:
+		return true
+	}
+	return false
+}
+
+// row spreads a row's tool and reason over its six cells. The tool goes only on
+// the personas that can hold an MCP session; the reason goes on every cell that
+// has to give one, which the table's test checks.
+func row(tool, why string, anon, guest, req, cc, staff, admin cell) [6]Rule {
+	var out [6]Rule
+	for i, c := range [6]cell{anon, guest, req, cc, staff, admin} {
+		r := Rule{Cell: c.c, Gate: c.gate, Msg: c.msg}
+		if Persona(i) >= Requester && reachable(c.c) {
+			r.MCP = tool
+		}
+		sensitive := Persona(i) == Staff || Persona(i) == Admin
+		if c.c == Gated || ((c.c == Refused || c.c == SessionOnly) && sensitive) || (r.MCP == "" && Persona(i) >= Requester && reachable(c.c)) {
+			r.Why = why
+		}
+		out[i] = r
+	}
+	return out
+}
+
+func buildTable() map[Cap][6]Rule {
+	const (
+		// The settings gates, so a typo is one place.
+		guestSubmission = "guest_submission_enabled"
+		guestsTypes     = "guests_show_types"
+		guestsItems     = "guests_show_items"
+		usersItems      = "users_show_items"
+		guestAttach     = "guest_attachments_enabled"
+		reopenPolicy    = "closed_reopen_policy"
+		availableRoles  = "available_queue_roles"
+		mcpEnabled      = "mcp_enabled"
+
+		staffOnlyScreen = "a staff web screen; no MCP tool is declared for it"
+		adminConsole    = "the administration console is administrators only (RequireRole); no MCP tool"
+		sessionAction   = "a person's own action: a machine credential is refused (DenyMachineCredentials), so there is no tool"
+	)
+
+	return map[Cap][6]Rule{
+		// ---- catalogue
+		CatalogueCategories: row("list_categories", "the tree is open to a guest only while guest submission is on (TreeFor); a machine credential needs tickets:read (catalogueScope)",
+			set(guestSubmission), y, y, y, y, y),
+		CatalogueTypes: row("list_categories", "Viewer.Levels: a guest sees types while guest submission and guests_show_types are on",
+			set(guestsTypes), set(guestsTypes), y, y, y, y),
+		CatalogueItems: row("list_categories", "Viewer.Levels: a guest sees items under guests_show_items, a registered requester under users_show_items",
+			set(guestsItems), set(guestsItems), set(usersItems), set(usersItems), y, y),
+		CatalogueArchived: row("list_categories", "",
+			no, no, no, no, y, y),
+
+		// ---- custom fields
+		FieldsForm: row("list_ticket_fields", "",
+			no, y, y, no, y, y),
+		FieldsValuesRead: row("get_ticket", "",
+			no, no, own, own, scope, y),
+		FieldsValuesWrite: row("", "field values are edited on the staff ticket screen; no MCP tool is declared for it",
+			no, no, no, no, scope, y),
+		FieldsValuesAtCreate: row("create_ticket", "",
+			na, y, y, na, y, y),
+
+		// ---- reading a ticket
+		TicketRead:              row("get_ticket", "", no, own, own, own, scope, y),
+		TicketStaffView:         row("get_ticket", "", no, no, no, no, y, y),
+		TicketInternalNotesRead: row("get_ticket", "", no, no, no, no, y, y),
+		TicketLinksRead:         row("get_ticket", "", no, no, no, no, scope, y),
+		TicketLinksWrite:        row("", "linking tickets is a staff screen; no MCP tool is declared for it", no, no, no, no, y, y),
+
+		// ---- creating
+		TicketCreate:         row("create_ticket", "", na, y, y, na, y, y),
+		TicketCreateType:     row("create_ticket", "a guest picks a type only where guests_show_types is on, else the choice is ignored", na, set(guestsTypes), y, na, y, y),
+		TicketCreateItem:     row("create_ticket", "an item is taken from a guest under guests_show_items and from a requester under users_show_items, else ignored or warned", na, set(guestsItems), set(usersItems), na, y, y),
+		TicketCreatePriority: row("create_ticket", "", na, no, no, na, y, y),
+		TicketCreateOnBehalf: row("create_ticket", "", na, no, no, na, y, y),
+		TicketCreatePhone: row("", "a phone filing is a human channel on behalf of a caller: a machine credential gets 400 bad_request (an input refusal), so no tool",
+			na, no, no, na, y, y),
+
+		// ---- replying
+		TicketReplyPublic:   row("add_reply", "", no, y, own, y, scope, y),
+		TicketReplyInternal: row("add_reply", "", no, no, no, no, y, y),
+		TicketReplySilent:   row("", "silent is a web option; add_reply has no argument for it", no, no, no, no, y, y),
+		TicketAttach: row("", "uploads go through the web form and REST; MCP only reads attachments (download-only)",
+			no, set(guestAttach), own, y, scope, y),
+		TicketAttachmentsRead: row("list_attachments", "", no, no, own, own, scope, y),
+		TicketReputationRecheck: row("", "re-running an attachment's reputation check is a session action (C-18)",
+			no, no, no, no, sess, sess),
+		TicketFollowUp: row("create_follow_up", "", no, y, own, no, scope, y),
+
+		// ---- changing a ticket
+		TicketAssign:  row("assign_ticket", "", no, no, no, no, scope, y),
+		TicketStatus:  row("update_ticket_status", "", no, no, no, no, scope, y),
+		TicketResolve: row("update_ticket_status", "", no, no, no, no, scope, y),
+		TicketClose:   row("update_ticket_status", "recorded decision: only administrators close tickets; Service.Close itself is unauthorised because the auto-close scheduler has no actor", no, no, no, no, refuse("only admins can close tickets"), y),
+		TicketReopenClosed: row("update_ticket_status", "closed_reopen_policy decides whether staff may reopen a closed ticket; CanForceReopen enforces it",
+			no, no, refuse("users cannot directly reopen tickets"), no, set(reopenPolicy), set(reopenPolicy)),
+		TicketPriority:   row("", "priority is changed on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, no, no, no, scope, y),
+		TicketReclassify: row("", "reclassifying is done on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, no, no, no, scope, y),
+		TicketTags:       row("", staffOnlyScreen, no, no, no, no, scope, y),
+		TicketHistory: row("", "the change diff follows staff_can_view_ticket_change_history; no MCP tool is declared for it",
+			no, no, no, no, scope, y),
+		TicketAudit: row("", "follow entries follow staff_can_view_follow_audit; no MCP tool is declared for it",
+			no, no, no, no, scope, y),
+		TicketFollowersRead: row("", staffOnlyScreen, no, no, no, no, scope, y),
+		TicketFollow:        row("", sessionAction, no, no, no, no, sess, sess),
+		TicketFollowersWrite: row("", sessionAction,
+			no, no, no, no, sess, sess),
+		TicketCannedResponses: row("", staffOnlyScreen, no, no, no, no, y, y),
+		TicketCCsAccountState: row("", "the account state of a CC is shown to a person on the staff screen only (planned, #696)",
+			no, no, no, no, sess, sess),
+
+		// ---- lists
+		ListOwn:             row("list_tickets", "", no, na, y, y, y, y),
+		ListQueues:          row("list_tickets", "", no, no, no, no, y, y),
+		ListAvailable:       row("list_tickets", "available_queue_roles names the roles that may open the Available queue; administrators always may", no, no, no, no, set(availableRoles), y),
+		ListAll:             row("list_tickets", "the all-tickets queue is administrators only: a scoped staff member sees their scope, an unscoped one their queues", no, no, no, no, no, y),
+		ListGroupNotMember:  row("list_tickets", "with scope enforced, a group a staff member does not belong to is not theirs to list; administrators may", no, no, no, no, no, y),
+		ListRequesterSearch: row("list_tickets", "", no, no, no, no, y, y),
+		ListReporterID:      row("list_tickets", "", no, no, no, no, y, y),
+		ListDefaultScope:    row("list_tickets", "", na, na, own, own, y, y),
+		ListPaging:          row("list_tickets", "", na, na, y, y, y, y),
+
+		TextDefaultFormat: row("all", "", na, na, y, y, y, y),
+
+		// ---- counts, dashboards, people
+		StatusesCounts:  row("list_statuses", "", no, no, own, own, y, y),
+		Dashboard:       row("", "the landing page is a web screen; no MCP tool is declared for it", no, no, own, own, y, y),
+		ReportsKPI:      row("", staffOnlyScreen, no, no, no, no, y, y),
+		PeopleStaffList: row("", staffOnlyScreen, no, no, no, no, y, y),
+		PeopleLookup:    row("", sessionAction, no, no, no, no, sess, sess),
+
+		// ---- me and the account
+		MeRead: row("", "GET /me is the identity a client reads for itself, shaped by who it is; not an MCP tool",
+			no, no, y, y, y, y),
+		AccountAPIKeysListRevoke: row("", sessionAction, no, no, sess, no, sess, sess),
+		AccountAPIKeysScopes:     row("", sessionAction, no, no, no, no, sess, sess),
+		AccountAPIKeysCreate: row("", "creating a key is a session action behind step-up, and for staff behind staff_can_create_api_keys; a requester owns no key (C-03)",
+			no, no, no, no, sess, sess),
+		AccountSecurity:         row("", sessionAction, no, no, sess, sess, sess, sess),
+		AccountReauth:           row("", sessionAction, no, no, sess, sess, sess, sess),
+		AccountSessionsRevoke:   row("", sessionAction, no, no, sess, sess, sess, sess),
+		AccountAppearance:       row("", sessionAction, no, no, sess, sess, sess, sess),
+		AccountEmailPreferences: row("", sessionAction, no, no, no, no, sess, sess),
+
+		// ---- administration
+		AdminSettingsRead: row("", adminConsole, no, no, no, no, no, y),
+		AdminSettingsWrite: row("", "no key writes settings (C-04): a session, with step-up for the settings that need it",
+			no, no, no, no, no, sess),
+		AdminSSOWrite:          row("", "SAML and OIDC are configured by a session behind step-up", no, no, no, no, no, sess),
+		AdminWebhooksRead:      row("", adminConsole, no, no, no, no, no, y),
+		AdminWebhooksCreate:    row("", "a new webhook URL is approved by a person behind step-up", no, no, no, no, no, sess),
+		AdminWebhooksUpdate:    row("", "changing a webhook URL or re-enabling it is a person behind step-up", no, no, no, no, no, sess),
+		AdminWebhooksReapprove: row("", "re-approving a webhook is a person behind step-up", no, no, no, no, no, sess),
+		AdminWebhooksDelete:    row("", adminConsole, no, no, no, no, no, y),
+		AdminWebhooksRedeliver: row("", adminConsole, no, no, no, no, no, y),
+		AdminCredentials:       row("", adminConsole, no, no, no, no, no, y),
+		AdminCredentialsSession: row("", "creating or rotating a key and deleting an OAuth client are session actions behind step-up",
+			no, no, no, no, no, sess),
+		AdminUsers: row("", adminConsole, no, no, no, no, no, y),
+		AdminUsersWrite: row("", "every write to a user is a session action (users:write is not offered to keys)",
+			no, no, no, no, no, sess),
+		AdminOther: row("", adminConsole, no, no, no, no, no, y),
+
+		// ---- MCP itself
+		MCPUse:       row("all", "the MCP endpoint answers 404 when mcp_enabled is off", no, no, set(mcpEnabled), set(mcpEnabled), set(mcpEnabled), set(mcpEnabled)),
+		MCPToolsList: row("tools/list", "", no, no, y, y, y, y),
+	}
+}

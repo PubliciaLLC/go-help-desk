@@ -15,7 +15,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 )
 
-// Store implements admin.Store and admin.SPPairStore.
+// Store implements admin.Store, admin.ManyGetter and admin.SPPairStore.
 type Store struct {
 	q  *dbgen.Queries
 	db *sql.DB // nil: SetSAMLSPPair runs on q without a transaction of its own
@@ -39,6 +39,20 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 		return nil, fmt.Errorf("getting setting %q: %w", key, err)
 	}
 	return row, nil
+}
+
+// GetMany reads several settings in one statement. A key with no row is not in
+// the map.
+func (s *Store) GetMany(ctx context.Context, keys []string) (map[string][]byte, error) {
+	rows, err := s.q.GetSettingsByKeys(ctx, keys)
+	if err != nil {
+		return nil, fmt.Errorf("getting settings: %w", err)
+	}
+	out := make(map[string][]byte, len(rows))
+	for _, r := range rows {
+		out[r.Key] = []byte(r.Value)
+	}
+	return out, nil
 }
 
 func (s *Store) Set(ctx context.Context, key string, value []byte) error {

@@ -15,3 +15,8 @@ WHERE settings.value = '""'::jsonb;
 
 -- name: ListSettings :many
 SELECT key, value FROM settings ORDER BY key;
+
+-- name: GetSettingsByKeys :many
+-- The request viewer reads the few settings it needs in one statement
+-- (admin.Service.Snapshot). Keys with no row are simply absent from the result.
+SELECT key, value FROM settings WHERE key = ANY(sqlc.arg('keys')::text[]);

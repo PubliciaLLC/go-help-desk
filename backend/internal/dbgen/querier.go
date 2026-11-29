@@ -662,6 +662,9 @@ type Querier interface {
 	// authority left being carried rather than looked up.
 	GetSession(ctx context.Context, id string) (GetSessionRow, error)
 	GetSetting(ctx context.Context, key string) (json.RawMessage, error)
+	// The request viewer reads the few settings it needs in one statement
+	// (admin.Service.Snapshot). Keys with no row are simply absent from the result.
+	GetSettingsByKeys(ctx context.Context, keys []string) ([]Setting, error)
 	// Site icon (#708): one row of metadata and up to eight files (master.png and
 	// the seven the server generates). See domain/siteicon.
 	GetSiteIcon(ctx context.Context) (GetSiteIconRow, error)

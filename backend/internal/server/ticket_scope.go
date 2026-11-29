@@ -12,6 +12,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -82,8 +83,10 @@ func (s *Server) CanViewTicket(ctx context.Context, a *authmw.Actor, t ticket.Ti
 	if err != nil {
 		return false, err
 	}
-	actor := ticket.Actor{UserID: &a.UserID, Role: a.Role}
-	return ticket.CanView(t, actor, scope), nil
+	// Compile-keeping until the request viewer replaces this method (WP-A2).
+	scope.Enforced = true
+	v := viewer.Viewer{Kind: viewer.KindOfRole(a.Role, true), UserID: a.UserID, Scope: scope}
+	return ticket.CanView(t, v), nil
 }
 
 // canViewTicket is the request-shaped wrapper used by the HTTP handlers.

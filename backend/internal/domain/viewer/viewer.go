@@ -1,0 +1,118 @@
+// Package viewer holds the one answer to "who is asking": the Viewer, built
+// once per request, and the kinds of caller it can be. Every rule about what a
+// caller may see or do reads it and none re-derives it from a role string, so a
+// surface that forgets cannot be told apart from a surface that is wrong.
+//
+// The zero Viewer is Anonymous and sees the least. A caller that forgot to build
+// one fails closed.
+package viewer
+
+import (
+	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+)
+
+// Kind is what sort of caller this is.
+type Kind int
+
+const (
+	Anonymous Kind = iota // zero value; sees least
+	Guest                 // a guest link token, or the public guest form's caller on the catalogue
+	Requester             // user role, unrecognised roles, sessions not fully signed in
+	Staff
+	Admin
+)
+
+// There is no CC kind: whether a requester is a CC is a per-ticket party, not a
+// property of the caller (see capability.Party).
+
+// Via is the door a request came through.
+type Via string
+
+const (
+	ViaWeb    Via = "web"
+	ViaAPI    Via = "api"
+	ViaMCP    Via = "mcp"
+	ViaGuest  Via = "guest"
+	ViaSystem Via = "system"
+	ViaCLI    Via = "cli"
+)
+
+// CredentialKind is what the caller proved who they are with.
+type CredentialKind string
+
+const (
+	CredentialNone        CredentialKind = ""
+	CredentialSession     CredentialKind = "session"
+	CredentialAPIKey      CredentialKind = "api_key"
+	CredentialOAuthClient CredentialKind = "oauth_client"
+	CredentialOAuthToken  CredentialKind = "oauth_token"
+)
+
+// ScopeRule is one Category/Type pair a group handles. A nil TypeID is a
+// category-level scope covering every type beneath it.
+type ScopeRule struct {
+	CategoryID uuid.UUID
+	TypeID     *uuid.UUID
+}
+
+// Scope is what a staff member's group membership grants them (DESIGN.md,
+// "Groups & Scope": scope comes only from group membership).
+//
+// Enforced says whether the instance limits staff to it at all
+// (ticket_scope_enforced). Off, which is how every release before enforcement
+// behaved, staff see every ticket and GroupIDs and Scopes are not loaded.
+type Scope struct {
+	Enforced bool
+	GroupIDs []uuid.UUID
+	Scopes   []ScopeRule // field name kept from ticket.StaffScope
+}
+
+// Viewer is the caller of one request.
+type Viewer struct {
+	Kind          Kind
+	UserID        uuid.UUID // uuid.Nil for Anonymous and Guest
+	GuestTicketID uuid.UUID // the one ticket a guest token opens
+	Levels        catalogue.Levels
+	Scope         Scope
+	Via           Via
+	Credential    CredentialKind
+	CredentialID  uuid.UUID
+	Machine       bool // acting through a key, an OAuth client or a token, not a web session
+	Scopes        []string
+}
+
+// IsStaff reports whether the caller is staff or an administrator.
+func (v Viewer) IsStaff() bool { return v.Kind == Staff || v.Kind == Admin }
+
+// Who is the caller as the catalogue rule knows it. A kind nobody defined is
+// Unknown, which sees nothing below the category.
+func (v Viewer) Who() catalogue.Who {
+	switch v.Kind {
+	case Staff, Admin:
+		return catalogue.Staff
+	case Requester:
+		return catalogue.Requester
+	case Guest:
+		return catalogue.Guest
+	}
+	return catalogue.Unknown
+}
+
+// KindOfRole maps an account's role to a Kind. A role nobody recognises is a
+// Requester, and so is any session that is not fully signed in (MFA owed, or a
+// password change owed): a half-signed-in administrator holds no authority yet.
+func KindOfRole(role user.Role, fullySignedIn bool) Kind {
+	if !fullySignedIn {
+		return Requester
+	}
+	switch role {
+	case user.RoleAdmin:
+		return Admin
+	case user.RoleStaff:
+		return Staff
+	}
+	return Requester
+}
