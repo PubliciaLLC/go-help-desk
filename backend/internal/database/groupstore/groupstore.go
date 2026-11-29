@@ -120,6 +120,31 @@ func (s *Store) ListGroupsForUser(ctx context.Context, userID uuid.UUID) ([]grou
 	return out, nil
 }
 
+// StaffScopeForUser is group.ScopeLoader: every group the user belongs to and
+// every Category/Type pair those groups cover, in one statement.
+func (s *Store) StaffScopeForUser(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, []group.GroupScope, error) {
+	rows, err := s.q.StaffScopeForUser(ctx, userID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("loading staff scope: %w", err)
+	}
+	var ids []uuid.UUID
+	var rules []group.GroupScope
+	for _, r := range rows {
+		// Rows come ordered by group, so a group is new when its id changes.
+		if len(ids) == 0 || ids[len(ids)-1] != r.GroupID {
+			ids = append(ids, r.GroupID)
+		}
+		if r.CategoryID.Valid { // a group that covers nothing joins to NULL
+			rules = append(rules, group.GroupScope{
+				GroupID:    r.GroupID,
+				CategoryID: r.CategoryID.UUID,
+				TypeID:     database.UUIDPtr(r.TypeID),
+			})
+		}
+	}
+	return ids, rules, nil
+}
+
 func (s *Store) AddScope(ctx context.Context, sc group.GroupScope) error {
 	err := s.q.AddGroupScope(ctx, dbgen.AddGroupScopeParams{
 		GroupID:    sc.GroupID,

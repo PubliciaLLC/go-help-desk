@@ -986,6 +986,10 @@ var probeIgnored = []string{
 	// Answers 503 when the instance has no passkey service (#494); says
 	// nothing about who may call the route.
 	"Server).requirePasskeys",
+	// Builds the request's viewer (H3). It reads settings and groups through a
+	// closure the probe's service-less server cannot run, and decides nobody's
+	// access: the checks it feeds are the handlers' own.
+	"internal/middleware.BuildViewer",
 }
 
 // minimalScopes shrinks all to a smallest set that admits still accepts,

@@ -71,6 +71,11 @@ type Actor struct {
 	// APIKeyID is the key that authenticated this request. Zero for sessions
 	// and OAuth clients.
 	APIKeyID uuid.UUID
+
+	// OAuthClientRowID is the oauth_clients row of the client that authenticated
+	// this request: the id the audit trail names a client by. Zero for sessions
+	// and API keys. ClientID above stays the client's public id.
+	OAuthClientRowID uuid.UUID
 }
 
 // GetActor retrieves the Actor from the request context. Returns nil if not set.
@@ -411,8 +416,11 @@ func BearerAuth(jwtSecret string, lookup OAuthClientLookupFunc) func(http.Handle
 				Role:      u.Role,
 				MFAPassed: true,
 				ClientID:  claims.ClientID,
-				Scopes:    claims.Scopes,
-				Machine:   true,
+				// The row's own id, which is what a credential is named by
+				// (ClientID is the public one).
+				OAuthClientRowID: c.ID,
+				Scopes:           claims.Scopes,
+				Machine:          true,
 			}))
 		})
 	}
@@ -445,8 +453,13 @@ func RequireRole(roles ...user.Role) func(http.Handler) http.Handler {
 // needs a person's session. One text, so the router's and the step-up rule's
 // answers cannot drift apart.
 func writeSessionRequired(w http.ResponseWriter) {
-	apierr.Write(w, http.StatusForbidden, "session_required", "this action requires a signed-in session, not an API key or OAuth client")
+	apierr.Write(w, http.StatusForbidden, "session_required", SessionRequiredMessage)
 }
+
+// SessionRequiredMessage is the words of a session_required refusal. The server
+// writes them too, for a capability refusal (capability.ErrSessionRequired), so
+// the two cannot drift apart.
+const SessionRequiredMessage = "this action requires a signed-in session, not an API key or OAuth client"
 
 // writePasswordChangeRequired is the refusal for a session that still owes the
 // password change.

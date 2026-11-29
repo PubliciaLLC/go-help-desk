@@ -45,6 +45,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/version"
 )
@@ -388,12 +389,18 @@ func New(
 	return s
 }
 
-// requestActor copies the actor ProtectMCP authenticated onto the context the
-// tools read it from. Both transports run it for every POST, so each tool call
+// requestActor copies the actor ProtectMCP authenticated, and the viewer it
+// built, onto the context the tools read them from. Both transports run it for every POST, so each tool call
 // sees the actor of the request that made it.
 func requestActor(ctx context.Context, r *http.Request) context.Context {
 	if a := authmw.GetActor(r); a != nil {
-		return context.WithValue(ctx, actorCtxKey{}, a)
+		ctx = context.WithValue(ctx, actorCtxKey{}, a)
+	}
+	// The viewer ProtectMCP built, arriving through this surface: the same
+	// person with the same credential and scopes, and the door set to mcp.
+	if v, ok := authmw.ViewerFrom(r.Context()); ok {
+		v.Via = viewer.ViaMCP
+		ctx = authmw.WithViewer(ctx, v)
 	}
 	return ctx
 }

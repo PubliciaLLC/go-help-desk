@@ -116,10 +116,12 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	// Authorizer. Widening here without those checks would re-open
 	// GHSA-2x4f-j4jv-m2cm to a lesser degree.
 	//
-	// ActorLimit is innermost: after RequireMFA, so a session that has passed
-	// the password and owes a second factor never spends the account's budget.
+	// ActorLimit is next to innermost: after RequireMFA, so a session that has
+	// passed the password and owes a second factor never spends the account's
+	// budget. BuildViewer is innermost, once the request is going to be served:
+	// requestActor hands the viewer to the tools (with Via set to mcp).
 	chain := authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser)(
-		authmw.RequireMFA(authmw.ActorLimit(s.actorLimiter)(next)),
+		authmw.RequireMFA(authmw.ActorLimit(s.actorLimiter)(authmw.BuildViewer(s.buildViewer)(next))),
 	)
 	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser)(chain)
 	chain = authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook())(chain)
@@ -864,26 +866,28 @@ func (s *Server) buildRouter() *chi.Mux {
 		// The guest form needs it, which is why it cannot simply require a
 		// session; when guests are enabled, the operator has chosen to make
 		// this list public, and that is the same choice.
-		r.With(s.requireSignedInOrGuestsEnabled, s.catalogueScope).Group(func(r chi.Router) {
+		// The one group whose caller may have no credential, and there a nil actor
+		// is the guest form (buildCatalogueViewer).
+		r.With(s.requireSignedInOrGuestsEnabled, s.catalogueScope, authmw.BuildViewer(s.buildCatalogueViewer)).Group(func(r chi.Router) {
 			r.Get("/categories", s.handleListPublicCategories)
 			r.Get("/categories/{id}/types", s.handleListPublicTypes)
 			r.Get("/categories/{id}/types/{typeId}/items", s.handleListPublicItems)
 		})
 		// Statuses are needed by all authenticated users for display (ticket list, detail, dashboard).
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser), authmw.RequireMFA).
-			With(authmw.RequireResource(auth.ResourceTickets)).Get("/statuses", s.handleListStatuses)
+			With(authmw.RequireResource(auth.ResourceTickets), authmw.BuildViewer(s.buildViewer)).Get("/statuses", s.handleListStatuses)
 
 		// The dashboard's queue strip, needs-attention list and trend (#675),
 		// behind the same middleware as the ticket router: an API key or OAuth
 		// client needs tickets:read, as for GET /tickets.
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser), authmw.RequireMFA).
-			With(authmw.RequireResource(auth.ResourceTickets)).Get("/dashboard", s.handleGetDashboard)
+			With(authmw.RequireResource(auth.ResourceTickets), authmw.BuildViewer(s.buildViewer)).Get("/dashboard", s.handleGetDashboard)
 
 		// The KPI reports (#131): staff and administrators, numbers counted
 		// over what the caller can see (TicketVisibility), so a key or client
 		// needs tickets:read as for GET /tickets.
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff), authmw.RequireMFA).
-			With(authmw.RequireResource(auth.ResourceTickets)).
+			With(authmw.RequireResource(auth.ResourceTickets), authmw.BuildViewer(s.buildViewer)).
 			Get("/reports/kpi", s.handleGetKPI)
 
 		// Who work can be given to: id and display name, for staff and

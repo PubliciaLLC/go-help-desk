@@ -60,6 +60,10 @@ func (s *Server) ticketRouter() *chi.Mux {
 	r.Use(authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser))
 	r.Use(authmw.RequireMFA)
 	r.Use(authmw.RequireResource(auth.ResourceTickets))
+	// Who is asking, worked out once: requireTicketAccess and every handler below
+	// read it. After the checks that can refuse the request, so a refusal pays
+	// nothing for it.
+	r.Use(authmw.BuildViewer(s.buildViewer))
 
 	r.Get("/", s.handleListTickets)
 	r.Post("/", s.handleCreateTicket)
@@ -283,6 +287,9 @@ func (s *Server) adminRouter() *chi.Mux {
 
 	r.Route("/statuses", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceSettings))
+		// handleListStatuses and statusWithCount serve this mount and /statuses,
+		// and count by who is asking.
+		r.Use(authmw.BuildViewer(s.buildViewer))
 		r.Get("/", s.handleListStatuses)
 		// The ticket workflow is instance configuration, and no key writes
 		// configuration (C-04, R-4): reading stays at settings:read.
@@ -560,6 +567,9 @@ func (s *Server) meRouter() *chi.Mux {
 	// nothing it could not already infer.
 	r.Group(func(r chi.Router) {
 		r.Use(authmw.RequireMFA)
+		// After RequireMFA, which the router as a whole does not have: a session
+		// that owes a second factor is refused before anything is built for it.
+		r.Use(authmw.BuildViewer(s.buildViewer))
 		r.Get("/", s.handleGetMe)
 	})
 

@@ -200,6 +200,33 @@ func TestBearerAuth_ValidJWT_SetsActor(t *testing.T) {
 	require.Equal(t, []string{"tickets:write"}, captured.Scopes)
 }
 
+// The actor names the client two ways and they are not the same id: ClientID is
+// the public one in the token, OAuthClientRowID is the oauth_clients row the
+// audit trail names a client by. The row comes from the lookup, not the token.
+func TestBearerAuth_ActorCarriesTheClientRowID(t *testing.T) {
+	const jwtSecret = "test-secret"
+	rowID := uuid.New()
+	token, err := auth.IssueAccessToken(auth.OAuthClient{
+		ID: uuid.New(), ClientID: "client-abc", Scopes: []string{"tickets:read"},
+	}, []string{"tickets:read"}, jwtSecret)
+	require.NoError(t, err)
+	lookup := func(_ context.Context, clientID string) (auth.OAuthClient, user.User, error) {
+		return auth.OAuthClient{ID: rowID, ClientID: clientID}, serviceUser(nil), nil
+	}
+	var captured *Actor
+	h := BearerAuth(jwtSecret, lookup)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		captured = GetActor(r)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	require.NotNil(t, captured)
+	require.Equal(t, rowID, captured.OAuthClientRowID)
+	require.Equal(t, "client-abc", captured.ClientID, "the public id stays")
+	require.Equal(t, uuid.Nil, captured.APIKeyID)
+}
+
 // Rotating a client's secret refuses the tokens issued under the old one (#622).
 // A token that names no secret version predates that and is still accepted, so
 // the upgrade does not log every integration out.

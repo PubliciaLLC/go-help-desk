@@ -16,102 +16,70 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// staffScopeFor resolves the groups an actor belongs to and the Category/Type
-// pairs those groups cover.
-//
-// Two lookups per request. That is acceptable because it only runs when scope
-// enforcement is switched on, and only for staff — admins short-circuit and
-// reporting users are handled by the existing reporter check.
+// staffScopeFor is a staff member's scope as the actor has it, for the one
+// caller that has no request viewer to read it from (handleListTickets'
+// assignee_group_id check, which moves onto the viewer with the list door). It
+// is loadScope for a staff actor and nothing for anybody else; the caller asks
+// only when enforcement is on.
 func (s *Server) staffScopeFor(ctx context.Context, a *authmw.Actor) (ticket.StaffScope, error) {
 	if a == nil || a.Role != user.RoleStaff {
 		return ticket.StaffScope{}, nil
 	}
-
-	groups, err := s.groups.ListGroupsForUser(ctx, a.UserID)
-	if err != nil {
-		return ticket.StaffScope{}, fmt.Errorf("listing groups for user: %w", err)
-	}
-
-	scope := ticket.StaffScope{GroupIDs: make([]uuid.UUID, 0, len(groups))}
-	for _, g := range groups {
-		scope.GroupIDs = append(scope.GroupIDs, g.ID)
-		rules, err := s.groups.ListScopes(ctx, g.ID)
-		if err != nil {
-			return ticket.StaffScope{}, fmt.Errorf("listing scopes for group %s: %w", g.ID, err)
-		}
-		for _, sc := range rules {
-			scope.Scopes = append(scope.Scopes, ticket.ScopeRule{
-				CategoryID: sc.CategoryID,
-				TypeID:     sc.TypeID,
-			})
-		}
-	}
-	return scope, nil
+	return s.loadScope(ctx, a.UserID, true)
 }
 
-// canViewTicket reports whether the request's actor may see this ticket.
-//
-// When scope enforcement is off — the default, and how every release before
-// this behaved — staff see everything and only the reporting-user restriction
-// applies. That check lives here rather than at each call site so the two
-// cannot drift apart, which is the mistake that left MCP unscoped while the
-// REST API was not.
+// viewerOf is the viewer for an actor that is not necessarily this request's:
+// the request's own when the context carries one built for this account (so a
+// loop over a hundred tickets does not read the settings a hundred times), else
+// a fresh build. A nil actor is nobody.
+func (s *Server) viewerOf(ctx context.Context, a *authmw.Actor) (viewer.Viewer, error) {
+	if a == nil {
+		return s.buildViewer(ctx, nil)
+	}
+	if v, ok := authmw.ViewerFrom(ctx); ok && v.UserID == a.UserID &&
+		v.Kind == viewer.KindOfRole(a.Role, a.MFAPassed && !a.MustChangePassword) {
+		return v, nil
+	}
+	return s.buildViewer(ctx, a)
+}
+
 // CanViewTicket reports whether an actor may see a ticket.
 //
 // Exported and context-shaped rather than request-shaped so the MCP server can
 // use the same function. Two surfaces deciding ticket visibility independently
-// is what produced GHSA-2x4f-j4jv-m2cm; there is one rule and this is it.
+// is what produced GHSA-2x4f-j4jv-m2cm; there is one rule, ticket.CanView, and
+// this asks it of the actor's viewer.
 //
 // A query that can apply the rule itself does, and is held equal to this by a
 // test rather than by sharing code: TicketVisibility says which mode to apply,
 // and the audit view's SQL is checked against this function in
 // handler_admin_audit_scope_test.go.
 func (s *Server) CanViewTicket(ctx context.Context, a *authmw.Actor, t ticket.Ticket) (bool, error) {
-	if a == nil {
-		return false, nil
-	}
-
-	if !s.adminSvc.TicketScopeEnforced(ctx) {
-		// Legacy behaviour: admins and staff see everything, users see their own.
-		if a.Role == user.RoleUser {
-			return t.ReporterUserID != nil && *t.ReporterUserID == a.UserID, nil
-		}
-		return true, nil
-	}
-
-	scope, err := s.staffScopeFor(ctx, a)
+	v, err := s.viewerOf(ctx, a)
 	if err != nil {
 		return false, err
 	}
-	// Compile-keeping until the request viewer replaces this method (WP-A2).
-	scope.Enforced = true
-	v := viewer.Viewer{Kind: viewer.KindOfRole(a.Role, true), UserID: a.UserID, Scope: scope}
 	return ticket.CanView(t, v), nil
 }
 
-// canViewTicket is the request-shaped wrapper used by the HTTP handlers.
+// canViewTicket is the request-shaped form used by the HTTP handlers: it asks
+// the viewer the request's group built. A route that built none has an Anonymous
+// viewer, who sees nothing.
 func (s *Server) canViewTicket(r *http.Request, t ticket.Ticket) (bool, error) {
-	return s.CanViewTicket(r.Context(), authmw.GetActor(r), t)
+	return ticket.CanView(t, authmw.GetViewer(r)), nil
 }
 
 // TicketVisibility resolves an actor's authority into the mode a listing
 // applies. Paired with CanViewTicket: that answers "may this actor see this
 // ticket", this answers "which tickets may a query return". They must agree,
-// which is why they live together.
+// which is why both are ticket package functions of the same viewer. No actor,
+// and a role nobody recognises, get the narrowest mode.
 func (s *Server) TicketVisibility(ctx context.Context, a *authmw.Actor) (ticket.Visibility, error) {
-	if a == nil {
-		// No actor, no tickets. Handlers reject this earlier; returning the
-		// narrowest mode means a missed check still fails closed.
-		return ticket.VisibilityReporter, nil
+	v, err := s.viewerOf(ctx, a)
+	if err != nil {
+		return ticket.VisibilityReporter, err
 	}
-	if a.Role == user.RoleUser {
-		return ticket.VisibilityReporter, nil
-	}
-	if a.Role == user.RoleAdmin || !s.adminSvc.TicketScopeEnforced(ctx) {
-		// Legacy behaviour when enforcement is off: staff see everything.
-		return ticket.VisibilityAll, nil
-	}
-	return ticket.VisibilityScoped, nil
+	return ticket.TicketVisibility(v), nil
 }
 
 // AvailableQueueAllowed reports whether the actor may open the Available queue
@@ -133,7 +101,7 @@ func (s *Server) AvailableQueueAllowed(ctx context.Context, a *authmw.Actor) boo
 // the assignee must still be it; somebody mailed as a group member must still
 // be in the group the ticket is assigned to; a follower (PR-D of #464) must
 // still be able to see the ticket under the same rule every other surface uses
-// (CanViewTicket, #391), which is the one that changes when scope enforcement
+// (ticket.CanView, #391), which is the one that changes when scope enforcement
 // is switched on or a group changes.
 //
 // A ticket that no longer exists answers false with no error: nothing to say.
@@ -167,7 +135,11 @@ func (s *Server) StillEntitled(ctx context.Context, u user.User, ticketID uuid.U
 		if !slices.Contains(ids, u.ID) {
 			return false, nil
 		}
-		return s.CanViewTicket(ctx, &authmw.Actor{UserID: u.ID, Role: u.Role}, t)
+		v, err := s.viewerForUser(ctx, u)
+		if err != nil {
+			return false, err
+		}
+		return ticket.CanView(t, v), nil
 	}
 	return false, nil
 }

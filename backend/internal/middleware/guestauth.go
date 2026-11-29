@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // guestTicketKey carries the ticket a guest token resolved to.
@@ -61,6 +64,11 @@ func GuestAuth(resolve GuestTokenResolver) func(http.Handler) http.Handler {
 				return
 			}
 			ctx := context.WithValue(r.Context(), guestTicketCtxKey{}, ticketID)
+			// The viewer of a guest link: a Guest bound to the one ticket the
+			// token names, with no account. An id that is not a UUID (no
+			// resolver returns one) binds nothing, so it opens nothing.
+			tid, _ := uuid.Parse(ticketID)
+			ctx = WithViewer(ctx, viewer.Viewer{Kind: viewer.Guest, GuestTicketID: tid, Via: viewer.ViaGuest})
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

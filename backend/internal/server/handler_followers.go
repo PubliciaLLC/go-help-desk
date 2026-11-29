@@ -102,12 +102,12 @@ func (s *Server) handleAddFollower(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	sees, err := s.CanViewTicket(ctx, &authmw.Actor{UserID: u.ID, Role: u.Role}, t)
+	tv, err := s.viewerForUser(ctx, u)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	if !sees {
+	if !ticket.CanView(t, tv) {
 		Error(w, http.StatusUnprocessableEntity, "follower_cannot_view_ticket",
 			"that person cannot see this ticket, so they cannot follow it")
 		return

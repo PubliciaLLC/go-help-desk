@@ -1495,6 +1495,11 @@ type Querier interface {
 	// ON CONFLICT rather than SELECT-then-INSERT, so that two concurrent requests
 	// carrying the same cookie cannot both see "not spent" (#337).
 	SpendSAMLHandover(ctx context.Context, tokenHash []byte) (int64, error)
+	// Everything the request viewer needs of a staff member's scope in one
+	// statement: every group they belong to, each joined to the Category/Type pairs
+	// that group covers. A group with no scope is one row whose category_id is NULL,
+	// so membership is not lost.
+	StaffScopeForUser(ctx context.Context, userID uuid.UUID) ([]StaffScopeForUserRow, error)
 	// Deprecated (#670): it reports rows affected, which is 1 whenever the record is
 	// current, even when every column was already set, so a caller cannot tell what
 	// it newly stamped and cannot announce only that. StampSLACrossings below
