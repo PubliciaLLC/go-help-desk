@@ -487,14 +487,6 @@ func (s *Service) ListStaffNames(ctx context.Context) ([]AssignableStaff, error)
 	return s.store.ListAssignableStaff(ctx)
 }
 
-// ListAssignableStaff is ListStaffNames under its old name.
-//
-// Deprecated: use ListStaffNames. It only still exists because a server test
-// calls it; remove it with that call.
-func (s *Service) ListAssignableStaff(ctx context.Context) ([]AssignableStaff, error) {
-	return s.ListStaffNames(ctx)
-}
-
 // GetByEmail returns the account holding an address.
 //
 // Exported for the signup flow, which needs to know whether an address is

@@ -9,37 +9,37 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
+	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
-// viewerSpy is a custom-fields service that records the viewer on the context a
-// tool hands it: the context get_ticket's own call carries.
-type viewerSpy struct {
-	*customfield.Service
+// viewerDoors is the server's doors, recording the viewer a tool hands the view
+// door: the one the call arrived with.
+type viewerDoors struct {
+	*server.Server
 	mu   sync.Mutex
 	seen []viewer.Viewer
+	ctx  []viewer.Viewer
 	has  []bool
 }
 
-func (s *viewerSpy) ValuesFor(ctx context.Context, v viewer.Viewer, t customfield.Facts) ([]customfield.ValueView, error) {
+func (d *viewerDoors) TicketView(ctx context.Context, v viewer.Viewer, t ticket.Ticket, withThread bool) (any, error) {
 	ctxViewer, ok := authmw.ViewerFrom(ctx)
-	s.mu.Lock()
-	s.seen, s.has = append(s.seen, ctxViewer), append(s.has, ok)
-	s.mu.Unlock()
-	return s.Service.ValuesFor(ctx, v, t)
+	d.mu.Lock()
+	d.seen, d.ctx, d.has = append(d.seen, v), append(d.ctx, ctxViewer), append(d.has, ok)
+	d.mu.Unlock()
+	return d.Server.TicketView(ctx, v, t, withThread)
 }
 
-var _ mcp.CustomFields = (*viewerSpy)(nil)
+var _ mcp.Doors = (*viewerDoors)(nil)
 
 // ProtectMCP builds the viewer and the transport hands it to the tools, with the
-// door set to mcp. The tool's own context is where the F tools read it, so it is
-// asserted there, end to end, on both transports: a tool that read a context
-// with no viewer would read Anonymous, and the call would still "work" (the
-// Authorizer rebuilds one per call), which is why the count test above cannot
-// tell.
+// door set to mcp. The tool passes it to the door as it is, end to end, on both
+// transports: a tool that rebuilt one (or read a context with none) would answer
+// as Anonymous or as a web viewer, and the call would still "work".
 func TestMCP_ToolContextCarriesTheViewerViaMCP(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -61,13 +61,14 @@ func TestMCP_ToolContextCarriesTheViewerViaMCP(t *testing.T) {
 	}
 	for name, mk := range open {
 		t.Run(name, func(t *testing.T) {
-			spy := &viewerSpy{Service: h.customFieldSvc}
-			m := mcp.New(h.ticketSvc, nil, h.srv, h.categorySvc, h.srv, h.srv).WithCustomFields(spy)
+			spy := &viewerDoors{Server: h.srv}
+			m := mcp.New(h.ticketSvc, nil, spy, h.categorySvc, nil, nil).WithCustomFields(h.customFieldSvc)
 			text, isErr := mcpToolText(t, mk(t, m).call(t, "get_ticket", map[string]any{"id": tk.ID.String()}))
 			require.False(t, isErr, text)
 
-			require.Len(t, spy.seen, 1, "the tool read the custom values once")
+			require.Len(t, spy.seen, 1, "the tool asked the view door once")
 			require.True(t, spy.has[0], "the tool's context carries a viewer")
+			require.Equal(t, spy.ctx[0], spy.seen[0], "and it is the one the door was given")
 			v := spy.seen[0]
 			require.Equal(t, viewer.ViaMCP, v.Via, "arriving through MCP, whatever door the credential came by")
 			require.Equal(t, viewer.Staff, v.Kind)
@@ -78,9 +79,8 @@ func TestMCP_ToolContextCarriesTheViewerViaMCP(t *testing.T) {
 	}
 }
 
-// An MCP call builds the viewer once, in ProtectMCP, and the tools' own
-// visibility checks (the Authorizer this Server implements) read that one rather
-// than building another per ticket.
+// An MCP call builds the viewer once, in ProtectMCP, and the tools and the doors
+// read that one rather than building another per ticket.
 func TestMCP_ViewerIsBuiltOncePerCall(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()

@@ -338,6 +338,31 @@ func TestCreate_RequesterHiddenFieldIsNotOffered(t *testing.T) {
 	tk, warnings = created(h.do(t, http.MethodPost, "/api/v1/tickets", body()))
 	require.Empty(t, warnings)
 	require.Equal(t, map[uuid.UUID]string{f.shown.ID: "SN-1", f.offForm.ID: "P1-secret"}, held(tk), "staff file every field")
+
+	// The MCP half (F1): create_ticket is the same door, so a requester's hidden
+	// field is not offered there either, and the warning is the same entry.
+	t.Run("over MCP", func(t *testing.T) {
+		mcpCreate := func(cred string) ticket.Ticket {
+			c := mcpTransports[0].open(t, h, cred)
+			args := body()
+			args["custom_fields"] = map[string]any{f.shown.ID.String(): "SN-1", f.offForm.ID.String(): "P1-secret"}
+			text, isErr := mcpToolText(t, c.call(t, "create_ticket", args))
+			require.False(t, isErr, text)
+			var out struct {
+				ticket.Ticket
+				Warnings []map[string]any `json:"warnings"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(text), &out))
+			if cred == h.asRequester {
+				require.Equal(t, []map[string]any{{"field": customFieldsMember, "field_id": f.offForm.ID.String(), "reason": "not_offered"}}, out.Warnings)
+			} else {
+				require.Empty(t, out.Warnings)
+			}
+			return out.Ticket
+		}
+		require.Equal(t, map[uuid.UUID]string{f.shown.ID: "SN-1"}, held(mcpCreate(h.asRequester)))
+		require.Equal(t, map[uuid.UUID]string{f.shown.ID: "SN-1", f.offForm.ID: "P1-secret"}, held(mcpCreate(h.apiKey)))
+	})
 }
 
 func TestGuestFields_AnswersTheGuestFormEvenToASignedInCaller(t *testing.T) {

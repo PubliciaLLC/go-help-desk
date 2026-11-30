@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
-	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
 )
 
 // Value limits (owner, 2026-11-11): 255 characters for single-line fields, 10,000
@@ -339,50 +338,62 @@ func TestGuestCreate_ARetiredOptionAnswersLikeAnUnknownOne(t *testing.T) {
 	require.NotContains(t, string(retired), "retired")
 }
 
-// ── MCP get_ticket values are for staff, and the lookup is not even made ─────
+// ── MCP get_ticket shows the values the caller may read, as REST does ────────
+//
+// 1.2 showed staff the held values and a requester none, with the lookup not made
+// for a requester at all. 1.3.0 (owner, declining DE-1b): a requester reads what
+// GET /tickets/{id}/custom-fields gives them, four keys per value, and staff keep
+// every key. get_ticket asks the view door, so the values are the door's.
 
-type spyFields struct {
-	*customfield.Service
-	valueReads int
-}
-
-func (s *spyFields) ValuesFor(ctx context.Context, v viewer.Viewer, t customfield.Facts) ([]customfield.ValueView, error) {
-	s.valueReads++
-	return s.Service.ValuesFor(ctx, v, t)
-}
-
-var _ mcp.CustomFields = (*spyFields)(nil)
-
-func TestMCPGetTicket_CustomFieldValuesAreStaffOnly(t *testing.T) {
+func TestMCPGetTicket_CustomFieldValuesAreTheViewers(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
 	field := h.mkField(t, "Internal code", customfield.FieldTypeText, nil, 1)
 	h.attach(t, field, customfield.CategoryScope, h.catID, 1)
-	tk := reporterClosedTicket(t, h) // the requester's own ticket
+	tk := reporterOpenTicket(t, h) // the requester's own ticket, with a reply on it
 	require.NoError(t, h.customFieldSvc.WriteValues(ctx, tk.ID, map[uuid.UUID]string{field.ID: "P1-secret"}))
+	res := h.do(t, http.MethodPost, "/api/v1/tickets/"+tk.ID.String()+"/replies", map[string]any{"body": "on it"})
+	require.Equal(t, http.StatusCreated, res.StatusCode)
 
 	for _, tc := range []struct {
-		name      string
-		key       string
-		wantReads int
-		wantValue bool
+		name string
+		key  string
+		keys []string
 	}{
-		{"a requester session", h.asRequester, 0, false},
-		{"a staff key", h.apiKey, 1, true},
+		{"a requester session", h.asRequester, []string{"field_def_id", "field_name", "field_type", "value"}},
+		{"a staff key", h.apiKey, nil},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			spy := &spyFields{Service: h.customFieldSvc}
-			m := mcp.New(h.ticketSvc, nil, h.srv, h.categorySvc, h.srv, h.srv).WithCustomFields(spy)
-			c := openMCPOn(t, h, tc.key, m)
-			t.Cleanup(c.closeBody)
+		for _, include := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, include_replies %v", tc.name, include), func(t *testing.T) {
+				c := openMCP(t, h, tc.key)
+				t.Cleanup(c.closeBody)
 
-			got := c.call(t, "get_ticket", map[string]any{"id": tk.ID.String()})
-			require.Contains(t, got, tk.TrackingNumber, "the ticket itself is shown: %s", got)
-			require.Equal(t, tc.wantValue, strings.Contains(got, "P1-secret"), got)
-			require.Equal(t, tc.wantValue, strings.Contains(got, "custom_fields"), got)
-			require.Equal(t, tc.wantReads, spy.valueReads,
-				"a requester's lookup is not made at all, so removing the gate is not hidden by the response filter")
-		})
+				text, isErr := mcpToolText(t, c.call(t, "get_ticket", map[string]any{"id": tk.ID.String(), "include_replies": include}))
+				require.False(t, isErr, text)
+				var out struct {
+					CustomFields []map[string]any `json:"custom_fields"`
+					Replies      []map[string]any `json:"replies"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(text), &out))
+				if include {
+					require.Len(t, out.Replies, 1, "the thread is there when it is asked for")
+				} else {
+					require.NotContains(t, text, `"replies"`, "and not when it is not")
+				}
+				require.Len(t, out.CustomFields, 1, "the values do not depend on include_replies: %s", text)
+				require.Equal(t, "P1-secret", out.CustomFields[0]["value"])
+				if tc.keys != nil {
+					var got []string
+					for k := range out.CustomFields[0] {
+						got = append(got, k)
+					}
+					require.ElementsMatch(t, tc.keys, got, "a requester is given four keys")
+				} else {
+					require.Contains(t, out.CustomFields[0], "effective_max_length", "staff keep every key")
+					require.Contains(t, out.CustomFields[0], "ticket_id")
+				}
+			})
+		}
 	}
 }

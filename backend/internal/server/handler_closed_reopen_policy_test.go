@@ -332,7 +332,7 @@ func TestClosedReopenPolicy_OverMCP(t *testing.T) {
 			tk := reporterClosedTicket(t, h)
 			got := move(rep, tk.ID.String())
 			require.Contains(t, got, `"isError":true`, got)
-			require.Contains(t, got, "staff", got)
+			require.Contains(t, got, "permission", got) // the capability table's refusal (1.3.0): it was "staff" when the tool was staff's
 			require.Equal(t, ticket.StatusNameClosed, statusOf(t, h, tk.ID), policy)
 		}
 	})
