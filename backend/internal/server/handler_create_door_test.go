@@ -195,40 +195,73 @@ func requesterCreateIn(t *testing.T, h *harness, cat uuid.UUID, fields map[strin
 	return requesterCreate(t, h, fields)
 }
 
-// A required field that is missing is the answer, whatever else is wrong with
-// the classification: the classification refusal now follows CheckCreation's
-// (contract section 8: "a required-field 400 now wins over not an active
-// category").
-func TestCreate_RefusalOrderRequiredFieldFirst(t *testing.T) {
+// The classification is judged before the custom fields are looked at, for
+// every caller, as it was before the door existed. Run the other way round, a
+// requester who sent the id of an archived category or type was told which
+// required field it holds ("custom field X is required"), and a made-up id was
+// told the classification was wrong: an existence oracle for retired nodes.
+func TestCreate_ClassificationRefusedBeforeRequiredFields(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
+	tree := buildChoiceTree(t, h)
 
-	cat, err := h.categorySvc.CreateCategory(ctx, "Retired", 80)
+	retired, err := h.categorySvc.CreateCategory(ctx, "Retired", 80)
 	require.NoError(t, err)
-	cat.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
+	retired.Active = false
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, retired))
 	serial := h.mkField(t, "Serial", customfield.FieldTypeText, nil, 1)
+	attachRequired := func(scope customfield.ScopeType, id uuid.UUID) {
+		_, err := h.customFieldSvc.Attach(ctx, customfield.Assignment{
+			FieldDefID: serial.ID, ScopeType: scope, ScopeID: id, VisibleOnNew: true, RequiredOnNew: true,
+		}, nil)
+		require.NoError(t, err)
+	}
+	attachRequired(customfield.CategoryScope, retired.ID)
+	attachRequired(customfield.TypeScope, tree.archTyp)
+	attachRequired(customfield.TypeScope, tree.foreignTyp)
+
+	type call func(fields map[string]any) (int, []byte)
+	requester := call(func(f map[string]any) (int, []byte) { return requesterCreate(t, h, f) })
+	staff := call(func(f map[string]any) (int, []byte) {
+		f["subject"], f["description"] = "s", "x"
+		res := h.do(t, http.MethodPost, "/api/v1/tickets", f)
+		return res.StatusCode, readAll(t, res)
+	})
+	for who, do := range map[string]call{"requester": requester, "staff": staff} {
+		for name, tc := range map[string]struct {
+			fields map[string]any
+			want   string
+		}{
+			"an archived category":       {map[string]any{"category_id": retired.ID.String()}, "not an active category"},
+			"an archived type":           {map[string]any{"category_id": tree.cat.String(), "type_id": tree.archTyp.String()}, "type_id is not an active type"},
+			"a type of another category": {map[string]any{"category_id": tree.cat.String(), "type_id": tree.foreignTyp.String()}, "type_id does not belong to category_id"},
+		} {
+			code, body := do(tc.fields)
+			require.Equal(t, http.StatusBadRequest, code, who+" "+name+": "+string(body))
+			require.Contains(t, messageOf(t, body), tc.want, who+" "+name)
+			require.NotContains(t, messageOf(t, body), "Serial", who+" "+name+": no field is named for a node that is refused")
+		}
+	}
+
+	// A valid classification with a required field missing is still that 400.
+	req := h.mkField(t, "Asset tag", customfield.FieldTypeText, nil, 2)
 	_, err = h.customFieldSvc.Attach(ctx, customfield.Assignment{
-		FieldDefID: serial.ID, ScopeType: customfield.CategoryScope, ScopeID: cat.ID, VisibleOnNew: true, RequiredOnNew: true,
+		FieldDefID: req.ID, ScopeType: customfield.CategoryScope, ScopeID: tree.cat, VisibleOnNew: true, RequiredOnNew: true,
 	}, nil)
 	require.NoError(t, err)
-
-	code, body := requesterCreateIn(t, h, cat.ID, map[string]any{})
-	require.Equal(t, http.StatusBadRequest, code, string(body))
-	require.Contains(t, messageOf(t, body), "Serial", "the missing required field is what is refused")
-	require.NotContains(t, messageOf(t, body), "not an active category")
-
-	// With the field given, the classification refusal is what is left, in the
-	// words a requester has always had.
-	code, body = requesterCreateIn(t, h, cat.ID, map[string]any{"custom_fields": map[string]string{serial.ID.String(): "SN-1"}})
-	require.Equal(t, http.StatusBadRequest, code, string(body))
-	require.Equal(t, "category_id is not an active category", messageOf(t, body))
-	require.Equal(t, "bad_request", errCode(t, body))
+	for who, do := range map[string]call{"requester": requester, "staff": staff} {
+		code, body := do(map[string]any{"category_id": tree.cat.String()})
+		require.Equal(t, http.StatusBadRequest, code, who+": "+string(body))
+		require.Contains(t, messageOf(t, body), "Asset tag", who)
+	}
 }
 
-// The requester's classification words, kept as the handler wrote them.
-func TestCreate_RequesterClassificationWordsAreKept(t *testing.T) {
+// The classification words, kept as the handler wrote them, for every caller:
+// "type_id does not belong to category_id" was said to staff, administrators and
+// keys as well as to requesters; the active-only words were the requester's, and
+// staff were refused an archived node by the ticket service.
+func TestCreate_ClassificationWordsAreKept(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	tree := buildChoiceTree(t, h)
@@ -245,6 +278,33 @@ func TestCreate_RequesterClassificationWordsAreKept(t *testing.T) {
 		code, body := requesterCreate(t, h, tc.fields)
 		require.Equal(t, http.StatusBadRequest, code, name+": "+string(body))
 		require.Equal(t, tc.want, messageOf(t, body), name)
+	}
+
+	// Staff, an administrator and a staff key: the type words are the same.
+	staffWords := map[string]struct {
+		fields map[string]any
+		want   string
+	}{
+		"a type of another category": {map[string]any{"category_id": tree.cat.String(), "type_id": tree.foreignTyp.String()}, "type_id does not belong to category_id"},
+		"an unknown type":            {map[string]any{"category_id": tree.cat.String(), "type_id": uuid.NewString()}, "type_id does not belong to category_id"},
+	}
+	for name, tc := range staffWords {
+		tc.fields["subject"], tc.fields["description"] = "s", "x"
+		for who, do := range map[string]func() *http.Response{
+			"staff": func() *http.Response { return h.do(t, http.MethodPost, "/api/v1/tickets", tc.fields) },
+			"admin": func() *http.Response {
+				return h.doSession(t, h.session(t, asAdmin), http.MethodPost, "/api/v1/tickets", tc.fields)
+			},
+			"a key": func() *http.Response {
+				return h.postBearer(t, h.newOverScopedServiceClient(t, "words-"+name, allScopes()...).Token, "/api/v1/tickets", tc.fields)
+			},
+		} {
+			res := do()
+			body := readAll(t, res)
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, who+" "+name+": "+string(body))
+			require.Equal(t, "bad_request", errCode(t, body), who+" "+name)
+			require.Equal(t, tc.want, messageOf(t, body), who+" "+name)
+		}
 	}
 }
 

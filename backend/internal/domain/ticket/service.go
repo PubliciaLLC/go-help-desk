@@ -264,11 +264,18 @@ type CreateInput struct {
 	// is the caller's decision: the service cannot see a role here.
 	FiledBy *uuid.UUID
 
+	// Door says the ticket is filed through the create door (REST and, from F1,
+	// MCP), whose classification refusals use the words the REST handler has
+	// always used: "type_id does not belong to category_id" for every caller.
+	// Everything else that files (the guest form, a follow-up, a script) keeps
+	// the service's own words. It is not a permission: who may file is
+	// ShapeCreate's.
+	Door bool
+
 	// Requester says the filer is a requester, who is held to the classification
 	// their form offers: an active category, and a type of it that is active.
-	// Staff are held to the same by the archived check every create makes; this
-	// is the requester's own wording (validateClassification). It is not a
-	// permission: who may file is ShapeCreate's.
+	// Only meaningful with Door; staff are held to the archived check every
+	// create makes, in the service's words.
 	Requester bool
 
 	// TrackingPrefix is the instance's configured tracking-number prefix.
@@ -662,10 +669,10 @@ func (s *Service) ValidateCreate(ctx context.Context, in CreateInput) error {
 // validateClassification is the category, type and item part of create's
 // checks, shared with ValidateCreate.
 func (s *Service) validateClassification(ctx context.Context, in CreateInput, followUpOf *Ticket) error {
-	// A requester's own picks first, in their own words (the ones the REST
-	// handler used to write before anything else was looked at).
-	if in.Requester && followUpOf == nil {
-		if err := s.requesterPick(ctx, in); err != nil {
+	// The door's own words first (the ones the REST handler used to write
+	// before anything else was looked at).
+	if in.Door && followUpOf == nil {
+		if err := s.doorPick(ctx, in); err != nil {
 			return err
 		}
 	}
@@ -708,22 +715,38 @@ func (s *Service) validateClassification(ctx context.Context, in CreateInput, fo
 	return nil
 }
 
-// requesterPick holds a requester's category and type to what their form offers:
-// the category must exist and be active, the type must belong to it and be
-// active. The item is judged by the checks every create makes. The words are
-// the ones a requester has always been given.
-func (s *Service) requesterPick(ctx context.Context, in CreateInput) error {
-	closedCategory := refusedInput("category_id is not an active category")
-	cat := in.CategoryID
-	if ok, err := s.store.CategoryExists(ctx, cat); err != nil {
+// ValidateClassification is the part of ValidateCreate that judges what the
+// ticket is about: the text checks, then the category, type and item, in the
+// words the caller's door uses. The create door calls it before it looks at the
+// custom fields, so a refusal of the classification never depends on, or tells
+// of, what fields a node holds (an archived category with a required field is
+// refused as archived, not as "field X is required").
+func (s *Service) ValidateClassification(ctx context.Context, in CreateInput) error {
+	if err := checkCreateText(in); err != nil {
 		return err
-	} else if !ok {
-		return closedCategory
 	}
-	if level, err := s.store.ArchivedCTINode(ctx, &cat, nil, nil); err != nil {
-		return err
-	} else if level != "" {
-		return closedCategory
+	return s.validateClassification(ctx, in, nil)
+}
+
+// doorPick is the classification as the create door has always worded it: a type
+// has to belong to its category, for every caller; and a requester is held to
+// what their form offers, an active category and an active type, which staff
+// meet instead as the archived check that follows (in the service's words).
+// The item is judged by the checks every create makes.
+func (s *Service) doorPick(ctx context.Context, in CreateInput) error {
+	cat := in.CategoryID
+	if in.Requester {
+		closedCategory := refusedInput("category_id is not an active category")
+		if ok, err := s.store.CategoryExists(ctx, cat); err != nil {
+			return err
+		} else if !ok {
+			return closedCategory
+		}
+		if level, err := s.store.ArchivedCTINode(ctx, &cat, nil, nil); err != nil {
+			return err
+		} else if level != "" {
+			return closedCategory
+		}
 	}
 	if in.TypeID == nil {
 		return nil
@@ -733,10 +756,12 @@ func (s *Service) requesterPick(ctx context.Context, in CreateInput) error {
 	} else if !ok {
 		return refusedInput("type_id does not belong to category_id")
 	}
-	if level, err := s.store.ArchivedCTINode(ctx, nil, in.TypeID, nil); err != nil {
-		return err
-	} else if level != "" {
-		return refusedInput("type_id is not an active type")
+	if in.Requester {
+		if level, err := s.store.ArchivedCTINode(ctx, nil, in.TypeID, nil); err != nil {
+			return err
+		} else if level != "" {
+			return refusedInput("type_id is not an active type")
+		}
 	}
 	return nil
 }

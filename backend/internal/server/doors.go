@@ -25,8 +25,9 @@ import (
 //  1. ticket.ShapeCreate: may this caller file, what of the request may be
 //     applied, how it arrived;
 //  2. a user behind the credential (the answer says who filed the ticket);
-//  3. the custom field check, so a refusal spends no tracking number and no
-//     unit of an on-behalf budget;
+//  3. the classification (category, type, item) and then the custom field
+//     check, so a refusal spends no tracking number and no unit of an
+//     on-behalf budget, and the first never depends on the second;
 //  4. who the ticket is for, when it is not the caller (ResolveOnBehalf);
 //  5. the tracking prefix and the routing;
 //  6. the ticket;
@@ -46,11 +47,6 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 	}
 	r := shaped.Request
 
-	hasRequired, err := s.customFields.CheckCreation(ctx, v, r.CategoryID, r.TypeID, r.ItemID, r.CustomFields)
-	if err != nil {
-		return ticket.CreatedTicket{}, err
-	}
-
 	in := ticket.CreateInput{
 		Subject:           r.Subject,
 		Description:       r.Description,
@@ -60,11 +56,25 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 		TypeID:            r.TypeID,
 		ItemID:            r.ItemID,
 		Priority:          ticket.Priority(r.Priority),
+		Door:              true,
 		Requester:         !v.IsStaff(),
 	}
 	if in.Priority == "" {
 		in.Priority = ticket.PriorityMedium
 	}
+
+	// The classification before the custom fields, for every caller. A required
+	// field is looked up by category, type and item, so asking after the fields
+	// of a classification nobody may file under would tell a requester which
+	// retired nodes exist and what they hold.
+	if err := s.tickets.ValidateClassification(ctx, in); err != nil {
+		return ticket.CreatedTicket{}, err
+	}
+	hasRequired, err := s.customFields.CheckCreation(ctx, v, r.CategoryID, r.TypeID, r.ItemID, r.CustomFields)
+	if err != nil {
+		return ticket.CreatedTicket{}, err
+	}
+
 	if r.ReporterUserID != nil || r.ReporterEmail != nil {
 		if err := s.ResolveOnBehalf(ctx, v.UserID, &in, r.ReporterUserID, r.ReporterEmail, r.GuestName, r.GuestPhone); err != nil {
 			return ticket.CreatedTicket{}, err
