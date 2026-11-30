@@ -52,6 +52,11 @@ const (
 	canaryPerson = "Canary Otherperson"
 	canaryItem   = "CANARY-ITEM-2c" // an item's name, seen only where Items is on
 	canaryHook   = "CANARY-HOOK-5d" // a webhook URL's path, read only by a session
+	// The names of two custom fields, which are canaries too (R.21, S4): the field only the
+	// item level supplies is named for the level a requester sees it at, and the field the
+	// new-ticket form does not show is named for the staff who may list it.
+	canaryItemField  = "CANARY-ITEMFIELD-3e1"
+	canaryFormHidden = "CANARY-FORMHIDDEN-8b4"
 )
 
 // ---- The callers ------------------------------------------------------------
@@ -198,6 +203,11 @@ type parityFixture struct {
 	statusNext                          uuid.UUID // a status the in-scope ticket may move to
 	template                            string    // the name of an email template
 	reqID, staffID, adminID             uuid.UUID // the seeded accounts
+	clientID                            string    // the client_id of the staff OAuth client (the wrong-secret request names it)
+	// statusTotals is the tickets each caller is counted for in GET /statuses, read from the
+	// database once the fixture is built, so that the count a requester or a staff member is
+	// told is held to the tickets it may be counted for (R.21, S4: M07 and M08).
+	statusTotals map[string]int
 
 	parityExtras // what the requests of step 2 need that step 1's fixture did not hold (parity_bodies_test.go)
 }
@@ -258,7 +268,7 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 	// with Items off is not to read its name or its value (#711).
 	fx.catFld = h.mkField(t, "Parity category field", customfield.FieldTypeText, nil, 1)
 	fx.typeField = h.mkField(t, "Parity type field", customfield.FieldTypeText, nil, 2)
-	fx.itemField = h.mkField(t, "Parity item field", customfield.FieldTypeText, nil, 3)
+	fx.itemField = h.mkField(t, canaryItemField, customfield.FieldTypeText, nil, 3)
 	fx.spare = h.mkField(t, "Parity spare field", customfield.FieldTypeText, nil, 4) // attached to nothing: the routes that attach one use it
 	mkAssign := func(def customfield.FieldDef, scope customfield.ScopeType, id uuid.UUID) uuid.UUID {
 		a, err := h.customFieldSvc.CreateAssignment(ctx, def.ID, scope, id, 1, true, false, nil)
@@ -287,11 +297,16 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 	res.Body.Close()
 	require.Less(t, res.StatusCode, 300)
 
-	// A link, so that deleting one has something to delete.
-	res = h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+parityID(fx.tkIn)+"/links",
-		map[string]any{"target_id": parityID(fx.tkLink), "link_type": "related_to"})
-	res.Body.Close()
-	require.Less(t, res.StatusCode, 300)
+	// A link, so that deleting one has something to delete, and a second to the ticket out of
+	// the staff member's scope: staff in scope_on are not told the other end of it (the
+	// out-of-scope ticket's id is a canary, and LinksFor's scoping is what keeps it out of
+	// GET /links; R.21 S4, M03 and M04).
+	for _, target := range []uuid.UUID{fx.tkLink, fx.tkOut} {
+		res = h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+parityID(fx.tkIn)+"/links",
+			map[string]any{"target_id": parityID(target), "link_type": "related_to"})
+		res.Body.Close()
+		require.Less(t, res.StatusCode, 300)
+	}
 
 	guestEmail := "guest@test.local"
 	gt, err := h.ticketSvc.Create(ctx, ticket.CreateInput{
@@ -421,7 +436,26 @@ func newParityEnv(t *testing.T) (*parityEnv, func()) {
 	e.disk = snapshotParityDisk(t, h.attachDir)
 	parityAddExtras(e)
 	leakSeed(e)
+	e.fx.statusTotals = parityStatusTotals(e)
 	return e, func() { slog.SetDefault(prev); cleanup() }
+}
+
+// parityStatusTotals is the tickets each caller of GET /statuses is counted for, read
+// from the tables by the rule DESIGN gives (an administrator every ticket; staff the
+// tickets assigned to them or to a group they are in; a requester the tickets they
+// reported), in the words of SQL and not of the service that is held to it.
+func parityStatusTotals(e *parityEnv) map[string]int {
+	n := func(query string, args ...any) int {
+		var c int
+		require.NoError(e.t, e.h.tx.QueryRowContext(context.Background(), query, args...).Scan(&c), query)
+		return c
+	}
+	return map[string]int{
+		"admin":           n(`SELECT count(*) FROM tickets`),
+		"staff":           n(`SELECT count(*) FROM tickets WHERE assignee_user_id = $1 OR assignee_group_id IN (SELECT group_id FROM group_members WHERE user_id = $1)`, e.h.staffID),
+		"req":             n(`SELECT count(*) FROM tickets WHERE reporter_user_id = $1`, e.h.userID),
+		"oauth_user_role": n(`SELECT count(*) FROM tickets WHERE reporter_user_id = $1`, e.owner["oauth_user_role"]),
+	}
 }
 
 func (e *parityEnv) keyFor(owner uuid.UUID, role user.Role, scopes []string) string {
@@ -481,6 +515,7 @@ func (e *parityEnv) mint(c parityCaller) func(*http.Request) {
 		} else {
 			require.NoError(t, h.groupSvc.AddMember(ctx, e.fx.g1, sc.UserID))
 			e.fx.clientRow = sc.ID
+			e.fx.clientID = sc.ClientID
 		}
 		return bearer(sc.Token)
 	case "disabled_key":

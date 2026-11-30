@@ -101,6 +101,7 @@ var Twins = []Twin{
 			UntrustedText,
 			{"text format", "the body is Markdown by default over MCP and plain over REST (#443; D9)"},
 			{"notify_customer", "the tool has no notify_customer argument, so a silent reply cannot be asked for over MCP and its warning cannot arise (R.7)"},
+			{"refusal order", "a requester who cannot open the ticket is told by REST that it is not found (requireTicketAccess looks the ticket up before the route's role check) and by the tool that the action is forbidden (the capability check comes first, for a persona the cell refuses, and answers the same sentence for any id): neither says anything of this ticket. Who is refused is the same; the class of the refusal is not (R.21, S1)"},
 		},
 	},
 	{
@@ -108,6 +109,7 @@ var Twins = []Twin{
 		Routes: []string{"PATCH /api/v1/tickets/{id}#assignee"},
 		Differs: []Difference{
 			UntrustedText,
+			{"refusal order", "a requester who cannot open the ticket is told by REST that it is not found (requireTicketAccess looks the ticket up before the route's role check) and by the tool that the action is forbidden (the capability check comes first, for a persona the cell refuses, and answers the same sentence for any id): neither says anything of this ticket. Who is refused is the same; the class of the refusal is not (R.21, S1)"},
 		},
 	},
 	{
@@ -121,6 +123,7 @@ var Twins = []Twin{
 		},
 		Differs: []Difference{
 			UntrustedText,
+			{"refusal order", "a requester who cannot open the ticket is told by REST that it is not found (requireTicketAccess looks the ticket up before the route's role check) and by the tool that the action is forbidden (the capability check comes first, for a persona the cell refuses, and answers the same sentence for any id): neither says anything of this ticket. Who is refused is the same; the class of the refusal is not (R.21, S1)"},
 			{"refusal words", "the tool asks ticket.status and then the service's transition rule (CanTransitionStatus), and never asks ticket.close or ticket.reopen_closed: a staff member who moves a ticket to Closed is refused by the same people as POST /close, but in the generic sentence 'you do not have permission to perform this action', where /close says 'only admins can close tickets'; a requester is refused in the generic sentence by ticket.status where /reopen says 'users cannot directly reopen tickets'. Who is refused is the same; the words are not"},
 		},
 	},

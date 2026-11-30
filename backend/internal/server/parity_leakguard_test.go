@@ -405,6 +405,7 @@ type leakResult struct {
 	Code    string // of the error envelope, "" for none
 	State   string // the state of the object an Exception may name ("" for none)
 	Path    string // the request's path and query
+	Sent    string // the request's body, as sent ("" for none)
 	Status  int
 	Type    string // the content type
 	Body    []byte
@@ -762,11 +763,11 @@ var leakPins = []leakPin{
 var parityKnownLeaks = map[string]string{}
 
 // leakEcho is whether a body is only the caller's own ticket id given back: an
-// error answer to a request whose path named it. The out-of-scope caller (staff@out)
+// error answer to a request whose path or body named it (a link to a ticket in the body). The out-of-scope caller (staff@out)
 // is SENT to the out-of-scope ticket, so the 404 that says "ticket <id> not found"
 // tells it nothing it did not say.
 func leakEcho(r leakResult, value string) bool {
-	return r.Status >= 400 && strings.Contains(r.Path, value)
+	return r.Status >= 400 && (strings.Contains(r.Path, value) || strings.Contains(r.Sent, value))
 }
 
 func leakCanaryLeaks(rows []leakResult, fx *parityFixture) (leaks map[string]string, carried map[string]map[string]bool) {

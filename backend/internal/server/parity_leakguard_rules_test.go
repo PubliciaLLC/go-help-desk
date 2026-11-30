@@ -119,7 +119,9 @@ func TestParityJudge_AnExceptionIsNeededOnlyWhereTheCellDepartsFromIt(t *testing
 	// And an Exception of another persona excuses nothing for this one.
 	staff := parityCallerT(t, "staff")
 	bad, _ = parityJudge(staff, "POST /api/v1/tickets#priority", "base", "409:conflict", "", "")
-	require.Empty(t, bad, "a Yes cell may answer a 409 of its own")
+	require.NotEmpty(t, bad, "a Yes cell answers a 409 only where something declares it (R.21: the judge reads every 4xx of an open cell), and the requester's Exception is not staff's")
+	bad, _ = parityJudge(staff, "POST /api/v1/tickets#priority", "base", "2xx", "", "")
+	require.Empty(t, bad)
 	_ = capability.Exceptions
 }
 

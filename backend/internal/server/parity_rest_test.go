@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
@@ -267,14 +269,59 @@ func parityHalfAnswer(key, class string) string {
 
 // parityArrange is what a key needs done to the database inside its row, before
 // the request, for the request to be one the caller can make: it runs between the
-// savepoint's statements, so the next row does not see it. A guest may follow up
-// only a Closed ticket, and the guest caller's ticket is the open one the other
-// guest rows (a reply) need.
-var parityArrange = map[string]func(e *parityEnv){
-	"POST /api/v1/guest/follow-up": func(e *parityEnv) {
-		admin := ticket.Actor{UserID: &e.h.adminID, Role: user.RoleAdmin}
-		require.NoError(e.t, e.h.ticketSvc.Close(context.Background(), e.fx.guestTicket, admin))
+// savepoint's statements, so the next row does not see it. It is given the caller and
+// the request, so that it can act on the ticket the request names.
+//
+//   - a guest may follow up only a Closed ticket, and the guest caller's ticket is the
+//     open one the other guest rows (a reply) need: the guest's ticket is closed;
+//   - "#second" is the follow-up a ticket already has one of (a ticket gets one,
+//     R.21 M17): the first is made inside the row, by the same caller, and the row's
+//     own request is the second;
+//   - "#expired" is a write to a ticket that is Resolved and past the reopen window,
+//     which only lifecycleAllowsReply reads (a Closed ticket is refused again by the
+//     locked row, so it cannot tell the first check from the second; R.21 M15, M33b,
+//     M34b): the ticket the request names is made so;
+//   - the guest's "#closed" is the guest's ticket closed (the requester's is the
+//     fixture's Closed ticket: parityTicket).
+var parityArrange = map[string]func(e *parityEnv, c parityCaller, pr parityReq){
+	"POST /api/v1/guest/follow-up": func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/follow-up#second": func(e *parityEnv, c parityCaller, pr parityReq) {
+		parityCloseTicket(e, e.fx.guestTicket)
+		e.send(c, pr)
 	},
+	"POST /api/v1/tickets/{id}/follow-up#second": func(e *parityEnv, c parityCaller, pr parityReq) { e.send(c, pr) },
+	"POST /api/v1/guest/replies#closed":          func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/attachments#closed":      func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/replies#expired":         func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/attachments#expired":     func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/tickets/{id}/replies#expired": func(e *parityEnv, c parityCaller, pr parityReq) {
+		parityExpireTicket(e, parityPathTicket(e, pr))
+	},
+	"POST /api/v1/tickets/{id}/attachments#expired": func(e *parityEnv, c parityCaller, pr parityReq) {
+		parityExpireTicket(e, parityPathTicket(e, pr))
+	},
+}
+
+// parityPathTicket is the ticket a /api/v1/tickets/<id>/... request names.
+func parityPathTicket(e *parityEnv, pr parityReq) uuid.UUID {
+	parts := strings.Split(pr.Path, "/")
+	require.Greater(e.t, len(parts), 4, pr.Path)
+	id, err := uuid.Parse(parts[4])
+	require.NoError(e.t, err, pr.Path)
+	return id
+}
+
+func parityCloseTicket(e *parityEnv, id uuid.UUID) {
+	admin := ticket.Actor{UserID: &e.h.adminID, Role: user.RoleAdmin}
+	require.NoError(e.t, e.h.ticketSvc.Close(context.Background(), id, admin))
+}
+
+// parityExpireTicket makes a ticket Resolved long past any reopen window.
+func parityExpireTicket(e *parityEnv, id uuid.UUID) {
+	resolved := statusIDNamed(e.t, e.h, ticket.StatusNameResolved)
+	_, err := e.h.tx.ExecContext(context.Background(),
+		`UPDATE tickets SET status_id = $1, resolved_at = now() - interval '400 days', closed_at = NULL WHERE id = $2`, resolved, id)
+	require.NoError(e.t, err)
 }
 
 // parityRowOf is e.row, with the key's arrangement made inside the savepoint, and
@@ -302,7 +349,7 @@ func parityRowOf(e *parityEnv, c parityCaller, key, profile string) (parityRow, 
 	var seen parityProbed
 	e.savepointed(func() {
 		if arranged {
-			arrange(e)
+			arrange(e, c, pr)
 		}
 		res = e.send(c, pr)
 		if probed && res.Status >= 200 && res.Status < 300 {
@@ -363,7 +410,7 @@ func parityRestRun(e *parityEnv, ssoRows bool, deadline time.Time, after func(pr
 					pr = parityBuild(p.Key, p.Caller, e.fx)
 				}
 				out = append(out, leakResult{C: p.Caller, Key: p.Key, Profile: profile, Class: row.Class, Code: parityErrorCode(res.Body),
-					State: leakStateSent(e.fx, p.Key, pr.Path), Path: pr.Path, Status: res.Status, Type: res.ContentType, Body: res.Body,
+					State: leakStateSent(e.fx, p.Key, pr.Path), Path: pr.Path, Sent: parityBodySent(pr), Status: res.Status, Type: res.ContentType, Body: res.Body,
 					Saw: seen.Saw, Probe: seen.Bad})
 			}
 			if after != nil {
@@ -398,6 +445,22 @@ func parityRestJudge(rows []leakResult) map[string][]string {
 		}
 	}
 	return flagged
+}
+
+// parityBodySent is the request's body as it went on the wire, "" for none (a file is
+// not read as text).
+func parityBodySent(pr parityReq) string {
+	switch {
+	case pr.Raw != nil:
+		return ""
+	case pr.Body != nil:
+		raw, err := json.Marshal(pr.Body)
+		if err != nil {
+			return ""
+		}
+		return string(raw)
+	}
+	return ""
 }
 
 // parityRowsOf is the golden's rows of the answers that are the plan's.
@@ -776,6 +839,9 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 	try := func(profile string, keys []string) {
 		e.withProfile(profile, func() {
 			for _, key := range keys {
+				if _, arranged := parityArrange[key]; arranged {
+					continue // a row that needs arranging is held to its own row, not to a request sent bare
+				}
 				reached := false
 				parityWith(e, parityStrictSettings[key], func() {
 					for _, id := range parityStrictCallers {
@@ -783,9 +849,6 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 						pr, ok := parityRequest(key, c, e.fx)
 						if !ok || pr.Body == nil || pr.Raw != nil {
 							return
-						}
-						if _, arranged := parityArrange[key]; arranged {
-							continue // a row that needs arranging is held to its own row
 						}
 						if class, _ := parityTry(e, c, pr); parityHandlerReached(key, class) {
 							found = append(found, parityStrictKey{key, c, profile})

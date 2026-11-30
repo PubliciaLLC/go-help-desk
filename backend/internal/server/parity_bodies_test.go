@@ -110,6 +110,12 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/auth/oauth/token": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"grant_type": "client_credentials", "client_id": "nobody", "client_secret": "nothing"}}
 	},
+	// A client that exists, and a secret that is not its own: the answer is the one a client
+	// that does not exist gets (invalid_client), and the compare of the secret is what says it
+	// (R.21, M28b: every other row names a client that is not there).
+	"POST /api/v1/auth/oauth/token#wrong_secret": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"grant_type": "client_credentials", "client_id": fx.clientID, "client_secret": "not-the-secret"}}
+	},
 	"GET /api/v1/branding/icons/{file}": func(fx *parityFixture) parityBody { return parityBody{} },
 
 	// ---- The guest form and the guest link
@@ -140,7 +146,17 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/guest/replies": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"body": "Still broken"}}
 	},
-	"POST /api/v1/guest/attachments": func(fx *parityFixture) parityBody { return parityFile("note.txt") },
+	// The guest's reply and file on a ticket that is Closed, and on one that is Resolved past
+	// the reopen window (parityArrange makes the ticket so, inside the row).
+	"POST /api/v1/guest/replies#closed": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"body": "Still broken"}}
+	},
+	"POST /api/v1/guest/replies#expired": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"body": "Still broken"}}
+	},
+	"POST /api/v1/guest/attachments":         func(fx *parityFixture) parityBody { return parityFile("note.txt") },
+	"POST /api/v1/guest/attachments#closed":  func(fx *parityFixture) parityBody { return parityFile("note.txt") },
+	"POST /api/v1/guest/attachments#expired": func(fx *parityFixture) parityBody { return parityFile("note.txt") },
 
 	// ---- /me
 	"POST /api/v1/me/api-keys": func(fx *parityFixture) parityBody {
@@ -239,6 +255,8 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/tickets/{id}/replies#internal": func(fx *parityFixture) parityBody {
 		return parityBody{Body: parityReplyBody(map[string]any{"internal": true})}
 	},
+	"POST /api/v1/tickets/{id}/replies#closed":  func(fx *parityFixture) parityBody { return parityBody{Body: parityReplyBody(nil)} },
+	"POST /api/v1/tickets/{id}/replies#expired": func(fx *parityFixture) parityBody { return parityBody{Body: parityReplyBody(nil)} },
 	"POST /api/v1/tickets/{id}/replies#silent": func(fx *parityFixture) parityBody {
 		return parityBody{Body: parityReplyBody(map[string]any{"notify_customer": false})}
 	},
@@ -251,10 +269,17 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/tickets/{id}/links#resolve_as_duplicate": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"target_id": parityID(fx.tkLink), "link_type": "duplicate_of", "resolve_as_duplicate": true, "resolution_notes": "the same dock"}}
 	},
+	// The second ticket of a link is one the staff member cannot open (while scope is enforced):
+	// canViewTicketID is what refuses it, which a link to a ticket in reach never reaches.
+	"POST /api/v1/tickets/{id}/links#target_out": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"target_id": parityID(fx.tkOut), "link_type": "caused_by"}}
+	},
 	"POST /api/v1/tickets/{id}/tags": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"name": "parity-new"}}
 	},
-	"POST /api/v1/tickets/{id}/attachments": func(fx *parityFixture) parityBody { return parityFile("log.txt") },
+	"POST /api/v1/tickets/{id}/attachments":         func(fx *parityFixture) parityBody { return parityFile("log.txt") },
+	"POST /api/v1/tickets/{id}/attachments#closed":  func(fx *parityFixture) parityBody { return parityFile("log.txt") },
+	"POST /api/v1/tickets/{id}/attachments#expired": func(fx *parityFixture) parityBody { return parityFile("log.txt") },
 	"PUT /api/v1/tickets/{id}/custom-fields": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{parityID(fx.typeField.ID): "T-2"}}
 	},
@@ -397,6 +422,10 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 // parityOutBodies is the body a key is sent when the caller is staff@out, whose
 // ticket (tkOut) is in General and so has other fields than the in-scope one.
 var parityOutBodies = map[string]func(fx *parityFixture) parityBody{
+	// A ticket cannot be linked to itself, and the caller's own is tkOut.
+	"POST /api/v1/tickets/{id}/links#target_out": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"target_id": parityID(fx.tkLink), "link_type": "caused_by"}}
+	},
 	"PUT /api/v1/tickets/{id}/custom-fields": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{parityID(fx.parityExtras.outField.ID): "G-1"}}
 	},
@@ -468,7 +497,7 @@ func parityBuild(key string, c parityCaller, fx *parityFixture) parityReq {
 	segs := strings.Split(path, "/")
 	for i, s := range segs {
 		if strings.HasPrefix(s, "{") {
-			segs[i] = parityParam(segs[i-1], strings.Trim(s, "{}"), route, c, fx)
+			segs[i] = parityParam(segs[i-1], strings.Trim(s, "{}"), route, variant, c, fx)
 		}
 	}
 	// The variant that revokes a key that is not the caller's own: any other key.
@@ -499,12 +528,13 @@ func parityBuild(key string, c parityCaller, fx *parityFixture) parityReq {
 }
 
 // parityTicket is the ticket a caller is sent to on a /tickets/{id} route: the
-// out-of-scope one for staff@out, the closed one for the routes that need a Closed
-// ticket to say anything (reopen, follow-up), the in-scope one otherwise; and for
+// out-of-scope one for staff@out and req@other, the closed one for the routes that
+// need a Closed ticket to say anything (reopen, follow-up) and the variants that are
+// the route called on one (#closed), the in-scope one otherwise; and for
 // the requester-role OAuth client, whose account is not the seeded requester's,
 // the tickets it reported.
-func parityTicket(route string, c parityCaller, fx *parityFixture) uuid.UUID {
-	closed := strings.HasSuffix(route, "/reopen") || strings.HasSuffix(route, "/follow-up")
+func parityTicket(route, variant string, c parityCaller, fx *parityFixture) uuid.UUID {
+	closed := strings.HasSuffix(route, "/reopen") || strings.HasSuffix(route, "/follow-up") || variant == "closed"
 	switch {
 	case c.Out && closed:
 		return fx.parityExtras.tkOutClosed
@@ -522,7 +552,7 @@ func parityTicket(route string, c parityCaller, fx *parityFixture) uuid.UUID {
 
 // parityParam is the value of one path parameter: the name says which, and for
 // {id} the segment before it says what it is the id of.
-func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) string {
+func parityParam(prev, name, route, variant string, c parityCaller, fx *parityFixture) string {
 	x := fx.parityExtras
 	// The three deletes of the choice tree are sent what nothing uses (a delete of
 	// an entry a ticket points at is 409 in_use, which is the cell's business no
@@ -585,7 +615,7 @@ func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) st
 	}
 	switch prev {
 	case "tickets":
-		return parityID(parityTicket(route, c, fx))
+		return parityID(parityTicket(route, variant, c, fx))
 	case "categories":
 		return parityID(fx.tree.cat)
 	case "groups":
@@ -659,6 +689,19 @@ func parityOfRouteClass(c parityCaller, key, profile string) bool {
 type parityDeclared struct {
 	Class, Why string
 	For        func(c parityCaller) bool // nil: every caller
+	Profile    string                    // "": in every profile
+}
+
+// parityPersonaIs is a For: the callers read as one of the personas.
+func parityPersonaIs(ps ...capability.Persona) func(c parityCaller) bool {
+	return func(c parityCaller) bool {
+		for _, p := range ps {
+			if c.Persona == p {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // parityDeclaredAnswers is every such answer, by key. A 400, 404, 409, 415 or 422 to
@@ -677,6 +720,32 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 		Why: "credential_id is not an id (R.12): the variant exists to show the filter is refused, with 400, not ignored"}},
 	"PUT /api/v1/tickets/{id}/custom-fields#non_field": {{Class: "400:bad_request",
 		Why: "the variant writes a field that is not on the ticket's form: ValuesFor/CanEditValue refuse it, which is what the variant is for (R.15)"}},
+
+	// ---- Requests that name a ticket in the state a write is refused in (R.21, S4): the
+	// rows exist to show the refusal, so it is the answer, and the cell is the requester's
+	// own ("own, not Closed": DESIGN's table), which says yes to a ticket that is open.
+	"POST /api/v1/tickets/{id}/replies#closed": {{Class: "409:ticket_closed", For: parityPersonaIs(capability.Requester),
+		Why: "a Closed ticket is read-only for its requester (#349): the reply is refused, whichever of the two checks (the first read, the locked row) says it"}},
+	"POST /api/v1/tickets/{id}/replies#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Requester),
+		Why: "a Resolved ticket past its reopen window takes no reply from its requester: only lifecycleAllowsReply reads the window, so this is the row that shows the first check (a Closed ticket is refused again by the locked row)"}},
+	"POST /api/v1/tickets/{id}/attachments#closed": {{Class: "409:ticket_closed", For: parityPersonaIs(capability.Requester),
+		Why: "a Closed ticket is read-only for its requester (#349): the upload is refused"}},
+	"POST /api/v1/tickets/{id}/attachments#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Requester),
+		Why: "a Resolved ticket past its reopen window takes no upload from its requester (CanUploadAttachment: the window is read by the first check only)"}},
+	"POST /api/v1/guest/replies#closed": {{Class: "404:not_found", For: parityPersonaIs(capability.Guest),
+		Why: "a guest's reply to a Closed ticket is refused, and the guest is told no more than not found (the closed state is not one a guest is told about)"}},
+	"POST /api/v1/guest/replies#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Guest),
+		Why: "a Resolved ticket past its reopen window takes no reply from a guest (CanGuestUpdate reads the window)"}},
+	"POST /api/v1/guest/attachments#closed": {{Class: "404:not_found", For: parityPersonaIs(capability.Guest),
+		Why: "a guest's upload to a Closed ticket is refused, and the guest is told not found"}},
+	"POST /api/v1/guest/attachments#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Guest),
+		Why: "a Resolved ticket past its reopen window takes no upload from a guest (CanGuestUploadAttachment reads the window)"}},
+	"POST /api/v1/tickets/{id}/follow-up#second": {{Class: "409:follow_up_exists",
+		Why: "a Closed ticket has one follow-up (M17): the first is made inside the row, and the row's own request is the second"}},
+	"POST /api/v1/guest/follow-up#second": {{Class: "404:not_found", For: parityPersonaIs(capability.Guest),
+		Why: "a guest's second follow-up is answered not found (ErrFollowUpExists is not a state the guest is told about, handleGuestFollowUp)"}},
+	"POST /api/v1/tickets/{id}/links#target_out": {{Class: "404:not_found", For: parityPersonaIs(capability.Staff), Profile: "scope_on",
+		Why: "the second ticket of a link is one the staff member cannot open while scope is enforced: canViewTicketID says not found (M18b); with scope off, and for an administrator, it is a link"}},
 
 	// ---- Routes whose body is a one-time secret the matrix cannot hold: a token
 	// mailed once, a code from an authenticator, a WebAuthn ceremony. The route's
@@ -767,7 +836,7 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 		}
 	}
 	for _, d := range parityDeclaredAnswers[key] {
-		if d.Class == class && (d.For == nil || d.For(c)) {
+		if d.Class == class && (d.For == nil || d.For(c)) && (d.Profile == "" || d.Profile == profile) {
 			return nil
 		}
 	}
@@ -804,8 +873,9 @@ type parityExtras struct {
 	callerKey                                           map[string]uuid.UUID    // key caller -> the key it is (a machine credential may revoke only itself)
 	passkey, delivery                                   uuid.UUID
 	outField                                            customfield.FieldDef
-	tkOutClosed                                         uuid.UUID // a Closed ticket out of scope, for staff@out's reopen and follow-up
-	outAttach, svcAttach                                uuid.UUID // an attachment on tkOut and on the requester-role client's own ticket
+	tkOutClosed                                         uuid.UUID            // a Closed ticket out of scope, for staff@out's reopen and follow-up
+	outAttach, svcAttach                                uuid.UUID            // an attachment on tkOut and on the requester-role client's own ticket
+	formHidden                                          customfield.FieldDef // a field the new-ticket form does not show, named for the staff who may list it (canaryFormHidden)
 	fieldOrder                                          []uuid.UUID
 	tplSubject, tplBody                                 string
 }
@@ -898,6 +968,12 @@ func parityAddExtras(e *parityEnv) {
 
 	x.outField = h.mkField(t, "Parity General field", customfield.FieldTypeText, nil, 5)
 	h.attach(t, x.outField, customfield.CategoryScope, h.catID, 1)
+
+	// A field assigned to the ticket's category that the new-ticket form does not show: the
+	// requester's form never lists it, staff's does (no value on any ticket).
+	x.formHidden = h.mkField(t, canaryFormHidden, customfield.FieldTypeText, nil, 6)
+	_, err = h.customFieldSvc.CreateAssignment(ctx, x.formHidden.ID, customfield.CategoryScope, fx.tree.cat, 8, false, false, nil)
+	require.NoError(t, err)
 
 	defs, err := h.customFieldSvc.ListFieldDefs(ctx)
 	require.NoError(t, err)

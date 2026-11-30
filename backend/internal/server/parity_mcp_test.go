@@ -199,7 +199,7 @@ func mcpTicketOf(c parityCaller, fx *parityFixture, closed bool) string {
 	if closed {
 		route = "POST /x/follow-up"
 	}
-	return parityID(parityTicket(route, c, fx))
+	return parityID(parityTicket(route, "", c, fx))
 }
 
 func mcpNewTicket(fx *parityFixture, extra map[string]any) map[string]any {
