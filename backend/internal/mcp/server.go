@@ -446,7 +446,7 @@ func (*noSessions) Terminate(string) (isNotAllowed bool, err error) { return tru
 // WithHeartbeatInterval either: the first starts a goroutine nothing stops,
 // the second applies to the GET stream that is off.
 func (s *Server) Handler() http.Handler {
-	sessionIDs := &sseSessionIDs{owners: map[string]sessionOwner{}}
+	sessionIDs := &sseSessionIDs{owners: map[string]sessionOwner{}, open: map[sessionOwner]int{}}
 	sse := mcpserver.NewSSEServer(s.mcp,
 		mcpserver.WithStaticBasePath("/mcp"),
 		mcpserver.WithSSEContextFunc(requestActor),
@@ -561,9 +561,43 @@ func ownerOf(a *authmw.Actor) sessionOwner {
 // message POST by sessionId alone and authenticates nothing about it, so
 // without this any signed-in caller who learns an id can drive another
 // person's stream.
+//
+// It also counts the streams each owner has open, because a stream holds a
+// connection, a goroutine and a session until the client hangs up: reserve takes a
+// slot and release gives it back.
 type sseSessionIDs struct {
 	mu     sync.Mutex
-	owners map[string]sessionOwner
+	owners map[string]sessionOwner // session id -> who opened it
+	open   map[sessionOwner]int    // streams each owner has open, or is opening
+}
+
+// MaxSSEStreamsPerActor is how many /mcp/sse streams one actor and credential
+// may have open at once, counted per process. A person with an assistant in
+// several windows needs a handful; a client that never hangs up needs refusing.
+const MaxSSEStreamsPerActor = 5
+
+// reserve takes one of the owner's slots, or reports that there is none. The
+// count is read and raised under the same lock, so opens that arrive together
+// cannot all find room.
+func (ids *sseSessionIDs) reserve(o sessionOwner) bool {
+	ids.mu.Lock()
+	defer ids.mu.Unlock()
+	if ids.open[o] >= MaxSSEStreamsPerActor {
+		return false
+	}
+	ids.open[o]++
+	return true
+}
+
+// release gives back a slot reserve took. An owner with none open has no entry.
+func (ids *sseSessionIDs) release(o sessionOwner) {
+	ids.mu.Lock()
+	defer ids.mu.Unlock()
+	if ids.open[o] <= 1 {
+		delete(ids.open, o)
+		return
+	}
+	ids.open[o]--
 }
 
 type pendingSession struct{ id string }
@@ -584,7 +618,19 @@ func (ids *sseSessionIDs) generate(ctx context.Context, r *http.Request) (string
 	return id, nil
 }
 
+// serveStream runs one stream for as long as it lasts. The slot is taken before
+// anything else, so that a refused open costs nothing, and is given back by its
+// own defer: generate may never have run (a client that cannot be streamed to,
+// a registration that failed), and then there is no session id to delete.
 func (ids *sseSessionIDs) serveStream(w http.ResponseWriter, r *http.Request, sse *mcpserver.SSEServer) {
+	owner := ownerOf(authmw.GetActor(r))
+	if !ids.reserve(owner) {
+		apierr.Write(w, http.StatusTooManyRequests, "too_many_streams",
+			fmt.Sprintf("this credential already has %d MCP streams open; close one and try again", MaxSSEStreamsPerActor))
+		return
+	}
+	defer ids.release(owner)
+
 	p := &pendingSession{}
 	defer func() {
 		if p.id != "" {
