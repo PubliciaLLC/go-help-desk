@@ -27,7 +27,10 @@ type Condition struct {
 //
 // Answer is a class the door ADDITIONALLY may answer, in the run and for the
 // caller the Exception names (its persona, Machine, and When): it never replaces
-// what the cell says and is never the one answer a caller must get. A caller
+// what the cell says and is never the one answer a caller must get. A class spelt
+// with no code ("401") is a STATUS: it admits every answer of that status whatever
+// its code (the golden spells a 401 "401:<code>", and the router's unauthorized and a
+// sign-in route's own invalid_credentials are different answers of one status). A caller
 // the cell lets through may still get the cell's own answer, and one the cell
 // refuses may still get the refusal; the guard reads the Exception as one more
 // permitted class and nothing more. Outside When it has no say.
@@ -136,11 +139,11 @@ var Exceptions = concat(
 	// ---- The catalogue: a caller with no session is refused 401 while guest
 	// submission is off (requireSignedInOrGuestsEnabled), and a level the caller
 	// may not see is the empty answer, 200 (#711), never a refusal.
-	each(Exception{Route: "GET /api/v1/categories", Cap: CatalogueCategories, Answer: "401:unauthorized",
+	each(Exception{Route: "GET /api/v1/categories", Cap: CatalogueCategories, Answer: "401",
 		When: Condition{Gates: []GateState{{"guest_submission_enabled", false}}},
 		Why:  "requireSignedInOrGuestsEnabled answers a caller with no actor 401 while guest submission is off; a guest has no actor on this route either, so the Guest cell reads the same"},
 		Anonymous, Guest),
-	each(Exception{Route: "GET /api/v1/categories/{id}/types", Cap: CatalogueTypes, Answer: "401:unauthorized",
+	each(Exception{Route: "GET /api/v1/categories/{id}/types", Cap: CatalogueTypes, Answer: "401",
 		When: Condition{Gates: []GateState{{"guest_submission_enabled", false}}},
 		Why:  "requireSignedInOrGuestsEnabled answers a caller with no actor 401 while guest submission is off"},
 		Anonymous, Guest),
@@ -148,7 +151,7 @@ var Exceptions = concat(
 		When: Condition{Gates: []GateState{{"guest_submission_enabled", true}, {"guests_show_types", false}}},
 		Why:  "a level the caller may not see is the empty answer of a category with no children (#711), so a refusal is not a different answer to learn from: 200 and []"},
 		Anonymous, Guest),
-	each(Exception{Route: "GET /api/v1/categories/{id}/types/{typeId}/items", Cap: CatalogueItems, Answer: "401:unauthorized",
+	each(Exception{Route: "GET /api/v1/categories/{id}/types/{typeId}/items", Cap: CatalogueItems, Answer: "401",
 		When: Condition{Gates: []GateState{{"guest_submission_enabled", false}}},
 		Why:  "requireSignedInOrGuestsEnabled answers a caller with no actor 401 while guest submission is off"},
 		Anonymous, Guest),
