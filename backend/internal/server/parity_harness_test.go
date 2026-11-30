@@ -75,8 +75,15 @@ type parityCaller struct {
 	How string
 }
 
-// parityCallers is the 43 callers, in a fixed order (DESIGN H5.3). req_oauth is
-// H6's: its connection tokens come with H6's own rows.
+// parityCallers is the 43 callers, in a fixed order (DESIGN H5.3).
+//
+// req_oauth is H6's, and this is where it goes: H6's PR adds `req_oauth/read`,
+// `req_oauth/write` and the staff, admin and demoted sub-profiles here, each with
+// Persona Requester (or the persona the grant is of), Machine true and a Kind
+// that parityEnv.mint learns to make from H6's connection token, and bumps the
+// count TestParityCallers_AreTheFortyThree pins. mint refuses a Kind it does not
+// know, so a caller added without a way to make it fails at once, not as a row
+// that answers 401.
 func parityCallers() []parityCaller {
 	cs := []parityCaller{
 		{ID: "anon", Persona: capability.Anonymous, Kind: "none", How: "no credential"},
@@ -250,8 +257,14 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 	up.Body.Close()
 	fx.attach = att.ID
 
+	// The ticket to link to is the staff member's own, so that their default list
+	// (the tickets assigned to them) has a row whose keys the golden can show.
+	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+idStr(fx.tkLink), map[string]any{"assignee_user_id": idStr(h.staffID)})
+	res.Body.Close()
+	require.Less(t, res.StatusCode, 300)
+
 	// A link, so that deleting one has something to delete.
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+idStr(fx.tkIn)+"/links",
+	res = h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+idStr(fx.tkIn)+"/links",
 		map[string]any{"target_id": idStr(fx.tkLink), "link_type": "related_to"})
 	res.Body.Close()
 	require.Less(t, res.StatusCode, 300)
