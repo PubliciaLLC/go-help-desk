@@ -239,7 +239,7 @@ func buildTable() map[Cap][6]Rule {
 			y, y, y, y, y, y),
 		SetupStatus: row("", "whether the first administrator exists is public, so the setup screen can choose itself; no MCP tool",
 			y, y, y, y, y, y),
-		SetupRun: row("", "creating the first administrator answers 409 once any user exists: an object-state check, not a setting, and the same for every caller; no MCP tool",
+		SetupRun: row("", "creating the first administrator answers 409 once any user exists: an object-state check, not a setting, and the same for every caller, so in a matrix whose database always has users this Yes is a permanent 409 (a Yes cell may answer 409); no MCP tool",
 			y, y, y, y, y, y),
 		AuthSignIn: row("", "signing in, resetting a password, signing up and the single sign-on exchanges are for a person with no session yet; no MCP tool",
 			y, y, y, y, y, y),

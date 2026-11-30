@@ -172,3 +172,51 @@ func TestObjectChecked_IsThePathUnderATicket(t *testing.T) {
 		require.True(t, capability.ObjectChecked(key), key)
 	}
 }
+
+// variantDoors is every variant whose door is not its route's: the variants that
+// exercise a capability of their own (a refusal of its own, a cell of its own).
+// Every other variant is the route called a particular way and keeps the route's
+// door, so remapping one of them to some other capability that happens to have
+// the same cells (GET /admin/audit#?via=x to admin.settings.read) is a change of
+// door and fails here. Adding a variant with a door of its own is a line here.
+var variantDoors = map[string]capability.Cap{
+	"GET /api/v1/tickets#?assignee_group_id=other": capability.ListGroupNotMember,
+	"GET /api/v1/tickets#?item_id=":                capability.CatalogueItems,
+	"GET /api/v1/tickets#?limit=0":                 capability.ListPaging,
+	"GET /api/v1/tickets#?limit=1000":              capability.ListPaging,
+	"GET /api/v1/tickets#?reporter_id=x":           capability.ListReporterID,
+	"GET /api/v1/tickets#?requester=x":             capability.ListRequesterSearch,
+	"GET /api/v1/tickets#?scope=all":               capability.ListAll,
+	"GET /api/v1/tickets#?scope=assigned_to_me":    capability.ListQueues,
+	"GET /api/v1/tickets#?scope=unassigned":        capability.ListAvailable,
+	"PATCH /api/v1/tickets/{id}#assignee":          capability.TicketAssign,
+	"PATCH /api/v1/tickets/{id}#clear_assignee":    capability.TicketAssign,
+	"PATCH /api/v1/tickets/{id}#cti":               capability.TicketReclassify,
+	"PATCH /api/v1/tickets/{id}#priority":          capability.TicketPriority,
+	"PATCH /api/v1/tickets/{id}#status":            capability.TicketStatus,
+	"POST /api/v1/tickets#hidden_field":            capability.FieldsValuesAtCreate,
+	"POST /api/v1/tickets#item":                    capability.TicketCreateItem,
+	"POST /api/v1/tickets#on_behalf_email":         capability.TicketCreateOnBehalf,
+	"POST /api/v1/tickets#on_behalf_id":            capability.TicketCreateOnBehalf,
+	"POST /api/v1/tickets#phone":                   capability.TicketCreatePhone,
+	"POST /api/v1/tickets#priority":                capability.TicketCreatePriority,
+	"POST /api/v1/tickets/{id}/replies#internal":   capability.TicketReplyInternal,
+	"POST /api/v1/tickets/{id}/replies#silent":     capability.TicketReplySilent,
+}
+
+func TestRouteCaps_AVariantKeepsItsRoutesDoorUnlessItIsDeclared(t *testing.T) {
+	got := map[string]capability.Cap{}
+	for key := range capability.RouteCaps {
+		route, variant := capability.SplitKey(key)
+		if variant == "" {
+			continue
+		}
+		vd, _ := capability.Door(key)
+		bd, ok := capability.Door(route)
+		require.True(t, ok, key)
+		if vd != bd {
+			got[key] = vd
+		}
+	}
+	require.Equal(t, variantDoors, got, "the variants whose door is not their route's")
+}

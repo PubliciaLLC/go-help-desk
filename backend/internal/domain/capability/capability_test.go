@@ -469,7 +469,12 @@ func TestCapability_GatesOnTheCell(t *testing.T) {
 
 // The words a refusal is said in are the table's. A door that asks Require
 // hands the cell's words on untouched, so the matrix and the MCP tool filter
-// read the same sentences the REST doors say. No door keeps a copy.
+// read the same sentences the REST doors say. The four sentences the doors used
+// to keep are gone from them; this does not say that no copy of any sentence is
+// left in the code: "only staff can edit custom fields" is still in
+// customfield/viewer_rules.go (onlyStaffEdit), and the generic sentence is typed
+// in server/respond.go (twice), mcp/server.go (forbiddenMessage) and table.go
+// (genericWords), for the cells and refusals that carry no words of their own.
 func TestCapability_RefusalWordsOnTheCells(t *testing.T) {
 	const generic = "you do not have permission to perform this action"
 	cases := []struct {
