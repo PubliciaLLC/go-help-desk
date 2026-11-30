@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -145,8 +146,66 @@ const paritySSOProfile = "sso_on"
 func paritySSOKeys() []string {
 	var out []string
 	for _, k := range parityRouteKeys() {
-		if harnessSkips[k] == sso {
+		if harnessSkips[k] == paritySSOWhy {
 			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// parityTicketReading is whether a key reads tickets, which scope enforcement
+// narrows: the list and everything under a ticket, and the counts and reports
+// that are computed over the tickets a caller may see.
+func parityTicketReading(key string) bool {
+	route, _ := capability.SplitKey(key)
+	_, path, _ := strings.Cut(route, " ")
+	for _, p := range []string{"/api/v1/tickets", "/api/v1/dashboard", "/api/v1/statuses", "/api/v1/reports/kpi"} {
+		if path == p || strings.HasPrefix(path, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// parityProfileKeys is the keys a profile has something to say about for a
+// persona:
+//
+//   - those with a cell whose gate the profile opens or closes (GateOpen differs
+//     from the base for the persona), the door's and a variant's;
+//   - those whose BODY carries a capability the profile opens or closes (the audit
+//     feed's diff and its follow entries: the door lets staff in either way, and
+//     only the body changes);
+//   - those an Exception holds for in the profile and not in the base (a departure
+//     that exists only where a setting is on has to be sent there);
+//   - in scope_on, every key that reads tickets (the object check and the list's
+//     scope are what enforcement turns on).
+func parityProfileKeys(profile string, p capability.Persona) []string {
+	var out []string
+	for _, key := range parityRouteKeys() {
+		route, variant := capability.SplitKey(key)
+		rules, ok := parityCells(key, route, variant, p)
+		if !ok {
+			continue
+		}
+		hit := profile == "scope_on" && parityTicketReading(key)
+		for _, r := range rules {
+			if r.Gate != "" && capability.GateOpen(profile, r.Gate, p) != capability.GateOpen(capability.BaseProfile, r.Gate, p) {
+				hit = true
+			}
+		}
+		for _, c := range capability.BodyCaps(key) {
+			if r, ok := capability.Lookup(c, p); ok && r.Gate != "" &&
+				capability.GateOpen(profile, r.Gate, p) != capability.GateOpen(capability.BaseProfile, r.Gate, p) {
+				hit = true
+			}
+		}
+		for _, e := range capability.Exceptions {
+			if e.Route == key && e.Holds(profile, p) && !e.Holds(capability.BaseProfile, p) {
+				hit = true
+			}
+		}
+		if hit {
+			out = append(out, key)
 		}
 	}
 	return out
@@ -156,7 +215,7 @@ func paritySSOKeys() []string {
 func parityPlanPart(ssoRows bool) []parityPlanned {
 	var out []parityPlanned
 	for _, p := range parityRestPlan() {
-		if (p.Profile == paritySSOProfile) == ssoRows && paritySampled(p.Caller) {
+		if (p.Profile == paritySSOProfile) == ssoRows {
 			out = append(out, p)
 		}
 	}
@@ -231,10 +290,18 @@ func parityRowOf(e *parityEnv, c parityCaller, key, profile string) (parityRow, 
 	return parityRow{Route: key, Caller: c.ID, Profile: profile, Class: class, Keys: parityKeys(res.ContentType, res.Body)}, res, true
 }
 
-// parityRestRun sends the plan and returns its rows and what the guards say of
-// each, keyed as parityKnownDisagreements is.
-func parityRestRun(e *parityEnv, ssoRows bool) (rows []parityRow, flagged map[string][]string) {
-	flagged = map[string][]string{}
+// parityRunLimit is how long a run of the plan may take: a deadline checked between
+// rows, so that a run that has stopped moving fails ONE test with the row it stopped
+// at (the whole package's timeout would kill every test of the package). About 6 s
+// plain and 25 s under -race on an idle machine.
+const parityRunLimit = 240 * time.Second
+
+// parityRestRun sends the plan part and returns the answers, in the plan's order,
+// with what the guards read of each (a body, a path, the state of the ticket it
+// names). after, when it is not nil, is called inside each profile once its rows
+// are sent, and its answers (the guard's own extras) follow them.
+func parityRestRun(e *parityEnv, ssoRows bool, deadline time.Time, after func(profile string) []leakResult) []leakResult {
+	var out []leakResult
 	byProfile := map[string][]parityPlanned{}
 	var order []string
 	for _, p := range parityPlanPart(ssoRows) {
@@ -250,47 +317,126 @@ func parityRestRun(e *parityEnv, ssoRows bool) (rows []parityRow, flagged map[st
 		}
 		inProfile(profile, func() {
 			for _, p := range byProfile[profile] {
+				if time.Now().After(deadline) {
+					e.t.Fatalf("the matrix did not finish in %v: it stopped at %s", parityRunLimit, p.id())
+				}
 				row, res, ok := parityRowOf(e, p.Caller, p.Key, profile)
 				if !ok {
 					e.t.Errorf("%s is in the plan and was not sent", p.id())
 					continue
 				}
-				rows = append(rows, row)
-				var bad []string
-				class := parityStatusClass(row.Class)
-				if p.Caller.ID == "half" {
-					if m := parityHalfAnswer(p.Key, class); m != "" {
-						bad = append(bad, m)
-					}
-				} else {
-					bad = parityGuard(p.Caller, p.Key, profile, class, parityErrorCode(res.Body))
+				pr, ok := parityRequest(p.Key, p.Caller, e.fx)
+				if !ok {
+					pr = parityBuild(p.Key, p.Caller, e.fx)
 				}
-				bad = append(bad, parityBodyFault(p.Caller, p.Key, profile, class)...)
-				if len(bad) > 0 {
-					flagged[parityDisagreement(p.Caller, p.Key, profile)] = bad
-				}
+				out = append(out, leakResult{C: p.Caller, Key: p.Key, Profile: profile, Class: row.Class, Code: parityErrorCode(res.Body),
+					State: leakStateSent(e.fx, p.Key, pr.Path), Path: pr.Path, Status: res.Status, Type: res.ContentType, Body: res.Body})
+			}
+			if after != nil {
+				out = append(out, after(profile)...)
 			}
 		})
 	}
-	return rows, flagged
+	return out
 }
 
-// parityRestCheck runs one part of the plan on e, holds the rows to the guards and
-// to the traces a row may leave, and compares them with their part of rest.golden
-// (or writes it, with -update-parity, leaving the other part as it is).
-func parityRestCheck(t *testing.T, e *parityEnv, ssoRows bool) {
+// parityRestJudge is what the guards say of each answer of the plan, keyed as
+// parityKnownDisagreements is: the table's cells (parityJudge, the half session
+// excepted: its own rule), and the body fault (a request the route would not take).
+func parityRestJudge(rows []leakResult) map[string][]string {
+	flagged := map[string][]string{}
+	for _, r := range rows {
+		if r.Note != "" {
+			continue // the leak guard's own extras are its to judge
+		}
+		var bad []string
+		class := parityStatusClass(r.Class)
+		if r.C.ID == "half" {
+			if m := parityHalfAnswer(r.Key, class); m != "" {
+				bad = append(bad, m)
+			}
+		} else {
+			bad, _ = parityJudge(r.C, r.Key, r.Profile, class, r.Code, r.State)
+		}
+		bad = append(bad, parityBodyFault(r.C, r.Key, r.Profile, class)...)
+		if len(bad) > 0 {
+			flagged[r.id()] = bad
+		}
+	}
+	return flagged
+}
+
+// parityRowsOf is the golden's rows of the answers that are the plan's.
+func parityRowsOf(answers []leakResult) []parityRow {
+	var rows []parityRow
+	for _, r := range answers {
+		if r.Note == "" {
+			rows = append(rows, parityRow{Route: r.Key, Caller: r.C.ID, Profile: r.Profile, Class: r.Class, Keys: parityKeys(r.Type, r.Body)})
+		}
+	}
+	return rows
+}
+
+// parityRecord is the REST matrix as it was answered, once: the answers with their
+// bodies, immutable. The golden comparison and the guards read it; none of them
+// reads a live environment (a transaction, a server, a disk), which no two tests
+// may share. It is built by the first test that asks, on an environment of its own,
+// and the problems that environment's own checks found are kept for every test to
+// report.
+type parityRecord struct {
+	Rows        []leakResult
+	Fx          *parityFixture
+	EnvProblems []string
+	Report      string
+}
+
+var parityRecordShared struct {
+	mu  sync.Mutex
+	rec *parityRecord
+}
+
+// parityRestRecord is the record of the non-SSO part of the plan, run on first use.
+func parityRestRecord(t *testing.T) *parityRecord {
 	t.Helper()
+	parityRecordShared.mu.Lock()
+	defer parityRecordShared.mu.Unlock()
+	if parityRecordShared.rec != nil {
+		return parityRecordShared.rec
+	}
+	e, cleanup := newParityEnv(t)
+	defer cleanup()
 	before := e.rowCounts()
 	start := time.Now()
-	rows, flagged := parityRestRun(e, ssoRows)
+	rows := parityRestRun(e, false, start.Add(parityRunLimit), func(profile string) []leakResult {
+		return parityRunExtras(e, profile)
+	})
 	took := time.Since(start)
-	t.Logf("REST matrix (sso rows: %v): %d rows in %v (%.0f rows/s); requests %v, savepoints %v; rows that wrote to disk: %v",
-		ssoRows, len(rows), took, float64(len(rows))/took.Seconds(), e.spent.Requests, e.spent.Savepoint, e.diskRows)
+	rec := &parityRecord{Rows: rows, Fx: e.fx}
+	rec.Report = fmt.Sprintf("REST matrix: %d answers in %v (%.0f rows/s); requests %v, savepoints %v; rows that wrote to disk: %v",
+		len(rows), took, float64(len(rows))/took.Seconds(), e.spent.Requests, e.spent.Savepoint, e.diskRows)
+	if fmt.Sprint(before) != fmt.Sprint(e.rowCounts()) {
+		rec.EnvProblems = append(rec.EnvProblems, "a row left a trace in the database")
+	}
+	if fmt.Sprint(e.disk.state) != fmt.Sprint(e.disk.read(t)) {
+		rec.EnvProblems = append(rec.EnvProblems, "a row left a trace on disk")
+	}
+	parityRecordShared.rec = rec
+	return rec
+}
 
-	require.Equal(t, before, e.rowCounts(), "a row left a trace in the database")
-	require.Equal(t, e.disk.state, e.disk.read(t), "a row left a trace on disk")
+// parityRestCheck holds the answers of one part of the plan to the guards and to
+// the traces a row may leave, and compares their rows with their part of
+// rest.golden (or writes it, with -update-parity, leaving the other part as it is).
+func parityRestCheck(t *testing.T, rec *parityRecord, ssoRows bool) {
+	t.Helper()
+	t.Log(rec.Report)
+	for _, p := range rec.EnvProblems {
+		t.Error(p)
+	}
+	flagged := parityRestJudge(rec.Rows)
+	rows := parityRowsOf(rec.Rows)
 
-	for _, k := range sortedKeys(flagged) {
+	for _, k := range paritySortedKeys(flagged) {
 		if _, known := parityKnownDisagreements[k]; known {
 			continue
 		}
@@ -299,16 +445,13 @@ func parityRestCheck(t *testing.T, e *parityEnv, ssoRows bool) {
 		}
 		t.Errorf("the golden and the table disagree, and nothing says why: %s: %v", k, flagged[k])
 	}
-	for _, k := range sortedKeys(parityKnownDisagreements) {
+	for _, k := range paritySortedKeys(parityKnownDisagreements) {
 		if _, still := flagged[k]; !still && strings.HasSuffix(k, " | "+paritySSOProfile) == ssoRows {
 			t.Errorf("%s is listed as a disagreement and the guard no longer flags it: take it out of the list", k)
 		}
 	}
 
 	all, err := readParityGolden(parityRestGolden)
-	if *updateParity && rpRace {
-		t.Fatal("-update-parity under -race would write the sampled rows only: regenerate without -race")
-	}
 	if *updateParity {
 		if err != nil {
 			all = nil // no golden yet: this part is the whole of it
@@ -317,8 +460,8 @@ func parityRestCheck(t *testing.T, e *parityEnv, ssoRows bool) {
 		return
 	}
 	require.NoError(t, err, "no golden: run with -update-parity")
-	if diff := diffParityRows(paritySampledRows(parityGoldenPart(all, ssoRows)), rows); len(diff) > 0 {
-		t.Errorf("rest.golden differs from what the server answers (-update-parity to regenerate):\n%s", joinLines(diff))
+	if diff := diffParityRows(parityGoldenPart(all, ssoRows), rows); len(diff) > 0 {
+		t.Errorf("rest.golden differs from what the server answers (-update-parity to regenerate):\n%s", parityJoinLines(diff))
 	}
 }
 
@@ -360,9 +503,7 @@ func parityGoldenPart(rows []parityRow, ssoRows bool) []parityRow {
 // TestParityMatrix_REST sends the whole plan but the SSO rows, holds each row to the
 // leak guard and to the body-fault guard, and compares the rows with rest.golden.
 func TestParityMatrix_REST(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
-	defer cleanup()
-	parityRestCheck(t, e, false)
+	parityRestCheck(t, parityRestRecord(t), false)
 }
 
 // TestParityMatrix_RESTSSO sends the six sign-in routes harnessSkips cannot send in
@@ -374,7 +515,7 @@ func TestParityMatrix_REST(t *testing.T) {
 // an environment of their own and last. The configuration itself is the database's
 // and is rolled back with the harness.
 func TestParityMatrix_RESTSSO(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	newOIDCHarnessOn(t, e.h)
 	idp := newFakeSAMLIdP(t)
@@ -383,7 +524,17 @@ func TestParityMatrix_RESTSSO(t *testing.T) {
 	})
 	res.Body.Close()
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "PUT /admin/saml")
-	parityRestCheck(t, e, true)
+	before := e.rowCounts()
+	start := time.Now()
+	rows := parityRestRun(e, true, start.Add(parityRunLimit), nil)
+	rec := &parityRecord{Rows: rows, Fx: e.fx, Report: fmt.Sprintf("REST matrix (sso rows): %d answers in %v", len(rows), time.Since(start))}
+	if fmt.Sprint(before) != fmt.Sprint(e.rowCounts()) {
+		rec.EnvProblems = append(rec.EnvProblems, "a row left a trace in the database")
+	}
+	if fmt.Sprint(e.disk.state) != fmt.Sprint(e.disk.read(t)) {
+		rec.EnvProblems = append(rec.EnvProblems, "a row left a trace on disk")
+	}
+	parityRestCheck(t, rec, true)
 }
 
 // TestParityMatrix_RESTGoldenIsComplete holds the golden to the plan with no
@@ -463,15 +614,15 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 			if _, skipped := harnessSkips[k]; skipped {
 				continue
 			}
-			require.Contains(t, parityProfileSelection(mustCallerE(id), "scope_on"), k, "%s sends %s in scope_on", id, k)
+			require.Contains(t, parityProfileSelection(parityCallerOrPanic(id), "scope_on"), k, "%s sends %s in scope_on", id, k)
 		}
 	}
 	for _, k := range parityRouteKeys() {
 		if _, skipped := harnessSkips[k]; !skipped && capability.ObjectChecked(k) {
-			require.Contains(t, parityProfileSelection(mustCallerE("staff@out"), "scope_on"), k)
+			require.Contains(t, parityProfileSelection(parityCallerOrPanic("staff@out"), "scope_on"), k)
 		}
 	}
-	require.Empty(t, parityProfileSelection(mustCallerE("staff@out"), "guests_on"))
+	require.Empty(t, parityProfileSelection(parityCallerOrPanic("staff@out"), "guests_on"))
 }
 
 // ---- Bodies are strict JSON (H5.3) -------------------------------------------
@@ -560,7 +711,7 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 				reached := false
 				parityWith(e, parityStrictSettings[key], func() {
 					for _, id := range parityStrictCallers {
-						c := mustCallerE(id)
+						c := parityCallerOrPanic(id)
 						pr, ok := parityRequest(key, c, e.fx)
 						if !ok || pr.Body == nil || pr.Raw != nil {
 							return
@@ -576,7 +727,7 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 					}
 				})
 				if !reached {
-					if pr, ok := parityRequest(key, mustCallerE("admin"), e.fx); ok && pr.Body != nil && pr.Raw == nil {
+					if pr, ok := parityRequest(key, parityCallerOrPanic("admin"), e.fx); ok && pr.Body != nil && pr.Raw == nil {
 						unreached = append(unreached, key)
 					}
 				}
@@ -603,7 +754,7 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 // is 415. The three routes whose body is optional (decodeOptionalJSON) accept
 // none. It is sent by the first caller that reaches the route's own code.
 func TestParityBodies_StrictJSON(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	keys, unreached := parityStrictKeys(e)
 	require.NotEmpty(t, keys)
@@ -666,12 +817,12 @@ func TestParityMatrix_RESTKnownRowsStillHappen(t *testing.T) {
 	require.NoError(t, err)
 	seen := map[string]bool{}
 	for _, r := range rows {
-		c := mustCaller(t, r.Caller)
+		c := parityCallerT(t, r.Caller)
 		if len(parityGuard(c, r.Route, r.Profile, parityStatusClass(r.Class), "")) > 0 {
 			seen[r.Route+" | "+r.Profile] = true
 		}
 	}
-	for _, k := range sortedKeys(parityKnownRESTRows) {
+	for _, k := range paritySortedKeys(parityKnownRESTRows) {
 		require.True(t, seen[k], "%s is a known row and no row of the golden is flagged for it any more", k)
 		require.NotEmpty(t, parityKnownRESTRows[k])
 	}
@@ -733,7 +884,7 @@ func TestParityBodyFault(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			bad := parityBodyFault(mustCaller(t, tc.caller), tc.key, tc.profile, tc.class)
+			bad := parityBodyFault(parityCallerT(t, tc.caller), tc.key, tc.profile, tc.class)
 			if tc.wantFault {
 				require.NotEmpty(t, bad, "%s %s -> %s should be a body fault", tc.caller, tc.key, tc.class)
 			} else {
@@ -783,7 +934,7 @@ func TestParityBodies_NoYesCellAnswersABodyFault(t *testing.T) {
 	rows, err := readParityGolden(parityRestGolden)
 	require.NoError(t, err)
 	for _, r := range rows {
-		c := mustCaller(t, r.Caller)
+		c := parityCallerT(t, r.Caller)
 		for _, bad := range parityBodyFault(c, r.Route, r.Profile, parityStatusClass(r.Class)) {
 			t.Errorf("%s | %s | %s: %s", r.Route, r.Caller, r.Profile, bad)
 		}
@@ -800,7 +951,7 @@ func TestParityBodies_EveryDeclaredAnswerIsGiven(t *testing.T) {
 	for _, r := range rows {
 		given[r.Route+"\t"+r.Class] = true
 	}
-	for _, key := range sortedKeys(parityDeclaredAnswers) {
+	for _, key := range paritySortedKeys(parityDeclaredAnswers) {
 		_, isKey := capability.RouteCaps[key]
 		require.True(t, isKey, "%s is declared and is no RouteCaps key", key)
 		for _, d := range parityDeclaredAnswers[key] {

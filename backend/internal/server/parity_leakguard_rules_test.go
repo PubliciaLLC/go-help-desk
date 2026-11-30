@@ -34,7 +34,7 @@ func TestParityJudge_AHalfSession(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			bad, _ := parityJudge(mustCaller(t, "half"), tc.key, tc.profile, tc.class, parityErrorCodeOf(tc.class), "")
+			bad, _ := parityJudge(parityCallerT(t, "half"), tc.key, tc.profile, tc.class, parityErrorCodeOf(tc.class), "")
 			if tc.wantBad {
 				require.NotEmpty(t, bad, "%s -> %s should be flagged", tc.key, tc.class)
 			} else {
@@ -59,8 +59,8 @@ func parityErrorCodeOf(class string) string {
 }
 
 func TestParityJudge_A401IsAStatus(t *testing.T) {
-	staff := mustCaller(t, "staff")
-	anon := mustCaller(t, "anon")
+	staff := parityCallerT(t, "staff")
+	anon := parityCallerT(t, "anon")
 	// The golden may spell a 401 with its code (2b), or without (H5.2): the guard
 	// reads both the same.
 	for _, class := range []string{"401", "401:unauthorized"} {
@@ -87,7 +87,7 @@ func TestParityJudge_A401IsAStatus(t *testing.T) {
 }
 
 func TestParityJudge_TheObjectsStateSelectsTheException(t *testing.T) {
-	staff, admin := mustCaller(t, "staff"), mustCaller(t, "admin")
+	staff, admin := parityCallerT(t, "staff"), parityCallerT(t, "admin")
 	for _, c := range []parityCaller{staff, admin} {
 		bad, used := parityJudge(c, "POST /api/v1/tickets/{id}/reopen", "base", "409:ticket_closed", "", "the ticket is Closed")
 		require.Empty(t, bad, c.ID)
@@ -108,7 +108,7 @@ func TestParityJudge_TheObjectsStateSelectsTheException(t *testing.T) {
 }
 
 func TestParityJudge_AnExceptionIsNeededOnlyWhereTheCellDepartsFromIt(t *testing.T) {
-	req := mustCaller(t, "req")
+	req := parityCallerT(t, "req")
 	// A requester's priority is refused by the cell and accepted by the door.
 	bad, used := parityJudge(req, "POST /api/v1/tickets#priority", "base", "2xx", "", "")
 	require.Empty(t, bad)
@@ -117,23 +117,23 @@ func TestParityJudge_AnExceptionIsNeededOnlyWhereTheCellDepartsFromIt(t *testing
 	require.Empty(t, bad)
 	require.Empty(t, used, "the cell's own refusal needs no Exception")
 	// And an Exception of another persona excuses nothing for this one.
-	staff := mustCaller(t, "staff")
+	staff := parityCallerT(t, "staff")
 	bad, _ = parityJudge(staff, "POST /api/v1/tickets#priority", "base", "409:conflict", "", "")
 	require.Empty(t, bad, "a Yes cell may answer a 409 of its own")
 	_ = capability.Exceptions
 }
 
 func TestParityJudge_ExercisedIsWhatARowAnswers(t *testing.T) {
-	req := mustCaller(t, "req")
+	req := parityCallerT(t, "req")
 	row := leakResult{C: req, Key: "POST /api/v1/tickets#priority", Profile: "base", Class: "2xx"}
 	require.NotEmpty(t, leakExercises(row), "a requester's 2xx on #priority is the Exception's own answer")
 	row.Class = "403:forbidden"
 	require.Empty(t, leakExercises(row))
-	row = leakResult{C: mustCaller(t, "anon"), Key: "GET /api/v1/categories", Profile: "base", Class: "401:unauthorized"}
+	row = leakResult{C: parityCallerT(t, "anon"), Key: "GET /api/v1/categories", Profile: "base", Class: "401:unauthorized"}
 	require.NotEmpty(t, leakExercises(row), "a 401 with its code is the 401 Exception")
 	row.Profile = "guests_on"
 	require.Empty(t, leakExercises(row), "with submission on the Exception does not hold")
-	row = leakResult{C: mustCaller(t, "anon"), Key: "POST /api/v1/guest/tickets", Profile: "guests_on", Class: "2xx"}
+	row = leakResult{C: parityCallerT(t, "anon"), Key: "POST /api/v1/guest/tickets", Profile: "guests_on", Class: "2xx"}
 	require.NotEmpty(t, leakExercises(row), "the guest form is read as the Guest column (AnonymousAs)")
 }
 
@@ -287,15 +287,14 @@ func TestLeakListClass_AndSelection(t *testing.T) {
 		require.Equal(t, want, leakListClass(c), id)
 	}
 	// The body caps pull the feed into the profile that changes only its body.
-	staffKeys := leakProfileKeys("history_on", capability.Staff)
+	staffKeys := parityProfileKeys("history_on", capability.Staff)
 	require.Contains(t, staffKeys, "GET /api/v1/tickets/{id}/audit")
-	require.NotContains(t, parityProfileKeys("history_on", capability.Staff), "GET /api/v1/tickets/{id}/audit", "the door alone does not name it")
-	require.Contains(t, leakProfileKeys("follow_audit_on", capability.Staff), "GET /api/v1/tickets/{id}/audit")
-	require.NotContains(t, leakProfileKeys("sla_on", capability.Requester), "GET /api/v1/tickets/{id}/audit")
+	require.Contains(t, parityProfileKeys("follow_audit_on", capability.Staff), "GET /api/v1/tickets/{id}/audit")
+	require.NotContains(t, parityProfileKeys("sla_on", capability.Requester), "GET /api/v1/tickets/{id}/audit")
 	for _, id := range []string{"anon", "guest", "req", "oauth_user_role"} {
 		c, _ := parityCallerByID(id)
-		require.True(t, leakReadsEverywhere(c), id)
+		require.True(t, parityRequesterClass(c), id)
 	}
 	c, _ := parityCallerByID("staff")
-	require.False(t, leakReadsEverywhere(c))
+	require.False(t, parityRequesterClass(c))
 }

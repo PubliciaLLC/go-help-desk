@@ -383,7 +383,7 @@ func (r *rpRun) ask(c parityCaller, key string, edit func(*parityReq)) rpAnswer 
 	if own, ok := r.own[c.ID]; ok {
 		// The caller is its own account and reported its own ticket: the in-scope
 		// ticket is not one it may open, and the ticket check would answer first.
-		pr.Path = strings.Replace(pr.Path, idStr(r.e.fx.tkIn), own, 1)
+		pr.Path = strings.Replace(pr.Path, parityID(r.e.fx.tkIn), own, 1)
 	}
 	if edit != nil {
 		edit(&pr)
@@ -447,7 +447,7 @@ func (r *rpRun) addExtras(t *testing.T) {
 	require.NoError(t, h.userSvc.SetRole(ctx, sc.UserID, user.RoleUser, nil))
 	c := parityCaller{ID: "rp:user_read", Persona: capability.Requester, Machine: true, Kind: "oauth", Role: user.RoleUser, Scopes: []string{"tickets:read"}}
 	e.cred[c.ID] = func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+sc.Token) }
-	r.own[c.ID] = idStr(e.fx.file(t, h, "Reported by rp:user_read", sc.UserID, e.fx.tree.cat, idp(e.fx.tree.typ), nil))
+	r.own[c.ID] = parityID(e.fx.file(t, h, "Reported by rp:user_read", sc.UserID, e.fx.tree.cat, idp(e.fx.tree.typ), nil))
 	r.extras = append(r.extras, c)
 
 	// A staff OAuth client holding groups:read alone: the rows whose OAuthScopes
@@ -640,7 +640,7 @@ func (r *rpRun) keysWithNoScope(t *testing.T) {
 			continue
 		}
 		for _, id := range []string{"admin_key:none", "staff_key:none", "staff_key:wildcard", "staff_key:malformed"} {
-			c := rpCaller(id)
+			c := parityCallerOrPanic(id)
 			want := rpInsufficientScope
 			if c.Persona == capability.Staff && !rpAdmits(capability.Staff, row.Key) && !rpHandlerRefuses[row.Key] {
 				want = rpForbidden // the role is asked first: the router does not admit staff here
@@ -754,16 +754,6 @@ func (r *rpRun) declaredOrders(t *testing.T) {
 	}
 }
 
-// rpCaller is a caller of the harness by id (parityCallerByID, which panics here
-// for an id the harness no longer has: this check names callers it needs).
-func rpCaller(id string) parityCaller {
-	c, ok := parityCallerByID(id)
-	if !ok {
-		panic("route-policy check: the harness has no caller " + id)
-	}
-	return c
-}
-
 // caller finds a caller of the harness or of this check by id.
 func (r *rpRun) caller(id string) (parityCaller, bool) {
 	for _, c := range r.all() {
@@ -791,7 +781,7 @@ func (r *rpRun) stepUp(t *testing.T) {
 	if len(always) != 17 || len(conditional) != 3 {
 		t.Errorf("step-up rows: %d always, %d conditional; DESIGN says 17 and 3", len(always), len(conditional))
 	}
-	stale, fresh := rpCaller("admin_stale"), rpCaller("admin")
+	stale, fresh := parityCallerOrPanic("admin_stale"), parityCallerOrPanic("admin")
 	var bad []string
 	for _, row := range r.rows {
 		if (row.Class != "session" && row.Class != "machine") || !r.sent(row.Key) {

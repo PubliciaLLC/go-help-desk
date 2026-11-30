@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"sync"
-	"testing"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,12 +61,12 @@ type parityBody struct {
 // that says "not available", which the golden refuses by rule (H5.2: a 5xx row
 // fails); none is a fault of the route.
 var harnessSkips = map[string]string{
-	"GET /api/v1/auth/oidc/login":                                 sso,
-	"GET /api/v1/auth/oidc/callback":                              sso,
-	"GET /api/v1/auth/saml/login":                                 sso,
-	"POST /api/v1/auth/saml/acs":                                  sso,
-	"GET /api/v1/auth/saml/complete":                              sso,
-	"GET /api/v1/auth/saml/metadata":                              sso,
+	"GET /api/v1/auth/oidc/login":                                 paritySSOWhy,
+	"GET /api/v1/auth/oidc/callback":                              paritySSOWhy,
+	"GET /api/v1/auth/saml/login":                                 paritySSOWhy,
+	"POST /api/v1/auth/saml/acs":                                  paritySSOWhy,
+	"GET /api/v1/auth/saml/complete":                              paritySSOWhy,
+	"GET /api/v1/auth/saml/metadata":                              paritySSOWhy,
 	"POST /api/v1/auth/forgot-password":                           "answers 503 email_not_configured: the harness has no SMTP, and a configured one would make /admin/email-templates/{name}/test dial it",
 	"POST /api/v1/admin/email-templates/{name}/test":              "answers 503 email_not_configured: the harness has no SMTP (a mail sent is not a thing a savepoint can take back)",
 	"POST /api/v1/tickets/{id}/attachments/{attachId}/reputation": "answers 503 reputation_unavailable: no lookup service is configured, and a configured one is a call to the network",
@@ -76,7 +74,7 @@ var harnessSkips = map[string]string{
 	"DELETE /api/v1/admin/plugins/{id}":                           "answers 501 not_implemented: plugin uninstall is not built",
 }
 
-const sso = "answers 503 oidc_not_configured or saml_not_configured: no identity provider is wired in the harness (the answer with one, 302, is pinned by handler_oidc_test.go and handler_passkey_required_sso_test.go; R.15 says what step 2 adds)"
+const paritySSOWhy = "answers 503 oidc_not_configured or saml_not_configured: no identity provider is wired in the harness (the answer with one, 302, is pinned by handler_oidc_test.go and handler_passkey_required_sso_test.go; R.15 says what step 2 adds)"
 
 // parityBodies is the body or query a key is sent. A key with no entry is sent
 // with none.
@@ -117,11 +115,11 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	// ---- The guest form and the guest link
 	"POST /api/v1/guest/tickets": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{
-			"category_id": idStr(fx.tree.cat), "guest_email": "walkin@test.local", "guest_name": "Walk In",
+			"category_id": parityID(fx.tree.cat), "guest_email": "walkin@test.local", "guest_name": "Walk In",
 			"subject": "Parity guest", "description": "from the form",
 		}}
 	},
-	"GET /api/v1/guest/fields": func(fx *parityFixture) parityBody { return parityBody{Query: "category_id=" + idStr(fx.tree.cat)} },
+	"GET /api/v1/guest/fields": func(fx *parityFixture) parityBody { return parityBody{Query: "category_id=" + parityID(fx.tree.cat)} },
 	"POST /api/v1/guest/resend": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"email": "guest@test.local"}}
 	},
@@ -158,7 +156,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"GET /api/v1/reports/kpi":  func(fx *parityFixture) parityBody { return parityBody{Query: "tz=UTC"} },
 	"GET /api/v1/users/lookup": func(fx *parityFixture) parityBody { return parityBody{Query: "q=Reporting"} },
 	"GET /api/v1/tickets/fields": func(fx *parityFixture) parityBody {
-		return parityBody{Query: "category_id=" + idStr(fx.tree.cat) + "&type_id=" + idStr(fx.tree.typ) + "&item_id=" + idStr(fx.tree.item)}
+		return parityBody{Query: "category_id=" + parityID(fx.tree.cat) + "&type_id=" + parityID(fx.tree.typ) + "&item_id=" + parityID(fx.tree.item)}
 	},
 
 	// ---- The ticket list and its variants
@@ -169,47 +167,47 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 		return parityBody{Query: "scope=assigned_to_me"}
 	},
 	"GET /api/v1/tickets#?assignee_group_id=other": func(fx *parityFixture) parityBody {
-		return parityBody{Query: "assignee_group_id=" + idStr(fx.g2)}
+		return parityBody{Query: "assignee_group_id=" + parityID(fx.g2)}
 	},
 	"GET /api/v1/tickets#?requester=x": func(fx *parityFixture) parityBody { return parityBody{Query: "requester=Reporting"} },
 	"GET /api/v1/tickets#?reporter_id=x": func(fx *parityFixture) parityBody {
-		return parityBody{Query: "reporter_id=" + idStr(fx.reqID)}
+		return parityBody{Query: "reporter_id=" + parityID(fx.reqID)}
 	},
-	"GET /api/v1/tickets#?item_id=":   func(fx *parityFixture) parityBody { return parityBody{Query: "item_id=" + idStr(fx.tree.item)} },
+	"GET /api/v1/tickets#?item_id=":   func(fx *parityFixture) parityBody { return parityBody{Query: "item_id=" + parityID(fx.tree.item)} },
 	"GET /api/v1/tickets#?limit=0":    func(fx *parityFixture) parityBody { return parityBody{Query: "limit=0"} },
 	"GET /api/v1/tickets#?limit=1000": func(fx *parityFixture) parityBody { return parityBody{Query: "limit=1000"} },
 
 	// ---- Filing a ticket
-	"POST /api/v1/tickets": func(fx *parityFixture) parityBody { return parityBody{Body: newTicket(fx, nil)} },
+	"POST /api/v1/tickets": func(fx *parityFixture) parityBody { return parityBody{Body: parityNewTicketBody(fx, nil)} },
 	"POST /api/v1/tickets#plain": func(fx *parityFixture) parityBody {
-		return parityBody{Body: newTicket(fx, map[string]any{"format": "plain"})}
+		return parityBody{Body: parityNewTicketBody(fx, map[string]any{"format": "plain"})}
 	},
 	"POST /api/v1/tickets#priority": func(fx *parityFixture) parityBody {
-		return parityBody{Body: newTicket(fx, map[string]any{"priority": "high"})}
+		return parityBody{Body: parityNewTicketBody(fx, map[string]any{"priority": "high"})}
 	},
 	"POST /api/v1/tickets#item": func(fx *parityFixture) parityBody {
-		return parityBody{Body: newTicket(fx, map[string]any{"type_id": idStr(fx.tree.typ), "item_id": idStr(fx.tree.item)})}
+		return parityBody{Body: parityNewTicketBody(fx, map[string]any{"type_id": parityID(fx.tree.typ), "item_id": parityID(fx.tree.item)})}
 	},
 	"POST /api/v1/tickets#on_behalf_id": func(fx *parityFixture) parityBody {
-		return parityBody{Body: newTicket(fx, map[string]any{"reporter_user_id": idStr(fx.reqID)})}
+		return parityBody{Body: parityNewTicketBody(fx, map[string]any{"reporter_user_id": parityID(fx.reqID)})}
 	},
 	"POST /api/v1/tickets#on_behalf_email": func(fx *parityFixture) parityBody {
-		return parityBody{Body: newTicket(fx, map[string]any{"reporter_email": "otherperson@test.local", "guest_name": canaryPerson})}
+		return parityBody{Body: parityNewTicketBody(fx, map[string]any{"reporter_email": "otherperson@test.local", "guest_name": canaryPerson})}
 	},
 	"POST /api/v1/tickets#phone": func(fx *parityFixture) parityBody {
-		return parityBody{Body: newTicket(fx, map[string]any{"source_channel": "phone", "reporter_user_id": idStr(fx.reqID)})}
+		return parityBody{Body: parityNewTicketBody(fx, map[string]any{"source_channel": "phone", "reporter_user_id": parityID(fx.reqID)})}
 	},
 	"POST /api/v1/tickets#hidden_field": func(fx *parityFixture) parityBody {
-		return parityBody{Body: newTicket(fx, map[string]any{"custom_fields": map[string]any{idStr(fx.itemField.ID): "x"}})}
+		return parityBody{Body: parityNewTicketBody(fx, map[string]any{"custom_fields": map[string]any{parityID(fx.itemField.ID): "x"}})}
 	},
 
 	// ---- One ticket
 	"PATCH /api/v1/tickets/{id}": func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{}} },
 	"PATCH /api/v1/tickets/{id}#status": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"status_id": idStr(fx.statusNext)}}
+		return parityBody{Body: map[string]any{"status_id": parityID(fx.statusNext)}}
 	},
 	"PATCH /api/v1/tickets/{id}#assignee": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"assignee_user_id": idStr(fx.staffID)}}
+		return parityBody{Body: map[string]any{"assignee_user_id": parityID(fx.staffID)}}
 	},
 	"PATCH /api/v1/tickets/{id}#clear_assignee": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"clear_assignee": true}}
@@ -218,38 +216,42 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 		return parityBody{Body: map[string]any{"priority": "high"}}
 	},
 	"PATCH /api/v1/tickets/{id}#cti": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"category_id": idStr(fx.tree.cat), "type_id": idStr(fx.tree.otherTyp)}}
+		return parityBody{Body: map[string]any{"category_id": parityID(fx.tree.cat), "type_id": parityID(fx.tree.otherTyp)}}
 	},
-	"POST /api/v1/tickets/{id}/replies":          func(fx *parityFixture) parityBody { return parityBody{Body: reply(nil)} },
-	"POST /api/v1/tickets/{id}/replies#public":   func(fx *parityFixture) parityBody { return parityBody{Body: reply(map[string]any{"internal": false})} },
-	"POST /api/v1/tickets/{id}/replies#internal": func(fx *parityFixture) parityBody { return parityBody{Body: reply(map[string]any{"internal": true})} },
+	"POST /api/v1/tickets/{id}/replies": func(fx *parityFixture) parityBody { return parityBody{Body: parityReplyBody(nil)} },
+	"POST /api/v1/tickets/{id}/replies#public": func(fx *parityFixture) parityBody {
+		return parityBody{Body: parityReplyBody(map[string]any{"internal": false})}
+	},
+	"POST /api/v1/tickets/{id}/replies#internal": func(fx *parityFixture) parityBody {
+		return parityBody{Body: parityReplyBody(map[string]any{"internal": true})}
+	},
 	"POST /api/v1/tickets/{id}/replies#silent": func(fx *parityFixture) parityBody {
-		return parityBody{Body: reply(map[string]any{"notify_customer": false})}
+		return parityBody{Body: parityReplyBody(map[string]any{"notify_customer": false})}
 	},
 	"POST /api/v1/tickets/{id}/resolve": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"notes": "Replaced the dock"}}
 	},
 	"POST /api/v1/tickets/{id}/links": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"target_id": idStr(fx.tkLink), "link_type": "caused_by"}}
+		return parityBody{Body: map[string]any{"target_id": parityID(fx.tkLink), "link_type": "caused_by"}}
 	},
 	"POST /api/v1/tickets/{id}/links#resolve_as_duplicate": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"target_id": idStr(fx.tkLink), "link_type": "duplicate_of", "resolve_as_duplicate": true, "resolution_notes": "the same dock"}}
+		return parityBody{Body: map[string]any{"target_id": parityID(fx.tkLink), "link_type": "duplicate_of", "resolve_as_duplicate": true, "resolution_notes": "the same dock"}}
 	},
 	"POST /api/v1/tickets/{id}/tags": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"name": "parity-new"}}
 	},
 	"POST /api/v1/tickets/{id}/attachments": func(fx *parityFixture) parityBody { return parityFile("log.txt") },
 	"PUT /api/v1/tickets/{id}/custom-fields": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{idStr(fx.typeField.ID): "T-2"}}
+		return parityBody{Body: map[string]any{parityID(fx.typeField.ID): "T-2"}}
 	},
 	"PUT /api/v1/tickets/{id}/custom-fields#form_field": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{idStr(fx.typeField.ID): "T-3"}}
+		return parityBody{Body: map[string]any{parityID(fx.typeField.ID): "T-3"}}
 	},
 	"PUT /api/v1/tickets/{id}/custom-fields#hidden_field": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{idStr(fx.itemField.ID): "H-2"}}
+		return parityBody{Body: map[string]any{parityID(fx.itemField.ID): "H-2"}}
 	},
 	"PUT /api/v1/tickets/{id}/custom-fields#non_field": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{idStr(uuid.MustParse("00000000-0000-4000-8000-0000000000f1")): "x"}}
+		return parityBody{Body: map[string]any{parityID(uuid.MustParse("00000000-0000-4000-8000-0000000000f1")): "x"}}
 	},
 
 	// ---- Administration
@@ -269,7 +271,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/admin/categories":       func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"name": "Parity category"}} },
 	"PATCH /api/v1/admin/categories/{id}": func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"name": "Renamed"}} },
 	"POST /api/v1/admin/categories/{id}/fields": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"field_def_id": idStr(fx.spare.ID)}}
+		return parityBody{Body: map[string]any{"field_def_id": parityID(fx.spare.ID)}}
 	},
 	"PATCH /api/v1/admin/categories/{id}/fields/{assignmentId}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"required_on_new": true}}
@@ -281,7 +283,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 		return parityBody{Body: map[string]any{"name": "Renamed"}}
 	},
 	"POST /api/v1/admin/categories/{id}/types/{typeId}/fields": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"field_def_id": idStr(fx.spare.ID)}}
+		return parityBody{Body: map[string]any{"field_def_id": parityID(fx.spare.ID)}}
 	},
 	"PATCH /api/v1/admin/categories/{id}/types/{typeId}/fields/{assignmentId}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"required_on_new": true}}
@@ -293,7 +295,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 		return parityBody{Body: map[string]any{"name": "Renamed"}}
 	},
 	"POST /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"field_def_id": idStr(fx.spare.ID)}}
+		return parityBody{Body: map[string]any{"field_def_id": parityID(fx.spare.ID)}}
 	},
 	"PATCH /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields/{assignmentId}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"required_on_new": true}}
@@ -303,8 +305,8 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	},
 	"PUT /api/v1/admin/custom-fields/order": func(fx *parityFixture) parityBody {
 		ids := []string{}
-		for _, id := range parityExtrasOf(fx).fieldOrder {
-			ids = append(ids, idStr(id))
+		for _, id := range fx.parityExtras.fieldOrder {
+			ids = append(ids, parityID(id))
 		}
 		return parityBody{Body: map[string]any{"field_def_ids": ids}}
 	},
@@ -312,7 +314,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 		return parityBody{Body: map[string]any{"name": "Renamed field"}}
 	},
 	"PUT /api/v1/admin/email-templates/{name}": func(fx *parityFixture) parityBody {
-		x := parityExtrasOf(fx)
+		x := fx.parityExtras
 		return parityBody{Body: map[string]any{"subject": x.tplSubject, "body": x.tplBody}}
 	},
 	"POST /api/v1/admin/email-templates/{name}/preview": func(fx *parityFixture) parityBody {
@@ -324,13 +326,13 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/admin/groups":       func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"name": "Parity group"}} },
 	"PATCH /api/v1/admin/groups/{id}": func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"name": "Renamed"}} },
 	"POST /api/v1/admin/groups/{id}/members": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"user_id": idStr(fx.reqID)}}
+		return parityBody{Body: map[string]any{"user_id": parityID(fx.reqID)}}
 	},
 	"POST /api/v1/admin/groups/{id}/scopes": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"category_id": idStr(fx.tree.otherCat)}}
+		return parityBody{Body: map[string]any{"category_id": parityID(fx.tree.otherCat)}}
 	},
 	"DELETE /api/v1/admin/groups/{id}/scopes": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"category_id": idStr(fx.tree.cat)}}
+		return parityBody{Body: map[string]any{"category_id": parityID(fx.tree.cat)}}
 	},
 	"POST /api/v1/admin/oauth-clients": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"name": "Parity client", "scopes": []string{"tickets:read"}}}
@@ -382,26 +384,26 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 // ticket (tkOut) is in General and so has other fields than the in-scope one.
 var parityOutBodies = map[string]func(fx *parityFixture) parityBody{
 	"PUT /api/v1/tickets/{id}/custom-fields": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{idStr(parityExtrasOf(fx).outField.ID): "G-1"}}
+		return parityBody{Body: map[string]any{parityID(fx.parityExtras.outField.ID): "G-1"}}
 	},
 	"PUT /api/v1/tickets/{id}/custom-fields#form_field": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{idStr(parityExtrasOf(fx).outField.ID): "G-2"}}
+		return parityBody{Body: map[string]any{parityID(fx.parityExtras.outField.ID): "G-2"}}
 	},
 	"PUT /api/v1/tickets/{id}/custom-fields#hidden_field": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{idStr(parityExtrasOf(fx).outField.ID): "G-3"}}
+		return parityBody{Body: map[string]any{parityID(fx.parityExtras.outField.ID): "G-3"}}
 	},
 }
 
-// newTicket is the body of a new ticket, with a key's own members added.
-func newTicket(fx *parityFixture, extra map[string]any) map[string]any {
-	b := map[string]any{"subject": "Parity new ticket", "description": "Filed by the matrix", "category_id": idStr(fx.tree.cat)}
+// parityNewTicketBody is the body of a new ticket, with a key's own members added.
+func parityNewTicketBody(fx *parityFixture, extra map[string]any) map[string]any {
+	b := map[string]any{"subject": "Parity new ticket", "description": "Filed by the matrix", "category_id": parityID(fx.tree.cat)}
 	for k, v := range extra {
 		b[k] = v
 	}
 	return b
 }
 
-func reply(extra map[string]any) map[string]any {
+func parityReplyBody(extra map[string]any) map[string]any {
 	b := map[string]any{"body": "Parity reply"}
 	for k, v := range extra {
 		b[k] = v
@@ -487,7 +489,7 @@ func parityTicket(route string, c parityCaller, fx *parityFixture) uuid.UUID {
 	closed := strings.HasSuffix(route, "/reopen") || strings.HasSuffix(route, "/follow-up")
 	switch {
 	case c.Out && closed:
-		return parityExtrasOf(fx).tkOutClosed
+		return fx.parityExtras.tkOutClosed
 	case c.Out:
 		return fx.tkOut
 	case c.ID == "oauth_user_role" && closed:
@@ -503,7 +505,7 @@ func parityTicket(route string, c parityCaller, fx *parityFixture) uuid.UUID {
 // parityParam is the value of one path parameter: the name says which, and for
 // {id} the segment before it says what it is the id of.
 func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) string {
-	x := parityExtrasOf(fx)
+	x := fx.parityExtras
 	// The three deletes of the choice tree are sent what nothing uses (a delete of
 	// an entry a ticket points at is 409 in_use, which is the cell's business no
 	// more than a body fault is): an empty category; a type with nothing under it;
@@ -511,53 +513,53 @@ func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) st
 	switch route {
 	case "DELETE /api/v1/admin/categories/{id}":
 		if name == "id" {
-			return idStr(x.emptyCat)
+			return parityID(x.emptyCat)
 		}
 	case "DELETE /api/v1/admin/categories/{id}/types/{typeId}":
-		return idStr(map[string]uuid.UUID{"id": x.spareCat, "typeId": x.emptyType}[name])
+		return parityID(map[string]uuid.UUID{"id": x.spareCat, "typeId": x.emptyType}[name])
 	case "DELETE /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}":
-		return idStr(map[string]uuid.UUID{"id": x.spareCat, "typeId": x.spareType, "itemId": x.spareItem}[name])
+		return parityID(map[string]uuid.UUID{"id": x.spareCat, "typeId": x.spareType, "itemId": x.spareItem}[name])
 	case "DELETE /api/v1/admin/sla/policies/{id}":
-		return idStr(x.spareSLA)
+		return parityID(x.spareSLA)
 	case "DELETE /api/v1/me/api-keys/{id}":
-		return idStr(x.ownKey[parityAccountOf(c, fx)])
+		return parityID(x.ownKey[parityAccountOf(c, fx)])
 	}
 	switch name {
 	case "typeId":
-		return idStr(fx.tree.typ)
+		return parityID(fx.tree.typ)
 	case "itemId":
-		return idStr(fx.tree.item)
+		return parityID(fx.tree.item)
 	case "assignmentId":
 		switch {
 		case strings.Contains(route, "/items/{itemId}/fields"):
-			return idStr(fx.itmAssign)
+			return parityID(fx.itmAssign)
 		case strings.Contains(route, "/types/{typeId}/fields"):
-			return idStr(fx.typAssign)
+			return parityID(fx.typAssign)
 		}
-		return idStr(fx.catAssign)
+		return parityID(fx.catAssign)
 	case "attachId":
 		switch {
 		case c.Out:
-			return idStr(x.outAttach)
+			return parityID(x.outAttach)
 		case c.ID == "oauth_user_role":
-			return idStr(x.svcAttach)
+			return parityID(x.svcAttach)
 		}
-		return idStr(fx.attach)
+		return parityID(fx.attach)
 	case "targetId":
-		return idStr(fx.tkLink)
+		return parityID(fx.tkLink)
 	case "linkType":
 		return "related_to"
 	case "tagId":
-		return idStr(fx.tag)
+		return parityID(fx.tag)
 	case "userId":
 		if strings.Contains(route, "/groups/") {
-			return idStr(fx.staffID) // a member of the group
+			return parityID(fx.staffID) // a member of the group
 		}
-		return idStr(fx.adminID) // an account that may follow a ticket
+		return parityID(fx.adminID) // an account that may follow a ticket
 	case "credId":
-		return idStr(x.passkey)
+		return parityID(x.passkey)
 	case "delivery":
-		return idStr(x.delivery)
+		return parityID(x.delivery)
 	case "name":
 		return fx.template
 	case "file":
@@ -565,32 +567,32 @@ func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) st
 	}
 	switch prev {
 	case "tickets":
-		return idStr(parityTicket(route, c, fx))
+		return parityID(parityTicket(route, c, fx))
 	case "categories":
-		return idStr(fx.tree.cat)
+		return parityID(fx.tree.cat)
 	case "groups":
-		return idStr(fx.g1)
+		return parityID(fx.g1)
 	case "users":
-		return idStr(fx.otherUser.ID)
+		return parityID(fx.otherUser.ID)
 	case "webhooks":
-		return idStr(fx.hook)
+		return parityID(fx.hook)
 	case "canned-responses":
-		return idStr(fx.canned)
+		return parityID(fx.canned)
 	case "api-keys":
 		if id, ok := x.callerKey[c.ID]; ok {
-			return idStr(id) // a machine credential may revoke only itself
+			return parityID(id) // a machine credential may revoke only itself
 		}
-		return idStr(fx.keyID)
+		return parityID(fx.keyID)
 	case "oauth-clients":
-		return idStr(fx.clientRow)
+		return parityID(fx.clientRow)
 	case "policies":
-		return idStr(fx.sla)
+		return parityID(fx.sla)
 	case "statuses":
-		return idStr(fx.status)
+		return parityID(fx.status)
 	case "tags":
-		return idStr(fx.tag)
+		return parityID(fx.tag)
 	case "custom-fields":
-		return idStr(fx.itemField.ID)
+		return parityID(fx.itemField.ID)
 	}
 	return "00000000-0000-4000-8000-0000000000c2" // plugins, passkeys: nothing of the fixture's
 }
@@ -758,8 +760,11 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 //   - the order of every field definition and the first email template's own text,
 //     so that the reorder and the template save are bodies the routes accept.
 //
-// It lives beside the fixture and not in it (parity_harness_test.go is step 1's):
-// newParityMatrixEnv adds it. A fixture without it answers those routes 404 or 409.
+// It is part of the one fixture: parityFixture embeds it, newParityEnv adds it, and
+// every parity environment (the REST and MCP matrices, the twins, the guards, the
+// route-policy check, the harness's own tests) has it. A fixture that had none
+// answered those routes 404 or 409, and two environments of one package answered one
+// request two ways.
 type parityExtras struct {
 	emptyCat, spareCat, spareType, emptyType, spareItem uuid.UUID
 	spareSLA                                            uuid.UUID
@@ -773,41 +778,11 @@ type parityExtras struct {
 	tplSubject, tplBody                                 string
 }
 
-var parityExtrasByFixture sync.Map // *parityFixture -> *parityExtras
-
-// parityExtrasOf is the fixture's extras; a fixture that has none gets the zero
-// ones, whose ids are nil (so a request names nothing and the route says 404).
-func parityExtrasOf(fx *parityFixture) *parityExtras {
-	if v, ok := parityExtrasByFixture.Load(fx); ok {
-		return v.(*parityExtras)
-	}
-	return &parityExtras{ownKey: map[uuid.UUID]uuid.UUID{}}
-}
-
-// parityAccountOf is the account a session caller acts as, by its role.
-func parityAccountOf(c parityCaller, fx *parityFixture) uuid.UUID {
-	switch c.Role {
-	case user.RoleAdmin:
-		return fx.adminID
-	case user.RoleStaff:
-		return fx.staffID
-	}
-	return fx.reqID
-}
-
-// newParityMatrixEnv is newParityEnv with the extras: the environment the REST
-// matrix and the guards that read its answers run on.
-func newParityMatrixEnv(t *testing.T) (*parityEnv, func()) {
-	t.Helper()
-	e, cleanup := newParityEnv(t)
-	parityAddExtras(e)
-	return e, func() { parityExtrasByFixture.Delete(e.fx); cleanup() }
-}
-
 func parityAddExtras(e *parityEnv) {
 	t, h, fx, ctx := e.t, e.h, e.fx, context.Background()
 	t.Helper()
-	x := &parityExtras{ownKey: map[uuid.UUID]uuid.UUID{}, callerKey: map[string]uuid.UUID{}}
+	fx.parityExtras = parityExtras{ownKey: map[uuid.UUID]uuid.UUID{}, callerKey: map[string]uuid.UUID{}}
+	x := &fx.parityExtras
 
 	cat := func(name string, order int) uuid.UUID {
 		c, err := h.categorySvc.CreateCategory(ctx, name, order)
@@ -878,7 +853,7 @@ func parityAddExtras(e *parityEnv) {
 	x.tkOutClosed = fx.file(t, h, "Closed, and not the staff member's business", fx.otherUser.ID, h.catID, nil, nil)
 	require.NoError(t, h.ticketSvc.Close(ctx, x.tkOutClosed, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
 	attach := func(tk uuid.UUID) uuid.UUID {
-		up := uploadAttachmentAs(t, h, h.apiKey, idStr(tk), "notes.txt", []byte("parity attachment"))
+		up := uploadAttachmentAs(t, h, h.apiKey, parityID(tk), "notes.txt", []byte("parity attachment"))
 		var a struct {
 			ID uuid.UUID `json:"id"`
 		}
@@ -908,8 +883,18 @@ func parityAddExtras(e *parityEnv) {
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	x.tplSubject, x.tplBody = tpl.Subject, tpl.Body
 
-	parityExtrasByFixture.Store(fx, x)
 	// The uploads above are files the savepoints cannot take back and the runner
 	// would delete after the first row: they are part of the fixture now.
 	e.disk = snapshotParityDisk(t, h.attachDir)
+}
+
+// parityAccountOf is the account a session caller acts as, by its role.
+func parityAccountOf(c parityCaller, fx *parityFixture) uuid.UUID {
+	switch c.Role {
+	case user.RoleAdmin:
+		return fx.adminID
+	case user.RoleStaff:
+		return fx.staffID
+	}
+	return fx.reqID
 }

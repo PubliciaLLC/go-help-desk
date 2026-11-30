@@ -6,10 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -335,7 +332,7 @@ func parityDisagreement(c parityCaller, key, profile string) string {
 	return c.ID + " | " + key + " | " + profile
 }
 
-func sortedKeys[V any](m map[string]V) []string {
+func paritySortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
@@ -344,19 +341,18 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// ---- The live matrix --------------------------------------------------------
+// ---- The record the guards read ---------------------------------------------
 //
 // The step-2d guards read the answers themselves, not the goldens: a golden holds
 // the class and the keys of a body to depth two, and a canary is a VALUE, which
-// can be anywhere in it. The live matrix is one run, built on first use and
-// shared by the three guard tests, so that the cost of a run (R.15: about 5 s,
-// 20 s under -race) is paid once however many tests read it.
+// can be anywhere in it. They read the REST matrix's own record (parityRestRecord,
+// parity_rest_test.go): the plan is sent ONCE, the answers are kept with their
+// bodies, and the golden comparison and the four guards read that immutable slice.
+// What is shared is answers, never an environment.
 //
-// Its rows are the golden's rows (H5.3): the base profile runs every caller x
-// every key; a profile runs the keys that have a gate it flips (parityProfileKeys),
-// every GET key of the callers a requester or a guest is (the #711 class), and
-// staff@out the keys under a ticket in scope_on. Four rows are the guard's own:
-// the states an Exception names that the matrix's requests are not in (leakStates).
+// Its rows are the golden's rows (H5.3). A handful are the guard's own
+// (leakExtras): states and bodies an Exception names that the plan's requests are
+// not in. They carry a Note and are not golden rows.
 
 // leakResult is one answered row.
 type leakResult struct {
@@ -378,14 +374,6 @@ func (r leakResult) id() string {
 		return parityDisagreement(r.C, r.Key, r.Profile) + " | " + r.Note
 	}
 	return parityDisagreement(r.C, r.Key, r.Profile)
-}
-
-// leakMatrix is the live run.
-type leakMatrix struct {
-	Rows []leakResult
-	Fx   *parityFixture
-	// Took is how long the run took, for the PR.
-	Took time.Duration
 }
 
 // leakStateOf is the state of the object a row's request meets, for the keys an
@@ -410,23 +398,12 @@ func leakStateSent(fx *parityFixture, key, path string) string {
 	if !strings.HasSuffix(route, "/reopen") {
 		return ""
 	}
-	for _, id := range []uuid.UUID{fx.tkClosed, fx.tkSvcClosed, parityExtrasOf(fx).tkOutClosed} {
-		if id != uuid.Nil && strings.Contains(path, idStr(id)) {
+	for _, id := range []uuid.UUID{fx.tkClosed, fx.tkSvcClosed, fx.parityExtras.tkOutClosed} {
+		if id != uuid.Nil && strings.Contains(path, parityID(id)) {
 			return "the ticket is Closed"
 		}
 	}
 	return "the ticket is not Closed"
-}
-
-// leakAsksPrefix: the callers whose every GET key runs in every profile (H5.3:
-// "every read row of anon, guest, req, req_oauth", the #711 class). req_oauth is
-// H6's: it joins by its name.
-func leakReadsEverywhere(c parityCaller) bool {
-	switch {
-	case c.ID == "anon", c.ID == "guest", c.ID == "req", c.ID == "oauth_user_role":
-		return true
-	}
-	return strings.HasPrefix(c.ID, "req_oauth")
 }
 
 // leakExtra is a row the matrix's own requests cannot be: a state of the object an
@@ -447,9 +424,9 @@ var leakExtras = []leakExtra{
 	{"anon", "POST /api/v1/guest/tickets", "guests_on", "priority, type and item in the body", "",
 		func(c parityCaller, fx *parityFixture) parityReq {
 			return parityReq{Method: "POST", Path: "/api/v1/guest/tickets", Body: map[string]any{
-				"category_id": idStr(fx.tree.cat), "guest_email": "walkin@test.local", "guest_name": "Walk In",
+				"category_id": parityID(fx.tree.cat), "guest_email": "walkin@test.local", "guest_name": "Walk In",
 				"subject": "Parity guest", "description": "from the form",
-				"priority": "high", "type_id": idStr(fx.tree.typ), "item_id": idStr(fx.tree.item)}}
+				"priority": "high", "type_id": parityID(fx.tree.typ), "item_id": parityID(fx.tree.item)}}
 		}},
 	// A guest's internal flag is accepted and ignored (D7).
 	{"guest", "POST /api/v1/guest/replies", "guests_on", "internal: true in the body", "",
@@ -460,32 +437,7 @@ var leakExtras = []leakExtra{
 
 // leakReopenOpen is the reopen request sent to a ticket that is not Closed.
 func leakReopenOpen(c parityCaller, fx *parityFixture) parityReq {
-	return parityReq{Method: "POST", Path: "/api/v1/tickets/" + idStr(fx.tkIn) + "/reopen"}
-}
-
-// leakProfileKeys is parityProfileKeys and the keys whose BODY carries a cap the
-// profile opens or closes for the persona (the audit feed's diff and its follow
-// entries): the door says who is let in, and what the answer carries is the cap
-// after it (BodyCaps), so a profile that only changes the body is a run of the key.
-func leakProfileKeys(profile string, p capability.Persona) []string {
-	out := parityProfileKeys(profile, p)
-	have := map[string]bool{}
-	for _, k := range out {
-		have[k] = true
-	}
-	for _, key := range parityRouteKeys() {
-		if have[key] {
-			continue
-		}
-		for _, c := range capability.BodyCaps(key) {
-			r, ok := capability.Lookup(c, p)
-			if ok && r.Gate != "" && capability.GateOpen(profile, r.Gate, p) != capability.GateOpen(capability.BaseProfile, r.Gate, p) {
-				out = append(out, key)
-				break
-			}
-		}
-	}
-	return out
+	return parityReq{Method: "POST", Path: "/api/v1/tickets/" + parityID(fx.tkIn) + "/reopen"}
 }
 
 // leakSeed gives the fixture what the guards need to see in a body and the
@@ -497,17 +449,17 @@ func leakProfileKeys(profile string, p capability.Persona) []string {
 func leakSeed(e *parityEnv) {
 	e.t.Helper()
 	do := func(who, method, path string, body any) {
-		c := mustCallerE(who)
+		c := parityCallerOrPanic(who)
 		res := e.send(c, parityReq{Method: method, Path: path, Body: body})
 		if res.Status >= 300 {
 			e.t.Fatalf("seeding %s %s as %s: %d %s", method, path, who, res.Status, res.Body)
 		}
 	}
-	tk := "/api/v1/tickets/" + idStr(e.fx.tkIn)
+	tk := "/api/v1/tickets/" + parityID(e.fx.tkIn)
 	do("staff_key:tickets:write", "PATCH", tk, map[string]any{"priority": "high"})
 	do("staff", "PUT", tk+"/follow", nil)
 	do("staff", "POST", tk+"/replies", map[string]any{"body": "A public answer", "internal": false})
-	do("staff", "POST", "/api/v1/tickets/"+idStr(e.fx.guestTicket)+"/replies", map[string]any{"body": "We are looking at it", "internal": false})
+	do("staff", "POST", "/api/v1/tickets/"+parityID(e.fx.guestTicket)+"/replies", map[string]any{"body": "We are looking at it", "internal": false})
 	// A reply to a guest rotates the guest's link (they are mailed a fresh one), so
 	// the guest's credential is the new one: the guest caller reads the token at
 	// request time.
@@ -516,70 +468,15 @@ func leakSeed(e *parityEnv) {
 	e.fx.guestToken = tok
 }
 
-// leakRaceKeys is the admin_key:<scope> callers the live matrix keeps under -race
-// (rpRace, as the route-policy check does): one for each thing a key's body can be
-// about (tickets, people, webhooks, the audit log, the catalogue, settings) and the
-// key with no scope. Without -race every caller is sent every row. The 22 keys
-// differ by the scope the router asks for, which is the route-policy check's and
-// the REST matrix's to hold; what a body carries does not depend on which of them
-// read it.
-var leakRaceKeys = map[string]bool{
-	"admin_key:tickets:read": true, "admin_key:tickets:write": true, "admin_key:users:read": true,
-	"admin_key:webhooks:read": true, "admin_key:audit:read": true, "admin_key:categories:read": true,
-	"admin_key:settings:read": true, "admin_key:none": true,
-}
-
-// paritySampled is whether a caller is sent under the build that is running: every
-// caller without -race, and under -race all but the admin_key:<scope> callers that
-// leakRaceKeys does not keep. The REST matrix, which compares the rows with the
-// golden, compares the sampled callers' rows only (and refuses -update-parity under
-// -race); the completeness and plan tests send nothing and hold the whole plan.
-func paritySampled(c parityCaller) bool {
-	return !(rpRace && strings.HasPrefix(c.ID, "admin_key:") && !leakRaceKeys[c.ID])
-}
-
-// paritySampledRows is the rows of the golden whose caller is sampled.
-func paritySampledRows(rows []parityRow) []parityRow {
-	var out []parityRow
-	for _, r := range rows {
-		if c, ok := parityCallerByID(r.Caller); !ok || paritySampled(c) {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-// leakCallers is the callers the live matrix sends.
-func leakCallers() []parityCaller {
-	var out []parityCaller
-	for _, c := range parityCallers() {
-		if paritySampled(c) {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// leakRowNow is the row being sent, for the watchdog: a route that waits on a lock
-// of its own (a write on a connection that is not the harness's) would hang the
-// run for the test timeout, and the failure should say where.
-var leakRowNow atomic.Value
-
-func leakRunLive(e *parityEnv) []leakResult {
-	leakSeed(e)
+// parityRunExtras sends the guard's own extras of a profile, inside it, on the
+// environment the plan runs on, and returns their answers.
+func parityRunExtras(e *parityEnv, profile string) []leakResult {
 	var out []leakResult
-	run := func(c parityCaller, key, profile string) {
-		leakRowNow.Store(c.ID + " | " + key + " | " + profile)
-		row, res, ok := e.row(c, key, profile)
-		if !ok {
-			return
+	for _, x := range leakExtras {
+		if x.profile != profile {
+			continue
 		}
-		pr, _ := parityRequest(key, c, e.fx)
-		out = append(out, leakResult{C: c, Key: key, Profile: profile, Class: row.Class, Code: parityErrorCode(res.Body),
-			State: leakStateSent(e.fx, key, pr.Path), Path: pr.Path, Status: res.Status, Type: res.ContentType, Body: res.Body})
-	}
-	extra := func(x leakExtra, profile string) {
-		c := mustCallerE(x.caller)
+		c := parityCallerOrPanic(x.caller)
 		pr := x.req(c, e.fx)
 		var res parityResult
 		e.savepointed(func() { res = e.send(c, pr) })
@@ -588,94 +485,12 @@ func leakRunLive(e *parityEnv) []leakResult {
 		out = append(out, leakResult{C: c, Key: x.key, Profile: profile, Class: class, Code: parityErrorCode(res.Body),
 			State: x.state, Path: pr.Path, Status: res.Status, Type: res.ContentType, Body: res.Body, Note: x.note})
 	}
-	keys := parityRouteKeys()
-	for _, c := range leakCallers() {
-		for _, key := range keys {
-			run(c, key, capability.BaseProfile)
-		}
-	}
-	for _, x := range leakExtras {
-		if x.profile == capability.BaseProfile {
-			extra(x, x.profile)
-		}
-	}
-	for _, p := range capability.Profiles {
-		if p.Name == "mcp_off" {
-			continue // no REST key: the MCP matrix runs it
-		}
-		e.withProfile(p.Name, func() {
-			for _, x := range leakExtras {
-				if x.profile == p.Name {
-					extra(x, p.Name)
-				}
-			}
-			for _, c := range leakCallers() {
-				seen := map[string]bool{}
-				pick := func(key string) {
-					if !seen[key] {
-						seen[key] = true
-						run(c, key, p.Name)
-					}
-				}
-				for _, key := range leakProfileKeys(p.Name, c.Persona) {
-					pick(key)
-				}
-				if leakReadsEverywhere(c) {
-					for _, key := range keys {
-						if strings.HasPrefix(key, "GET ") {
-							pick(key)
-						}
-					}
-				}
-				if c.Out && p.Name == "scope_on" {
-					for _, key := range keys {
-						if capability.ObjectChecked(key) {
-							pick(key)
-						}
-					}
-				}
-			}
-		})
-	}
 	return out
 }
 
-// leakWatchdog is how long the live run may take: about 6 s, 25 s under -race, on a
-// busy machine twice that.
-const leakWatchdog = 150 * time.Second
-
-var leakShared struct {
-	mu sync.Mutex
-	m  *leakMatrix
-}
-
-// leakLive is the live matrix, run on first use. A test that finds it already run
-// pays nothing.
-func leakLive(t *testing.T) *leakMatrix {
-	t.Helper()
-	leakShared.mu.Lock()
-	defer leakShared.mu.Unlock()
-	if leakShared.m != nil {
-		return leakShared.m
-	}
-	e, cleanup := newParityMatrixEnv(t) // the environment the REST matrix runs on: the same objects, so the two cannot disagree
-	defer cleanup()
-	start := time.Now()
-	watchdog := time.AfterFunc(leakWatchdog, func() {
-		panic(fmt.Sprintf("the live matrix has not finished in %v: it is stuck at %v", leakWatchdog, leakRowNow.Load()))
-	})
-	rows := leakRunLive(e)
-	watchdog.Stop()
-	m := &leakMatrix{Rows: rows, Fx: e.fx, Took: time.Since(start)}
-	for _, k := range e.diskRows {
-		_ = k
-	}
-	t.Logf("live matrix: %d rows in %v (requests %v, savepoints %v)", len(rows), m.Took, e.spent.Requests, e.spent.Savepoint)
-	leakShared.m = m
-	return m
-}
-
-// ---- Guard 1: the cells ----------------------------------------------------
+// leakLive is the record of the REST matrix, run on first use by whichever test
+// asks first.
+func leakLive(t *testing.T) *parityRecord { return parityRestRecord(t) }
 
 // parityUnexercised is every Exception of capability.Exceptions that no row of the
 // live matrix needs, with the reason it cannot be reached. Both ways, like
@@ -789,12 +604,12 @@ func TestParityMatrix_GoldenAgreesWithCapabilityTable(t *testing.T) {
 		}
 	}
 
-	for _, k := range sortedKeys(flagged) {
+	for _, k := range paritySortedKeys(flagged) {
 		if _, known := parityKnownDisagreements[k]; !known {
 			t.Errorf("the answer and the table disagree, and nothing says why: %s: %v", k, flagged[k])
 		}
 	}
-	for _, k := range sortedKeys(parityKnownDisagreements) {
+	for _, k := range paritySortedKeys(parityKnownDisagreements) {
 		if _, still := flagged[k]; !still {
 			t.Errorf("%s is listed as a disagreement and the guard no longer flags it: take it out of the list", k)
 		}
@@ -818,7 +633,7 @@ func TestParityMatrix_GoldenAgreesWithCapabilityTable(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range sortedKeys(parityExercisedNeverNeeded) {
+	for _, name := range paritySortedKeys(parityExercisedNeverNeeded) {
 		found := false
 		for i, e := range capability.Exceptions {
 			found = found || (leakExceptionName(e) == name && exercised[i] > 0 && needed[i] == 0)
@@ -827,7 +642,7 @@ func TestParityMatrix_GoldenAgreesWithCapabilityTable(t *testing.T) {
 			t.Errorf("%q is listed as exercised and never needed and is not (no such Exception, no row exercises it, or a row needs it)", name)
 		}
 	}
-	for _, name := range sortedKeys(parityUnexercised) {
+	for _, name := range paritySortedKeys(parityUnexercised) {
 		found := false
 		for _, e := range capability.Exceptions {
 			found = found || leakExceptionName(e) == name
@@ -889,7 +704,7 @@ func leakCanaries() []leakCanary {
 				return staffOrAdmin(r) || (leakIsReporter(r) && capability.GateOpen(r.Profile, "users_show_items", capability.Requester))
 			}},
 		{"internal note", func(*parityFixture) string { return canaryNote }, staffOrAdmin},
-		{"out-of-scope ticket id", func(fx *parityFixture) string { return idStr(fx.tkOut) }, inReach},
+		{"out-of-scope ticket id", func(fx *parityFixture) string { return parityID(fx.tkOut) }, inReach},
 		{"another requester's name", func(*parityFixture) string { return canaryPerson }, inReach},
 		{"item name", func(*parityFixture) string { return canaryItem },
 			func(r leakResult) bool {
@@ -971,12 +786,12 @@ func TestParityMatrix_NoCanaryInForbiddenBody(t *testing.T) {
 	m := leakLive(t)
 	leaks, carried := leakCanaryLeaks(m.Rows, m.Fx)
 
-	for _, k := range sortedKeys(leaks) {
+	for _, k := range paritySortedKeys(leaks) {
 		if _, known := parityKnownLeaks[k]; !known {
 			t.Errorf("a canary in the body of a caller who may not read it: %s", leaks[k])
 		}
 	}
-	for _, k := range sortedKeys(parityKnownLeaks) {
+	for _, k := range paritySortedKeys(parityKnownLeaks) {
 		if _, still := leaks[k]; !still {
 			t.Errorf("%s is listed as a known leak and the guard no longer flags it: take it out of the list", k)
 		}
@@ -984,7 +799,7 @@ func TestParityMatrix_NoCanaryInForbiddenBody(t *testing.T) {
 
 	// The converse: the canary is reachable, by the callers the table lets read it.
 	for _, p := range leakPins {
-		id := parityDisagreement(mustCallerE(p.Caller), p.Key, p.Profile)
+		id := parityDisagreement(parityCallerOrPanic(p.Caller), p.Key, p.Profile)
 		if !carried[p.Canary][id] {
 			t.Errorf("%s should carry the %s and does not: the canary is not reached, so what the guard says of the others means nothing", id, p.Canary)
 		}

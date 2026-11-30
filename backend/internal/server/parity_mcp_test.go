@@ -98,16 +98,11 @@ type mcpReply struct {
 // status and the code of the error envelope, as the REST golden spells a 4xx. The
 // 401 carries its code here (R.16's ruling for the REST golden, the same one).
 func mcpHTTPClass(status int, body []byte) (string, bool) {
-	switch {
-	case status >= 500:
-		return "5xx", false
-	case status == 200:
+	if status == http.StatusOK {
 		return "ok", true
 	}
-	if code := parityErrorCode(body); code != "" {
-		return fmt.Sprintf("%d:%s", status, code), true
-	}
-	return fmt.Sprintf("%d:?", status), false
+	class, ok := parityClassify(status, body)
+	return class, ok && class != "5xx" // a 5xx is a fault here, and a class in REST's golden is the same word
 }
 
 // readMCP reads what a POST to /mcp answered.
@@ -204,11 +199,11 @@ func mcpTicketOf(c parityCaller, fx *parityFixture, closed bool) string {
 	if closed {
 		route = "POST /x/follow-up"
 	}
-	return idStr(parityTicket(route, c, fx))
+	return parityID(parityTicket(route, c, fx))
 }
 
 func mcpNewTicket(fx *parityFixture, extra map[string]any) map[string]any {
-	b := map[string]any{"subject": "Parity new ticket", "description": "Filed by the matrix", "category_id": idStr(fx.tree.cat)}
+	b := map[string]any{"subject": "Parity new ticket", "description": "Filed by the matrix", "category_id": parityID(fx.tree.cat)}
 	for k, v := range extra {
 		b[k] = v
 	}
@@ -258,28 +253,28 @@ func mcpKeys() []mcpKey {
 		{Key: "list_statuses", Tool: "list_statuses", Twin: "GET /api/v1/statuses", Reads: true, Tickets: true, Args: plain(map[string]any{})},
 		{Key: "list_ticket_fields", Tool: "list_ticket_fields", Twin: "GET " + mcpRestTickets + "/fields", Reads: true,
 			Args: func(_ parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
-				return map[string]any{"category_id": idStr(fx.tree.cat), "type_id": idStr(fx.tree.typ), "item_id": idStr(fx.tree.item)}
+				return map[string]any{"category_id": parityID(fx.tree.cat), "type_id": parityID(fx.tree.typ), "item_id": parityID(fx.tree.item)}
 			}},
 
 		{Key: "create_ticket", Tool: "create_ticket", Twin: "POST " + mcpRestTickets, Args: create(none)},
 		{Key: "create_ticket#plain", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#plain", Args: create(func(*parityFixture) map[string]any { return map[string]any{"format": "plain"} })},
 		{Key: "create_ticket#priority", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#priority", Args: create(func(*parityFixture) map[string]any { return map[string]any{"priority": "high"} })},
 		{Key: "create_ticket#item", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#item", Args: create(func(fx *parityFixture) map[string]any {
-			return map[string]any{"type_id": idStr(fx.tree.typ), "item_id": idStr(fx.tree.item)}
+			return map[string]any{"type_id": parityID(fx.tree.typ), "item_id": parityID(fx.tree.item)}
 		})},
 		{Key: "create_ticket#on_behalf_id", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#on_behalf_id", Args: create(func(fx *parityFixture) map[string]any {
-			return map[string]any{"reporter_user_id": idStr(fx.reqID)}
+			return map[string]any{"reporter_user_id": parityID(fx.reqID)}
 		})},
 		{Key: "create_ticket#on_behalf_email", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#on_behalf_email", Args: create(func(*parityFixture) map[string]any {
 			return map[string]any{"reporter_email": "otherperson@test.local", "guest_name": canaryPerson}
 		})},
 		{Key: "create_ticket#hidden_field", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#hidden_field", Args: create(func(fx *parityFixture) map[string]any {
-			return map[string]any{"custom_fields": map[string]any{idStr(fx.itemField.ID): "x"}}
+			return map[string]any{"custom_fields": map[string]any{parityID(fx.itemField.ID): "x"}}
 		})},
 		// source_channel is not a property of the tool: it is refused as an unknown
 		// argument, for everybody (the twin's #phone is the cap it would have needed).
 		{Key: "create_ticket#source_channel", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#phone", Args: create(func(fx *parityFixture) map[string]any {
-			return map[string]any{"source_channel": "phone", "reporter_user_id": idStr(fx.reqID)}
+			return map[string]any{"source_channel": "phone", "reporter_user_id": parityID(fx.reqID)}
 		})},
 
 		{Key: "add_reply#public", Tool: "add_reply", Twin: "POST " + mcpRestTickets + "/{id}/replies#public", Args: tk(map[string]any{"body": "Parity reply", "internal": false})},
@@ -288,21 +283,21 @@ func mcpKeys() []mcpKey {
 
 		{Key: "assign_ticket#assignee", Tool: "assign_ticket", Twin: "PATCH " + mcpRestTickets + "/{id}#assignee",
 			Args: func(c parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
-				return map[string]any{"ticket_id": mcpTicketOf(c, fx, false), "assignee_user_id": idStr(fx.staffID)}
+				return map[string]any{"ticket_id": mcpTicketOf(c, fx, false), "assignee_user_id": parityID(fx.staffID)}
 			}},
 		{Key: "assign_ticket#clear_assignee", Tool: "assign_ticket", Twin: "PATCH " + mcpRestTickets + "/{id}#clear_assignee", Args: tk(map[string]any{"clear_assignee": true})},
 
 		{Key: "update_ticket_status#status", Tool: "update_ticket_status", Twin: "PATCH " + mcpRestTickets + "/{id}#status",
 			Args: func(c parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
-				return map[string]any{"ticket_id": mcpTicketOf(c, fx, false), "status_id": idStr(fx.statusNext)}
+				return map[string]any{"ticket_id": mcpTicketOf(c, fx, false), "status_id": parityID(fx.statusNext)}
 			}},
 		{Key: "update_ticket_status#closed", Tool: "update_ticket_status", Twin: "POST " + mcpRestTickets + "/{id}/close",
 			Args: func(c parityCaller, fx *parityFixture, m *parityMCP) map[string]any {
-				return map[string]any{"ticket_id": mcpTicketOf(c, fx, false), "status_id": idStr(m.closed)}
+				return map[string]any{"ticket_id": mcpTicketOf(c, fx, false), "status_id": parityID(m.closed)}
 			}},
 		{Key: "update_ticket_status#reopen", Tool: "update_ticket_status", Twin: "POST " + mcpRestTickets + "/{id}/reopen", Closed: true,
 			Args: func(c parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
-				return map[string]any{"ticket_id": mcpTicketOf(c, fx, true), "status_id": idStr(fx.statusNext)}
+				return map[string]any{"ticket_id": mcpTicketOf(c, fx, true), "status_id": parityID(fx.statusNext)}
 			}},
 
 		{Key: "create_follow_up", Tool: "create_follow_up", Twin: "POST " + mcpRestTickets + "/{id}/follow-up", Closed: true,
@@ -414,7 +409,7 @@ func mcpCells(profile string) []mcpCell {
 	for _, id := range mcpRequesterCallers {
 		for _, k := range mcpKeys() {
 			if k.Reads {
-				out = append(out, mcpCell{parityMCPCaller(id), k})
+				out = append(out, mcpCell{parityCallerOrPanic(id), k})
 			}
 		}
 	}
@@ -424,7 +419,7 @@ func mcpCells(profile string) []mcpCell {
 		}
 		for _, k := range mcpKeys() {
 			if mcpSensitive(profile, k) {
-				out = append(out, mcpCell{parityMCPCaller(id), k})
+				out = append(out, mcpCell{parityCallerOrPanic(id), k})
 			}
 		}
 	}
@@ -775,7 +770,7 @@ func mcpExpectedList(c parityCaller) (class string, tools int) {
 }
 
 func TestParityMatrix_MCPToolsListPerCaller(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	m := newParityMCP(e)
 	for _, c := range parityCallers() {
@@ -796,7 +791,7 @@ func TestParityMatrix_MCPToolsListPerCaller(t *testing.T) {
 }
 
 func TestParityMatrix_MCPOffIsNotFoundForEveryCaller(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	m := newParityMCP(e)
 	e.withProfile("mcp_off", func() {
@@ -808,11 +803,11 @@ func TestParityMatrix_MCPOffIsNotFoundForEveryCaller(t *testing.T) {
 		}
 	})
 	// And the switch is the setting's: back on, the same caller is served.
-	require.Equal(t, "ok", m.list(parityMCPCaller("staff")).Class)
+	require.Equal(t, "ok", m.list(parityCallerOrPanic("staff")).Class)
 }
 
 func TestParityMatrix_MCPGolden(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	before := e.rowCounts()
 
@@ -833,7 +828,7 @@ func TestParityMatrix_MCPGolden(t *testing.T) {
 	want, err := readParityGolden(parityMcpGolden)
 	require.NoError(t, err, "no golden: run with -update-parity")
 	if diff := diffParityRows(want, rows); len(diff) > 0 {
-		t.Errorf("mcp.golden differs from what the server answers (-update-parity to regenerate):\n%s", mcpLines(diff))
+		t.Errorf("mcp.golden differs from what the server answers (-update-parity to regenerate):\n%s", parityJoinLines(diff))
 	}
 }
 
@@ -1280,7 +1275,7 @@ func (s *parityMCPStream) rpc(method string, params any) parityResult {
 // key and tools/list are asked over a stream of the caller's own, and the class and
 // keys must be what the matrix recorded.
 func TestParityMatrix_MCPOverSSEAnswersAsOverStreamableHTTP(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	m := newParityMCP(e)
 	h := e.h
@@ -1289,7 +1284,7 @@ func TestParityMatrix_MCPOverSSEAnswersAsOverStreamableHTTP(t *testing.T) {
 	defer ts.Close()
 
 	for _, id := range []string{"req", "oauth_user_role", "staff", "admin", "staff_key:tickets:read", "staff_key:none", "oauth"} {
-		c := parityMCPCaller(id)
+		c := parityCallerOrPanic(id)
 		s := openParityStream(e, ts, c)
 		func() {
 			defer s.closeFn()
@@ -1331,7 +1326,7 @@ func TestParityMatrix_MCPUseIsTheSwitchTheServerReads(t *testing.T) {
 		}
 		require.True(t, capability.GateOpen(capability.BaseProfile, rule.Gate, p), p.String())
 	}
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	on := func() bool {
 		v, err := e.h.adminSvc.MCPEnabled(context.Background())
@@ -1344,16 +1339,3 @@ func TestParityMatrix_MCPUseIsTheSwitchTheServerReads(t *testing.T) {
 }
 
 // parityMCPCaller is the caller with that id (a test's mistake if there is none).
-func parityMCPCaller(id string) parityCaller {
-	c, ok := parityCallerByID(id)
-	if !ok {
-		panic("no caller " + id)
-	}
-	return c
-}
-
-// mcpLines is the lines of a diff, sorted, one a line.
-func mcpLines(ss []string) string {
-	sort.Strings(ss)
-	return strings.Join(ss, "\n") + "\n"
-}

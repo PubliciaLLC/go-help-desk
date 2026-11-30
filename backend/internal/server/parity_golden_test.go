@@ -173,8 +173,8 @@ func writeParityGolden(path string, rows []parityRow) error {
 	}
 	sort.Strings(lines)
 	for i := 1; i < len(lines); i++ {
-		if rowID(lines[i]) == rowID(lines[i-1]) {
-			return fmt.Errorf("parity golden: two rows for %q", strings.ReplaceAll(rowID(lines[i]), "\t", " / "))
+		if parityRowID(lines[i]) == parityRowID(lines[i-1]) {
+			return fmt.Errorf("parity golden: two rows for %q", strings.ReplaceAll(parityRowID(lines[i]), "\t", " / "))
 		}
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".parity-*.tmp")
@@ -195,8 +195,8 @@ func writeParityGolden(path string, rows []parityRow) error {
 	return nil
 }
 
-// rowID is the first three fields of a golden line.
-func rowID(line string) string {
+// parityRowID is the first three fields of a golden line.
+func parityRowID(line string) string {
 	f := strings.SplitN(line, "\t", 4)
 	if len(f) < 3 {
 		return line
@@ -220,10 +220,10 @@ func readParityGolden(path string) ([]parityRow, error) {
 			return nil, fmt.Errorf("%s:%d: want 5 tab-separated fields, have %d", path, i+1, len(f))
 		}
 		if i > 0 && line <= prev {
-			return nil, fmt.Errorf("%s:%d: rows are not sorted, or %q is there twice", path, i+1, rowID(line))
+			return nil, fmt.Errorf("%s:%d: rows are not sorted, or %q is there twice", path, i+1, parityRowID(line))
 		}
-		if i > 0 && rowID(line) == rowID(prev) {
-			return nil, fmt.Errorf("%s:%d: two rows for %q", path, i+1, rowID(line))
+		if i > 0 && parityRowID(line) == parityRowID(prev) {
+			return nil, fmt.Errorf("%s:%d: two rows for %q", path, i+1, parityRowID(line))
 		}
 		prev = line
 		rows = append(rows, parityRow{f[0], f[1], f[2], f[3], f[4]})
@@ -272,4 +272,11 @@ func parityStatusClass(class string) string {
 		return "401"
 	}
 	return class
+}
+
+// parityJoinLines is the lines of a diff, sorted, one a line: what a failing
+// golden check prints (REST and MCP).
+func parityJoinLines(ss []string) string {
+	sort.Strings(ss)
+	return strings.Join(ss, "\n") + "\n"
 }

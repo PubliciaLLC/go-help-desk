@@ -125,7 +125,7 @@ func TestParityHarness_TheFixtureHoldsEveryCanary(t *testing.T) {
 		require.Equal(t, http.StatusOK, res.Status, "%s %s: %s", c.ID, path, res.Body)
 		return string(res.Body)
 	}
-	tk := "/api/v1/tickets/" + idStr(e.fx.tkIn)
+	tk := "/api/v1/tickets/" + parityID(e.fx.tkIn)
 
 	require.Contains(t, get(staff, tk+"/replies"), canaryNote)
 	require.NotContains(t, get(req, tk+"/replies"), canaryNote, "a requester reads no internal note")
@@ -133,12 +133,12 @@ func TestParityHarness_TheFixtureHoldsEveryCanary(t *testing.T) {
 	require.Contains(t, get(staff, tk+"/custom-fields"), canaryHidden)
 	require.NotContains(t, get(req, tk+"/custom-fields"), canaryHidden, "Items is off: the field only the item supplies is not the requester's")
 
-	itemsPath := "/api/v1/categories/" + idStr(e.fx.tree.cat) + "/types/" + idStr(e.fx.tree.typ) + "/items"
+	itemsPath := "/api/v1/categories/" + parityID(e.fx.tree.cat) + "/types/" + parityID(e.fx.tree.typ) + "/items"
 	require.Contains(t, get(staff, itemsPath), canaryItem)
 	require.NotContains(t, get(req, itemsPath), canaryItem, "users_show_items is off by default")
 
 	require.Contains(t, get(admin, "/api/v1/admin/users"), canaryPerson)
-	require.Contains(t, get(staff, "/api/v1/tickets/"+idStr(e.fx.tkOut)), idStr(e.fx.tkOut), "scope is off in the base profile: staff may open it")
+	require.Contains(t, get(staff, "/api/v1/tickets/"+parityID(e.fx.tkOut)), parityID(e.fx.tkOut), "scope is off in the base profile: staff may open it")
 
 	require.Contains(t, get(admin, "/api/v1/admin/webhooks"), canaryHook, "a session reads the URL")
 	require.NotContains(t, get(adminKey, "/api/v1/admin/webhooks"), canaryHook, "a key reads url_masked only")
@@ -247,17 +247,17 @@ func TestParityHarness_TheStaleSessionIsStaleAndTheOthersAreNot(t *testing.T) {
 	defer cleanup()
 	const key = "POST /api/v1/admin/webhooks" // step-up: always (routePolicy)
 
-	stale, _, ok := e.row(mustCaller(t, "admin_stale"), key, "base")
+	stale, _, ok := e.row(parityCallerT(t, "admin_stale"), key, "base")
 	require.True(t, ok)
 	require.Equal(t, "403:reauth_required", stale.Class)
 
 	for _, id := range []string{"admin"} {
-		row, res, _ := e.row(mustCaller(t, id), key, "base")
+		row, res, _ := e.row(parityCallerT(t, id), key, "base")
 		require.Equal(t, "2xx", row.Class, "%s: %s", id, res.Body)
 	}
 }
 
-func mustCaller(t *testing.T, id string) parityCaller {
+func parityCallerT(t *testing.T, id string) parityCaller {
 	t.Helper()
 	c, ok := parityCallerByID(id)
 	require.True(t, ok, "no caller %s", id)
@@ -270,7 +270,7 @@ func mustCaller(t *testing.T, id string) parityCaller {
 func TestParityHarness_WhatARouteWritesToDiskIsPutBack(t *testing.T) {
 	e, cleanup := newParityEnv(t)
 	defer cleanup()
-	admin, staff, anon := mustCaller(t, "admin"), mustCaller(t, "staff"), mustCaller(t, "anon")
+	admin, staff, anon := parityCallerT(t, "admin"), parityCallerT(t, "staff"), parityCallerT(t, "anon")
 
 	row, _, _ := e.row(anon, "GET /api/v1/logo", "base")
 	require.Equal(t, "2xx", row.Class, "the fixture uploaded a logo")
@@ -296,7 +296,7 @@ func TestParityHarness_ANormalRunLeavesEveryTableAsItWas(t *testing.T) {
 	defer cleanup()
 	before := e.rowCounts()
 	for _, id := range []string{"staff", "admin", "req", "anon"} {
-		c := mustCaller(t, id)
+		c := parityCallerT(t, id)
 		for _, key := range parityRouteKeys() {
 			e.row(c, key, "base")
 		}
@@ -310,7 +310,7 @@ func TestParityHarness_ANormalRunLeavesEveryTableAsItWas(t *testing.T) {
 func TestParityHarness_EverySkipIsARealKeyThatAnswers5xx(t *testing.T) {
 	e, cleanup := newParityEnv(t)
 	defer cleanup()
-	admin := mustCaller(t, "admin")
+	admin := parityCallerT(t, "admin")
 	for key, why := range harnessSkips {
 		t.Run(key, func(t *testing.T) {
 			_, real := capability.RouteCaps[key]
@@ -350,12 +350,12 @@ func TestParityHarness_ALoginRouteWithAnIdentityProviderIsA3xx(t *testing.T) {
 func TestParityHarness_TheOAuthRequesterIsSentToItsOwnTicket(t *testing.T) {
 	e, cleanup := newParityEnv(t)
 	defer cleanup()
-	c := mustCaller(t, "oauth_user_role")
+	c := parityCallerT(t, "oauth_user_role")
 	own := parityBuild("GET /api/v1/tickets/{id}", c, e.fx)
 	require.Equal(t, http.StatusOK, e.send(c, own).Status)
 	other := own
-	other.Path = "/api/v1/tickets/" + idStr(e.fx.tkIn)
+	other.Path = "/api/v1/tickets/" + parityID(e.fx.tkIn)
 	require.Equal(t, http.StatusNotFound, e.send(c, other).Status, "the seeded requester's ticket is not the client's")
 	closed := parityBuild("POST /api/v1/tickets/{id}/follow-up", c, e.fx)
-	require.Contains(t, closed.Path, idStr(e.fx.tkSvcClosed))
+	require.Contains(t, closed.Path, parityID(e.fx.tkSvcClosed))
 }

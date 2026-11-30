@@ -211,7 +211,7 @@ func (tw *twinRun) restFor(c parityCaller, k mcpKey) twinREST {
 	case "list_categories":
 		return tw.categoriesView(c, k)
 	case "list_ticket_fields":
-		res := tw.get(c, "/api/v1/tickets/fields?category_id="+idStr(fx.tree.cat)+"&type_id="+idStr(fx.tree.typ)+"&item_id="+idStr(fx.tree.item))
+		res := tw.get(c, "/api/v1/tickets/fields?category_id="+parityID(fx.tree.cat)+"&type_id="+parityID(fx.tree.typ)+"&item_id="+parityID(fx.tree.item))
 		out := one(res)
 		if out.Class != "2xx" {
 			return out
@@ -587,7 +587,7 @@ func twinProfiles() []string {
 }
 
 func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 	used := map[int]bool{}
@@ -685,7 +685,7 @@ func twinExtras(e *parityEnv, fn func()) {
 }
 
 func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 
@@ -693,7 +693,7 @@ func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
 	// the tool leaves out unless asked; a requester has none to leave out.
 	for id, wantCut := range map[string]bool{"staff": true, "admin": true, "req": false} {
 		k, _ := mcpKeyByKey("list_categories")
-		r := tw.restFor(parityMCPCaller(id), k)
+		r := tw.restFor(parityCallerOrPanic(id), k)
 		require.Equal(t, "2xx", r.Class, id)
 		require.Equal(t, wantCut, r.Dropped > 0, "%s: %d retired entries cut", id, r.Dropped)
 	}
@@ -702,7 +702,7 @@ func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
 	twinExtras(e, func() {
 		k, _ := mcpKeyByKey("list_ticket_fields")
 		for _, id := range []string{"staff", "admin", "req"} {
-			c := parityMCPCaller(id)
+			c := parityCallerOrPanic(id)
 			r := tw.restFor(c, k)
 			require.Equal(t, "2xx", r.Class, id)
 			if id != "req" { // a requester is never listed it
@@ -717,20 +717,20 @@ func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
 	// reply_match: a reply search finds the internal note for staff, with the match,
 	// and finds nothing for a requester, who may not search internal notes.
 	k, _ := mcpKeyByKey("list_tickets#reply_search")
-	staff := tw.m.call(parityMCPCaller("staff"), k)
+	staff := tw.m.call(parityCallerOrPanic("staff"), k)
 	require.Equal(t, "ok", staff.Class)
 	require.Contains(t, staff.Keys, "[].reply_match", "the search found the note, with its match")
-	req := tw.m.call(parityMCPCaller("req"), k)
+	req := tw.m.call(parityCallerOrPanic("req"), k)
 	require.Equal(t, "ok", req.Class)
 	require.NotContains(t, req.Answer, canaryNote)
 	require.NotContains(t, req.Keys, "reply_match")
 }
 
 func TestParityTwins_ListTicketsDefaultScope(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	tw := &twinRun{e: e, m: newParityMCP(e)}
-	staff := parityMCPCaller("staff")
+	staff := parityCallerOrPanic("staff")
 	k, _ := mcpKeyByKey("list_tickets")
 	tool := tw.m.call(staff, k)
 	rest := tw.get(staff, "/api/v1/tickets")
@@ -762,12 +762,12 @@ func twinIDs(t *testing.T, raw []byte) map[string]bool {
 // TestParityTwins_TheWordsOfUpdateTicketStatus: the tool and POST /close refuse the
 // same callers, in different words (declared, "refusal words").
 func TestParityTwins_TheWordsOfUpdateTicketStatus(t *testing.T) {
-	e, cleanup := newParityMatrixEnv(t)
+	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 	k, _ := mcpKeyByKey("update_ticket_status#closed")
 	for _, id := range []string{"staff", "req"} {
-		c := parityMCPCaller(id)
+		c := parityCallerOrPanic(id)
 		tool := tw.m.call(c, k)
 		rest := tw.restFor(c, k)
 		require.Equal(t, "refused:forbidden", tool.Class, id)
@@ -776,7 +776,7 @@ func TestParityTwins_TheWordsOfUpdateTicketStatus(t *testing.T) {
 		require.Equal(t, "you do not have permission to perform this action", tool.Texts[0], id)
 	}
 	// An administrator is let through by both.
-	admin := parityMCPCaller("admin")
+	admin := parityCallerOrPanic("admin")
 	require.Equal(t, "ok", tw.m.call(admin, k).Class)
 	require.Equal(t, "2xx", tw.restFor(admin, k).Class)
 }

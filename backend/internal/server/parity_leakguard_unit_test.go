@@ -108,7 +108,7 @@ func TestParityGuard(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c := mustCaller(t, tc.caller)
+			c := parityCallerT(t, tc.caller)
 			code := tc.code
 			if code == "" && tc.class == "401" {
 				code = "unauthorized"

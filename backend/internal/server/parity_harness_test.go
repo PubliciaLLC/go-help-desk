@@ -26,6 +26,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // The parity matrix's harness (DESIGN H5.3, H5.4; contract R.15). The matrix
@@ -135,6 +136,17 @@ func parityCallers() []parityCaller {
 	return cs
 }
 
+// parityCallerOrPanic is a caller by id, for a table that is written once and must
+// not name a caller that is not there; parityCallerT (the self-tests) is the one
+// that fails a test.
+func parityCallerOrPanic(id string) parityCaller {
+	c, ok := parityCallerByID(id)
+	if !ok {
+		panic("no caller " + id)
+	}
+	return c
+}
+
 // parityCaller is found by its id.
 func parityCallerByID(id string) (parityCaller, bool) {
 	for _, c := range parityCallers() {
@@ -176,9 +188,11 @@ type parityFixture struct {
 	statusNext                          uuid.UUID // a status the in-scope ticket may move to
 	template                            string    // the name of an email template
 	reqID, staffID, adminID             uuid.UUID // the seeded accounts
+
+	parityExtras // what the requests of step 2 need that step 1's fixture did not hold (parity_bodies_test.go)
 }
 
-func idStr(id uuid.UUID) string { return id.String() }
+func parityID(id uuid.UUID) string { return id.String() }
 
 // file files a ticket for a reporter and returns its id.
 func (fx *parityFixture) file(t *testing.T, h *harness, subject string, reporter uuid.UUID, cat uuid.UUID, typ, item *uuid.UUID) uuid.UUID {
@@ -248,7 +262,7 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 		fx.itemField.ID: canaryHidden, fx.typeField.ID: "T-1",
 	}))
 
-	up := uploadAttachmentAs(t, h, h.apiKey, idStr(fx.tkIn), "notes.txt", []byte("parity attachment"))
+	up := uploadAttachmentAs(t, h, h.apiKey, parityID(fx.tkIn), "notes.txt", []byte("parity attachment"))
 	var att struct {
 		ID uuid.UUID `json:"id"`
 	}
@@ -259,13 +273,13 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 
 	// The ticket to link to is the staff member's own, so that their default list
 	// (the tickets assigned to them) has a row whose keys the golden can show.
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+idStr(fx.tkLink), map[string]any{"assignee_user_id": idStr(h.staffID)})
+	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+parityID(fx.tkLink), map[string]any{"assignee_user_id": parityID(h.staffID)})
 	res.Body.Close()
 	require.Less(t, res.StatusCode, 300)
 
 	// A link, so that deleting one has something to delete.
-	res = h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+idStr(fx.tkIn)+"/links",
-		map[string]any{"target_id": idStr(fx.tkLink), "link_type": "related_to"})
+	res = h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+parityID(fx.tkIn)+"/links",
+		map[string]any{"target_id": parityID(fx.tkLink), "link_type": "related_to"})
 	res.Body.Close()
 	require.Less(t, res.StatusCode, 300)
 
@@ -379,6 +393,12 @@ type parityEnv struct {
 // one place the matrix pays for setup.
 func newParityEnv(t *testing.T) (*parityEnv, func()) {
 	t.Helper()
+	// Reply search answers "not searched" until two indexes exist that no migration
+	// builds; every test that searches replies readies them first, and it must be
+	// before the transaction opens (the index build waits for every open one). A
+	// matrix run on a fresh database, or by -run, would otherwise write 16 rows of
+	// mcp.golden as [] (and the next full run would fail the diff).
+	testutil.EnsureReplySearchReady(t)
 	h, cleanup := newHarness(t)
 	// The request log is a line a row: ten thousand lines say nothing.
 	prev := slog.Default()
@@ -389,6 +409,8 @@ func newParityEnv(t *testing.T) (*parityEnv, func()) {
 		e.cred[c.ID] = e.mint(c)
 	}
 	e.disk = snapshotParityDisk(t, h.attachDir)
+	parityAddExtras(e)
+	leakSeed(e)
 	return e, func() { slog.SetDefault(prev); cleanup() }
 }
 
