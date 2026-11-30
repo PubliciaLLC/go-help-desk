@@ -249,3 +249,18 @@ func (d *doorSpy) CreateTicket(_ context.Context, v viewer.Viewer, req ticket.Cr
 
 var _ = errors.New
 var _ = fmt.Sprint
+
+// list_attachments asks the capability table first, as REST's attachment list
+// does: a viewer the table does not let through (here Anonymous, an actor the
+// request planted no viewer for) is refused before any ticket is looked up
+// (s.tickets is nil: a missed check panics).
+func TestListAttachments_AsksTheCapabilityTable(t *testing.T) {
+	s := &Server{doors: &doorSpy{}}
+	a := &authmw.Actor{UserID: uuid.New(), Role: user.RoleStaff, MFAPassed: true}
+	ctx := context.WithValue(context.Background(), actorCtxKey{}, a)
+
+	res, err := s.handleListAttachments(ctx, callToolRequest("list_attachments", map[string]any{"ticket_id": uuid.NewString()}))
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	require.Equal(t, forbiddenMessage, resultText(t, res))
+}

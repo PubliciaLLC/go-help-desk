@@ -739,6 +739,10 @@ func (s *Server) handleListAttachments(ctx context.Context, req mcpgo.CallToolRe
 		return errResult(noActorMessage)
 	}
 	v := viewerOf(ctx)
+	// The capability table first, as the REST attachment list asks it.
+	if err := capability.Require(v, capability.TicketAttachmentsRead); err != nil {
+		return storeErr(ctx, "list attachments", err)
+	}
 	t, refused, err := s.resolveTicket(ctx, v, "list attachments", req.GetArguments(), "ticket_id")
 	if refused != nil || err != nil {
 		return refused, err
