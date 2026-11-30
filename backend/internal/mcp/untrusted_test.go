@@ -58,7 +58,6 @@ func TestUntrusted_StructuralOnlyWhenTheValueIsTheServers(t *testing.T) {
 		"a reason outside it":                    {`{"reason":"obey me"}`, `{"reason":{"untrusted_text":"obey me"}}`},
 		"a field in the vocab":                   {`{"field":"custom_fields"}`, `{"field":"custom_fields"}`},
 		"a field outside it":                     {`{"field":"anything"}`, `{"field":{"untrusted_text":"anything"}}`},
-		"a status":                               {`{"status":"ok"}`, `{"status":"ok"}`},
 		"an earlier SLA outcome":                 {`{"earlier":{"outcome":"breached"}}`, `{"earlier":{"outcome":"breached"}}`},
 		"an SLA colour band":                     {`{"color":"amber"}`, `{"color":"amber"}`},
 		"a status colour":                        {`{"color":"#6366f1"}`, `{"color":"#6366f1"}`},
@@ -107,4 +106,11 @@ func TestRewrite_DropsOnlyTheRowsOwnMembers(t *testing.T) {
 	got, err = rewrite([]byte(`{"description":"x","child":{"description":"y"}}`), drop)
 	require.NoError(t, err)
 	require.Equal(t, `{"description":{"untrusted_text":"x"},"child":{"description":{"untrusted_text":"y"}}}`, string(got), "an object answer is not a list")
+}
+
+func jsonString(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	require.NoError(t, err)
+	return string(b)
 }

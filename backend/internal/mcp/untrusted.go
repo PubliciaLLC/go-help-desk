@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
 // Text people wrote reaches a model through a tool's answer, and a model may
@@ -42,10 +44,12 @@ const untrustedKey = "untrusted_text"
 //     is not one is wrapped, because some echo what the caller sent (a warning's
 //     field_id is the key of the caller's custom_fields, whatever it spelt).
 //   - every *_at: a time.
-//   - reason and field: the fixed vocabularies of a warning; a value outside
-//     them is wrapped.
-//   - the other keys of structuralKeys: values the server chooses (an enum, a
-//     format, a hash, a MIME type it detected, a tracking number it numbered).
+//   - the keys of valueRules: values the server chooses (an enum, a hash, a
+//     MIME type it detected, a tracking number it numbered), each against the
+//     set or the shape it chooses from.
+//
+// A key alone is never enough: a key can be reached by a path nobody foresaw,
+// and a value outside its rule is wrapped.
 func structural(key, s string) bool {
 	switch {
 	case key == "id" || strings.HasSuffix(key, "_id"):
@@ -54,52 +58,87 @@ func structural(key, s string) bool {
 	case strings.HasSuffix(key, "_at"):
 		_, err := time.Parse(time.RFC3339Nano, s)
 		return err == nil
-	case key == "color":
-		// An SLA band is one of three words; a status's colour is an
-		// administrator's to set and is not checked when it is saved, so only a
-		// hex colour is taken for the server's.
-		return colourBands[s] || hexColour.MatchString(s)
-	case key == "reason":
-		return warningReasons[s]
-	case key == "field":
-		return warningFields[s]
 	}
-	return structuralKeys[key]
+	rule, ok := valueRules[key]
+	return ok && rule(s)
 }
 
-// structuralKeys are the keys, besides the ones structural names, whose strings
-// the server wrote or checked.
-var structuralKeys = map[string]bool{
-	"tracking_number": true, "status": true, "priority": true, "link_type": true,
-	"kind": true, "level": true, "field_type": true, "body_format": true,
-	"description_format": true, "format": true, "source_channel": true,
-	"mime_type": true, "detected_mime": true, "sha256": true,
-	"reputation_url": true, "scope_type": true,
-	// How an earlier SLA policy ended (sla.earlier.outcome): a word of the server's.
-	"outcome": true,
+// oneOf is the rule that a value is a member of a fixed set.
+func oneOf(members ...string) func(string) bool {
+	set := make(map[string]bool, len(members))
+	for _, m := range members {
+		set[m] = true
+	}
+	return func(s string) bool { return set[s] }
 }
 
-// warningReasons and warningFields are the vocabularies of a warning (the
-// ticket door's and the custom field service's).
-var warningReasons = map[string]bool{
-	"not_offered":                              true,
-	string(customfield.ReasonInvalidFieldID):   true,
-	string(customfield.ReasonDuplicateFieldID): true,
-	string(customfield.ReasonNotOnTicket):      true,
-	string(customfield.ReasonInactive):         true,
-	string(customfield.ReasonRetiredOption):    true,
-	string(customfield.ReasonNotAnOption):      true,
-	string(customfield.ReasonNotANumber):       true,
-	string(customfield.ReasonTooLong):          true,
-	string(customfield.ReasonNotSaved):         true,
+// matches is the rule that a value has a fixed shape.
+func matches(pattern string) func(string) bool {
+	return regexp.MustCompile(pattern).MatchString
 }
 
-var colourBands = map[string]bool{"green": true, "amber": true, "red": true}
+// either is the rule that a value passes one of the rules.
+func either(rules ...func(string) bool) func(string) bool {
+	return func(s string) bool {
+		for _, r := range rules {
+			if r(s) {
+				return true
+			}
+		}
+		return false
+	}
+}
 
-var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{3,8}$`)
+// The sets are the real ones: the CHECK constraints of the schema and the
+// constants of the domain packages. A test holds each to the values the server
+// writes and to values that are near and are not.
+var (
+	textFormats = oneOf(string(ticket.TextFormatPlain), string(ticket.TextFormatMarkdown))
+	scopeTypes  = oneOf(string(customfield.CategoryScope), string(customfield.TypeScope), string(customfield.ItemScope))
+	// A media type's two names as RFC 6838 allows them to start and go on, in
+	// lower case, no longer than its 127 characters each.
+	mediaType = matches(`^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$`)
+)
 
-var warningFields = map[string]bool{
-	"priority": true, "type_id": true, "item_id": true, "custom_fields": true, "notify_customer": true,
+// valueRules are the keys, besides the ones structural names, whose strings the
+// server wrote or checked, each with the rule its value must pass.
+var valueRules = map[string]func(string) bool{
+	// PREFIX-YEAR-SEQUENCE (ticket.GenerateTrackingNumber).
+	"tracking_number": matches(`^[A-Z0-9]{1,8}-[0-9]{4}-[0-9]{6,}$`),
+	"priority": oneOf(string(ticket.PriorityCritical), string(ticket.PriorityHigh),
+		string(ticket.PriorityMedium), string(ticket.PriorityLow)),
+	"link_type": oneOf(string(ticket.LinkRelatedTo), string(ticket.LinkParentChild),
+		string(ticket.LinkCausedBy), string(ticket.LinkDuplicateOf)),
+	"kind":               oneOf(string(ticket.StatusKindSystem), string(ticket.StatusKindCustom)),
+	"level":              scopeTypes,
+	"scope_type":         scopeTypes,
+	"field_type":         oneOf(string(customfield.FieldTypeText), string(customfield.FieldTypeTextarea), string(customfield.FieldTypeNumber), string(customfield.FieldTypeSelect)),
+	"body_format":        textFormats,
+	"description_format": textFormats,
+	"source_channel": oneOf(string(ticket.ChannelWeb), string(ticket.ChannelAPI), string(ticket.ChannelMCP),
+		string(ticket.ChannelGuest), string(ticket.ChannelPhone)),
+	// The type the server chose from the file's name or its bytes, never the
+	// client's Content-Type.
+	"mime_type":     mediaType,
+	"detected_mime": mediaType,
+	"sha256":        matches(`^[a-f0-9]{64}$`),
+	// A link to a reputation service; no space or markup in it.
+	"reputation_url": matches(`^https://[^\s"<>]+$`),
+	// How an earlier SLA policy ended (sla.earlier.outcome).
+	"outcome": oneOf(string(sla.EarlierMet), string(sla.EarlierBreached)),
+	// An SLA band is one of three words; a status's colour is an administrator's
+	// to set and is not checked when it is saved, so only a hex colour is taken
+	// for the server's.
+	"color": either(oneOf("green", "amber", "red"), matches(`^#[0-9a-fA-F]{3,8}$`)),
+	// The vocabularies of a warning (the ticket door's and the custom field
+	// service's); a value outside them is wrapped.
+	"reason": oneOf("not_offered",
+		string(customfield.ReasonInvalidFieldID), string(customfield.ReasonDuplicateFieldID),
+		string(customfield.ReasonNotOnTicket), string(customfield.ReasonInactive),
+		string(customfield.ReasonRetiredOption), string(customfield.ReasonNotAnOption),
+		string(customfield.ReasonNotANumber), string(customfield.ReasonTooLong),
+		string(customfield.ReasonNotSaved)),
+	"field": oneOf("priority", "type_id", "item_id", "custom_fields", "notify_customer"),
 }
 
 // wrapUntrusted is the answer b (one JSON value) with every string that is not
