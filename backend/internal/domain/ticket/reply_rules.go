@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
@@ -48,12 +46,15 @@ func (r ReplyResult) MarshalJSON() ([]byte, error) {
 }
 
 // ReplyDoor is the reply door as a surface takes it: REST's handler calls it and
-// the MCP layer can take one without importing the server.
-type ReplyDoor func(ctx context.Context, v viewer.Viewer, ticketID uuid.UUID, req ReplyRequest) (ReplyResult, error)
+// the MCP layer can take one without importing the server. The caller resolved
+// and authorised this ticket; the door still refuses one the viewer may not open.
+type ReplyDoor func(ctx context.Context, v viewer.Viewer, t Ticket, req ReplyRequest) (ReplyResult, error)
 
-// FollowUpDoor is the follow-up door as a surface takes it. The answer is the new
-// ticket as the caller may see it (FilterForViewer).
-type FollowUpDoor func(ctx context.Context, v viewer.Viewer, ticketID uuid.UUID) (any, error)
+// FollowUpDoor is the follow-up door as a surface takes it. The caller resolved
+// and authorised this ticket (the closed one); the door still refuses one the
+// viewer may not open. The answer is the new ticket as the caller may see it
+// (FilterForViewer).
+type FollowUpDoor func(ctx context.Context, v viewer.Viewer, t Ticket) (any, error)
 
 const internalNoteWords = "only staff can post internal notes"
 
