@@ -826,7 +826,7 @@ A requester is any account that is not staff or an administrator, including a ro
 
 | Key | Why a requester gets it |
 | --- | --- |
-| `id`, `tracking_number`, `subject`, `description` | the ticket itself |
+| `id`, `tracking_number`, `subject`, `description`, `description_format` | the ticket itself (`description_format`: plain or Markdown, how the page shows the description) |
 | `status_id`, `priority` | its current state, both shown on the ticket page |
 | `category_id`, `type_id`, `item_id` | its classification, shown in the page's Classification panel |
 | `created_at`, `resolved_at` | when it was opened and when it was resolved (the page shows both) |
@@ -836,7 +836,7 @@ The wrapper keys a response may add around a ticket are kept as they are: `sla` 
 
 **Never sent to a requester**: `assignee_user_id` (who holds it: the page shows a requester no assignee and no route turns the id into a name; it was on the list approved on 2026-10-15 and is off it by the owner's ruling of 1.3.0) and `assignee_group_id` (which team holds it), `reporter_user_id` (their own id; the page never reads it), `guest_email`, `guest_name` and `guest_phone`, `closed_at` and `updated_at` (history-like timestamps: when it was archived, when anything last touched it), `pending_since` and `sla_paused_seconds` (when and for how long the ticket waited: audit information, not state), and `reopen_count` (staff information), and `source_channel` (how it arrived: operational, and `phone` says staff filed it for them). The conversation, the audit feed and the status timeline are separate: the conversation stays (public replies only), the other two are staff-only routes.
 
-**Guests** (the `/guest` routes) are shown less: a strict subset of the same list, `tracking_number`, `subject`, `description` and `created_at`, plus the status's *name*, the replies and `has_follow_up` (#625, a boolean: whether a follow-up has been opened from a closed ticket, never which one). (A guest used to receive `updated_at`; it is gone, because a requester does not receive it and the guest list stays a subset.) The guest ticket response goes through `ticket.FilterForGuest`, so there is still one definition.
+**Guests** (the `/guest` routes) are shown less: a strict subset of the same list, `tracking_number`, `subject`, `description`, `description_format` and `created_at`, plus the status's *name*, the replies and `has_follow_up` (#625, a boolean: whether a follow-up has been opened from a closed ticket, never which one). (A guest used to receive `updated_at`; it is gone, because a requester does not receive it and the guest list stays a subset.) The guest ticket response goes through `ticket.FilterForGuest`, so there is still one definition.
 
 **Tests.** `TestRequesterKeys_EveryTicketKeyIsClassified` fails when a ticket field is on neither the allowed list nor the never list, and its siblings do the same for replies, attachments, custom field values and form fields (1.3.0). `TestRequesterResponses_*` walks the router and calls every route a requester can reach (the router's own list, so a new route is included) with an empty body, against a ticket with every field filled; only create and follow-up are also called with a real body that succeeds. `TestGuestResponses_*` does the same for the guest routes. Both fail if a never-listed key appears anywhere in a body, or a ticket-shaped object carries a key off the list. The MCP tools are not on the router: the test takes its list from `mcp.TicketTools`, and a tool that is not classified in `internal/mcp` fails that package's test. Emails are not JSON and carry only the tracking number and a link to the ticket.
 
@@ -878,7 +878,7 @@ The field-level before/after diff is a second, independent gate on top of the fe
 
 The view takes a repeatable `exclude_action` parameter that leaves those actions out, and the page offers it as **Hide replies and notes** (`reply_added`, `note_added`). It is applied in the query, so the page, the offset and the total describe one sequence; it only narrows, so it needs no gate. Every entry carries its diff, run through `audit.Redact`: the staff change-history and follow-history settings govern a ticket's own feed, not this view.
 
-**Which door, which credential** (1.3.0; migration 000075). Every entry carries `via` (`web`, `api`, `mcp`, `guest`, `system`, `cli`, or null: written before 1.3.0, or with no provenance) and `credential_kind` (`api_key`, `oauth_client`, `oauth_token`, or null for a session and for every older entry); this view also sends `credential_id`, the key's or the OAuth client's row id, which is not a secret (the key lists show it). The store fills them from the request's provenance when it writes the entry, so no writer can forget them. The page shows a "via MCP" / "via API key" / "via OAuth client" chip beside the actor, and the filters gain **Door** (`via`) and **Credential** (`credential_id`, set from the API keys and OAuth clients pages with "Show what this credential did", and offered as **What this key did** and **What this client did** on those pages). A `via` outside the six doors and a `credential_id` that is not a UUID are `400 bad_request`; an entry from before 1.3.0 has no door and matches no `via` filter. There is no index on `via` (a rare door scans to the count cap, measured at 27 ms on a million rows); the `credential_id` filter has a partial index. A changed custom field shows the field's name. The per-ticket feed sends `via` and `credential_kind` but not the id.
+**Which door, which credential** (1.3.0; migration 000075). Every entry carries `via` (`web`, `api`, `mcp`, `guest`, `system`, `cli`, or null: written before 1.3.0, or with no provenance) and `credential_kind` (`api_key`, `oauth_client`, `oauth_token`, or null for a session and for every older entry); this view also sends `credential_id`, the key's or the OAuth client's row id, which is not a secret (the key lists show it). The store fills them from the request's provenance when it writes the entry, so no writer can forget them. The page shows a "via MCP" / "via API key" / "via OAuth client" chip beside the actor, and the filters gain **Door** (`via`) and **Credential** (`credential_id`, set from the **What this key did** and **What this client did** links on the API keys and OAuth clients pages). A `via` outside the six doors and a `credential_id` that is not a UUID are `400 bad_request`; an entry from before 1.3.0 has no door and matches no `via` filter. There is no index on `via` (a rare door scans to the count cap, measured at 27 ms on a million rows); the `credential_id` filter has a partial index. A changed custom field shows the field's name. The per-ticket feed sends `via` and `credential_kind` but not the id.
 
 Entries with the same timestamp are ordered by id, so the order is exact. Paging is by offset, so entries arriving between two page requests shift the next page, as with any offset pager.
 
@@ -1102,7 +1102,7 @@ The `scope` key is dropped in the rewrite; the API `scope` is derived from the v
 
 **Upgrade.** The upgrade notes are read by someone coming from **1.2**, so this is what changes against 1.2; the #444 search widening and its chip were only ever in the 1.3.0 betas and are not described as removed.
 
-- **API and MCP callers: nothing changes.** Every value a caller can send to 1.2 means what it meant, with the same refusals in the same words (`403` "only admins can use this scope" for `unassigned` and `all`). The new `scope` values and `held_by` are additive (a 1.2 server answers an unknown `scope` as `mine` and ignores an unknown parameter). MCP's default listing is unchanged. Available stays admin-only until an administrator ticks Staff.
+- **API and MCP callers: the new values are additive, and two answers changed.** Every value a caller could send before means what it meant, with the same refusals in the same words (`403` "only admins can use this scope" for `unassigned` and `all`), and MCP's default listing is unchanged. An unknown `scope` is now `400` "unknown scope" (it was read as `mine`), and with scope enforcement on, a staff member naming a group they are not in is refused "you are not a member of that group". Available stays admin-only until an administrator ticks Staff.
 - **Administrators.** The Mine / Unassigned / All buttons are replaced by the sidebar views: Mine's tickets are split between Assigned to Me and My Group's Tickets, Unassigned is Available, and All is Search with an empty box.
 - **Staff, `ticket_scope_enforced` off.** 1.2 opened on Mine (assigned to me or to one of my groups). The page opens on Assigned to Me; group tickets are under My Group's Tickets. A search made on a queue view stays in that queue, as in 1.2; the Search view is new and searches every ticket the staff member can see.
 - **Staff, `ticket_scope_enforced` on.** 1.2 opened on everything the staff member's scope admits, including unassigned tickets in their categories. That list is now the Search view with an empty box; the queue views are narrower, and unassigned tickets are in Available only once Staff is ticked (see **What a scoped staff member loses from the default list**). The notes say: if staff pick up new tickets themselves, tick Staff under Available.
@@ -1142,8 +1142,8 @@ The `scope` key is dropped in the rewrite; the API `scope` is derived from the v
 
 - *Postgres, store* (`internal/database`): one fixture with every row of the classification table for a viewer in two groups, plus a ticket in a third group; `assigned_to_me`, `my_groups` and `unassigned` return exactly their rows; `assigned_to_me ∪ my_groups = mine`; each `held_by` value on `my_groups` returns exactly its rows and the three partition the queue; `held_by` on `any` and on `assigned_to_me`; a viewer in no group gets an empty `my_groups`; scoped visibility (`VisibilityScoped`) with `unassigned` returns only the unassigned tickets in a covered category or type, or reported by the viewer, and with the new queues returns the same as unscoped; the queues combine with a text search, `status_id` and `assignee_group_id`; the scale test's plan check covers `assigned_to_me` and `my_groups`.
 - *Domain*: `ParseListFilter` reads each `held_by` value and refuses others (`400`); `AllowedForViewer` refuses `held_by` to a requester and the requester-rule test covers the new row; `ParseScope` over every value, empty and unknown; `ResolveQueue` table over scope × role (user, staff, admin) × visibility × `availableOK` × a named set present or not, including that `unassigned` and `all` refusals do not apply with a named set and that the new values are not replaced by one; `admin.Service.AvailableQueueAllowed` for each role with the key absent, `[]`, `["staff"]`, `["admin"]` and a damaged value.
-- *REST, Postgres*: `scope=unassigned` as staff is `403` "only admins can use this scope" (the existing tests that pin those words are left unchanged) with the key absent and `200` with `["staff"]`, with enforcement off (every available ticket) and on (only the covered ones); as an administrator `200` whatever is stored; as a requester `403` whatever is stored; `scope=all` as ticked staff is still `403`; `scope=assigned_to_me` and `my_groups` with enforcement on and off; a requester sending them gets their own tickets; `held_by` as a requester is `403`; an unknown `scope` is still `mine`; `PATCH /admin/settings` accepts `[]`, `["admin"]`, `["admin","staff"]`, refuses `["user"]`, `["root"]`, `"staff"` and `null` with `400`, and answers an API key `403 session_required`; `/me` carries `can_use_available_queue` for each role and setting.
-- *MCP*: `scope` absent is the same listing as before (`visible`); each value gives the same tickets as REST for the same caller and setting (parity test over the store fixture); `unassigned` refused for unticked staff in REST's words; an unknown value, `""` and a number are refused; `held_by` passes through and is refused to a requester; `deniedAuthorizer` refuses `unassigned`.
+- *REST, Postgres*: `scope=unassigned` as staff is `403` "only admins can use this scope" (the existing tests that pin those words are left unchanged) with the key absent and `200` with `["staff"]`, with enforcement off (every available ticket) and on (only the covered ones); as an administrator `200` whatever is stored; as a requester `403` whatever is stored; `scope=all` as ticked staff is still `403`; `scope=assigned_to_me` and `my_groups` with enforcement on and off; a requester sending them gets their own tickets; `held_by` as a requester is `403`; an unknown `scope` is `400` "unknown scope"; `PATCH /admin/settings` accepts `[]`, `["admin"]`, `["admin","staff"]`, refuses `["user"]`, `["root"]`, `"staff"` and `null` with `400`, and answers an API key `403 session_required`; `/me` carries `can_use_available_queue` for each role and setting.
+- *MCP*: `scope` absent is the same listing as before (`visible`); each value gives the same tickets as REST for the same caller and setting (parity test over the store fixture); `unassigned` refused for unticked staff in REST's words; an unknown value, `""` and a number are refused; `held_by` passes through and is refused to a requester; the list door's Available rule refuses `unassigned` for unticked staff.
 - *Frontend*: the address translation table row by row, including `view=available` for unticked staff and a requester's address; `toApiParams` per view (the scope sent, `held_by` only on `groups`, the filters each view leaves out); the sidebar per role and setting, the current link, and the Available link hidden until `/me` answers; the My Group's Tickets choice writes `held_by`; each empty state; `AvailableQueueSection` loads, shows Administrators ticked and disabled, saves `["admin","staff"]` and `["admin"]`, shows a refusal, and shows the enforcement sentence only while enforcement is on.
 - *e2e at 320 px*: the drawer lists the views per role and nothing scrolls sideways; the My Group's Tickets toolbar wraps without horizontal scroll.
 
@@ -1162,7 +1162,7 @@ The `scope` key is dropped in the rewrite; the API `scope` is derived from the v
 | Volume trend | not shown | yes, over every ticket they can see | yes, every ticket |
 | Health card | not shown | not shown | yes |
 
-A requester's dashboard otherwise is what it was: the status cards already count only their own tickets (`statusCounter`).
+A requester's dashboard otherwise is what it was: the status cards already count only their own tickets (`ticket.Service.StatusesWithCounts`).
 
 **The endpoint.** `GET /api/v1/dashboard?tz=<IANA zone>`, mounted with the ticket router's middleware (`RequireRole(admin, staff, user)`, `RequireMFA`, `RequireResource(tickets)`), so an API key or OAuth client needs `tickets:read`, as for `GET /tickets`. It reads nothing from the request but `tz`.
 
@@ -5834,19 +5834,19 @@ Exposes help desk operations as an MCP server for AI tool integration, over two 
 
 | Tool | Who may call it | Notes |
 |------|-----------------|-------|
-| `get_ticket` | any signed-in user | By UUID or tracking number (any case). Built by the same assembler as `GET /tickets/{id}` (1.3.0), so it carries what that route carries for the caller (staff: `requester`, `sla`, `can_reopen`, `follow_up`, `has_quarantined_attachment`), plus the reply thread (`RepliesFor`), linked tickets (`LinksFor`: staff and administrators only, and only links whose other end they may see) and `custom_fields` (`ValuesFor`). `include_replies` (default `true`): `false` returns the ticket alone, without replies or links, and does not touch `custom_fields` (the values are not the thread). A requester's answer has `follow_up`, `sla: null`, `can_reopen: false`, no `links` and no `requester` line. Staff and administrators get every value (field id, name, type, options, retired options, value), left out when there is none (#627); a reporting user gets the values that hold something, read-only, four keys each (`field_def_id`, `field_name`, `field_type`, `value`), as REST gives them (until 1.3.0 they were given none here). Text people wrote is wrapped as `untrusted_text` (see MCP hardening). |
+| `get_ticket` | any signed-in user | By UUID or tracking number (any case). Built by the same assembler as `GET /tickets/{id}` (1.3.0), so it carries what that route carries for the caller (staff: `requester`, `sla`, `can_reopen`, `follow_up`, `has_quarantined_attachment`), plus the reply thread (`RepliesFor`), linked tickets (`LinksFor`: staff and administrators only, and only links whose other end they may see) and `custom_fields` (`ValuesFor`). `include_replies` (default `true`): `false` returns the ticket alone, without replies or links, and does not touch `custom_fields` (the values are not the thread). A requester's answer has `follow_up`, `sla: null`, `can_reopen: false`, no `links` and no `requester` line. Staff and administrators get every value (field id, ticket id, name, type, options, retired options, the longest value it takes, value, when it was set), left out when there is none (#627); a reporting user gets the values that hold something, read-only, four keys each (`field_def_id`, `field_name`, `field_type`, `value`), as REST gives them (until 1.3.0 they were given none here). Text people wrote is wrapped as `untrusted_text` (see MCP hardening). |
 | `list_tickets` | any signed-in user | The filters of `GET /api/v1/tickets` (see **List filters**), through the same parser and the same check, so the same values are accepted and the same callers are refused, in the same words (a requester who sends `assignee_group_id` is told "assignee_group_id is not available to requesters" on both surfaces): `q`, `search_replies`, `reporter_id`, `requester`, `created_after`, `created_before`, `updated_after`, `updated_before`, `priority`, `category_id`, `type_id`, `item_id`, `assignee_user_id`, `assignee_group_id`, `status_id`, `status_ids`, `include_closed`, `awaiting_reply`, `source_channel`, `sla`, `held_by`, `sort` and `order`, plus `scope` (#676: absent means `visible`, what this tool has always listed; the other values and their refusals are REST's, through the same `ticket.ResolveQueue`; a `scope` that is not a string, or is empty, is "invalid scope" (owner decision, 2026-11-12), and one that is none of the six is "unknown scope", as on REST; see **Ticket list views**). Lists are JSON arrays (`status_ids`, `source_channel`, and `priority`, which is still accepted as a single string), at most 20 values each (a longer list is refused before any work is done on it), ORed. `status_id` (one) is kept for existing callers and may be combined with `status_ids`. `awaiting_reply` is a JSON boolean (`true` or `false`; absent is `false`; a string, number or object is refused with "invalid awaiting_reply"), staff and administrators only: a requester sending `true` is refused "awaiting_reply is not available to requesters". A requester is refused the filters and sorts outside their allowed list ("<param> is not available to requesters"), and `requester` free text from an API key or OAuth client needs `requester_search:read` ("this credential does not carry the requester_search:read scope"); a session needs no scope. `sla`, and `sort` by `sla`, are refused while SLA tracking is off. An argument of the wrong JSON type (`limit` and `offset` included), an unknown value, or an unknown `sort` or `order` is refused with a message, never skipped (owner decision, 2026-11-12), and is not logged as a server error. Whether a reply search may match internal notes comes from the caller's role; there is no argument for it. With no `scope` the listing is every ticket the caller may see, as it has always been here (REST's `scope=visible`), not REST's default queue of tickets assigned to the caller, and `assignee_group_id` from a staff member outside the group while scope enforcement is on is refused in REST's words ("you are not a member of that group"), by `ResolveQueue` for both surfaces; it used to answer `[]`. Each ticket is a summary without `description` unless `include_description: true` (a boolean; a wrong type is "invalid include_description"). `limit` defaults to 20 and is clamped to 100, and a `limit` that is not a whole number or is below 1, or an `offset` that is not a whole number or is below 0, is refused in REST's words ("limit must be a whole number from 1", "offset must be a whole number from 0"; a wrong JSON type is "invalid limit"); `offset` pages the full result set. A filter on `item_id` (or `type_id`) is refused to a caller who is not shown that level, `item_id is not available to this account`, and `item_id` is left out of the tickets a requester gets unless Items is visible to them: the one policy, `catalogue.VisibleLevels` (#711, see Which levels of the tree a caller sees). |
-| `list_attachments` | any signed-in user | `ticket_id` is a UUID or tracking number; a ticket the caller may not see answers the same "not found" as one that does not exist. Metadata for each file: `id`, `filename`, `mime_type`, `size_bytes`, `created_at`, `detected_mime`, `sha256`, `virus_name`, `mismatch` and `quarantined` (`virus_name` is set). `mismatch` is `null` for a file that predates the inspection, which is not the same as `false`. **No file content** (attachments are download-only) and **no reputation lookup**: that spends the operator's provider allowance, so it stays in the web interface. |
+| `list_attachments` | any signed-in user | `ticket_id` is a UUID or tracking number; a ticket the caller may not see answers the same "not found" as one that does not exist. Metadata for each file: `id`, `filename`, `mime_type`, `size_bytes`, `created_at`, `detected_mime`, `sha256`, `virus_name`, `mismatch`, `reputation_url` and `quarantined` (`virus_name` is set), and for staff and administrators also `ticket_id` and `reputation` (always `null` here). `mismatch` is `null` for a file that predates the inspection, which is not the same as `false`. **No file content** (attachments are download-only) and **no reputation lookup**: that spends the operator's provider allowance, so it stays in the web interface. |
 | `list_categories` | any signed-in user | The Category/Type/Item tree, nested, for filling in CTI. Every entry carries its `description` (plain text, `""` when none; 1.3.0). Active entries only; `include_inactive: true` adds retired ones, for staff and administrators only, as on the REST catalogue; for anyone else the flag is ignored and they get active entries (no error). Only the levels the caller may see (#711): a requester gets categories and types, and items only while registered users are shown them (`users_show_items`); staff get all. |
 | `list_statuses` | any signed-in user | The statuses this instance defines, each with `ticket_count` counted for the caller exactly as `GET /statuses` counts it (`ticket.Service.StatusesWithCounts`; before 1.3.0 it was always `0`). |
 | `list_ticket_fields` | any signed-in user | `category_id` required; `type_id` and `item_id` optional. The custom fields the new-ticket form would show there (#627): shown on the form and active, at their most specific attachment, in the form's order. Each is `id`, `name`, `field_type`, `options` (select, in use only), `required`, `max_length` (the longest value, in characters) and `level`. These are the ids and options `create_ticket`'s `custom_fields` takes. A field hidden from the form, deactivated, or attached at a level not asked for is not listed. A level the caller may not see is not resolved, so a requester who is not shown items gets no item-level fields whatever `item_id` they send (#711). |
-| `create_ticket` | any signed-in user (requesters since 1.3.0) | Through the same door as `POST /tickets` (`Server.CreateTicket`), so a requester is held to exactly the REST requester rules: category and type, the item only while Items is shown to them, the form's custom fields; `priority` other than medium, a type while Types is hidden and an item while Items is hidden are filed without and reported under `warnings` (`not_offered`, with `field` naming the member); `reporter_user_id` and `reporter_email` are refused ("only staff can file a ticket for someone else"). For staff and administrators: Category required; Type and Item optional. `reporter_user_id` or `reporter_email` (with `guest_name`, always required with the address) names the subject of the ticket; both are absent by default and the caller is the subject. `description` is Markdown unless `format: "plain"` is passed (#443); an invalid `format` is a tool error. The ticket is recorded as `mcp` (#130), including one filed for someone else; a `source_channel` argument is refused as any undeclared argument is ("unknown argument: source_channel") and nothing is written. The classification words are REST's for every caller ("type_id does not belong to category_id"; "validation failed: category_id is not an active category"), and `reporter_user_id` is held to the requester picker's rule (an account it would not offer is "reporter_user_id is not an account a ticket can be filed for"; your own id is accepted). `custom_fields` (an object of field id to string, #627) is held to the REST rules from the same code: a field the classification requires must have a usable value or the call is a tool error and nothing is created (#626); any other value that cannot be written is dropped and returned under `warnings`, as on REST. A value that is not a string, or a `custom_fields` that is not an object, is a tool error. |
+| `create_ticket` | any signed-in user (requesters since 1.3.0) | Through the same door as `POST /tickets` (`Server.CreateTicket`), so a requester is held to exactly the REST requester rules: category and type, the item only while Items is shown to them, the form's custom fields; `priority` other than medium, a type while Types is hidden and an item while Items is hidden are filed without and reported under `warnings` (`not_offered`, with `field` naming the member); `reporter_user_id` and `reporter_email` are refused ("only staff can file a ticket for someone else"). For staff and administrators: Category required; Type and Item optional. `reporter_user_id` or `reporter_email` (with `guest_name`, always required with the address) names the subject of the ticket; both are absent by default and the caller is the subject. `description` is Markdown unless `format: "plain"` is passed (#443); an invalid `format` is a tool error. The ticket is recorded as `mcp` (#130), including one filed for someone else; a `source_channel` argument is refused as any undeclared argument is (`unknown argument: "source_channel"`) and nothing is written. The classification words are REST's for every caller ("type_id does not belong to category_id"; "validation failed: category_id is not an active category"), and `reporter_user_id` is held to the requester picker's rule (an account it would not offer is "reporter_user_id is not an account a ticket can be filed for"; your own id is accepted). `custom_fields` (an object of field id to string, #627) is held to the REST rules from the same code: a field the classification requires must have a usable value or the call is a tool error and nothing is created (#626); any other value that cannot be written is dropped and returned under `warnings`, as on REST. A value that is not a string, or a `custom_fields` that is not an object, is a tool error. |
 | `add_reply` | any signed-in user (requesters since 1.3.0), on a ticket they may see | `ticket_id` is a UUID or tracking number. Through the same door as `POST /tickets/{id}/replies` (`Server.AddReply`): an empty or blank `body` is refused, a requester may not post `internal` (refused) and their reply on a Resolved ticket reopens it within the window exactly as on the web. A public reply emails the requester exactly as the REST reply does (#442): the guest's address (with a guest link) or the reporting account's, through one shared rule, `ticket.Service.ReplyRecipient`. No mail is sent when the requester has no address on record or the account is gone, or when the requester is a staff member or administrator writing the reply on a ticket they filed (they are not mailed a copy of their own reply, over REST or MCP; an ordinary requester replying on their own ticket still is); the reply is still saved. `internal: true` posts a staff-only note and never notifies the requester. There is no `notify_customer` option over MCP: a public reply always notifies. `body` is Markdown unless `format: "plain"` is passed (#443). |
 | `assign_ticket` | staff, admin | `ticket_id` is a UUID or tracking number. To a user (`assignee_user_id`) or a group (`assignee_group_id`). To take the ticket off whoever has it, pass `clear_assignee: true` (the audit entry is `unassigned`); it cannot be combined with an assignee id, and omitting everything is refused rather than read as unassigning, because that silently took tickets off the people working them. |
 | `update_ticket_status` | staff, admin | `ticket_id` is a UUID or tracking number. Target status must be one the caller's role may transition to. A ticket in Closed cannot be moved out of it unless `closed_reopen_policy` lets the caller's role (#349; off by default): the result says reopening is disabled or restricted and points at `create_follow_up`. There is no separate reopen tool and never was; this is MCP's path out of Closed, through the same service rule as REST. A move out of Resolved or Closed is a reopen like any other (flagged, priority raised on the first, SLA restarted, staff mailed), with the caller as the actor. |
 | `create_follow_up` | any signed-in user (requesters since 1.3.0) | `ticket_id` (UUID or tracking number) of a **Closed** ticket. Opens a new, linked ticket (see Closed is terminal); refused for a ticket that is not closed. Through the same door as `POST /tickets/{id}/follow-up` (`Server.CreateFollowUp`): a requester follows up their own ticket, once, keeping what they could choose (#711), as on the web. |
 
-Every tool also refuses an argument it does not declare, carries annotations, and is listed only to a caller who could call it: a requester (by session, or by an OAuth token acting as them) sees nine tools (every tool but `assign_ticket` and `update_ticket_status`), a read-only credential six (the read tools), staff and administrators eleven; see *MCP hardening* under API.
+Every tool also refuses an argument it does not declare, carries annotations, and is listed only to a caller who could call it: a requester sees nine tools (every tool but `assign_ticket` and `update_ticket_status`), a read-only credential six (the read tools), staff and administrators eleven; see *MCP hardening* under API.
 
 **Authorization.** `/mcp` and everything under `/mcp/` run behind the same middleware chain as `/api/`, so
 every call is authenticated. On both transports the acting identity is taken from each HTTP request, never from a stream or session: an SSE stream opened by one credential does not make later messages act as it, and a Streamable HTTP request acts as the credential it carries. Beyond that, the transport does not decide what a
@@ -5895,7 +5895,7 @@ Tests: `TestOriginPolicy_Allows` (the comparison), `TestMCPOrigin_*` (the check 
 | Browser (SPA) | Session cookies | HttpOnly cookie carrying an opaque id; the session itself is a row in Postgres. Backed by local auth, SAML or OIDC. |
 | Formal integrations (JIRA, chatbots, CI) | OAuth2 client credentials | client_id + client_secret → short-lived JWT, scoped per integration. The client acts as its own service user (see [OAuth Clients and Service Users](#oauth-clients-and-service-users)) |
 | Lightweight scripting / webhooks | API keys | Hashed bearer tokens with scoped permissions |
-| MCP | Inherits from above | Served at `/mcp` (Streamable HTTP) and `/mcp/sse` + `/mcp/message` (SSE), behind the same authentication chain as `/api/`, and scopes are enforced per tool. It calls the domain services directly, not the REST API, so a rule that lives in a REST handler would not apply to it. Since 1.3.0 no rule does: what a caller may see or set is decided by the viewer-keyed functions in the domain and by the shared doors (`Server.CreateTicket`, `AddReply`, `CreateFollowUp`, `ListTickets`, `TicketView`), which both surfaces call. A requester's assistant reaches MCP with an OAuth token acting as them (the MCP connection flow); requesters hold no API key. |
+| MCP | Inherits from above | Served at `/mcp` (Streamable HTTP) and `/mcp/sse` + `/mcp/message` (SSE), behind the same authentication chain as `/api/`, and scopes are enforced per tool. It calls the domain services directly, not the REST API, so a rule that lives in a REST handler would not apply to it. Since 1.3.0 no rule does: what a caller may see or set is decided by the viewer-keyed functions in the domain and by the shared doors (`Server.CreateTicket`, `AddReply`, `CreateFollowUp`, `ListTickets`, `TicketView`), which both surfaces call. Requesters hold no API key: a requester reaches MCP by a web session or through an OAuth client whose service user has the user role. A consent flow that lets a requester's own assistant connect as them (OAuth 2.1 authorization code with PKCE) is a separate, later change and is not part of this design. |
 
 Sessions are server-side rows, not self-contained cookies, because that is the
 only shape in which a session can be revoked. Logout, a password change, an MFA
@@ -6149,11 +6149,11 @@ one is a permission decision with one switch and no per-user exceptions.
   to remove a credential that acts as them.
 - **Requesters never own keys.** `POST /me/api-keys` and
   `GET /me/api-keys/scopes` answer them `403`, and an administrator cannot issue
-  one for them either (`400 requester_cannot_own_key`). A requester's assistant reaches MCP with an OAuth token the requester
-  consented to (OAuth 2.1 authorization code with PKCE), which acts as them
-  and is held to exactly what they may do; a staff member's key acts as that
-  staff member and is not a way to act for a requester. A session cookie is
-  never to be handed to a tool. Listing and
+  one for them either (`400 requester_cannot_own_key`). A staff member's key acts
+  as that staff member and is not a way to act for a requester; a requester's
+  machine credential is an OAuth client whose service user has the user role.
+  A session cookie is never to be handed to a tool. (A consent flow that lets a
+  requester's own assistant connect as them is a separate, later change.) Listing and
   revoking (`GET /me/api-keys`, `DELETE /me/api-keys/{id}`) are open to every
   role since the 1.3.0 hardening, because a person must be able to see and
   remove any credential that acts as them; after the lifecycle rules below a
@@ -6558,9 +6558,7 @@ longer write "invalid JSON" for every kind of failure:
   `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`
   (`PATCH /me/appearance` is not one of them). The SPA always sends
   `application/json`; multipart uploads never come here; `POST /auth/oauth/token`
-  has its own reader (below): until WP-H lands it reads JSON only, through this
-  same decoder (a form post is `415`, and a JSON `scope` is `400 unknown_field`
-  until H declares it), so no release goes out between the two.
+  has its own reader (below), which takes RFC 6749's form body and JSON.
 - Over 1 MiB is `413 request_too_large`, as on MCP, not `400`.
 - An unknown field is `400 unknown_field` naming it (nested objects included),
   and anything after the first JSON value is `400 bad_request` ("unexpected
@@ -6833,9 +6831,9 @@ ask: incident response must not wait for a prompt.
   for the proof they lack, so the notice's advice has to be followed before
   the provider fails, and the upgrade notes tell operators to have every
   SSO-only administrator enrol a factor before upgrading.
-- **Credentials that act as a person through OAuth (H6, designed separately).**
-  A user-consented OAuth token is a machine credential (`Machine` true), so
-  every route here refuses it. Granting one at the consent screen creates a
+- **Credentials that act as a person through OAuth (a later change, designed
+  separately).** A user-consented OAuth token will be a machine credential
+  (`Machine` true), so every route here will refuse it. Granting one at the consent screen creates a
   way to act as someone, so that consent is a step-up action under this rule.
 
 #### A credential's life follows its owner's (C-03, F5)
@@ -6915,8 +6913,8 @@ change cannot apply without it. Approved by the owner (2026-11-26), replacing
   credentials token acts as its client's service user at that user's stored
   role (`staff` or `user`), with the client's scopes; a service user set to
   `user` is how a requester's integration works, so it is valid and reaches what
-  a requester reaches. The user-consented tokens of H6 (authorization code with
-  PKCE, every role) will act as the person who consented, at that person's
+  a requester reaches. The user-consented tokens of the later consent flow
+  (authorization code with PKCE, every role) will act as the person who consented, at that person's
   **current** role, so a demotion narrows them on the next request exactly as it
   narrows the person's session. Nothing in this package refuses a token for its
   role being `user`.
@@ -6986,7 +6984,7 @@ that is gets a fourth value then, by the same test.
 |---|---|
 | step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
-| session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced` and the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`), which stay session by the same review, and the nine keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
+| session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced` and the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`), which stay session by the same review, and the eleven keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
 
 Rows whose reason is not obvious from the key:
 
@@ -7064,8 +7062,8 @@ window, so no clock edge decides it). The
 `conditional` mark cannot be probed (the handler decides) and is held to the
 handler tests and to OpenAPI. `TestOpenAPISpec_AuthMatchesRouter` already holds
 each operation's `security` to the router; it now also requires
-`x-ghd-step-up` to match the table's mark. The full table, as decided for
-1.3.0, is in the build contract; at the beta it was 189 routes, 117 of them
+`x-ghd-step-up` to match the table's mark. The full table is `routePolicy` in
+`internal/server/route_policy_test.go`; at the beta it was 189 routes, 117 of them
 machine-reachable; with the rulings below and the routes merged since (the icon
 and branding routes, `PATCH /me/appearance`) it is 199 routes, 107 of them
 machine-reachable (the `machine` class). A route that fails the walk for having
@@ -7364,22 +7362,21 @@ setting:
 
 | Field | Holds |
 |---|---|
-| `Kind` | `anonymous` (the zero value), `guest` (a guest link token), `requester` (the user role, and any role the code does not recognise), `staff`, `admin`. A session that has not finished MFA or still owes a password change is never `staff` or `admin`: it is a `requester` here, as for #711's levels, and every route that would give it more already refuses it. Whether a requester is a **CC** on a ticket (#696) is not a kind: it is a fact about one ticket, which the ticket service answers (its party), so the viewer stays one value per request. On the public catalogue (`GET /categories` and its children), which a caller with no credential reaches only while guest submission is on, that caller is a `guest`. |
+| `Kind` | `anonymous` (the zero value), `guest` (a guest link token), `requester` (the user role, and any role the code does not recognise), `staff`, `admin`. A session that has not finished MFA or still owes a password change is never `staff` or `admin`: it is a `requester` here, as for #711's levels, and every route that would give it more already refuses it. Whether a requester is a **CC** on a ticket (#696, a later change: nothing sets a party yet) will not be a kind but a fact about one ticket (`capability.Party`), so the viewer stays one value per request. On the public catalogue (`GET /categories` and its children), which a caller with no credential reaches only while guest submission is on, that caller is a `guest`. |
 | `UserID` | the account acted as; `uuid.Nil` for `anonymous` and `guest` |
 | `GuestTicketID` | the one ticket a guest token opens |
 | `Levels` | `catalogue.VisibleLevels` for this kind, worked out once (#711). The catalogue policy is the viewer's first field: no function in this section reads the three settings again. |
 | `Scope` | the staff member's groups and category scope when `ticket_scope_enforced` is on (`Enforced: false` otherwise, and for every other kind), read in one query |
-| `Via` | the door: `web`, `api`, `mcp` or `guest` for a request; `system` (the scheduler and background jobs) and `cli` (the server console) only ever appear as the provenance of an audit entry. `api` is any REST request made with an API key, an OAuth client or an OAuth token; `mcp` is set by the MCP handler, whatever the credential. |
-| `Credential`, `CredentialID` | `session`, `api_key`, `oauth_client` or `oauth_token` (a token a person consented to, acting as them: the MCP connection flow, a separate section), and the key's id, the OAuth client's row id, or for `oauth_token` the connection's id; `uuid.Nil` for a session |
+| `Via` | the door: `web`, `api`, `mcp` or `guest` for a request; `system` (the scheduler and background jobs) and `cli` (the server console) only ever appear as the provenance of an audit entry. `api` is any REST request made with an API key or an OAuth client; `mcp` is set by the MCP handler, whatever the credential. |
+| `Credential`, `CredentialID` | `session`, `api_key` or `oauth_client` (the audit trail also admits `oauth_token`, reserved for a later consent flow; nothing produces it today), and the key's id or the OAuth client's row id; `uuid.Nil` for a session |
 | `Machine`, `Scopes` | as on `middleware.Actor`; scopes are only ever read for a machine credential |
 
 A machine credential acts with its owner's **current** role. An API key belongs
 only to staff or an administrator (a key whose owner may hold none
-authenticates nobody). An OAuth token acts as the person who consented,
-requesters included, so **a requester-role machine credential exists**: it is a
-viewer of kind `requester` with `Machine` true, held to everything a requester
-session is held to and refused what is session only. So is an OAuth client whose
-service user was set to the user role.
+authenticates nobody). An OAuth client acts as its service user, and one whose
+service user was set to the user role is **a requester-role machine
+credential**: a viewer of kind `requester` with `Machine` true, held to
+everything a requester session is held to and refused what is session only.
 
 **Failing closed.** A role the code does not recognise is a requester
 everywhere, as a follower being added or mailed too (before, with enforcement
@@ -7421,10 +7418,10 @@ it. A handler or a tool that shapes a response itself is a defect.
 | Which replies, which keys of each | `ticket.RepliesFor(v, replies)` | `GET/POST /tickets/{id}/replies`, guest `/guest/ticket` and `/guest/replies`, MCP `get_ticket`, `add_reply` |
 | Which keys of an attachment | `ticket.AttachmentsFor(v, atts)` | `GET /tickets/{id}/attachments`, MCP `list_attachments` |
 | Which links | `ticket.LinksFor(v, links, canView)` | `GET /tickets/{id}/links`, MCP `get_ticket` |
-| Which fields a form offers | `customfield.Service.FormFieldsFor(ctx, v, cti)` | `GET /tickets/fields`, MCP `list_ticket_fields`, the create check |
+| Which fields a form offers | `customfield.Service.FormFieldsFor(ctx, v, categoryID, typeID, itemID, archived)` (the create check is `CheckCreation`, over the same offer) | `GET /tickets/fields`, MCP `list_ticket_fields` |
 | Which values a ticket shows | `customfield.Service.ValuesFor(ctx, v, facts)` (`customfield.Facts`: the ticket's id, category, type and item) | `GET /tickets/{id}/custom-fields`, MCP `get_ticket` |
 | May a value be written | `customfield.RequireWrite(v)`, and `customfield.CanEditValue(v, field)` per field | `PUT /tickets/{id}/custom-fields` (the first act, before the body is read; `SetValues` asks again) |
-| Which catalogue | `catalogue.TreeFor(ctx, lister, levels, staff, opts)` (takes the levels and a staff flag, not the viewer, so `catalogue` does not import `viewer`) | the three REST catalogue routes, MCP `list_categories` |
+| Which catalogue | `catalogue.TreeFor(ctx, lister, levels, staff, opts)` for `GET /categories`, and `TypesOf` and `ItemsOf` for its two children; all take the levels and a staff flag, not the viewer, so `catalogue` does not import `viewer` | the three REST catalogue routes, MCP `list_categories` (`TreeFor`) |
 | Which statuses, counted how | `ticket.Service.StatusesWithCounts(ctx, v)` | `GET /statuses`, MCP `list_statuses` |
 | Which ticket an identifier names | `ticket.Service.ByIdentifier(ctx, ident)` | `requireTicketAccess`, every MCP tool that takes a ticket |
 | Which list filters a caller may use | `ticket.Filter.AllowedForViewer(v)` (was `AllowedForLevels(role, levels, requesterSearch)` and `AllowedFor(role, requesterSearch)`) | `GET /tickets`, the dashboard, MCP `list_tickets` |
@@ -7434,7 +7431,7 @@ it. A handler or a tool that shapes a response itself is a defect.
 | Who is a staff name | `user.Service.ListStaffNames` | `GET /staff` |
 
 **Requester rules live in the service, not the handler.** The requester's
-create rules (no on-behalf, no priority, the levels, active classification) are
+create rules (no on-behalf, no priority, the levels) are
 `ticket.ShapeCreate`, a pure function, so MCP's `create_ticket` can be offered
 to a requester by calling the same rule REST does, and the plumbing every door
 shares (identity check, custom-field check and write,
@@ -7498,7 +7495,7 @@ Items is not offered reveals nothing `/me`'s `can_choose_item` does not. The web
 form never sends what it does not offer, so the pages show no warnings; the
 warnings are for scripts and assistants.
 
-**What a requester sees, beyond the ticket** (DATA-EXPOSURE DE-5). The
+**What a requester sees, beyond the ticket.** The
 allowed-list rule of *What a requester sees of a ticket* is extended to the
 objects around it, each with its own allowed and never list and a
 classification test that fails when a field is on neither
@@ -7518,7 +7515,7 @@ A guest's replies come from the same function: `id`, `body`, `body_format`,
 `created_at`, `from_you`. `quarantined` (whether `virus_name` is set) is new on
 the REST attachment for every role, so both surfaces carry it.
 
-**Links are staff data** (DE-2, UXP-03). The ticket page has never shown a
+**Links are staff data.** The ticket page has never shown a
 requester the Linked tickets panel, and the ids of tickets they cannot open
 said that staff had tied their ticket to others. `GET`, `POST` and `DELETE
 /tickets/{id}/links` move into the staff-and-administrator group (`403
@@ -7536,9 +7533,9 @@ sees field **definitions** only for fields on the new-ticket form
 (`visible_on_new` and active, at the levels they see) and for fields that hold
 a value on a ticket they can see; **values** that are not empty, read-only, on
 their own ticket, except a value on a field only a level they do not see
-supplies (#711). A CC (#696) reads exactly what the requester reads. **The value
+supplies (#711). When CC recipients (#696, a later change) exist, a CC will read exactly what the requester reads. **The value
 of a field kept off the form is still shown to the requester when it holds one**
-(owner, 1.3.0, declining DATA-EXPOSURE DE-1b): "not on the new-ticket form" has
+(owner, 1.3.0): "not on the new-ticket form" has
 never meant "internal", and there is no staff-only field. The field editor says
 so under **Show on new-ticket form**: "Not showing a field on the form does not
 hide it: a value staff enter is shown to the requester on their ticket. Do not
@@ -7559,7 +7556,7 @@ on each side and **never the value** (it is free text; the audit view shows no
 free text). The ticket's Activity feed shows "Erik changed Asset tag". Values
 written by the create are part of `created` and are not entries of their own.
 
-**The staff list** (UXP-05, DE-3). `GET /staff` named every account that was not
+**The staff list.** `GET /staff` named every account that was not
 deleted, requesters included, to any `tickets:read` credential: a directory
 #290 had taken away from keys. It now names staff and administrators (active
 or not, so a disabled colleague keeps their name) and anyone who currently
@@ -7571,20 +7568,20 @@ reporter chip from `GET /users/lookup?id=`, and the Audit Log's **Actor** filter
 from `GET /admin/users` with its search (administrators only, as the page is).
 The id-based `reporter_id` filter keeps needing only `tickets:read`: a key can
 name an account only from a ticket it can already see, now that `/staff` lists
-no requesters.
+no requester who does not hold a ticket.
 
-**Statuses** (MCP-PARITY F6). `StatusesWithCounts` counts as `GET /statuses`
+**Statuses.** `StatusesWithCounts` counts as `GET /statuses`
 always did (administrators every ticket, staff those assigned to them or their
 groups, which can be fewer than they may see; a requester their own; an
 anonymous viewer nothing, refused), in one grouped query instead of one per
 status, and MCP `list_statuses` returns the same counts instead of `0`.
 
-**Identifiers** (MCP-PARITY F7). `ticket.Service.ByIdentifier` takes a UUID or a
+**Identifiers.** `ticket.Service.ByIdentifier` takes a UUID or a
 tracking number, trimmed and compared without regard to case, and every MCP
 tool that takes a ticket accepts both, the four write tools included. The
 not-found answer is the store's, as before.
 
-**Queues** (UXP-10, MCP-PARITY F8). The refusal of a group the staff member is
+**Queues.** The refusal of a group the staff member is
 not in (enforcement on) is in `ResolveQueue`, so MCP refuses it in REST's
 words ("you are not a member of that group") instead of answering `[]`. The
 check that SLA tracking is on for the `sla` filter and sort moves into the list
@@ -7595,8 +7592,8 @@ and what the tool has always listed). Both pass their default to the same
 `ParseScope`, and the capability table records it as a surface default, not a
 rule; so is the text-format default (REST `plain`, MCP `markdown`, #443). A
 `scope` that is none of the six is refused `400` "unknown scope" on both
-surfaces (an absent or empty one is the surface's default; the value is
-case-sensitive). A requester naming `assignee_group_id` is refused in the
+surfaces (an absent one is the surface's default; an empty one is REST's
+default and MCP's "invalid scope"; the value is case-sensitive). A requester naming `assignee_group_id` is refused in the
 domain's words on both surfaces ("assignee_group_id is not available to
 requesters"). Both surfaces refuse a `limit` or `offset` that is not a whole
 number, a `limit` below 1 and an `offset` below 0, in the same words
@@ -7604,7 +7601,7 @@ number, a `limit` below 1 and an `offset` below 0, in the same words
 default 100; MCP: 100, default 20, a declared surface default, from
 `pageLimitsFor(v)`, which the viewer's door decides).
 
-**Small rules moved** (MCP-PARITY F2, REST-AUTHZ F7, DE-10). An empty or
+**Small rules moved.** An empty or
 whitespace reply body is refused by the ticket service for every door (REST,
 guest, MCP), so MCP no longer stores blank public replies. Filing on someone's
 behalf follows the requester picker's rule (`LookupRequesterByID`: not deleted,
@@ -7632,15 +7629,15 @@ read to check the original's classification is `500`, not a `400` "validation
 failed", and `GET /tickets/{id}` answers `500` when the answer cannot be shaped
 (it once answered `{}` with `200`).
 
-**How a requester's assistant signs in** (owner, 1.3.0). **OAuth 2.1
-authorization code with PKCE** (the MCP connection flow, its own section): the
-person consents in the browser, and the client gets a short-lived token that
-acts as them, at their current role, revocable per client. For a requester that token is the
-requester-role machine credential above, so a requester's assistant reaches
-every requester tool and nothing more. API keys stay staff and administrators
-only. **Never hand a browser session cookie to a tool**: it is the whole
-session, unscoped, with no way to revoke one client, and the help desk does not
-document or support it.
+**How a requester's assistant signs in** (owner, 1.3.0). Today a requester
+reaches MCP by a web session, which a standard MCP client cannot use, or through
+an OAuth client whose service user has the user role, which is held to exactly
+what a requester may do. A consent flow that gives a requester's own assistant a
+short-lived token acting as them (OAuth 2.1 authorization code with PKCE) is a
+separate, later change. API keys stay staff and administrators only. **Never
+hand a browser session cookie to a tool**: it is the whole session, unscoped,
+with no way to revoke one client, and the help desk does not document or support
+it.
 
 ### MCP hardening (1.3.0)
 
@@ -7666,7 +7663,7 @@ assembler as `GET /tickets/{id}` (`Server.TicketView`), so staff get the
 names come from `list_categories`, which returns only the levels the caller sees
 (#711); the ticket carries ids only, as on REST.
 
-**What MCP does not do, on purpose** (MCP-PARITY F11): tags, followers, priority,
+**What MCP does not do, on purpose:** tags, followers, priority,
 reclassification, links, custom-field edits, resolution notes,
 `notify_customer: false`, uploads, downloads, history and audit, people
 lookup, the dashboard, reports and administration have no tool. Each is a "no
@@ -7688,7 +7685,7 @@ list left out is refused as it always was
 (`TestToolsList_ACallToAFilteredOutToolIsRefused`). Each description ends "Who
 may call it: ..." and says who is mailed.
 
-**Annotations** (UXP-07, MCP-PARITY F3), set at registration and pinned by a test:
+**Annotations**, set at registration and pinned by a test:
 
 | Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
@@ -7756,10 +7753,11 @@ any lookup and is not echoed.
 `description` (up to 50,000 bytes each, a hundred to a page, used to reach 5 MB);
 `include_description: true` adds it. `get_ticket` always has it.
 
-**Who did it, through what** (UXP-04, MCP-PARITY F4). Every audit entry gains
+**Who did it, through what.** Every audit entry gains
 `via` (`web`, `api`, `mcp`, `guest`, `system`, `cli`), `credential_kind`
-(`api_key`, `oauth_client`, `oauth_token`, or null for a session) and
-`credential_id` (the key's id, the client's row id, or a connection's id), migration 000075.
+(`api_key` or `oauth_client`, or null for a session; the column also admits
+`oauth_token`, reserved for a later consent flow, which nothing writes yet) and
+`credential_id` (the key's id or the client's row id), migration 000075.
 They are filled in one place, the audit store's write, from the
 request's provenance, so an entry written by any service under a key or an MCP
 call says so without that service knowing. The provenance is set **at each
@@ -7779,8 +7777,7 @@ constraint. **An entry with no provenance is written with nulls (unknown)**, nev
 `context.Background`) must not record a person's act as the server's. A
 credential id is not a secret (the key lists show it). Entries written before
 1.3.0 have nulls and read as before. The ticket feed and the Audit Log show "via
-MCP", "via API key", "via OAuth client" or "via assistant" (an OAuth token)
-beside the actor; the Audit Log also filters by door and by credential
+MCP", "via API key" or "via OAuth client" beside the actor; the Audit Log also filters by door and by credential
 ("everything this key did"), and only the admin-wide view sends
 `credential_id`.
 
@@ -7788,7 +7785,7 @@ beside the actor; the Audit Log also filters by door and by credential
 `scoped`, which every tool already passes through, the early refusals (no
 actor, scope, arguments, an undeclared argument) included: `tool`, `actor_id`,
 `kind` (`staff`, `admin`, `requester`, `anonymous`), `credential` (`session`,
-`api_key`, `oauth_client`, `oauth_token`), `credential_id`, `ticket` (the
+`api_key`, `oauth_client`), `credential_id`, `ticket` (the
 identifier argument when it is a string, cut to 64 characters), `outcome` and
 `ms`. `outcome` is `ok`, `refused` (the tool answered an error result) or
 `error` (the server's own fault: a Go error, or a panic, which `scoped`
@@ -7807,7 +7804,7 @@ credential, carries no `WWW-Authenticate`, and a setting that cannot be read is
 untouched. The `/mcp` chain runs in this order: the Origin guard,
 `mcp_enabled`, the authentication chain, `RequireRole`, `RequireMFA`,
 `ActorLimit`, `Provenance`, then the viewer (`BuildViewer`). Turning it off
-revokes nothing, and streams already open stay open. **No `mcp:use` scope**: every tool is held to the `tickets`
+revokes nothing, and streams already open stay open (nothing can be sent to them: every `POST /mcp/message` is `404`). **No `mcp:use` scope**: every tool is held to the `tickets`
 scopes and returns no more than the same credential reads over REST, so a
 REST-only key would buy nothing a scope can express, and a new scope that
 existing keys lack would cut off every assistant on upgrade. An operator who
@@ -7864,7 +7861,7 @@ built-in roles are the only personas.
 status, priority, reclassify, links, followers, audit and its two gated bodies,
 custom fields, reopen, follow-up), `list.*` (queues, filters, paging, the default
 scope), `catalogue.*`, `fields.*`, `people.*`, `statuses.*`, `account.*`,
-`auth.*` (sign-in, sign-up, second factor, OAuth token), `admin.*`, `public.site`,
+`auth.*` (sign-in, sign-up, second factor, OAuth token), `admin.*`, `groups.*`, `me.*`, `reports.*`, `tags.*`, `public.site`,
 `setup.*`, `guest.resend`, `mcp.*` and `text.*`. Every `/guest/*` capability's
 Guest cell is gated on guest submission (and attachments on their own setting),
 and its closed answer is `404` for every caller. `ticket.links.write` is `scope`
@@ -7890,8 +7887,8 @@ them is ever a door). A variant is never reachable by a caller its route refuses
 `capability.ObjectChecked(key)` says a key lies under `/tickets/{id}`, where the
 router's `requireTicketAccess` answers `404 not_found` before the group's role
 check to a caller who cannot open the ticket (`OutOfReach`): staff out of scope
-(only while `ticket_scope_enforced` is on) and a requester who is neither the
-reporter nor a CC, whatever their cell says. `ReachOf(key)` says which kinds of
+(only while `ticket_scope_enforced` is on) and a requester who is not the
+reporter, whatever their cell says. `ReachOf(key)` says which kinds of
 caller (anonymous, guest, session, machine credential) a key's door admits, and a
 test holds it to the router's own role check in both directions. `ToolCaps` and
 `ToolScopes` give each MCP tool its capability and its scope (the tool names are
@@ -7912,16 +7909,20 @@ caller of `GET /guest/fields` is answered as the guest form's viewer). `Twins`
 pair each MCP tool with the REST route that does the same thing and declare, with
 a reason, each way their answers differ (strings wrapped, no `description` unless
 asked, paging 20/100, `reputation` null over MCP, rows without `sla`, the tool's
-nested `list_categories`, the tool's answer for `assign_ticket` and
-`update_ticket_status` being the filtered ticket and not the PATCH view). Eleven
+nested `list_categories`, and `update_ticket_status` answering in the generic
+refusal sentence where `POST /close` and `/reopen` have their own words). Eleven
 twins, each tool once.
 
 **The parity matrix** (`TestParityMatrix_REST`, `TestParityMatrix_RESTSSO`,
 `TestParityMatrix_MCPGolden`, `internal/server`). It calls every route and every
-MCP tool and variant as **43 callers**: no credential, a guest token, a requester
-session, a requester through an OAuth token, an OAuth client whose service user
+MCP tool and variant, except the five routes whose answer in the harness is a
+5xx "not available" (no mail server, no reputation provider, plugin upload and
+uninstall not built), each listed with its reason in `harnessSkips` and held to a
+real key by `TestParityHarness_EverySkipIsAKeyWithAReason`; the six
+single-sign-on routes run only in `sso_on`. The callers are **43**: no credential, a guest token, a requester
+session, an OAuth client whose service user
 has the user role, a staff session in scope and out of scope, a staff key with
-each single scope, with none, with `*` and with a malformed list, an OAuth
+each of the four scopes a staff key holds, with none, with `*` and with a malformed list, an OAuth
 client, an administrator session, an administrator key with each single scope
 and with none, a half-signed-in session, a stale-proof administrator session, a
 key whose owner is disabled or was made a requester (both are deleted with the
@@ -7930,21 +7931,24 @@ staff (it acts as staff). It runs in **fifteen settings profiles** on REST
 (`base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
 `history_on`, `follow_audit_on`, `staff_keys_on`, `signup_on`, and `sso_on`, a
-server state with an identity provider wired, run on its own environment) and
-`mcp_off` for MCP, each profile flipping the settings a gate names. The class of
+server state with an identity provider wired, run on its own environment); MCP
+runs the fourteen profiles other than `sso_on`, and `mcp_off`, which only it has.
+Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
 `backend/internal/server/testdata/parity/rest.golden` (17,506 rows over 230 route
 keys) and `mcp.golden` (3,720 rows). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
-`GET /auth/verify-email` redirect), `400`, `401:<code>` (`unauthorized`,
+`GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,
 `invalid_credentials`, `invalid_client`, `invalid_mfa_code`: the router's refusal
-and a sign-in route's own are two answers), `403:<code>`, `404`, `409`, `422`; an
-answer outside the list, or a `5xx`, fails the run. An MCP row is `ok`,
+and a sign-in route's own are two answers) and `400:<code>`, `403:<code>`,
+`404:<code>`, `409:<code>` and `422:<code>` likewise; `403:?` is the one answer
+that is not the error envelope (below); any other answer outside the list, or a
+`5xx`, fails the run. An MCP row is `ok`,
 `refused:<kind>` (`forbidden`, `scope`, `not_found`, `invalid_argument`,
 `unknown_argument`, `state`) or the HTTP class of a refusal by the chain
 (`401:unauthorized`, `403:mfa_required`, `404:not_found`). **A route or tool with
-no row fails, and so does a row with no route**: `routePolicy`'s own test prints
+neither a row nor a declared skip fails, and so does a row with no route**: `routePolicy`'s own test prints
 the line to paste for a new route and `TestCapability_EveryRouteHasACap` the line
 for its capability. Four checks keep the golden from blessing a leak, and none
 reads it:
