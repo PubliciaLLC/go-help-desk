@@ -768,10 +768,55 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 	return parityCaller{}, false
 }
 
+// The step-up classes, spelt out. They are written here from DESIGN ("Fresh proof for
+// actions that make credentials" and "Settings": seventeen routes always ask, three
+// ask for some bodies, twenty-five settings need a fresh proof) and not read from
+// routePolicy or admin.StepUpKeys(): a list read from the table it holds the table
+// to agrees with it whatever the table says (R.21, M31: a setting demoted to a
+// session write was asked about by a check that iterated the very policy demoted).
+var (
+	parityStepUpAlways = []string{
+		"POST /api/v1/admin/api-keys",
+		"PUT /api/v1/admin/email-templates/{name}",
+		"POST /api/v1/admin/oauth-clients",
+		"POST /api/v1/admin/oauth-clients/{id}/rotate-secret",
+		"PUT /api/v1/admin/oidc",
+		"PUT /api/v1/admin/saml",
+		"POST /api/v1/admin/users",
+		"DELETE /api/v1/admin/users/{id}/passkeys/{credId}",
+		"POST /api/v1/admin/users/{id}/password",
+		"POST /api/v1/admin/webhooks",
+		"POST /api/v1/admin/webhooks/{id}/reapprove",
+		"POST /api/v1/me/api-keys",
+		"POST /api/v1/me/mfa/enroll",
+		"POST /api/v1/me/mfa/enroll/confirm",
+		"POST /api/v1/me/passkeys/register/finish",
+		"POST /api/v1/me/passkeys/register/start",
+		"DELETE /api/v1/me/passkeys/{id}",
+	}
+	parityStepUpConditional = []string{
+		"PATCH /api/v1/admin/settings",
+		"PATCH /api/v1/admin/users/{id}",
+		"PATCH /api/v1/admin/webhooks/{id}",
+	}
+	// parityStepUpSettings is the twenty-five settings DESIGN lists as step-up writes.
+	parityStepUpSettings = []string{
+		"saml_enabled", "saml_metadata_url", "saml_metadata_xml", "saml_cert_pem", "saml_key_pem",
+		"oidc_enabled", "oidc_issuer_url", "oidc_client_id", "oidc_client_secret", "oidc_redirect_url",
+		"mfa_enabled", "mfa_enforced_roles", "passkey_required_roles", "allowed_email_domains",
+		"self_signup_enabled", "open_registration_enabled", "staff_can_create_api_keys",
+		"api_key_max_lifetime_years", "password_rehash_grace_days", "attachment_scan_address",
+		"audit_retention_days", "attachment_scan_policy", "attachment_infected_handling",
+		"attachment_mismatch_handling", "attachment_allowed_types",
+	}
+)
+
 // stepUp: routePolicy's step-up marks held to a session whose proof is twenty
 // minutes old (admin_stale): it is told 403 reauth_required on the 17 routes that
 // always ask and on the bodies of the 3 that ask for some, and by no other row; a
-// fresh session (admin) is never told it.
+// fresh session (admin) is never told it. The 17, the 3 and the 25 settings are the
+// literal lists above, and the rows of routePolicy and the settings policy are held
+// to them as well as the behaviour.
 func (r *rpRun) stepUp(t *testing.T) {
 	var always, conditional []string
 	for _, row := range r.rows {
@@ -782,12 +827,16 @@ func (r *rpRun) stepUp(t *testing.T) {
 			conditional = append(conditional, row.Key)
 		}
 	}
-	// The counts (17 and 3) are pinned once, by TestRoutePolicy_StepUpCounts, which
-	// H6 edits when it adds routes that ask; this check holds that the rows say which
-	// routes they are, and that there are some of each.
-	if len(always) == 0 || len(conditional) == 0 {
-		t.Errorf("step-up rows: %d always, %d conditional: the check holds nothing", len(always), len(conditional))
-	}
+	sort.Strings(always)
+	sort.Strings(conditional)
+	wantAlways, wantConditional := append([]string(nil), parityStepUpAlways...), append([]string(nil), parityStepUpConditional...)
+	sort.Strings(wantAlways)
+	sort.Strings(wantConditional)
+	require.Equal(t, wantAlways, always, "the routes routePolicy says always ask for a fresh proof are not DESIGN's seventeen")
+	require.Equal(t, wantConditional, conditional, "the routes routePolicy says ask for a fresh proof for some bodies are not DESIGN's three")
+	wantSettings := append([]string(nil), parityStepUpSettings...)
+	sort.Strings(wantSettings)
+	require.Equal(t, wantSettings, admin.StepUpKeys(), "the settings the policy says need a fresh proof are not DESIGN's twenty-five")
 	stale, fresh := parityCallerOrPanic("admin_stale"), parityCallerOrPanic("admin")
 	var bad []string
 	for _, row := range r.rows {
@@ -818,8 +867,7 @@ func (r *rpRun) stepUp(t *testing.T) {
 		fresh bool // also sent to the fresh session (the settings bodies are not: a step-up setting writes a provider)
 	}
 	var bodies []body
-	require.NotEmpty(t, admin.StepUpKeys())
-	for _, k := range admin.StepUpKeys() {
+	for _, k := range parityStepUpSettings {
 		bodies = append(bodies, body{"names " + k, "PATCH /api/v1/admin/settings", map[string]any{k: "x"}, true, false})
 	}
 	bodies = append(bodies,

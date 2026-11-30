@@ -467,11 +467,6 @@ func (tw *twinRun) compare(c parityCaller, k mcpKey, profile string) twinResult 
 	say := func(format string, args ...any) {
 		res.Findings = append(res.Findings, fmt.Sprintf("%s %s %s: ", k.Key, c.ID, profile)+fmt.Sprintf(format, args...))
 	}
-	// A call that names the Closed ticket is not the twin's when the caller was
-	// sent an open one (staff@out: the fixture has no closed ticket out of scope).
-	if k.Closed && c.Out {
-		return res
-	}
 	rest := tw.restFor(c, k)
 	res.Dropped = rest.Dropped
 	args := k.Args(c, tw.e.fx, tw.m)

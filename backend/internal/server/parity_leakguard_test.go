@@ -166,9 +166,9 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 	}
 	// A key that does not hold the scope the route asks for is refused for it
 	// before any cell is read (routePolicy owns the scope).
-	if (c.Kind == "key" || c.Kind == "demoted_admin_key") && !parityKeyHolds(c.Scopes, parityKeyScopes[route]) {
+	if (c.Kind == "key" || c.Kind == "demoted_admin_key") && !parityKeyHolds(c.Scopes, parityScopesFor(key)) {
 		if class != "403:insufficient_scope" && class != "403:forbidden" && !leak401(class) {
-			say("%s does not hold %v for %s and was answered %s, not 403:insufficient_scope", c.ID, parityKeyScopes[route], route, class)
+			say("%s does not hold %v for %s and was answered %s, not 403:insufficient_scope", c.ID, parityScopesFor(key), key, class)
 		}
 		return bad, nil
 	}
@@ -242,12 +242,38 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 			say("a session-only cell, to a machine caller, answered %s", class)
 		}
 	case "open":
-		if ((leak401(class) && code == "unauthorized") || class == "403:forbidden") && !excuse(class) {
-			say("an open cell for %s answered %s to a caller of the route's class", persona, class)
+		switch {
+		case ((leak401(class) && code == "unauthorized") || class == "403:forbidden"):
+			if !excuse(class) {
+				say("an open cell for %s answered %s to a caller of the route's class", persona, class)
+			}
+		case parityStatusOf(class) == "400" || parityStatusOf(class) == "404" || parityStatusOf(class) == "409" ||
+			parityStatusOf(class) == "415" || parityStatusOf(class) == "422":
+			// What is wrong with the request, or its object: the body-fault rule, which
+			// reads the Exceptions and the declared answers itself.
+			bad = append(bad, parityBodyFault(c, key, profile, class)...)
+		case parityStatusOf(class) >= "400" && parityStatusOf(class) < "500" && !leak401(class) && !parityRouterOwn[class]:
+			// Any other 4xx (a 405, a 413, a 429, a 403 with a code of its own) is the cell
+			// refusing a caller it admits, unless an Exception says it may.
+			if !excuse(class) {
+				say("an open cell for %s answered %s, which no Exception allows", persona, class)
+			}
 		}
 	}
 	return bad, excused
 }
+
+// parityStatusOf is the status of a class, "2xx" and "3xx" included ("401:unauthorized"
+// is "401", "5xx" is "5xx").
+func parityStatusOf(class string) string {
+	status, _, _ := strings.Cut(class, ":")
+	return status
+}
+
+// parityRouterOwn is the answers of the router that are given to a caller the cell
+// admits (a session whose proof is old is asked for a fresh one on a step-up route
+// whatever the cell says): the cell is not what answered.
+var parityRouterOwn = map[string]bool{"403:reauth_required": true}
 
 // parityKeyScopes is the scopes routePolicy asks a key for, by route.
 var parityKeyScopes = func() map[string][]string {
@@ -257,6 +283,22 @@ var parityKeyScopes = func() map[string][]string {
 	}
 	return out
 }()
+
+// parityVariantScopes is the scope a variant asks of a machine credential besides its
+// route's: the requester search is a scope of its own (requester_search:read), asked
+// for beside tickets:read when the query names a requester (M21 of the red-team: the
+// scope not required of a machine, which no row saw because the judge asked a key for
+// the route's scopes only).
+var parityVariantScopes = map[string][]string{
+	"GET /api/v1/tickets#?requester=x": {"requester_search:read"},
+}
+
+// parityScopesFor is every scope a machine credential needs for a key: its route's
+// (routePolicy) and its variant's.
+func parityScopesFor(key string) []string {
+	route, _ := capability.SplitKey(key)
+	return append(append([]string(nil), parityKeyScopes[route]...), parityVariantScopes[key]...)
+}
 
 // parityKeyHolds is whether granted covers every scope in need (a write scope
 // covers its read: auth.Allows).

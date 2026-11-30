@@ -645,7 +645,7 @@ func parityOfRouteClass(c parityCaller, key, profile string) bool {
 		return false
 	case c.Persona == capability.Anonymous || c.Persona == capability.Guest:
 		return parityCatalogue(route) && capability.GateOpen(profile, "guest_submission_enabled", c.Persona)
-	case (c.Kind == "key" || c.Kind == "demoted_admin_key") && !parityKeyHolds(c.Scopes, parityKeyScopes[route]):
+	case (c.Kind == "key" || c.Kind == "demoted_admin_key") && !parityKeyHolds(c.Scopes, parityScopesFor(key)):
 		return false
 	case parityRouteClass[route] == "session" && c.Machine:
 		return false

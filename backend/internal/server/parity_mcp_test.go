@@ -185,8 +185,8 @@ type mcpKey struct {
 	// Reads is a tool that changes nothing; Tickets is one that reads a ticket or
 	// the lists of them (the keys scope enforcement narrows).
 	Reads, Tickets bool
-	// Closed is a call that names the Closed ticket (parityTicket gives staff@out an
-	// open one: the fixture has no closed ticket out of scope).
+	// Closed is a call that names the Closed ticket (every caller is sent one:
+	// parityTicket gives staff@out its own, out of scope, Closed ticket).
 	Closed bool
 }
 
@@ -697,11 +697,6 @@ func mcpGuard(c parityCaller, key, profile string, r mcpReply) []string {
 		}
 		return bad
 	}
-	// The door of a call that names the Closed ticket is read only if the caller was
-	// sent one.
-	if k.Closed && c.Out {
-		return bad
-	}
 	declared := mcpExceptionAnswers(k, persona, c.Machine, profile)
 	if !open {
 		if r.Class == "ok" && !declared["ok"] {
@@ -1055,7 +1050,7 @@ func TestMCPReply_Read(t *testing.T) {
 		{"a JSON-RPC error is a fault", ok([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad"}}`)), false, "rpc_error", "-", true, nil},
 		{"a body that is not JSON-RPC is a fault", ok([]byte(`<html>`)), false, "rpc_error", "-", true, nil},
 		{"an answer with no content is a fault", ok(mcpBody(false)), false, "rpc_error", "-", true, nil},
-		{"an answer is ok, its wrapper a leaf", ok(mcpBody(false, `{"id":"1","subject":{"untrusted_text":"s"},"rows":[{"a":1}]}`)), false, "ok", "id,rows,rows[].a,subject", false, nil},
+		{"an answer is ok, its wrapper a leaf", ok(mcpBody(false, `{"id":"1","subject":{"untrusted_text":"s"},"rows":[{"a":1}]}`)), false, "ok", "id,rows,rows[].a,subject~", false, nil},
 		{"a second block is not read as keys", ok(mcpBody(false, `[{"id":"1"}]`, "note: replies could not be searched")), false, "ok", "[].id", false, nil},
 		{"a refusal has its class and no keys", ok(mcpBody(true, "you do not have permission to perform this action")), false, "refused:forbidden", "-", false, nil},
 		{"a refusal nobody classified is a fault", ok(mcpBody(true, "the printer is on fire")), false, "refused:unclassified", "-", true, nil},
@@ -1119,7 +1114,8 @@ func TestMCPGuard(t *testing.T) {
 		{"an admitting cell may refuse the state", "staff", "create_follow_up#not_closed", "base", "refused:state", false},
 		{"a gate closed in the run refuses a staff reopen", "staff", "update_ticket_status#reopen", "base", "ok", true},
 		{"a gate closed in the run, refused by state, is right", "staff", "update_ticket_status#reopen", "base", "refused:state", false},
-		{"a call that names the Closed ticket is not a reopen of one the caller was not sent", "staff@out", "update_ticket_status#reopen", "base", "ok", false},
+		{"staff@out is sent its own Closed ticket, so a reopen it is served in the base is read like staff's (the gate is closed): a leak", "staff@out", "update_ticket_status#reopen", "base", "ok", true},
+		{"and refused by state is right, as for staff", "staff@out", "update_ticket_status#reopen", "base", "refused:state", false},
 		{"a gate open in the run admits", "staff", "update_ticket_status#reopen", "reopen_staff", "ok", false},
 		{"a gate open in the run that refuses is wrong", "staff", "update_ticket_status#reopen", "reopen_staff", "refused:forbidden", true},
 		{"a requester's priority is the declared exception (ok)", "req", "create_ticket#priority", "base", "ok", false},

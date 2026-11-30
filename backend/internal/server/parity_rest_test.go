@@ -342,7 +342,8 @@ func parityRestRun(e *parityEnv, ssoRows bool, deadline time.Time, after func(pr
 
 // parityRestJudge is what the guards say of each answer of the plan, keyed as
 // parityKnownDisagreements is: the table's cells (parityJudge, the half session
-// excepted: its own rule), and the body fault (a request the route would not take).
+// excepted: its own rule). parityJudge reads an open cell's 4xx too, the body fault
+// (a request the route would not take) and every other 4xx no Exception allows.
 func parityRestJudge(rows []leakResult) map[string][]string {
 	flagged := map[string][]string{}
 	for _, r := range rows {
@@ -358,7 +359,6 @@ func parityRestJudge(rows []leakResult) map[string][]string {
 		} else {
 			bad, _ = parityJudge(r.C, r.Key, r.Profile, class, r.Code, r.State)
 		}
-		bad = append(bad, parityBodyFault(r.C, r.Key, r.Profile, class)...)
 		if len(bad) > 0 {
 			flagged[r.id()] = bad
 		}
@@ -435,12 +435,16 @@ func parityRestCheck(t *testing.T, rec *parityRecord, ssoRows bool) {
 	}
 	flagged := parityRestJudge(rec.Rows)
 	rows := parityRowsOf(rec.Rows)
+	answered := map[string]leakResult{}
+	for _, r := range rec.Rows {
+		answered[r.id()] = r
+	}
 
 	for _, k := range paritySortedKeys(flagged) {
 		if _, known := parityKnownDisagreements[k]; known {
 			continue
 		}
-		if _, known := parityKnownRESTRows[parityRowKey(k)]; known {
+		if r := answered[k]; parityKnownRESTRow(r.C, r.Key, r.Profile, r.Class) != nil {
 			continue
 		}
 		t.Errorf("the golden and the table disagree, and nothing says why: %s: %v", k, flagged[k])
@@ -471,22 +475,44 @@ func parityMergeGolden(existing, rows []parityRow, ssoRows bool) []parityRow {
 	return append(parityGoldenPart(existing, !ssoRows), rows...)
 }
 
-// parityKnownRESTRows is every row of this matrix the guards flag whose answer is
-// known and explained, for every caller, keyed "route | profile": a row that is not
-// the table's to explain, so it is not a parityKnownDisagreements entry (those are
-// the table and the golden at odds), but a fact about what the route answers. Each
-// is held to still being flagged (TestParityMatrix_RESTKnownRowsStillHappen).
-var parityKnownRESTRows = map[string]string{
-	"POST /api/v1/auth/saml/acs | sso_on": "a refused assertion is answered by the SAML library's own handler: 403 with the body 'Forbidden' as text/plain, not the API's error envelope (handleSAMLACS hands the request to the library's middleware). Every other refusal in the API is the envelope; this one cannot be classified by code, which is the finding. The fix is the library's OnError, which is production code and not this step's: open an issue (the right answer is probably a redirect to the sign-in page with an error, a design decision with a UI half, not a hardening fix); the row fails the day the answer changes",
+// parityKnownRow is a row of this matrix the guards flag whose answer is known and
+// explained: not the table's to explain, so it is not a parityKnownDisagreements
+// entry (those are the table and the golden at odds), but a fact about what the
+// route answers. It explains ONE answer, of one route, in one profile, to one class
+// of caller: a row that answers anything else, or in another profile, or to another
+// kind of caller, is not explained and fails (R.21, S7: the list was keyed on route
+// and profile, so a 2xx from the same route in the same profile was excused too).
+type parityKnownRow struct {
+	Route, Profile string
+	// Callers is "every", or the name of a persona (capability.Persona.String()):
+	// only the callers of that persona.
+	Callers string
+	// Class is the answer it explains, in the golden's spelling.
+	Class string
+	Why   string
 }
 
-// parityRowKey is "route | profile" of a "caller | route | profile" disagreement key.
-func parityRowKey(k string) string {
-	parts := strings.SplitN(k, " | ", 2)
-	if len(parts) != 2 {
-		return k
+// explains is whether the row is the one the entry is about.
+func (k parityKnownRow) explains(c parityCaller, route, profile, class string) bool {
+	return k.Route == route && k.Profile == profile && k.Class == class &&
+		(k.Callers == "every" || k.Callers == c.Persona.String())
+}
+
+// parityKnownRESTRows is every such row, each held to still happening
+// (TestParityMatrix_RESTKnownRowsStillHappen).
+var parityKnownRESTRows = []parityKnownRow{
+	{Route: "POST /api/v1/auth/saml/acs", Profile: "sso_on", Callers: "every", Class: "403:?",
+		Why: "a refused assertion is answered by the SAML library's own handler: 403 with the body 'Forbidden' as text/plain, not the API's error envelope (handleSAMLACS hands the request to the library's middleware). Every other refusal in the API is the envelope; this one cannot be classified by code, which is the finding. The fix is the library's OnError, which is production code and not this step's: open an issue (the right answer is probably a redirect to the sign-in page with an error, a design decision with a UI half, not a hardening fix); the row fails the day the answer changes"},
+}
+
+// parityKnownRESTRow is the entry that explains a row, nil for none.
+func parityKnownRESTRow(c parityCaller, route, profile, class string) *parityKnownRow {
+	for i := range parityKnownRESTRows {
+		if parityKnownRESTRows[i].explains(c, route, profile, class) {
+			return &parityKnownRESTRows[i]
+		}
 	}
-	return parts[1]
+	return nil
 }
 
 // parityGoldenPart is the rows of the golden one test owns: the SSO rows, or the rest.
@@ -818,22 +844,48 @@ var parityOptionalBody = map[string]bool{
 	"POST /api/v1/guest/resend":         true,
 }
 
-// TestParityMatrix_RESTKnownRowsStillHappen holds each known row to a row of the golden
-// the guard still flags, so the list is neither longer nor shorter than the truth.
+// TestParityMatrix_RESTKnownRowsStillHappen holds each known row to rows of the golden
+// that the guard still flags and the entry explains, and holds the entry to
+// explaining all of the rows of its route and profile that it claims (a caller of the
+// entry's kind answered another class is a row the entry does not explain, and the
+// matrix fails on it): so the list is neither longer nor shorter than the truth.
 func TestParityMatrix_RESTKnownRowsStillHappen(t *testing.T) {
 	rows, err := readParityGolden(parityRestGolden)
 	require.NoError(t, err)
-	seen := map[string]bool{}
+	hit := map[int]int{}
 	for _, r := range rows {
 		c := parityCallerT(t, r.Caller)
-		if len(parityGuard(c, r.Route, r.Profile, parityStatusClass(r.Class), "")) > 0 {
-			seen[r.Route+" | "+r.Profile] = true
+		flagged := len(parityGuard(c, r.Route, r.Profile, parityStatusClass(r.Class), "")) > 0
+		for i, k := range parityKnownRESTRows {
+			if flagged && k.explains(c, r.Route, r.Profile, r.Class) {
+				hit[i]++
+			}
+			if k.Route == r.Route && k.Profile == r.Profile && (k.Callers == "every" || k.Callers == c.Persona.String()) && r.Class != k.Class {
+				t.Errorf("%s | %s | %s answered %s, and the known row explains only %s", r.Route, r.Caller, r.Profile, r.Class, k.Class)
+			}
 		}
 	}
-	for _, k := range paritySortedKeys(parityKnownRESTRows) {
-		require.True(t, seen[k], "%s is a known row and no row of the golden is flagged for it any more", k)
-		require.NotEmpty(t, parityKnownRESTRows[k])
+	for i, k := range parityKnownRESTRows {
+		require.NotZero(t, hit[i], "%s | %s is a known row and no row of the golden is flagged and explained by it any more", k.Route, k.Profile)
+		require.NotEmpty(t, k.Why)
+		require.Contains(t, []string{"every", "anonymous", "guest", "requester", "cc", "staff", "admin"}, k.Callers)
 	}
+}
+
+// TestParityKnownRESTRow_ExplainsOnlyItsOwnAnswer: another class, another profile
+// or another kind of caller is not explained.
+func TestParityKnownRESTRow_ExplainsOnlyItsOwnAnswer(t *testing.T) {
+	const route = "POST /api/v1/auth/saml/acs"
+	staff, anon := parityCallerOrPanic("staff"), parityCallerOrPanic("anon")
+	require.NotNil(t, parityKnownRESTRow(staff, route, "sso_on", "403:?"))
+	require.NotNil(t, parityKnownRESTRow(anon, route, "sso_on", "403:?"))
+	require.Nil(t, parityKnownRESTRow(staff, route, "sso_on", "2xx"), "a 2xx from the same route and profile is not the known 403")
+	require.Nil(t, parityKnownRESTRow(staff, route, "sso_on", "403:forbidden"))
+	require.Nil(t, parityKnownRESTRow(staff, route, "base", "403:?"), "another profile")
+	require.Nil(t, parityKnownRESTRow(staff, "GET /api/v1/auth/saml/login", "sso_on", "403:?"), "another route")
+	one := parityKnownRow{Route: route, Profile: "sso_on", Callers: "staff", Class: "403:?"}
+	require.True(t, one.explains(staff, route, "sso_on", "403:?"))
+	require.False(t, one.explains(anon, route, "sso_on", "403:?"), "an entry about staff does not explain an anonymous caller")
 }
 
 func TestParityMergeGolden(t *testing.T) {
