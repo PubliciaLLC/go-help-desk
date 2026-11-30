@@ -66,11 +66,29 @@ func TestMCPCreateTicket_RecordsTheCallerAsTheActorWhenFilingForSomeoneElse(t *t
 		}
 	})
 
-	// By naming themselves: a member of staff, whose account the picker offers.
-	// (The writer above is a service account, which the door's lookup refuses by id
-	// until the own-id rule of H3-H5's D3 fix pass lands: ResolveOnBehalf is D3's,
-	// and F1 does not touch it. When it does, this runs for the service account too.)
+	// By naming themselves: the exemption exists for the service account, which
+	// the picker does not offer, and files exactly as leaving the field out. Nobody
+	// is recorded as having filed on anyone's behalf, so nobody is mailed.
 	t.Run("for no one else, by naming themselves", func(t *testing.T) {
+		h.dispatcher.queued = nil
+		id := createdTicket(map[string]any{"reporter_user_id": writer.UserID.String()})
+
+		stored, err := h.ticketSvc.GetByID(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, stored.ReporterUserID)
+		require.Equal(t, writer.UserID, *stored.ReporterUserID)
+		actor := createdAuditActor(t, h, id)
+		require.NotNil(t, actor)
+		require.Equal(t, writer.UserID, *actor)
+		for _, ev := range h.dispatcher.queued {
+			if ev.Type == notification.EventTicketCreated {
+				require.Empty(t, ev.Recipient, "by omission or by name, nobody is mailed about their own ticket")
+			}
+		}
+	})
+
+	// A member of staff naming themselves, over the staff key.
+	t.Run("for no one else, as staff naming themselves", func(t *testing.T) {
 		c := mcpTransports[0].open(t, h, h.apiKey)
 		out := mcpJSON(t, c, "create_ticket", map[string]any{
 			"subject": "Raised over MCP", "description": "x", "category_id": h.catID.String(), "reporter_user_id": h.staffID.String(),
