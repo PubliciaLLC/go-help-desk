@@ -280,7 +280,7 @@ func TestLeakAllowListCheck_FieldValuesAndMe(t *testing.T) {
 func TestLeakListClass_AndSelection(t *testing.T) {
 	for id, want := range map[string]string{
 		"anon": "guest", "guest": "guest", "req": "requester", "oauth_user_role": "requester",
-		"staff": "", "admin": "", "half": "", "disabled_owner_key": "", "staff@out": "",
+		"staff": "", "admin": "", "half": "", "disabled_owner_key": "", "staff@out": "", "req@other": "requester",
 	} {
 		c, ok := parityCallerByID(id)
 		require.True(t, ok, id)

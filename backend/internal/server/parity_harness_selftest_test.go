@@ -21,7 +21,7 @@ import (
 
 func TestParityCallers_AreWhoTheTableDeclares(t *testing.T) {
 	cs := parityCallers()
-	require.Len(t, cs, 43, "2 unauthenticated, req, oauth_user_role, 9 staff, oauth, 25 admin, 4 edge cases (req_oauth is H6's)")
+	require.Len(t, cs, 44, "2 unauthenticated, req, req@other, oauth_user_role, 9 staff, oauth, 25 admin, 4 edge cases (req_oauth is H6's)")
 
 	seen := map[string]bool{}
 	for _, c := range cs {
@@ -56,7 +56,7 @@ func TestParityCallers_AreWhoTheTableDeclares(t *testing.T) {
 		machine bool
 	}{
 		"anon": {capability.Anonymous, false}, "guest": {capability.Guest, false},
-		"req": {capability.Requester, false}, "oauth_user_role": {capability.Requester, true},
+		"req": {capability.Requester, false}, "req@other": {capability.Requester, false}, "oauth_user_role": {capability.Requester, true},
 		"staff": {capability.Staff, false}, "staff@out": {capability.Staff, false}, "staff_key:tickets:read": {capability.Staff, true},
 		"oauth": {capability.Staff, true}, "admin": {capability.Admin, false}, "admin_key:none": {capability.Admin, true},
 		"admin_stale": {capability.Admin, false}, "half": {capability.Requester, false},
@@ -66,7 +66,9 @@ func TestParityCallers_AreWhoTheTableDeclares(t *testing.T) {
 		require.Equal(t, want.machine, byID[id].Machine, id)
 	}
 	require.True(t, byID["staff@out"].Out)
+	require.True(t, byID["req@other"].Out)
 	require.False(t, byID["staff"].Out)
+	require.False(t, byID["req"].Out)
 }
 
 // Each caller's credential is the kind of caller its row says. GET /me answers
@@ -349,7 +351,7 @@ func parityHarnessTheOAuthRequesterIsSentToItsOwnTicket(t *testing.T, e *parityE
 }
 
 // The checks above that only read, or work inside a savepoint, share one
-// environment: a fixture, 43 credentials and a transaction cost about a second each
+// environment: a fixture, 44 credentials and a transaction cost about a second each
 // under -race, and what these do to it is put back by the savepoint that holds it.
 // The tests that need a pristine one (a profile put back, a row that escapes the
 // savepoint, the disk, a normal run leaving every table as it was) build their own.

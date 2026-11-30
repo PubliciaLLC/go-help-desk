@@ -198,3 +198,74 @@ func TestGateOpen_TheGuestGatesHangOnGuestSubmission(t *testing.T) {
 	// A registered requester's item switch does not hang on guest submission.
 	require.True(t, capability.GateOpenWith(map[string]string{"users_show_items": on}, "users_show_items", capability.Requester))
 }
+
+// GateReads is the settings GateOpen reads to answer for a gate. A matrix that sends a
+// key in a profile because the profile sets something its gate reads (and not only
+// because the answer flipped) is only as good as this list: a setting the gate reads
+// and the list leaves out is a profile that is not run where it matters. The list is
+// held to the code by perturbation: no setting outside it changes the gate's answer for
+// any persona, starting from the defaults and from every setting turned on.
+func TestGateReads_NamesEverySettingTheGateReads(t *testing.T) {
+	personas := []capability.Persona{capability.Anonymous, capability.Guest, capability.Requester, capability.CC, capability.Staff, capability.Admin}
+	allOn := map[string]string{"closed_reopen_policy": `"staff_admin"`, "available_queue_roles": `["staff"]`}
+	for _, g := range capability.Gates() {
+		if _, ok := allOn[g]; !ok {
+			allOn[g] = "true"
+		}
+	}
+	values := []string{"true", "false", `"admin"`, `"staff_admin"`, `"off"`, `[]`, `["staff"]`}
+	bases := []map[string]string{nil, allOn}
+	for _, g := range capability.Gates() {
+		reads := capability.GateReads(g)
+		require.Contains(t, reads, g, "%s: a gate reads its own setting", g)
+		isRead := map[string]bool{}
+		for _, r := range reads {
+			isRead[r] = true
+			require.Contains(t, capability.Gates(), r, "%s reads %s, which GateOpen does not know", g, r)
+		}
+		for _, s := range capability.Gates() {
+			if isRead[s] {
+				continue
+			}
+			for _, base := range bases {
+				for _, v := range values {
+					with := map[string]string{}
+					for k, x := range base {
+						with[k] = x
+					}
+					with[s] = v
+					for _, who := range personas {
+						require.Equal(t, capability.GateOpenWith(base, g, who), capability.GateOpenWith(with, g, who),
+							"%s is read by %s (set to %s) and GateReads(%s) does not name it", s, g, v, g)
+					}
+				}
+			}
+		}
+	}
+	require.Nil(t, capability.GateReads("no_such_setting"), "a gate nobody reports reads nothing")
+}
+
+// ProfileTouches is whether a profile sets any setting a gate reads: the reason to
+// send a gate's keys in that profile whether or not the answer for a persona flipped
+// (closed_reopen_policy "admin" leaves the staff cell closed, and is the profile that
+// exists to show it).
+func TestProfileTouches(t *testing.T) {
+	cases := []struct {
+		profile, gate string
+		want          bool
+	}{
+		{"reopen_admin", "closed_reopen_policy", true},
+		{"reopen_staff", "closed_reopen_policy", true},
+		{"reopen_admin", "guest_submission_enabled", false},
+		{"guests_on", "guests_show_items", true}, // an item hangs on guest submission, which the profile sets
+		{"guests_on", "users_show_items", false},
+		{"users_items", "guests_show_items", false},
+		{"mcp_off", "mcp_enabled", true},
+		{"scope_on", "ticket_scope_enforced", true},
+		{capability.BaseProfile, "closed_reopen_policy", false},
+		{"no_such_profile", "closed_reopen_policy", false},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.want, capability.ProfileTouches(tc.profile, tc.gate), "%s / %s", tc.profile, tc.gate)
+	}
+}

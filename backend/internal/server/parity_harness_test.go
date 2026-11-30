@@ -70,13 +70,15 @@ type parityCaller struct {
 	// Role is the account a key or an OAuth client acts as; Scopes what it holds.
 	Role   user.Role
 	Scopes []string
-	// Out sends the caller to the out-of-scope ticket (staff@out).
+	// Out sends the caller to the ticket it cannot open: the out-of-scope ticket (staff@out,
+	// out of reach only while scope is enforced) and the ticket another requester reported
+	// (req@other, out of reach in every profile).
 	Out bool
 	// How is the line the callers' documentation prints.
 	How string
 }
 
-// parityCallers is the 43 callers, in a fixed order (DESIGN H5.3).
+// parityCallers is the 44 callers, in a fixed order (DESIGN H5.3).
 //
 // A caller that gets golden rows is added HERE, and nowhere else. The route-policy
 // check mints a few callers of its own (rp:user_read, rp:oauth_groups,
@@ -96,6 +98,8 @@ func parityCallers() []parityCaller {
 		{ID: "anon", Persona: capability.Anonymous, Kind: "none", How: "no credential"},
 		{ID: "guest", Persona: capability.Guest, Kind: "guest", How: "the Authorization: Guest header of the fixture's guest ticket"},
 		{ID: "req", Persona: capability.Requester, Kind: "session", Role: user.RoleUser, How: "a session of the seeded requester (h.asRequester)"},
+		{ID: "req@other", Persona: capability.Requester, Kind: "session", Role: user.RoleUser, Out: true,
+			How: "a session of the seeded requester, sent the ticket another requester reported: a requester who is neither its reporter nor a CC is not found for it in any profile (R.21, S1)"},
 		{ID: "oauth_user_role", Persona: capability.Requester, Machine: true, Kind: "oauth", Role: user.RoleUser,
 			Scopes: []string{"tickets:read", "tickets:write"}, How: "an OAuth client whose service user has the user role"},
 
@@ -395,7 +399,7 @@ type parityEnv struct {
 	diskRows []string
 }
 
-// newParityEnv builds the harness, the fixture and the 43 credentials. It is the
+// newParityEnv builds the harness, the fixture and the 44 credentials. It is the
 // one place the matrix pays for setup.
 func newParityEnv(t *testing.T) (*parityEnv, func()) {
 	t.Helper()

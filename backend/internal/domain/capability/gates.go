@@ -106,6 +106,42 @@ func gateOpenWith(sets map[string]string, gate string, p Persona) bool {
 	return boolOf(gate)
 }
 
+// GateReads is the settings GateOpen reads to answer for a gate, the gate's own key
+// first: the effective value of a guest gate hangs on guest submission (and an item on
+// its type), and every other gate reads its own setting alone. Nil for a key GateOpen
+// does not answer for. The parity matrix uses it to send a gate's keys in every profile
+// that sets something the gate reads, whether or not the answer for a persona flipped.
+// A test holds it to GateOpen by perturbation (TestGateReads_NamesEverySettingTheGateReads).
+func GateReads(gate string) []string {
+	if _, known := settingDefault[gate]; !known {
+		return nil
+	}
+	switch gate {
+	case "guests_show_types", "guest_attachments_enabled":
+		return []string{gate, "guest_submission_enabled"}
+	case "guests_show_items":
+		return []string{gate, "guest_submission_enabled", "guests_show_types"}
+	}
+	return []string{gate}
+}
+
+// ProfileTouches is whether a profile sets any setting the gate reads. It is true of a
+// profile that leaves a persona's gate where it was (the staff cell under
+// closed_reopen_policy "admin" is closed in the base and closed in reopen_admin) and
+// false for the base, which sets nothing, and for a name that is no profile.
+func ProfileTouches(profile, gate string) bool {
+	sets, ok := profileSets(profile)
+	if !ok {
+		return false
+	}
+	for _, r := range GateReads(gate) {
+		if _, set := sets[r]; set {
+			return true
+		}
+	}
+	return false
+}
+
 // profileSets is the settings a run changes: none for the base, a Profile's Sets
 // for a profile, and not ok for a name that is neither.
 func profileSets(profile string) (map[string]string, bool) {

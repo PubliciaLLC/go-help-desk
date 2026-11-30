@@ -423,6 +423,13 @@ func mcpCells(profile string) []mcpCell {
 			}
 		}
 	}
+	// A requester sent another requester's ticket is not found for it in any profile:
+	// every tool that names a ticket is called as req@other in all of them (R.21, S1).
+	for _, k := range mcpKeys() {
+		if mcpNamesTicket(k) {
+			out = append(out, mcpCell{parityCallerOrPanic("req@other"), k})
+		}
+	}
 	return out
 }
 
@@ -586,8 +593,8 @@ func mcpUnknownArgument(k mcpKey) bool {
 	return k.Key == "create_ticket#source_channel" || k.Key == "add_reply#notify_customer"
 }
 
-// mcpNamesTicket is whether the key's call names a ticket the caller may not
-// open: every tool with a ticket argument.
+// mcpNamesTicket is whether the key's call names a ticket: every tool with a ticket
+// argument, so that a caller who cannot open the one it is sent is told it is not there.
 func mcpNamesTicket(k mcpKey) bool {
 	switch k.Tool {
 	case "get_ticket", "list_attachments", "add_reply", "assign_ticket", "update_ticket_status", "create_follow_up":
@@ -690,8 +697,11 @@ func mcpGuard(c parityCaller, key, profile string, r mcpReply) []string {
 			open = false
 		}
 	}
-	// A caller that cannot open the ticket is told it is not there, whatever the cell.
-	if c.Out && profile == "scope_on" && mcpNamesTicket(k) {
+	// A caller that cannot open the ticket is told it is not there, whatever the cell
+	// admits. A tool whose cell REFUSES the persona (a requester's assign_ticket) is
+	// refused as forbidden before any ticket is looked up, whichever ticket is named,
+	// so it says nothing of this one: that refusal is read below, as for every caller.
+	if parityOutOfReach(c, profile) && mcpNamesTicket(k) && rule.Cell != capability.Refused {
 		if r.Class != "refused:not_found" {
 			say("%s is out of scope for the ticket and was answered %s, not refused:not_found", c.ID, r.Class)
 		}

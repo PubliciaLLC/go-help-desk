@@ -187,7 +187,7 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 	}
 
 	// The ticket a caller cannot open is not found, whatever the cell.
-	if c.Out && profile == "scope_on" && capability.ObjectChecked(key) {
+	if parityOutOfReach(c, profile) && capability.ObjectChecked(key) {
 		if want, _ := capability.OutOfReach(key); class != want {
 			say("out of scope, %s answered %s, not %s", c.ID, class, want)
 		}
@@ -409,6 +409,10 @@ type leakResult struct {
 	Type    string // the content type
 	Body    []byte
 	Note    string // for a row the guard sends itself: what is different about it
+	// Saw is what a probe read of the stored result of the request (parityProbes), and
+	// Probe what it found wrong with it.
+	Saw   string
+	Probe []string
 }
 
 func (r leakResult) id() string {

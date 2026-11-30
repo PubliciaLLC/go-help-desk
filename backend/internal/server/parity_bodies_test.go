@@ -716,6 +716,20 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 // demoted administrator's key belongs to an account no group has.
 func parityOutOfGroup(c parityCaller) bool { return c.Out || c.ID == "demoted_admin_key" }
 
+// parityOutOfReach is whether the caller is sent a ticket it cannot open, in the run
+// named: a staff caller sent the out-of-scope ticket only while scope is enforced (in the
+// others staff may open any ticket), and a requester sent another requester's ticket in
+// every run (a requester opens what they reported, and settings do not change that).
+func parityOutOfReach(c parityCaller, profile string) bool {
+	switch {
+	case !c.Out:
+		return false
+	case c.Persona == capability.Requester:
+		return true
+	}
+	return profile == "scope_on"
+}
+
 // parityBodyFaultStatuses are the statuses that, to a caller the cell lets
 // through, say the request was wrong or its object was not there.
 var parityBodyFaultStatuses = map[string]bool{"400": true, "404": true, "409": true, "415": true, "422": true}
@@ -735,7 +749,7 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 	if !parityOfRouteClass(c, key, profile) {
 		return nil
 	}
-	if parityOutOfGroup(c) && profile == "scope_on" && capability.ObjectChecked(key) {
+	if (parityOutOfReach(c, profile) || (parityOutOfGroup(c) && profile == "scope_on")) && capability.ObjectChecked(key) {
 		return nil
 	}
 	route, variant := capability.SplitKey(key)

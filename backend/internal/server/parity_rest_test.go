@@ -66,11 +66,16 @@ func parityIsRead(key string) bool {
 //   - every GET key, for the requester class (the #711 class);
 //   - in scope_on, every key that reads tickets (parityProfileKeys has them for
 //     every persona, which is what holds a requester and the administrator to
-//     what enforcement must not change), and for staff@out the keys under a ticket.
+//     what enforcement must not change), and for staff@out the keys under a ticket;
+//   - for req@other (a requester sent another requester's ticket), the keys under a
+//     ticket in every profile.
 func parityProfileSelection(c parityCaller, profile string) []string {
 	if c.Out {
-		if profile != "scope_on" {
-			return nil // the base is where staff@out sends every key; elsewhere it is staff
+		// The base is where every caller sends every key. Elsewhere staff@out is staff
+		// except in scope_on, and req@other is not found for the ticket in any profile, so
+		// the keys under a ticket are sent in all of them (R.21, S1).
+		if profile != "scope_on" && c.Persona != capability.Requester {
+			return nil
 		}
 		var out []string
 		for _, key := range parityRouteKeys() {
@@ -167,11 +172,24 @@ func parityTicketReading(key string) bool {
 	return false
 }
 
+// parityProfileSaysSomething is whether a profile has anything to say about a gate for a
+// persona: the answer flips from the base, or the profile sets a setting the gate reads
+// (the answer may be the same and still be the one value that shows the cell does not
+// admit what a neighbouring value would).
+func parityProfileSaysSomething(profile, gate string, p capability.Persona) bool {
+	return capability.GateOpen(profile, gate, p) != capability.GateOpen(capability.BaseProfile, gate, p) ||
+		capability.ProfileTouches(profile, gate)
+}
+
 // parityProfileKeys is the keys a profile has something to say about for a
 // persona:
 //
 //   - those with a cell whose gate the profile opens or closes (GateOpen differs
-//     from the base for the persona), the door's and a variant's;
+//     from the base for the persona) or sets a setting the gate reads
+//     (parityProfileSaysSomething), the door's and a variant's: the profile that
+//     exists to show a cell closed where another value would open it (closed_reopen_policy
+//     "admin": the staff cell is closed in the base and closed here, and /reopen is
+//     the row that shows it; R.21, S2) sends it;
 //   - those whose BODY carries a capability the profile opens or closes (the audit
 //     feed's diff and its follow entries: the door lets staff in either way, and
 //     only the body changes);
@@ -189,13 +207,12 @@ func parityProfileKeys(profile string, p capability.Persona) []string {
 		}
 		hit := profile == "scope_on" && parityTicketReading(key)
 		for _, r := range rules {
-			if r.Gate != "" && capability.GateOpen(profile, r.Gate, p) != capability.GateOpen(capability.BaseProfile, r.Gate, p) {
+			if r.Gate != "" && parityProfileSaysSomething(profile, r.Gate, p) {
 				hit = true
 			}
 		}
 		for _, c := range capability.BodyCaps(key) {
-			if r, ok := capability.Lookup(c, p); ok && r.Gate != "" &&
-				capability.GateOpen(profile, r.Gate, p) != capability.GateOpen(capability.BaseProfile, r.Gate, p) {
+			if r, ok := capability.Lookup(c, p); ok && r.Gate != "" && parityProfileSaysSomething(profile, r.Gate, p) {
 				hit = true
 			}
 		}
@@ -263,31 +280,47 @@ var parityArrange = map[string]func(e *parityEnv){
 // parityRowOf is e.row, with the key's arrangement made inside the savepoint, and
 // able to send the keys harnessSkips holds back when an identity provider is wired
 // (the sso_on rows).
-func parityRowOf(e *parityEnv, c parityCaller, key, profile string) (parityRow, parityResult, bool) {
+//
+// A key whose stored result is read (parityProbes, parity_probes_test.go) is read
+// inside the savepoint, after the request, for an answer that is a 2xx: what it saw
+// and what it found wrong go to the leakResult (Saw, Probe).
+func parityRowOf(e *parityEnv, c parityCaller, key, profile string) (parityRow, parityResult, parityProbed, bool) {
 	arrange, arranged := parityArrange[key]
-	if !arranged && profile != paritySSOProfile {
-		return e.row(c, key, profile)
+	probe, probed := parityProbes[key]
+	if !arranged && !probed && profile != paritySSOProfile {
+		row, res, ok := e.row(c, key, profile)
+		return row, res, parityProbed{}, ok
 	}
 	pr, ok := parityRequest(key, c, e.fx)
 	if !ok && profile == paritySSOProfile {
 		pr, ok = parityBuild(key, c, e.fx), true
 	}
 	if !ok {
-		return parityRow{}, parityResult{}, false
+		return parityRow{}, parityResult{}, parityProbed{}, false
 	}
 	var res parityResult
+	var seen parityProbed
 	e.savepointed(func() {
 		if arranged {
 			arrange(e)
 		}
 		res = e.send(c, pr)
+		if probed && res.Status >= 200 && res.Status < 300 {
+			seen.Saw, seen.Bad = probe(e, c, key, profile, pr)
+		}
 	})
 	if e.undoDisk() {
 		e.diskRows = append(e.diskRows, key)
 	}
 	e.spent.Rows++
 	class, _ := parityClassify(res.Status, res.Body)
-	return parityRow{Route: key, Caller: c.ID, Profile: profile, Class: class, Keys: parityKeys(res.ContentType, res.Body)}, res, true
+	return parityRow{Route: key, Caller: c.ID, Profile: profile, Class: class, Keys: parityKeys(res.ContentType, res.Body)}, res, seen, true
+}
+
+// parityProbed is what a probe read of a row and found wrong with it.
+type parityProbed struct {
+	Saw string
+	Bad []string
 }
 
 // parityRunLimit is how long a run of the plan may take: a deadline checked between
@@ -320,7 +353,7 @@ func parityRestRun(e *parityEnv, ssoRows bool, deadline time.Time, after func(pr
 				if time.Now().After(deadline) {
 					e.t.Fatalf("the matrix did not finish in %v: it stopped at %s", parityRunLimit, p.id())
 				}
-				row, res, ok := parityRowOf(e, p.Caller, p.Key, profile)
+				row, res, seen, ok := parityRowOf(e, p.Caller, p.Key, profile)
 				if !ok {
 					e.t.Errorf("%s is in the plan and was not sent", p.id())
 					continue
@@ -330,7 +363,8 @@ func parityRestRun(e *parityEnv, ssoRows bool, deadline time.Time, after func(pr
 					pr = parityBuild(p.Key, p.Caller, e.fx)
 				}
 				out = append(out, leakResult{C: p.Caller, Key: p.Key, Profile: profile, Class: row.Class, Code: parityErrorCode(res.Body),
-					State: leakStateSent(e.fx, p.Key, pr.Path), Path: pr.Path, Status: res.Status, Type: res.ContentType, Body: res.Body})
+					State: leakStateSent(e.fx, p.Key, pr.Path), Path: pr.Path, Status: res.Status, Type: res.ContentType, Body: res.Body,
+					Saw: seen.Saw, Probe: seen.Bad})
 			}
 			if after != nil {
 				out = append(out, after(profile)...)
