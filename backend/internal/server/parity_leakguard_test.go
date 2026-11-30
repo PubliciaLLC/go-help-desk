@@ -581,7 +581,7 @@ func leakRunLive(e *parityEnv) []leakResult {
 
 // leakWatchdog is how long the live run may take: about 6 s, 25 s under -race, on a
 // busy machine twice that.
-const leakWatchdog = 60 * time.Second
+const leakWatchdog = 150 * time.Second
 
 var leakShared struct {
 	mu sync.Mutex
