@@ -137,8 +137,14 @@ func (f *fakeStore) ListAssignments(_ context.Context, st customfield.ScopeType,
 	}
 	return out, nil
 }
-func (f *fakeStore) ListPlacements(context.Context, uuid.UUID) ([]customfield.Placement, error) {
-	return nil, nil
+func (f *fakeStore) ListPlacements(_ context.Context, fieldDefID uuid.UUID) ([]customfield.Placement, error) {
+	var out []customfield.Placement
+	for _, a := range f.assignments {
+		if a.FieldDefID == fieldDefID {
+			out = append(out, customfield.Placement{Assignment: a})
+		}
+	}
+	return out, nil
 }
 func (f *fakeStore) GetAssignment(_ context.Context, id uuid.UUID) (customfield.Assignment, error) {
 	return f.assignments[id], nil

@@ -89,6 +89,7 @@ func buildTable() map[Cap][6]Rule {
 		staffAPIKeys    = "staff_can_create_api_keys"
 
 		closeWords      = "only admins can close tickets"
+		fieldEditWords  = "only staff can edit custom fields"
 		staffOnlyScreen = "a staff web screen; no MCP tool is declared for it"
 		adminConsole    = "the administration console is administrators only (RequireRole); no MCP tool"
 		sessionAction   = "a person's own action: a machine credential is refused (DenyMachineCredentials), so there is no tool"
@@ -111,7 +112,7 @@ func buildTable() map[Cap][6]Rule {
 		FieldsValuesRead: row("get_ticket", "",
 			no, no, own, own, scope, y),
 		FieldsValuesWrite: row("", "field values are edited on the staff ticket screen; no MCP tool is declared for it",
-			no, no, no, no, scope, y),
+			no, no, refuse(fieldEditWords), refuse(fieldEditWords), scope, y),
 		FieldsValuesAtCreate: row("create_ticket", "",
 			na, y, y, na, y, y),
 

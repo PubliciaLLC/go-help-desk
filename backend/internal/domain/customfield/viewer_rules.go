@@ -2,7 +2,6 @@ package customfield
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -23,6 +22,9 @@ import (
 // These functions are the one place those rules are; the handlers and MCP call
 // them.
 
+// onlyStaffEdit is what CanEditValue says. The same words are on the capability
+// table's requester and CC cells for fields.values.write, where a door that asks
+// the table gets them.
 const onlyStaffEdit = "only staff can edit custom fields"
 
 // Facts is what the rules need to know of a ticket: which it is and where it is
@@ -194,28 +196,57 @@ func (s *Service) ValuesFor(ctx context.Context, v viewer.Viewer, t Facts) ([]Va
 	}
 	// What this viewer's levels resolve, for the order and for what they may not
 	// read. Staff who see every level read the rows as stored, and nothing is
-	// resolved for them.
+	// resolved for them. The ticket's attachments are read once, at every level,
+	// and the viewer's own list is cut from them in memory: before the
+	// de-duplication, or a field that is also attached at a level they see would
+	// be taken for one they do not.
 	var seen []Assignment
 	hidden := map[uuid.UUID]bool{}
-	if !staff || !(v.Levels.Types && v.Levels.Items) {
-		typeID, itemID := CutLevels(v, t.TypeID, t.ItemID)
-		if seen, err = s.ResolveFieldsForCTI(ctx, t.CategoryID, typeID, itemID); err != nil {
+	cut := !(v.Levels.Types && v.Levels.Items)
+	if !staff || cut {
+		attached, err := s.attachedAt(ctx, t.CategoryID, t.TypeID, t.ItemID)
+		if err != nil {
 			return nil, err
 		}
-		if !(v.Levels.Types && v.Levels.Items) {
-			everything, err := s.ResolveFieldsForCTI(ctx, t.CategoryID, t.TypeID, t.ItemID)
-			if err != nil {
-				return nil, err
+		if cut {
+			visibleHere := make([]Assignment, 0, len(attached))
+			for _, a := range attached {
+				if levelVisible(v, a.ScopeType) {
+					visibleHere = append(visibleHere, a)
+				}
 			}
-			visible := make(map[uuid.UUID]bool, len(seen))
+			seen = mostSpecific(visibleHere)
+			inSeen := make(map[uuid.UUID]bool, len(seen))
 			for _, a := range seen {
-				visible[a.FieldDefID] = true
+				inSeen[a.FieldDefID] = true
 			}
-			for _, a := range everything {
-				if !visible[a.FieldDefID] {
+			onTicket := make(map[uuid.UUID]bool, len(attached))
+			for _, a := range attached {
+				onTicket[a.FieldDefID] = true
+				if !inSeen[a.FieldDefID] {
 					hidden[a.FieldDefID] = true
 				}
 			}
+			// A value is the ticket's, not the classification's, so it outlives a
+			// reclassification: a held field the ticket no longer carries is hidden
+			// too if it is still attached at a level this viewer cannot see.
+			for _, h := range held {
+				if inSeen[h.FieldDefID] || onTicket[h.FieldDefID] || hidden[h.FieldDefID] || (!staff && h.Value == "") {
+					continue
+				}
+				placements, err := s.store.ListPlacements(ctx, h.FieldDefID)
+				if err != nil {
+					return nil, fmt.Errorf("listing where field %s is attached: %w", h.FieldDefID, err)
+				}
+				for _, p := range placements {
+					if !levelVisible(v, p.ScopeType) {
+						hidden[h.FieldDefID] = true
+						break
+					}
+				}
+			}
+		} else {
+			seen = mostSpecific(attached)
 		}
 	}
 
@@ -251,6 +282,17 @@ func (s *Service) ValuesFor(ctx context.Context, v viewer.Viewer, t Facts) ([]Va
 	return out, nil
 }
 
+// levelVisible is whether the viewer may see fields attached at a level.
+func levelVisible(v viewer.Viewer, st ScopeType) bool {
+	switch st {
+	case TypeScope:
+		return v.Levels.Types
+	case ItemScope:
+		return v.Levels.Types && v.Levels.Items
+	}
+	return true
+}
+
 // levelRank orders the levels of the page: the category's fields, the type's, the
 // item's, then what is no longer attached.
 func levelRank(st ScopeType) int {
@@ -281,17 +323,12 @@ func CanEditValue(v viewer.Viewer, def FieldDef) error {
 }
 
 // RequireWrite is the first thing a door that writes values asks, before it looks
-// at the body: the capability table's answer for fields.values.write, in the
-// words DESIGN gives the 403.
+// at the body: the capability table's answer for fields.values.write, returned
+// untouched. The words of the 403 are the cell's own (a requester is told "only
+// staff can edit custom fields"), and the handler maps a capability refusal as
+// it maps every one.
 func RequireWrite(v viewer.Viewer) error {
-	err := capability.Require(v, capability.FieldsValuesWrite)
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, capability.ErrForbidden):
-		return Forbidden(onlyStaffEdit)
-	}
-	return err
+	return capability.Require(v, capability.FieldsValuesWrite)
 }
 
 // SetValues is PUT /tickets/{id}/custom-fields: a person editing the values of

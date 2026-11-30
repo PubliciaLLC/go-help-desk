@@ -411,6 +411,17 @@ func (s *Service) DeleteAssignment(ctx context.Context, id uuid.UUID, actor *uui
 // attached at more than one level is returned once, as its most specific
 // attachment (item over type over category).
 func (s *Service) ResolveFieldsForCTI(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) ([]Assignment, error) {
+	result, err := s.attachedAt(ctx, categoryID, typeID, itemID)
+	if err != nil {
+		return nil, err
+	}
+	return mostSpecific(result), nil
+}
+
+// attachedAt is every attachment at the category, the type and the item, in that
+// order, a field attached at two levels appearing twice. One statement per level
+// that is named.
+func (s *Service) attachedAt(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) ([]Assignment, error) {
 	var result []Assignment
 
 	catFields, err := s.store.ListAssignments(ctx, CategoryScope, categoryID)
@@ -434,10 +445,13 @@ func (s *Service) ResolveFieldsForCTI(ctx context.Context, categoryID uuid.UUID,
 		}
 		result = append(result, itemFields...)
 	}
+	return result, nil
+}
 
-	// One entry per field. The list is built category, type, item, so a field's
-	// last entry is its most specific attachment; that one's settings and level
-	// apply. Filtering in place keeps the level-by-level order above.
+// mostSpecific is one entry per field. The list is built category, type, item,
+// so a field's last entry is its most specific attachment; that one's settings
+// and level apply. Filtering in place keeps the level-by-level order.
+func mostSpecific(result []Assignment) []Assignment {
 	last := make(map[uuid.UUID]int, len(result))
 	for i, a := range result {
 		last[a.FieldDefID] = i
@@ -448,7 +462,7 @@ func (s *Service) ResolveFieldsForCTI(ctx context.Context, categoryID uuid.UUID,
 			kept = append(kept, a)
 		}
 	}
-	return kept, nil
+	return kept
 }
 
 // checkValue is the rule for a write to one field, and the text to store. The

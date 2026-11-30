@@ -552,6 +552,17 @@ func (s *Store) SetValuesAudited(ctx context.Context, ticketID uuid.UUID, entrie
 }
 
 func (s *Store) setValues(ctx context.Context, q *dbgen.Queries, ticketID uuid.UUID, entries map[uuid.UUID]string, readHeld bool, decide func(map[uuid.UUID]customfield.FieldDef, map[uuid.UUID]string) (map[uuid.UUID]string, []audit.Entry, error)) error {
+	// A person editing reads the pre-image of the values to say what changed, so
+	// the ticket is locked first: a second editor then reads what the first
+	// committed, not what was there before it.
+	if readHeld {
+		if _, err := q.LockTicketForValueEdit(ctx, ticketID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return customfield.InvalidReference("the ticket or the field does not exist")
+			}
+			return fmt.Errorf("locking the ticket: %w", err)
+		}
+	}
 	ids := sortedIDs(entries)
 	rows, err := q.LockCustomFieldDefsForShare(ctx, ids)
 	if err != nil {

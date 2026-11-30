@@ -26,6 +26,14 @@ ORDER BY d.sort_order, d.name;
 -- name: GetCustomFieldDef :one
 SELECT * FROM custom_field_defs WHERE id = $1;
 
+-- name: LockTicketForValueEdit :one
+-- A person editing a ticket's custom field values reads what it holds in order
+-- to say what changed (the audit entry's "before"). Two editors reading it at
+-- once would both see the same pre-image, and a value one of them wrote would be
+-- recorded as not there. This serialises them; NO KEY UPDATE, so the foreign key
+-- checks of the value inserts (FOR KEY SHARE on the ticket) are not held up.
+SELECT id FROM tickets WHERE id = $1 FOR NO KEY UPDATE;
+
 -- Takes a shared row lock on each named definition, in id order, held until the
 -- transaction ends. A value write holds it while it checks the definition, so a
 -- change that takes the row FOR UPDATE (deactivate, retire an option) waits for

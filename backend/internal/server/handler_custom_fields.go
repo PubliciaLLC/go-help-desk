@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
@@ -341,22 +342,16 @@ func (s *Server) guestFormViewer(ctx context.Context, _ *authmw.Actor) (viewer.V
 	return s.buildCatalogueViewer(ctx, nil)
 }
 
-// factsOf is the ticket the field rules judge, from the id the route resolved.
-func (s *Server) factsOf(ctx context.Context, ticketID uuid.UUID) (customfield.Facts, error) {
-	t, err := s.tickets.GetByID(ctx, ticketID)
-	if err != nil {
-		return customfield.Facts{}, err
-	}
-	return customfield.Facts{TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID}, nil
+// factsOf is the ticket the field rules judge, from the ticket the route has.
+func factsOf(t ticket.Ticket) customfield.Facts {
+	return customfield.Facts{TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID}
 }
 
+// handleListTicketCustomFields reads the ticket the route's gate already
+// resolved (ticketFrom): a read changes nothing, so the row as read at the start
+// of the request is the one to judge.
 func (s *Server) handleListTicketCustomFields(w http.ResponseWriter, r *http.Request) {
-	facts, err := s.factsOf(r.Context(), ticketIDFrom(r))
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	values, err := s.customFields.ValuesFor(r.Context(), authmw.GetViewer(r), facts)
+	values, err := s.customFields.ValuesFor(r.Context(), authmw.GetViewer(r), factsOf(ticketFrom(r)))
 	if err != nil {
 		handleError(w, err)
 		return
@@ -377,12 +372,13 @@ func (s *Server) handlePutTicketCustomFields(w http.ResponseWriter, r *http.Requ
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	facts, err := s.factsOf(r.Context(), ticketIDFrom(r))
+	// The write reads the ticket again: it changes values the first read judged.
+	t, err := s.tickets.GetByID(r.Context(), ticketIDFrom(r))
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	if err := s.customFields.SetValues(r.Context(), v, facts, body); err != nil {
+	if err := s.customFields.SetValues(r.Context(), v, factsOf(t), body); err != nil {
 		handleError(w, err)
 		return
 	}

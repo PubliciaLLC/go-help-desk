@@ -1136,6 +1136,12 @@ type Querier interface {
 	// is the gap this exists to close.
 	LockGroup(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockSiteIcon(ctx context.Context) (LockSiteIconRow, error)
+	// A person editing a ticket's custom field values reads what it holds in order
+	// to say what changed (the audit entry's "before"). Two editors reading it at
+	// once would both see the same pre-image, and a value one of them wrote would be
+	// recorded as not there. This serialises them; NO KEY UPDATE, so the foreign key
+	// checks of the value inserts (FOR KEY SHARE on the ticket) are not held up.
+	LockTicketForValueEdit(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Takes the user row so that two writers of a first factor are ordered (#617).
 	//
 	// A first TOTP confirm and a first passkey registration each ask "does this

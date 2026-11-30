@@ -431,6 +431,23 @@ func TestCapability_CloseWordsOnEveryRefusedCell(t *testing.T) {
 	require.Equal(t, words, ref.Msg)
 }
 
+// The words a requester is told when they try to edit a custom field live on the
+// cell too: the table is where the matrix reads them, and respond.go writes the
+// cell's words for a refusal it is handed untouched.
+func TestCapability_FieldEditWordsOnTheRequesterAndCCCells(t *testing.T) {
+	const words = "only staff can edit custom fields"
+	for _, p := range []capability.Persona{capability.Requester, capability.CC} {
+		r, ok := capability.Lookup(capability.FieldsValuesWrite, p)
+		require.True(t, ok)
+		require.Equal(t, capability.Refused, r.Cell, p.String())
+		require.Equal(t, words, r.Msg, p.String())
+	}
+	err := capability.Require(viewer.Viewer{Kind: viewer.Requester}, capability.FieldsValuesWrite)
+	var ref capability.Refusal
+	require.True(t, errors.As(err, &ref))
+	require.Equal(t, words, ref.Msg)
+}
+
 // The sub-gates the DESIGN row names live on the cell, not only in its prose.
 func TestCapability_GatesOnTheCell(t *testing.T) {
 	cases := []struct {

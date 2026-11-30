@@ -225,6 +225,37 @@ func TestGetCustomFields_RequesterHeldOnlyAndKeys(t *testing.T) {
 	})
 }
 
+// What a requester's read of their ticket's fields costs, with the ticket
+// classified under an item they cannot see (the default). The route's gate has
+// already read the ticket, so the handler reads it no more; the attachments of
+// the three levels are read once, not once for what the viewer sees and again
+// for everything; and the field values are one statement. The count is every
+// statement of the request but the session's own (signing in and looking the
+// cookie up are the harness's and the router's, not this route's).
+func TestGetCustomFields_RequesterCostsFewStatements(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	f := newCFViewFixture(t, h)
+	require.NoError(t, h.customFieldSvc.WriteValues(context.Background(), f.tk.ID, map[uuid.UUID]string{
+		f.shown.ID: "SN-1", f.onType.ID: "T-1", f.onItem.ID: "VIP-1",
+	}))
+	setChoice(t, h, usersItemKey, false)
+
+	cookie := h.session(t, asReporter)
+	h.rec.reset()
+	rows := cfList(t, h.doSession(t, cookie, http.MethodGet, f.path("/custom-fields"), nil))
+	require.Equal(t, []string{"A shown", "D on the type"}, cfNames(rows, false), "the item's field is not theirs")
+	h.rec.mu.Lock()
+	var stmts []string
+	for _, q := range h.rec.sql {
+		if !strings.Contains(q, "Session") {
+			stmts = append(stmts, q)
+		}
+	}
+	h.rec.mu.Unlock()
+	require.LessOrEqual(t, len(stmts), 6, "statements for one requester read: %s", strings.Join(stmts, "\n---\n"))
+}
+
 func TestTicketFields_RequesterOnlyFormRows(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()

@@ -1179,6 +1179,10 @@ func (s *Server) handleListTicketFields(ctx context.Context, req mcpgo.CallToolR
 	}
 	out := make([]ticketField, 0, len(fields))
 	for _, a := range fields {
+		// Not redundant: FormFieldsFor already did this for a requester, but staff
+		// are given every resolved assignment (the editor reads the hidden and the
+		// deactivated), and this tool is the new-ticket form's list. This is what
+		// keeps MCP narrower than REST for staff; deleting it changes staff output.
 		if !a.VisibleOnNew || a.FieldDef == nil || !a.FieldDef.Active {
 			continue
 		}

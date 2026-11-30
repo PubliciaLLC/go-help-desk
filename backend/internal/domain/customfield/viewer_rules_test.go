@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
@@ -277,6 +278,78 @@ func TestValuesFor_ItemLevelHiddenWithoutItems(t *testing.T) {
 	})
 }
 
+// #711, the rest of it: a value is held on the ticket, not on the classification,
+// so it outlives a reclassification. A viewer who cannot see a level must not be
+// told what a field attached at that level says, whether or not the ticket still
+// carries the item that supplied it: the field's name and its value would say
+// what the item was. A field attached nowhere has no level to hide behind, and
+// keeps showing (the owner declined DE-1b: not being on a form is not "internal").
+func TestValuesFor_HeldValueOnAFieldStillAttachedAtAHiddenLevel(t *testing.T) {
+	ctx := context.Background()
+	f := newViewFixture(t)
+	otherItem, otherType := uuid.New(), uuid.New()
+	f.hold(t, held{f.shown, "SN-1"}, held{f.onType, "T-1"}, held{f.onItem, "VIP-1"})
+
+	reclassified := customfield.Facts{TicketID: f.ticket, CategoryID: f.cat, TypeID: &f.typ, ItemID: &otherItem}
+	itemCleared := customfield.Facts{TicketID: f.ticket, CategoryID: f.cat, TypeID: &f.typ}
+	typeChanged := customfield.Facts{TicketID: f.ticket, CategoryID: f.cat, TypeID: &otherType}
+	noTypes := viewer.Viewer{Kind: viewer.Requester, UserID: uuid.New()}
+
+	for _, tc := range []struct {
+		name  string
+		v     viewer.Viewer
+		facts customfield.Facts
+		want  []string
+	}{
+		{"reclassified to another item, items hidden: the old item's field is not shown", reqV, reclassified, []string{"a_shown", "e_type"}},
+		{"item cleared, items hidden", reqV, itemCleared, []string{"a_shown", "e_type"}},
+		{"reclassified to another type, types hidden: neither the old type's field nor the item's", noTypes, typeChanged, []string{"a_shown"}},
+		{"items visible: the old item's field is a field the ticket holds, and shows", reqItemsV, reclassified, []string{"a_shown", "e_type", "f_item"}},
+		{"staff see what the ticket holds", staffV, reclassified, []string{"a_shown", "e_type", "f_item"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := f.svc.ValuesFor(ctx, tc.v, tc.facts)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, valueNames(rows))
+		})
+	}
+
+	t.Run("a field attached nowhere keeps showing, items hidden or not", func(t *testing.T) {
+		d, err := f.svc.CreateFieldDef(ctx, "z_orphan", customfield.FieldTypeText, nil, 1, nil)
+		require.NoError(t, err)
+		require.NoError(t, f.svc.WriteValues(ctx, f.ticket, map[uuid.UUID]string{d.ID: "kept"}))
+		rows, err := f.svc.ValuesFor(ctx, reqV, reclassified)
+		require.NoError(t, err)
+		require.Contains(t, valueNames(rows), "z_orphan")
+	})
+
+	t.Run("a field detached from its item is attached nowhere, and shows", func(t *testing.T) {
+		d := f.field("y_detached", customfield.FieldTypeText, nil, customfield.ItemScope, f.item, true, false, false)
+		require.NoError(t, f.svc.WriteValues(ctx, f.ticket, map[uuid.UUID]string{d.ID: "was here"}))
+		rows, err := f.svc.ValuesFor(ctx, reqV, reclassified)
+		require.NoError(t, err)
+		require.NotContains(t, valueNames(rows), "y_detached", "still attached at the item: hidden")
+		for id, a := range f.store.assignments {
+			if a.FieldDefID == d.ID {
+				require.NoError(t, f.svc.DeleteAssignment(ctx, id, nil))
+			}
+		}
+		rows, err = f.svc.ValuesFor(ctx, reqV, reclassified)
+		require.NoError(t, err)
+		require.Contains(t, valueNames(rows), "y_detached", "attached nowhere: nothing to hide it behind")
+	})
+
+	t.Run("a field also attached at a level the viewer sees is shown through it", func(t *testing.T) {
+		both := f.field("x_both", customfield.FieldTypeText, nil, customfield.CategoryScope, f.cat, true, false, false)
+		_, err := f.svc.Attach(ctx, customfield.Assignment{FieldDefID: both.ID, ScopeType: customfield.ItemScope, ScopeID: f.item, VisibleOnNew: true}, nil)
+		require.NoError(t, err)
+		require.NoError(t, f.svc.WriteValues(ctx, f.ticket, map[uuid.UUID]string{both.ID: "x"}))
+		rows, err := f.svc.ValuesFor(ctx, reqV, reclassified)
+		require.NoError(t, err)
+		require.Contains(t, valueNames(rows), "x_both")
+	})
+}
+
 func TestCanEditValue(t *testing.T) {
 	active := customfield.FieldDef{ID: uuid.New(), Name: "Serial", FieldType: customfield.FieldTypeText, Active: true}
 	inactive := active
@@ -312,12 +385,28 @@ func TestCanEditValue(t *testing.T) {
 	require.EqualError(t, err, "only staff can edit custom fields", "the words DESIGN gives the 403")
 }
 
+// The door's own refusal is the capability's, untouched: its words are the
+// table cell's, and the handler maps it as it maps every capability refusal.
+// customfield.ErrForbidden is for the three rules that are the field rules'.
+func TestRequireWrite_IsTheCapabilityRefusalUntouched(t *testing.T) {
+	for _, v := range []viewer.Viewer{reqV, reqItemsV} {
+		err := customfield.RequireWrite(v)
+		require.ErrorIs(t, err, capability.ErrForbidden)
+		require.NotErrorIs(t, err, customfield.ErrForbidden)
+		var ref capability.Refusal
+		require.ErrorAs(t, err, &ref)
+		require.Equal(t, "only staff can edit custom fields", ref.Msg)
+	}
+	require.NoError(t, customfield.RequireWrite(staffV))
+	require.NoError(t, customfield.RequireWrite(adminV))
+}
+
 func TestSetValues_RefusesRequesterBeforeParsing(t *testing.T) {
 	f := newViewFixture(t)
 	f.store.audit = nil
 	for _, v := range []viewer.Viewer{reqV, reqItemsV, guestV, anonV} {
 		err := f.svc.SetValues(context.Background(), v, f.facts(), map[string]string{"not-an-id": "x"})
-		require.ErrorIs(t, err, customfield.ErrForbidden, "a refusal first: parsing would say what a field is")
+		require.ErrorIs(t, err, capability.ErrForbidden, "a refusal first: parsing would say what a field is")
 		require.NotErrorIs(t, err, customfield.ErrValidation)
 	}
 	require.Zero(t, f.store.lockedWrites)
@@ -408,19 +497,31 @@ func TestSetValues_OrderOfRefusals(t *testing.T) {
 	upper := f.shown.ID.String()
 	other := f.onType.ID.String()
 
+	missing := uuid.NewString()
+	tooLong := strings.Repeat("a", 300)
 	for _, tc := range []struct {
 		name string
 		raw  map[string]string
+		want string // the refusal that wins: the others in the body are never reached
 	}{
-		{"an id that is not one", map[string]string{"nope": "x", other: "y"}},
-		{"two spellings of one id", map[string]string{upper: "x", "{" + upper + "}": "y"}},
-		{"a field the ticket does not have", map[string]string{uuid.NewString(): "x", other: "y"}},
-		{"an inactive field", map[string]string{f.gone.ID.String(): "x", other: "y"}},
-		{"a value the field refuses", map[string]string{other: "y", f.shown.ID.String(): strings.Repeat("a", 300)}},
+		{"an id that is not one", map[string]string{"nope": "x", other: "y"}, "invalid field_def_id: nope"},
+		{"two spellings of one id", map[string]string{upper: "x", "{" + upper + "}": "y"}, "field_def_id is listed twice"},
+		{"a field the ticket does not have", map[string]string{missing: "x", other: "y"}, "field_def_id is not a field on this ticket: " + missing},
+		{"an inactive field", map[string]string{f.gone.ID.String(): "x", other: "y"}, "is deactivated"},
+		{"a value the field refuses", map[string]string{other: "y", upper: tooLong}, "is too long"},
+
+		// Two faults in one body: the earlier step is the one the caller is told.
+		{"a bad id before a duplicate", map[string]string{"nope": "x", upper: "x", "{" + upper + "}": "y"}, "invalid field_def_id: nope"},
+		{"a duplicate before a field the ticket does not have", map[string]string{missing: "z", upper: "x", "{" + upper + "}": "y"}, "field_def_id is listed twice"},
+		{"a bad id before a field the ticket does not have", map[string]string{"nope": "x", missing: "z"}, "invalid field_def_id: nope"},
+		{"a field the ticket does not have before an inactive one", map[string]string{missing: "x", f.gone.ID.String(): "y"}, "is not a field on this ticket"},
+		{"a field the ticket does not have before a refused value", map[string]string{missing: "x", upper: tooLong}, "is not a field on this ticket"},
+		{"an inactive field before a refused value", map[string]string{f.gone.ID.String(): "x", upper: tooLong}, "is deactivated"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := f.svc.SetValues(ctx, staffV, f.facts(), tc.raw)
 			require.ErrorIs(t, err, customfield.ErrValidation, "a 400, and for every entry or none")
+			require.ErrorContains(t, err, tc.want, "which refusal wins is the order")
 			require.Equal(t, "keep", f.store.values[[2]uuid.UUID{f.ticket, f.shown.ID}])
 			require.NotContains(t, f.store.values, [2]uuid.UUID{f.ticket, f.onType.ID}, "all or nothing")
 			require.Empty(t, f.store.audit, "an entry for a change that did not happen is a lie")

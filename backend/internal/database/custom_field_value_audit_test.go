@@ -3,11 +3,13 @@ package database_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
@@ -102,4 +104,75 @@ func TestSetValues_AuditRolledBackWithTheChange(t *testing.T) {
 		require.NoError(t, f.svc.SetValues(ctx, f.valuesViewer(uuid.Nil), f.facts(), map[string]string{a.ID.String(): "SN-1"}))
 		require.Equal(t, 1, f.changedEntries())
 	})
+}
+
+// Two people editing one ticket's field at once: the second must be shown what the
+// first committed, not what was there before it. Without a lock on the ticket's
+// values both read the same pre-image, and the second entry's "before" is a lie
+// (or "no change, no entry" drops a real change).
+func TestSetValuesAudited_SecondWriterReadsWhatTheFirstCommitted(t *testing.T) {
+	f := newLockFixture(t)
+	ctx := context.Background()
+	a := f.field("Serial", customfield.FieldTypeText)
+	entries := map[uuid.UUID]string{a.ID: "x"}
+
+	inFirst, releaseFirst := make(chan struct{}), make(chan struct{})
+	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
+	go func() {
+		firstDone <- f.store.SetValuesAudited(ctx, f.ticketID, entries, func(_ map[uuid.UUID]customfield.FieldDef, held map[uuid.UUID]string) (map[uuid.UUID]string, []audit.Entry, error) {
+			close(inFirst)
+			<-releaseFirst // the first writer is in its transaction, and has not written
+			return map[uuid.UUID]string{a.ID: "first"}, nil, nil
+		})
+	}()
+	<-inFirst
+	time.AfterFunc(400*time.Millisecond, func() { close(releaseFirst) })
+
+	var seen string
+	var sawHeld bool
+	go func() {
+		secondDone <- f.store.SetValuesAudited(ctx, f.ticketID, entries, func(_ map[uuid.UUID]customfield.FieldDef, held map[uuid.UUID]string) (map[uuid.UUID]string, []audit.Entry, error) {
+			seen, sawHeld = held[a.ID]
+			return map[uuid.UUID]string{a.ID: "second"}, nil, nil
+		})
+	}()
+	require.NoError(t, <-firstDone)
+	require.NoError(t, <-secondDone)
+	require.True(t, sawHeld, "the second writer read the ticket's values before the first one committed")
+	require.Equal(t, "first", seen)
+	v, _ := f.stored(a.ID)
+	require.Equal(t, "second", v)
+}
+
+// Every entry names the door it came through: the store fills provenance from
+// the context, and the entry of a value change is no exception (nothing else
+// would notice if it stopped).
+func TestSetValues_AuditEntryCarriesTheDoor(t *testing.T) {
+	f := newLockFixture(t)
+	a := f.field("Serial", customfield.FieldTypeText)
+	_, err := f.svc.CreateAssignment(context.Background(), a.ID, customfield.CategoryScope, f.categoryID(), 1, true, false, nil)
+	require.NoError(t, err)
+
+	key := uuid.New()
+	ctx := audit.WithProvenance(context.Background(), audit.Provenance{Via: audit.ViaAPI, CredentialKind: audit.CredentialAPIKey, CredentialID: key})
+	require.NoError(t, f.svc.SetValues(ctx, f.valuesViewer(uuid.Nil), f.facts(), map[string]string{a.ID.String(): "SN-1"}))
+
+	var via, kind *string
+	var cid *uuid.UUID
+	require.NoError(t, f.db.SQL.QueryRow(
+		`SELECT via, credential_kind, credential_id FROM audit_log WHERE entity_type = 'ticket' AND entity_id = $1 AND action = 'custom_field_changed'`,
+		f.ticketID).Scan(&via, &kind, &cid))
+	require.NotNil(t, via, "a custom_field_changed entry says which door it came through")
+	require.Equal(t, "api", *via)
+	require.NotNil(t, kind)
+	require.Equal(t, "api_key", *kind)
+	require.Equal(t, key, *cid)
+
+	// A write with no provenance on its context is NULL, not a guess.
+	require.NoError(t, f.svc.SetValues(context.Background(), f.valuesViewer(uuid.Nil), f.facts(), map[string]string{a.ID.String(): "SN-2"}))
+	var n int
+	require.NoError(t, f.db.SQL.QueryRow(
+		`SELECT count(*) FROM audit_log WHERE entity_type = 'ticket' AND entity_id = $1 AND action = 'custom_field_changed' AND via IS NULL`,
+		f.ticketID).Scan(&n))
+	require.Equal(t, 1, n)
 }
