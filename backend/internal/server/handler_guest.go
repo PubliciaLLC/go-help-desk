@@ -409,7 +409,7 @@ func (s *Server) handleGuestGetTicket(w http.ResponseWriter, r *http.Request) {
 		"description_format": t.DescriptionFormat,
 		"status":             statusName,
 		"created_at":         t.CreatedAt,
-		"replies":            guestReplyView(ticket.VisibleReplies(replies, user.RoleUser)),
+		"replies":            ticket.RepliesFor(authmw.GetViewer(r), replies),
 		"has_follow_up":      followUp != nil,
 	}))
 }
@@ -457,26 +457,6 @@ func guestJSON(v any) any {
 	return out
 }
 
-// guestReplyView strips a reply to what a guest may see. RoleUser has already
-// removed internal notes; this removes the author id, which names a member of
-// staff to someone outside the organisation.
-func guestReplyView(replies []ticket.Reply) []map[string]any {
-	out := make([]map[string]any, 0, len(replies))
-	for _, r := range replies {
-		out = append(out, map[string]any{
-			"id":          r.ID,
-			"body":        r.Body,
-			"body_format": r.BodyFormat,
-			"created_at":  r.CreatedAt,
-			// A reply with no author is the guest's own: nothing else writes
-			// one. That is all a guest needs to tell the two apart, and it
-			// names nobody.
-			"from_you": r.AuthorID == nil,
-		})
-	}
-	return out
-}
-
 // guestWriteError answers a failed guest write. A ticket that closed after the
 // middleware let the request through (the lookup and the write are not one
 // transaction) is refused with the same 404 as the middleware's, not the 409
@@ -517,10 +497,6 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	if strings.TrimSpace(body.Body) == "" {
-		Error(w, http.StatusBadRequest, "bad_request", "body is required")
-		return
-	}
 
 	reopenStatusID, err := s.reopenTargetStatusID(ctx)
 	if err != nil {
@@ -533,13 +509,10 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 		guestWriteError(w, err)
 		return
 	}
-	JSON(w, http.StatusCreated, map[string]any{
-		"id":          reply.ID,
-		"body":        reply.Body,
-		"body_format": reply.BodyFormat,
-		"created_at":  reply.CreatedAt,
-		"from_you":    true,
-	})
+	// The reply a guest is answered with is the one they read on the page (the
+	// Guest viewer's ticket.ReplyFor): the service writes it with no author, which
+	// is what from_you says.
+	JSON(w, http.StatusCreated, ticket.ReplyFor(authmw.GetViewer(r), reply))
 }
 
 // POST /api/v1/guest/attachments

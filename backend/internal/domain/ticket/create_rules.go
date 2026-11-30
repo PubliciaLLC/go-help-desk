@@ -77,20 +77,27 @@ type CreatedTicket struct {
 // there are any. The key is absent when nothing was left out, so a response with
 // nothing to say is what it always was.
 func (c CreatedTicket) MarshalJSON() ([]byte, error) {
-	b, err := json.Marshal(c.Ticket)
+	return withWarnings(c.Ticket, c.Warnings)
+}
+
+// withWarnings encodes x, which must encode as a JSON object, with a "warnings"
+// member added when there are any. A door's answer is its object's own keys and
+// no wrapper, so a client that reads only those sees what it always saw.
+func withWarnings(x any, ws []Warning) ([]byte, error) {
+	b, err := json.Marshal(x)
 	if err != nil {
 		return nil, err
 	}
-	if len(c.Warnings) == 0 {
+	if len(ws) == 0 {
 		return b, nil
 	}
-	w, err := json.Marshal(c.Warnings)
+	w, err := json.Marshal(ws)
 	if err != nil {
 		return nil, err
 	}
 	b = []byte(strings.TrimSpace(string(b)))
 	if len(b) < 2 || b[0] != '{' || b[len(b)-1] != '}' {
-		return nil, errors.New("a created ticket is encoded as an object")
+		return nil, errors.New("a door's answer is encoded as an object")
 	}
 	out := make([]byte, 0, len(b)+len(w)+16)
 	out = append(out, b[:len(b)-1]...)

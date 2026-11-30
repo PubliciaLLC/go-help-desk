@@ -466,39 +466,15 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 // The ticket is the one requireTicketAccess resolved (by UUID or tracking
 // number, in any case) and authorised: one place decides who may see a ticket,
 // for every role, and this handler neither looks it up a second time nor asks
-// again.
+// again. What is read around it, and what the viewer may see of it, is the view
+// door's (Server.TicketView).
 func (s *Server) handleGetTicket(w http.ResponseWriter, r *http.Request) {
-	t := ticketFrom(r)
-
-	views, err := s.ticketViews(r.Context(), []ticket.Ticket{t}, authmw.GetActor(r))
+	out, err := s.TicketView(r.Context(), authmw.GetViewer(r), ticketFrom(r), false)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	// The record a restart replaced, for the page's "SLA restarted" badge: the
-	// one-ticket read only, so a list never pays for it. Only a reopen restarts
-	// a clock (#464), so it is absent on a ticket that was never reopened.
-	if views[0].SLA != nil {
-		earlier, err := s.slaPolicies.Earlier(r.Context(), t)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		views[0].SLA.Earlier = earlier
-	}
-	// The Requester line is staff's. A requester's response is filtered anyway
-	// (it is not on their allowed list); not building it for them avoids the
-	// lookup too.
-	views[0].Requester = s.requesterFor(r.Context(), authmw.GetActor(r), t)
-	// A closed ticket says whether it already has a follow-up (#625).
-	if s.tickets.IsClosed(t) {
-		if views[0].FollowUp, err = s.tickets.FollowUpOf(r.Context(), t.ID,
-			func(target ticket.Ticket) (bool, error) { return s.canViewTicket(r, target) }); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-	JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), views[0]))
+	JSON(w, http.StatusOK, out)
 }
 
 // PATCH /api/v1/tickets/{id}
@@ -654,10 +630,11 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/v1/tickets/{id}/replies
+//
+// What a reply may say and whom it tells is ticket.ShapeReply's, and the rest is
+// the reply door's (Server.AddReply): this reads the body, calls the door and
+// answers.
 func (s *Server) handleAddReply(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
-	id := ticketIDFrom(r)
-
 	var body struct {
 		Body           string `json:"body"`
 		Internal       bool   `json:"internal"`
@@ -673,62 +650,14 @@ func (s *Server) handleAddReply(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	if strings.TrimSpace(body.Body) == "" {
-		Error(w, http.StatusBadRequest, "bad_request", "body is required")
-		return
-	}
-
-	// A reply is written by somebody.
-	if !s.requireUserIdentity(w, r) {
-		return
-	}
-
-	// Internal replies are staff/admin only.
-	if body.Internal && a.Role == user.RoleUser {
-		Error(w, http.StatusForbidden, "forbidden", "only staff can post internal notes")
-		return
-	}
-
-	// notify_customer defaults to true; forced false for internal notes.
-	notifyCustomer := body.NotifyCustomer == nil || *body.NotifyCustomer
-	if body.Internal {
-		notifyCustomer = false
-	}
-
-	// Look up the reporter's email so the service can include it in the
-	// notification event payload. A lookup failure is non-fatal — we skip
-	// the email rather than rejecting the reply.
-	var reporterEmail string
-	if notifyCustomer {
-		if t, err := s.tickets.GetByID(r.Context(), id); err == nil {
-			reporterEmail = s.tickets.ReplyRecipient(r.Context(), t, ticket.Actor{UserID: &a.UserID, Role: a.Role})
-		}
-	}
-
-	reopenDays := s.adminSvc.ReopenWindowDays(r.Context())
-	reopenStatusID, err := s.reopenTargetStatusID(r.Context())
+	res, err := s.AddReply(r.Context(), authmw.GetViewer(r), ticketIDFrom(r), ticket.ReplyRequest{
+		Body: body.Body, Format: format, Internal: body.Internal, NotifyCustomer: body.NotifyCustomer,
+	})
 	if err != nil {
-		handleError(w, err)
+		writeDoorError(w, err)
 		return
 	}
-	if !s.requireUserIdentity(w, r) {
-		return
-	}
-	actor := ticket.Actor{UserID: &a.UserID, Role: a.Role}
-	reply, err := s.tickets.AddReply(r.Context(), id, body.Body, format, body.Internal, notifyCustomer, reporterEmail, actor, reopenDays, reopenStatusID)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	// The list names the author; so does the reply it was just created as.
-	// A failed lookup leaves the name empty rather than failing a reply that
-	// is already stored.
-	if u, err := s.users.GetByID(r.Context(), a.UserID); err == nil {
-		reply.AuthorName = u.DisplayName
-	}
-	// The reply a requester is answered with is the one they read in the list:
-	// the same keys (ticket.ReplyFor).
-	JSON(w, http.StatusCreated, ticket.ReplyFor(authmw.GetViewer(r), reply))
+	JSON(w, http.StatusCreated, res)
 }
 
 // GET /api/v1/tickets/{id}/replies
@@ -807,58 +736,18 @@ func (s *Server) handleReopenTicket(w http.ResponseWriter, r *http.Request) {
 // and links back to the closed one, which is left untouched. Closed is
 // terminal by default, so this is the way forward in every mode; the reopen
 // endpoint above is an alternative only where closed_reopen_policy allows it.
-// Staff and admin only, and the rule lives in
-// ticket.Service.CreateFollowUp (staff and admin) and CreateRequesterFollowUp
-// (the ticket's own requester): ErrForbidden for anyone else, ErrNotClosed for
-// a ticket that is not closed, ErrFollowUpExists for a requester's second.
+// Staff and admin, or the ticket's own requester; the rule lives in
+// ticket.Service.CreateFollowUp and CreateRequesterFollowUp (ErrForbidden for
+// anyone else, ErrNotClosed for a ticket that is not closed, ErrFollowUpExists
+// for a requester's second) and the plumbing in the follow-up door
+// (Server.CreateFollowUp).
 func (s *Server) handleCreateFollowUp(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
-	id := ticketIDFrom(r)
-	if !s.requireUserIdentity(w, r) {
-		return
-	}
-	actor := ticket.Actor{UserID: &a.UserID, Role: a.Role}
-	// A requester follows up their OWN closed ticket, holding to what they
-	// could set on a normal create; staff and admin copy more. Which rule is the
-	// service's (the role decides which method will accept the actor); the one
-	// thing decided here is the active-classification check it cannot make.
-	var (
-		t   ticket.Ticket
-		err error
-	)
-	// The follow-up copies what the requester was allowed to choose of the
-	// closed ticket's classification (see followUpKeep), and is routed on that.
-	orig, err := s.tickets.GetByID(r.Context(), id)
+	out, err := s.CreateFollowUp(r.Context(), authmw.GetViewer(r), ticketIDFrom(r))
 	if err != nil {
-		handleError(w, err)
+		writeDoorError(w, err)
 		return
 	}
-	lv := s.levelsOfActor(r.Context(), a)
-	if a.Role == user.RoleUser {
-		keep := s.followUpKeep(r.Context(), orig, lv)
-		var routed *uuid.UUID
-		if keep.Types {
-			routed = orig.TypeID
-		}
-		t, err = s.tickets.CreateRequesterFollowUpKeeping(r.Context(), id, s.adminSvc.TicketPrefix(r.Context()), followUpChannel(a), actor,
-			keep, s.requesterClassificationOpen, s.Routing(r.Context(), orig.CategoryID, routed)...)
-	} else {
-		t, err = s.tickets.CreateFollowUp(r.Context(), id, s.adminSvc.TicketPrefix(r.Context()), followUpChannel(a), actor,
-			s.Routing(r.Context(), orig.CategoryID, orig.TypeID)...)
-	}
-	if err != nil {
-		if errors.Is(err, ticket.ErrValidation) {
-			Error(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		}
-		handleError(w, err)
-		return
-	}
-	// Read back, so the response carries whoever the routing assigned.
-	if fresh, err := s.tickets.GetByID(r.Context(), t.ID); err == nil {
-		t = fresh
-	}
-	JSON(w, http.StatusCreated, viewerJSON(authmw.GetViewer(r), t))
+	JSON(w, http.StatusCreated, out)
 }
 
 // POST /api/v1/tickets/{id}/close

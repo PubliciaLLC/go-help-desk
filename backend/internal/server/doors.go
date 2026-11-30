@@ -6,12 +6,16 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 // The doors: the plumbing every surface that files or answers a ticket shares,
@@ -110,6 +114,245 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 
 // The door's guarantee as a surface takes it.
 var _ ticket.CreateDoor = (*Server)(nil).CreateTicket
+
+// AddReply is the reply door. In order:
+//
+//  1. ticket.ShapeReply: may this caller reply, say it internally or silently,
+//     and has it said anything;
+//  2. a user behind the credential (a reply is written by somebody);
+//  3. who the requester is mailed at (ReplyRecipient), when anyone is;
+//  4. the reopen window and the status a reopen goes to;
+//  5. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
+//     answers inside the window;
+//  6. the author's name, so the answer names who wrote it as the list does;
+//  7. the reply shaped for the viewer (ticket.ReplyFor).
+//
+// Whether the caller may see this ticket at all is the gate in front of the door
+// (requireTicketAccess for REST, the MCP visibility check): a door answers for
+// the request, not for the route.
+func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, id uuid.UUID, req ticket.ReplyRequest) (ticket.ReplyResult, error) {
+	shaped, err := ticket.ShapeReply(v, req)
+	if err != nil {
+		return ticket.ReplyResult{}, err
+	}
+	actor, ok := ticket.ActorOf(v)
+	if !ok {
+		return ticket.ReplyResult{}, errNoUserIdentity
+	}
+	r := shaped.Request
+
+	// A lookup failure is not the reply's: the service sends it without mail
+	// rather than refusing it.
+	var reporterEmail string
+	if shaped.Notify {
+		if t, err := s.tickets.GetByID(ctx, id); err == nil {
+			reporterEmail = s.tickets.ReplyRecipient(ctx, t, actor)
+		}
+	}
+	reopenDays := s.adminSvc.ReopenWindowDays(ctx)
+	reopenStatusID, err := s.reopenTargetStatusID(ctx)
+	if err != nil {
+		return ticket.ReplyResult{}, err
+	}
+	reply, err := s.tickets.AddReply(ctx, id, r.Body, r.Format, r.Internal, shaped.Notify, reporterEmail, actor, reopenDays, reopenStatusID)
+	if err != nil {
+		return ticket.ReplyResult{}, err
+	}
+	// The list names the author; so does the reply it was just created as. A
+	// failed lookup leaves the name empty rather than failing a reply that is
+	// already stored.
+	if u, err := s.users.GetByID(ctx, *actor.UserID); err == nil {
+		reply.AuthorName = u.DisplayName
+	}
+	return ticket.ReplyResult{Reply: ticket.ReplyFor(v, reply), Warnings: shaped.Warnings}, nil
+}
+
+// The door's guarantee as a surface takes it.
+var _ ticket.ReplyDoor = (*Server)(nil).AddReply
+
+// CreateFollowUp is the follow-up door: the way forward from a Closed ticket, a
+// new ticket that starts open and links back to the closed one (#349). In order:
+//
+//  1. the capability;
+//  2. a user behind the credential;
+//  3. the requester's branch or the staff branch. A requester follows up their
+//     OWN closed ticket and holds to what they could set on a normal create:
+//     what they may see of its classification is kept, and the category, type
+//     and item must still be open. Staff and administrators copy more. Which
+//     rule applies, and who may, is the service's: the viewer decides which
+//     method will accept the actor, and a validation refusal is a 400 (handleError);
+//  4. the ticket read back, so the answer carries whoever routing assigned;
+//  5. the ticket shaped for the viewer (ticket.FilterForViewer).
+func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, id uuid.UUID) (any, error) {
+	if err := capability.Require(v, capability.TicketFollowUp); err != nil {
+		return nil, err
+	}
+	actor, ok := ticket.ActorOf(v)
+	if !ok {
+		return nil, errNoUserIdentity
+	}
+	// The channel is how this request arrived, never the original's (which may
+	// have been a phone call) and never chosen by the caller: a create's rule,
+	// with nothing sent to refuse.
+	channel, _ := ticket.ChannelFor(false, v.Machine, v.Via, nil, false)
+	prefix := s.adminSvc.TicketPrefix(ctx)
+
+	// The follow-up copies what the requester was allowed to choose of the closed
+	// ticket's classification (see followUpKeep), and is routed on that.
+	orig, err := s.tickets.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var t ticket.Ticket
+	if v.Kind == viewer.Requester {
+		keep := s.followUpKeep(ctx, orig, v.Levels)
+		var routed *uuid.UUID
+		if keep.Types {
+			routed = orig.TypeID
+		}
+		t, err = s.tickets.CreateRequesterFollowUpKeeping(ctx, id, prefix, channel, actor,
+			keep, s.requesterClassificationOpen, s.Routing(ctx, orig.CategoryID, routed)...)
+	} else {
+		t, err = s.tickets.CreateFollowUp(ctx, id, prefix, channel, actor,
+			s.Routing(ctx, orig.CategoryID, orig.TypeID)...)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Read back, so the answer carries whoever the routing assigned. A failed
+	// read keeps the ticket as created.
+	if fresh, err := s.tickets.GetByID(ctx, t.ID); err == nil {
+		t = fresh
+	}
+	out, err := ticket.FilterForViewer(v, t)
+	if err != nil {
+		return nil, fmt.Errorf("shaping the follow-up: %w", err)
+	}
+	return out, nil
+}
+
+// The door's guarantee as a surface takes it.
+var _ ticket.FollowUpDoor = (*Server)(nil).CreateFollowUp
+
+// ticketThread is a ticket with its conversation around it, as the view door
+// answers when it is asked for one. Each member is left out when it is empty.
+type ticketThread struct {
+	ticketView
+	Replies      any                     `json:"replies,omitempty"`
+	Links        []ticket.TicketLink     `json:"links,omitempty"`
+	CustomFields []customfield.ValueView `json:"custom_fields,omitempty"`
+}
+
+// TicketView is the view door: the ticket t as the viewer may read it. In order:
+//
+//  1. ticketViews: the SLA status, can_reopen and the quarantine marker, for
+//     staff and administrators only;
+//  2. the record a restart replaced, for the page's "SLA restarted" badge: the
+//     one-ticket read only, so a list never pays for it;
+//  3. who the ticket is for (staff's line);
+//  4. whether a closed ticket already has a follow-up (#625), judged by what the
+//     viewer may open;
+//  5. with a thread, the conversation (ticket.RepliesFor), the links
+//     (ticket.LinksFor) and the held custom field values (customfield.ValuesFor),
+//     each shaped for the viewer;
+//  6. the whole cut to the viewer's keys (ticket.FilterForViewer).
+//
+// The caller has already decided that the viewer may open t.
+func (s *Server) TicketView(ctx context.Context, v viewer.Viewer, t ticket.Ticket, withThread bool) (any, error) {
+	actor := actorOfViewer(v)
+	views, err := s.ticketViews(ctx, []ticket.Ticket{t}, actor)
+	if err != nil {
+		return nil, err
+	}
+	tv := views[0]
+	if tv.SLA != nil {
+		earlier, err := s.slaPolicies.Earlier(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		tv.SLA.Earlier = earlier
+	}
+	// The Requester line is staff's. A requester's answer is filtered anyway (it
+	// is not on their allowed list); not building it for them avoids the lookup.
+	tv.Requester = s.requesterFor(ctx, actor, t)
+	if s.tickets.IsClosed(t) {
+		if tv.FollowUp, err = s.tickets.FollowUpOf(ctx, t.ID,
+			func(target ticket.Ticket) (bool, error) { return ticket.CanView(target, v), nil }); err != nil {
+			return nil, err
+		}
+	}
+	var x any = tv
+	if withThread {
+		th := ticketThread{ticketView: tv}
+		if th, err = s.addThread(ctx, v, t, th); err != nil {
+			return nil, err
+		}
+		x = th
+	}
+	out, err := ticket.FilterForViewer(v, x)
+	if err != nil {
+		return nil, fmt.Errorf("shaping the ticket: %w", err)
+	}
+	return out, nil
+}
+
+// addThread fills a ticket's conversation, links and held custom field values
+// for v.
+func (s *Server) addThread(ctx context.Context, v viewer.Viewer, t ticket.Ticket, th ticketThread) (ticketThread, error) {
+	replies, err := s.tickets.ListReplies(ctx, t.ID)
+	if err != nil {
+		return th, err
+	}
+	if shaped := ticket.RepliesFor(v, replies); !emptyList(shaped) {
+		th.Replies = shaped
+	}
+	// Links are staff data on every surface: LinksFor gives anybody else none,
+	// and staff in scope only the links whose other end they may open. A fault
+	// reading an end is returned, never read as "not visible".
+	links, err := s.tickets.ListLinks(ctx, t.ID)
+	if err != nil {
+		return th, err
+	}
+	th.Links, err = ticket.LinksFor(v, links, func(id uuid.UUID) (bool, error) {
+		if id == t.ID {
+			return true, nil
+		}
+		other, err := s.tickets.GetByID(ctx, id)
+		if errors.Is(err, ticket.ErrNotFound) {
+			return false, nil // an end that is not there is not one they can open
+		}
+		if err != nil {
+			return false, err
+		}
+		return ticket.CanView(other, v), nil
+	})
+	if err != nil {
+		return th, err
+	}
+	th.CustomFields, err = s.customFields.ValuesFor(ctx, v,
+		customfield.Facts{TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID})
+	return th, err
+}
+
+// emptyList is whether v is no list or an empty one.
+func emptyList(v any) bool {
+	rv := reflect.ValueOf(v)
+	return !rv.IsValid() || (rv.Kind() == reflect.Slice && rv.Len() == 0)
+}
+
+// actorOfViewer is the actor the view helpers (ticketViews, requesterFor) take,
+// for a viewer: nil for anybody who is not staff or an administrator, which is
+// what those helpers do for anybody else. The role is the viewer's kind and not
+// the account's row, so a session that is not fully signed in has none.
+func actorOfViewer(v viewer.Viewer) *authmw.Actor {
+	switch v.Kind {
+	case viewer.Admin:
+		return &authmw.Actor{UserID: v.UserID, Role: user.RoleAdmin}
+	case viewer.Staff:
+		return &authmw.Actor{UserID: v.UserID, Role: user.RoleStaff}
+	}
+	return nil
+}
 
 // customFieldWarnings turns the custom field package's warnings into the answer's
 // (ticket does not import customfield). Field is the request member they came

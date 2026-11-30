@@ -1874,6 +1874,12 @@ func (s *Service) ticketAndStatus(ctx context.Context, ticketID uuid.UUID) (Tick
 // check when non-nil; everything after it — the reopen, the write, the audit,
 // the dispatch — is shared, so a guest reply cannot drift from a user's.
 func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string, format TextFormat, internal bool, notifyCustomer bool, reporterEmail string, actor Actor, reopenWindowDays int, reopenTargetStatusID uuid.UUID, authorize func(Ticket, Status) error) (Reply, error) {
+	// A reply says something, for every door: ShapeReply asks it first for the
+	// ones that come through it, and this is the one for those that do not (the
+	// guest link) and for a door that forgets.
+	if err := checkReplyBody(body); err != nil {
+		return Reply{}, err
+	}
 	if err := CheckFreeText("body", body); err != nil {
 		return Reply{}, err
 	}

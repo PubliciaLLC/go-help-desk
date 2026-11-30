@@ -24,12 +24,3 @@ func restCreateChannel(a *authmw.Actor, sent json.RawMessage, onBehalf bool) (ch
 	}
 	return ch, ""
 }
-
-// followUpChannel is the channel of a follow-up: the entry point of the
-// request that made it, with the same credential rule as a create. It is never
-// copied from the original ticket (which may have arrived by phone) and never
-// chosen by the caller.
-func followUpChannel(a *authmw.Actor) ticket.SourceChannel {
-	ch, _ := restCreateChannel(a, nil, false)
-	return ch
-}

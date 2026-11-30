@@ -1,0 +1,115 @@
+package ticket
+
+import (
+	"context"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
+)
+
+// What a reply may say and whom it tells, decided once for every door that
+// accepts one (REST and MCP), as ShapeCreate does for a create.
+
+// ReplyRequest is what a caller asks a reply for, whichever door it came by. It
+// is the request as made: ShapeReply decides what of it may be applied.
+type ReplyRequest struct {
+	Body   string
+	Format TextFormat
+	// Internal is a note to colleagues: staff only, never mailed.
+	Internal bool
+	// NotifyCustomer is the raw "notify_customer" member: nil when the request
+	// did not send one, which is true. False is a silent reply, which is staff's.
+	NotifyCustomer *bool
+}
+
+// ShapedReply is a request after ShapeReply: what was asked for (Request), whether
+// the requester is told by mail (Notify) and what was changed on the way, said
+// (Warnings).
+type ShapedReply struct {
+	Request  ReplyRequest
+	Notify   bool
+	Warnings []Warning
+}
+
+// ReplyResult is a reply's answer: the reply as the caller may see it (ReplyFor),
+// and what was not applied. Reply holds the viewer-shaped reply.
+type ReplyResult struct {
+	Reply    any
+	Warnings []Warning
+}
+
+// MarshalJSON writes the reply's own keys with "warnings" among them, when there
+// are any, and the reply as it always was when there are none.
+func (r ReplyResult) MarshalJSON() ([]byte, error) {
+	return withWarnings(r.Reply, r.Warnings)
+}
+
+// ReplyDoor is the reply door as a surface takes it: REST's handler calls it and
+// the MCP layer can take one without importing the server.
+type ReplyDoor func(ctx context.Context, v viewer.Viewer, ticketID uuid.UUID, req ReplyRequest) (ReplyResult, error)
+
+// FollowUpDoor is the follow-up door as a surface takes it. The answer is the new
+// ticket as the caller may see it (FilterForViewer).
+type FollowUpDoor func(ctx context.Context, v viewer.Viewer, ticketID uuid.UUID) (any, error)
+
+const internalNoteWords = "only staff can post internal notes"
+
+// ShapeReply decides what of a reply request the viewer may apply. It is pure.
+// In order:
+//
+//  1. the capability to reply at all;
+//  2. an internal note, which is staff's (a refusal, never a quiet public reply);
+//  3. a silent reply (notify_customer false), which is staff's too: anybody
+//     else's is sent with notify_customer true, and said;
+//  4. a body that says something.
+//
+// Authorisation comes before validation, so a caller who may not do this learns
+// nothing from the shape of the request. addReply asks the blank body again, so
+// a path that does not come through here gets the same answer.
+func ShapeReply(v viewer.Viewer, req ReplyRequest) (ShapedReply, error) {
+	if err := capability.Require(v, capability.TicketReplyPublic); err != nil {
+		return ShapedReply{}, err
+	}
+	if req.Internal {
+		if err := capability.Require(v, capability.TicketReplyInternal); err != nil {
+			return ShapedReply{}, withWords(err, internalNoteWords)
+		}
+	}
+	out := ShapedReply{Request: req, Notify: true}
+	if req.NotifyCustomer != nil && !*req.NotifyCustomer {
+		if capability.Allowed(v, capability.TicketReplySilent) {
+			out.Notify = false
+		} else {
+			out.Warnings = append(out.Warnings, Warning{Field: "notify_customer", Reason: ReasonNotOffered})
+		}
+	}
+	// An internal note is never mailed, whatever was asked.
+	if req.Internal {
+		out.Notify = false
+	}
+	if err := checkReplyBody(req.Body); err != nil {
+		return ShapedReply{}, err
+	}
+	return out, nil
+}
+
+// checkReplyBody is the rule a reply's body must meet whichever door it came by.
+func checkReplyBody(body string) error {
+	if strings.TrimSpace(body) == "" {
+		return refusedInput("body is required")
+	}
+	return nil
+}
+
+// withWords gives a capability refusal the words this door says it in. Any other
+// error is returned as it came.
+func withWords(err error, msg string) error {
+	if r, ok := err.(capability.Refusal); ok {
+		r.Msg = msg
+		return r
+	}
+	return err
+}
