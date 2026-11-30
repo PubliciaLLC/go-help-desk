@@ -7,12 +7,13 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
-// TestParity_RoutePolicyAgreesWithMatrix is the static half of the matrix's
-// first check, read through server.RoutePolicyForTest so that it needs neither
-// the router nor the database and does not edit route_policy_test.go. It holds
-// routePolicy's rows to capability.RouteCaps:
+// TestParity_RoutePolicyAgreesWithMatrix is the STATIC half only of the matrix's
+// first check, and does not yet deserve its name: it earns it when WP-H-b adds
+// the dynamic half (below) to this file or beside it. It is read through
+// server.RoutePolicyForTest so that it needs neither the router nor the
+// database and does not edit route_policy_test.go. What it holds:
 //
-//   - every row has a RouteCaps entry for its route;
+//   - every routePolicy row has a RouteCaps entry for its route;
 //   - a session row is one whose door the table lets no machine credential through,
 //     and a machine row one it does (capability.ReachOf);
 //   - a public row is called by the persona AnonymousAs says, a guest row by a guest;
@@ -20,13 +21,18 @@ import (
 //     for at least one (GET /me, which says who the caller is, the one exception),
 //     and a session, guest or public row asks for none.
 //
-// WP-H-b adds the other half in this file's place or beside it: it sends each
-// session row a machine caller of every scope and expects the first refusal of
-// the router's order (role 403 forbidden, then the group's scope 403
-// insufficient_scope, then 403 session_required), with at least one machine
-// caller reaching session_required wherever the group's scope can be minted, and
-// every row's KeyScopes answering 403 insufficient_scope to a key with none. It
-// needs the database harness and so is not here.
+// It does NOT hold that a door is the right one: the cells of a base key are
+// held to the router's role check by TestCapability_BaseDoorsAdmitWhatTheRouterAdmits
+// (package server), and nothing here sends a request. It sees a remap only when the
+// remap changes the class.
+//
+// WP-H-b adds the dynamic half: it sends each session row a machine caller of
+// every scope and expects the first refusal of the router's order (role 403
+// forbidden, then the group's scope 403 insufficient_scope, then 403
+// session_required), with at least one machine caller reaching session_required
+// wherever the group's scope can be minted, and every row's KeyScopes answering
+// 403 insufficient_scope to a key with none. It needs the database harness and
+// so is not here.
 func TestParity_RoutePolicyAgreesWithMatrix(t *testing.T) {
 	rows := server.RoutePolicyForTest()
 	if len(rows) == 0 {

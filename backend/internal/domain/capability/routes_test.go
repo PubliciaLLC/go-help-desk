@@ -1,7 +1,8 @@
 package capability_test
 
 import (
-	"sort"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -123,6 +124,9 @@ func TestReachOf(t *testing.T) {
 		{"GET /api/v1/admin/audit", capability.Reach{Session: true, Machine: true}},
 		// A variant is read by its own door cap.
 		{"POST /api/v1/tickets#phone", capability.Reach{Session: true, Machine: true}},
+		// A variant is no wider than its route: catalogue.items lets a guest and a
+		// caller with no credential in, and GET /tickets answers both 401.
+		{"GET /api/v1/tickets#?item_id=", capability.Reach{Session: true, Machine: true}},
 		// The guest form is called with no credential and read as the guest.
 		{"GET /api/v1/guest/fields", capability.Reach{Anonymous: true, Guest: true, Session: true, Machine: true}},
 	}
@@ -157,9 +161,15 @@ func reachableCell(c capability.Cell) bool {
 }
 
 // A declared exception names a real key, a capability that key exercises and a
-// persona; it says what the door answers and why.
+// persona; it says what the door answers, why, and when. The "when" is a state
+// some run of the matrix is in: a condition no profile and no base run satisfies
+// is an exception nobody can exercise.
 func TestCapability_ExceptionsNameRealCells(t *testing.T) {
 	require.NotEmpty(t, capability.Exceptions)
+	runs := []string{capability.BaseProfile}
+	for _, p := range capability.Profiles {
+		runs = append(runs, p.Name)
+	}
 	seen := map[string]bool{}
 	for _, e := range capability.Exceptions {
 		at := e.Route + " / " + string(e.Cap)
@@ -170,35 +180,36 @@ func TestCapability_ExceptionsNameRealCells(t *testing.T) {
 		require.NotEmpty(t, e.Answer, at)
 		require.Regexp(t, `^(2xx|[1-5][0-9][0-9](:[a-z_]+)?)$`, e.Answer, "%s: the golden's class spelling", at)
 		require.NotEmpty(t, strings.TrimSpace(e.Why), "%s: says why", at)
-		id := at + " / " + e.Persona.String() + "/" + string(rune('0'+boolInt(e.Machine)))
+		id := fmt.Sprintf("%s / %s / %s / machine=%v / %+v / %s", e.Route, e.Cap, e.Persona, e.Machine, e.When, e.Answer)
 		require.False(t, seen[id], "%s declared twice", id)
 		seen[id] = true
-	}
-}
 
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-// The profiles are the settings the matrix flips. Between them they open every
-// gate the table has, and each flips real settings.
-func TestCapability_ProfilesCoverEveryGate(t *testing.T) {
-	gates := map[string]bool{}
-	for _, rules := range capability.Rows() {
-		for _, r := range rules {
-			if r.Gate != "" {
-				gates[r.Gate] = true
+		// Some run puts some persona it is about in the state it names.
+		held := false
+		for _, run := range runs {
+			for p := capability.Anonymous; p <= capability.Admin; p++ {
+				held = held || e.Holds(run, p)
 			}
 		}
+		require.True(t, held, "%s: no run is in the state %+v; nothing can exercise this exception", at, e.When)
 	}
+	for _, q := range capability.Quirks {
+		caps, ok := capability.RouteCaps[q.Route]
+		require.True(t, ok, "quirk %s: not a route key", q.Route)
+		require.Contains(t, caps, q.Cap, "quirk %s: the key does not exercise %s", q.Route, q.Cap)
+		require.NotEmpty(t, strings.TrimSpace(q.Why), "quirk %s says why", q.Route)
+	}
+}
 
+// The profiles are the settings the matrix flips: each flips real settings and
+// says why. That every gate a cell carries is seen both open and closed by some
+// run is TestGateOpen_EveryGatedCellHasBothStates; that every flip a profile
+// makes is one GateOpen reports is TestGateOpen_ReportsEveryFlipAProfileMakes.
+func TestCapability_ProfilesFlipRealSettings(t *testing.T) {
 	names := map[string]bool{}
-	covered := map[string]string{}
 	for _, p := range capability.Profiles {
 		require.NotEmpty(t, p.Name)
+		require.NotEqual(t, capability.BaseProfile, p.Name, "the base is not a profile")
 		require.False(t, names[p.Name], "profile %s twice", p.Name)
 		names[p.Name] = true
 		require.NotEmpty(t, p.Sets, "%s flips something", p.Name)
@@ -207,26 +218,32 @@ func TestCapability_ProfilesCoverEveryGate(t *testing.T) {
 			_, ok := admin.Policy(key)
 			require.True(t, ok, "%s flips %q, which is not a setting", p.Name, key)
 			require.NotEmpty(t, value, "%s / %s", p.Name, key)
-		}
-		for _, g := range p.Gates {
-			require.True(t, gates[g], "%s claims %q, which no cell has as a gate", p.Name, g)
-			_, flips := p.Sets[g]
-			require.True(t, flips, "%s claims the gate %s and does not flip it", p.Name, g)
-			covered[g] = p.Name
+			require.True(t, json.Valid([]byte(value)), "%s / %s: %q is not the JSON PATCH /admin/settings takes", p.Name, key, value)
 		}
 	}
-	var missing []string
-	for g := range gates {
-		if covered[g] == "" {
-			missing = append(missing, g)
-		}
-	}
-	sort.Strings(missing)
-	require.Empty(t, missing, "gates no profile opens")
 
-	// The nine profiles the contract names, then the three it forgot (the staff
-	// sub-gates).
-	for _, n := range []string{"scope_on", "available_staff", "guests_on", "guests_attach", "guests_types_items", "users_items", "mcp_off", "sla_on", "reopen_staff"} {
-		require.True(t, names[n], "profile %s is H5.3's", n)
+	// The nine profiles the contract names, the three it forgot (the staff
+	// sub-gates) and the admin value of the reopen policy.
+	for _, n := range []string{"scope_on", "available_staff", "guests_on", "guests_attach", "guests_types_items", "users_items", "mcp_off", "sla_on", "reopen_staff", "reopen_admin", "history_on", "follow_audit_on", "staff_keys_on"} {
+		require.True(t, names[n], "profile %s", n)
 	}
+}
+
+// An Exception holds for the persona it names (EveryPersona: any) and where its
+// gates read as it says, in the run asked about, and nowhere else.
+func TestException_HoldsOnlyWhereItsConditionIs(t *testing.T) {
+	e := capability.Exception{Persona: capability.Staff, When: capability.Condition{
+		Gates: []capability.GateState{{Gate: "closed_reopen_policy", Open: false}}}}
+	require.True(t, e.Holds(capability.BaseProfile, capability.Staff))
+	require.False(t, e.Holds(capability.BaseProfile, capability.Admin), "another persona")
+	require.False(t, e.Holds("reopen_staff", capability.Staff), "the gate is open there")
+	require.True(t, e.Holds("reopen_admin", capability.Staff), "an administrators-only policy is closed to staff")
+
+	every := capability.Exception{Persona: capability.EveryPersona, When: capability.Condition{
+		Gates: []capability.GateState{{Gate: "mcp_enabled", Open: false}}}}
+	require.True(t, every.Holds("mcp_off", capability.Anonymous))
+	require.True(t, every.Holds("mcp_off", capability.Admin))
+	require.False(t, every.Holds(capability.BaseProfile, capability.Admin))
+
+	require.True(t, capability.Exception{Persona: capability.Guest}.Holds("guests_on", capability.Guest), "no condition holds always")
 }

@@ -77,10 +77,74 @@ func TestTwins_TheKnownDifferencesAreDeclared(t *testing.T) {
 		"add_reply/notify_customer",
 		"assign_ticket/answer",
 		"update_ticket_status/answer",
+		"list_categories/include_inactive",
+		"list_categories/shape",
+		"update_ticket_status/refusal words",
 	} {
 		require.Contains(t, declared, key)
 	}
 	require.Contains(t, declared["list_attachments/reputation"], "null")
 	require.Contains(t, declared["list_tickets/row keys"], "can_reopen")
 	require.Contains(t, declared["assign_ticket/answer"], "ValidatePatch")
+}
+
+func twinOf(t *testing.T, tool string) capability.Twin {
+	t.Helper()
+	for _, tw := range capability.Twins {
+		if tw.Tool == tool {
+			return tw
+		}
+	}
+	t.Fatalf("no twin for %s", tool)
+	return capability.Twin{}
+}
+
+// Review S4 (Opus), N5 and N6 (Fable): what the tools do that their twins' routes
+// do not, in the places the reviews found it.
+func TestTwins_TheReviewsFindingsAreDeclaredAndTheirRoutesExist(t *testing.T) {
+	// list_categories: REST gives staff the retired entries always and the tool
+	// only when it is asked for them; the tool answers the tree in one call.
+	cats := twinOf(t, "list_categories")
+	var inactive, shape string
+	for _, d := range cats.Differs {
+		switch d.What {
+		case "include_inactive":
+			inactive = d.Why
+		case "shape":
+			shape = d.Why
+		}
+	}
+	require.Contains(t, inactive, "include_inactive: true")
+	require.Contains(t, inactive, "staff")
+	require.Contains(t, shape, "nested")
+
+	// update_ticket_status is the tool for the status part of a patch, the
+	// resolve, the close and the reopen: their routes are its twins, and the one
+	// words difference is that it never asks ticket.close.
+	st := twinOf(t, "update_ticket_status")
+	for _, key := range []string{
+		"PATCH /api/v1/tickets/{id}#status",
+		"POST /api/v1/tickets/{id}/resolve", "POST /api/v1/tickets/{id}/close", "POST /api/v1/tickets/{id}/reopen",
+	} {
+		require.Contains(t, st.Routes, key)
+		_, ok := capability.RouteCaps[key]
+		require.True(t, ok, key)
+	}
+	var words string
+	for _, d := range st.Differs {
+		if d.What == "refusal words" {
+			words = d.Why
+		}
+	}
+	require.Contains(t, words, "ticket.close")
+	require.Contains(t, words, "only admins can close tickets")
+	require.Contains(t, words, "you do not have permission to perform this action")
+
+	// list_tickets has a twin key that exists: the list called the way the tool
+	// calls it, scope=visible.
+	lt := twinOf(t, "list_tickets")
+	require.Equal(t, []string{"GET /api/v1/tickets#?scope=visible"}, lt.Routes)
+	caps, ok := capability.RouteCaps[lt.Routes[0]]
+	require.True(t, ok)
+	require.Equal(t, capability.ListOwn, caps[0])
 }

@@ -42,11 +42,18 @@ const (
 	TicketTags              Cap = "ticket.tags"
 	TicketHistory           Cap = "ticket.history"
 	TicketAudit             Cap = "ticket.audit"
-	TicketFollowersRead     Cap = "ticket.followers.read"
-	TicketFollow            Cap = "ticket.follow"
-	TicketFollowersWrite    Cap = "ticket.followers.write"
-	TicketCannedResponses   Cap = "ticket.canned_responses"
-	TicketCCsAccountState   Cap = "ticket.ccs.account_state"
+	// TicketAuditDiff and TicketAuditFollow are what the audit feed carries, not
+	// who may open it: the field-level diff of an entry (staff, while
+	// staff_can_view_ticket_change_history is on) and the followed and unfollowed
+	// entries (staff, while staff_can_view_follow_audit is on). The feed's own door
+	// is TicketAudit, which reads no setting.
+	TicketAuditDiff       Cap = "ticket.audit.diff"
+	TicketAuditFollow     Cap = "ticket.audit.follow"
+	TicketFollowersRead   Cap = "ticket.followers.read"
+	TicketFollow          Cap = "ticket.follow"
+	TicketFollowersWrite  Cap = "ticket.followers.write"
+	TicketCannedResponses Cap = "ticket.canned_responses"
+	TicketCCsAccountState Cap = "ticket.ccs.account_state"
 
 	ListOwn             Cap = "list.own"
 	ListQueues          Cap = "list.queues"
