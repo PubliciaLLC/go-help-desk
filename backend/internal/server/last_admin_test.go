@@ -96,7 +96,7 @@ func loggedInAdmin(t *testing.T, h *harness) *session {
 // says — ./scripts/test-db.sh — and it runs.
 func requireSoleAdministrator(t *testing.T, h *harness) {
 	t.Helper()
-	staff, err := h.userSvc.ListAssignableStaff(context.Background())
+	staff, err := h.userSvc.ListStaffNames(context.Background())
 	require.NoError(t, err)
 
 	others := 0

@@ -378,3 +378,48 @@ func TestReplyLength_EveryWayIn(t *testing.T) {
 		require.False(t, isErr, text)
 	})
 }
+
+// TestTextFormatDefault_PerSurface holds the declared surface default (D9): the
+// same request with no format is stored as plain over REST and as markdown over
+// MCP, for a requester as for staff, because the tools tell the agent its text is
+// rendered as Markdown.
+func TestTextFormatDefault_PerSurface(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	for _, who := range []struct {
+		name, cred string
+		rest       func(path string, body map[string]any) *http.Response
+	}{
+		{"staff", h.apiKey, func(p string, b map[string]any) *http.Response { return h.do(t, http.MethodPost, p, b) }},
+		{"requester", h.asRequester, func(p string, b map[string]any) *http.Response { return h.doAsUser(t, http.MethodPost, p, b) }},
+	} {
+		t.Run(who.name, func(t *testing.T) {
+			c := mcpTransports[0].open(t, h, who.cred)
+			body := map[string]any{"subject": "s", "description": "**d**", "category_id": h.catID.String()}
+
+			res := who.rest("/api/v1/tickets", body)
+			require.Equal(t, http.StatusCreated, res.StatusCode)
+			var created struct{ ID uuid.UUID }
+			require.NoError(t, json.Unmarshal([]byte(readBody(t, res)), &created))
+			stored, err := h.ticketSvc.GetByID(ctx, created.ID)
+			require.NoError(t, err)
+			require.Equal(t, ticket.TextFormatPlain, stored.DescriptionFormat, "REST")
+
+			stored, err = h.ticketSvc.GetByID(ctx, idOf(t, mcpJSON(t, c, "create_ticket", body)))
+			require.NoError(t, err)
+			require.Equal(t, ticket.TextFormatMarkdown, stored.DescriptionFormat, "MCP")
+
+			tk := reporterOpenTicket(t, h)
+			res = who.rest("/api/v1/tickets/"+tk.ID.String()+"/replies", map[string]any{"body": "**b**"})
+			require.Equal(t, http.StatusCreated, res.StatusCode)
+			mcpJSON(t, c, "add_reply", map[string]any{"ticket_id": tk.ID.String(), "body": "**b**"})
+			replies, err := h.ticketSvc.ListReplies(ctx, tk.ID)
+			require.NoError(t, err)
+			require.Len(t, replies, 2)
+			require.Equal(t, ticket.TextFormatPlain, replies[0].BodyFormat, "REST")
+			require.Equal(t, ticket.TextFormatMarkdown, replies[1].BodyFormat, "MCP")
+		})
+	}
+}

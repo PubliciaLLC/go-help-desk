@@ -2,30 +2,34 @@ package server_test
 
 import (
 	"context"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
-// add_reply used to pass a constant 7 as the reopen window. A staff reply never
-// consults it today, so the constant was harmless and invisible, and it would
-// have become a silent disagreement with the setting the moment anything did.
-// The tool now asks the setting each call, as the REST reply handler does.
+// A requester's reply on a Resolved ticket reopens it only inside the reopen
+// window, and the window is the setting, read by the reply door as REST's reply
+// handler reads it. MCP passed a constant 7 and then asked a function of its own;
+// it asks nothing now (F1).
 func TestMCP_AddReplyReadsTheReopenWindowSetting(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	tk := reporterOpenTicket(t, h)
+	c := mcpTransports[0].open(t, h, h.asRequester)
+	ctx := context.Background()
 
-	var asked atomic.Int32
-	m := mcp.New(h.ticketSvc, nil, h.srv, h.categorySvc, h.srv, h.srv).
-		WithReopenWindowDays(func(context.Context) int { asked.Add(1); return 3 })
-	c := openMCPOn(t, h, h.apiKey, m)
-	defer c.closeBody()
+	inside := reporterOpenTicket(t, h)
+	resolveAsAdmin(t, h, inside.ID.String())
+	require.NoError(t, h.adminSvc.SetInt(ctx, admin.KeyReopenWindowDays, 7))
+	mcpJSON(t, c, "add_reply", map[string]any{"ticket_id": inside.ID.String(), "body": "inside the window"})
+	require.NotEqual(t, ticket.StatusNameResolved, statusOf(t, h, inside.ID), "reopened")
 
-	got := c.call(t, "add_reply", map[string]any{"ticket_id": tk.ID.String(), "body": "looking into it"})
-	require.NotContains(t, got, `"isError":true`, got)
-	require.Equal(t, int32(1), asked.Load(), "add_reply must read the reopen window from the setting")
+	outside := reporterOpenTicket(t, h)
+	resolveAsAdmin(t, h, outside.ID.String())
+	require.NoError(t, h.adminSvc.SetInt(ctx, admin.KeyReopenWindowDays, 0))
+	got := mcpRefused(t, c, "add_reply", map[string]any{"ticket_id": outside.ID.String(), "body": "too late"})
+	require.Equal(t, ticket.ErrReopenWindowClosed.Error(), got)
+	require.Equal(t, ticket.StatusNameResolved, statusOf(t, h, outside.ID))
 }

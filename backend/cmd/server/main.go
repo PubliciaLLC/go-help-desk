@@ -512,13 +512,12 @@ func run() error {
 	}
 
 	// ── MCP server (mounted under /mcp) ───────────────────────────────────────
-	// srv supplies the visibility rule: MCP applies the same authority model as
-	// the REST API rather than a second copy of it.
-	// The last srv is the routing rule, the same one REST uses (Server.Routing).
-	mcpSrv := mcp.New(ticketSvc, adminSvc.TicketPrefix, srv, categorySvc, srv, srv).
-		WithReopenWindowDays(adminSvc.ReopenWindowDays).
-		WithCustomFields(customFieldSvc).
-		WithSLAEnabled(adminSvc.SLAEnabled)
+	// srv supplies the doors (create, reply, follow-up, list, view): the tools
+	// call the functions REST's handlers call, so MCP applies the same rules as the
+	// REST API rather than a second copy of them. The prefix, on-behalf and
+	// routing arguments are the doors' now and are not passed.
+	mcpSrv := mcp.New(ticketSvc, nil, srv, categorySvc, nil, nil).
+		WithCustomFields(customFieldSvc)
 
 	mux := http.NewServeMux()
 	// Wrapped, never bare: Handler() authenticates nothing on its own, and this

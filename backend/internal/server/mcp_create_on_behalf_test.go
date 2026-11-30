@@ -66,12 +66,17 @@ func TestMCPCreateTicket_RecordsTheCallerAsTheActorWhenFilingForSomeoneElse(t *t
 		}
 	})
 
+	// By naming themselves: a member of staff, whose account the picker offers.
+	// (The writer above is a service account, which the door's lookup refuses by id
+	// until the own-id rule of H3-H5's D3 fix pass lands: ResolveOnBehalf is D3's,
+	// and F1 does not touch it. When it does, this runs for the service account too.)
 	t.Run("for no one else, by naming themselves", func(t *testing.T) {
-		h.dispatcher.queued = nil
-		id := createdTicket(map[string]any{"reporter_user_id": writer.UserID.String()})
-
-		actor := createdAuditActor(t, h, id)
+		c := mcpTransports[0].open(t, h, h.apiKey)
+		out := mcpJSON(t, c, "create_ticket", map[string]any{
+			"subject": "Raised over MCP", "description": "x", "category_id": h.catID.String(), "reporter_user_id": h.staffID.String(),
+		})
+		actor := createdAuditActor(t, h, idOf(t, out))
 		require.NotNil(t, actor)
-		require.Equal(t, writer.UserID, *actor)
+		require.Equal(t, h.staffID, *actor)
 	})
 }

@@ -92,15 +92,12 @@ import (
 // request that came from another origin: see originGuard.
 //
 // It authenticates; it does not authorise. Every signed-in role is admitted,
-// including RoleUser, and what a caller may then DO is decided per tool in
-// internal/mcp: write tools require staff, and reads are filtered through the
-// Authorizer this Server implements.
-//
-// That split is deliberate. This surface was originally narrowed to staff and
-// admin because duplicating the REST API's per-handler scoping here is how the
-// two drifted apart in the first place. Nothing is duplicated now — internal/mcp
-// consumes CanViewTicket and TicketVisibility rather than reimplementing them,
-// so there is one rule with two callers instead of two rules.
+// including RoleUser, and what a caller may then DO is decided by the viewer the
+// chain builds (ProtectMCP installs BuildViewer innermost) and by the doors
+// internal/mcp calls: Server.CreateTicket, AddReply, CreateFollowUp, ListTickets
+// and TicketView, the functions REST's handlers call too, and ticket.CanView for
+// the tools that name one ticket. Nothing is duplicated, so there is one rule with
+// two callers instead of two rules.
 //
 // RequireMFA is included for parity with ticketRouter — MCP must not be a way
 // to bypass a TOTP challenge. Machine credentials are unaffected: the API-key
@@ -110,10 +107,10 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	// RequireMFA. Reversed, a caller with no credentials at all is told
 	// "MFA verification required" (403) instead of "authentication required"
 	// (401), which is both wrong and a confusing thing to debug.
-	// Reporting users are admitted so they can read their own tickets. The
-	// transport no longer decides what a caller may do — every tool gates its
-	// own writes on requireStaff and filters its own reads through the
-	// Authorizer. Widening here without those checks would re-open
+	// Reporting users are admitted: they file, reply, follow up and read their own
+	// tickets over MCP as they do on the web (1.3.0). The transport does not decide
+	// what a caller may do: the tools ask the capability table and the doors, with
+	// the viewer this chain built. Widening here without those checks would re-open
 	// GHSA-2x4f-j4jv-m2cm to a lesser degree.
 	//
 	// ActorLimit is next to innermost: after RequireMFA, so a session that has
@@ -969,25 +966,6 @@ func (s *Server) handleListPublicCategories(w http.ResponseWriter, r *http.Reque
 // a group where no viewer is built. Everything else reads Viewer.Levels.
 func (s *Server) levelsOf(ctx context.Context, who catalogue.Who) catalogue.Levels {
 	return catalogue.VisibleLevels(ctx, s.adminSvc, who)
-}
-
-// levelsOfActor is the same for a caller that is already an actor: an API key
-// or OAuth client carries its owner's role, so it sees what that person's
-// session sees. A nil actor is nobody (Unknown, which sees nothing below the
-// category). To be removed with its last caller (handlers moved onto the viewer
-// by B, C and D; the MCP tools by F1).
-func (s *Server) levelsOfActor(ctx context.Context, a *authmw.Actor) catalogue.Levels {
-	if a == nil {
-		return s.levelsOf(ctx, catalogue.Unknown)
-	}
-	return s.levelsOf(ctx, catalogue.WhoOfRole(a.Role))
-}
-
-// VisibleLevels is which levels of the classification the actor may see: the one
-// policy, for the actor's role (mcp.Authorizer). A machine credential's role is
-// its owner's. Removed by F1 with the Authorizer interface.
-func (s *Server) VisibleLevels(ctx context.Context, a *authmw.Actor) catalogue.Levels {
-	return s.levelsOfActor(ctx, a)
 }
 
 // handleListPublicTypes returns the types of a category the caller may see.

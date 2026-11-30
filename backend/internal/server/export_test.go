@@ -16,6 +16,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
@@ -251,4 +252,37 @@ func RoutePolicyForTest() []RoutePolicyRow {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
+}
+
+// ViewerOf is the viewer of an actor, for the tests that need one outside a
+// request: the context's own when it carries one built for this account, else a
+// fresh build. Production code no longer asks (the MCP tools read the viewer
+// ProtectMCP planted; every other caller reads the request's).
+func (s *Server) ViewerOf(ctx context.Context, a *authmw.Actor) (viewer.Viewer, error) {
+	if a == nil {
+		return s.buildViewer(ctx, nil)
+	}
+	if v, ok := authmw.ViewerFrom(ctx); ok && v.UserID == a.UserID &&
+		v.Kind == viewer.KindOfRole(a.Role, a.MFAPassed && !a.MustChangePassword) {
+		return v, nil
+	}
+	return s.buildViewer(ctx, a)
+}
+
+// CanViewTicket and TicketVisibility are the two questions a viewer answers about
+// tickets, asked of an actor's viewer, so a test can hold them to each other.
+func (s *Server) CanViewTicket(ctx context.Context, a *authmw.Actor, t ticket.Ticket) (bool, error) {
+	v, err := s.ViewerOf(ctx, a)
+	if err != nil {
+		return false, err
+	}
+	return ticket.CanView(t, v), nil
+}
+
+func (s *Server) TicketVisibility(ctx context.Context, a *authmw.Actor) (ticket.Visibility, error) {
+	v, err := s.ViewerOf(ctx, a)
+	if err != nil {
+		return ticket.VisibilityReporter, err
+	}
+	return ticket.TicketVisibility(v), nil
 }
