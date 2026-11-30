@@ -33,7 +33,9 @@ func TestParityClassify(t *testing.T) {
 		{"redirect", 302, nil, "3xx", true},
 		{"bad request carries its code", 400, envelope("bad_request"), "400:bad_request", true},
 		{"unknown field", 400, envelope("unknown_field"), "400:unknown_field", true},
-		{"401 has no code in the class", 401, envelope("unauthorized"), "401", true},
+		{"401 carries its code (R.16: the router's unauthorized and a sign-in route's own answer differ)", 401, envelope("unauthorized"), "401:unauthorized", true},
+		{"401 invalid_credentials is not unauthorized", 401, envelope("invalid_credentials"), "401:invalid_credentials", true},
+		{"a 401 with no envelope cannot be classified", 401, []byte("nope"), "401:?", false},
 		{"403 carries its code", 403, envelope("forbidden"), "403:forbidden", true},
 		{"403 session_required", 403, envelope("session_required"), "403:session_required", true},
 		{"404 not_found", 404, envelope("not_found"), "404:not_found", true},
@@ -58,6 +60,15 @@ func TestParityClassify(t *testing.T) {
 			require.Equal(t, tc.want, got)
 			require.Equal(t, tc.wantOK, ok)
 		})
+	}
+}
+
+func TestParityStatusClass(t *testing.T) {
+	for in, want := range map[string]string{
+		"401:unauthorized": "401", "401:invalid_client": "401", "401:?": "401:?", "401": "401",
+		"403:forbidden": "403:forbidden", "2xx": "2xx", "404:not_found": "404:not_found",
+	} {
+		require.Equal(t, want, parityStatusClass(in), in)
 	}
 }
 

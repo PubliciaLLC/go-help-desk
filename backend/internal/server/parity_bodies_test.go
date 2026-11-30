@@ -2,15 +2,27 @@ package server_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"mime/multipart"
+	"net/http"
 	"sort"
 	"strings"
+	"sync"
+	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // The request each RouteCaps key is sent (DESIGN H5.3, "each variant has a body
@@ -290,13 +302,18 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 		return parityBody{Body: map[string]any{"name": "Parity new field", "field_type": "text"}}
 	},
 	"PUT /api/v1/admin/custom-fields/order": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"field_def_ids": []string{idStr(fx.catFld.ID), idStr(fx.typeField.ID), idStr(fx.itemField.ID)}}}
+		ids := []string{}
+		for _, id := range parityExtrasOf(fx).fieldOrder {
+			ids = append(ids, idStr(id))
+		}
+		return parityBody{Body: map[string]any{"field_def_ids": ids}}
 	},
 	"PATCH /api/v1/admin/custom-fields/{id}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"name": "Renamed field"}}
 	},
 	"PUT /api/v1/admin/email-templates/{name}": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"subject": "Parity subject", "body": "Parity body"}}
+		x := parityExtrasOf(fx)
+		return parityBody{Body: map[string]any{"subject": x.tplSubject, "body": x.tplBody}}
 	},
 	"POST /api/v1/admin/email-templates/{name}/preview": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"subject": "Parity subject", "body": "Parity body"}}
@@ -358,6 +375,20 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	},
 	"PATCH /api/v1/admin/webhooks/{id}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"enabled": false}}
+	},
+}
+
+// parityOutBodies is the body a key is sent when the caller is staff@out, whose
+// ticket (tkOut) is in General and so has other fields than the in-scope one.
+var parityOutBodies = map[string]func(fx *parityFixture) parityBody{
+	"PUT /api/v1/tickets/{id}/custom-fields": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{idStr(parityExtrasOf(fx).outField.ID): "G-1"}}
+	},
+	"PUT /api/v1/tickets/{id}/custom-fields#form_field": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{idStr(parityExtrasOf(fx).outField.ID): "G-2"}}
+	},
+	"PUT /api/v1/tickets/{id}/custom-fields#hidden_field": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{idStr(parityExtrasOf(fx).outField.ID): "G-3"}}
 	},
 }
 
@@ -430,7 +461,11 @@ func parityBuild(key string, c parityCaller, fx *parityFixture) parityReq {
 	if strings.HasPrefix(variant, "?") {
 		query = variant[1:]
 	}
-	if f, ok := parityBodies[key]; ok {
+	f, ok := parityBodies[key]
+	if g, out := parityOutBodies[key]; out && c.Out {
+		f, ok = g, true
+	}
+	if ok {
 		b := f(fx)
 		pr.Body, pr.Raw, pr.ContentType = b.Body, b.Raw, b.ContentType
 		if b.Query != "" {
@@ -451,6 +486,8 @@ func parityBuild(key string, c parityCaller, fx *parityFixture) parityReq {
 func parityTicket(route string, c parityCaller, fx *parityFixture) uuid.UUID {
 	closed := strings.HasSuffix(route, "/reopen") || strings.HasSuffix(route, "/follow-up")
 	switch {
+	case c.Out && closed:
+		return parityExtrasOf(fx).tkOutClosed
 	case c.Out:
 		return fx.tkOut
 	case c.ID == "oauth_user_role" && closed:
@@ -466,6 +503,25 @@ func parityTicket(route string, c parityCaller, fx *parityFixture) uuid.UUID {
 // parityParam is the value of one path parameter: the name says which, and for
 // {id} the segment before it says what it is the id of.
 func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) string {
+	x := parityExtrasOf(fx)
+	// The three deletes of the choice tree are sent what nothing uses (a delete of
+	// an entry a ticket points at is 409 in_use, which is the cell's business no
+	// more than a body fault is): an empty category; a type with nothing under it;
+	// an item.
+	switch route {
+	case "DELETE /api/v1/admin/categories/{id}":
+		if name == "id" {
+			return idStr(x.emptyCat)
+		}
+	case "DELETE /api/v1/admin/categories/{id}/types/{typeId}":
+		return idStr(map[string]uuid.UUID{"id": x.spareCat, "typeId": x.emptyType}[name])
+	case "DELETE /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}":
+		return idStr(map[string]uuid.UUID{"id": x.spareCat, "typeId": x.spareType, "itemId": x.spareItem}[name])
+	case "DELETE /api/v1/admin/sla/policies/{id}":
+		return idStr(x.spareSLA)
+	case "DELETE /api/v1/me/api-keys/{id}":
+		return idStr(x.ownKey[parityAccountOf(c, fx)])
+	}
 	switch name {
 	case "typeId":
 		return idStr(fx.tree.typ)
@@ -480,6 +536,12 @@ func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) st
 		}
 		return idStr(fx.catAssign)
 	case "attachId":
+		switch {
+		case c.Out:
+			return idStr(x.outAttach)
+		case c.ID == "oauth_user_role":
+			return idStr(x.svcAttach)
+		}
 		return idStr(fx.attach)
 	case "targetId":
 		return idStr(fx.tkLink)
@@ -492,8 +554,10 @@ func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) st
 			return idStr(fx.staffID) // a member of the group
 		}
 		return idStr(fx.adminID) // an account that may follow a ticket
-	case "credId", "delivery":
-		return "00000000-0000-4000-8000-0000000000c1"
+	case "credId":
+		return idStr(x.passkey)
+	case "delivery":
+		return idStr(x.delivery)
 	case "name":
 		return fx.template
 	case "file":
@@ -513,6 +577,9 @@ func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) st
 	case "canned-responses":
 		return idStr(fx.canned)
 	case "api-keys":
+		if id, ok := x.callerKey[c.ID]; ok {
+			return idStr(id) // a machine credential may revoke only itself
+		}
 		return idStr(fx.keyID)
 	case "oauth-clients":
 		return idStr(fx.clientRow)
@@ -536,4 +603,313 @@ func parityRouteKeys() []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// ---- Is a 4xx the matrix's answer, or the body's fault? ----------------------
+
+// parityOfRouteClass is whether the caller is one the route is made for, so that
+// its answer is the handler's and not the router's refusal of a caller of another
+// class: a guest link on a session route, a key without the scope, a dead key, a
+// half-signed-in session and a machine credential on a session-only route are
+// answered before any handler reads the body.
+func parityOfRouteClass(c parityCaller, key, profile string) bool {
+	route, _ := capability.SplitKey(key)
+	switch parityRouteClass[route] {
+	case "guest":
+		return c.Persona == capability.Guest
+	case "public":
+		return true
+	}
+	switch {
+	case c.ID == "half", c.Kind == "disabled_key", c.Kind == "demoted_key":
+		return false
+	case c.Persona == capability.Anonymous || c.Persona == capability.Guest:
+		return parityCatalogue(route) && capability.GateOpen(profile, "guest_submission_enabled", c.Persona)
+	case (c.Kind == "key" || c.Kind == "demoted_admin_key") && !parityKeyHolds(c.Scopes, parityKeyScopes[route]):
+		return false
+	case parityRouteClass[route] == "session" && c.Machine:
+		return false
+	}
+	return true
+}
+
+// parityDeclared is a 4xx answer to a caller the cell lets through that is the
+// right answer: the request is meant to be refused for its input or its object, or
+// the object it names cannot be in a fixture, and the route says so.
+type parityDeclared struct {
+	Class, Why string
+	For        func(c parityCaller) bool // nil: every caller
+}
+
+// parityDeclaredAnswers is every such answer, by key. A 400, 404, 409, 415 or 422 to
+// a caller of the route's class whom the cell lets through, that is not here and is
+// not an Exception of the table, is the body's fault: the matrix has asked the route
+// something it cannot answer, and the row says nothing about the cell. Each entry is
+// held to a row that answers it (TestParityBodies_EveryDeclaredAnswerIsGiven), so
+// the list cannot outlive its reason.
+var parityDeclaredAnswers = map[string][]parityDeclared{
+	// ---- Requests that are meant to be refused for their input.
+	"GET /api/v1/tickets#?limit=0": {{Class: "400:invalid_limit",
+		Why: "a page size of zero is no page size: the paging rule refuses it (§13 DC1) for every caller the list lets in"}},
+	"GET /api/v1/admin/audit#?via=bogus": {{Class: "400:bad_request",
+		Why: "via names no provenance (R.12): the variant exists to show the filter is refused, with 400, not ignored"}},
+	"GET /api/v1/admin/audit#?credential_id=x": {{Class: "400:bad_request",
+		Why: "credential_id is not an id (R.12): the variant exists to show the filter is refused, with 400, not ignored"}},
+	"PUT /api/v1/tickets/{id}/custom-fields#non_field": {{Class: "400:bad_request",
+		Why: "the variant writes a field that is not on the ticket's form: ValuesFor/CanEditValue refuse it, which is what the variant is for (R.15)"}},
+
+	// ---- Routes whose body is a one-time secret the matrix cannot hold: a token
+	// mailed once, a code from an authenticator, a WebAuthn ceremony. The route's
+	// answer to a caller it lets in, with a token or a code that is not one, is the
+	// refusal named; the success path is pinned by the route's own tests
+	// (handler_password_reset_test.go, handler_signup_test.go, handler_mfa_*_test.go,
+	// handler_passkey*_test.go).
+	"POST /api/v1/auth/reset-password": {{Class: "422:token_invalid",
+		Why: "the link is 256 random bits mailed once (handler_password_reset.go); the matrix sends a token that is not one"}},
+	"GET /api/v1/auth/verify-email": {{Class: "422:token_invalid",
+		Why: "the verification link is a token mailed once; the matrix sends one that is not"}},
+	"POST /api/v1/auth/verify-email": {{Class: "422:token_invalid",
+		Why: "the verification link is a token mailed once; the matrix sends one that is not"}},
+	"POST /api/v1/me/mfa/enroll/confirm": {{Class: "400:invalid_code",
+		Why: "the code comes from an authenticator holding the secret enrol minted; a row cannot enrol and then confirm, and a code of 000000 is not one"}},
+	"POST /api/v1/me/passkeys/register/finish": {{Class: "400:no_challenge",
+		Why: "finish answers the ceremony register/start opened, which a row cannot hold; with none open the route says so"}},
+	"POST /api/v1/auth/local/passkey/start": {{Class: "400:no_passkey",
+		Why: "the account holds no passkey to be challenged with (a passkey on a fixture account changes how every session of it is treated, so none is held)"}},
+	"POST /api/v1/auth/local/passkey/finish": {{Class: "400:no_challenge",
+		Why: "finish answers the challenge start opened, which a row cannot hold"}},
+
+	// ---- Routes whose object cannot be in the fixture.
+	"POST /api/v1/setup": {{Class: "409:already_configured",
+		Why: "setup answers 409 once any user exists (H5.1: an object-state check, not a setting); the harness has users"}},
+	"PATCH /api/v1/admin/plugins/{id}": {{Class: "404:not_found",
+		Why: "plugin upload answers 501 (not built), so no plugin can exist to patch: 404 is the only answer there is"}},
+	"DELETE /api/v1/me/passkeys/{id}": {{Class: "404:not_found",
+		Why: "a passkey on a fixture account changes how every session of it is treated (a session that has not proved the key is refused the removal), so none is held; the route says there is no such passkey on the account"}},
+	"DELETE /api/v1/me/api-keys/{id}": {{Class: "404:not_found", For: func(c parityCaller) bool { return c.Role == user.RoleUser },
+		Why: "a requester cannot own an API key (creation refuses it), so there is none for them to revoke"}},
+}
+
+// parityOutOfGroup is whether the caller is a staff account that is in none of
+// the fixture's groups, so that scope enforcement puts every ticket out of its
+// reach: staff@out is sent to the ticket that is out of the group's scope, and the
+// demoted administrator's key belongs to an account no group has.
+func parityOutOfGroup(c parityCaller) bool { return c.Out || c.ID == "demoted_admin_key" }
+
+// parityBodyFaultStatuses are the statuses that, to a caller the cell lets
+// through, say the request was wrong or its object was not there.
+var parityBodyFaultStatuses = map[string]bool{"400": true, "404": true, "409": true, "415": true, "422": true}
+
+// parityBodyFault is what is wrong with a row whose answer is a 4xx of
+// parityBodyFaultStatuses to a caller of the route's class whom the cell lets
+// through: the request the matrix sent is not one the route can take, so the row
+// says nothing about the cell. An answer the table declares (an Exception) or
+// this file declares (parityDeclaredAnswers) is not a fault. A caller sent to a
+// ticket it may not open, in the run that enforces scope, is told 404 by the
+// router, and that is the cell's answer, not a fault.
+func parityBodyFault(c parityCaller, key, profile, class string) []string {
+	status, _, _ := strings.Cut(class, ":")
+	if !parityBodyFaultStatuses[status] {
+		return nil
+	}
+	if !parityOfRouteClass(c, key, profile) {
+		return nil
+	}
+	if parityOutOfGroup(c) && profile == "scope_on" && capability.ObjectChecked(key) {
+		return nil
+	}
+	route, variant := capability.SplitKey(key)
+	persona := c.Persona
+	if p, ok := capability.AnonymousAs[route]; ok {
+		persona = p
+	}
+	rules, ok := parityCells(key, route, variant, persona)
+	if !ok || parityState(rules, profile, persona, c.Machine) != "open" {
+		return nil // a refusing or closed cell has its own guard
+	}
+	for _, e := range capability.Exceptions {
+		if e.Route == key && e.Answer == class && e.Holds(profile, persona) && (!e.Machine || c.Machine) {
+			return nil
+		}
+	}
+	for _, d := range parityDeclaredAnswers[key] {
+		if d.Class == class && (d.For == nil || d.For(c)) {
+			return nil
+		}
+	}
+	return []string{fmt.Sprintf("%s, whom the cell lets through, was answered %s: the request the matrix sends %s is not one the route accepts", c.ID, class, key)}
+}
+
+// ---- Objects the requests need that step 1's fixture does not hold -------------
+
+// parityExtras is what step 2a's review added to the fixture, each for a route
+// that answered a 4xx for lack of an object and not for the cell:
+//
+//   - the deletes of the choice tree: an empty category, a type with nothing
+//     under it, an item, and an SLA policy no ticket has (the fixture's own are
+//     what tickets point at, so deleting them is 409 *_in_use);
+//   - a key of the caller's own account, for DELETE /me/api-keys/{id} (a caller's
+//     own key is the only one that route can revoke);
+//   - a passkey of Canary Otherperson (nobody signs in as them), for
+//     DELETE /admin/users/{id}/passkeys/{credId};
+//   - a delivery of the fixture's webhook, for the redeliver route;
+//   - a field assigned to General, so that the ticket staff@out is sent to (it is
+//     in General) has a field to write;
+//   - the order of every field definition and the first email template's own text,
+//     so that the reorder and the template save are bodies the routes accept.
+//
+// It lives beside the fixture and not in it (parity_harness_test.go is step 1's):
+// newParityMatrixEnv adds it. A fixture without it answers those routes 404 or 409.
+type parityExtras struct {
+	emptyCat, spareCat, spareType, emptyType, spareItem uuid.UUID
+	spareSLA                                            uuid.UUID
+	ownKey                                              map[uuid.UUID]uuid.UUID // account -> a key it owns
+	callerKey                                           map[string]uuid.UUID    // key caller -> the key it is (a machine credential may revoke only itself)
+	passkey, delivery                                   uuid.UUID
+	outField                                            customfield.FieldDef
+	tkOutClosed                                         uuid.UUID // a Closed ticket out of scope, for staff@out's reopen and follow-up
+	outAttach, svcAttach                                uuid.UUID // an attachment on tkOut and on the requester-role client's own ticket
+	fieldOrder                                          []uuid.UUID
+	tplSubject, tplBody                                 string
+}
+
+var parityExtrasByFixture sync.Map // *parityFixture -> *parityExtras
+
+// parityExtrasOf is the fixture's extras; a fixture that has none gets the zero
+// ones, whose ids are nil (so a request names nothing and the route says 404).
+func parityExtrasOf(fx *parityFixture) *parityExtras {
+	if v, ok := parityExtrasByFixture.Load(fx); ok {
+		return v.(*parityExtras)
+	}
+	return &parityExtras{ownKey: map[uuid.UUID]uuid.UUID{}}
+}
+
+// parityAccountOf is the account a session caller acts as, by its role.
+func parityAccountOf(c parityCaller, fx *parityFixture) uuid.UUID {
+	switch c.Role {
+	case user.RoleAdmin:
+		return fx.adminID
+	case user.RoleStaff:
+		return fx.staffID
+	}
+	return fx.reqID
+}
+
+// newParityMatrixEnv is newParityEnv with the extras: the environment the REST
+// matrix and the guards that read its answers run on.
+func newParityMatrixEnv(t *testing.T) (*parityEnv, func()) {
+	t.Helper()
+	e, cleanup := newParityEnv(t)
+	parityAddExtras(e)
+	return e, func() { parityExtrasByFixture.Delete(e.fx); cleanup() }
+}
+
+func parityAddExtras(e *parityEnv) {
+	t, h, fx, ctx := e.t, e.h, e.fx, context.Background()
+	t.Helper()
+	x := &parityExtras{ownKey: map[uuid.UUID]uuid.UUID{}, callerKey: map[string]uuid.UUID{}}
+
+	cat := func(name string, order int) uuid.UUID {
+		c, err := h.categorySvc.CreateCategory(ctx, name, order)
+		require.NoError(t, err)
+		return c.ID
+	}
+	typ := func(cat uuid.UUID, name string) uuid.UUID {
+		ty, err := h.categorySvc.CreateType(ctx, cat, name, 1)
+		require.NoError(t, err)
+		return ty.ID
+	}
+	x.emptyCat = cat("Parity empty category", 92)
+	x.spareCat = cat("Parity spare category", 93)
+	x.spareType = typ(x.spareCat, "Parity spare type")
+	x.emptyType = typ(x.spareCat, "Parity empty type")
+	it, err := h.categorySvc.CreateItem(ctx, x.spareType, "Parity spare item", 1)
+	require.NoError(t, err)
+	x.spareItem = it.ID
+
+	res := h.doSession(t, h.session(t, asAdmin), http.MethodPost, "/api/v1/admin/sla/policies",
+		map[string]any{"name": "Parity spare SLA", "response_target_min": 60, "resolution_target_min": 480})
+	var pol struct {
+		ID uuid.UUID `json:"id"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&pol))
+	res.Body.Close()
+	require.Equal(t, http.StatusCreated, res.StatusCode)
+	x.spareSLA = pol.ID
+
+	// A key each of the two accounts that may own one already owns: the staff
+	// member's is the harness's (the fixture's keyID), the administrator's the
+	// first the 24 credentials left them. The administrator is at the cap of 25
+	// keys, so the matrix cannot add one (POST /me/api-keys would answer 409
+	// too_many_keys). A requester cannot own a key, so there is none for them.
+	x.ownKey[fx.staffID] = fx.keyID
+	keys, err := h.authStore.ListByUser(ctx, fx.adminID)
+	require.NoError(t, err)
+	require.NotEmpty(t, keys)
+	x.ownKey[fx.adminID] = keys[0].ID
+
+	for _, c := range parityCallers() {
+		if c.Kind != "key" {
+			continue
+		}
+		owned, err := h.authStore.ListByUser(ctx, e.owner[c.ID])
+		require.NoError(t, err)
+		for _, k := range owned {
+			if k.Name == "parity" && fmt.Sprint(k.Scopes) == fmt.Sprint(c.Scopes) {
+				x.callerKey[c.ID] = k.ID
+			}
+		}
+		require.NotEqual(t, uuid.Nil, x.callerKey[c.ID], "the key of %s", c.ID)
+	}
+
+	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(fx.otherUser.ID, "parity-other-key")))
+	creds, err := h.passkeyStore.ListByUser(ctx, fx.otherUser.ID)
+	require.NoError(t, err)
+	require.Len(t, creds, 1)
+	x.passkey = creds[0].ID
+
+	x.delivery = uuid.New()
+	require.NoError(t, h.authStore.RecordWebhookAttempt(ctx, authstore.WebhookAttempt{
+		DeliveryID: x.delivery, HookID: fx.hook, EventType: "ticket.created",
+		Event:  []byte(`{"Type":"ticket.created","Payload":{},"webhook_id":"` + fx.hook.String() + `"}`),
+		Result: authstore.WebhookDelivery{At: time.Now().UTC(), Status: 200},
+	}))
+
+	x.tkOutClosed = fx.file(t, h, "Closed, and not the staff member's business", fx.otherUser.ID, h.catID, nil, nil)
+	require.NoError(t, h.ticketSvc.Close(ctx, x.tkOutClosed, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
+	attach := func(tk uuid.UUID) uuid.UUID {
+		up := uploadAttachmentAs(t, h, h.apiKey, idStr(tk), "notes.txt", []byte("parity attachment"))
+		var a struct {
+			ID uuid.UUID `json:"id"`
+		}
+		require.Equal(t, http.StatusCreated, up.StatusCode)
+		require.NoError(t, json.NewDecoder(up.Body).Decode(&a))
+		up.Body.Close()
+		return a.ID
+	}
+	x.outAttach, x.svcAttach = attach(fx.tkOut), attach(fx.tkSvc)
+
+	x.outField = h.mkField(t, "Parity General field", customfield.FieldTypeText, nil, 5)
+	h.attach(t, x.outField, customfield.CategoryScope, h.catID, 1)
+
+	defs, err := h.customFieldSvc.ListFieldDefs(ctx)
+	require.NoError(t, err)
+	for _, d := range defs {
+		x.fieldOrder = append(x.fieldOrder, d.ID)
+	}
+
+	res = h.doSession(t, h.session(t, asAdmin), http.MethodGet, "/api/v1/admin/email-templates/"+fx.template, nil)
+	var tpl struct {
+		Subject string `json:"subject"`
+		Body    string `json:"body"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&tpl))
+	res.Body.Close()
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	x.tplSubject, x.tplBody = tpl.Subject, tpl.Body
+
+	parityExtrasByFixture.Store(fx, x)
+	// The uploads above are files the savepoints cannot take back and the runner
+	// would delete after the first row: they are part of the fixture now.
+	e.disk = snapshotParityDisk(t, h.attachDir)
 }
