@@ -3963,10 +3963,13 @@ paths:
       summary: List accounts for the assignee picker.
       description: |
         Staff and administrators only (second factor required).
-        Returns every account that is not deleted, with its id, display name and an assignable flag, ordered
-        by display name. The list is deliberately not limited to staff: reporting users appear too, with assignable set to false,
-        so a ticket already assigned to a colleague who has since been disabled or moved to the reporting role
-        can still show their name. Email, role and login state are not included. Not paged.
+        The staff directory: every staff member and administrator that is not deleted (disabled ones too, with
+        assignable set to false, so a suspended colleague keeps their name), and any account that currently holds a
+        ticket (a former colleague moved to the reporting role, assignable false, so the ticket can still show their
+        name). It names no other reporting user: until 1.3.0 it listed every account, a directory a credential with
+        `tickets:read` could read. A requester's name reaches staff on the ticket that is about them. Service accounts
+        are not listed. Each entry has an id, a display name and an assignable flag, ordered by display name. Email,
+        role and login state are not included. Not paged.
       tags: ['Reference data']
       x-ghd-handler: handleListAssignableStaff
       security:
@@ -3977,7 +3980,7 @@ paths:
       x-ghd-mfa: true
       responses:
         '200':
-          description: Every account that is not deleted.
+          description: The staff directory.
           content:
             application/json:
               schema:

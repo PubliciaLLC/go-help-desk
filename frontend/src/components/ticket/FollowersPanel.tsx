@@ -30,7 +30,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 // administrator and remove any follower. That does NOT answer at once: the
 // server may refuse on scope (the person cannot see the ticket), so the list
 // changes only after the server agrees, and the refusal is shown here. The
-// picker is the staff list the assignee picker uses, minus people already
+// picker is the staff list the assignee picker uses (it is who can be picked, not
+// who is named: a follower is named by the followers list), minus people already
 // following and the viewer (the Follow button is for me); the server decides
 // who may really be added.
 
@@ -114,7 +115,13 @@ export function FollowersPanel({ ticketId }: { ticketId: string }) {
       qc.invalidateQueries({ queryKey: key }),
       qc.invalidateQueries({ queryKey: ['ticketAudit', ticketId] }),
     ])
-  const nameOf = (userId: string) => staff.find((p) => p.id === userId)?.display_name ?? 'That person'
+  // A follower is named by the followers list, which has their name whoever they
+  // are. The staff list is only for somebody not on the list yet (the person just
+  // picked), and names no requester.
+  const nameOf = (userId: string) =>
+    followers.find((f) => f.user_id === userId)?.display_name
+    ?? staff.find((p) => p.id === userId)?.display_name
+    ?? 'That person'
 
   const add = useMutation({
     mutationFn: (userId: string) => addTicketFollower(ticketId, userId),

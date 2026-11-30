@@ -755,14 +755,19 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// GET /api/v1/staff — who work can be given to.
+// GET /api/v1/staff — the staff directory: who work can be given to, and who it
+// has been given to.
 //
 // Staff-readable on purpose, and deliberately narrow: an id and a display
 // name, which is what assigning a ticket needs and what staff already see on
 // every ticket they can read. No email, no role, no login state — that is the
-// administrator's view and it stays there.
+// administrator's view and it stays there. It names staff and administrators
+// (disabled ones too) and whoever currently holds a ticket, and no other
+// requester: a requester's name reaches staff on the ticket that is about them,
+// and anything else that has to name one asks GET /users/lookup?id= (a session)
+// or GET /admin/users (administrators). See user.Service.ListStaffNames.
 func (s *Server) handleListAssignableStaff(w http.ResponseWriter, r *http.Request) {
-	staff, err := s.users.ListAssignableStaff(r.Context())
+	staff, err := s.users.ListStaffNames(r.Context())
 	if err != nil {
 		handleError(w, err)
 		return

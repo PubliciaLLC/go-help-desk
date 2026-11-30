@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { listAdminAudit, listAssignableStaff, type AdminAuditFilters } from '@/api/admin'
+import { listAdminAudit, listUsersPage, type AdminAuditFilters } from '@/api/admin'
 import { extractError, extractErrorCode } from '@/api/client'
 import { Layout } from '@/components/Layout'
 import { Input } from '@/components/ui/input'
@@ -49,13 +49,97 @@ interface FilterState {
   entityType: string
   action: string
   actorId: string
+  // The name of the chosen actor, so the filter can say who it is set to without
+  // another request.
+  actorName: string
   from: string
   to: string
   q: string
   hideReplies: boolean
 }
 
-const EMPTY_FILTERS: FilterState = { entityType: '', action: '', actorId: '', from: '', to: '', q: '', hideReplies: false }
+const EMPTY_FILTERS: FilterState = { entityType: '', action: '', actorId: '', actorName: '', from: '', to: '', q: '', hideReplies: false }
+
+// The fewest characters worth a search: a single letter names half the instance.
+const ACTOR_MIN_QUERY = 2
+const ACTOR_HITS = 10
+
+// The Actor filter. An entry's actor can be anybody, a requester who replied or a
+// service account as much as a colleague, so the choices come from the account
+// search (GET /admin/users, administrators only, as this page is) and not from
+// the staff list, which names staff and whoever holds a ticket and no other
+// requester. A search rather than a pick list because the accounts are not a
+// short list: type, then choose.
+function ActorFilter({
+  actorId, actorName, onChange,
+}: {
+  actorId: string
+  actorName: string
+  onChange: (id: string, name: string) => void
+}) {
+  const [search, setSearch] = useState('')
+  const [debounced, setDebounced] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(search.trim()), 300)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  const searching = !actorId && debounced.length >= ACTOR_MIN_QUERY
+  const { data: hits = [], isFetching } = useQuery({
+    queryKey: ['adminAuditActors', debounced],
+    queryFn: async () => (await listUsersPage(1, { q: debounced, perPage: ACTOR_HITS })).users,
+    enabled: searching,
+  })
+
+  if (actorId) {
+    return (
+      <div className="space-y-1">
+        <Label>Actor</Label>
+        <div className="flex items-center gap-2 text-sm">
+          <span className="font-medium text-fg wrap-anywhere">{actorName || actorId}</span>
+          <Button
+            type="button" variant="ghost" size="sm"
+            aria-label="Clear actor"
+            onClick={() => { setSearch(''); setDebounced(''); onChange('', '') }}
+          >
+            Clear
+          </Button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="relative space-y-1">
+      <Label htmlFor="audit-actor">Actor</Label>
+      <Input
+        id="audit-actor"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Anyone (type a name or email)"
+        autoComplete="off"
+      />
+      {searching && (
+        <ul className="absolute z-10 mt-1 max-h-56 w-full overflow-auto rounded-md border bg-card shadow-md">
+          {hits.map((u) => (
+            <li key={u.id}>
+              <button
+                type="button"
+                className="block w-full px-3 py-2 text-left text-sm hover:bg-muted"
+                onClick={() => { setSearch(''); setDebounced(''); onChange(u.id, u.display_name) }}
+              >
+                <span className="font-medium text-fg">{u.display_name}</span>{' '}
+                <span className="text-fg-faint wrap-anywhere">{u.email}</span>
+              </button>
+            </li>
+          ))}
+          {hits.length === 0 && (
+            <li className="px-3 py-2 text-sm text-fg-faint">{isFetching ? 'Searching…' : 'Nobody matches.'}</li>
+          )}
+        </ul>
+      )}
+    </div>
+  )
+}
 
 // #129's admin-wide half: searchable across every entity, not just one
 // ticket — see handleListAdminAudit. Administrators only: the route, the nav
@@ -79,11 +163,6 @@ export function AdminAuditPage() {
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['adminAudit', apiFilters],
     queryFn: () => listAdminAudit(apiFilters),
-  })
-
-  const { data: staff = [] } = useQuery({
-    queryKey: ['assignableStaff'],
-    queryFn: listAssignableStaff,
   })
 
   function updateFilter<K extends keyof FilterState>(key: K, value: FilterState[K]) {
@@ -139,19 +218,14 @@ export function AdminAuditPage() {
               placeholder="resolved"
             />
           </div>
-          <div className="space-y-1">
-            <Label htmlFor="audit-actor">Actor</Label>
-            <Select
-              id="audit-actor"
-              value={filters.actorId}
-              onChange={(e) => updateFilter('actorId', e.target.value)}
-            >
-              <option value="">Anyone</option>
-              {staff.map((s) => (
-                <option key={s.id} value={s.id}>{s.display_name}</option>
-              ))}
-            </Select>
-          </div>
+          <ActorFilter
+            actorId={filters.actorId}
+            actorName={filters.actorName}
+            onChange={(id, name) => {
+              setFilters((f) => ({ ...f, actorId: id, actorName: name }))
+              setOffset(0)
+            }}
+          />
           <div className="space-y-1">
             <Label htmlFor="audit-from">From</Label>
             <Input
