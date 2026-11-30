@@ -113,6 +113,43 @@ func (s *Server) FailCategoryListForTest(real category.Store) {
 	s.categories = category.NewService(failingCategoryList{real})
 }
 
+// failingReadAfterFirst lets the first read of a type and of an item through and
+// fails every later one as an outage would: the follow-up looks at the closed
+// ticket's classification once to decide what to carry (and treats a failure of
+// that look as "carry less"), and asks again, as the requester's creation rule.
+// Only the second look is a fault that must not become a refusal.
+type failingReadAfterFirst struct {
+	category.Store
+	types, items *int
+	failTypes    bool
+	failItems    bool
+}
+
+func (f failingReadAfterFirst) GetType(ctx context.Context, id uuid.UUID) (category.Type, error) {
+	*f.types++
+	if f.failTypes && *f.types > 1 {
+		return category.Type{}, errors.New("injected type read failure: SQLSTATE 57P01")
+	}
+	return f.Store.GetType(ctx, id)
+}
+
+func (f failingReadAfterFirst) GetItem(ctx context.Context, id uuid.UUID) (category.Item, error) {
+	*f.items++
+	if f.failItems && *f.items > 1 {
+		return category.Item{}, errors.New("injected item read failure: SQLSTATE 57P01")
+	}
+	return f.Store.GetItem(ctx, id)
+}
+
+// FailSecondTypeReadForTest and FailSecondItemReadForTest: see failingReadAfterFirst.
+func (s *Server) FailSecondTypeReadForTest(real category.Store) {
+	s.categories = category.NewService(failingReadAfterFirst{Store: real, types: new(int), items: new(int), failTypes: true})
+}
+
+func (s *Server) FailSecondItemReadForTest(real category.Store) {
+	s.categories = category.NewService(failingReadAfterFirst{Store: real, types: new(int), items: new(int), failItems: true})
+}
+
 // failingSpend makes the SAML hand-over ledger write fail and leaves every
 // other session call alone.
 type failingSpend struct{ SessionStore }
