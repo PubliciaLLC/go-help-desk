@@ -3972,7 +3972,7 @@ paths:
         The staff directory: every staff member and administrator that is not deleted (disabled ones too, with
         assignable set to false, so a suspended colleague keeps their name), and any account that currently holds a
         ticket (a former colleague moved to the reporting role, assignable false, so the ticket can still show their
-        name). It names no other reporting user: until 1.3.0 it listed every account, a directory a credential with
+        name). It names no other reporting user: in the 1.3.0 betas it listed every account, a directory a credential with
         `tickets:read` could read. A requester's name reaches staff on the ticket that is about them. Service accounts
         are not listed. Each entry has an id, a display name and an assignable flag, ordered by display name. Email,
         role and login state are not included. Not paged.
@@ -4959,8 +4959,8 @@ paths:
           same request is applied after the reopen and wins.
         - An assignee must be an account that exists, is not deleted or disabled,
           and is staff or an administrator. Whatever the reason it is not, the
-          answer is one 400 bad_request sentence ("validation failed: that
-          account cannot be given a ticket"), so an id does not tell the caller
+          answer is one 400 bad_request sentence (it begins "validation failed:
+          that account cannot be given a ticket"), so an id does not tell the caller
           whether the account is deleted, disabled or a requester. A group must
           exist (400 bad_request).
         - An unknown status_id answers 404 not_found, "status not found". This is
@@ -5960,8 +5960,7 @@ paths:
           description: |
             Refused by the middleware: a reporting user is refused `forbidden`
             ("insufficient permissions"), as on the other two link operations
-            (links are staff data). Or, from the handler (application/json),
-            `forbidden`: only staff can remove a ticket link.
+            (links are staff data).
           content:
             application/json:
               schema:
@@ -7526,8 +7525,8 @@ paths:
         the setting is enabled again. A Closed ticket answers 404 not_found, the same as a bad link, where
         uploadAttachment answers 409. As there, a Resolved ticket past its reopen
         window answers 409 reopen_window_closed.
-        The response is the stored attachment. Its reputation block is null, since
-        only staff and admin reads fill that in.
+        The response is the attachment as the guest may read it: the eleven keys a
+        reporting user gets, so no ticket_id and no reputation.
       tags: ['Guest']
       x-ghd-handler: handleGuestUploadAttachment
       security:
