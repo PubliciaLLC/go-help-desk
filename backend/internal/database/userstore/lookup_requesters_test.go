@@ -185,3 +185,56 @@ func TestLookupRequesterByEmail_ExcludesWhatTheSearchExcludes(t *testing.T) {
 		require.ErrorIs(t, err, user.ErrNotFound, addr)
 	}
 }
+
+// Legacy data can hold 'A@x' and 'a@x' side by side (every write lower-cases the
+// address now, an older one did not). The lookup is still compared ignoring
+// case, so a legacy mixed-case row alone is found by the lower-cased address a
+// typed one arrives as (before 1.3.0 that was a miss and a guest ticket), and
+// with two the exact match wins, the same one every time.
+func TestLookupRequesterByEmail_LegacyMixedCase(t *testing.T) {
+	db, closeDB := freshDatabase(t)
+	defer closeDB()
+	ctx := context.Background()
+	store := userstore.New(dbgen.New(db.SQL))
+
+	insert := func(id uuid.UUID, email, created string) {
+		t.Helper()
+		_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role, created_at)
+			VALUES ($1, $2, 'Legacy', 'user', $3::timestamptz)`, id, email, created)
+		require.NoError(t, err)
+	}
+
+	alone := uuid.New()
+	insert(alone, "Solo@Test.Local", "2020-01-01T00:00:00Z")
+	got, err := store.LookupRequesterByEmail(ctx, "solo@test.local")
+	require.NoError(t, err)
+	require.Equal(t, alone, got.ID, "a legacy mixed-case row alone is matched")
+
+	// The mixed-case row is the older one, so only the exact-match term of the
+	// order can put the lower-case row first; and a third, newer spelling must
+	// not change the answer.
+	mixed, exact, other := uuid.New(), uuid.New(), uuid.New()
+	insert(mixed, "Pair@Test.Local", "2020-01-01T00:00:00Z")
+	insert(exact, "pair@test.local", "2021-01-01T00:00:00Z")
+	insert(other, "PAIR@test.local", "2022-01-01T00:00:00Z")
+	for i := 0; i < 5; i++ {
+		got, err := store.LookupRequesterByEmail(ctx, "pair@test.local")
+		require.NoError(t, err)
+		require.Equal(t, exact, got.ID, "the exact match wins, whichever row is older")
+	}
+
+	// With no exact row the oldest answers, not whichever the planner reads
+	// first and not whichever id sorts first: one pair has the older row on the
+	// smaller id and one on the larger, so no ordering by id alone passes both.
+	for i, ids := range [][2]string{
+		{"00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000a2"},
+		{"00000000-0000-0000-0000-0000000000b2", "00000000-0000-0000-0000-0000000000b1"},
+	} {
+		older, newer := uuid.MustParse(ids[0]), uuid.MustParse(ids[1])
+		insert(newer, fmt.Sprintf("Tie%d@Test.Local", i), "2022-01-01T00:00:00Z")
+		insert(older, fmt.Sprintf("TIE%d@test.local", i), "2021-01-01T00:00:00Z")
+		got, err := store.LookupRequesterByEmail(ctx, fmt.Sprintf("tie%d@test.local", i))
+		require.NoError(t, err)
+		require.Equal(t, older, got.ID, "with no exact match the oldest row answers")
+	}
+}

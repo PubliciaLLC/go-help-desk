@@ -1158,7 +1158,13 @@ type Querier interface {
 	// The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
 	// disabled or service account is not an account to file for, so the address is
 	// filed as a guest's.
-	LookupRequesterByEmail(ctx context.Context, lower string) (User, error)
+	//
+	// Compared ignoring case, as GetUserByEmailAnyState is: only legacy data can
+	// hold 'A@x' and 'a@x' side by side, and an older row can be mixed-case, which
+	// an exact match would miss (a guest ticket for a person with an account). So
+	// more than one row can match, and the order says which: the row whose address
+	// is exactly the lower-cased input, then the oldest.
+	LookupRequesterByEmail(ctx context.Context, email string) (User, error)
 	// The same lookup by id (the ticket list's requester chip after a reload).
 	// Carries the same three exclusions as LookupRequesters, in the query, so an
 	// id that names a disabled, deleted or service account is no different from

@@ -1060,13 +1060,21 @@ func (q *Queries) LockUserForFactorWrite(ctx context.Context, id uuid.UUID) (uui
 const lookupRequesterByEmail = `-- name: LookupRequesterByEmail :one
 SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme FROM users
 WHERE lower(email) = lower($1) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account
+ORDER BY (email = lower($1)) DESC, created_at, id
+LIMIT 1
 `
 
 // The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
 // disabled or service account is not an account to file for, so the address is
 // filed as a guest's.
-func (q *Queries) LookupRequesterByEmail(ctx context.Context, lower string) (User, error) {
-	row := q.db.QueryRowContext(ctx, lookupRequesterByEmail, lower)
+//
+// Compared ignoring case, as GetUserByEmailAnyState is: only legacy data can
+// hold 'A@x' and 'a@x' side by side, and an older row can be mixed-case, which
+// an exact match would miss (a guest ticket for a person with an account). So
+// more than one row can match, and the order says which: the row whose address
+// is exactly the lower-cased input, then the oldest.
+func (q *Queries) LookupRequesterByEmail(ctx context.Context, email string) (User, error) {
+	row := q.db.QueryRowContext(ctx, lookupRequesterByEmail, email)
 	var i User
 	err := row.Scan(
 		&i.ID,

@@ -492,8 +492,16 @@ WHERE id = $1
 -- The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
 -- disabled or service account is not an account to file for, so the address is
 -- filed as a guest's.
+--
+-- Compared ignoring case, as GetUserByEmailAnyState is: only legacy data can
+-- hold 'A@x' and 'a@x' side by side, and an older row can be mixed-case, which
+-- an exact match would miss (a guest ticket for a person with an account). So
+-- more than one row can match, and the order says which: the row whose address
+-- is exactly the lower-cased input, then the oldest.
 SELECT * FROM users
-WHERE lower(email) = lower($1) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account;
+WHERE lower(email) = lower(sqlc.arg(email)) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account
+ORDER BY (email = lower(sqlc.arg(email))) DESC, created_at, id
+LIMIT 1;
 
 -- name: RestoreUser :exec
 UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1;
