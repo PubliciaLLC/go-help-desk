@@ -119,7 +119,9 @@ func TestParityJudge_AnExceptionIsNeededOnlyWhereTheCellDepartsFromIt(t *testing
 	// And an Exception of another persona excuses nothing for this one.
 	staff := parityCallerT(t, "staff")
 	bad, _ = parityJudge(staff, "POST /api/v1/tickets#priority", "base", "409:conflict", "", "")
-	require.Empty(t, bad, "a Yes cell may answer a 409 of its own")
+	require.NotEmpty(t, bad, "a Yes cell answers a 409 only where something declares it (R.21: the judge reads every 4xx of an open cell), and the requester's Exception is not staff's")
+	bad, _ = parityJudge(staff, "POST /api/v1/tickets#priority", "base", "2xx", "", "")
+	require.Empty(t, bad)
 	_ = capability.Exceptions
 }
 
@@ -192,14 +194,27 @@ func TestLeakCanaries_WhoMayRead(t *testing.T) {
 		{"archived type", "admin_key:categories:read", "base", true},
 		{"archived type", "req", "base", false},
 		{"archived item", "anon", "guests_types_items", false},
+
+		// The names of two fields (R.21): the item level's is the requester's where Items is on,
+		// and a field the form does not show is staff's alone.
+		{"item field name", "staff", "base", true},
+		{"item field name", "admin", "base", true},
+		{"item field name", "req", "base", false},
+		{"item field name", "req", "users_items", true},
+		{"item field name", "guest", "guests_on", false},
+		{"item field name", "anon", "guests_types_items", true},
+		{"form-hidden field name", "staff", "base", true},
+		{"form-hidden field name", "admin", "base", true},
+		{"form-hidden field name", "req", "users_items", false},
+		{"form-hidden field name", "guest", "guests_types_items", false},
 	}
 	for _, tc := range cases {
 		c, ok := byName[tc.canary]
 		require.True(t, ok, tc.canary)
 		require.Equal(t, tc.may, c.May(row(tc.caller, tc.profile)), "%s / %s / %s", tc.canary, tc.caller, tc.profile)
 	}
-	// H5.4's six, and the two archived entries.
-	require.Len(t, byName, 8)
+	// H5.4's six, the two archived entries and the two field names.
+	require.Len(t, byName, 10)
 }
 
 func TestLeakEcho_AnErrorThatGivesBackTheCallersOwnPath(t *testing.T) {
@@ -280,7 +295,7 @@ func TestLeakAllowListCheck_FieldValuesAndMe(t *testing.T) {
 func TestLeakListClass_AndSelection(t *testing.T) {
 	for id, want := range map[string]string{
 		"anon": "guest", "guest": "guest", "req": "requester", "oauth_user_role": "requester",
-		"staff": "", "admin": "", "half": "", "disabled_owner_key": "", "staff@out": "",
+		"staff": "", "admin": "", "half": "", "disabled_owner_key": "", "staff@out": "", "req@other": "requester",
 	} {
 		c, ok := parityCallerByID(id)
 		require.True(t, ok, id)

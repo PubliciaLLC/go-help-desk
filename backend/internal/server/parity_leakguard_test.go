@@ -166,9 +166,9 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 	}
 	// A key that does not hold the scope the route asks for is refused for it
 	// before any cell is read (routePolicy owns the scope).
-	if (c.Kind == "key" || c.Kind == "demoted_admin_key") && !parityKeyHolds(c.Scopes, parityKeyScopes[route]) {
+	if (c.Kind == "key" || c.Kind == "demoted_admin_key") && !parityKeyHolds(c.Scopes, parityScopesFor(key)) {
 		if class != "403:insufficient_scope" && class != "403:forbidden" && !leak401(class) {
-			say("%s does not hold %v for %s and was answered %s, not 403:insufficient_scope", c.ID, parityKeyScopes[route], route, class)
+			say("%s does not hold %v for %s and was answered %s, not 403:insufficient_scope", c.ID, parityScopesFor(key), key, class)
 		}
 		return bad, nil
 	}
@@ -187,7 +187,7 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 	}
 
 	// The ticket a caller cannot open is not found, whatever the cell.
-	if c.Out && profile == "scope_on" && capability.ObjectChecked(key) {
+	if parityOutOfReach(c, profile) && capability.ObjectChecked(key) {
 		if want, _ := capability.OutOfReach(key); class != want {
 			say("out of scope, %s answered %s, not %s", c.ID, class, want)
 		}
@@ -242,12 +242,38 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 			say("a session-only cell, to a machine caller, answered %s", class)
 		}
 	case "open":
-		if ((leak401(class) && code == "unauthorized") || class == "403:forbidden") && !excuse(class) {
-			say("an open cell for %s answered %s to a caller of the route's class", persona, class)
+		switch {
+		case ((leak401(class) && code == "unauthorized") || class == "403:forbidden"):
+			if !excuse(class) {
+				say("an open cell for %s answered %s to a caller of the route's class", persona, class)
+			}
+		case parityStatusOf(class) == "400" || parityStatusOf(class) == "404" || parityStatusOf(class) == "409" ||
+			parityStatusOf(class) == "415" || parityStatusOf(class) == "422":
+			// What is wrong with the request, or its object: the body-fault rule, which
+			// reads the Exceptions and the declared answers itself.
+			bad = append(bad, parityBodyFault(c, key, profile, class)...)
+		case parityStatusOf(class) >= "400" && parityStatusOf(class) < "500" && !leak401(class) && !parityRouterOwn[class]:
+			// Any other 4xx (a 405, a 413, a 429, a 403 with a code of its own) is the cell
+			// refusing a caller it admits, unless an Exception says it may.
+			if !excuse(class) {
+				say("an open cell for %s answered %s, which no Exception allows", persona, class)
+			}
 		}
 	}
 	return bad, excused
 }
+
+// parityStatusOf is the status of a class, "2xx" and "3xx" included ("401:unauthorized"
+// is "401", "5xx" is "5xx").
+func parityStatusOf(class string) string {
+	status, _, _ := strings.Cut(class, ":")
+	return status
+}
+
+// parityRouterOwn is the answers of the router that are given to a caller the cell
+// admits (a session whose proof is old is asked for a fresh one on a step-up route
+// whatever the cell says): the cell is not what answered.
+var parityRouterOwn = map[string]bool{"403:reauth_required": true}
 
 // parityKeyScopes is the scopes routePolicy asks a key for, by route.
 var parityKeyScopes = func() map[string][]string {
@@ -257,6 +283,22 @@ var parityKeyScopes = func() map[string][]string {
 	}
 	return out
 }()
+
+// parityVariantScopes is the scope a variant asks of a machine credential besides its
+// route's: the requester search is a scope of its own (requester_search:read), asked
+// for beside tickets:read when the query names a requester (M21 of the red-team: the
+// scope not required of a machine, which no row saw because the judge asked a key for
+// the route's scopes only).
+var parityVariantScopes = map[string][]string{
+	"GET /api/v1/tickets#?requester=x": {"requester_search:read"},
+}
+
+// parityScopesFor is every scope a machine credential needs for a key: its route's
+// (routePolicy) and its variant's.
+func parityScopesFor(key string) []string {
+	route, _ := capability.SplitKey(key)
+	return append(append([]string(nil), parityKeyScopes[route]...), parityVariantScopes[key]...)
+}
 
 // parityKeyHolds is whether granted covers every scope in need (a write scope
 // covers its read: auth.Allows).
@@ -363,10 +405,15 @@ type leakResult struct {
 	Code    string // of the error envelope, "" for none
 	State   string // the state of the object an Exception may name ("" for none)
 	Path    string // the request's path and query
+	Sent    string // the request's body, as sent ("" for none)
 	Status  int
 	Type    string // the content type
 	Body    []byte
 	Note    string // for a row the guard sends itself: what is different about it
+	// Saw is what a probe read of the stored result of the request (parityProbes), and
+	// Probe what it found wrong with it.
+	Saw   string
+	Probe []string
 }
 
 func (r leakResult) id() string {
@@ -645,8 +692,9 @@ func leakIsReporter(r leakResult) bool {
 	return r.C.ID == "req" || strings.HasPrefix(r.C.ID, "req_oauth")
 }
 
-// leakCanaries are the six of H5.4 and the two archived entries of the catalogue
-// (catalogue.archived is a body cap, and the canary is how the matrix sees it).
+// leakCanaries are the six of H5.4, the two archived entries of the catalogue
+// (catalogue.archived is a body cap, and the canary is how the matrix sees it) and the
+// names of two custom fields.
 func leakCanaries() []leakCanary {
 	staffOrAdmin := func(r leakResult) bool { return leakPersonaIs(r, capability.Staff, capability.Admin) }
 	// Outside the staff member's scope while scope is enforced: only an
@@ -680,6 +728,23 @@ func leakCanaries() []leakCanary {
 			}},
 		{"webhook url path", func(*parityFixture) string { return canaryHook },
 			func(r leakResult) bool { return leakPersonaIs(r, capability.Admin) && !r.C.Machine }},
+		// The names of two fields (R.21, S4): a field only the item level supplies is the
+		// requester's where Items is on (M24: the requester's form is not cut to its levels),
+		// and a field the new-ticket form does not show is for staff (M23: the requester's
+		// form is not cut to the fields shown on it).
+		{"item field name", func(*parityFixture) string { return canaryItemField },
+			func(r leakResult) bool {
+				switch r.C.Persona {
+				case capability.Staff, capability.Admin:
+					return true
+				case capability.Requester:
+					return capability.GateOpen(r.Profile, "users_show_items", capability.Requester)
+				case capability.Guest, capability.Anonymous:
+					return capability.GateOpen(r.Profile, "guests_show_items", r.C.Persona)
+				}
+				return false
+			}},
+		{"form-hidden field name", func(*parityFixture) string { return canaryFormHidden }, staffOrAdmin},
 		{"archived type", func(*parityFixture) string { return "Retired type" }, archived},
 		{"archived item", func(*parityFixture) string { return "Retired item" }, archived},
 	}
@@ -705,6 +770,16 @@ var leakPins = []leakPin{
 	{"item name", "anon", "GET /api/v1/categories/{id}/types/{typeId}/items", "guests_types_items"},
 	{"item name", "guest", "GET /api/v1/categories/{id}/types/{typeId}/items", "guests_types_items"},
 	{"webhook url path", "admin", "GET /api/v1/admin/webhooks", "base"},
+	{"item field name", "staff", "GET /api/v1/tickets/fields", "base"},
+	{"item field name", "admin", "GET /api/v1/tickets/fields", "base"},
+	{"item field name", "req", "GET /api/v1/tickets/fields", "users_items"},
+	{"item field name", "oauth_user_role", "GET /api/v1/tickets/fields", "users_items"},
+	{"form-hidden field name", "staff", "GET /api/v1/tickets/fields", "base"},
+	{"form-hidden field name", "admin", "GET /api/v1/tickets/fields", "base"},
+	// The out-of-scope ticket is linked to the in-scope one: the ends of a link are the staff
+	// member's to read only where they could open the other (M03, M04).
+	{"out-of-scope ticket id", "admin", "GET /api/v1/tickets/{id}/links", "scope_on"},
+	{"out-of-scope ticket id", "staff", "GET /api/v1/tickets/{id}/links", "base"},
 	{"archived type", "staff", "GET /api/v1/categories/{id}/types", "base"},
 	{"archived type", "admin", "GET /api/v1/categories/{id}/types", "base"},
 	{"archived item", "staff", "GET /api/v1/categories/{id}/types/{typeId}/items", "base"},
@@ -716,11 +791,11 @@ var leakPins = []leakPin{
 var parityKnownLeaks = map[string]string{}
 
 // leakEcho is whether a body is only the caller's own ticket id given back: an
-// error answer to a request whose path named it. The out-of-scope caller (staff@out)
+// error answer to a request whose path or body named it (a link to a ticket in the body). The out-of-scope caller (staff@out)
 // is SENT to the out-of-scope ticket, so the 404 that says "ticket <id> not found"
 // tells it nothing it did not say.
 func leakEcho(r leakResult, value string) bool {
-	return r.Status >= 400 && strings.Contains(r.Path, value)
+	return r.Status >= 400 && (strings.Contains(r.Path, value) || strings.Contains(r.Sent, value))
 }
 
 func leakCanaryLeaks(rows []leakResult, fx *parityFixture) (leaks map[string]string, carried map[string]map[string]bool) {

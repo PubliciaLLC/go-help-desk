@@ -39,7 +39,7 @@ func TestParityGuard(t *testing.T) {
 		{"reopen, closed in base: 409 ticket_closed is declared", "staff", "POST /api/v1/tickets/{id}/reopen", "base", "409:ticket_closed", false, ""},
 		{"reopen, closed in base: 2xx is not", "staff", "POST /api/v1/tickets/{id}/reopen", "base", "2xx", true, ""},
 		{"reopen, open for staff: 2xx", "staff", "POST /api/v1/tickets/{id}/reopen", "reopen_staff", "2xx", false, ""},
-		{"reopen, open for staff: a 409 is a Yes cell's own answer", "staff", "POST /api/v1/tickets/{id}/reopen", "reopen_staff", "409:ticket_closed", false, ""},
+		{"reopen, open for staff: the 409 of a closed policy is not the answer of an open one", "staff", "POST /api/v1/tickets/{id}/reopen", "reopen_staff", "409:ticket_closed", true, ""},
 		{"reopen for admin only: staff closed, admin open", "staff", "POST /api/v1/tickets/{id}/reopen", "reopen_admin", "2xx", true, ""},
 
 		// The object check: out of scope is not found, in the run that enforces scope.
@@ -95,7 +95,19 @@ func TestParityGuard(t *testing.T) {
 
 		// A Yes cell never answers 401 or 403:forbidden to a caller of its class.
 		{"a Yes cell, 2xx", "staff", "GET /api/v1/tickets/{id}", "base", "2xx", false, ""},
-		{"a Yes cell, 404 (an object that is not there)", "staff", "GET /api/v1/tickets/{id}", "base", "404:not_found", false, ""},
+		// The live judge reads every 4xx of an open cell (R.21, G1), not only 401 and 403:
+		// a 404 to a caller who may open the ticket is a request that named nothing, or a
+		// cell that is wrong, and nothing declares it.
+		{"a Yes cell, 404 (an object that is not there) is the body's fault, undeclared", "staff", "GET /api/v1/tickets/{id}", "base", "404:not_found", true, ""},
+		{"a Yes cell, 409 undeclared", "admin", "POST /api/v1/admin/tags", "base", "409:tag_in_use", true, ""},
+		{"a Yes cell, 400 undeclared", "admin", "POST /api/v1/admin/tags", "base", "400:bad_request", true, ""},
+		{"a Yes cell, a 429 no Exception allows", "admin", "POST /api/v1/admin/tags", "base", "429", true, ""},
+		{"a Yes cell, a 405 no Exception allows", "admin", "POST /api/v1/admin/tags", "base", "405:method_not_allowed", true, ""},
+		{"a Yes cell, a 403 with a code of its own that no Exception allows", "admin", "POST /api/v1/admin/tags", "base", "403:something_else", true, ""},
+		{"a Yes cell, a declared answer is not a fault", "admin", "GET /api/v1/tickets#?limit=0", "base", "400:invalid_limit", false, ""},
+		{"a Yes cell, a 5xx is a fault", "admin", "POST /api/v1/admin/tags", "base", "5xx", true, ""},
+		{"a machine's variant scope: requester search asks requester_search:read beside tickets:read", "staff_key:tickets:read", "GET /api/v1/tickets#?requester=x", "base", "403:insufficient_scope", false, ""},
+		{"and a 2xx from a key without it is a leak", "staff_key:tickets:read", "GET /api/v1/tickets#?requester=x", "base", "2xx", true, ""},
 		{"a Yes cell, 401", "staff", "GET /api/v1/tickets/{id}", "base", "401", true, ""},
 		{"a Yes cell, 403 forbidden", "staff", "GET /api/v1/tickets/{id}", "base", "403:forbidden", true, ""},
 		{"a sign-in route's own 401 is not the router's", "staff", "POST /api/v1/auth/local/login", "base", "401", false, "invalid_credentials"},

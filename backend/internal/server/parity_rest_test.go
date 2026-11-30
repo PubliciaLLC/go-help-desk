@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
@@ -66,11 +68,16 @@ func parityIsRead(key string) bool {
 //   - every GET key, for the requester class (the #711 class);
 //   - in scope_on, every key that reads tickets (parityProfileKeys has them for
 //     every persona, which is what holds a requester and the administrator to
-//     what enforcement must not change), and for staff@out the keys under a ticket.
+//     what enforcement must not change), and for staff@out the keys under a ticket;
+//   - for req@other (a requester sent another requester's ticket), the keys under a
+//     ticket in every profile.
 func parityProfileSelection(c parityCaller, profile string) []string {
 	if c.Out {
-		if profile != "scope_on" {
-			return nil // the base is where staff@out sends every key; elsewhere it is staff
+		// The base is where every caller sends every key. Elsewhere staff@out is staff
+		// except in scope_on, and req@other is not found for the ticket in any profile, so
+		// the keys under a ticket are sent in all of them (R.21, S1).
+		if profile != "scope_on" && c.Persona != capability.Requester {
+			return nil
 		}
 		var out []string
 		for _, key := range parityRouteKeys() {
@@ -167,11 +174,24 @@ func parityTicketReading(key string) bool {
 	return false
 }
 
+// parityProfileSaysSomething is whether a profile has anything to say about a gate for a
+// persona: the answer flips from the base, or the profile sets a setting the gate reads
+// (the answer may be the same and still be the one value that shows the cell does not
+// admit what a neighbouring value would).
+func parityProfileSaysSomething(profile, gate string, p capability.Persona) bool {
+	return capability.GateOpen(profile, gate, p) != capability.GateOpen(capability.BaseProfile, gate, p) ||
+		capability.ProfileTouches(profile, gate)
+}
+
 // parityProfileKeys is the keys a profile has something to say about for a
 // persona:
 //
 //   - those with a cell whose gate the profile opens or closes (GateOpen differs
-//     from the base for the persona), the door's and a variant's;
+//     from the base for the persona) or sets a setting the gate reads
+//     (parityProfileSaysSomething), the door's and a variant's: the profile that
+//     exists to show a cell closed where another value would open it (closed_reopen_policy
+//     "admin": the staff cell is closed in the base and closed here, and /reopen is
+//     the row that shows it; R.21, S2) sends it;
 //   - those whose BODY carries a capability the profile opens or closes (the audit
 //     feed's diff and its follow entries: the door lets staff in either way, and
 //     only the body changes);
@@ -189,13 +209,12 @@ func parityProfileKeys(profile string, p capability.Persona) []string {
 		}
 		hit := profile == "scope_on" && parityTicketReading(key)
 		for _, r := range rules {
-			if r.Gate != "" && capability.GateOpen(profile, r.Gate, p) != capability.GateOpen(capability.BaseProfile, r.Gate, p) {
+			if r.Gate != "" && parityProfileSaysSomething(profile, r.Gate, p) {
 				hit = true
 			}
 		}
 		for _, c := range capability.BodyCaps(key) {
-			if r, ok := capability.Lookup(c, p); ok && r.Gate != "" &&
-				capability.GateOpen(profile, r.Gate, p) != capability.GateOpen(capability.BaseProfile, r.Gate, p) {
+			if r, ok := capability.Lookup(c, p); ok && r.Gate != "" && parityProfileSaysSomething(profile, r.Gate, p) {
 				hit = true
 			}
 		}
@@ -250,44 +269,105 @@ func parityHalfAnswer(key, class string) string {
 
 // parityArrange is what a key needs done to the database inside its row, before
 // the request, for the request to be one the caller can make: it runs between the
-// savepoint's statements, so the next row does not see it. A guest may follow up
-// only a Closed ticket, and the guest caller's ticket is the open one the other
-// guest rows (a reply) need.
-var parityArrange = map[string]func(e *parityEnv){
-	"POST /api/v1/guest/follow-up": func(e *parityEnv) {
-		admin := ticket.Actor{UserID: &e.h.adminID, Role: user.RoleAdmin}
-		require.NoError(e.t, e.h.ticketSvc.Close(context.Background(), e.fx.guestTicket, admin))
+// savepoint's statements, so the next row does not see it. It is given the caller and
+// the request, so that it can act on the ticket the request names.
+//
+//   - a guest may follow up only a Closed ticket, and the guest caller's ticket is the
+//     open one the other guest rows (a reply) need: the guest's ticket is closed;
+//   - "#second" is the follow-up a ticket already has one of (a ticket gets one,
+//     R.21 M17): the first is made inside the row, by the same caller, and the row's
+//     own request is the second;
+//   - "#expired" is a write to a ticket that is Resolved and past the reopen window,
+//     which only lifecycleAllowsReply reads (a Closed ticket is refused again by the
+//     locked row, so it cannot tell the first check from the second; R.21 M15, M33b,
+//     M34b): the ticket the request names is made so;
+//   - the guest's "#closed" is the guest's ticket closed (the requester's is the
+//     fixture's Closed ticket: parityTicket).
+var parityArrange = map[string]func(e *parityEnv, c parityCaller, pr parityReq){
+	"POST /api/v1/guest/follow-up": func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/follow-up#second": func(e *parityEnv, c parityCaller, pr parityReq) {
+		parityCloseTicket(e, e.fx.guestTicket)
+		e.send(c, pr)
 	},
+	"POST /api/v1/tickets/{id}/follow-up#second": func(e *parityEnv, c parityCaller, pr parityReq) { e.send(c, pr) },
+	"POST /api/v1/guest/replies#closed":          func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/attachments#closed":      func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/replies#expired":         func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/attachments#expired":     func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/tickets/{id}/replies#expired": func(e *parityEnv, c parityCaller, pr parityReq) {
+		parityExpireTicket(e, parityPathTicket(e, pr))
+	},
+	"POST /api/v1/tickets/{id}/attachments#expired": func(e *parityEnv, c parityCaller, pr parityReq) {
+		parityExpireTicket(e, parityPathTicket(e, pr))
+	},
+}
+
+// parityPathTicket is the ticket a /api/v1/tickets/<id>/... request names.
+func parityPathTicket(e *parityEnv, pr parityReq) uuid.UUID {
+	parts := strings.Split(pr.Path, "/")
+	require.Greater(e.t, len(parts), 4, pr.Path)
+	id, err := uuid.Parse(parts[4])
+	require.NoError(e.t, err, pr.Path)
+	return id
+}
+
+func parityCloseTicket(e *parityEnv, id uuid.UUID) {
+	admin := ticket.Actor{UserID: &e.h.adminID, Role: user.RoleAdmin}
+	require.NoError(e.t, e.h.ticketSvc.Close(context.Background(), id, admin))
+}
+
+// parityExpireTicket makes a ticket Resolved long past any reopen window.
+func parityExpireTicket(e *parityEnv, id uuid.UUID) {
+	resolved := statusIDNamed(e.t, e.h, ticket.StatusNameResolved)
+	_, err := e.h.tx.ExecContext(context.Background(),
+		`UPDATE tickets SET status_id = $1, resolved_at = now() - interval '400 days', closed_at = NULL WHERE id = $2`, resolved, id)
+	require.NoError(e.t, err)
 }
 
 // parityRowOf is e.row, with the key's arrangement made inside the savepoint, and
 // able to send the keys harnessSkips holds back when an identity provider is wired
 // (the sso_on rows).
-func parityRowOf(e *parityEnv, c parityCaller, key, profile string) (parityRow, parityResult, bool) {
+//
+// A key whose stored result is read (parityProbes, parity_probes_test.go) is read
+// inside the savepoint, after the request, for an answer that is a 2xx: what it saw
+// and what it found wrong go to the leakResult (Saw, Probe).
+func parityRowOf(e *parityEnv, c parityCaller, key, profile string) (parityRow, parityResult, parityProbed, bool) {
 	arrange, arranged := parityArrange[key]
-	if !arranged && profile != paritySSOProfile {
-		return e.row(c, key, profile)
+	probe, probed := parityProbes[key]
+	if !arranged && !probed && profile != paritySSOProfile {
+		row, res, ok := e.row(c, key, profile)
+		return row, res, parityProbed{}, ok
 	}
 	pr, ok := parityRequest(key, c, e.fx)
 	if !ok && profile == paritySSOProfile {
 		pr, ok = parityBuild(key, c, e.fx), true
 	}
 	if !ok {
-		return parityRow{}, parityResult{}, false
+		return parityRow{}, parityResult{}, parityProbed{}, false
 	}
 	var res parityResult
+	var seen parityProbed
 	e.savepointed(func() {
 		if arranged {
-			arrange(e)
+			arrange(e, c, pr)
 		}
 		res = e.send(c, pr)
+		if probed && res.Status >= 200 && res.Status < 300 {
+			seen.Saw, seen.Bad = probe(e, c, key, profile, pr)
+		}
 	})
 	if e.undoDisk() {
 		e.diskRows = append(e.diskRows, key)
 	}
 	e.spent.Rows++
 	class, _ := parityClassify(res.Status, res.Body)
-	return parityRow{Route: key, Caller: c.ID, Profile: profile, Class: class, Keys: parityKeys(res.ContentType, res.Body)}, res, true
+	return parityRow{Route: key, Caller: c.ID, Profile: profile, Class: class, Keys: parityKeys(res.ContentType, res.Body)}, res, seen, true
+}
+
+// parityProbed is what a probe read of a row and found wrong with it.
+type parityProbed struct {
+	Saw string
+	Bad []string
 }
 
 // parityRunLimit is how long a run of the plan may take: a deadline checked between
@@ -320,7 +400,7 @@ func parityRestRun(e *parityEnv, ssoRows bool, deadline time.Time, after func(pr
 				if time.Now().After(deadline) {
 					e.t.Fatalf("the matrix did not finish in %v: it stopped at %s", parityRunLimit, p.id())
 				}
-				row, res, ok := parityRowOf(e, p.Caller, p.Key, profile)
+				row, res, seen, ok := parityRowOf(e, p.Caller, p.Key, profile)
 				if !ok {
 					e.t.Errorf("%s is in the plan and was not sent", p.id())
 					continue
@@ -330,7 +410,8 @@ func parityRestRun(e *parityEnv, ssoRows bool, deadline time.Time, after func(pr
 					pr = parityBuild(p.Key, p.Caller, e.fx)
 				}
 				out = append(out, leakResult{C: p.Caller, Key: p.Key, Profile: profile, Class: row.Class, Code: parityErrorCode(res.Body),
-					State: leakStateSent(e.fx, p.Key, pr.Path), Path: pr.Path, Status: res.Status, Type: res.ContentType, Body: res.Body})
+					State: leakStateSent(e.fx, p.Key, pr.Path), Path: pr.Path, Sent: parityBodySent(pr), Status: res.Status, Type: res.ContentType, Body: res.Body,
+					Saw: seen.Saw, Probe: seen.Bad})
 			}
 			if after != nil {
 				out = append(out, after(profile)...)
@@ -342,7 +423,8 @@ func parityRestRun(e *parityEnv, ssoRows bool, deadline time.Time, after func(pr
 
 // parityRestJudge is what the guards say of each answer of the plan, keyed as
 // parityKnownDisagreements is: the table's cells (parityJudge, the half session
-// excepted: its own rule), and the body fault (a request the route would not take).
+// excepted: its own rule). parityJudge reads an open cell's 4xx too, the body fault
+// (a request the route would not take) and every other 4xx no Exception allows.
 func parityRestJudge(rows []leakResult) map[string][]string {
 	flagged := map[string][]string{}
 	for _, r := range rows {
@@ -358,12 +440,27 @@ func parityRestJudge(rows []leakResult) map[string][]string {
 		} else {
 			bad, _ = parityJudge(r.C, r.Key, r.Profile, class, r.Code, r.State)
 		}
-		bad = append(bad, parityBodyFault(r.C, r.Key, r.Profile, class)...)
 		if len(bad) > 0 {
 			flagged[r.id()] = bad
 		}
 	}
 	return flagged
+}
+
+// parityBodySent is the request's body as it went on the wire, "" for none (a file is
+// not read as text).
+func parityBodySent(pr parityReq) string {
+	switch {
+	case pr.Raw != nil:
+		return ""
+	case pr.Body != nil:
+		raw, err := json.Marshal(pr.Body)
+		if err != nil {
+			return ""
+		}
+		return string(raw)
+	}
+	return ""
 }
 
 // parityRowsOf is the golden's rows of the answers that are the plan's.
@@ -412,6 +509,12 @@ func parityRestRecord(t *testing.T) *parityRecord {
 	})
 	took := time.Since(start)
 	rec := &parityRecord{Rows: rows, Fx: e.fx}
+	// A row that cannot be built or sent is an error where it happens, and it is a
+	// problem of the record too, so that no test that reads the record reads a matrix with a
+	// hole in it: the answers are the plan's cells, and the guard's own extras (R.21, G1).
+	if planned, answered := len(parityPlanPart(false)), len(parityRowsOf(rows)); planned != answered {
+		rec.EnvProblems = append(rec.EnvProblems, fmt.Sprintf("the plan has %d cells and %d were answered: a row was dropped", planned, answered))
+	}
 	rec.Report = fmt.Sprintf("REST matrix: %d answers in %v (%.0f rows/s); requests %v, savepoints %v; rows that wrote to disk: %v",
 		len(rows), took, float64(len(rows))/took.Seconds(), e.spent.Requests, e.spent.Savepoint, e.diskRows)
 	if fmt.Sprint(before) != fmt.Sprint(e.rowCounts()) {
@@ -435,12 +538,16 @@ func parityRestCheck(t *testing.T, rec *parityRecord, ssoRows bool) {
 	}
 	flagged := parityRestJudge(rec.Rows)
 	rows := parityRowsOf(rec.Rows)
+	answered := map[string]leakResult{}
+	for _, r := range rec.Rows {
+		answered[r.id()] = r
+	}
 
 	for _, k := range paritySortedKeys(flagged) {
 		if _, known := parityKnownDisagreements[k]; known {
 			continue
 		}
-		if _, known := parityKnownRESTRows[parityRowKey(k)]; known {
+		if r := answered[k]; parityKnownRESTRow(r.C, r.Key, r.Profile, r.Class) != nil {
 			continue
 		}
 		t.Errorf("the golden and the table disagree, and nothing says why: %s: %v", k, flagged[k])
@@ -471,22 +578,44 @@ func parityMergeGolden(existing, rows []parityRow, ssoRows bool) []parityRow {
 	return append(parityGoldenPart(existing, !ssoRows), rows...)
 }
 
-// parityKnownRESTRows is every row of this matrix the guards flag whose answer is
-// known and explained, for every caller, keyed "route | profile": a row that is not
-// the table's to explain, so it is not a parityKnownDisagreements entry (those are
-// the table and the golden at odds), but a fact about what the route answers. Each
-// is held to still being flagged (TestParityMatrix_RESTKnownRowsStillHappen).
-var parityKnownRESTRows = map[string]string{
-	"POST /api/v1/auth/saml/acs | sso_on": "a refused assertion is answered by the SAML library's own handler: 403 with the body 'Forbidden' as text/plain, not the API's error envelope (handleSAMLACS hands the request to the library's middleware). Every other refusal in the API is the envelope; this one cannot be classified by code, which is the finding. The fix is the library's OnError, which is production code and not this step's: open an issue (the right answer is probably a redirect to the sign-in page with an error, a design decision with a UI half, not a hardening fix); the row fails the day the answer changes",
+// parityKnownRow is a row of this matrix the guards flag whose answer is known and
+// explained: not the table's to explain, so it is not a parityKnownDisagreements
+// entry (those are the table and the golden at odds), but a fact about what the
+// route answers. It explains ONE answer, of one route, in one profile, to one class
+// of caller: a row that answers anything else, or in another profile, or to another
+// kind of caller, is not explained and fails (R.21, S7: the list was keyed on route
+// and profile, so a 2xx from the same route in the same profile was excused too).
+type parityKnownRow struct {
+	Route, Profile string
+	// Callers is "every", or the name of a persona (capability.Persona.String()):
+	// only the callers of that persona.
+	Callers string
+	// Class is the answer it explains, in the golden's spelling.
+	Class string
+	Why   string
 }
 
-// parityRowKey is "route | profile" of a "caller | route | profile" disagreement key.
-func parityRowKey(k string) string {
-	parts := strings.SplitN(k, " | ", 2)
-	if len(parts) != 2 {
-		return k
+// explains is whether the row is the one the entry is about.
+func (k parityKnownRow) explains(c parityCaller, route, profile, class string) bool {
+	return k.Route == route && k.Profile == profile && k.Class == class &&
+		(k.Callers == "every" || k.Callers == c.Persona.String())
+}
+
+// parityKnownRESTRows is every such row, each held to still happening
+// (TestParityMatrix_RESTKnownRowsStillHappen).
+var parityKnownRESTRows = []parityKnownRow{
+	{Route: "POST /api/v1/auth/saml/acs", Profile: "sso_on", Callers: "every", Class: "403:?",
+		Why: "a refused assertion is answered by the SAML library's own handler: 403 with the body 'Forbidden' as text/plain, not the API's error envelope (handleSAMLACS hands the request to the library's middleware). Every other refusal in the API is the envelope; this one cannot be classified by code, which is the finding. The fix is the library's OnError, which is production code and not this step's: open an issue (the right answer is probably a redirect to the sign-in page with an error, a design decision with a UI half, not a hardening fix); the row fails the day the answer changes"},
+}
+
+// parityKnownRESTRow is the entry that explains a row, nil for none.
+func parityKnownRESTRow(c parityCaller, route, profile, class string) *parityKnownRow {
+	for i := range parityKnownRESTRows {
+		if parityKnownRESTRows[i].explains(c, route, profile, class) {
+			return &parityKnownRESTRows[i]
+		}
 	}
-	return parts[1]
+	return nil
 }
 
 // parityGoldenPart is the rows of the golden one test owns: the SSO rows, or the rest.
@@ -631,6 +760,31 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 		}
 	}
 	require.Empty(t, parityProfileSelection(parityCallerOrPanic("staff@out"), "guests_on"))
+
+	// R.21, S1: req@other, a requester sent another requester's ticket, sends every key under a
+	// ticket in every profile and no other key (the profile does not change who reported it).
+	other := parityCallerOrPanic("req@other")
+	for _, p := range capability.Profiles {
+		if p.Name == "mcp_off" {
+			continue
+		}
+		var want []string
+		for _, k := range parityRouteKeys() {
+			if _, skipped := harnessSkips[k]; !skipped && capability.ObjectChecked(k) {
+				want = append(want, k)
+			}
+		}
+		require.Equal(t, want, parityProfileSelection(other, p.Name), "req@other in %s", p.Name)
+	}
+
+	// R.21, S2: a profile that sets a setting a key's gate reads sends the key whether or not the
+	// answer for the persona flipped: reopen_admin leaves the staff cell of /reopen closed (it
+	// is closed in the base too) and is the profile that exists to show it.
+	reopen := "POST /api/v1/tickets/{id}/reopen"
+	require.Contains(t, parityProfileKeys("reopen_admin", capability.Staff), reopen)
+	require.Contains(t, parityProfileSelection(parityCallerOrPanic("staff"), "reopen_admin"), reopen)
+	require.Contains(t, parityProfileSelection(parityCallerOrPanic("staff_key:tickets:write"), "reopen_admin"), reopen)
+	require.NotContains(t, parityProfileKeys("sla_on", capability.Staff), reopen, "a profile that touches no gate of the key does not send it")
 }
 
 // ---- Bodies are strict JSON (H5.3) -------------------------------------------
@@ -716,6 +870,9 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 	try := func(profile string, keys []string) {
 		e.withProfile(profile, func() {
 			for _, key := range keys {
+				if _, arranged := parityArrange[key]; arranged {
+					continue // a row that needs arranging is held to its own row, not to a request sent bare
+				}
 				reached := false
 				parityWith(e, parityStrictSettings[key], func() {
 					for _, id := range parityStrictCallers {
@@ -723,9 +880,6 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 						pr, ok := parityRequest(key, c, e.fx)
 						if !ok || pr.Body == nil || pr.Raw != nil {
 							return
-						}
-						if _, arranged := parityArrange[key]; arranged {
-							continue // a row that needs arranging is held to its own row
 						}
 						if class, _ := parityTry(e, c, pr); parityHandlerReached(key, class) {
 							found = append(found, parityStrictKey{key, c, profile})
@@ -818,22 +972,48 @@ var parityOptionalBody = map[string]bool{
 	"POST /api/v1/guest/resend":         true,
 }
 
-// TestParityMatrix_RESTKnownRowsStillHappen holds each known row to a row of the golden
-// the guard still flags, so the list is neither longer nor shorter than the truth.
+// TestParityMatrix_RESTKnownRowsStillHappen holds each known row to rows of the golden
+// that the guard still flags and the entry explains, and holds the entry to
+// explaining all of the rows of its route and profile that it claims (a caller of the
+// entry's kind answered another class is a row the entry does not explain, and the
+// matrix fails on it): so the list is neither longer nor shorter than the truth.
 func TestParityMatrix_RESTKnownRowsStillHappen(t *testing.T) {
 	rows, err := readParityGolden(parityRestGolden)
 	require.NoError(t, err)
-	seen := map[string]bool{}
+	hit := map[int]int{}
 	for _, r := range rows {
 		c := parityCallerT(t, r.Caller)
-		if len(parityGuard(c, r.Route, r.Profile, parityStatusClass(r.Class), "")) > 0 {
-			seen[r.Route+" | "+r.Profile] = true
+		flagged := len(parityGuard(c, r.Route, r.Profile, parityStatusClass(r.Class), "")) > 0
+		for i, k := range parityKnownRESTRows {
+			if flagged && k.explains(c, r.Route, r.Profile, r.Class) {
+				hit[i]++
+			}
+			if k.Route == r.Route && k.Profile == r.Profile && (k.Callers == "every" || k.Callers == c.Persona.String()) && r.Class != k.Class {
+				t.Errorf("%s | %s | %s answered %s, and the known row explains only %s", r.Route, r.Caller, r.Profile, r.Class, k.Class)
+			}
 		}
 	}
-	for _, k := range paritySortedKeys(parityKnownRESTRows) {
-		require.True(t, seen[k], "%s is a known row and no row of the golden is flagged for it any more", k)
-		require.NotEmpty(t, parityKnownRESTRows[k])
+	for i, k := range parityKnownRESTRows {
+		require.NotZero(t, hit[i], "%s | %s is a known row and no row of the golden is flagged and explained by it any more", k.Route, k.Profile)
+		require.NotEmpty(t, k.Why)
+		require.Contains(t, []string{"every", "anonymous", "guest", "requester", "cc", "staff", "admin"}, k.Callers)
 	}
+}
+
+// TestParityKnownRESTRow_ExplainsOnlyItsOwnAnswer: another class, another profile
+// or another kind of caller is not explained.
+func TestParityKnownRESTRow_ExplainsOnlyItsOwnAnswer(t *testing.T) {
+	const route = "POST /api/v1/auth/saml/acs"
+	staff, anon := parityCallerOrPanic("staff"), parityCallerOrPanic("anon")
+	require.NotNil(t, parityKnownRESTRow(staff, route, "sso_on", "403:?"))
+	require.NotNil(t, parityKnownRESTRow(anon, route, "sso_on", "403:?"))
+	require.Nil(t, parityKnownRESTRow(staff, route, "sso_on", "2xx"), "a 2xx from the same route and profile is not the known 403")
+	require.Nil(t, parityKnownRESTRow(staff, route, "sso_on", "403:forbidden"))
+	require.Nil(t, parityKnownRESTRow(staff, route, "base", "403:?"), "another profile")
+	require.Nil(t, parityKnownRESTRow(staff, "GET /api/v1/auth/saml/login", "sso_on", "403:?"), "another route")
+	one := parityKnownRow{Route: route, Profile: "sso_on", Callers: "staff", Class: "403:?"}
+	require.True(t, one.explains(staff, route, "sso_on", "403:?"))
+	require.False(t, one.explains(anon, route, "sso_on", "403:?"), "an entry about staff does not explain an anonymous caller")
 }
 
 func TestParityMergeGolden(t *testing.T) {

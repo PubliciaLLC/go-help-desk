@@ -185,8 +185,8 @@ type mcpKey struct {
 	// Reads is a tool that changes nothing; Tickets is one that reads a ticket or
 	// the lists of them (the keys scope enforcement narrows).
 	Reads, Tickets bool
-	// Closed is a call that names the Closed ticket (parityTicket gives staff@out an
-	// open one: the fixture has no closed ticket out of scope).
+	// Closed is a call that names the Closed ticket (every caller is sent one:
+	// parityTicket gives staff@out its own, out of scope, Closed ticket).
 	Closed bool
 }
 
@@ -199,7 +199,7 @@ func mcpTicketOf(c parityCaller, fx *parityFixture, closed bool) string {
 	if closed {
 		route = "POST /x/follow-up"
 	}
-	return parityID(parityTicket(route, c, fx))
+	return parityID(parityTicket(route, "", c, fx))
 }
 
 func mcpNewTicket(fx *parityFixture, extra map[string]any) map[string]any {
@@ -423,6 +423,13 @@ func mcpCells(profile string) []mcpCell {
 			}
 		}
 	}
+	// A requester sent another requester's ticket is not found for it in any profile:
+	// every tool that names a ticket is called as req@other in all of them (R.21, S1).
+	for _, k := range mcpKeys() {
+		if mcpNamesTicket(k) {
+			out = append(out, mcpCell{parityCallerOrPanic("req@other"), k})
+		}
+	}
 	return out
 }
 
@@ -431,7 +438,9 @@ func mcpCells(profile string) []mcpCell {
 // the other profiles the cells mcpCells names.
 func parityMCPRows(e *parityEnv) (rows []parityRow, faults mcpFaults) {
 	m := newParityMCP(e)
-	record := func(c parityCaller, key, profile string, r mcpReply) {
+	carried := map[string]bool{}
+	canaries := leakCanaries()
+	record := func(c parityCaller, key, profile string, r mcpReply, args map[string]any) {
 		rows = append(rows, r.row(key, c.ID, profile))
 		if r.Fault != "" {
 			faults.add("%s %s %s: %s", key, c.ID, profile, r.Fault)
@@ -439,27 +448,85 @@ func parityMCPRows(e *parityEnv) (rows []parityRow, faults mcpFaults) {
 		if bad := mcpGuard(c, key, profile, r); len(bad) > 0 {
 			faults.add("%s %s %s (%s): %s", key, c.ID, profile, r.Class, strings.Join(bad, "; "))
 		}
+		for _, bad := range mcpCanaries(canaries, e.fx, c, key, profile, r, args, carried) {
+			faults.add("%s %s %s (%s): %s", key, c.ID, profile, r.Class, bad)
+		}
 	}
 	run := func(profile string) {
 		for _, cell := range mcpCells(profile) {
-			record(cell.Caller, cell.Key.Key, profile, m.call(cell.Caller, cell.Key))
+			args := cell.Key.Args(cell.Caller, e.fx, m)
+			record(cell.Caller, cell.Key.Key, profile, m.callWith(cell.Caller, cell.Key, args), args)
 		}
 	}
 	for _, c := range parityCallers() {
-		record(c, mcpToolsListKey, capability.BaseProfile, m.list(c))
+		record(c, mcpToolsListKey, capability.BaseProfile, m.list(c), nil)
 	}
 	run(capability.BaseProfile)
 	for _, p := range capability.Profiles {
 		e.withProfile(p.Name, func() {
 			if p.Name == "mcp_off" {
 				for _, c := range parityCallers() {
-					record(c, mcpToolsListKey, p.Name, m.list(c))
+					record(c, mcpToolsListKey, p.Name, m.list(c), nil)
 				}
 			}
 			run(p.Name)
 		})
 	}
+	for _, p := range mcpCanaryPins {
+		if !carried[p.Canary+" | "+p.Key+" | "+p.Caller+" | "+p.Profile] {
+			faults.add("%s %s %s should carry the %s and does not: the canary is not reached, so what the guard says of the others means nothing", p.Key, p.Caller, p.Profile, p.Canary)
+		}
+	}
 	return rows, faults
+}
+
+// mcpCanaries holds a tool's answer to the canaries of the REST guard (R.21, S4: the REST
+// matrix reads canaries in the bodies it records, and the MCP matrix read none): a value
+// planted where only some callers may read it must not be in what the tool answered to
+// one who may not, whether the answer is a result or a refusal, and the id of a ticket a
+// refusal gives back as the caller named it is not a leak. carried records where each was.
+func mcpCanaries(canaries []leakCanary, fx *parityFixture, c parityCaller, key, profile string, r mcpReply, args map[string]any, carried map[string]bool) []string {
+	if key == mcpToolsListKey || r.Fault != "" || len(r.Texts) == 0 {
+		return nil
+	}
+	body, status := r.Answer, 200
+	if strings.HasPrefix(r.Class, "refused:") {
+		body, status = r.Texts[0], 400
+	} else if r.Class != "ok" {
+		return nil
+	}
+	sent, _ := json.Marshal(args)
+	row := leakResult{C: c, Key: key, Profile: profile, Class: r.Class, Status: status, Sent: string(sent), Body: []byte(body)}
+	var bad []string
+	for _, cn := range canaries {
+		v := cn.Value(fx)
+		if !strings.Contains(body, v) {
+			continue
+		}
+		carried[cn.Name+" | "+key+" | "+c.ID+" | "+profile] = true
+		if cn.May(row) || leakEcho(row, v) {
+			continue
+		}
+		bad = append(bad, fmt.Sprintf("%s: the answer carries the %s (%q) to a caller who may not read it", c.ID, cn.Name, v))
+	}
+	return bad
+}
+
+// mcpCanaryPin is a call that must carry a canary, the converse of the guard.
+type mcpCanaryPin struct{ Canary, Key, Caller, Profile string }
+
+var mcpCanaryPins = []mcpCanaryPin{
+	{"internal note", "get_ticket", "staff", "base"},
+	{"internal note", "get_ticket", "admin", "base"},
+	{"hidden field value", "get_ticket", "staff", "base"},
+	{"out-of-scope ticket id", "get_ticket", "admin", "scope_on"},
+	{"out-of-scope ticket id", "get_ticket", "staff", "base"},
+	{"another requester's name", "get_ticket", "staff@out", "base"},
+	{"item name", "list_categories", "staff", "base"},
+	{"item name", "list_categories", "req", "users_items"},
+	{"item field name", "list_ticket_fields", "staff", "base"},
+	// (The tool's field list drops a field the form does not show, for staff too: it carries the
+	// form-hidden field's name to nobody, which the canary rule holds for everyone.)
 }
 
 func mcpIn(list []string, s string) bool {
@@ -586,8 +653,8 @@ func mcpUnknownArgument(k mcpKey) bool {
 	return k.Key == "create_ticket#source_channel" || k.Key == "add_reply#notify_customer"
 }
 
-// mcpNamesTicket is whether the key's call names a ticket the caller may not
-// open: every tool with a ticket argument.
+// mcpNamesTicket is whether the key's call names a ticket: every tool with a ticket
+// argument, so that a caller who cannot open the one it is sent is told it is not there.
 func mcpNamesTicket(k mcpKey) bool {
 	switch k.Tool {
 	case "get_ticket", "list_attachments", "add_reply", "assign_ticket", "update_ticket_status", "create_follow_up":
@@ -690,16 +757,14 @@ func mcpGuard(c parityCaller, key, profile string, r mcpReply) []string {
 			open = false
 		}
 	}
-	// A caller that cannot open the ticket is told it is not there, whatever the cell.
-	if c.Out && profile == "scope_on" && mcpNamesTicket(k) {
+	// A caller that cannot open the ticket is told it is not there, whatever the cell
+	// admits. A tool whose cell REFUSES the persona (a requester's assign_ticket) is
+	// refused as forbidden before any ticket is looked up, whichever ticket is named,
+	// so it says nothing of this one: that refusal is read below, as for every caller.
+	if parityOutOfReach(c, profile) && mcpNamesTicket(k) && rule.Cell != capability.Refused {
 		if r.Class != "refused:not_found" {
 			say("%s is out of scope for the ticket and was answered %s, not refused:not_found", c.ID, r.Class)
 		}
-		return bad
-	}
-	// The door of a call that names the Closed ticket is read only if the caller was
-	// sent one.
-	if k.Closed && c.Out {
 		return bad
 	}
 	declared := mcpExceptionAnswers(k, persona, c.Machine, profile)
@@ -1055,7 +1120,7 @@ func TestMCPReply_Read(t *testing.T) {
 		{"a JSON-RPC error is a fault", ok([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad"}}`)), false, "rpc_error", "-", true, nil},
 		{"a body that is not JSON-RPC is a fault", ok([]byte(`<html>`)), false, "rpc_error", "-", true, nil},
 		{"an answer with no content is a fault", ok(mcpBody(false)), false, "rpc_error", "-", true, nil},
-		{"an answer is ok, its wrapper a leaf", ok(mcpBody(false, `{"id":"1","subject":{"untrusted_text":"s"},"rows":[{"a":1}]}`)), false, "ok", "id,rows,rows[].a,subject", false, nil},
+		{"an answer is ok, its wrapper a leaf", ok(mcpBody(false, `{"id":"1","subject":{"untrusted_text":"s"},"rows":[{"a":1}]}`)), false, "ok", "id,rows,rows[].a,subject~", false, nil},
 		{"a second block is not read as keys", ok(mcpBody(false, `[{"id":"1"}]`, "note: replies could not be searched")), false, "ok", "[].id", false, nil},
 		{"a refusal has its class and no keys", ok(mcpBody(true, "you do not have permission to perform this action")), false, "refused:forbidden", "-", false, nil},
 		{"a refusal nobody classified is a fault", ok(mcpBody(true, "the printer is on fire")), false, "refused:unclassified", "-", true, nil},
@@ -1119,7 +1184,8 @@ func TestMCPGuard(t *testing.T) {
 		{"an admitting cell may refuse the state", "staff", "create_follow_up#not_closed", "base", "refused:state", false},
 		{"a gate closed in the run refuses a staff reopen", "staff", "update_ticket_status#reopen", "base", "ok", true},
 		{"a gate closed in the run, refused by state, is right", "staff", "update_ticket_status#reopen", "base", "refused:state", false},
-		{"a call that names the Closed ticket is not a reopen of one the caller was not sent", "staff@out", "update_ticket_status#reopen", "base", "ok", false},
+		{"staff@out is sent its own Closed ticket, so a reopen it is served in the base is read like staff's (the gate is closed): a leak", "staff@out", "update_ticket_status#reopen", "base", "ok", true},
+		{"and refused by state is right, as for staff", "staff@out", "update_ticket_status#reopen", "base", "refused:state", false},
 		{"a gate open in the run admits", "staff", "update_ticket_status#reopen", "reopen_staff", "ok", false},
 		{"a gate open in the run that refuses is wrong", "staff", "update_ticket_status#reopen", "reopen_staff", "refused:forbidden", true},
 		{"a requester's priority is the declared exception (ok)", "req", "create_ticket#priority", "base", "ok", false},

@@ -425,7 +425,28 @@ var twinHandled = map[string]string{
 	"list_categories/include_inactive":   "exercised: list_categories (no include_inactive) is held to REST's tree less its retired entries, and the retired entries have to be there to be cut (TestParityTwins_TheNarrowingsAreThere)",
 	"list_categories/shape":              "by construction: REST's three levels are walked into the tool's nested tree and both are reduced to id and active",
 	"list_ticket_fields/shape":           "by construction: REST's assignments are reduced to the tool's fields (id, name, field_type, required, max_length, level), those hidden from the new-ticket form or deactivated cut, and the cut has to be there (TestParityTwins_TheNarrowingsAreThere)",
+	"assign_ticket/refusal order":        twinOrderWhy,
+	"add_reply/refusal order":            twinOrderWhy,
+	"update_ticket_status/refusal order": twinOrderWhy,
 	"update_ticket_status/refusal words": "TestParityTwins_TheWordsOfUpdateTicketStatus: the decision is the same and the words of POST /close and /reopen differ from the tool's generic sentence, as declared",
+}
+
+// twinOrderWhy is how the refusal order is held: compare accepts exactly the one pair of
+// answers (REST not_found, the tool forbidden) for a requester sent a ticket that is
+// not theirs, on the three tools whose capability a requester's cell refuses, and
+// TestParityTwins_ToolAndRESTTwinAgree fails if no row ever showed it.
+const twinOrderWhy = "compare: a requester sent another requester's ticket (req@other) is REST 404:not_found and the tool refused:forbidden, and that pair is accepted on these tools and no other; the test counts the rows that showed it"
+
+// twinRefusalOrder is whether a pair of answers is the declared difference of refusal
+// order: a requester out of reach of the ticket, REST's 404 and the tool's forbidden, on
+// a tool whose cell refuses the requester.
+func twinRefusalOrder(c parityCaller, k mcpKey, restClass, toolClass string) bool {
+	switch k.Tool {
+	case "assign_ticket", "update_ticket_status", "add_reply":
+	default:
+		return false
+	}
+	return c.Out && c.Persona == capability.Requester && restClass == "404:not_found" && toolClass == "refused:forbidden"
 }
 
 // twinDecisionAllows are the calls whose decision is declared to differ: the tool
@@ -458,7 +479,9 @@ type twinResult struct {
 	Used map[int]bool
 	// Compared is whether two answers were held to each other by value.
 	Compared bool
-	Dropped  int
+	// Order is whether the pair of answers was the declared difference of refusal order.
+	Order   bool
+	Dropped int
 }
 
 // compare holds one tool call to its REST twin.
@@ -466,11 +489,6 @@ func (tw *twinRun) compare(c parityCaller, k mcpKey, profile string) twinResult 
 	res := twinResult{Used: map[int]bool{}}
 	say := func(format string, args ...any) {
 		res.Findings = append(res.Findings, fmt.Sprintf("%s %s %s: ", k.Key, c.ID, profile)+fmt.Sprintf(format, args...))
-	}
-	// A call that names the Closed ticket is not the twin's when the caller was
-	// sent an open one (staff@out: the fixture has no closed ticket out of scope).
-	if k.Closed && c.Out {
-		return res
 	}
 	rest := tw.restFor(c, k)
 	res.Dropped = rest.Dropped
@@ -504,6 +522,10 @@ func (tw *twinRun) compare(c parityCaller, k mcpKey, profile string) twinResult 
 		return res
 	}
 	if !mcpIn(want, tool.Class) {
+		if twinRefusalOrder(c, k, rest.Class, tool.Class) {
+			res.Order = true
+			return res
+		}
 		say("REST answered %s and the tool %s (want one of %v)", rest.Class, tool.Class, want)
 		return res
 	}
@@ -589,7 +611,7 @@ func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
 	defer cleanup()
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 	used := map[int]bool{}
-	compared, dropped := 0, 0
+	compared, dropped, ordered := 0, 0, 0
 	for _, profile := range twinProfiles() {
 		run := func() {
 			for _, cell := range mcpCells(profile) {
@@ -606,6 +628,9 @@ func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
 				if r.Compared {
 					compared++
 				}
+				if r.Order {
+					ordered++
+				}
 				dropped += r.Dropped
 			}
 		}
@@ -617,6 +642,7 @@ func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
 	}
 	t.Logf("%d answers held to their twin's by value", compared)
 	require.Positive(t, compared)
+	require.Positive(t, ordered, "the declared difference of refusal order never happened: req@other is not sent the tools it is refused")
 	for i, a := range twinAllows {
 		if !used[i] {
 			t.Errorf("the declared difference %s/%q (%s) excused nothing: take it out, or the difference is gone", a.Tool, a.What, a.Path)

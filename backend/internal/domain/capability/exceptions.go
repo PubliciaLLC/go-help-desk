@@ -139,6 +139,13 @@ var Exceptions = concat(
 	each404("POST /api/v1/guest/replies", TicketReplyPublic, "guest_submission_enabled"),
 	each404("POST /api/v1/guest/follow-up", TicketFollowUp, "guest_submission_enabled"),
 	each404("POST /api/v1/guest/attachments", TicketAttach, "guest_attachments_enabled"),
+	// The variants that send the route in the state a write is refused in (a ticket Closed,
+	// or Resolved past the reopen window, or already followed up) are the same routes.
+	each404("POST /api/v1/guest/replies#closed", TicketReplyPublic, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/replies#expired", TicketReplyPublic, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/follow-up#second", TicketFollowUp, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/attachments#closed", TicketAttach, "guest_attachments_enabled"),
+	each404("POST /api/v1/guest/attachments#expired", TicketAttach, "guest_attachments_enabled"),
 
 	// ---- The catalogue: a caller with no session is refused 401 while guest
 	// submission is off (requireSignedInOrGuestsEnabled), and a level the caller

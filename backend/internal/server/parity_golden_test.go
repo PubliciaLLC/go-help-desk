@@ -97,7 +97,9 @@ var parityUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{
 // and joined by commas. Depth counts the names on the path, not the brackets of a
 // list: a list of objects gives "[].id" and an object holding one gives
 // "rows[].id". The untrusted_text wrapper is a leaf (MCP's answer wraps every
-// string as {"untrusted_text": ...}), and a key that is an id is spelt "<id>", so
+// string as {"untrusted_text": ...}) and is spelt with a tilde after its name
+// ("subject~"), so that a string that loses its wrapper is a different row of the
+// golden and not the same one (R.21, M30); a key that is an id is spelt "<id>", so
 // a map keyed by ids is the same row on every run.
 func parityKeys(contentType string, body []byte) string {
 	if len(body) == 0 {
@@ -123,10 +125,16 @@ func parityKeys(contentType string, body []byte) string {
 	return strings.Join(out, ",")
 }
 
+// parityWrapped is whether an object is the untrusted-text wrapper and nothing else.
+func parityWrapped(x map[string]any) bool {
+	_, wrapped := x["untrusted_text"]
+	return wrapped && len(x) == 1
+}
+
 func parityCollect(v any, path string, named int, set map[string]struct{}) {
 	switch x := v.(type) {
 	case map[string]any:
-		if _, wrapped := x["untrusted_text"]; wrapped && len(x) == 1 {
+		if parityWrapped(x) {
 			return
 		}
 		for k, val := range x {
@@ -137,6 +145,10 @@ func parityCollect(v any, path string, named int, set map[string]struct{}) {
 			if path != "" {
 				p = path + "." + k
 			}
+			if inner, ok := val.(map[string]any); ok && parityWrapped(inner) {
+				set[p+"~"] = struct{}{}
+				continue
+			}
 			set[p] = struct{}{}
 			if named+1 < 2 {
 				parityCollect(val, p, named+1, set)
@@ -145,8 +157,12 @@ func parityCollect(v any, path string, named int, set map[string]struct{}) {
 	case []any:
 		objects := false
 		for _, el := range x {
-			if _, ok := el.(map[string]any); ok {
+			if obj, ok := el.(map[string]any); ok {
 				objects = true
+				if parityWrapped(obj) {
+					set[path+"[]~"] = struct{}{} // a list of wrapped strings
+					continue
+				}
 				parityCollect(el, path+"[]", named, set)
 			}
 		}
