@@ -183,7 +183,7 @@ func TestFieldsOwnLimit_IsToldToTheForms(t *testing.T) {
 	})
 	t.Run("GET /tickets/{id}/custom-fields", func(t *testing.T) {
 		tk := h.newTicket(t, nil, nil)
-		require.NoError(t, h.customFieldSvc.SetValues(ctx, tk.ID, map[uuid.UUID]string{short.ID: "x"}))
+		require.NoError(t, h.customFieldSvc.WriteValues(ctx, tk.ID, map[uuid.UUID]string{short.ID: "x"}))
 		res := h.do(t, http.MethodGet, "/api/v1/tickets/"+tk.ID.String()+"/custom-fields", nil)
 		var got []map[string]any
 		require.NoError(t, json.Unmarshal(readAll(t, res), &got))

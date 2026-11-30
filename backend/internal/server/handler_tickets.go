@@ -440,7 +440,7 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 	// been cleared for a requester and before filing on behalf takes a unit from
 	// the staff member's hourly budget (which a refusal would waste), and before
 	// Create, so a refusal spends no tracking number.
-	hasRequired, err := s.customFields.CheckCreation(r.Context(), body.CategoryID, body.TypeID, body.ItemID, body.CustomFields)
+	hasRequired, err := s.customFields.CheckCreation(r.Context(), authmw.GetViewer(r), body.CategoryID, body.TypeID, body.ItemID, body.CustomFields)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -503,7 +503,7 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 	// comes back in the response's warnings, with a reason. The key is absent
 	// when nothing was dropped, so a response with nothing dropped is what it
 	// always was.
-	warnings, err := s.customFields.SetCreationValues(r.Context(), t.ID, t.CategoryID, t.TypeID, t.ItemID, body.CustomFields)
+	warnings, err := s.customFields.SetCreationValues(r.Context(), authmw.GetViewer(r), t.ID, t.CategoryID, t.TypeID, t.ItemID, body.CustomFields)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "saving custom field values on a new ticket failed; the ticket was created without them",
 			"ticket_id", t.ID, "error", err)

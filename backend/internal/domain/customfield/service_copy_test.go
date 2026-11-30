@@ -34,7 +34,7 @@ func newCopyFixture(t *testing.T) copyFixture {
 	c.typed = f.field("Asset tag", customfield.FieldTypeText, nil, customfield.TypeScope, c.typeID, true, false, false)
 
 	ctx := context.Background()
-	require.NoError(t, f.svc.SetValues(ctx, c.from, map[uuid.UUID]string{
+	require.NoError(t, f.svc.WriteValues(ctx, c.from, map[uuid.UUID]string{
 		c.shown.ID: "SN-1", c.hidden.ID: "P1-secret", c.gone.ID: "legacy", c.retired.ID: "blue", c.typed.ID: "AT-9",
 	}))
 	// Since filed: one field deactivated, one option retired.

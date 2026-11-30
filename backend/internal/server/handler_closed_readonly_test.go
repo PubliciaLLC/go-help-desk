@@ -228,8 +228,10 @@ func TestReporter_EveryWriteIsRefusedOnTheirClosedTicket(t *testing.T) {
 			map[string]any{"target_id": other.ID, "link_type": "related_to"}, http.StatusConflict},
 		{"link to the closed ticket", http.MethodPost, "/api/v1/tickets/" + other.ID.String() + "/links",
 			map[string]any{"target_id": tk.ID, "link_type": "related_to"}, http.StatusConflict},
-		{"custom fields", http.MethodPut, base + "/custom-fields", map[string]any{}, http.StatusConflict},
 		// Refused for any state, by role, and still refused here.
+		// A requester never edits a custom field (1.3.0): once the ticket closed it
+		// was a 409; it is now the caller that is refused, whatever the ticket.
+		{"custom fields", http.MethodPut, base + "/custom-fields", map[string]any{}, http.StatusForbidden},
 		{"status change", http.MethodPatch, base, map[string]any{"status_id": statusIDNamed(t, h, ticket.StatusNameNew).String()}, http.StatusForbidden},
 		{"reassign", http.MethodPatch, base, map[string]any{"assignee_user_id": h.staffID.String()}, http.StatusForbidden},
 		{"reclassify", http.MethodPatch, base, map[string]any{"category_id": h.catID.String()}, http.StatusForbidden},

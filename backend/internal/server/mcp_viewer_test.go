@@ -7,7 +7,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
@@ -25,12 +24,12 @@ type viewerSpy struct {
 	has  []bool
 }
 
-func (s *viewerSpy) ListValuesForTicket(ctx context.Context, id uuid.UUID) ([]customfield.TicketFieldValue, error) {
-	v, ok := authmw.ViewerFrom(ctx)
+func (s *viewerSpy) ValuesFor(ctx context.Context, v viewer.Viewer, t customfield.Facts) ([]customfield.ValueView, error) {
+	ctxViewer, ok := authmw.ViewerFrom(ctx)
 	s.mu.Lock()
-	s.seen, s.has = append(s.seen, v), append(s.has, ok)
+	s.seen, s.has = append(s.seen, ctxViewer), append(s.has, ok)
 	s.mu.Unlock()
-	return s.Service.ListValuesForTicket(ctx, id)
+	return s.Service.ValuesFor(ctx, v, t)
 }
 
 var _ mcp.CustomFields = (*viewerSpy)(nil)

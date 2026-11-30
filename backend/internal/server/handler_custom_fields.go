@@ -10,9 +10,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -281,6 +280,10 @@ func (s *Server) handleDeleteAssignment(w http.ResponseWriter, r *http.Request) 
 
 // ── Ticket: resolve fields for CTI (used on new-ticket form) ─────────────────
 
+// GET /api/v1/tickets/fields: the fields the new-ticket form offers the caller
+// under a classification (customfield.Service.FormFieldsFor). The handler parses
+// the ids and asks the catalogue whether a level is archived; the rest is the
+// service's.
 func (s *Server) handleResolveFieldsForCTI(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	categoryID, err := uuid.Parse(q.Get("category_id"))
@@ -306,114 +309,80 @@ func (s *Server) handleResolveFieldsForCTI(w http.ResponseWriter, r *http.Reques
 		}
 		itemID = &parsed
 	}
-	// A level the caller may not see is not resolved (#711): an item-level
-	// assignment carries the item's id.
-	if lv := s.levelsOfActor(r.Context(), authmw.GetActor(r)); !lv.Types {
-		typeID, itemID = nil, nil
-	} else if !lv.Items {
-		itemID = nil
-	}
-	fields, err := s.customFields.ResolveFieldsForCTI(r.Context(), categoryID, typeID, itemID)
+	s.writeFormFields(w, r, categoryID, typeID, itemID)
+}
+
+// writeFormFields answers with FormFieldsFor for the request's viewer. A level
+// the viewer may not see is not looked at (#711), so an archived node they cannot
+// see does not decide their answer.
+func (s *Server) writeFormFields(w http.ResponseWriter, r *http.Request, categoryID uuid.UUID, typeID, itemID *uuid.UUID) {
+	v := authmw.GetViewer(r)
+	typeID, itemID = customfield.CutLevels(v, typeID, itemID)
+	level, err := s.tickets.ArchivedLevel(r.Context(), categoryID, typeID, itemID)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	if fields == nil {
-		fields = []customfield.Assignment{}
+	fields, err := s.customFields.FormFieldsFor(r.Context(), v, categoryID, typeID, itemID, level != "")
+	if err != nil {
+		handleError(w, err)
+		return
 	}
 	JSON(w, http.StatusOK, fields)
 }
 
 // ── Ticket: custom field values ───────────────────────────────────────────────
 
+// guestFormViewer is the viewer of GET /guest/fields: the Guest the catalogue
+// already uses for the public form (buildCatalogueViewer with no actor), whoever
+// the request is signed in as. The route answers the public form's question, and
+// a staff member browsing the form must be shown the form, not their own fields.
+func (s *Server) guestFormViewer(ctx context.Context, _ *authmw.Actor) (viewer.Viewer, error) {
+	return s.buildCatalogueViewer(ctx, nil)
+}
+
+// factsOf is the ticket the field rules judge, from the id the route resolved.
+func (s *Server) factsOf(ctx context.Context, ticketID uuid.UUID) (customfield.Facts, error) {
+	t, err := s.tickets.GetByID(ctx, ticketID)
+	if err != nil {
+		return customfield.Facts{}, err
+	}
+	return customfield.Facts{TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID}, nil
+}
+
 func (s *Server) handleListTicketCustomFields(w http.ResponseWriter, r *http.Request) {
-	ticketID := ticketIDFrom(r)
-	values, err := s.customFields.ListValuesForTicket(r.Context(), ticketID)
+	facts, err := s.factsOf(r.Context(), ticketIDFrom(r))
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	// A value on a field only a level the caller may not see supplies is not
-	// theirs to read (#711): the field's name and its value say what the item is.
-	hidden, err := s.fieldsHiddenFrom(r.Context(), ticketID, s.levelsOfActor(r.Context(), authmw.GetActor(r)))
+	values, err := s.customFields.ValuesFor(r.Context(), authmw.GetViewer(r), facts)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	shown := make([]customfield.TicketFieldValue, 0, len(values))
-	for _, v := range values {
-		if !hidden[v.FieldDefID] {
-			shown = append(shown, v)
-		}
-	}
-	JSON(w, http.StatusOK, shown)
+	JSON(w, http.StatusOK, values)
 }
 
 func (s *Server) handlePutTicketCustomFields(w http.ResponseWriter, r *http.Request) {
-	ticketID := ticketIDFrom(r)
+	v := authmw.GetViewer(r)
+	// A requester is refused before the body is read (D13: authorisation before
+	// validation): parsing it would say which ids are fields.
+	if err := customfield.RequireWrite(v); err != nil {
+		handleError(w, err)
+		return
+	}
 	// Body: map of fieldDefId (string) → value (string)
 	var body map[string]string
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	// A Closed ticket is read-only to its requester (#349). One rule, in the
-	// ticket service, asked here and nowhere re-spelled: a reporting user may
-	// edit a field on their own ticket until it closes, and never after.
-	// Staff and admin are not refused.
-	if a := authmw.GetActor(r); a != nil {
-		if err := s.tickets.CanRequesterWrite(r.Context(), ticketID,
-			ticket.Actor{UserID: &a.UserID, Role: a.Role}); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-	// Which fields this ticket actually has, resolved from its own
-	// classification.
-	//
-	// There was no check at all: any field id reached SetValue and was
-	// stored. A reporting user could write a staff-only field — one assigned
-	// to no scope, so not rendered anywhere and not offered to anyone — on
-	// their own ticket, and DESIGN.md says users see category and type fields
-	// only. Everyone is held to it, not just reporters: a value on a field
-	// the ticket does not have is a row nothing will ever display, which is
-	// not a thing worth writing for any role.
-	//
-	// Resolved with the levels the caller may see (#711), so a field only the
-	// item supplies is, to a caller who cannot see items, a field the ticket
-	// does not have: the same refusal as an unknown id, which also keeps the
-	// answer from saying which item the ticket carries.
-	allowed, err := s.fieldsForTicket(r.Context(), ticketID, s.levelsOfActor(r.Context(), authmw.GetActor(r)))
+	facts, err := s.factsOf(r.Context(), ticketIDFrom(r))
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-
-	// All or nothing. Every entry is parsed and held to the check above before
-	// anything is written, and SetValues then checks the rest and writes in one
-	// transaction. The loop that stood here wrote entry by entry, in map order,
-	// so one refused entry left the ones before it saved and the ones after it
-	// not, differently on each try.
-	values := make(map[uuid.UUID]string, len(body))
-	for fieldDefIDStr, value := range body {
-		fieldDefID, err := uuid.Parse(fieldDefIDStr)
-		if err != nil {
-			Error(w, http.StatusBadRequest, "bad_request", "invalid field_def_id: "+fieldDefIDStr)
-			return
-		}
-		if !allowed[fieldDefID] {
-			Error(w, http.StatusBadRequest, "bad_request",
-				"field_def_id is not a field on this ticket: "+fieldDefIDStr)
-			return
-		}
-		// Two keys can spell one UUID (case, braces); ranging over the map
-		// would keep whichever came last, a different one each time.
-		if _, dup := values[fieldDefID]; dup {
-			Error(w, http.StatusBadRequest, "bad_request", "field_def_id is listed twice: "+fieldDefIDStr)
-			return
-		}
-		values[fieldDefID] = value
-	}
-	if err := s.customFields.SetValues(r.Context(), ticketID, values); err != nil {
+	if err := s.customFields.SetValues(r.Context(), v, facts, body); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -455,59 +424,4 @@ func handleFieldDefNotFound(w http.ResponseWriter, err error) {
 		return
 	}
 	handleError(w, err)
-}
-
-// fieldsForTicket is the set of custom fields a ticket has, resolved from its
-// own category, type and item.
-//
-// The same resolution the ticket page renders from, so what can be written is
-// what can be seen. Anything else is a value stored against a field the
-// ticket does not have — invisible, unreportable, and on a field an
-// administrator may have scoped deliberately narrowly.
-//
-// lv is what the caller may see of the classification (#711): a level they may
-// not see does not contribute fields, as in GET /tickets/fields.
-func (s *Server) fieldsForTicket(ctx context.Context, ticketID uuid.UUID, lv catalogue.Levels) (map[uuid.UUID]bool, error) {
-	t, err := s.tickets.GetByID(ctx, ticketID)
-	if err != nil {
-		return nil, err
-	}
-	typeID, itemID := t.TypeID, t.ItemID
-	if !lv.Types {
-		typeID, itemID = nil, nil
-	} else if !lv.Items {
-		itemID = nil
-	}
-	assignments, err := s.customFields.ResolveFieldsForCTI(ctx, t.CategoryID, typeID, itemID)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[uuid.UUID]bool, len(assignments))
-	for _, a := range assignments {
-		out[a.FieldDefID] = true
-	}
-	return out, nil
-}
-
-// fieldsHiddenFrom is the fields the ticket has that only a level the caller may
-// not see supplies. Empty, and no lookup, for a caller who sees every level.
-func (s *Server) fieldsHiddenFrom(ctx context.Context, ticketID uuid.UUID, lv catalogue.Levels) (map[uuid.UUID]bool, error) {
-	if lv.Types && lv.Items {
-		return nil, nil
-	}
-	all, err := s.fieldsForTicket(ctx, ticketID, catalogue.Levels{Types: true, Items: true})
-	if err != nil {
-		return nil, err
-	}
-	seen, err := s.fieldsForTicket(ctx, ticketID, lv)
-	if err != nil {
-		return nil, err
-	}
-	hidden := map[uuid.UUID]bool{}
-	for id := range all {
-		if !seen[id] {
-			hidden[id] = true
-		}
-	}
-	return hidden, nil
 }

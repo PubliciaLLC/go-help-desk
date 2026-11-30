@@ -257,3 +257,35 @@ func movedOptions(oldOrder, newOrder []string) []string {
 	}
 	return out
 }
+
+// ActionValueChanged is the ticket's entry for a custom field value changed after
+// the ticket was created (1.3.0, H3). The values written by the create are part of
+// "created" and have no entries of their own.
+const ActionValueChanged = "custom_field_changed"
+
+// entriesForValueChange is what a write changed on one ticket: one entry per field
+// whose stored value differs, entity ticket, written in the transaction that
+// writes the values. held is what the ticket held, write what is stored now (an
+// empty string clears); a field that stays as it was has no entry, so a client
+// that sends every field back leaves no trail of changes that did not happen.
+//
+// Each side carries the field's id and name and whether the field holds a value,
+// and never the value: it is free text, and the audit view shows none (shownKeys
+// names field_def_id, field_name and value_set, all fixed or written by an
+// administrator).
+func entriesForValueChange(actor *uuid.UUID, ticketID uuid.UUID, defs map[uuid.UUID]FieldDef, held, write map[uuid.UUID]string) []audit.Entry {
+	var out []audit.Entry
+	for _, id := range sortedIDs(write) {
+		if held[id] == write[id] {
+			continue
+		}
+		side := func(value string) map[string]any {
+			return map[string]any{"field_def_id": id.String(), "field_name": defs[id].Name, "value_set": value != ""}
+		}
+		out = append(out, audit.Entry{
+			ID: uuid.New(), ActorID: actor, EntityType: "ticket", EntityID: ticketID,
+			Action: ActionValueChanged, Before: side(held[id]), After: side(write[id]), CreatedAt: time.Now(),
+		})
+	}
+	return out
+}

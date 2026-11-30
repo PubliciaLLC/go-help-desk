@@ -534,11 +534,24 @@ func (s *Store) ListValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]
 // waits for this transaction to finish.
 func (s *Store) SetValues(ctx context.Context, ticketID uuid.UUID, entries map[uuid.UUID]string, decide func(map[uuid.UUID]customfield.FieldDef) (map[uuid.UUID]string, error)) error {
 	return s.inTx(ctx, "field values", func(q *dbgen.Queries) error {
-		return s.setValues(ctx, q, ticketID, entries, decide)
+		return s.setValues(ctx, q, ticketID, entries, false, func(defs map[uuid.UUID]customfield.FieldDef, _ map[uuid.UUID]string) (map[uuid.UUID]string, []audit.Entry, error) {
+			write, err := decide(defs)
+			return write, nil, err
+		})
 	})
 }
 
-func (s *Store) setValues(ctx context.Context, q *dbgen.Queries, ticketID uuid.UUID, entries map[uuid.UUID]string, decide func(map[uuid.UUID]customfield.FieldDef) (map[uuid.UUID]string, error)) error {
+// SetValuesAudited is SetValues for a person editing a ticket: decide also gets
+// what the ticket holds for the entries' fields (read after the lock, in the same
+// transaction) and returns the audit entries for the change, which are written
+// with the values or not at all.
+func (s *Store) SetValuesAudited(ctx context.Context, ticketID uuid.UUID, entries map[uuid.UUID]string, decide func(defs map[uuid.UUID]customfield.FieldDef, held map[uuid.UUID]string) (map[uuid.UUID]string, []audit.Entry, error)) error {
+	return s.inTx(ctx, "field values", func(q *dbgen.Queries) error {
+		return s.setValues(ctx, q, ticketID, entries, true, decide)
+	})
+}
+
+func (s *Store) setValues(ctx context.Context, q *dbgen.Queries, ticketID uuid.UUID, entries map[uuid.UUID]string, readHeld bool, decide func(map[uuid.UUID]customfield.FieldDef, map[uuid.UUID]string) (map[uuid.UUID]string, []audit.Entry, error)) error {
 	ids := sortedIDs(entries)
 	rows, err := q.LockCustomFieldDefsForShare(ctx, ids)
 	if err != nil {
@@ -548,7 +561,18 @@ func (s *Store) setValues(ctx context.Context, q *dbgen.Queries, ticketID uuid.U
 	for _, r := range rows {
 		defs[r.ID] = defFromRow(r)
 	}
-	write, err := decide(defs)
+	var held map[uuid.UUID]string
+	if readHeld {
+		stored, err := q.ListCustomFieldValuesForTicket(ctx, ticketID)
+		if err != nil {
+			return fmt.Errorf("reading the values the ticket holds: %w", err)
+		}
+		held = make(map[uuid.UUID]string, len(stored))
+		for _, r := range stored {
+			held[r.FieldDefID] = r.Value
+		}
+	}
+	write, auditEntries, err := decide(defs, held)
 	if err != nil {
 		return err
 	}
@@ -575,7 +599,9 @@ func (s *Store) setValues(ctx context.Context, q *dbgen.Queries, ticketID uuid.U
 			return err
 		}
 	}
-	return nil
+	// The entries go in the same transaction: a history entry committed apart
+	// from the change it describes is not a history.
+	return writeEntries(ctx, q, auditEntries...)
 }
 
 func sortedIDs[V any](m map[uuid.UUID]V) []uuid.UUID {

@@ -296,7 +296,7 @@ func TestGuestTicketView_ShowsNoCustomFields(t *testing.T) {
 	defer cleanup()
 	f := newGuestFixture(t, h)
 	tk, token := seedGuestTicket(t, h)
-	require.NoError(t, h.customFieldSvc.SetValues(context.Background(), tk.ID, map[uuid.UUID]string{
+	require.NoError(t, h.customFieldSvc.WriteValues(context.Background(), tk.ID, map[uuid.UUID]string{
 		f.serial.ID: "SN-1", f.staffOnly.ID: "P1-secret",
 	}))
 

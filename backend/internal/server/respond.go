@@ -310,6 +310,13 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusBadRequest, "invalid_reference", err.Error())
 		return
 	}
+	// A caller the field rules do not let do this (1.3.0, H3): a requester
+	// editing a value, or a caller who may not read fields at all. The words were
+	// written for the caller by customfield.Forbidden.
+	if errors.Is(err, customfield.ErrForbidden) {
+		Error(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	}
 	// 409 Conflict: link already exists
 	if errors.Is(err, ticket.ErrLinkAlreadyExists) {
 		Error(w, http.StatusConflict, "link_already_exists", "this link already exists")
