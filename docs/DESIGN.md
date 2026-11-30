@@ -7743,8 +7743,9 @@ asks, in this order: is there an actor, does the credential carry the tool's
 scope, are `arguments` an object ("arguments must be an object"), is every
 argument declared (the first undeclared name in sorted order is reported,
 quoted, cut to 64 characters). Before, an argument nobody declared was accepted
-and ignored (`include_internal` on `list_tickets`, `source_channel` and
-`assignee_user_id` among them). An argument of the wrong JSON type is "invalid
+and ignored (`include_internal` on `list_tickets` and `assignee_user_id` on
+`add_reply` among them); `source_channel` on `create_ticket`, which had a refusal
+of its own, is now one of these. An argument of the wrong JSON type is "invalid
 <name>" (`internal`, `include_replies`, `include_description`, `priority`, and
 ids that are not ids), where it used to be read as absent: `internal: "true"`
 once posted a public reply and mailed the requester. JSON null is "not given".
@@ -7822,65 +7823,178 @@ pass the count together, and it is released whether or not the stream ever got a
 session id. A sixth answers `429 too_many_streams`. `POST /mcp` is not a stream
 and is not counted.
 
-### The capability table and the parity matrix (1.3.0, H5)
+### The capability table and the parity matrix (1.3.0)
 
 **One table.** `internal/domain/capability` holds persona × capability as Go
-data: for each capability (`ticket.links.read`, `ticket.custom_fields.write`,
+data: 96 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
 `ticket.create.item`, `catalogue.items`, `people.staff_list`,
-`list.available_queue`, …) and each persona (anonymous, guest, requester, CC
-(planned), staff, administrator), one cell: allowed, refused, own, in scope,
-session only (refused to a machine credential), or gated by a named setting,
-plus what MCP offers for it (a tool, or "no tool"). Which scope a machine
-credential needs for a REST route is **not** in this table: it is H1/H2's route
-policy (`routePolicy`), which the capability table references, so there is one
-place for it. The services read the table where a handler or a tool used to
-compare roles (`capability.Require(v, c)`: refused cells answer `ErrForbidden`,
-session-only cells answer `session_required` to a machine credential, and own,
-in-scope and gated cells pass to the object check or the setting reader that
-already decides them); the domain rules that already take the role
-(`CanTransitionStatus`, `CanAssign`, `IncludeInternalFor`, `ReplyRecipient`, …)
-stay, named in the table as what enforces the cell. It is not the v3
-custom-roles feature: there is no storage, no editor, and the built-in roles are
-the only personas. The table as decided for 1.3.0 is in the build contract
-(`hardening-h345-contract.md` §H5).
+`list.available_queue`, `auth.sign_up`, …) and six personas (anonymous, guest,
+requester, CC (planned, #696: the column has cells and no caller), staff,
+administrator). Each cell is one of: **allowed**; **refused** (also the value an
+unfilled cell has, so a forgotten cell refuses); **own** (the caller's own
+ticket: the object check decides); **in scope** (what `ticket.CanView` admits);
+**session only** (yes to a web session, and a machine credential is told to use
+one: `403 session_required`); **gated** (yes while a named setting says so); or
+**no such door** (this persona has no way to ask). A cell may also carry the
+setting that opens it (an *own* or *in scope* cell that is on offer only while a
+setting is on), the MCP tool that mirrors it (or "no tool", with the reason), the
+words of its refusal, and a `Why` that is required for every refusal or
+session-only cell of staff or administrators, every gated cell and every
+reachable cell with no tool. The words of a refusal that the web has always used
+live in the cell: "only staff can post internal notes", "only staff can file a
+ticket for someone else", "only staff can reclassify tickets", and the generic
+"you do not have permission to perform this action" on `ticket.assign` and
+`ticket.status`; a cell with no words gets the generic sentence.
 
-**The parity matrix** (`TestParityMatrix_REST`, `TestParityMatrix_MCP`,
-`internal/server`). It walks every chi route and every MCP tool from
-`tools/list`, as every caller type (anonymous, a guest token, a requester
+Which scope a machine credential needs for a REST route is **not** in this
+table: it is the route policy's (`routePolicy`, API hardening → Routes), which
+the capability table references, so there is one place for it. The services read
+the table where a handler or a tool used to compare roles
+(`capability.Require(v, c)`: a refused cell answers `ErrForbidden` with its
+words, a session-only cell answers `session_required` to a machine credential,
+and own, in-scope and gated cells pass to the object check or the setting reader
+that already decides them; `RequireWith` asks the gate too). The domain rules
+that already take the role (`CanTransitionStatus`, `CanAssign`,
+`IncludeInternalFor`, `ReplyRecipient`, …) stay, named in the table as what
+enforces the cell. The package imports `viewer` and `auth` (for a tool's scope).
+It is not the v3 custom-roles feature: there is no storage, no editor, and the
+built-in roles are the only personas.
+
+**Row families.** `ticket.*` (read, reply, create and its parts, attach, assign,
+status, priority, reclassify, links, followers, audit and its two gated bodies,
+custom fields, reopen, follow-up), `list.*` (queues, filters, paging, the default
+scope), `catalogue.*`, `fields.*`, `people.*`, `statuses.*`, `account.*`,
+`auth.*` (sign-in, sign-up, second factor, OAuth token), `admin.*`, `public.site`,
+`setup.*`, `guest.resend`, `mcp.*` and `text.*`. Every `/guest/*` capability's
+Guest cell is gated on guest submission (and attachments on their own setting),
+and its closed answer is `404` for every caller. `ticket.links.write` is `scope`
+for staff (a staff member out of scope gets `404` first). `ticket.history` and
+`ticket.audit` are doors; `ticket.audit.diff` and `ticket.audit.follow` are the
+gated **body** capabilities (staff while `staff_can_view_ticket_change_history` or
+`staff_can_view_follow_audit` is on, administrators always). `ticket.create.phone`
+is session only for staff and administrators.
+
+**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (199) and
+36 variants (a route called a particular way: `PATCH /tickets/{id}` with a
+status, an assignee, a priority or a classification; a create with a priority,
+an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
+body members; `GET /admin/audit?via=`) to the capabilities it exercises. **The
+first capability of a key is its door**: its cell, for the caller's persona,
+decides whether the call is let through (`capability.Door(key)`). Any further
+capability says what the answer carries (`ticket.staff_view`,
+`ticket.internal_notes.read`, `catalogue.archived`, `ticket.audit.diff`,
+`ticket.audit.follow`) or which further rule the request meets
+(`text.default_format`, `list.default_scope`); those are read from the body with
+canary values, never from the status (`capability.BodyCaps(key)`, and none of
+them is ever a door). A variant is never reachable by a caller its route refuses.
+`capability.ObjectChecked(key)` says a key lies under `/tickets/{id}`, where the
+router's `requireTicketAccess` answers `404 not_found` before the group's role
+check to a caller who cannot open the ticket (`OutOfReach`): staff out of scope
+(only while `ticket_scope_enforced` is on) and a requester who is neither the
+reporter nor a CC, whatever their cell says. `ReachOf(key)` says which kinds of
+caller (anonymous, guest, session, machine credential) a key's door admits, and a
+test holds it to the router's own role check in both directions. `ToolCaps` and
+`ToolScopes` give each MCP tool its capability and its scope (the tool names are
+tied by a test to the registered tools, the tool hints, the ticket-tool
+classification and the table's MCP column).
+
+**Where an answer is allowed to differ from its cell.** `Exceptions` (45) declare
+each departure with its reason and the condition it holds in: a refusal cell whose
+door answers `2xx` with a warning (a requester's `priority`, `item_id` and silent
+reply); a gated cell whose door answers `409` (reopening with the policy closed
+for the caller); an input refusal where the cell says yes (`POST /tickets` as
+phone from a machine credential is `400`); the guest routes' `404` while
+submission is off; the catalogue's `401` while it is not public; an administrator
+or staff key that is refused `404` for a key that is another's. An Exception is one
+more **permitted** class, never the required one, and an Exception that no row
+exercises and needs fails the suite. `Quirks` declare a body difference (every
+caller of `GET /guest/fields` is answered as the guest form's viewer). `Twins`
+pair each MCP tool with the REST route that does the same thing and declare, with
+a reason, each way their answers differ (strings wrapped, no `description` unless
+asked, paging 20/100, `reputation` null over MCP, rows without `sla`, the tool's
+nested `list_categories`, the tool's answer for `assign_ticket` and
+`update_ticket_status` being the filtered ticket and not the PATCH view). Eleven
+twins, each tool once.
+
+**The parity matrix** (`TestParityMatrix_REST`, `TestParityMatrix_RESTSSO`,
+`TestParityMatrix_MCPGolden`, `internal/server`). It calls every route and every
+MCP tool and variant as **43 callers**: no credential, a guest token, a requester
 session, a requester through an OAuth token, an OAuth client whose service user
 has the user role, a staff session in scope and out of scope, a staff key with
-each single scope, with none and with a malformed list, an OAuth client, an
-administrator session, an administrator key with each single scope and with
-none, a half-signed-in session, a key whose owner is disabled, a key whose
-owner was demoted), under a settings axis (scope enforcement, the Available
-queue roles, guest submission and its attachments, the three #711 switches,
-`mcp_enabled`, SLA, the reopen policy), with a row per body variant where one
-route decides several capabilities (each part of `PATCH /tickets/{id}`, a
-create with priority, item or on-behalf, `scope=all`), and compares the status
-class (with the error code for a `403`) and the set of returned keys with a
-checked-in golden file. **A route or tool with no row fails, and so does a row
-with no route.** Three checks keep the golden from blessing a leak:
+each single scope, with none, with `*` and with a malformed list, an OAuth
+client, an administrator session, an administrator key with each single scope
+and with none, a half-signed-in session, a stale-proof administrator session, a
+key whose owner is disabled or was made a requester (both are deleted with the
+change, so the key answers `401`), and an administrator's key after demotion to
+staff (it acts as staff). It runs in **fifteen settings profiles** on REST
+(`base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
+`guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
+`history_on`, `follow_audit_on`, `staff_keys_on`, `signup_on`, and `sso_on`, a
+server state with an identity provider wired, run on its own environment) and
+`mcp_off` for MCP, each profile flipping the settings a gate names. The class of
+each answer and the **keys** of its body are compared with two checked-in files,
+`backend/internal/server/testdata/parity/rest.golden` (17,506 rows over 230 route
+keys) and `mcp.golden` (3,720 rows). **The cross product is committed, with no
+sampling.** A class is the status class with the error code where the code says
+which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
+`GET /auth/verify-email` redirect), `400`, `401:<code>` (`unauthorized`,
+`invalid_credentials`, `invalid_client`, `invalid_mfa_code`: the router's refusal
+and a sign-in route's own are two answers), `403:<code>`, `404`, `409`, `422`; an
+answer outside the list, or a `5xx`, fails the run. An MCP row is `ok`,
+`refused:<kind>` (`forbidden`, `scope`, `not_found`, `invalid_argument`,
+`unknown_argument`, `state`) or the HTTP class of a refusal by the chain
+(`401:unauthorized`, `403:mfa_required`, `404:not_found`). **A route or tool with
+no row fails, and so does a row with no route**: `routePolicy`'s own test prints
+the line to paste for a new route and `TestCapability_EveryRouteHasACap` the line
+for its capability. Four checks keep the golden from blessing a leak, and none
+reads it:
 
-- every row agrees with the capability table: a refused cell may answer only
-  `401`, `403` or `404`, a session-only cell only `403 session_required` to a
-  machine credential, an out-of-scope target only `404`;
-- for the anonymous, guest and requester callers every key path is on that
-  caller's allowed lists;
-- the fixture holds **canary values** (a hidden field's value, an internal
-  note, an out-of-scope ticket's id, another requester's name), and no body a
-  caller may not see a canary in carries it.
+- every row agrees with the capability table, door by door
+  (`TestParityMatrix_GoldenAgreesWithCapabilityTable`): a refused cell may answer
+  only `401`, `403` or `404`, a session-only cell only `403 session_required` to a
+  machine credential, an out-of-scope ticket only `404`, a gated cell closed is
+  `403 forbidden` unless an Exception declares otherwise and holds in that run; a
+  cell that lets the caller through never answers `401` or `403 forbidden`;
+- every key path of every body for the anonymous, guest and requester callers is on that caller's allowed
+  lists (`TestParityMatrix_KeyAllowLists`), and a body capability is read from its
+  canary (`TestParityMatrix_BodyCaps`);
+- the fixture holds **canary values** (a hidden field's value, an internal note,
+  an out-of-scope ticket's id, another requester's name, a reputation verdict),
+  and no body a caller may not see a canary in carries it
+  (`TestParityMatrix_NoCanaryInForbiddenBody`);
+- each MCP tool is paired with its REST twin and the two must answer the same
+  class and key set for the same caller, less the differences the twin declares
+  (`TestParityTwins_ToolAndRESTTwinAgree`), and `TestParity_RoutePolicyAgreesWithMatrix`
+  holds `routePolicy` to what the matrix saw (the step-up and scope classes).
 
-Every read row of the anonymous, guest and requester callers runs in every
-settings profile, so a setting that wrongly affects a capability it does not
-gate is caught. A fourth check pairs each MCP tool with its REST twin and
-requires the same class and key set for the same caller, less exceptions each
-declared with a reason (`list_tickets` omits `description`; `list_attachments`
-makes no reputation lookup; the text-format default). The #711 matrix
-(`TestCataloguePolicy_MatrixOverTicketRoutes`) stays as it is. The golden is
-regenerated with `-update-parity` and reviewed as a diff; the build contract
-gives the paths, the harness (each row in a savepoint, the in-memory limiters
-off, sessions with a fresh step-up proof), the runtime budget (under a minute in
-CI) and how it meets H1/H2's route policy test.
+**Orders and exceptions the matrix records.** On `/me`, `DenyMachineCredentials`
+runs before `RequireRole`, so a user-role machine caller reads `session_required`
+on `GET /me/api-keys/scopes`, `PATCH /me/email-preferences` and
+`POST /me/api-keys`. Inside the ticket router the staff-only groups ask the scope
+before the role, so a user-role machine caller without the method's scope reads
+`insufficient_scope` first on the link routes. A staff key with no scope, `*` or a
+malformed list reads `403 forbidden` on the rows the router does not admit staff
+to. Twenty session rows cannot answer `403 session_required` to any credential
+the product can mint (five under `users:write`, fifteen under `settings:write`);
+they are logged, not failed. `POST /auth/saml/acs` in `sso_on` is the one answer
+that is not the error envelope (the SAML library's own `403` `text/plain`
+"Forbidden"); it is listed, pinned both ways, so it fails the day the answer
+changes.
+
+**The harness.** Each row runs in a savepoint inside the test's transaction, so
+nothing a route writes survives it; the rate limits count in the database, inside
+that transaction, so the savepoint resets them, and the per-account limit is off;
+sessions carry a fresh step-up proof, so a route that asks for one is reached
+(one caller's session is stale on purpose). A test holds that no table is changed
+by a normal run and that what a route writes to disk is put back. The fixture,
+including the reply-search index, is built once; the REST plan is sent once and
+every guard reads the one record. The whole set runs in **45 seconds plain and 90
+seconds under `-race -shuffle=on`** (15 and 80 measured), and CI gives the
+package `-timeout 20m`. The golden is regenerated with `-update-parity` and
+reviewed as a diff; **`-update-parity` writes the files even when a guard
+objects**, so a regenerated file is not a passing one, and the guards do not read
+it. CONTRIBUTING.md has the procedure and the pull request checklist. The #711
+matrix (`TestCataloguePolicy_MatrixOverTicketRoutes`) stays as it is.
 
 ---
 
