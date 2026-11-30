@@ -18,7 +18,9 @@ func TestSSEReserve_ConcurrentCallsCannotPassTheCap(t *testing.T) {
 	// Five is the design's number (docs/DESIGN.md, MCP streams), not a value to tune here.
 	require.Equal(t, 5, MaxSSEStreamsPerActor)
 
-	// Many rounds of many callers: 	// passes a check-then-take only now and then, and a hundred rounds do not.
+	// Many rounds of many callers. A reserve that checks the count and takes the
+	// slot under two separate holds of the lock passes a round only now and then:
+	// one round does not find it, so the rounds are the test.
 	const rounds, callers = 200, 64
 	ids := &sseSessionIDs{owners: map[string]sessionOwner{}, open: map[sessionOwner]int{}}
 	for round := 0; round < rounds; round++ {
