@@ -14,6 +14,7 @@ import { useAuthStore } from '@/store/auth'
 import { ExpiryCell } from '@/components/admin/ExpiryCell'
 import { TokenBanner } from '@/components/admin/TokenBanner'
 import { KeyLimits } from '@/components/admin/KeyLimits'
+import { Link } from '@tanstack/react-router'
 import { PlusIcon, KeyIcon } from 'lucide-react'
 import type { AdminUser, APIKey } from '@/api/types'
 
@@ -222,7 +223,8 @@ export function APIKeysPage() {
               </thead>
               <tbody className="divide-y">
                 {keys.map((k) => (
-                  <tr key={k.id} className="hover:bg-subtle">
+                  // id: the anchor an audit entry's credential chip links to.
+                  <tr key={k.id} id={`key-${k.id}`} className="hover:bg-subtle target:bg-info-soft">
                     <td className="px-4 py-3 font-medium text-fg">
                       <span className="flex items-center gap-2">
                         <KeyIcon className="h-3.5 w-3.5 text-fg-faint shrink-0" />
@@ -256,7 +258,14 @@ export function APIKeysPage() {
                     <td className="px-4 py-3 text-fg-faint">
                       <ExpiryCell expiresAt={k.expires_at} beyondLimit={k.beyond_limit} />
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <Link
+                        to="/admin/audit"
+                        search={{ credential_id: k.id }}
+                        className="mr-3 text-sm text-link hover:underline"
+                      >
+                        What this key did
+                      </Link>
                       <Button
                         size="sm"
                         variant="outline"

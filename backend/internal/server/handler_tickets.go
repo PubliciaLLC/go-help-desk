@@ -1306,6 +1306,13 @@ type ticketAuditEntryView struct {
 	After       map[string]any `json:"after,omitempty"`
 	// Names: see adminAuditEntryView.Names.
 	Names map[string]auditName `json:"names,omitempty"`
+
+	// Via and CredentialKind say which door the entry came through and what
+	// kind of credential opened it ("via MCP", "via API key"). There is no
+	// credential id here: which key it was is the admin audit view's to say
+	// (DESIGN, "Which door, which credential").
+	Via            string `json:"via,omitempty"`
+	CredentialKind string `json:"credential_kind,omitempty"`
 }
 
 // GET /api/v1/tickets/{id}/audit
@@ -1359,7 +1366,10 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 	names := make(map[uuid.UUID]auditActor)
 	diffs := make([]map[string]any, 0, 2*len(entries))
 	for i, e := range entries {
-		v := ticketAuditEntryView{ID: e.ID, Action: e.Action, ActorID: e.ActorID, CreatedAt: e.CreatedAt}
+		v := ticketAuditEntryView{
+			ID: e.ID, Action: e.Action, ActorID: e.ActorID, CreatedAt: e.CreatedAt,
+			Via: e.Via, CredentialKind: e.CredentialKind,
+		}
 		// A viewer who may see follow entries always gets their before and
 		// after, redacted like any diff: an unfollowed entry written when a
 		// ticket was reassigned has the reassigning actor as its actor, and

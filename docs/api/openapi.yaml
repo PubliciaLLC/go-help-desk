@@ -4137,6 +4137,19 @@ paths:
           description: Only entries by this actor.
           schema:
             $ref: '#/components/schemas/Uuid'
+        - name: via
+          in: query
+          required: false
+          description: Only entries written through this door, one of web, api, mcp, guest, system or cli (the closed set of the via key of an entry). Any other value is refused with 400 bad_request. Entries written before 1.3.0, and entries with no provenance, have no door and match no value. Trimmed.
+          schema:
+            type: string
+            enum: [web, api, mcp, guest, system, cli]
+        - name: credential_id
+          in: query
+          required: false
+          description: Only entries written with this credential, the row id of an API key or of an OAuth client (as the key lists show it, not an OAuth client's public client_id). A session has no credential. Anything but a UUID is refused with 400 bad_request. Trimmed.
+          schema:
+            $ref: '#/components/schemas/Uuid'
         - name: from
           in: query
           required: false
@@ -4161,7 +4174,8 @@ paths:
         '400':
           description: |
             `bad_request`. The message names the problem: actor_id must be a UUID,
-            from or to must be an RFC 3339 timestamp, or entity_type, action or q
+            from or to must be an RFC 3339 timestamp, credential_id must be a UUID,
+            via must be one of the six doors, or entity_type, action, via or q
             is not valid UTF-8 or contains a NUL byte.
             `date_range_too_long` when q is sent with a from and to more than 90
             days (and an hour, for a clock change) apart; the message names the
@@ -5048,6 +5062,9 @@ paths:
         see the ticket's current state and its conversation, not its history or
         audit trail. Guests have no such route.
         Who sees what:
+        - via and credential_kind say which door the entry came through and
+          what kind of credential opened it. The credential's id is not sent
+          here: it is on the admin-wide view.
         - before and after (the field-level diff, redacted) go only to
           administrators, and to staff when the staff change-history setting is
           on. Everyone else gets neither.
@@ -14052,6 +14069,15 @@ components:
           description: The redacted field values after the change. Absent unless the caller may see the diff.
         names:
           $ref: '#/components/schemas/AuditNames'
+        via:
+          type: string
+          enum: [web, api, mcp, guest, system, cli]
+          description: The door the entry came through (web a person's session, api a key or an OAuth client, mcp the MCP surface, guest, system the server's scheduled work, cli a command run on the server). Absent for an entry written before 1.3.0 or with no provenance.
+        credential_kind:
+          type: string
+          enum: [api_key, oauth_client, oauth_token]
+          description: What kind of credential opened it. Absent for a session, a guest and the server's own work, and for an entry written before 1.3.0.
+        # There is no credential_id here: which key it was is the admin-wide view's to say.
     AuditNames:
       description: |
         What the ids in an entry's before and after name now, keyed by the id
@@ -14118,6 +14144,17 @@ components:
           description: The redacted field values after the change. Absent unless the caller may see the diff.
         names:
           $ref: '#/components/schemas/AuditNames'
+        via:
+          type: string
+          enum: [web, api, mcp, guest, system, cli]
+          description: The door the entry came through (web a person's session, api a key or an OAuth client, mcp the MCP surface, guest, system the server's scheduled work, cli a command run on the server). Absent for an entry written before 1.3.0 or with no provenance.
+        credential_kind:
+          type: string
+          enum: [api_key, oauth_client, oauth_token]
+          description: What kind of credential opened it. Absent for a session, a guest and the server's own work, and for an entry written before 1.3.0.
+        credential_id:
+          $ref: '#/components/schemas/Uuid'
+          description: The row id of the API key or OAuth client that opened it (the key lists show the same id), so it can be found again with the credential_id filter. Present with credential_kind.
     AdminAuditPage:
       description: |
         One page of the admin-wide audit view.

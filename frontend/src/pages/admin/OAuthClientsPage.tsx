@@ -207,7 +207,8 @@ export function OAuthClientsPage() {
               </thead>
               <tbody className="divide-y">
                 {clients.map((c) => (
-                  <tr key={c.id} className="hover:bg-subtle">
+                  // id: the anchor an audit entry's credential chip links to.
+                  <tr key={c.id} id={`client-${c.id}`} className="hover:bg-subtle target:bg-info-soft">
                     <td className="px-4 py-3 font-medium text-fg">
                       <span className="flex items-center gap-2">
                         <PlugIcon className="h-3.5 w-3.5 text-fg-faint shrink-0" />
@@ -266,6 +267,13 @@ export function OAuthClientsPage() {
                     <td className="px-4 py-3 text-fg-faint">{fmt(c.created_at)}</td>
                     <td className="px-4 py-3 text-fg-faint">{c.last_used_at ? fmt(c.last_used_at) : 'Never used'}</td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <Link
+                        to="/admin/audit"
+                        search={{ credential_id: c.id }}
+                        className="mr-3 text-sm text-link hover:underline"
+                      >
+                        What this client did
+                      </Link>
                       <Button
                         size="sm"
                         variant="outline"

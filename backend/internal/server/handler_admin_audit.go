@@ -36,6 +36,16 @@ type adminAuditEntryView struct {
 	// keyed by the id as it appears there. An id with no entry no longer
 	// resolves; show the id. Before/After keep the ids exactly as stored.
 	Names map[string]auditName `json:"names,omitempty"`
+
+	// Via is the door the entry came through and CredentialKind and
+	// CredentialID the key or OAuth client that opened it (audit.Provenance).
+	// All three are absent for an entry written before 1.3.0 or with no
+	// provenance, and the last two for a session. CredentialID is the key's or
+	// the client's row id, which the key lists show: this view sends it, the
+	// per-ticket feed does not.
+	Via            string     `json:"via,omitempty"`
+	CredentialKind string     `json:"credential_kind,omitempty"`
+	CredentialID   *uuid.UUID `json:"credential_id,omitempty"`
 }
 
 type adminAuditListResponse struct {
@@ -119,6 +129,7 @@ func (s *Server) handleListAdminAudit(w http.ResponseWriter, r *http.Request) {
 		v := adminAuditEntryView{
 			ID: e.ID, EntityType: e.EntityType, EntityID: e.EntityID,
 			Action: e.Action, ActorID: e.ActorID, CreatedAt: e.CreatedAt,
+			Via: e.Via, CredentialKind: e.CredentialKind, CredentialID: e.CredentialID,
 		}
 		v.Before, v.After = audit.Redact(e.Before, e.After)
 		diffs = append(diffs, v.Before, v.After)
@@ -174,10 +185,17 @@ func parseAdminAuditQuery(r *http.Request) (f audit.Filter, limit, offset int, e
 	f.Q = strings.TrimSpace(q.Get("q"))
 	// Postgres text cannot hold NUL or invalid UTF-8; letting either reach
 	// the query turns a malformed request into a 500.
-	for _, v := range []string{f.EntityType, f.Action, f.Q} {
+	f.Via = strings.TrimSpace(q.Get("via"))
+	for _, v := range []string{f.EntityType, f.Action, f.Q, f.Via} {
 		if strings.ContainsRune(v, 0) || !utf8.ValidString(v) {
 			return audit.Filter{}, 0, 0, errBadText
 		}
+	}
+
+	// via is a closed set, so a door the column cannot hold is refused rather
+	// than answered with an empty page that reads as "nothing came through there".
+	if f.Via != "" && !audit.ValidVia(f.Via) {
+		return audit.Filter{}, 0, 0, errBadVia
 	}
 
 	// q is sent to the database once for every searchable key, so its length is
@@ -205,6 +223,14 @@ func parseAdminAuditQuery(r *http.Request) (f audit.Filter, limit, offset int, e
 			return audit.Filter{}, 0, 0, errBadActorID
 		}
 		f.ActorID = &id
+	}
+
+	if v := strings.TrimSpace(q.Get("credential_id")); v != "" {
+		id, parseErr := uuid.Parse(v)
+		if parseErr != nil {
+			return audit.Filter{}, 0, 0, errBadCredentialID
+		}
+		f.CredentialID = &id
 	}
 
 	if v := strings.TrimSpace(q.Get("from")); v != "" {
@@ -240,11 +266,13 @@ func parseAdminAuditQuery(r *http.Request) (f audit.Filter, limit, offset int, e
 const maxAuditQueryRunes = 200
 
 var (
-	errQTooLong   = errors.New("q must be at most 200 characters")
-	errBadActorID = errors.New("actor_id must be a UUID")
-	errBadFrom    = errors.New("from must be an RFC3339 timestamp")
-	errBadTo      = errors.New("to must be an RFC3339 timestamp")
-	errBadText    = errors.New("filters must be valid UTF-8 without NUL bytes")
+	errQTooLong        = errors.New("q must be at most 200 characters")
+	errBadActorID      = errors.New("actor_id must be a UUID")
+	errBadVia          = fmt.Errorf("via must be one of %s", strings.Join(audit.Vias(), ", "))
+	errBadCredentialID = errors.New("credential_id must be a UUID")
+	errBadFrom         = errors.New("from must be an RFC3339 timestamp")
+	errBadTo           = errors.New("to must be an RFC3339 timestamp")
+	errBadText         = errors.New("filters must be valid UTF-8 without NUL bytes")
 
 	errDateRangeReversed = errors.New("from must not be later than to")
 	errDateRangeTooLong  = fmt.Errorf("the date range of a search with text can be at most %d days: shorten from and to, or search without text", audit.DetailsSearchMaxDays)
