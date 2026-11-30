@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
@@ -35,7 +35,12 @@ beforeEach(() => {
   vi.spyOn(api, 'get').mockImplementation(((url: string) =>
     Promise.resolve({ data: url === '/admin/oauth-clients' ? CLIENTS : [] })) as never)
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  window.location.hash = ''
+  // @ts-expect-error jsdom has none; the test installs one
+  delete Element.prototype.scrollIntoView
+  vi.restoreAllMocks()
+})
 
 describe('the OAuth clients list', () => {
   it('links each client to the audit log filtered by its row id', async () => {
@@ -51,5 +56,30 @@ describe('the OAuth clients list', () => {
     renderWithQuery(<OAuthClientsPage />)
     const row = (await screen.findByText('public-1')).closest('tr')!
     expect(row.id).toBe('client-row-1')
+  })
+
+  // A chip on the audit page links here with the row in the address. The rows
+  // arrive after a fetch, so the browser has already looked for the fragment and
+  // found nothing; the page scrolls to the row and marks it itself.
+  it('scrolls to the row the address names, once the rows are loaded, and marks it', async () => {
+    const scrolled: string[] = []
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this.id) })
+    window.location.hash = '#client-row-2'
+    renderWithQuery(<OAuthClientsPage />)
+
+    const row = (await screen.findByText('public-2')).closest('tr')!
+    await waitFor(() => expect(row.getAttribute('data-linked')).toBe('true'))
+    // (other things on the page scroll too; the rows are the ones with an id)
+    expect(scrolled.filter((id) => id.startsWith('client-'))).toEqual(['client-row-2'])
+    expect((await screen.findByText('public-1')).closest('tr')!.getAttribute('data-linked')).toBeNull()
+  })
+
+  it('marks no row when the address names none', async () => {
+    const scrolled: string[] = []
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this.id) })
+    renderWithQuery(<OAuthClientsPage />)
+    await screen.findByText('public-2')
+    expect(document.querySelector('[data-linked]')).toBeNull()
+    expect(scrolled.filter((id) => id.startsWith('client-'))).toEqual([])
   })
 })

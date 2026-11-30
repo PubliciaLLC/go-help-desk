@@ -12,6 +12,8 @@ import { AuditDiff } from '@/components/AuditDiff'
 import { CustomFieldAuditContext } from '@/components/admin/CustomFieldAuditContext'
 import { CredentialAuditContext } from '@/components/admin/CredentialAuditContext'
 import { AuditProvenance } from '@/components/AuditProvenance'
+import { DOOR_LABELS } from '@/lib/auditDoors'
+import { parseAuditSearch } from '@/lib/auditSearch'
 import { followEntryLabel, isFollowAction } from '@/lib/followAudit'
 import { isReplyAction, replyActionLabel } from '@/lib/replyAudit'
 import { CUSTOM_FIELD_CHANGED, changedFieldName } from '@/lib/customFieldAudit'
@@ -71,14 +73,22 @@ const EMPTY_FILTERS: FilterState = {
   via: '', credentialId: '',
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
 // "What this credential did" on the API Keys and OAuth Clients pages links here
-// with ?credential_id=. Read once, when the page opens; anything that is not a
-// UUID is ignored rather than sent to be refused.
+// with ?credential_id= (the route's validateSearch reads it the same way). Read
+// once, when the page opens; anything that is not a UUID is ignored rather than
+// sent to be refused.
 function credentialFromAddress(): string {
-  const id = new URLSearchParams(window.location.search).get('credential_id') ?? ''
-  return UUID.test(id) ? id : ''
+  return parseAuditSearch(Object.fromEntries(new URLSearchParams(window.location.search))).credential_id ?? ''
+}
+
+// Clearing the filter takes ?credential_id= out of the address too, or a reload,
+// or Back, would apply it again. replaceState and not a navigation: the page is
+// the same page, and the router has nothing to do.
+function forgetCredentialInAddress() {
+  const url = new URL(window.location.href)
+  if (!url.searchParams.has('credential_id')) return
+  url.searchParams.delete('credential_id')
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
 }
 
 // The fewest characters worth a search: a single letter names half the instance.
@@ -274,19 +284,19 @@ export function AdminAuditPage() {
             >
               <option value="">Any</option>
               {AUDIT_VIAS.map((v) => (
-                <option key={v} value={v}>{v}</option>
+                <option key={v} value={v}>{DOOR_LABELS[v]}</option>
               ))}
             </Select>
           </div>
           {filters.credentialId && (
             <div className="space-y-1">
-              <Label>Credential</Label>
-              <div className="flex items-center gap-2 text-sm">
+              <span id="audit-credential" className="text-sm font-medium leading-none text-fg">Credential</span>
+              <div className="flex items-center gap-2 text-sm" role="group" aria-labelledby="audit-credential">
                 <span className="font-mono text-xs text-fg wrap-anywhere">{filters.credentialId}</span>
                 <Button
                   type="button" variant="ghost" size="sm"
                   aria-label="Clear credential"
-                  onClick={() => updateFilter('credentialId', '')}
+                  onClick={() => { updateFilter('credentialId', ''); forgetCredentialInAddress() }}
                 >
                   Clear
                 </Button>

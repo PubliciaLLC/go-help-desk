@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
+import { useLinkedRow } from '@/hooks/useLinkedRow'
 import { ScopePicker } from '@/components/admin/ScopePicker'
 import { PlusIcon, CopyIcon, PlugIcon } from 'lucide-react'
 import type { OAuthClient } from '@/api/types'
@@ -80,6 +81,8 @@ export function OAuthClientsPage() {
     queryKey: ['admin', 'oauth-clients'],
     queryFn: listOAuthClients,
   })
+  // An audit entry's chip links here with the client's row in the address.
+  const linked = useLinkedRow(!isLoading)
 
   // A client acts as a staff service user, so only the scopes a staff account can
   // use are offered; the server refuses any other at creation.
@@ -207,8 +210,13 @@ export function OAuthClientsPage() {
               </thead>
               <tbody className="divide-y">
                 {clients.map((c) => (
-                  // id: the anchor an audit entry's credential chip links to.
-                  <tr key={c.id} id={`client-${c.id}`} className="hover:bg-subtle target:bg-info-soft">
+                  // id: the anchor an audit entry's credential chip links to; the hook
+                  // finds it once the rows are here and marks it.
+                  <tr
+                    key={c.id} id={`client-${c.id}`}
+                    data-linked={linked === `client-${c.id}` ? 'true' : undefined}
+                    className="hover:bg-subtle data-[linked=true]:bg-info-soft"
+                  >
                     <td className="px-4 py-3 font-medium text-fg">
                       <span className="flex items-center gap-2">
                         <PlugIcon className="h-3.5 w-3.5 text-fg-faint shrink-0" />
