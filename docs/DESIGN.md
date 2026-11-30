@@ -6093,8 +6093,8 @@ Four more things are off limits to a machine credential, for the same reason:
   what the sign-in page says and how tickets are numbered. Every key is now
   classified in one table (API hardening → Settings), and no key is
   machine-writable today. The auth-critical set described next is the reasoning
-  behind most of the table; there is no separate list (`admin.AuthCriticalKeys`
-  was removed: the table is the only record of who may write a key). These decide who may authenticate and how, or
+  behind most of the table; there is no separate list of auth-critical keys:
+  the table is the only record of who may write a key. These decide who may authenticate and how, or
   what the instance will accept and keep: MFA enablement and enforcement; the
   SAML and OIDC keys; the email-domain allowlist and the signup toggles; guest
   submission (#177: it decides not just whether anonymous people can file a
@@ -7163,8 +7163,8 @@ Rulings this package makes on machine access:
 #### OAuth token endpoint (C-09)
 
 `POST /auth/oauth/token` is usable by standard client-credentials libraries.
-It stays the client-credentials endpoint and nothing else: H6's user-consented
-tokens are issued by H6's own endpoint, `/oauth/token` on the root mux (public
+It stays the client-credentials endpoint and nothing else: the later consent flow's user-consented
+tokens are issued by that flow's own endpoint, `/oauth/token` on the root mux (public
 clients, RFC 6749's error shape, its own CORS), not by new cases here.
 
 - `grant_type` must be `client_credentials`; any other value is `400
