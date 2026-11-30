@@ -68,7 +68,7 @@ func TestMCPSourceChannel(t *testing.T) {
 			before := ticketCount(t, h)
 			text, isErr := sess.tool("create_ticket", base(map[string]any{"source_channel": v}))
 			require.True(t, isErr, "%v: %s", v, text)
-			require.Equal(t, "unknown argument: source_channel", text)
+			require.Equal(t, `unknown argument: "source_channel"`, text)
 			require.Equal(t, before, ticketCount(t, h), "a refused call writes nothing")
 		}
 	})

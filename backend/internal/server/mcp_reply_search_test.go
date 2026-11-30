@@ -118,7 +118,7 @@ func TestMCP_ReplySearch_RequesterNeverMatchesInternalNotes(t *testing.T) {
 			t.Run("include_internal is not an argument, and is refused as one", func(t *testing.T) {
 				text, isErr := mcpToolText(t, requester.call(t, "list_tickets", map[string]any{"q": mcpWordInternal, "search_replies": true, "include_internal": true}))
 				require.True(t, isErr, text)
-				require.Equal(t, "unknown argument: include_internal", text)
+				require.Equal(t, `unknown argument: "include_internal"`, text)
 			})
 
 			t.Run("off unless asked for", func(t *testing.T) {

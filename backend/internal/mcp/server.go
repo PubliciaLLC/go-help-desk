@@ -32,6 +32,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,10 +101,18 @@ func scoped(tool mcpgo.Tool, required auth.Scope, h toolHandler) toolHandler {
 			return errResult("this credential does not carry the " + required.String() + " scope")
 		}
 		if name := unknownArgument(tool, req.GetArguments()); name != "" {
-			return errResult("unknown argument: " + name)
+			return errResult(fmt.Sprintf("unknown argument: %q", cut(name, maxIdentifier)))
 		}
 		return h(ctx, req)
 	}
+}
+
+// cut is s, or its first n characters.
+func cut(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // unknownArgument is the first, in sorted order, of the arguments that the tool
@@ -223,9 +232,22 @@ const maxIdentifier = 64
 //
 // The duplicated format string is the price of internal/mcp not importing a
 // database package. TestNotFoundFor_MatchesStoreWording pins the two together.
+//
+// The identifier is the caller's text in a sentence that is not marked as
+// untrusted, so it is echoed only when it has the shape of one (a UUID or a
+// tracking number, at most maxIdentifier long); any other text is not repeated.
+// A ticket the caller may not see and one that does not exist stay the same
+// words either way.
 func notFoundFor(id string) string {
+	if len(id) > maxIdentifier || !identifierShape.MatchString(id) {
+		return "not found: ticket"
+	}
 	return fmt.Sprintf("not found: ticket %s", id)
 }
+
+// identifierShape is a UUID or a tracking number: runs of letters and digits
+// joined by single hyphens.
+var identifierShape = regexp.MustCompile(`^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$`)
 
 // ticketLookupErr answers a failed ticket lookup. A ticket that does not exist
 // gets the same refusal as one the caller may not see (notFoundFor); anything
