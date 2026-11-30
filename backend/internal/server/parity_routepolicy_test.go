@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sort"
@@ -357,7 +358,9 @@ func rpMachineWant(c parityCaller, row server.RoutePolicyRow) (rpWant, bool) {
 // rpRun is one environment and what it has asked.
 type rpRun struct {
 	e       *parityEnv
-	callers []parityCaller // the machine callers of the harness, and the extras
+	callers []parityCaller    // the machine callers of the harness
+	extras  []parityCaller    // the callers this check adds (rpExtras)
+	own     map[string]string // an extra's own ticket, by caller id
 	rows    []server.RoutePolicyRow
 	asked   int
 }
@@ -371,6 +374,11 @@ type rpRun struct {
 func (r *rpRun) ask(c parityCaller, key string, edit func(*parityReq)) (rpAnswer, bool) {
 	r.e.t.Helper()
 	pr := parityBuild(key, c, r.e.fx)
+	if own, ok := r.own[c.ID]; ok {
+		// The caller is its own account and reported its own ticket: the in-scope
+		// ticket is not one it may open, and the ticket check would answer first.
+		pr.Path = strings.Replace(pr.Path, idStr(r.e.fx.tkIn), own, 1)
+	}
 	if edit != nil {
 		edit(&pr)
 	}
@@ -393,10 +401,75 @@ func parityRoutePolicyDynamic(t *testing.T) {
 		}
 	}
 	require.Equal(t, 35, len(r.callers), "the machine callers of the harness")
+	r.addExtras(t)
 
 	t.Run("session_rows_first_refusal", func(t *testing.T) { r.sessionRows(t) })
 	t.Run("machine_rows_scopes", func(t *testing.T) { r.machineRows(t) })
+	t.Run("key_scopes_none", func(t *testing.T) { r.keysWithNoScope(t) })
+	t.Run("me_is_machine_readable", func(t *testing.T) { r.meReadable(t) })
+	t.Run("declared_orders", func(t *testing.T) { r.declaredOrders(t) })
 	t.Run("step_up", func(t *testing.T) { r.stepUp(t) })
+}
+
+// The callers this check adds to the harness's, each for one question the
+// harness's own callers cannot ask:
+//
+//   - rp:user_read is a requester's integration (an OAuth client whose service
+//     user has the user role) that holds tickets:read and not tickets:write, on a
+//     ticket it reported: it is let through the router's role check and the scope
+//     is asked before the staff group's role refusal (declared, R.4): the link
+//     routes read 403 insufficient_scope for a write and 403 forbidden for a read.
+//     oauth_user_role holds both scopes, so it only ever reads the role refusal.
+//   - rp:users_write and rp:settings_write hold the two write scopes the
+//     catalogue does not offer (the parser accepts them and a stored key keeps
+//     them): the session rows whose group asks for one are reachable by nobody
+//     the product can mint, and these show the route is not otherwise unreachable.
+//   - rp:oauth_groups is a staff OAuth client holding groups:read alone: the rows
+//     whose OAuthScopes it does not hold read 403 insufficient_scope, which
+//     `oauth` (every scope a staff client may be given) never does.
+//   - rp:redeliver holds the two scopes of the one route that asks for two.
+func (r *rpRun) addExtras(t *testing.T) {
+	e, h := r.e, r.e.h
+	ctx := context.Background()
+	r.own = map[string]string{}
+
+	sc := h.newServiceClient(t, "parity rp user_read", "tickets:read")
+	require.NoError(t, h.userSvc.SetRole(ctx, sc.UserID, user.RoleUser, nil))
+	c := parityCaller{ID: "rp:user_read", Persona: capability.Requester, Machine: true, Kind: "oauth", Role: user.RoleUser, Scopes: []string{"tickets:read"}}
+	e.cred[c.ID] = func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+sc.Token) }
+	r.own[c.ID] = idStr(e.fx.file(t, h, "Reported by rp:user_read", sc.UserID, e.fx.tree.cat, idp(e.fx.tree.typ), nil))
+	r.extras = append(r.extras, c)
+
+	// A staff OAuth client holding one scope the harness's `oauth` holds as well as
+	// three others: the rows whose OAuthScopes it does not cover are the ones this
+	// reads insufficient_scope on, and `oauth` (which holds every scope an OAuth
+	// client of staff may have) never does.
+	gc := h.newServiceClient(t, "parity rp oauth_groups", "groups:read")
+	g := parityCaller{ID: "rp:oauth_groups", Persona: capability.Staff, Machine: true, Kind: "oauth", Role: user.RoleStaff, Scopes: []string{"groups:read"}}
+	e.cred[g.ID] = func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+gc.Token) }
+	r.extras = append(r.extras, g)
+
+	// An account of their own: the seeded administrator holds 24 keys already
+	// and an account holds at most 25.
+	owner := e.account("rp-admin@test.local", user.RoleAdmin)
+	for _, k := range []struct {
+		id     string
+		scopes []string
+	}{
+		{"rp:users_write", []string{"users:write"}},
+		{"rp:settings_write", []string{"settings:write"}},
+		{"rp:redeliver", []string{"tickets:read", "webhooks:write"}},
+	} {
+		raw := e.keyFor(owner.ID, user.RoleAdmin, k.scopes)
+		kc := parityCaller{ID: k.id, Persona: capability.Admin, Machine: true, Kind: "key", Role: user.RoleAdmin, Scopes: k.scopes}
+		e.cred[kc.ID] = func(req *http.Request) { req.Header.Set("Authorization", "ApiKey "+raw) }
+		r.extras = append(r.extras, kc)
+	}
+}
+
+// all is the harness's machine callers and this check's.
+func (r *rpRun) all() []parityCaller {
+	return append(append([]parityCaller{}, r.callers...), r.extras...)
 }
 
 // sessionRows: every machine caller on every session row answers the first
@@ -404,7 +477,8 @@ func parityRoutePolicyDynamic(t *testing.T) {
 // group's scope can be minted.
 func (r *rpRun) sessionRows(t *testing.T) {
 	var bad []string
-	reached := map[string]int{} // session rows by the number of callers that got session_required
+	reached := map[string]int{}      // session rows by the number of the harness's callers that got session_required
+	reachedExtra := map[string]int{} // the same for this check's extras
 	var sessionRows int
 	for _, row := range r.rows {
 		if row.Class != "session" {
@@ -412,11 +486,15 @@ func (r *rpRun) sessionRows(t *testing.T) {
 		}
 		sessionRows++
 		reached[row.Key] += 0
-		for _, c := range r.callers {
+		for _, c := range r.all() {
 			got, _ := r.ask(c, row.Key, nil)
 			want := rpSessionWant(c, row)
 			if got == rpSessionRequired {
-				reached[row.Key]++
+				if strings.HasPrefix(c.ID, "rp:") {
+					reachedExtra[row.Key]++
+				} else {
+					reached[row.Key]++
+				}
 			}
 			if !want.holds(got) {
 				bad = append(bad, fmt.Sprintf("%s on %s answered %s, the order says %s (%s)", c.ID, row.Key, got, want, want.Why))
@@ -435,13 +513,15 @@ func (r *rpRun) sessionRows(t *testing.T) {
 			bad = append(bad, fmt.Sprintf("%s: no machine caller reaches 403 session_required (its group scope %s can be minted)", row.Key, scope))
 		case !reachable && n > 0:
 			bad = append(bad, fmt.Sprintf("%s: %d callers reach 403 session_required and its group scope %s cannot be minted", row.Key, n, scope))
+		case !reachable && reachedExtra[row.Key] == 0:
+			bad = append(bad, fmt.Sprintf("%s: not even a stored key holding %s reaches 403 session_required", row.Key, scope))
 		}
 	}
 	sort.Strings(bad)
 	for _, b := range bad {
 		t.Error(b)
 	}
-	t.Logf("%d session rows x %d machine callers = %d requests", sessionRows, len(r.callers), sessionRows*len(r.callers))
+	t.Logf("%d session rows x %d machine callers = %d requests", sessionRows, len(r.all()), sessionRows*len(r.all()))
 }
 
 // machineRows: every machine row's KeyScopes and OAuthScopes against the keys and
@@ -453,7 +533,7 @@ func (r *rpRun) machineRows(t *testing.T) {
 		if row.Class != "machine" {
 			continue
 		}
-		for _, c := range r.callers {
+		for _, c := range r.all() {
 			want, ok := rpMachineWant(c, row)
 			if !ok {
 				continue
@@ -475,19 +555,224 @@ func (r *rpRun) machineRows(t *testing.T) {
 	t.Logf("%d machine-row requests", n)
 }
 
+// keysWithNoScope: every machine row's KeyScopes is 403 insufficient_scope to a
+// key that holds none (no scope, "*", and scopes that are not scopes), whoever owns
+// it: first the router's role check, which an administrator's key passes on every
+// row and a staff member's key passes where the router admits staff. GET /me is
+// the exemption: it asks nothing, and meReadable says what it answers.
+func (r *rpRun) keysWithNoScope(t *testing.T) {
+	var bad []string
+	var n int
+	for _, row := range r.rows {
+		if row.Class != "machine" || row.Key == "GET /api/v1/me" {
+			continue
+		}
+		if len(row.KeyScopes) == 0 {
+			bad = append(bad, row.Key+" is a machine row that asks a key for no scope")
+			continue
+		}
+		for _, id := range []string{"admin_key:none", "staff_key:none", "staff_key:wildcard", "staff_key:malformed"} {
+			c := mustCallerE(id)
+			want := rpInsufficientScope
+			if c.Persona == capability.Staff && !rpAdmits(capability.Staff, row.Key) && !rpHandlerRefuses[row.Key] {
+				want = rpForbidden // the role is asked first: the router does not admit staff here
+			}
+			got, _ := r.ask(c, row.Key, nil)
+			n++
+			if got != want {
+				bad = append(bad, fmt.Sprintf("%s on %s (KeyScopes %v) answered %s, want %s", id, row.Key, row.KeyScopes, got, want))
+			}
+		}
+	}
+	sort.Strings(bad)
+	for _, b := range bad {
+		t.Error(b)
+	}
+	require.NotZero(t, n)
+}
+
+// meReadable: GET /api/v1/me says who a credential is acting as, so every live
+// machine credential reads it, whatever scopes it holds (none, "*", scopes that
+// are not scopes) and whatever role its owner has; and a dead key reads 401.
+func (r *rpRun) meReadable(t *testing.T) {
+	var me server.RoutePolicyRow
+	for _, row := range r.rows {
+		if row.Key == "GET /api/v1/me" {
+			me = row
+		}
+	}
+	require.Equal(t, "machine", me.Class)
+	require.Empty(t, me.KeyScopes, "GET /me asks a key for no scope")
+	require.NotNil(t, me.OAuthScopes, "GET /me asks an OAuth client for no scope, and says so with the empty non-nil list")
+	require.Empty(t, me.OAuthScopes)
+	var bad []string
+	for _, c := range r.all() {
+		got, _ := r.ask(c, me.Key, nil)
+		switch {
+		case c.Kind == "disabled_key" || c.Kind == "demoted_key":
+			if got.Status != http.StatusUnauthorized {
+				bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 401 (a dead key)", c.ID, got))
+			}
+		case got.Status != http.StatusOK:
+			bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 200: a live machine credential reads it", c.ID, got))
+		}
+	}
+	sort.Strings(bad)
+	for _, b := range bad {
+		t.Error(b)
+	}
+}
+
+// declaredOrders pins the two places the router's order is not the plain
+// "role, scope, session" and each is declared (R.19): the answers are asserted
+// by name, so a router that changes either fails here and not only through the
+// oracle that reads them.
+func (r *rpRun) declaredOrders(t *testing.T) {
+	ask := func(id, key string) rpAnswer {
+		c, ok := r.caller(id)
+		require.True(t, ok, id)
+		a, _ := r.ask(c, key, nil)
+		return a
+	}
+	// A requester's integration reads the scope before the staff group's role
+	// refusal (R.4): a write without tickets:write is insufficient_scope, a read
+	// with tickets:read is the role's forbidden.
+	for key, want := range map[string]rpAnswer{
+		"GET /api/v1/tickets/{id}/links":                          rpForbidden,
+		"POST /api/v1/tickets/{id}/links":                         rpInsufficientScope,
+		"DELETE /api/v1/tickets/{id}/links/{targetId}/{linkType}": rpInsufficientScope,
+		"GET /api/v1/tickets/{id}/history":                        rpForbidden,
+		"POST /api/v1/tickets/{id}/tags":                          rpInsufficientScope,
+	} {
+		if got := ask("rp:user_read", key); got != want {
+			t.Errorf("rp:user_read (a user-role OAuth client holding tickets:read) on %s answered %s, want %s", key, got, want)
+		}
+	}
+	// With both scopes it is the role: forbidden, on every nested row.
+	for key := range rpNestedRole {
+		if got := ask("oauth_user_role", key); got != rpForbidden {
+			t.Errorf("oauth_user_role on %s answered %s, want %s", key, got, rpForbidden)
+		}
+	}
+	// /me: the three rows whose role check is written after DenyMachineCredentials.
+	// The set is exactly the /me session rows the table refuses a requester, and a
+	// user-role machine caller reads session_required on each.
+	refused := map[string]bool{}
+	for _, row := range r.rows {
+		if row.Class != "session" || !strings.HasPrefix(rpPath(row.Key), "/me/") {
+			continue
+		}
+		for _, p := range []capability.Persona{capability.Staff, capability.Admin} {
+			if !rpAdmits(p, row.Key) {
+				t.Errorf("%s: the table refuses %s, and nothing declares a staff or admin refusal on /me", row.Key, p)
+			}
+		}
+		if !rpAdmits(capability.Requester, row.Key) {
+			refused[row.Key] = true
+		}
+	}
+	for key, why := range rpMeDenyFirst {
+		if !refused[key] {
+			t.Errorf("%s is declared to refuse a requester after the session check (%s) and the table lets a requester in: take it out of rpMeDenyFirst", key, why)
+		}
+		if got := ask("oauth_user_role", key); got != rpSessionRequired {
+			t.Errorf("oauth_user_role on %s answered %s, want %s (declared: %s)", key, got, rpSessionRequired, why)
+		}
+	}
+	for key := range refused {
+		if _, ok := rpMeDenyFirst[key]; !ok {
+			t.Errorf("%s refuses a requester in the table and is not declared in rpMeDenyFirst: the order of refusals is not the contract's there", key)
+		}
+	}
+}
+
+// caller finds a caller of the harness or of this check by id.
+func (r *rpRun) caller(id string) (parityCaller, bool) {
+	for _, c := range r.all() {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return parityCaller{}, false
+}
+
+// stepUp: routePolicy's step-up marks held to a session whose proof is twenty
+// minutes old (admin_stale): it is told 403 reauth_required on the 17 routes that
+// always ask and on the bodies of the 3 that ask for some, and by no other row; a
+// fresh session (admin) is never told it.
 func (r *rpRun) stepUp(t *testing.T) {
-	var always, conditional int
+	var always, conditional []string
 	for _, row := range r.rows {
 		switch row.StepUp {
 		case "always":
-			always++
+			always = append(always, row.Key)
 		case "conditional":
-			conditional++
+			conditional = append(conditional, row.Key)
 		}
 	}
-	if always != 17 || conditional != 3 {
-		t.Errorf("step-up rows: %d always, %d conditional; DESIGN says 17 and 3", always, conditional)
+	if len(always) != 17 || len(conditional) != 3 {
+		t.Errorf("step-up rows: %d always, %d conditional; DESIGN says 17 and 3", len(always), len(conditional))
 	}
-	_ = user.RoleAdmin
-	_ = admin.StepUpKeys
+	stale, fresh := mustCallerE("admin_stale"), mustCallerE("admin")
+	var bad []string
+	for _, row := range r.rows {
+		if (row.Class != "session" && row.Class != "machine") || !r.sent(row.Key) {
+			continue
+		}
+		got, _ := r.ask(stale, row.Key, nil)
+		if want := row.StepUp == "always"; (got == rpReauthRequired) != want {
+			bad = append(bad, fmt.Sprintf("admin_stale on %s (step-up %s) answered %s, want reauth_required: %v", row.Key, row.StepUp, got, want))
+		}
+		if got, _ := r.ask(fresh, row.Key, nil); got == rpReauthRequired {
+			bad = append(bad, fmt.Sprintf("a fresh administrator session on %s (step-up %s) was told reauth_required", row.Key, row.StepUp))
+		}
+	}
+	sort.Strings(bad)
+	for _, b := range bad {
+		t.Error(b)
+	}
+
+	// The three that ask for some bodies: the bodies that need it, and one that
+	// does not, each sent to the stale session; and the same to a fresh one, which
+	// must not be told to confirm.
+	type body struct {
+		name  string
+		key   string
+		body  map[string]any
+		needs bool
+		fresh bool // also sent to the fresh session (the settings bodies are not: a step-up setting writes a provider)
+	}
+	var bodies []body
+	require.NotEmpty(t, admin.StepUpKeys())
+	for _, k := range admin.StepUpKeys() {
+		bodies = append(bodies, body{"names " + k, "PATCH /api/v1/admin/settings", map[string]any{k: "x"}, true, false})
+	}
+	bodies = append(bodies,
+		body{"a setting that is not step-up", "PATCH /api/v1/admin/settings", map[string]any{"attachment_max_mb": 5}, false, true},
+		body{"a role change", "PATCH /api/v1/admin/users/{id}", map[string]any{"role": "staff"}, true, true},
+		body{"a new address", "PATCH /api/v1/admin/users/{id}", map[string]any{"email": "changed@test.local"}, true, true},
+		body{"an MFA reset", "PATCH /api/v1/admin/users/{id}", map[string]any{"reset_mfa": true}, true, true},
+		body{"a rename", "PATCH /api/v1/admin/users/{id}", map[string]any{"display_name": "Renamed person"}, false, true},
+		body{"a new destination", "PATCH /api/v1/admin/webhooks/{id}", map[string]any{"url": "https://8.8.8.8/elsewhere"}, true, true},
+		body{"turning it off", "PATCH /api/v1/admin/webhooks/{id}", map[string]any{"enabled": false}, false, true},
+	)
+	seen := map[string]bool{}
+	for _, b := range bodies {
+		seen[b.key] = true
+		edit := func(pr *parityReq) { pr.Body, pr.Raw, pr.ContentType = b.body, nil, "" }
+		got, _ := r.ask(stale, b.key, edit)
+		if (got == rpReauthRequired) != b.needs {
+			t.Errorf("admin_stale on %s with a body %s answered %s, want reauth_required: %v", b.key, b.name, got, b.needs)
+		}
+		if b.fresh {
+			if got, _ := r.ask(fresh, b.key, edit); got == rpReauthRequired {
+				t.Errorf("a fresh administrator on %s with a body %s was told reauth_required", b.key, b.name)
+			}
+		}
+	}
+	for _, k := range conditional {
+		if !seen[k] {
+			t.Errorf("%s asks for a fresh proof for some bodies and this check sends it none: add its bodies", k)
+		}
+	}
 }
