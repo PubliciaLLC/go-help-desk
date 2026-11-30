@@ -38,6 +38,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -185,12 +186,19 @@ func ticketArgument(tool mcpgo.Tool, req mcpgo.CallToolRequest) string {
 	return ""
 }
 
-// cut is s, or its first n characters.
+// cut is s, or its first n characters. It walks at most n of them: s is what a
+// caller sent, up to a megabyte, and counting its characters by converting it
+// to []rune would cost four times its size on every call.
 func cut(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n])
+	if len(s) <= n { // n characters take at least n bytes
+		return s
 	}
-	return s
+	end := 0
+	for i := 0; i < n && end < len(s); i++ {
+		_, w := utf8.DecodeRuneInString(s[end:])
+		end += w
+	}
+	return s[:end]
 }
 
 // unknownArgument is the first, in sorted order, of the arguments that the tool
