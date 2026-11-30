@@ -156,7 +156,7 @@ func paritySSOKeys() []string {
 func parityPlanPart(ssoRows bool) []parityPlanned {
 	var out []parityPlanned
 	for _, p := range parityRestPlan() {
-		if (p.Profile == paritySSOProfile) == ssoRows {
+		if (p.Profile == paritySSOProfile) == ssoRows && paritySampled(p.Caller) {
 			out = append(out, p)
 		}
 	}
@@ -306,6 +306,9 @@ func parityRestCheck(t *testing.T, e *parityEnv, ssoRows bool) {
 	}
 
 	all, err := readParityGolden(parityRestGolden)
+	if *updateParity && rpRace {
+		t.Fatal("-update-parity under -race would write the sampled rows only: regenerate without -race")
+	}
 	if *updateParity {
 		if err != nil {
 			all = nil // no golden yet: this part is the whole of it
@@ -314,7 +317,7 @@ func parityRestCheck(t *testing.T, e *parityEnv, ssoRows bool) {
 		return
 	}
 	require.NoError(t, err, "no golden: run with -update-parity")
-	if diff := diffParityRows(parityGoldenPart(all, ssoRows), rows); len(diff) > 0 {
+	if diff := diffParityRows(paritySampledRows(parityGoldenPart(all, ssoRows)), rows); len(diff) > 0 {
 		t.Errorf("rest.golden differs from what the server answers (-update-parity to regenerate):\n%s", joinLines(diff))
 	}
 }

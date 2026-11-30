@@ -516,6 +516,50 @@ func leakSeed(e *parityEnv) {
 	e.fx.guestToken = tok
 }
 
+// leakRaceKeys is the admin_key:<scope> callers the live matrix keeps under -race
+// (rpRace, as the route-policy check does): one for each thing a key's body can be
+// about (tickets, people, webhooks, the audit log, the catalogue, settings) and the
+// key with no scope. Without -race every caller is sent every row. The 22 keys
+// differ by the scope the router asks for, which is the route-policy check's and
+// the REST matrix's to hold; what a body carries does not depend on which of them
+// read it.
+var leakRaceKeys = map[string]bool{
+	"admin_key:tickets:read": true, "admin_key:tickets:write": true, "admin_key:users:read": true,
+	"admin_key:webhooks:read": true, "admin_key:audit:read": true, "admin_key:categories:read": true,
+	"admin_key:settings:read": true, "admin_key:none": true,
+}
+
+// paritySampled is whether a caller is sent under the build that is running: every
+// caller without -race, and under -race all but the admin_key:<scope> callers that
+// leakRaceKeys does not keep. The REST matrix, which compares the rows with the
+// golden, compares the sampled callers' rows only (and refuses -update-parity under
+// -race); the completeness and plan tests send nothing and hold the whole plan.
+func paritySampled(c parityCaller) bool {
+	return !(rpRace && strings.HasPrefix(c.ID, "admin_key:") && !leakRaceKeys[c.ID])
+}
+
+// paritySampledRows is the rows of the golden whose caller is sampled.
+func paritySampledRows(rows []parityRow) []parityRow {
+	var out []parityRow
+	for _, r := range rows {
+		if c, ok := parityCallerByID(r.Caller); !ok || paritySampled(c) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// leakCallers is the callers the live matrix sends.
+func leakCallers() []parityCaller {
+	var out []parityCaller
+	for _, c := range parityCallers() {
+		if paritySampled(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // leakRowNow is the row being sent, for the watchdog: a route that waits on a lock
 // of its own (a write on a connection that is not the harness's) would hang the
 // run for the test timeout, and the failure should say where.
@@ -545,7 +589,7 @@ func leakRunLive(e *parityEnv) []leakResult {
 			State: x.state, Path: pr.Path, Status: res.Status, Type: res.ContentType, Body: res.Body, Note: x.note})
 	}
 	keys := parityRouteKeys()
-	for _, c := range parityCallers() {
+	for _, c := range leakCallers() {
 		for _, key := range keys {
 			run(c, key, capability.BaseProfile)
 		}
@@ -565,7 +609,7 @@ func leakRunLive(e *parityEnv) []leakResult {
 					extra(x, p.Name)
 				}
 			}
-			for _, c := range parityCallers() {
+			for _, c := range leakCallers() {
 				seen := map[string]bool{}
 				pick := func(key string) {
 					if !seen[key] {
