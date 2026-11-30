@@ -175,3 +175,27 @@ func TestCapability_RoutePolicyAndRouteCapsNameTheSameRoutes(t *testing.T) {
 		}
 	}
 }
+
+// capability.ObjectChecked is derived from the key's path; the router decides it
+// by mounting requireTicketAccess on the /tickets/{id} subtree. The two agree for
+// every route, both ways: a route under a ticket meets the check and a route that
+// meets the check is under a ticket, so the matrix's "out of reach is 404" rule
+// is read from the key and cannot drift from the router.
+func TestCapability_ObjectCheckedIsWhatTheRouterDoes(t *testing.T) {
+	keys := map[string]probeKey{}
+	routes := walkRouter(t, routeOnlyServer(keys))
+	seen := 0
+	for key := range capability.RouteCaps {
+		route, _ := capability.SplitKey(key)
+		ra := probeRoute(t, routes[route], keys)
+		if ra.ticketAccess {
+			seen++
+		}
+		if got := capability.ObjectChecked(key); got != ra.ticketAccess {
+			t.Errorf("%s: capability.ObjectChecked says %v and the router mounts requireTicketAccess: %v", key, got, ra.ticketAccess)
+		}
+	}
+	if seen < 40 {
+		t.Errorf("only %d keys meet requireTicketAccess; the probe has stopped seeing it", seen)
+	}
+}

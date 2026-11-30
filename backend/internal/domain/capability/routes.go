@@ -306,6 +306,42 @@ func BodyCaps(key string) []Cap {
 	return caps[1:]
 }
 
+// ObjectChecked is whether a request to the key meets the ticket check
+// (requireTicketAccess) before its handler: every route under
+// /api/v1/tickets/{id}. The check is the router's, applied to the whole subtree
+// and not to a cap, so it is derived from the path and never from a cell.
+//
+// The model: a persona's cell says what the persona may do to a ticket it can
+// open (Own, InScope and the object check are what "can open" means); it does
+// not say whether this ticket is one it can open. So for an ObjectChecked key,
+// a caller who cannot open the ticket (staff out of scope, a requester who is
+// neither the reporter nor a CC) is answered OutOfReach whatever the key's door
+// says, after the route's role and scope middleware (a caller without the role
+// or the key scope is refused by those first) and before the handler's own
+// refusals. Which ticket a caller cannot open is the fixture's: staff are out of
+// scope only while ticket_scope_enforced is on (the scope_on run). For a key
+// that is not ObjectChecked there is no "out": a list is narrowed to what the
+// caller may see, and a guest route is opened or refused by its link token.
+func ObjectChecked(key string) bool {
+	route, _ := SplitKey(key)
+	_, path, ok := strings.Cut(route, " ")
+	if !ok {
+		return false
+	}
+	rest, under := strings.CutPrefix(path, "/api/v1/tickets/{id}")
+	return under && (rest == "" || strings.HasPrefix(rest, "/"))
+}
+
+// OutOfReach is the answer a caller who cannot open the ticket gets from an
+// ObjectChecked key, in the golden's class spelling; ok is false for a key with
+// no ticket check.
+func OutOfReach(key string) (answer string, ok bool) {
+	if !ObjectChecked(key) {
+		return "", false
+	}
+	return "404:not_found", true
+}
+
 // Reach is who a key's door lets in, by the table: one answer per kind of
 // credential, true when some persona of that kind has a cell that is not a
 // refusal. A SessionOnly cell reaches a session and not a machine credential.

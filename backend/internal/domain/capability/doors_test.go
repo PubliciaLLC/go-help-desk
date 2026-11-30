@@ -119,3 +119,56 @@ func TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404(t *testing.T) {
 	}
 	require.Equal(t, 7, n, "the seven /guest routes")
 }
+
+// The object check is a fact of the route, derivable from the key: every key
+// under /tickets/{id} meets requireTicketAccess before its handler, so a caller
+// who cannot open the ticket (staff out of scope, a requester who is neither the
+// reporter nor a CC) is answered 404 not_found whatever the key's cells say.
+func TestObjectChecked_IsThePathUnderATicket(t *testing.T) {
+	cases := []struct {
+		key  string
+		want bool
+	}{
+		{"GET /api/v1/tickets/{id}", true},
+		{"PATCH /api/v1/tickets/{id}", true},
+		{"PATCH /api/v1/tickets/{id}#status", true},
+		{"POST /api/v1/tickets/{id}/replies#internal", true},
+		{"GET /api/v1/tickets/{id}/canned-responses", true},
+		{"POST /api/v1/tickets/{id}/attachments/{attachId}/reputation", true},
+		{"PUT /api/v1/tickets/{id}/follow", true},
+		// A list is narrowed by the viewer's visibility, not refused.
+		{"GET /api/v1/tickets", false},
+		{"GET /api/v1/tickets#?scope=all", false},
+		{"POST /api/v1/tickets", false},
+		{"POST /api/v1/tickets#phone", false},
+		// A route that merely has "tickets" in it.
+		{"GET /api/v1/tickets/fields", false},
+		// The guest link is resolved by the token, not by an id in the path.
+		{"GET /api/v1/guest/ticket", false},
+		{"POST /api/v1/guest/replies", false},
+		{"GET /api/v1/tags", false},
+		{"GET /api/v1/admin/audit", false},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.want, capability.ObjectChecked(tc.key), tc.key)
+		answer, ok := capability.OutOfReach(tc.key)
+		require.Equal(t, tc.want, ok, tc.key)
+		if ok {
+			require.Equal(t, "404:not_found", answer, tc.key)
+		}
+	}
+
+	// Every ticket route of RouteCaps is classified: no key under /tickets/{id}
+	// escapes the rule, and the ten the reviews found with a staff cell that is
+	// not InScope are among them.
+	for _, key := range []string{
+		"GET /api/v1/tickets/{id}/canned-responses", "POST /api/v1/tickets/{id}/replies#internal",
+		"POST /api/v1/tickets/{id}/replies#silent", "PUT /api/v1/tickets/{id}/follow", "DELETE /api/v1/tickets/{id}/follow",
+		"PUT /api/v1/tickets/{id}/followers/{userId}", "DELETE /api/v1/tickets/{id}/followers/{userId}",
+		"POST /api/v1/tickets/{id}/attachments/{attachId}/reputation", "POST /api/v1/tickets/{id}/close", "POST /api/v1/tickets/{id}/reopen",
+	} {
+		_, known := capability.RouteCaps[key]
+		require.True(t, known, key)
+		require.True(t, capability.ObjectChecked(key), key)
+	}
+}
