@@ -63,10 +63,14 @@ func TestOpenAPISpec_AuditProvenanceDocumented(t *testing.T) {
 	if _, ok := props("TicketAuditEntry")["credential_id"]; ok {
 		t.Error("TicketAuditEntry documents credential_id: the ticket feed never sends it")
 	}
-	if e := enumOf(props("AdminAuditEntry")["via"]); !slices.Equal(e, audit.Vias()) {
-		t.Errorf("AdminAuditEntry.via enum = %v, want %v", e, audit.Vias())
-	}
-	if e := enumOf(props("AdminAuditEntry")["credential_kind"]); !slices.Equal(e, audit.CredentialKinds()) {
-		t.Errorf("AdminAuditEntry.credential_kind enum = %v, want %v", e, audit.CredentialKinds())
+	// The two entry shapes carry the same two lists: the ticket feed's are not
+	// a second copy that can drift.
+	for _, schema := range []string{"AdminAuditEntry", "TicketAuditEntry"} {
+		if e := enumOf(props(schema)["via"]); !slices.Equal(e, audit.Vias()) {
+			t.Errorf("%s.via enum = %v, want %v", schema, e, audit.Vias())
+		}
+		if e := enumOf(props(schema)["credential_kind"]); !slices.Equal(e, audit.CredentialKinds()) {
+			t.Errorf("%s.credential_kind enum = %v, want %v", schema, e, audit.CredentialKinds())
+		}
 	}
 }

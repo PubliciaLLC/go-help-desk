@@ -1182,6 +1182,9 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		if role == user.RoleUser && (e.Action == "assigned" || e.Action == "unassigned") {
 			v.ActorID = nil
+			// The door and the kind say how that member of staff worked (a key,
+			// the MCP surface): not for a reporting user to read either.
+			v.Via, v.CredentialKind = "", ""
 			views[i] = v
 			continue
 		}

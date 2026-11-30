@@ -3,12 +3,17 @@ package server_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 // WP-G: the audit views say which door an entry came through and which
@@ -216,6 +221,41 @@ func TestListTicketAudit_CarriesDoorAndKindNeverTheCredentialID(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The ticket feed's reporting-user branch is unreachable behind the route's role
+// gate, and kept so that loosening the gate does not start naming staff. It
+// withholds the actor of an assignment; it must withhold the door and the
+// credential kind of that entry too, which say how the staff member worked. The
+// other entries keep theirs.
+func TestListTicketAudit_ReportingUserBranchNamesNeitherActorNorDoor(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	id, _ := twoDoors(t, h)
+	res := h.do(t, http.MethodPatch, "/api/v1/tickets/"+id.String(), map[string]any{"assignee_user_id": h.staffID.String()})
+	require.Equal(t, http.StatusOK, res.StatusCode, string(readAll(t, res)))
+
+	store := fixedSessions{data: auth.SessionData{UserID: h.userID, Role: user.RoleUser, MFAPassed: true, FactorVerified: true}}
+	rec := httptest.NewRecorder()
+	authmw.SessionAuth(store)(h.srv.TicketAuditHandlerForTest(id)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &entries))
+	var sawAssigned, sawCreated bool
+	for _, e := range entries {
+		switch e["action"] {
+		case "assigned":
+			sawAssigned = true
+			require.Nil(t, e["actor_id"])
+			require.NotContains(t, e, "via")
+			require.NotContains(t, e, "credential_kind")
+		case "created":
+			sawCreated = true
+			require.Equal(t, "api", e["via"], "an entry that names nobody keeps its door")
+		}
+	}
+	require.True(t, sawAssigned && sawCreated, rec.Body.String())
 }
 
 // A search with text runs a different query from one without: both honour the
