@@ -40,13 +40,19 @@ func (r parityRow) id() string {
 	return strings.Join([]string{r.Route, r.Caller, r.Profile}, "\t")
 }
 
-// parityClassify is the class of a REST answer, in the spelling of H5.2: 2xx,
-// 3xx, 400:<code>, 401, 403:<code>, 404:<code>, 405:<code>, 409:<code>, 413,
+// parityClassify is the class of a REST answer, in the spelling of H5.2 as R.16
+// amends it: 2xx, 3xx, 400:<code>, 401:<code>, 403:<code>, 404:<code>, 405:<code>, 409:<code>, 413,
 // 415, 422:<code>, 429, 5xx. 404 carries its code because the router's
 // no_such_route and a named-but-absent not_found mean different things. ok is
 // false for an answer the contract has no class for (a status it does not list,
 // or a refusal whose body is not the error envelope): the class then ends in
 // "?" and the matrix fails on it rather than record a guess.
+//
+// 401 carries its code (R.16, the ruling R.15 recommended): the router's
+// unauthorized and a sign-in route's own invalid_credentials, invalid_mfa_code
+// or invalid_client are two answers, and a regression from one to the other must
+// show in the golden's diff. parityStatusClass gives the plain "401" the leak
+// guard reads.
 //
 // 3xx is not in H5.2's list; it is here because the OIDC and SAML login routes
 // and GET /auth/verify-email may redirect (R.15 says whether they do).
@@ -60,9 +66,9 @@ func parityClassify(status int, body []byte) (class string, ok bool) {
 		return "5xx", true
 	}
 	switch status {
-	case 401, 413, 415, 429:
+	case 413, 415, 429:
 		return strconv.Itoa(status), true
-	case 400, 403, 404, 405, 409, 422:
+	case 400, 401, 403, 404, 405, 409, 422:
 		if code := parityErrorCode(body); code != "" {
 			return strconv.Itoa(status) + ":" + code, true
 		}
@@ -254,4 +260,16 @@ func diffParityRows(want, got []parityRow) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// parityStatusClass is the class with a 401's code taken off: "401:unauthorized"
+// is "401", every other class (an unclassifiable 401:? too) is itself. The leak guard and the Exceptions speak
+// H5.2's plain 401 (an Exception's Answer is "401", and a Yes cell tells the
+// router's unauthorized from a sign-in route's own answer by the code it is given
+// separately).
+func parityStatusClass(class string) string {
+	if strings.HasPrefix(class, "401:") && !strings.HasSuffix(class, "?") {
+		return "401"
+	}
+	return class
 }
