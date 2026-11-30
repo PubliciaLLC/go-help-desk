@@ -145,11 +145,13 @@ If `TEST_DATABASE_URL` is not set, integration tests are skipped (not failed). `
 
 ### The parity matrix (routes, tools, and who may call them)
 
-Every route and every MCP tool is called as every kind of caller, under every setting that changes who may call it, and the class of each answer and the keys of its body are compared with two checked-in files: `backend/internal/server/testdata/parity/rest.golden` and `mcp.golden`. The tests are `TestParity*` in `backend/internal/server` and `TestCapability*` there and in `backend/internal/domain/capability`, beside the route-policy and OpenAPI tests that a new route also has to satisfy. They need the test database: without `TEST_DATABASE_URL` (the script sets it) they skip, and the run still says `ok`. The set takes 15 to 20 seconds on a quiet machine (budget: 45 seconds, or 90 seconds under `-race -shuffle=on`; if a change pushes it past that, fix the change, not the budget):
+Every route and every MCP tool is called as every kind of caller, under every setting that changes who may call it, and the class of each answer and the keys of its body are compared with two checked-in files: `backend/internal/server/testdata/parity/rest.golden` and `mcp.golden`. The tests are `TestParity*` in `backend/internal/server` and `TestCapability*` there and in `backend/internal/domain/capability`, beside the route-policy and OpenAPI tests that a new route also has to satisfy. They need the test database: without `TEST_DATABASE_URL` (the script sets it) they skip, and the run still says `ok`. Run the whole of both packages, with no `-run`:
 
 ```sh
-./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/ -run 'TestParity|TestCapability|TestRoutePolicy|TestOpenAPI'
+./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/
 ```
+
+This takes about 135 seconds (the `./internal/server/` package; the capability package is under a second). Do not narrow it to `-run 'TestParity|TestCapability|TestRoutePolicy|TestOpenAPI'`: `TestLeak*` (the canary and leak-rule tests), `TestTwin*` (the twin comparison's own tests) and `TestMCPRefusalClass*` (the MCP refusal classifier) are part of the same guards and are not in that pattern, so a narrowed run is green while one of them is red. The parity tests alone (`-run 'TestParity|TestCapability'`) take about 20 seconds on a quiet machine, and that is the time that has a budget: 45 seconds, or 90 seconds under `-race -shuffle=on` (about 85 measured). If a change pushes it past that, fix the change, not the budget.
 
 The script runs `go test` in `backend/` with the arguments you give it. Working in a second worktree or beside another agent, set `GHD_TEST_INSTANCE` as described above, or the two runs share one database.
 
@@ -166,7 +168,7 @@ The script runs `go test` in `backend/` with the arguments you give it. Working 
    ```
 
    Then run the tests in the first command again, without the flag. They must pass. `-update-parity` writes the files even when a guard objects, so a regenerated file is not a passing one.
-6. Read `git diff backend/internal/server/testdata/parity/`. Every changed row is a change in what some caller is answered. Expect about 95 rows for a new route: one per caller (43 callers), except `anon`, `guest`, `req` and `oauth_user_role`, which get one per settings profile. A route that a setting gates gets more. A changed row you did not expect is the test doing its job: find out why before committing.
+6. Read `git diff backend/internal/server/testdata/parity/`. Every changed row is a change in what some caller is answered. Expect 44 rows for a new route that no setting gates (one per caller, 44 callers) and 104 for a new `GET` route: `anon`, `guest`, `req` and `oauth_user_role` send every `GET` key in each of the 15 settings profiles as well. A route that a setting gates, or that is under a ticket, gets more. A changed row you did not expect is the test doing its job: find out why before committing.
 
 **When you remove a route**, take it out of the same places (`routePolicy`, `RouteCaps`, `parityBodies`, `docs/api/openapi.yaml`) and regenerate: the tests name what is left over, and `-update-parity` drops the stale golden rows.
 
@@ -189,6 +191,7 @@ The script runs `go test` in `backend/` with the arguments you give it. Working 
 - [ ] No row's class moved from a refusal (401/403/404) to `2xx` or `ok` without a sentence saying why
 - [ ] New Exceptions, `parityKnown*` or `parityUnexercised` entries: listed with their reason (none is the expected answer)
 - [ ] Step-up counts (`TestRoutePolicy_StepUpCounts`) unchanged, or changed by decision
+- [ ] `./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/` passes in full (no `-run`)
 - [ ] `./scripts/test-db.sh test -race -shuffle=on -run 'TestParity|TestCapability' ./internal/server/ ./internal/domain/capability/` on a fresh test database: time taken
 ```
 

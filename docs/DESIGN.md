@@ -798,10 +798,10 @@ expired rows (a closed ticket collects one per mail sent on it).
   staff may edit a Closed ticket. The values are written in a single transaction of
   their own through the custom-field service (`SetValues`), which is outside the
   ticket transaction and does not look at the ticket's status. The request's
-  values are therefore written together or not at all, never in part. A close
-  landing after the check still leaves **all** the values in that request
-  written on a closed ticket. Replies, uploads and links, which carry the
-  thread, are atomic.
+  values are therefore written together or not at all, never in part, and a close
+  landing at the same time leaves **all** the values in that request written on
+  the closed ticket. Replies, uploads and links, which carry the thread, are
+  atomic.
 
 - Statuses are customizable — admins can add intermediate statuses, but
   New, Resolved and Closed are system statuses with special behavior. The
@@ -7825,7 +7825,7 @@ and is not counted.
 ### The capability table and the parity matrix (1.3.0)
 
 **One table.** `internal/domain/capability` holds persona × capability as Go
-data: 96 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
+data: 97 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
 `ticket.create.item`, `catalogue.items`, `people.staff_list`,
 `list.available_queue`, `auth.sign_up`, …) and six personas (anonymous, guest,
 requester, CC (planned, #696: the column has cells and no caller), staff,
@@ -7870,11 +7870,15 @@ and its closed answer is `404` for every caller. `ticket.links.write` is `scope`
 for staff (a staff member out of scope gets `404` first). `ticket.history` and
 `ticket.audit` are doors; `ticket.audit.diff` and `ticket.audit.follow` are the
 gated **body** capabilities (staff while `staff_can_view_ticket_change_history` or
-`staff_can_view_follow_audit` is on, administrators always). `ticket.create.phone`
+`staff_can_view_follow_audit` is on, administrators always), and
+`audit.requester_names` is a third: a requester's name in the ticket's audit, its
+status history and the admin log, open to staff and administrators where
+`audit_mask_requester_names` lets the name through in some view and refused where
+it masks every view. `ticket.create.phone`
 is session only for staff and administrators.
 
 **Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (199) and
-36 variants (a route called a particular way: `PATCH /tickets/{id}` with a
+48 variants (a route called a particular way: `PATCH /tickets/{id}` with a
 status, an assignee, a priority or a classification; a create with a priority,
 an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
 body members; `GET /admin/audit?via=`) to the capabilities it exercises. **The
@@ -7897,7 +7901,7 @@ test holds it to the router's own role check in both directions. `ToolCaps` and
 tied by a test to the registered tools, the tool hints, the ticket-tool
 classification and the table's MCP column).
 
-**Where an answer is allowed to differ from its cell.** `Exceptions` (45) declare
+**Where an answer is allowed to differ from its cell.** `Exceptions` (50) declare
 each departure with its reason and the condition it holds in: a refusal cell whose
 door answers `2xx` with a warning (a requester's `priority`, `item_id` and silent
 reply); a gated cell whose door answers `409` (reopening with the policy closed
@@ -7911,9 +7915,14 @@ caller of `GET /guest/fields` is answered as the guest form's viewer). `Twins`
 pair each MCP tool with the REST route that does the same thing and declare, with
 a reason, each way their answers differ (strings wrapped, no `description` unless
 asked, paging 20/100, `reputation` null over MCP, rows without `sla`, the tool's
-nested `list_categories`, and `update_ticket_status` answering in the generic
-refusal sentence where `POST /close` and `/reopen` have their own words). Eleven
-twins, each tool once.
+nested `list_categories`, `update_ticket_status` answering in the generic
+refusal sentence where `POST /close` and `/reopen` have their own words, and the
+**refusal order**: `assign_ticket`, `update_ticket_status` and `add_reply` (an
+internal note) check the capability before any ticket is looked up, so a requester
+those tools refuse is told `refused:forbidden` whichever ticket they name, where
+REST looks the ticket up first and answers `404` for a ticket the requester cannot
+open; who is refused is the same, and neither answer says anything of the ticket).
+Eleven twins, each tool once.
 
 **The parity matrix** (`TestParityMatrix_REST`, `TestParityMatrix_RESTSSO`,
 `TestParityMatrix_MCPGolden`, `internal/server`). It calls every route and every
@@ -7921,24 +7930,29 @@ MCP tool and variant, except the five routes whose answer in the harness is a
 5xx "not available" (no mail server, no reputation provider, plugin upload and
 uninstall not built), each listed with its reason in `harnessSkips` and held to a
 real key by `TestParityHarness_EverySkipIsAKeyWithAReason`; the six
-single-sign-on routes run only in `sso_on`. The callers are **43**: no credential, a guest token, a requester
-session, an OAuth client whose service user
+single-sign-on routes run only in `sso_on`. The callers are **44**: no credential, a guest token, a requester
+session and a second requester's session sent the first one's ticket (`req@other`), an OAuth client whose service user
 has the user role, a staff session in scope and out of scope, a staff key with
 each of the four scopes a staff key holds, with none, with `*` and with a malformed list, an OAuth
 client, an administrator session, an administrator key with each single scope
 and with none, a half-signed-in session, a stale-proof administrator session, a
 key whose owner is disabled or was made a requester (both are deleted with the
 change, so the key answers `401`), and an administrator's key after demotion to
-staff (it acts as staff). It runs in **fifteen settings profiles** on REST
-(`base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
+staff (it acts as staff). It runs in **seventeen profiles** on REST (the base, `sso_on` and fifteen settings profiles):
+`base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
-`history_on`, `follow_audit_on`, `staff_keys_on`, `signup_on`, and `sso_on`, a
-server state with an identity provider wired, run on its own environment); MCP
-runs the fourteen profiles other than `sso_on`, and `mcp_off`, which only it has.
+`history_on`, `follow_audit_on`, `staff_keys_on`, `audit_mask_admin_log`,
+`audit_mask_ticket_log`, `signup_on`, and `sso_on`, a
+server state with an identity provider wired, run on its own environment. MCP
+runs the sixteen profiles other than `sso_on`, and `mcp_off`, which only it has.
+`audit_mask_requester_names` has two profiles, one for each view the mask leaves
+unmasked. `mfa_enforced_roles` and `passkey_required_roles` have none: they act at
+sign-in, which the matrix does not do (its sessions are minted), and
+`TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees` holds that.
 Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
-`backend/internal/server/testdata/parity/rest.golden` (17,506 rows over 230 route
-keys) and `mcp.golden` (3,720 rows). **The cross product is committed, with no
+`backend/internal/server/testdata/parity/rest.golden` (20,211 rows over 242 route
+keys) and `mcp.golden` (4,093 rows over 33 tool keys). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
 `GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,
@@ -7995,8 +8009,10 @@ sessions carry a fresh step-up proof, so a route that asks for one is reached
 by a normal run and that what a route writes to disk is put back. The fixture,
 including the reply-search index, is built once; the REST plan is sent once and
 every guard reads the one record. The whole set runs in **45 seconds plain and 90
-seconds under `-race -shuffle=on`** (15 and 80 measured), and CI gives the
-package `-timeout 20m`. The golden is regenerated with `-update-parity` and
+seconds under `-race -shuffle=on`** (19 and 85 measured), and CI gives the
+package `-timeout 20m`. The tests that guard the matrix's own rules (`TestLeak*`,
+`TestTwin*`, `TestMCPRefusalClass*`) are outside any pattern that names the
+matrix, so the documented command runs the whole package (about 135 seconds). The golden is regenerated with `-update-parity` and
 reviewed as a diff; **`-update-parity` writes the files even when a guard
 objects**, so a regenerated file is not a passing one, and the guards do not read
 it. CONTRIBUTING.md has the procedure and the pull request checklist. The #711
