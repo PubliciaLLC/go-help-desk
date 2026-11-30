@@ -1093,6 +1093,7 @@ func TestMCPGuard(t *testing.T) {
 		{"an admitting cell may refuse the state", "staff", "create_follow_up#not_closed", "base", "refused:state", false},
 		{"a gate closed in the run refuses a staff reopen", "staff", "update_ticket_status#reopen", "base", "ok", true},
 		{"a gate closed in the run, refused by state, is right", "staff", "update_ticket_status#reopen", "base", "refused:state", false},
+		{"a call that names the Closed ticket is not a reopen of one the caller was not sent", "staff@out", "update_ticket_status#reopen", "base", "ok", false},
 		{"a gate open in the run admits", "staff", "update_ticket_status#reopen", "reopen_staff", "ok", false},
 		{"a gate open in the run that refuses is wrong", "staff", "update_ticket_status#reopen", "reopen_staff", "refused:forbidden", true},
 		{"a requester's priority is the declared exception (ok)", "req", "create_ticket#priority", "base", "ok", false},
@@ -1129,4 +1130,39 @@ func TestMCPKeys_AreTheTwinsVariants(t *testing.T) {
 		require.True(t, tools[tool], "%s has no row in the MCP matrix", tool)
 	}
 	require.Len(t, tools, len(capability.ToolCaps))
+}
+
+// TestParityMatrix_MCPGoldenIsComplete: mcp.golden holds a row for every caller x
+// tool key (and tools/list) in the base run and in mcp_off, a row from every other
+// profile, and no row for a caller, a key or a profile that does not exist. It
+// reads the file and nothing else, so a row that goes missing from the runner and
+// from the file together is found here.
+func TestParityMatrix_MCPGoldenIsComplete(t *testing.T) {
+	rows, err := readParityGolden(parityMcpGolden)
+	require.NoError(t, err)
+	callers := map[string]bool{}
+	for _, c := range parityCallers() {
+		callers[c.ID] = true
+	}
+	keys := map[string]bool{mcpToolsListKey: true}
+	for _, k := range mcpKeys() {
+		keys[k.Key] = true
+	}
+	profiles := map[string]bool{capability.BaseProfile: true}
+	for _, p := range capability.Profiles {
+		profiles[p.Name] = true
+	}
+	count := map[string]int{}
+	for _, r := range rows {
+		require.True(t, callers[r.Caller], "the golden has a row for a caller that does not exist: %v", r)
+		require.True(t, keys[r.Route], "the golden has a row for a tool key that does not exist: %v", r)
+		require.True(t, profiles[r.Profile], "the golden has a row for a profile that does not exist: %v", r)
+		count[r.Profile]++
+	}
+	full := len(callers) * len(keys)
+	require.Equal(t, full, count[capability.BaseProfile], "base is every caller x every key")
+	require.Equal(t, full, count["mcp_off"], "mcp_off is every caller x every key")
+	for _, p := range capability.Profiles {
+		require.Positive(t, count[p.Name], "profile %s has no MCP row", p.Name)
+	}
 }
