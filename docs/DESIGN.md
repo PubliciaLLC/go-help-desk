@@ -7904,8 +7904,8 @@ door answers `2xx` with a warning (a requester's `priority`, `item_id` and silen
 reply); a gated cell whose door answers `409` (reopening with the policy closed
 for the caller); an input refusal where the cell says yes (`POST /tickets` as
 phone from a machine credential is `400`); the guest routes' `404` while
-submission is off; the catalogue's `401` while it is not public; an administrator
-or staff key that is refused `404` for a key that is another's. An Exception is one
+submission is off; the catalogue's `401` while it is not public; a machine
+credential deleting a key that is another person's, which is `404`. An Exception is one
 more **permitted** class, never the required one, and an Exception that no row
 exercises and needs fails the suite. `Quirks` declare a body difference (every
 caller of `GET /guest/fields` is answered as the guest form's viewer). `Twins`
