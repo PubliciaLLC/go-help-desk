@@ -195,7 +195,7 @@ type mcpKey struct {
 	Closed bool
 }
 
-const restTickets = "/api/v1/tickets"
+const mcpRestTickets = "/api/v1/tickets"
 
 // mcpTicketOf is the ticket a caller is sent to: parityTicket, with closed asked
 // for by the tools that need a Closed one.
@@ -236,80 +236,80 @@ func mcpKeys() []mcpKey {
 	}
 	none := func(*parityFixture) map[string]any { return nil }
 	return []mcpKey{
-		{Key: "get_ticket", Tool: "get_ticket", Twin: "GET " + restTickets + "/{id}", Reads: true, Tickets: true,
+		{Key: "get_ticket", Tool: "get_ticket", Twin: "GET " + mcpRestTickets + "/{id}", Reads: true, Tickets: true,
 			Args: func(c parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
 				return map[string]any{"id": mcpTicketOf(c, fx, false)}
 			}},
-		{Key: "get_ticket#no_replies", Tool: "get_ticket", Twin: "GET " + restTickets + "/{id}", Reads: true, Tickets: true,
+		{Key: "get_ticket#no_replies", Tool: "get_ticket", Twin: "GET " + mcpRestTickets + "/{id}", Reads: true, Tickets: true,
 			Args: func(c parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
 				return map[string]any{"id": mcpTicketOf(c, fx, false), "include_replies": false}
 			}},
-		{Key: "list_tickets", Tool: "list_tickets", Twin: "GET " + restTickets + "#?scope=visible", Reads: true, Tickets: true, Args: plain(map[string]any{})},
-		{Key: "list_tickets#scope_all", Tool: "list_tickets", Twin: "GET " + restTickets + "#?scope=all", Reads: true, Tickets: true, Args: plain(map[string]any{"scope": "all"})},
-		{Key: "list_tickets#scope_unassigned", Tool: "list_tickets", Twin: "GET " + restTickets + "#?scope=unassigned", Reads: true, Tickets: true, Args: plain(map[string]any{"scope": "unassigned"})},
-		{Key: "list_tickets#include_description", Tool: "list_tickets", Twin: "GET " + restTickets + "#?scope=visible", Reads: true, Tickets: true, Args: plain(map[string]any{"include_description": true})},
-		{Key: "list_tickets#reply_search", Tool: "list_tickets", Twin: "GET " + restTickets + "#?scope=visible", Reads: true, Tickets: true,
+		{Key: "list_tickets", Tool: "list_tickets", Twin: "GET " + mcpRestTickets + "#?scope=visible", Reads: true, Tickets: true, Args: plain(map[string]any{})},
+		{Key: "list_tickets#scope_all", Tool: "list_tickets", Twin: "GET " + mcpRestTickets + "#?scope=all", Reads: true, Tickets: true, Args: plain(map[string]any{"scope": "all"})},
+		{Key: "list_tickets#scope_unassigned", Tool: "list_tickets", Twin: "GET " + mcpRestTickets + "#?scope=unassigned", Reads: true, Tickets: true, Args: plain(map[string]any{"scope": "unassigned"})},
+		{Key: "list_tickets#include_description", Tool: "list_tickets", Twin: "GET " + mcpRestTickets + "#?scope=visible", Reads: true, Tickets: true, Args: plain(map[string]any{"include_description": true})},
+		{Key: "list_tickets#reply_search", Tool: "list_tickets", Twin: "GET " + mcpRestTickets + "#?scope=visible", Reads: true, Tickets: true,
 			Args: plain(map[string]any{"q": canaryNote, "search_replies": true})},
-		{Key: "list_tickets#limit_zero", Tool: "list_tickets", Twin: "GET " + restTickets + "#?limit=0", Reads: true, Tickets: true, Args: plain(map[string]any{"limit": 0})},
-		{Key: "list_tickets#limit_1000", Tool: "list_tickets", Twin: "GET " + restTickets + "#?limit=1000", Reads: true, Tickets: true, Args: plain(map[string]any{"limit": 1000})},
-		{Key: "list_attachments", Tool: "list_attachments", Twin: "GET " + restTickets + "/{id}/attachments", Reads: true, Tickets: true, Args: tk(nil)},
+		{Key: "list_tickets#limit_zero", Tool: "list_tickets", Twin: "GET " + mcpRestTickets + "#?limit=0", Reads: true, Tickets: true, Args: plain(map[string]any{"limit": 0})},
+		{Key: "list_tickets#limit_1000", Tool: "list_tickets", Twin: "GET " + mcpRestTickets + "#?limit=1000", Reads: true, Tickets: true, Args: plain(map[string]any{"limit": 1000})},
+		{Key: "list_attachments", Tool: "list_attachments", Twin: "GET " + mcpRestTickets + "/{id}/attachments", Reads: true, Tickets: true, Args: tk(nil)},
 		{Key: "list_categories", Tool: "list_categories", Twin: "GET /api/v1/categories", Reads: true, Args: plain(map[string]any{})},
 		{Key: "list_categories#include_inactive", Tool: "list_categories", Twin: "GET /api/v1/categories", Reads: true, Args: plain(map[string]any{"include_inactive": true})},
 		{Key: "list_statuses", Tool: "list_statuses", Twin: "GET /api/v1/statuses", Reads: true, Tickets: true, Args: plain(map[string]any{})},
-		{Key: "list_ticket_fields", Tool: "list_ticket_fields", Twin: "GET " + restTickets + "/fields", Reads: true,
+		{Key: "list_ticket_fields", Tool: "list_ticket_fields", Twin: "GET " + mcpRestTickets + "/fields", Reads: true,
 			Args: func(_ parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
 				return map[string]any{"category_id": idStr(fx.tree.cat), "type_id": idStr(fx.tree.typ), "item_id": idStr(fx.tree.item)}
 			}},
 
-		{Key: "create_ticket", Tool: "create_ticket", Twin: "POST " + restTickets, Args: create(none)},
-		{Key: "create_ticket#plain", Tool: "create_ticket", Twin: "POST " + restTickets + "#plain", Args: create(func(*parityFixture) map[string]any { return map[string]any{"format": "plain"} })},
-		{Key: "create_ticket#priority", Tool: "create_ticket", Twin: "POST " + restTickets + "#priority", Args: create(func(*parityFixture) map[string]any { return map[string]any{"priority": "high"} })},
-		{Key: "create_ticket#item", Tool: "create_ticket", Twin: "POST " + restTickets + "#item", Args: create(func(fx *parityFixture) map[string]any {
+		{Key: "create_ticket", Tool: "create_ticket", Twin: "POST " + mcpRestTickets, Args: create(none)},
+		{Key: "create_ticket#plain", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#plain", Args: create(func(*parityFixture) map[string]any { return map[string]any{"format": "plain"} })},
+		{Key: "create_ticket#priority", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#priority", Args: create(func(*parityFixture) map[string]any { return map[string]any{"priority": "high"} })},
+		{Key: "create_ticket#item", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#item", Args: create(func(fx *parityFixture) map[string]any {
 			return map[string]any{"type_id": idStr(fx.tree.typ), "item_id": idStr(fx.tree.item)}
 		})},
-		{Key: "create_ticket#on_behalf_id", Tool: "create_ticket", Twin: "POST " + restTickets + "#on_behalf_id", Args: create(func(fx *parityFixture) map[string]any {
+		{Key: "create_ticket#on_behalf_id", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#on_behalf_id", Args: create(func(fx *parityFixture) map[string]any {
 			return map[string]any{"reporter_user_id": idStr(fx.reqID)}
 		})},
-		{Key: "create_ticket#on_behalf_email", Tool: "create_ticket", Twin: "POST " + restTickets + "#on_behalf_email", Args: create(func(*parityFixture) map[string]any {
+		{Key: "create_ticket#on_behalf_email", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#on_behalf_email", Args: create(func(*parityFixture) map[string]any {
 			return map[string]any{"reporter_email": "otherperson@test.local", "guest_name": canaryPerson}
 		})},
-		{Key: "create_ticket#hidden_field", Tool: "create_ticket", Twin: "POST " + restTickets + "#hidden_field", Args: create(func(fx *parityFixture) map[string]any {
+		{Key: "create_ticket#hidden_field", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#hidden_field", Args: create(func(fx *parityFixture) map[string]any {
 			return map[string]any{"custom_fields": map[string]any{idStr(fx.itemField.ID): "x"}}
 		})},
 		// source_channel is not a property of the tool: it is refused as an unknown
 		// argument, for everybody (the twin's #phone is the cap it would have needed).
-		{Key: "create_ticket#source_channel", Tool: "create_ticket", Twin: "POST " + restTickets + "#phone", Args: create(func(fx *parityFixture) map[string]any {
+		{Key: "create_ticket#source_channel", Tool: "create_ticket", Twin: "POST " + mcpRestTickets + "#phone", Args: create(func(fx *parityFixture) map[string]any {
 			return map[string]any{"source_channel": "phone", "reporter_user_id": idStr(fx.reqID)}
 		})},
 
-		{Key: "add_reply#public", Tool: "add_reply", Twin: "POST " + restTickets + "/{id}/replies#public", Args: tk(map[string]any{"body": "Parity reply", "internal": false})},
-		{Key: "add_reply#internal", Tool: "add_reply", Twin: "POST " + restTickets + "/{id}/replies#internal", Args: tk(map[string]any{"body": "Parity reply", "internal": true})},
-		{Key: "add_reply#notify_customer", Tool: "add_reply", Twin: "POST " + restTickets + "/{id}/replies#silent", Args: tk(map[string]any{"body": "Parity reply", "notify_customer": false})},
+		{Key: "add_reply#public", Tool: "add_reply", Twin: "POST " + mcpRestTickets + "/{id}/replies#public", Args: tk(map[string]any{"body": "Parity reply", "internal": false})},
+		{Key: "add_reply#internal", Tool: "add_reply", Twin: "POST " + mcpRestTickets + "/{id}/replies#internal", Args: tk(map[string]any{"body": "Parity reply", "internal": true})},
+		{Key: "add_reply#notify_customer", Tool: "add_reply", Twin: "POST " + mcpRestTickets + "/{id}/replies#silent", Args: tk(map[string]any{"body": "Parity reply", "notify_customer": false})},
 
-		{Key: "assign_ticket#assignee", Tool: "assign_ticket", Twin: "PATCH " + restTickets + "/{id}#assignee",
+		{Key: "assign_ticket#assignee", Tool: "assign_ticket", Twin: "PATCH " + mcpRestTickets + "/{id}#assignee",
 			Args: func(c parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
 				return map[string]any{"ticket_id": mcpTicketOf(c, fx, false), "assignee_user_id": idStr(fx.staffID)}
 			}},
-		{Key: "assign_ticket#clear_assignee", Tool: "assign_ticket", Twin: "PATCH " + restTickets + "/{id}#clear_assignee", Args: tk(map[string]any{"clear_assignee": true})},
+		{Key: "assign_ticket#clear_assignee", Tool: "assign_ticket", Twin: "PATCH " + mcpRestTickets + "/{id}#clear_assignee", Args: tk(map[string]any{"clear_assignee": true})},
 
-		{Key: "update_ticket_status#status", Tool: "update_ticket_status", Twin: "PATCH " + restTickets + "/{id}#status",
+		{Key: "update_ticket_status#status", Tool: "update_ticket_status", Twin: "PATCH " + mcpRestTickets + "/{id}#status",
 			Args: func(c parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
 				return map[string]any{"ticket_id": mcpTicketOf(c, fx, false), "status_id": idStr(fx.statusNext)}
 			}},
-		{Key: "update_ticket_status#closed", Tool: "update_ticket_status", Twin: "POST " + restTickets + "/{id}/close",
+		{Key: "update_ticket_status#closed", Tool: "update_ticket_status", Twin: "POST " + mcpRestTickets + "/{id}/close",
 			Args: func(c parityCaller, fx *parityFixture, m *parityMCP) map[string]any {
 				return map[string]any{"ticket_id": mcpTicketOf(c, fx, false), "status_id": idStr(m.closed)}
 			}},
-		{Key: "update_ticket_status#reopen", Tool: "update_ticket_status", Twin: "POST " + restTickets + "/{id}/reopen", Closed: true,
+		{Key: "update_ticket_status#reopen", Tool: "update_ticket_status", Twin: "POST " + mcpRestTickets + "/{id}/reopen", Closed: true,
 			Args: func(c parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
 				return map[string]any{"ticket_id": mcpTicketOf(c, fx, true), "status_id": idStr(fx.statusNext)}
 			}},
 
-		{Key: "create_follow_up", Tool: "create_follow_up", Twin: "POST " + restTickets + "/{id}/follow-up", Closed: true,
+		{Key: "create_follow_up", Tool: "create_follow_up", Twin: "POST " + mcpRestTickets + "/{id}/follow-up", Closed: true,
 			Args: func(c parityCaller, fx *parityFixture, _ *parityMCP) map[string]any {
 				return map[string]any{"ticket_id": mcpTicketOf(c, fx, true)}
 			}},
-		{Key: "create_follow_up#not_closed", Tool: "create_follow_up", Twin: "POST " + restTickets + "/{id}/follow-up", Args: tk(nil)},
+		{Key: "create_follow_up#not_closed", Tool: "create_follow_up", Twin: "POST " + mcpRestTickets + "/{id}/follow-up", Args: tk(nil)},
 	}
 }
 
@@ -414,17 +414,17 @@ func mcpCells(profile string) []mcpCell {
 	for _, id := range mcpRequesterCallers {
 		for _, k := range mcpKeys() {
 			if k.Reads {
-				out = append(out, mcpCell{mustCallerE(id), k})
+				out = append(out, mcpCell{parityMCPCaller(id), k})
 			}
 		}
 	}
 	for _, id := range mcpProfileCallers {
-		if isIn(mcpRequesterCallers, id) {
+		if mcpIn(mcpRequesterCallers, id) {
 			continue
 		}
 		for _, k := range mcpKeys() {
 			if mcpSensitive(profile, k) {
-				out = append(out, mcpCell{mustCallerE(id), k})
+				out = append(out, mcpCell{parityMCPCaller(id), k})
 			}
 		}
 	}
@@ -467,7 +467,7 @@ func parityMCPRows(e *parityEnv) (rows []parityRow, faults mcpFaults) {
 	return rows, faults
 }
 
-func isIn(list []string, s string) bool {
+func mcpIn(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {
 			return true
@@ -808,7 +808,7 @@ func TestParityMatrix_MCPOffIsNotFoundForEveryCaller(t *testing.T) {
 		}
 	})
 	// And the switch is the setting's: back on, the same caller is served.
-	require.Equal(t, "ok", m.list(mustCallerE("staff")).Class)
+	require.Equal(t, "ok", m.list(parityMCPCaller("staff")).Class)
 }
 
 func TestParityMatrix_MCPGolden(t *testing.T) {
@@ -833,7 +833,7 @@ func TestParityMatrix_MCPGolden(t *testing.T) {
 	want, err := readParityGolden(parityMcpGolden)
 	require.NoError(t, err, "no golden: run with -update-parity")
 	if diff := diffParityRows(want, rows); len(diff) > 0 {
-		t.Errorf("mcp.golden differs from what the server answers (-update-parity to regenerate):\n%s", joinLines(diff))
+		t.Errorf("mcp.golden differs from what the server answers (-update-parity to regenerate):\n%s", mcpLines(diff))
 	}
 }
 
@@ -1289,7 +1289,7 @@ func TestParityMatrix_MCPOverSSEAnswersAsOverStreamableHTTP(t *testing.T) {
 	defer ts.Close()
 
 	for _, id := range []string{"req", "oauth_user_role", "staff", "admin", "staff_key:tickets:read", "staff_key:none", "oauth"} {
-		c := mustCallerE(id)
+		c := parityMCPCaller(id)
 		s := openParityStream(e, ts, c)
 		func() {
 			defer s.closeFn()
@@ -1341,4 +1341,19 @@ func TestParityMatrix_MCPUseIsTheSwitchTheServerReads(t *testing.T) {
 	require.True(t, on())
 	e.withProfile("mcp_off", func() { require.False(t, on(), "the profile flips the setting the server reads") })
 	require.True(t, on())
+}
+
+// parityMCPCaller is the caller with that id (a test's mistake if there is none).
+func parityMCPCaller(id string) parityCaller {
+	c, ok := parityCallerByID(id)
+	if !ok {
+		panic("no caller " + id)
+	}
+	return c
+}
+
+// mcpLines is the lines of a diff, sorted, one a line.
+func mcpLines(ss []string) string {
+	sort.Strings(ss)
+	return strings.Join(ss, "\n") + "\n"
 }

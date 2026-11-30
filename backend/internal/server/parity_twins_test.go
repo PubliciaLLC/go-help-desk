@@ -51,7 +51,7 @@ func twinWalk(v any, path string, out map[string]string) {
 	case nil:
 	case map[string]any:
 		for k, val := range x {
-			twinWalk(val, join(path, k), out)
+			twinWalk(val, twinJoin(path, k), out)
 		}
 	case []any:
 		for i, el := range x {
@@ -69,7 +69,7 @@ func twinWalk(v any, path string, out map[string]string) {
 	}
 }
 
-func join(path, k string) string {
+func twinJoin(path, k string) string {
 	if path == "" {
 		return k
 	}
@@ -505,7 +505,7 @@ func (tw *twinRun) compare(c parityCaller, k mcpKey, profile string) twinResult 
 		say("REST answered %s, which has no tool equivalent (the tool: %s)", rest.Class, tool.Class)
 		return res
 	}
-	if !isIn(want, tool.Class) {
+	if !mcpIn(want, tool.Class) {
 		say("REST answered %s and the tool %s (want one of %v)", rest.Class, tool.Class, want)
 		return res
 	}
@@ -693,7 +693,7 @@ func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
 	// the tool leaves out unless asked; a requester has none to leave out.
 	for id, wantCut := range map[string]bool{"staff": true, "admin": true, "req": false} {
 		k, _ := mcpKeyByKey("list_categories")
-		r := tw.restFor(mustCallerE(id), k)
+		r := tw.restFor(parityMCPCaller(id), k)
 		require.Equal(t, "2xx", r.Class, id)
 		require.Equal(t, wantCut, r.Dropped > 0, "%s: %d retired entries cut", id, r.Dropped)
 	}
@@ -702,7 +702,7 @@ func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
 	twinExtras(e, func() {
 		k, _ := mcpKeyByKey("list_ticket_fields")
 		for _, id := range []string{"staff", "admin", "req"} {
-			c := mustCallerE(id)
+			c := parityMCPCaller(id)
 			r := tw.restFor(c, k)
 			require.Equal(t, "2xx", r.Class, id)
 			if id != "req" { // a requester is never listed it
@@ -717,10 +717,10 @@ func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
 	// reply_match: a reply search finds the internal note for staff, with the match,
 	// and finds nothing for a requester, who may not search internal notes.
 	k, _ := mcpKeyByKey("list_tickets#reply_search")
-	staff := tw.m.call(mustCallerE("staff"), k)
+	staff := tw.m.call(parityMCPCaller("staff"), k)
 	require.Equal(t, "ok", staff.Class)
 	require.Contains(t, staff.Keys, "[].reply_match", "the search found the note, with its match")
-	req := tw.m.call(mustCallerE("req"), k)
+	req := tw.m.call(parityMCPCaller("req"), k)
 	require.Equal(t, "ok", req.Class)
 	require.NotContains(t, req.Answer, canaryNote)
 	require.NotContains(t, req.Keys, "reply_match")
@@ -730,7 +730,7 @@ func TestParityTwins_ListTicketsDefaultScope(t *testing.T) {
 	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	tw := &twinRun{e: e, m: newParityMCP(e)}
-	staff := mustCallerE("staff")
+	staff := parityMCPCaller("staff")
 	k, _ := mcpKeyByKey("list_tickets")
 	tool := tw.m.call(staff, k)
 	rest := tw.get(staff, "/api/v1/tickets")
@@ -767,7 +767,7 @@ func TestParityTwins_TheWordsOfUpdateTicketStatus(t *testing.T) {
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 	k, _ := mcpKeyByKey("update_ticket_status#closed")
 	for _, id := range []string{"staff", "req"} {
-		c := mustCallerE(id)
+		c := parityMCPCaller(id)
 		tool := tw.m.call(c, k)
 		rest := tw.restFor(c, k)
 		require.Equal(t, "refused:forbidden", tool.Class, id)
@@ -776,7 +776,7 @@ func TestParityTwins_TheWordsOfUpdateTicketStatus(t *testing.T) {
 		require.Equal(t, "you do not have permission to perform this action", tool.Texts[0], id)
 	}
 	// An administrator is let through by both.
-	admin := mustCallerE("admin")
+	admin := parityMCPCaller("admin")
 	require.Equal(t, "ok", tw.m.call(admin, k).Class)
 	require.Equal(t, "2xx", tw.restFor(admin, k).Class)
 }
