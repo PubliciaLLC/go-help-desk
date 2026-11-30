@@ -316,3 +316,52 @@ func TestToolFilter_DropsAToolWithNoRow(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, "get_ticket", got[0].Name)
 }
+
+// "arguments" that is present and is not an object (an array, a string, a number,
+// a boolean) is refused, for every tool, before the handler runs (the doors and
+// the service are nil: a handler that ran would panic or refuse differently).
+// Read as empty, a list tool would have answered with its defaults. Absent and
+// null are "no arguments", as always.
+func TestEveryToolRefusesArgumentsThatAreNotAnObject(t *testing.T) {
+	s := New(nil, nil, nil)
+	for name, st := range s.mcp.ListTools() {
+		t.Run(name, func(t *testing.T) {
+			for _, bad := range []any{[]any{"a"}, []any{}, "x", float64(1), true} {
+				var req mcpgo.CallToolRequest
+				req.Params.Name = name
+				req.Params.Arguments = bad
+				res, err := st.Handler(ctxAs(user.RoleStaff), req)
+				require.NoError(t, err)
+				require.True(t, res.IsError, "%v", bad)
+				require.Equal(t, "arguments must be an object", resultText(t, res), "%v", bad)
+			}
+		})
+	}
+	// The scope is still asked first, and no arguments at all is not this refusal.
+	st := s.mcp.GetTool("get_ticket")
+	for _, none := range []any{nil, map[string]any{}} {
+		var req mcpgo.CallToolRequest
+		req.Params.Name = "get_ticket"
+		req.Params.Arguments = none
+		res, err := st.Handler(ctxAs(user.RoleStaff), req)
+		require.NoError(t, err)
+		require.Equal(t, "id is required", resultText(t, res))
+	}
+	var req mcpgo.CallToolRequest
+	req.Params.Name = "create_ticket"
+	req.Params.Arguments = []any{}
+	res, err := s.mcp.GetTool("create_ticket").Handler(ctxFor(viewerWith(user.RoleStaff, true, "tickets:read")), req)
+	require.NoError(t, err)
+	require.Equal(t, "this credential does not carry the tickets:write scope", resultText(t, res))
+}
+
+// The same over the JSON-RPC message as a client sends it.
+func TestToolsCall_ArgumentsThatAreAnArrayAreRefusedOnTheWire(t *testing.T) {
+	s := New(nil, nil, nil)
+	for _, args := range []any{[]any{"id", "x"}, "id=x", float64(7)} {
+		res := rpc(t, s, ctxAs(user.RoleStaff), "tools/call", map[string]any{"name": "list_statuses", "arguments": args})
+		require.Equal(t, true, res["isError"], "%v", args)
+		content := res["content"].([]any)[0].(map[string]any)
+		require.Equal(t, "arguments must be an object", content["text"], "%v", args)
+	}
+}

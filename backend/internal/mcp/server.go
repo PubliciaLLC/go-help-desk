@@ -100,6 +100,13 @@ func scoped(tool mcpgo.Tool, required auth.Scope, h toolHandler) toolHandler {
 		if a.Machine && !auth.Allows(a.Scopes, required) {
 			return errResult("this credential does not carry the " + required.String() + " scope")
 		}
+		// Arguments that are not an object are not "none": a list tool would run
+		// with its defaults.
+		if raw := req.GetRawArguments(); raw != nil {
+			if _, isObject := raw.(map[string]any); !isObject {
+				return errResult("arguments must be an object")
+			}
+		}
 		if name := unknownArgument(tool, req.GetArguments()); name != "" {
 			return errResult(fmt.Sprintf("unknown argument: %q", cut(name, maxIdentifier)))
 		}
