@@ -2,11 +2,13 @@ package server_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
@@ -49,6 +51,46 @@ func TestResolveOnBehalf_FiledByIsSetOnlyForSomeoneElse(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A service account is no account the picker offers, so its own address finds
+// no one: naming it must still be naming yourself, not a guest ticket filed on
+// somebody's behalf (which, with guest submission off, as it is here, was
+// refused outright).
+func TestResolveOnBehalf_AServiceAccountNamingItsOwnAddressFilesForItself(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := t.Context()
+	svc := h.newServiceClient(t, "Nagios", "tickets:read", "tickets:write")
+	self, err := h.userSvc.GetByID(ctx, svc.UserID)
+	require.NoError(t, err)
+	require.NotEmpty(t, self.Email)
+
+	for name, email := range map[string]string{"as stored": self.Email, "in capitals, with spaces": "  " + strings.ToUpper(self.Email) + " "} {
+		t.Run(name, func(t *testing.T) {
+			ci := &ticket.CreateInput{
+				Subject: "s", Description: "d", DescriptionFormat: ticket.TextFormatPlain,
+				SourceChannel: ticket.ChannelAPI, CategoryID: h.catID, Priority: ticket.PriorityMedium,
+			}
+			require.NoError(t, h.srv.ResolveOnBehalf(ctx, svc.UserID, ci, nil, &email, "Nagios", ""))
+			require.NotNil(t, ci.ReporterUserID, "the ticket is its own")
+			require.Equal(t, svc.UserID, *ci.ReporterUserID)
+			require.Nil(t, ci.FiledBy, "and nobody filed it on anybody's behalf")
+			require.Nil(t, ci.GuestEmail, "it is not a guest ticket")
+		})
+	}
+
+	t.Run("another address is still somebody else", func(t *testing.T) {
+		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestSubmissionEnabled, true))
+		other := "somebody-else@example.test"
+		ci := &ticket.CreateInput{
+			Subject: "s", Description: "d", DescriptionFormat: ticket.TextFormatPlain,
+			SourceChannel: ticket.ChannelAPI, CategoryID: h.catID, Priority: ticket.PriorityMedium,
+		}
+		require.NoError(t, h.srv.ResolveOnBehalf(ctx, svc.UserID, ci, nil, &other, "Somebody", ""))
+		require.NotNil(t, ci.FiledBy)
+		require.Equal(t, svc.UserID, *ci.FiledBy)
+	})
 }
 
 // The one place the difference shows over REST: "phone" means staff took a call
