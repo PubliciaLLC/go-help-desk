@@ -135,8 +135,6 @@ func (e shapeError) Is(target error) bool { return target == e.kind }
 
 func refusedInput(msg string) error { return shapeError{ErrValidation, msg} }
 
-const onBehalfWords = "only staff can file a ticket for someone else"
-
 // ShapeCreate decides what of a create request the viewer may apply. It is pure.
 // In order:
 //
@@ -157,11 +155,6 @@ func ShapeCreate(v viewer.Viewer, req CreateRequest) (ShapedCreate, error) {
 	onBehalf := req.ReporterUserID != nil || req.ReporterEmail != nil
 	if onBehalf {
 		if err := capability.Require(v, capability.TicketCreateOnBehalf); err != nil {
-			var r capability.Refusal
-			if errors.As(err, &r) {
-				r.Msg = onBehalfWords
-				return ShapedCreate{}, r
-			}
 			return ShapedCreate{}, err
 		}
 	}

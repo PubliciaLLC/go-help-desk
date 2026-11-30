@@ -1337,10 +1337,6 @@ type Classification struct {
 	ItemID     *uuid.UUID
 }
 
-// reclassifyWords is what a viewer who may not reclassify is told. The table's
-// cell for ticket.reclassify carries none, so the words are kept here.
-const reclassifyWords = "only staff can reclassify tickets"
-
 // ValidatePatch is every refusal a PATCH can give before anything in it is
 // saved, so a refused request leaves the whole request unapplied (#421, #468).
 // It is the early answer: each step checks again on the locked row.
@@ -1372,11 +1368,6 @@ func (s *Service) ValidatePatch(ctx context.Context, v viewer.Viewer, id uuid.UU
 	}
 	if p.CTI != nil {
 		if err := capability.Require(v, capability.TicketReclassify); err != nil {
-			var r capability.Refusal
-			if errors.As(err, &r) && r.Msg == "" {
-				r.Msg = reclassifyWords
-				return r
-			}
 			return err
 		}
 	}

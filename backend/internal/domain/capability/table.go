@@ -90,6 +90,13 @@ func buildTable() map[Cap][6]Rule {
 
 		closeWords      = "only admins can close tickets"
 		fieldEditWords  = "only staff can edit custom fields"
+		internalWords   = "only staff can post internal notes"
+		onBehalfWords   = "only staff can file a ticket for someone else"
+		reclassifyWords = "only staff can reclassify tickets"
+		// The sentence every refusal without words of its own is said in
+		// (respond.go, ticket.ErrForbidden). It is written on the cells whose
+		// doors are asked by name, so the table says what the door says.
+		genericWords    = "you do not have permission to perform this action"
 		staffOnlyScreen = "a staff web screen; no MCP tool is declared for it"
 		adminConsole    = "the administration console is administrators only (RequireRole); no MCP tool"
 		sessionAction   = "a person's own action: a machine credential is refused (DenyMachineCredentials), so there is no tool"
@@ -128,13 +135,13 @@ func buildTable() map[Cap][6]Rule {
 		TicketCreateType:     row("create_ticket", "a guest picks a type only where guests_show_types is on, else the choice is ignored", na, set(guestsTypes), y, na, y, y),
 		TicketCreateItem:     row("create_ticket", "an item is taken from a guest under guests_show_items and from a requester under users_show_items, else ignored or warned", na, set(guestsItems), set(usersItems), na, y, y),
 		TicketCreatePriority: row("create_ticket", "", na, no, no, na, y, y),
-		TicketCreateOnBehalf: row("create_ticket", "", na, no, no, na, y, y),
+		TicketCreateOnBehalf: row("create_ticket", "", na, refuse(onBehalfWords), refuse(onBehalfWords), na, y, y),
 		TicketCreatePhone: row("", "a phone filing is a human channel on behalf of a caller: a machine credential gets 400 bad_request (an input refusal), so no tool",
 			na, no, no, na, y, y),
 
 		// ---- replying
 		TicketReplyPublic:   row("add_reply", "", no, y, own, y, scope, y),
-		TicketReplyInternal: row("add_reply", "", no, no, no, no, y, y),
+		TicketReplyInternal: row("add_reply", "", no, refuse(internalWords), refuse(internalWords), refuse(internalWords), y, y),
 		TicketReplySilent:   row("", "silent is a web option; add_reply has no argument for it", no, no, no, no, y, y),
 		TicketAttach: row("", "uploads go through the web form and REST; MCP only reads attachments (download-only)",
 			no, set(guestAttach), own, y, scope, y),
@@ -144,14 +151,14 @@ func buildTable() map[Cap][6]Rule {
 		TicketFollowUp: row("create_follow_up", "", no, y, own, no, scope, y),
 
 		// ---- changing a ticket
-		TicketAssign:  row("assign_ticket", "", no, no, no, no, scope, y),
-		TicketStatus:  row("update_ticket_status", "", no, no, no, no, scope, y),
+		TicketAssign:  row("assign_ticket", "", no, refuse(genericWords), refuse(genericWords), refuse(genericWords), scope, y),
+		TicketStatus:  row("update_ticket_status", "", no, refuse(genericWords), refuse(genericWords), refuse(genericWords), scope, y),
 		TicketResolve: row("update_ticket_status", "", no, no, no, no, scope, y),
 		TicketClose:   row("update_ticket_status", "recorded decision: only administrators close tickets; Service.Close itself is unauthorised because the auto-close scheduler has no actor", no, no, refuse(closeWords), refuse(closeWords), refuse(closeWords), y),
 		TicketReopenClosed: row("update_ticket_status", "closed_reopen_policy decides whether staff may reopen a closed ticket; CanForceReopen enforces it",
 			no, no, refuse("users cannot directly reopen tickets"), no, set(reopenPolicy), set(reopenPolicy)),
 		TicketPriority:   row("", "priority is changed on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, no, no, no, scope, y),
-		TicketReclassify: row("", "reclassifying is done on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, no, no, no, scope, y),
+		TicketReclassify: row("", "reclassifying is done on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, refuse(reclassifyWords), refuse(reclassifyWords), refuse(reclassifyWords), scope, y),
 		TicketTags:       row("", staffOnlyScreen, no, no, no, no, scope, y),
 		TicketHistory: row("", "the change diff follows staff_can_view_ticket_change_history; no MCP tool is declared for it",
 			no, no, no, no, scopeSet(staffHistory), y),

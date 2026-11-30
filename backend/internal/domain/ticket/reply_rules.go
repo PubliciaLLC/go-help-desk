@@ -63,8 +63,6 @@ type ReplyDoor func(ctx context.Context, v viewer.Viewer, t Ticket, req ReplyReq
 // (FilterForViewer).
 type FollowUpDoor func(ctx context.Context, v viewer.Viewer, t Ticket) (any, error)
 
-const internalNoteWords = "only staff can post internal notes"
-
 // ShapeReply decides what of a reply request the viewer may apply. It is pure.
 // In order:
 //
@@ -83,7 +81,7 @@ func ShapeReply(v viewer.Viewer, req ReplyRequest) (ShapedReply, error) {
 	}
 	if req.Internal {
 		if err := capability.Require(v, capability.TicketReplyInternal); err != nil {
-			return ShapedReply{}, withWords(err, internalNoteWords)
+			return ShapedReply{}, err
 		}
 	}
 	out := ShapedReply{Request: req, Notify: true}
@@ -110,14 +108,4 @@ func checkReplyBody(body string) error {
 		return refusedInput("body is required")
 	}
 	return nil
-}
-
-// withWords gives a capability refusal the words this door says it in. Any other
-// error is returned as it came.
-func withWords(err error, msg string) error {
-	if r, ok := err.(capability.Refusal); ok {
-		r.Msg = msg
-		return r
-	}
-	return err
 }

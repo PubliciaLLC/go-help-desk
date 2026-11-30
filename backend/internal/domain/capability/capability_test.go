@@ -210,9 +210,9 @@ func TestRequire_Semantics(t *testing.T) {
 		{"gated", staff, capability.TicketReopenClosed, nil, ""},
 		{"gated, mcp switch", requester, capability.MCPUse, nil, ""},
 		// Refused and NoSuchDoor are refusals.
-		{"refused", requester, capability.TicketAssign, capability.ErrForbidden, ""},
+		{"refused", requester, capability.TicketAssign, capability.ErrForbidden, "you do not have permission to perform this action"},
 		{"staff may file on behalf", staff, capability.TicketCreateOnBehalf, nil, ""},
-		{"requester may not file on behalf", requester, capability.TicketCreateOnBehalf, capability.ErrForbidden, ""},
+		{"requester may not file on behalf", requester, capability.TicketCreateOnBehalf, capability.ErrForbidden, "only staff can file a ticket for someone else"},
 		{"no such door: anonymous has no create", viewer.Viewer{}, capability.TicketCreate, capability.ErrForbidden, ""},
 		{"no such door: a guest has no own list", viewer.Viewer{Kind: viewer.Guest}, capability.ListOwn, capability.ErrForbidden, ""},
 		{"zero viewer is refused", viewer.Viewer{}, capability.TicketRead, capability.ErrForbidden, ""},
@@ -463,5 +463,39 @@ func TestCapability_GatesOnTheCell(t *testing.T) {
 		require.True(t, ok)
 		require.Equal(t, tc.cell, r.Cell, "%s/%s", tc.c, tc.p)
 		require.Equal(t, tc.gate, r.Gate, "%s/%s", tc.c, tc.p)
+	}
+}
+
+// The words a refusal is said in are the table's. A door that asks Require
+// hands the cell's words on untouched, so the matrix and the MCP tool filter
+// read the same sentences the REST doors say. No door keeps a copy.
+func TestCapability_RefusalWordsOnTheCells(t *testing.T) {
+	const generic = "you do not have permission to perform this action"
+	cases := []struct {
+		c     capability.Cap
+		who   []capability.Persona
+		words string
+	}{
+		{capability.TicketReplyInternal, []capability.Persona{capability.Guest, capability.Requester, capability.CC}, "only staff can post internal notes"},
+		{capability.TicketCreateOnBehalf, []capability.Persona{capability.Guest, capability.Requester}, "only staff can file a ticket for someone else"},
+		{capability.TicketReclassify, []capability.Persona{capability.Guest, capability.Requester, capability.CC}, "only staff can reclassify tickets"},
+		{capability.TicketAssign, []capability.Persona{capability.Guest, capability.Requester, capability.CC}, generic},
+		{capability.TicketStatus, []capability.Persona{capability.Guest, capability.Requester, capability.CC}, generic},
+	}
+	kinds := map[capability.Persona]viewer.Kind{
+		capability.Guest: viewer.Guest, capability.Requester: viewer.Requester,
+	}
+	for _, tc := range cases {
+		for _, p := range tc.who {
+			r, ok := capability.Lookup(tc.c, p)
+			require.True(t, ok)
+			require.Equal(t, capability.Refused, r.Cell, "%s/%s", tc.c, p)
+			require.Equal(t, tc.words, r.Msg, "%s/%s", tc.c, p)
+			if k, ok := kinds[p]; ok {
+				var ref capability.Refusal
+				require.True(t, errors.As(capability.Require(viewer.Viewer{Kind: k}, tc.c), &ref), "%s/%s", tc.c, p)
+				require.Equal(t, tc.words, ref.Msg, "%s/%s", tc.c, p)
+			}
+		}
 	}
 }
