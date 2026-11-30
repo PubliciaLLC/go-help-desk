@@ -12,8 +12,31 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
+
+// viewerFor is the viewer of a caller with this role who sees every level of
+// the catalogue. requesterSearch says whether they may send the free-text
+// `requester` filter: true is a person at a browser; false is an API key
+// without requester_search:read. The kind comes from the role as the builder
+// reads it: a role nobody recognises is a requester.
+func viewerFor(role user.Role, requesterSearch bool) viewer.Viewer {
+	return viewer.Viewer{
+		Kind:    viewer.KindOfRole(role, true),
+		UserID:  uuid.New(),
+		Machine: !requesterSearch,
+		Levels:  catalogue.Levels{Types: true, Items: true},
+	}
+}
+
+// keyViewerFor is the viewer of an API key of this role holding these scopes.
+func keyViewerFor(role user.Role, scopes ...string) viewer.Viewer {
+	v := viewerFor(role, false)
+	v.Scopes = scopes
+	return v
+}
 
 func mustParse(t *testing.T, raw string) Filter {
 	t.Helper()
@@ -325,7 +348,7 @@ func TestRequesterRules_OnlyAllowedListKeys(t *testing.T) {
 	}
 }
 
-func TestAllowedFor_FilterByRole(t *testing.T) {
+func TestAllowedForViewer_FilterByRole(t *testing.T) {
 	staffOnly := map[string]bool{
 		"ReporterID": true, "Requester": true, "UpdatedAfter": true, "UpdatedBefore": true,
 		"AssigneeUserID": true, "AssigneeGroupID": true, "SourceChannels": true, "SLA": true, "HeldBy": true,
@@ -335,7 +358,7 @@ func TestAllowedFor_FilterByRole(t *testing.T) {
 		for _, r := range allRoles {
 			t.Run(field+"/"+r.name, func(t *testing.T) {
 				f := mustParse(t, raw)
-				err := f.AllowedFor(r.role, true)
+				err := f.AllowedForViewer(viewerFor(r.role, true))
 				if r.requester && staffOnly[field] {
 					var fe *FilterError
 					require.ErrorAs(t, err, &fe)
@@ -358,7 +381,7 @@ func requesterMessage(field string) string {
 	return ""
 }
 
-func TestAllowedFor_RequesterText(t *testing.T) {
+func TestAllowedForViewer_RequesterText(t *testing.T) {
 	f := mustParse(t, "requester=dana")
 	tests := []struct {
 		name            string
@@ -378,7 +401,7 @@ func TestAllowedFor_RequesterText(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := f.AllowedFor(tc.role, tc.requesterSearch)
+			err := f.AllowedForViewer(viewerFor(tc.role, tc.requesterSearch))
 			if tc.want == 0 {
 				require.NoError(t, err)
 				return
@@ -394,16 +417,16 @@ func TestAllowedFor_RequesterText(t *testing.T) {
 }
 
 // reporter_id and every other filter stay open to a key without the scope.
-func TestAllowedFor_OnlyRequesterTextNeedsTheScope(t *testing.T) {
+func TestAllowedForViewer_OnlyRequesterTextNeedsTheScope(t *testing.T) {
 	for field, raw := range filterRaw {
 		if field == "Requester" {
 			continue
 		}
-		require.NoError(t, mustParse(t, raw).AllowedFor(user.RoleStaff, false), field)
+		require.NoError(t, mustParse(t, raw).AllowedForViewer(viewerFor(user.RoleStaff, false)), field)
 	}
 }
 
-func TestAllowedFor_Sort(t *testing.T) {
+func TestAllowedForViewer_Sort(t *testing.T) {
 	tests := []struct {
 		sort      string
 		requester bool // requester sees the column
@@ -414,7 +437,7 @@ func TestAllowedFor_Sort(t *testing.T) {
 	for _, tc := range tests {
 		f := mustParse(t, "sort="+tc.sort)
 		for _, r := range allRoles {
-			err := f.AllowedFor(r.role, true)
+			err := f.AllowedForViewer(viewerFor(r.role, true))
 			if r.requester && !tc.requester {
 				var fe *FilterError
 				require.ErrorAs(t, err, &fe, "%s/%s", tc.sort, r.name)
@@ -428,8 +451,8 @@ func TestAllowedFor_Sort(t *testing.T) {
 }
 
 // The default sort of a text search is relevance, which uses no column.
-func TestAllowedFor_DefaultSortIsOpenToRequesters(t *testing.T) {
-	require.NoError(t, mustParse(t, "q=printer").AllowedFor(user.RoleUser, false))
+func TestAllowedForViewer_DefaultSortIsOpenToRequesters(t *testing.T) {
+	require.NoError(t, mustParse(t, "q=printer").AllowedForViewer(viewerFor(user.RoleUser, false)))
 }
 
 func TestIncludeInternalFor(t *testing.T) {
@@ -463,7 +486,7 @@ func TestFilter_AllStatusIDsAndPriorities(t *testing.T) {
 // ParseListFilter rejects an unknown sort, but MCP builds a Filter from a map
 // and may never call it. AllowedFor is the check every caller runs, so it must
 // refuse a sort or order the store has no ORDER BY for, whatever the role.
-func TestAllowedFor_UnknownSortOrOrderIsInvalidForEveryone(t *testing.T) {
+func TestAllowedForViewer_UnknownSortOrOrderIsInvalidForEveryone(t *testing.T) {
 	for _, f := range []Filter{
 		{Sort: "colour"},
 		{Sort: SortRelevance}, // produced by ResolvedSort, never accepted as input
@@ -471,14 +494,14 @@ func TestAllowedFor_UnknownSortOrOrderIsInvalidForEveryone(t *testing.T) {
 		{Order: "sideways"},
 	} {
 		for _, r := range allRoles {
-			err := f.AllowedFor(r.role, true)
+			err := f.AllowedForViewer(viewerFor(r.role, true))
 			var fe *FilterError
 			require.ErrorAs(t, err, &fe, "%+v/%s", f, r.name)
 			require.Equal(t, FilterInvalid, fe.Kind, "%+v/%s", f, r.name)
 		}
 	}
-	require.EqualError(t, Filter{Sort: "colour"}.AllowedFor(user.RoleStaff, true), "invalid sort")
-	require.EqualError(t, Filter{Order: "sideways"}.AllowedFor(user.RoleUser, false), "invalid order")
+	require.EqualError(t, Filter{Sort: "colour"}.AllowedForViewer(viewerFor(user.RoleStaff, true)), "invalid sort")
+	require.EqualError(t, Filter{Order: "sideways"}.AllowedForViewer(viewerFor(user.RoleUser, false)), "invalid order")
 }
 
 // Only an invalid filter is an ErrValidation (which MCP reports as the caller's
@@ -490,20 +513,20 @@ func TestFilterError_IsErrValidationOnlyWhenInvalid(t *testing.T) {
 	require.False(t, errors.Is(&FilterError{Kind: FilterMissingScope}, ErrValidation))
 
 	// And through the functions that produce them.
-	require.False(t, errors.Is(Filter{Requester: "dana"}.AllowedFor(user.RoleStaff, false), ErrValidation))
-	require.False(t, errors.Is(Filter{Sort: SortUpdated}.AllowedFor(user.RoleUser, false), ErrValidation))
-	require.True(t, errors.Is(Filter{Sort: "colour"}.AllowedFor(user.RoleStaff, false), ErrValidation))
+	require.False(t, errors.Is(Filter{Requester: "dana"}.AllowedForViewer(viewerFor(user.RoleStaff, false)), ErrValidation))
+	require.False(t, errors.Is(Filter{Sort: SortUpdated}.AllowedForViewer(viewerFor(user.RoleUser, false)), ErrValidation))
+	require.True(t, errors.Is(Filter{Sort: "colour"}.AllowedForViewer(viewerFor(user.RoleStaff, false)), ErrValidation))
 }
 
 // awaiting_reply=false sets nothing, so a requester sending it is not refused,
 // as with include_closed; true is refused in the words every staff-only filter
 // uses, and nothing about roles reaches them.
-func TestAllowedFor_AwaitingReply(t *testing.T) {
+func TestAllowedForViewer_AwaitingReply(t *testing.T) {
 	for _, r := range allRoles {
 		t.Run(r.name, func(t *testing.T) {
-			require.NoError(t, mustParse(t, "awaiting_reply=false").AllowedFor(r.role, true))
-			require.NoError(t, mustParse(t, "").AllowedFor(r.role, true))
-			err := mustParse(t, "awaiting_reply=true").AllowedFor(r.role, true)
+			require.NoError(t, mustParse(t, "awaiting_reply=false").AllowedForViewer(viewerFor(r.role, true)))
+			require.NoError(t, mustParse(t, "").AllowedForViewer(viewerFor(r.role, true)))
+			err := mustParse(t, "awaiting_reply=true").AllowedForViewer(viewerFor(r.role, true))
 			if !r.requester {
 				require.NoError(t, err)
 				return
@@ -527,4 +550,20 @@ func TestRequesterRules_AwaitingReplyIsStaffOnly(t *testing.T) {
 		}
 	}
 	t.Fatal("no requesterRules row for AwaitingReply")
+}
+
+// The scope that lets a machine credential send `requester` is the credential's
+// own, read from the viewer: a person at a browser needs none, a key without it
+// is refused insufficient_scope, and one that holds it is not.
+func TestAllowedForViewer_RequesterSearchReadsTheViewersScopes(t *testing.T) {
+	f := mustParse(t, "requester=dana")
+	for _, role := range []user.Role{user.RoleStaff, user.RoleAdmin} {
+		require.NoError(t, f.AllowedForViewer(viewerFor(role, true)), "a session")
+		require.NoError(t, f.AllowedForViewer(keyViewerFor(role, "tickets:read", "requester_search:read")))
+		for _, scopes := range [][]string{nil, {"tickets:read"}, {"tickets:write"}} {
+			var fe *FilterError
+			require.ErrorAs(t, f.AllowedForViewer(keyViewerFor(role, scopes...)), &fe, "%v", scopes)
+			require.Equal(t, FilterMissingScope, fe.Kind)
+		}
+	}
 }

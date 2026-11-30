@@ -241,7 +241,7 @@ func TestCreateTicket_OnBehalf_Refusals(t *testing.T) {
 		}, "reporter_email"},
 		{"an id that is not a user", func(*harness) map[string]any {
 			return map[string]any{"reporter_user_id": uuid.NewString()}
-		}, "reporter_user_id is not a user"},
+		}, "reporter_user_id is not an account a ticket can be filed for"},
 		{"the nil id", func(*harness) map[string]any {
 			return map[string]any{"reporter_user_id": uuid.Nil.String()}
 		}, "reporter_user_id"},

@@ -33,6 +33,7 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -1314,8 +1315,13 @@ func listScope(args map[string]any) (ticket.Scope, error) {
 	if !ok {
 		return "", badListArg("scope")
 	}
-	sc, ok := ticket.ParseScope(s)
-	if !ok {
+	// An empty string is refused here, though the parser reads it as the default:
+	// this tool never skips an argument.
+	if strings.TrimSpace(s) == "" {
+		return "", badListArg("scope")
+	}
+	sc, err := ticket.ParseScope(s, ticket.ScopeVisible)
+	if err != nil {
 		return "", badListArg("scope")
 	}
 	return sc, nil
@@ -1498,44 +1504,36 @@ func listArgNumber(args map[string]any, key string) (*float64, error) {
 	return nil, badListArg(key)
 }
 
-// canSearchRequesters says whether the caller may send the free-text
-// `requester` filter: a person at a session always, and an API key or OAuth
-// client only if it holds requester_search:read. The same rule as the REST
-// handler's, for the same reason: the scope gates a parameter, and no route
-// check can express that.
-func canSearchRequesters(a *authmw.Actor) bool {
-	return !a.Machine || auth.Allows(a.Scopes, auth.Scope{Resource: auth.ResourceRequesterSearch, Action: auth.ActionRead})
-}
-
 // listFilterFor is everything list_tickets decides before it touches the store:
 // the arguments parsed by the domain, the filter checked against who is asking
 // (the same Filter.AllowedFor REST uses), the queue the scope names, and the one
 // field that comes from the caller's role. availableOK is whether the caller may
 // open the Available queue (Authorizer.AvailableQueueAllowed). Pure so the refusals can be tested without a database.
-func listFilterFor(a *authmw.Actor, vis ticket.Visibility, availableOK bool, args map[string]any) (ticket.Filter, error) {
-	f, err := buildListFilter(args, vis, a.UserID)
+func listFilterFor(v viewer.Viewer, vis ticket.Visibility, availableOK bool, args map[string]any) (ticket.Filter, error) {
+	f, err := buildListFilter(args, vis, v.UserID)
 	if err != nil {
 		return ticket.Filter{}, err
 	}
-	if err := f.AllowedFor(a.Role, canSearchRequesters(a)); err != nil {
+	// The one check REST makes (a filter on a level the caller may not see among
+	// them, #711).
+	if err := f.AllowedForViewer(v); err != nil {
 		return ticket.Filter{}, err
 	}
 	// The queue, by the rule GET /tickets uses (ticket.ResolveQueue), so the same
-	// callers are refused in the same words. Not checked against the caller's
-	// groups: assignee_group_id is not refused to a staff member outside the
-	// group, because it can only narrow what their scope already admits.
+	// callers are refused in the same words, a group a scoped staff member is not
+	// in among them.
 	scope, err := listScope(args)
 	if err != nil {
 		return ticket.Filter{}, err
 	}
-	if f.Queue, err = ticket.ResolveQueue(scope, f, a.Role, availableOK); err != nil {
+	if f.Queue, err = ticket.ResolveQueue(scope, f, v, availableOK); err != nil {
 		return ticket.Filter{}, err
 	}
 	// From the role and nothing else, for the match and for the snippet alike. A
 	// requester, or any role this does not recognise, never searches an internal
 	// note: searching one would let them test, a word at a time, what staff wrote
 	// about them. There is no argument for it.
-	f.IncludeInternal = ticket.IncludeInternalFor(a.Role)
+	f.IncludeInternal = v.IsStaff()
 	return f, nil
 }
 
@@ -1558,14 +1556,12 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 	if err != nil {
 		return storeErr(ctx, "list tickets", err)
 	}
-	f, err := listFilterFor(caller, vis, s.authz.AvailableQueueAllowed(ctx, caller), req.GetArguments())
+	v, err := s.authz.ViewerOf(ctx, caller)
 	if err != nil {
 		return storeErr(ctx, "list tickets", err)
 	}
-	// A filter on a level of the classification the caller may not see is
-	// refused as REST refuses it (#711).
-	lv := s.authz.VisibleLevels(ctx, caller) // once for this call
-	if err := f.AllowedForLevels(caller.Role, lv, canSearchRequesters(caller)); err != nil {
+	f, err := listFilterFor(v, vis, s.authz.AvailableQueueAllowed(ctx, caller), req.GetArguments())
+	if err != nil {
 		return storeErr(ctx, "list tickets", err)
 	}
 

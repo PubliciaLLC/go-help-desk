@@ -1307,6 +1307,81 @@ type Classification struct {
 	ItemID     *uuid.UUID
 }
 
+// reclassifyWords is what a viewer who may not reclassify is told. The table's
+// cell for ticket.reclassify carries none, so the words are kept here.
+const reclassifyWords = "only staff can reclassify tickets"
+
+// ValidatePatch is every refusal a PATCH can give before anything in it is
+// saved, so a refused request leaves the whole request unapplied (#421, #468).
+// It is the early answer: each step checks again on the locked row.
+//
+// Authorisation comes first and covers every part of the request, so what a
+// refusal says depends on who asks and not on what was sent: a requester who
+// sends an invalid priority is refused as a requester, not told the value is
+// wrong. Each part is asked of the capability table (ticket.priority,
+// ticket.reclassify, ticket.assign), in the order the handler asked them. The
+// status part is not asked here: a status change is judged by the status
+// transition rule when it is applied.
+//
+// Then the request is validated, in the order the handler always did:
+//
+//  1. a priority that is not one (400);
+//  2. a classification that does not hold together, or is archived (400), and
+//     one on a ticket that is Resolved or Closed, or that the same request
+//     leaves so (409 ErrClosed);
+//  3. a priority on a ticket that is Resolved or Closed, or that the same
+//     request leaves so (409 ErrClosed);
+//  4. an assignee that a ticket cannot be given to, or a group that is not
+//     there (400). One text for every account that cannot be assigned
+//     (ValidateAssignment), however it came to be unassignable.
+func (s *Service) ValidatePatch(ctx context.Context, v viewer.Viewer, id uuid.UUID, p Patch) error {
+	if p.Priority != nil {
+		if err := capability.Require(v, capability.TicketPriority); err != nil {
+			return err
+		}
+	}
+	if p.CTI != nil {
+		if err := capability.Require(v, capability.TicketReclassify); err != nil {
+			var r capability.Refusal
+			if errors.As(err, &r) && r.Msg == "" {
+				r.Msg = reclassifyWords
+				return r
+			}
+			return err
+		}
+	}
+	if p.Assign != nil {
+		if err := capability.Require(v, capability.TicketAssign); err != nil {
+			return err
+		}
+	}
+
+	if p.Priority != nil && !p.Priority.Valid() {
+		return refusedInput("priority must be one of critical, high, medium, low")
+	}
+	if p.CTI != nil {
+		if err := s.ValidateCTI(ctx, id, p.CTI.CategoryID, p.CTI.TypeID, p.CTI.ItemID); err != nil {
+			return err
+		}
+		// Classification only happens to an open ticket, asked here so a status
+		// or assignment in the same request is not saved first.
+		if err := s.ValidateReclassify(ctx, id, p.StatusID); err != nil {
+			return err
+		}
+	}
+	if p.Priority != nil {
+		if err := s.ValidatePriorityChange(ctx, id, p.StatusID); err != nil {
+			return err
+		}
+	}
+	if p.Assign != nil {
+		if err := s.ValidateAssignment(ctx, p.Assign.UserID, p.Assign.GroupID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Update applies a PATCH in ONE transaction (#506): the status, the
 // assignment, the classification and the priority, in that order, each by the
 // same step that changes it alone. They commit together or not at all, and

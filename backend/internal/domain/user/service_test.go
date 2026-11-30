@@ -248,6 +248,10 @@ func (f *fakeUserStore) LookupRequesterByID(_ context.Context, _ uuid.UUID) (use
 	return user.User{}, user.ErrNotFound
 }
 
+func (f *fakeUserStore) LookupRequesterByEmail(_ context.Context, _ string) (user.User, error) {
+	return user.User{}, user.ErrNotFound
+}
+
 func (f *fakeUserStore) ListActiveAdmins(_ context.Context) ([]user.User, error) {
 	out := make([]user.User, 0, len(f.byID))
 	for _, u := range f.byID {

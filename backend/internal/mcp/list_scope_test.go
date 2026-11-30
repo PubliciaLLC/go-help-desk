@@ -87,7 +87,7 @@ func TestListFilterFor_Scope(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f, err := listFilterFor(actorWith(tc.role, false), tc.vis, tc.available, tc.args)
+			f, err := listFilterFor(viewerWith(tc.role, false), tc.vis, tc.available, tc.args)
 			if tc.refused != "" {
 				var fe *ticket.FilterError
 				require.ErrorAs(t, err, &fe)
@@ -121,7 +121,7 @@ func TestListFilterFor_ScopeInvalid(t *testing.T) {
 	for _, role := range []user.Role{user.RoleStaff, user.RoleAdmin, user.RoleUser} {
 		for _, tc := range cases {
 			t.Run(string(role)+"/"+tc.name, func(t *testing.T) {
-				_, err := listFilterFor(actorWith(role, false), ticket.VisibilityAll, true, map[string]any{"scope": tc.scope})
+				_, err := listFilterFor(viewerWith(role, false), ticket.VisibilityAll, true, map[string]any{"scope": tc.scope})
 				require.ErrorIs(t, err, ticket.ErrValidation)
 				require.Contains(t, err.Error(), "invalid scope")
 			})
@@ -151,7 +151,7 @@ func TestListFilterFor_HeldBy(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			args := map[string]any{"held_by": tc.value}
-			f, err := listFilterFor(actorWith(tc.role, false), tc.vis, false, args)
+			f, err := listFilterFor(viewerWith(tc.role, false), tc.vis, false, args)
 			switch {
 			case tc.invalid:
 				require.ErrorIs(t, err, ticket.ErrValidation)

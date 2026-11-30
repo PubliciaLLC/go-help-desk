@@ -1057,6 +1057,44 @@ func (q *Queries) LockUserForFactorWrite(ctx context.Context, id uuid.UUID) (uui
 	return id_2, err
 }
 
+const lookupRequesterByEmail = `-- name: LookupRequesterByEmail :one
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme FROM users
+WHERE lower(email) = lower($1) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account
+`
+
+// The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
+// disabled or service account is not an account to file for, so the address is
+// filed as a guest's.
+func (q *Queries) LookupRequesterByEmail(ctx context.Context, lower string) (User, error) {
+	row := q.db.QueryRowContext(ctx, lookupRequesterByEmail, lower)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.Role,
+		&i.PasswordHash,
+		&i.MfaSecret,
+		&i.MfaEnabled,
+		&i.SamlSubject,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.Disabled,
+		&i.OidcSubject,
+		&i.MfaFailedAttempts,
+		&i.MfaLockedUntil,
+		&i.ServiceAccount,
+		&i.EmailNotifyAssigned,
+		&i.EmailNotifyActivity,
+		&i.EmailNotifyGroup,
+		&i.MustChangePassword,
+		&i.EmailNotifySla,
+		&i.Theme,
+	)
+	return i, err
+}
+
 const lookupRequesterByID = `-- name: LookupRequesterByID :one
 SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme FROM users
 WHERE id = $1

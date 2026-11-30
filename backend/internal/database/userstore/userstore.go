@@ -397,6 +397,16 @@ func (s *Store) LookupRequesterByID(ctx context.Context, id uuid.UUID) (user.Use
 	return fromRow(row), nil
 }
 
+// LookupRequesterByEmail is LookupRequesterByID for a typed address, compared
+// ignoring case.
+func (s *Store) LookupRequesterByEmail(ctx context.Context, email string) (user.User, error) {
+	row, err := s.q.LookupRequesterByEmail(ctx, email)
+	if err != nil {
+		return user.User{}, wrapNotFound(err, "requester by email", email)
+	}
+	return fromRow(row), nil
+}
+
 func (s *Store) Count(ctx context.Context) (int64, error) {
 	return s.q.CountUsers(ctx)
 }
