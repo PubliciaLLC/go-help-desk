@@ -11,10 +11,13 @@ import { Spinner } from '@/components/ui/spinner'
 import { AuditDiff } from '@/components/AuditDiff'
 import { CustomFieldAuditContext } from '@/components/admin/CustomFieldAuditContext'
 import { CredentialAuditContext } from '@/components/admin/CredentialAuditContext'
+import { AuditProvenance } from '@/components/AuditProvenance'
 import { followEntryLabel, isFollowAction } from '@/lib/followAudit'
 import { isReplyAction, replyActionLabel } from '@/lib/replyAudit'
+import { CUSTOM_FIELD_CHANGED, changedFieldName } from '@/lib/customFieldAudit'
 import { EyeOffIcon } from 'lucide-react'
-import type { AdminAuditEntry } from '@/api/types'
+import { AUDIT_VIAS } from '@/api/types'
+import type { AdminAuditEntry, AdminAuditProvenanceFilters, AuditVia } from '@/api/types'
 
 const PAGE_SIZE = 50
 
@@ -56,9 +59,27 @@ interface FilterState {
   to: string
   q: string
   hideReplies: boolean
+  // The door ('' for any) and the credential (an API key's or an OAuth client's
+  // row id, '' for any). The credential is set by the link on the API Keys and
+  // OAuth Clients pages, never typed.
+  via: AuditVia | ''
+  credentialId: string
 }
 
-const EMPTY_FILTERS: FilterState = { entityType: '', action: '', actorId: '', actorName: '', from: '', to: '', q: '', hideReplies: false }
+const EMPTY_FILTERS: FilterState = {
+  entityType: '', action: '', actorId: '', actorName: '', from: '', to: '', q: '', hideReplies: false,
+  via: '', credentialId: '',
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// "What this credential did" on the API Keys and OAuth Clients pages links here
+// with ?credential_id=. Read once, when the page opens; anything that is not a
+// UUID is ignored rather than sent to be refused.
+function credentialFromAddress(): string {
+  const id = new URLSearchParams(window.location.search).get('credential_id') ?? ''
+  return UUID.test(id) ? id : ''
+}
 
 // The fewest characters worth a search: a single letter names half the instance.
 const ACTOR_MIN_QUERY = 2
@@ -145,10 +166,10 @@ function ActorFilter({
 // ticket — see handleListAdminAudit. Administrators only: the route, the nav
 // entry and the API all refuse everyone else.
 export function AdminAuditPage() {
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS)
+  const [filters, setFilters] = useState<FilterState>(() => ({ ...EMPTY_FILTERS, credentialId: credentialFromAddress() }))
   const [offset, setOffset] = useState(0)
 
-  const apiFilters: AdminAuditFilters = {
+  const apiFilters: AdminAuditFilters & AdminAuditProvenanceFilters = {
     entity_type: filters.entityType || undefined,
     action: filters.action.trim() || undefined,
     actor_id: filters.actorId || undefined,
@@ -156,6 +177,8 @@ export function AdminAuditPage() {
     to: toRFC3339(filters.to),
     q: filters.q.trim() || undefined,
     exclude_action: filters.hideReplies ? ['reply_added', 'note_added'] : undefined,
+    via: filters.via || undefined,
+    credential_id: filters.credentialId || undefined,
     limit: PAGE_SIZE,
     offset,
   }
@@ -243,6 +266,34 @@ export function AdminAuditPage() {
             />
           </div>
           <div className="space-y-1">
+            <Label htmlFor="audit-via">Door</Label>
+            <Select
+              id="audit-via"
+              value={filters.via}
+              onChange={(e) => updateFilter('via', e.target.value as AuditVia | '')}
+            >
+              <option value="">Any</option>
+              {AUDIT_VIAS.map((v) => (
+                <option key={v} value={v}>{v}</option>
+              ))}
+            </Select>
+          </div>
+          {filters.credentialId && (
+            <div className="space-y-1">
+              <Label>Credential</Label>
+              <div className="flex items-center gap-2 text-sm">
+                <span className="font-mono text-xs text-fg wrap-anywhere">{filters.credentialId}</span>
+                <Button
+                  type="button" variant="ghost" size="sm"
+                  aria-label="Clear credential"
+                  onClick={() => updateFilter('credentialId', '')}
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+          )}
+          <div className="space-y-1">
             <Label htmlFor="audit-q">Search</Label>
             <Input
               id="audit-q"
@@ -306,6 +357,7 @@ export function AdminAuditPage() {
                       <td className="px-4 py-3">
                         <span className="font-medium text-fg">{isReplyAction(e.action) ? replyActionLabel(e.action) : (followEntryLabel(e) ?? labelFor(e.action))}</span>
                         {e.entity_type === 'custom_field' && <CustomFieldAuditContext before={e.before} after={e.after} />}
+                        {e.action === CUSTOM_FIELD_CHANGED && <ChangedFieldName before={e.before} after={e.after} />}
                         {(e.entity_type === 'oauth_client' || e.entity_type === 'webhook') && (
                           <CredentialAuditContext entityType={e.entity_type} before={e.before} after={e.after} />
                         )}
@@ -317,6 +369,8 @@ export function AdminAuditPage() {
                         {e.actor_masked
                           ? <span className="italic text-fg-faint"><EyeOffIcon aria-hidden="true" className="mr-1 inline h-3.5 w-3.5" />Requester (name hidden)</span>
                           : (e.actor_name || (isReplyAction(e.action) ? (e.actor_id ? 'Someone' : 'A guest') : '—'))}
+                        {' '}
+                        <AuditProvenance via={e.via} credentialKind={e.credential_kind} credentialId={e.credential_id} />
                       </td>
                     </tr>
                   ))}
@@ -359,6 +413,13 @@ export function AdminAuditPage() {
       </div>
     </Layout>
   )
+}
+
+// A replaced custom field value writes an entry whose two sides are the same,
+// so the diff shows nothing: this says which field it was.
+function ChangedFieldName({ before, after }: Pick<AdminAuditEntry, 'before' | 'after'>) {
+  const name = changedFieldName({ before, after })
+  return name ? <p className="mt-1 text-fg-faint wrap-anywhere">Changed <span className="font-medium">{name}</span></p> : null
 }
 
 // #158: reverting an email template deletes the edited text, and the revert
