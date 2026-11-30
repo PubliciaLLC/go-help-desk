@@ -509,6 +509,12 @@ func parityRestRecord(t *testing.T) *parityRecord {
 	})
 	took := time.Since(start)
 	rec := &parityRecord{Rows: rows, Fx: e.fx}
+	// A row that cannot be built or sent is an error where it happens, and it is a
+	// problem of the record too, so that no test that reads the record reads a matrix with a
+	// hole in it: the answers are the plan's cells, and the guard's own extras (R.21, G1).
+	if planned, answered := len(parityPlanPart(false)), len(parityRowsOf(rows)); planned != answered {
+		rec.EnvProblems = append(rec.EnvProblems, fmt.Sprintf("the plan has %d cells and %d were answered: a row was dropped", planned, answered))
+	}
 	rec.Report = fmt.Sprintf("REST matrix: %d answers in %v (%.0f rows/s); requests %v, savepoints %v; rows that wrote to disk: %v",
 		len(rows), took, float64(len(rows))/took.Seconds(), e.spent.Requests, e.spent.Savepoint, e.diskRows)
 	if fmt.Sprint(before) != fmt.Sprint(e.rowCounts()) {
