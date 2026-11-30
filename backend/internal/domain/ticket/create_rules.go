@@ -224,8 +224,10 @@ func ShapeCreate(v viewer.Viewer, req CreateRequest) (ShapedCreate, error) {
 // names: a caller-asserted channel is a column nobody can trust in a report.
 // Anything sent that this does not accept is refused (400) rather than
 // ignored, as a ticket quietly recorded under another channel is not what the
-// caller asked for. MCP has no such member: its tool refuses an argument it does
-// not declare before a request is built (source_channel is not a property).
+// caller asked for. A viewer that came through MCP is refused too, in MCP's
+// words: no tool sends a channel (an undeclared argument is refused before a
+// request is built), and this keeps "MCP never chooses a channel" from resting
+// on a missing schema property.
 func ChannelFor(guest, machine bool, via viewer.Via, sent json.RawMessage, onBehalf bool) (SourceChannel, error) {
 	var ch SourceChannel
 	switch {
@@ -240,6 +242,9 @@ func ChannelFor(guest, machine bool, via viewer.Via, sent json.RawMessage, onBeh
 	}
 	if sent == nil {
 		return ch, nil
+	}
+	if via == viewer.ViaMCP {
+		return "", refusedInput("source_channel cannot be set: it is recorded from how the ticket arrived")
 	}
 	if !guest && machine {
 		return "", refusedInput("source_channel cannot be set through the API: it is recorded from how the request arrives")
