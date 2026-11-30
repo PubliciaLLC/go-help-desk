@@ -40,9 +40,16 @@ type ReplyResult struct {
 }
 
 // MarshalJSON writes the reply's own keys with "warnings" among them, when there
-// are any, and the reply as it always was when there are none.
+// are any, and the reply as it always was when there are none. A nil Reply (one
+// the viewer cannot hold) is the empty object: the door has refused it before
+// writing, so this is not reached, but if it ever is the answer is the warnings
+// alone and not an error, which a handler would turn into a 500 after the write.
 func (r ReplyResult) MarshalJSON() ([]byte, error) {
-	return withWarnings(r.Reply, r.Warnings)
+	reply := r.Reply
+	if reply == nil {
+		reply = struct{}{}
+	}
+	return withWarnings(reply, r.Warnings)
 }
 
 // ReplyDoor is the reply door as a surface takes it: REST's handler calls it and
