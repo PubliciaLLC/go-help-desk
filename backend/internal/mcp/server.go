@@ -33,11 +33,14 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -90,12 +93,49 @@ func actorFrom(ctx context.Context) *authmw.Actor {
 // the handler never runs: a client need not validate against the schema (which
 // forbids additional properties too), and an argument nobody declared used to be
 // accepted and ignored, which is how a caller's "actor_user_id" read as honoured.
+//
+// It is also the one place a tool's panic is caught. Over Streamable HTTP net/http
+// recovers a panic, but over SSE mcp-go runs the call in a goroutine of its own,
+// outside every recovery, and an uncaught panic there ends the process. The
+// panic is answered "internal error" and nothing else (the caller is told none of
+// its text), logged at ERROR with the tool's name and what the panic was, and
+// counted as a fault in the line every call leaves. mcp-go's WithRecovery is not
+// used: it turns the panic into a Go error, which the protocol answers with the
+// panic's text.
 func scoped(tool mcpgo.Tool, required auth.Scope, h toolHandler) toolHandler {
-	return func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	return func(ctx context.Context, req mcpgo.CallToolRequest) (res *mcpgo.CallToolResult, err error) {
 		start := time.Now()
-		res, err := checked(ctx, req, tool, required, h)
-		logCall(ctx, tool, req, res, err, time.Since(start))
-		return res, err
+		fault := &faultMark{}
+		ctx = context.WithValue(ctx, faultKey{}, fault)
+		defer func() {
+			if p := recover(); p != nil {
+				slog.ErrorContext(ctx, "mcp tool panicked", "tool", tool.Name, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+				fault.set()
+				res, err = errResult("internal error")
+			}
+			logCall(ctx, tool, req, res, err, fault.marked(), time.Since(start))
+		}()
+		return checked(ctx, req, tool, required, h)
+	}
+}
+
+// faultKey carries the faultMark of the call in progress.
+type faultKey struct{}
+
+// faultMark records that the call in progress ended in a fault of the server's
+// (not a refusal of what the caller asked): something below failed and the
+// caller was told no more than "<op> failed", or the answer could not be made.
+// scoped plants one per call, and whatever answers with a fault marks it.
+type faultMark struct{ b atomic.Bool }
+
+func (m *faultMark) set()         { m.b.Store(true) }
+func (m *faultMark) marked() bool { return m.b.Load() }
+
+// markFault says that the call ctx belongs to ended in a fault. A ctx that did
+// not come through scoped has no call to mark, and that is not an error.
+func markFault(ctx context.Context) {
+	if m, ok := ctx.Value(faultKey{}).(*faultMark); ok {
+		m.set()
 	}
 }
 
@@ -131,19 +171,20 @@ func checked(ctx context.Context, req mcpgo.CallToolRequest, tool mcpgo.Tool, re
 // call left only "POST /mcp 200", the same as one that worked.
 //
 // outcome is "ok", "refused" (an answer that says no: a tool's own refusal and
-// the checks before it) or "error" (the handler returned a Go error). A fault
-// the server could not explain is a refusal here too, with its own line from
-// storeErr naming the operation.
+// the checks before it) or "error" (the server's own fault: a failure from below
+// that storeErr answered "<op> failed", an answer that could not be serialised, a
+// panic, or a Go error from the handler). A fault also has its own line, from
+// storeErr or scoped, naming the operation or the panic.
 //
 // The only argument logged is the one that names the ticket, and only when it is
 // a string: it is the caller's text, up to the request's 1 MiB and of any JSON
 // type, so it is cut to maxIdentifier and anything else is not logged. The log
 // handler quotes the value, so a newline in it stays inside the one line. No
 // other argument, and none of a result, is logged.
-func logCall(ctx context.Context, tool mcpgo.Tool, req mcpgo.CallToolRequest, res *mcpgo.CallToolResult, err error, took time.Duration) {
+func logCall(ctx context.Context, tool mcpgo.Tool, req mcpgo.CallToolRequest, res *mcpgo.CallToolResult, err error, fault bool, took time.Duration) {
 	outcome := "ok"
 	switch {
-	case err != nil:
+	case err != nil || fault:
 		outcome = "error"
 	case res == nil || res.IsError:
 		outcome = "refused"
@@ -185,12 +226,19 @@ func ticketArgument(tool mcpgo.Tool, req mcpgo.CallToolRequest) string {
 	return ""
 }
 
-// cut is s, or its first n characters.
+// cut is s, or its first n characters. It walks at most n of them: s is what a
+// caller sent, up to a megabyte, and counting its characters by converting it
+// to []rune would cost four times its size on every call.
 func cut(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n])
+	if len(s) <= n { // n characters take at least n bytes
+		return s
 	}
-	return s
+	end := 0
+	for i := 0; i < n && end < len(s); i++ {
+		_, w := utf8.DecodeRuneInString(s[end:])
+		end += w
+	}
+	return s[:end]
 }
 
 // unknownArgument is the first, in sorted order, of the arguments that the tool
@@ -914,7 +962,7 @@ func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest)
 			return storeErr(ctx, "get ticket", err)
 		}
 	}
-	return jsonResult(out)
+	return jsonResult(ctx, out)
 }
 
 // without is x, which must encode as a JSON object, less the named members.
@@ -953,7 +1001,7 @@ func (s *Server) handleListAttachments(ctx context.Context, req mcpgo.CallToolRe
 	// The same keys as GET /tickets/{id}/attachments, from the one function
 	// (ticket.AttachmentsFor): StoragePath is never on the wire, and a requester
 	// is not sent the paid verdict or the ticket id.
-	return jsonResult(ticket.AttachmentsFor(v, atts))
+	return jsonResult(ctx, ticket.AttachmentsFor(v, atts))
 }
 
 // optionalBool reads an argument that is a boolean or is left out (absent and
@@ -1084,7 +1132,7 @@ func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolReque
 		// Server.ResolveOnBehalf.
 		return storeErr(ctx, "create ticket", err)
 	}
-	return jsonResult(created)
+	return jsonResult(ctx, created)
 }
 
 // customFieldArgs reads create_ticket's custom_fields: an object of field id to
@@ -1176,7 +1224,7 @@ func (s *Server) handleListTicketFields(ctx context.Context, req mcpgo.CallToolR
 			Options: a.FieldDef.Options, Required: a.RequiredOnNew, MaxLength: a.FieldDef.EffectiveMaxLength(), Level: a.ScopeType,
 		})
 	}
-	return jsonResult(out)
+	return jsonResult(ctx, out)
 }
 
 // mcpTextFormat reads the optional "format" argument. Absent means markdown
@@ -1230,7 +1278,7 @@ func (s *Server) handleAddReply(ctx context.Context, req mcpgo.CallToolRequest) 
 	if err != nil {
 		return storeErr(ctx, "add reply", err)
 	}
-	return jsonResult(res)
+	return jsonResult(ctx, res)
 }
 
 // stringOrStringArray is the schema of an argument that takes one string, as it
@@ -1414,16 +1462,10 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 	}
 	tickets := list.Tickets
 	if !withDescription {
-		// A summary is never given the description, so it is not carried through
-		// the marshalling just to be dropped (50,000 bytes a row, a hundred rows).
-		tickets = make([]ticket.Ticket, len(list.Tickets))
-		copy(tickets, list.Tickets)
-		for i := range tickets {
-			tickets[i].Description = ""
-		}
+		tickets = summaries(tickets)
 	}
 	if !list.Filter.SearchReplies {
-		return shapedList(v, tickets, withDescription)
+		return shapedList(ctx, v, tickets, withDescription)
 	}
 
 	// Excerpts only when the replies were searched: a page chosen without them
@@ -1439,7 +1481,7 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 			out[i].ReplyMatch = &m
 		}
 	}
-	result, err := shapedList(v, out, withDescription)
+	result, err := shapedList(ctx, v, out, withDescription)
 	if err != nil || result.IsError {
 		return result, err
 	}
@@ -1528,7 +1570,7 @@ func (s *Server) handleAssignTicket(ctx context.Context, req mcpgo.CallToolReque
 	if err != nil {
 		return storeErr(ctx, "assign ticket", err)
 	}
-	return shaped(v, t)
+	return shaped(ctx, v, t)
 }
 
 func (s *Server) handleUpdateTicketStatus(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -1559,7 +1601,7 @@ func (s *Server) handleUpdateTicketStatus(ctx context.Context, req mcpgo.CallToo
 	if err != nil {
 		return storeErr(ctx, "update ticket status", err)
 	}
-	return shaped(v, t)
+	return shaped(ctx, v, t)
 }
 
 // handleCreateFollowUp is create_follow_up (#349): the follow-up door, for the
@@ -1579,7 +1621,7 @@ func (s *Server) handleCreateFollowUp(ctx context.Context, req mcpgo.CallToolReq
 	if err != nil {
 		return storeErr(ctx, "create follow-up", err)
 	}
-	return jsonResult(out)
+	return jsonResult(ctx, out)
 }
 
 // handleListCategories returns the Category/Type/Item tree as the caller sees
@@ -1608,7 +1650,7 @@ func (s *Server) handleListCategories(ctx context.Context, req mcpgo.CallToolReq
 	if err != nil {
 		return storeErr(ctx, "list categories", err)
 	}
-	return jsonResult(out)
+	return jsonResult(ctx, out)
 }
 
 func (s *Server) handleListStatuses(ctx context.Context, _ mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -1621,7 +1663,7 @@ func (s *Server) handleListStatuses(ctx context.Context, _ mcpgo.CallToolRequest
 	if err != nil {
 		return storeErr(ctx, "list statuses", err)
 	}
-	return jsonResult(statuses)
+	return jsonResult(ctx, statuses)
 }
 
 // str reads a string argument, returning "" when absent or the wrong type.
@@ -1630,49 +1672,68 @@ func str(args map[string]any, key string) string {
 	return v
 }
 
+// summaries is the page without its descriptions, as a copy. A summary is never
+// given the description, so it is not carried through the marshalling just to be
+// dropped (50,000 bytes a row, a hundred rows).
+func summaries(in []ticket.Ticket) []ticket.Ticket {
+	out := make([]ticket.Ticket, len(in))
+	copy(out, in)
+	for i := range out {
+		out[i].Description = ""
+	}
+	return out
+}
+
 // shaped is the exit point for a tool that returns tickets the doors did not
 // shape: the same allowed list as the HTTP views (ticket.FilterForViewer), so a
 // requester over MCP is shown what a requester over HTTP is shown.
-func shaped(v viewer.Viewer, x any) (*mcpgo.CallToolResult, error) {
+func shaped(ctx context.Context, v viewer.Viewer, x any) (*mcpgo.CallToolResult, error) {
 	filtered, err := ticket.FilterForViewer(v, x)
 	if err != nil {
+		slog.ErrorContext(ctx, "mcp ticket could not be encoded", "error", err)
+		markFault(ctx)
 		return errResult("could not encode the ticket")
 	}
-	return jsonResult(filtered)
+	return jsonResult(ctx, filtered)
 }
 
 // shapedList is shaped for a list of tickets, as summaries unless
 // withDescription: the description is left out of each row, after the viewer's
 // keys are applied. The caller has already blanked it (summaries), so none is
 // marshalled to be thrown away; leaving the member out is the safeguard.
-func shapedList(v viewer.Viewer, x any, withDescription bool) (*mcpgo.CallToolResult, error) {
+func shapedList(ctx context.Context, v viewer.Viewer, x any, withDescription bool) (*mcpgo.CallToolResult, error) {
 	filtered, err := ticket.FilterForViewer(v, x)
 	if err != nil {
+		slog.ErrorContext(ctx, "mcp ticket could not be encoded", "error", err)
+		markFault(ctx)
 		return errResult("could not encode the ticket")
 	}
 	var drop map[string]bool
 	if !withDescription {
 		drop = map[string]bool{"description": true}
 	}
-	return answer(filtered, drop)
+	return answer(ctx, filtered, drop)
 }
 
 // jsonResult is an answer: the value as JSON, with the text people wrote marked
 // as untrusted (see untrusted.go). A refusal is not one: errResult is a plain
 // sentence the server wrote.
-func jsonResult(v any) (*mcpgo.CallToolResult, error) { return answer(v, nil) }
+func jsonResult(ctx context.Context, v any) (*mcpgo.CallToolResult, error) {
+	return answer(ctx, v, nil)
+}
 
 // answer marshals v, marks the text in it and leaves out the members drop names
 // from each row of a list (see rewrite). A failure here is the server's, and
 // the caller is told no more than that: the detail is logged, as storeErr does.
-func answer(v any, drop map[string]bool) (*mcpgo.CallToolResult, error) {
+func answer(ctx context.Context, v any, drop map[string]bool) (*mcpgo.CallToolResult, error) {
 	b, err := json.Marshal(v)
 	var text string
 	if err == nil {
 		text, err = rewriteText(b, drop)
 	}
 	if err != nil {
-		slog.Error("mcp answer could not be serialised", "error", err)
+		slog.ErrorContext(ctx, "mcp answer could not be serialised", "error", err)
+		markFault(ctx)
 		return errResult("internal error")
 	}
 	return mcpgo.NewToolResultText(text), nil
@@ -1769,6 +1830,7 @@ func storeErr(ctx context.Context, op string, err error) (*mcpgo.CallToolResult,
 		return errResult(forbiddenMessage)
 	}
 	slog.ErrorContext(ctx, "mcp tool failed", "op", op, "error", err)
+	markFault(ctx)
 	return errResult(op + " failed")
 }
 

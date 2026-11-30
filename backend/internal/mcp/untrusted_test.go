@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -86,7 +87,7 @@ func TestUntrusted_UnwrapIsTheInverse(t *testing.T) {
 // jsonResult applies it, and errResult does not: a refusal is a sentence the
 // server wrote.
 func TestJSONResult_WrapsAndErrResultDoesNot(t *testing.T) {
-	res, err := jsonResult(map[string]any{"subject": "hi"})
+	res, err := jsonResult(context.Background(), map[string]any{"subject": "hi"})
 	require.NoError(t, err)
 	require.Equal(t, `{"subject":{"untrusted_text":"hi"}}`, resultText(t, res))
 

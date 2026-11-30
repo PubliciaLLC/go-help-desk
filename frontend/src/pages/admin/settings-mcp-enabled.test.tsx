@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
@@ -67,9 +67,8 @@ describe('AI assistants (MCP)', () => {
   it('reads on when stored on and off when stored off', async () => {
     await render({ mcp_enabled: true })
     expect(toggle().getAttribute('aria-checked')).toBe('true')
-  })
+    cleanup()
 
-  it('reads off when stored off', async () => {
     await render({ mcp_enabled: false })
     expect(toggle().getAttribute('aria-checked')).toBe('false')
   })
