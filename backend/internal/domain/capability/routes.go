@@ -96,6 +96,7 @@ var RouteCaps = map[string][]Cap{
 
 	// ---- Tickets
 	"GET /api/v1/tickets":                                         {ListOwn, ListDefaultScope, ListPaging},
+	"GET /api/v1/tickets#?scope=visible":                          {ListOwn},
 	"GET /api/v1/tickets#?scope=all":                              {ListAll},
 	"GET /api/v1/tickets#?scope=unassigned":                       {ListAvailable},
 	"GET /api/v1/tickets#?scope=assigned_to_me":                   {ListQueues},
