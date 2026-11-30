@@ -205,7 +205,7 @@ func TestGateOpen_TheGuestGatesHangOnGuestSubmission(t *testing.T) {
 // and the list leaves out is a profile that is not run where it matters. The list is
 // held to the code by perturbation: no setting outside it changes the gate's answer for
 // any persona, starting from the defaults and from every setting turned on.
-func TestGateReads_NamesEverySettingTheGateReads(t *testing.T) {
+func TestCapability_GateReadsNamesEverySettingTheGateReads(t *testing.T) {
 	personas := []capability.Persona{capability.Anonymous, capability.Guest, capability.Requester, capability.CC, capability.Staff, capability.Admin}
 	allOn := map[string]string{"closed_reopen_policy": `"staff_admin"`, "available_queue_roles": `["staff"]`}
 	for _, g := range capability.Gates() {
@@ -249,7 +249,7 @@ func TestGateReads_NamesEverySettingTheGateReads(t *testing.T) {
 // send a gate's keys in that profile whether or not the answer for a persona flipped
 // (closed_reopen_policy "admin" leaves the staff cell closed, and is the profile that
 // exists to show it).
-func TestProfileTouches(t *testing.T) {
+func TestCapability_ProfileTouches(t *testing.T) {
 	cases := []struct {
 		profile, gate string
 		want          bool
@@ -274,7 +274,7 @@ func TestProfileTouches(t *testing.T) {
 // requester's name in the admin log and in the ticket's own logs; "admin_log" and
 // "ticket_log" mask one of the two. The gate reads open when the mask lets a requester's
 // name through somewhere, and SettingValue says which view.
-func TestGateOpen_TheAuditMaskIsOpenWhereARequesterIsNamed(t *testing.T) {
+func TestCapability_TheAuditMaskIsOpenWhereARequesterIsNamed(t *testing.T) {
 	for _, who := range []capability.Persona{capability.Staff, capability.Admin} {
 		require.False(t, capability.GateOpen(capability.BaseProfile, "audit_mask_requester_names", who), "everywhere is the default")
 		require.True(t, capability.GateOpen("audit_mask_admin_log", "audit_mask_requester_names", who))

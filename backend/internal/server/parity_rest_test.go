@@ -760,6 +760,31 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 		}
 	}
 	require.Empty(t, parityProfileSelection(parityCallerOrPanic("staff@out"), "guests_on"))
+
+	// R.21, S1: req@other, a requester sent another requester's ticket, sends every key under a
+	// ticket in every profile and no other key (the profile does not change who reported it).
+	other := parityCallerOrPanic("req@other")
+	for _, p := range capability.Profiles {
+		if p.Name == "mcp_off" {
+			continue
+		}
+		var want []string
+		for _, k := range parityRouteKeys() {
+			if _, skipped := harnessSkips[k]; !skipped && capability.ObjectChecked(k) {
+				want = append(want, k)
+			}
+		}
+		require.Equal(t, want, parityProfileSelection(other, p.Name), "req@other in %s", p.Name)
+	}
+
+	// R.21, S2: a profile that sets a setting a key's gate reads sends the key whether or not the
+	// answer for the persona flipped: reopen_admin leaves the staff cell of /reopen closed (it
+	// is closed in the base too) and is the profile that exists to show it.
+	reopen := "POST /api/v1/tickets/{id}/reopen"
+	require.Contains(t, parityProfileKeys("reopen_admin", capability.Staff), reopen)
+	require.Contains(t, parityProfileSelection(parityCallerOrPanic("staff"), "reopen_admin"), reopen)
+	require.Contains(t, parityProfileSelection(parityCallerOrPanic("staff_key:tickets:write"), "reopen_admin"), reopen)
+	require.NotContains(t, parityProfileKeys("sla_on", capability.Staff), reopen, "a profile that touches no gate of the key does not send it")
 }
 
 // ---- Bodies are strict JSON (H5.3) -------------------------------------------

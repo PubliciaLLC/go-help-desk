@@ -116,7 +116,7 @@ func gateOpenWith(sets map[string]string, gate string, p Persona) bool {
 // its type), and every other gate reads its own setting alone. Nil for a key GateOpen
 // does not answer for. The parity matrix uses it to send a gate's keys in every profile
 // that sets something the gate reads, whether or not the answer for a persona flipped.
-// A test holds it to GateOpen by perturbation (TestGateReads_NamesEverySettingTheGateReads).
+// A test holds it to GateOpen by perturbation (TestCapability_GateReadsNamesEverySettingTheGateReads).
 func GateReads(gate string) []string {
 	if _, known := settingDefault[gate]; !known {
 		return nil
