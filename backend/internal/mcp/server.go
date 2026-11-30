@@ -173,6 +173,12 @@ func (s *Server) resolveTicket(ctx context.Context, v viewer.Viewer, op string, 
 		res, rerr := errResult(arg + " is required")
 		return ticket.Ticket{}, res, rerr
 	}
+	// Echoed in "not found: ticket ...", which is plain server text, so what is
+	// echoed is bounded: no tracking number or UUID is longer.
+	if len(strings.TrimSpace(raw)) > maxIdentifier {
+		res, rerr := errResult("invalid " + arg)
+		return ticket.Ticket{}, res, rerr
+	}
 	ident := ticket.CanonicalIdentifier(raw)
 	t, err := s.tickets.ByIdentifier(ctx, ident)
 	if err != nil {
@@ -185,6 +191,10 @@ func (s *Server) resolveTicket(ctx context.Context, v viewer.Viewer, op string, 
 	}
 	return t, nil, nil
 }
+
+// maxIdentifier is the longest ticket identifier a tool takes (a UUID is 36,
+// a tracking number about 15).
+const maxIdentifier = 64
 
 // notFoundFor produces the refusal used when the caller may not see a ticket.
 //
@@ -1267,15 +1277,15 @@ func (s *Server) handleAssignTicket(ctx context.Context, req mcpgo.CallToolReque
 	// gone wrong. The REST API refuses the same input when it decodes the
 	// body; this is that rule, on the other surface.
 	var assigneeUserID, assigneeGroupID *uuid.UUID
-	if v, _ := args["assignee_user_id"].(string); v != "" {
-		id, err := uuid.Parse(v)
+	if raw, _ := args["assignee_user_id"].(string); raw != "" {
+		id, err := uuid.Parse(raw)
 		if err != nil {
 			return errResult("assignee_user_id is not a valid id")
 		}
 		assigneeUserID = &id
 	}
-	if v, _ := args["assignee_group_id"].(string); v != "" {
-		id, err := uuid.Parse(v)
+	if raw, _ := args["assignee_group_id"].(string); raw != "" {
+		id, err := uuid.Parse(raw)
 		if err != nil {
 			return errResult("assignee_group_id is not a valid id")
 		}

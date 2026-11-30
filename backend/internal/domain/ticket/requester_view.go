@@ -387,10 +387,10 @@ func AttachmentFor(v viewer.Viewer, a Attachment) any {
 // refuses them before it gets here; MCP get_ticket asks and is told none).
 //
 // A staff member in scope (#391) is given only the links whose BOTH ends they
-// may see, by the same rule as every other surface: canView is the caller's
-// CanViewTicket for one ticket id. Each id is asked about once. An
-// administrator, and a staff member with scope enforcement off, see every
-// ticket (CanView), so nobody is asked. A fault in canView is returned, never
+// may see, by the same rule as every other surface: canView says whether the
+// viewer may open the ticket with one id (ticket.CanView, on the ticket read for
+// it). Each id is asked about once. An administrator, and a staff member with
+// scope enforcement off, see every ticket (CanView), so nobody is asked. A fault in canView is returned, never
 // read as "invisible": an outage must not look like an empty panel.
 func LinksFor(v viewer.Viewer, links []TicketLink, canView func(uuid.UUID) (bool, error)) ([]TicketLink, error) {
 	if !v.IsStaff() {

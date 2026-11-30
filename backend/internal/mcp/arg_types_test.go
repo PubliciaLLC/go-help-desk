@@ -90,3 +90,49 @@ func flat(res *mcpgo.CallToolResult) string {
 	}
 	return b.String()
 }
+
+// An identifier is echoed back in "not found: ticket ...", and a refusal is plain
+// text from the server, not marked as ticket text. A long one (copied out of a
+// ticket's text, say) is refused without being echoed, before any lookup
+// (s.tickets is nil: a lookup panics).
+func TestResolveTicket_RefusesALongIdentifierWithoutEchoingIt(t *testing.T) {
+	s := &Server{doors: &doorSpy{}}
+	long := strings.Repeat("A", maxIdentifier+1)
+	for tool, call := range map[string]func(string) (string, bool){
+		"get_ticket":           func(id string) (string, bool) { return handleGet(s, map[string]any{"id": id}) },
+		"add_reply":            func(id string) (string, bool) { return handleReply(s, map[string]any{"ticket_id": id}) },
+		"list_attachments":     func(id string) (string, bool) { return handleAttachments(s, id) },
+		"create_follow_up":     func(id string) (string, bool) { return handleFollowUp(s, id) },
+		"assign_ticket":        func(id string) (string, bool) { return handleAssign(s, id) },
+		"update_ticket_status": func(id string) (string, bool) { return handleStatus(s, id) },
+	} {
+		t.Run(tool, func(t *testing.T) {
+			msg, isErr := call(long)
+			require.True(t, isErr)
+			require.NotContains(t, msg, "AAAA")
+			require.Regexp(t, `^invalid (id|ticket_id)$`, msg)
+		})
+	}
+}
+
+func handleAttachments(s *Server, id string) (string, bool) {
+	res, _ := s.handleListAttachments(ctxAs(user.RoleStaff), callToolRequest("list_attachments", map[string]any{"ticket_id": id}))
+	return flat(res), res.IsError
+}
+
+func handleFollowUp(s *Server, id string) (string, bool) {
+	res, _ := s.handleCreateFollowUp(ctxAs(user.RoleStaff), callToolRequest("create_follow_up", map[string]any{"ticket_id": id}))
+	return flat(res), res.IsError
+}
+
+func handleAssign(s *Server, id string) (string, bool) {
+	res, _ := s.handleAssignTicket(ctxAs(user.RoleStaff), callToolRequest("assign_ticket", map[string]any{
+		"ticket_id": id, "assignee_user_id": uuid.NewString()}))
+	return flat(res), res.IsError
+}
+
+func handleStatus(s *Server, id string) (string, bool) {
+	res, _ := s.handleUpdateTicketStatus(ctxAs(user.RoleStaff), callToolRequest("update_ticket_status", map[string]any{
+		"ticket_id": id, "status_id": uuid.NewString()}))
+	return flat(res), res.IsError
+}
