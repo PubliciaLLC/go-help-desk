@@ -525,6 +525,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	for _, key := range []string{
 		admin.KeyUpdateCheckEnabled, admin.KeyPostUpgrade130Seen, admin.KeySLAAlertsEnabled,
 		admin.KeyUsersShowItems, admin.KeyGuestsShowTypes, admin.KeyGuestsShowItems,
+		// A stored string would be unreadable, and MCP answers 500 to a setting it
+		// cannot read (it will not guess whether it is on).
+		admin.KeyMCPEnabled,
 	} {
 		if raw, ok := body[key]; ok {
 			var on bool
