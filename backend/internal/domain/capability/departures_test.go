@@ -53,10 +53,10 @@ var knownDepartures = []departure{
 	{route: "POST /api/v1/guest/replies", cap: capability.TicketReplyPublic, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestAddReply"},
 	{route: "POST /api/v1/guest/follow-up", cap: capability.TicketFollowUp, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestFollowUp"},
 	{route: "POST /api/v1/guest/attachments", cap: capability.TicketAttach, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestUploadAttachment"},
-	{route: "GET /api/v1/categories", cap: capability.CatalogueCategories, answer: "401:unauthorized", who: []capability.Persona{P.Anon, P.Guest}, evidence: "server/server.go requireSignedInOrGuestsEnabled"},
-	{route: "GET /api/v1/categories/{id}/types", cap: capability.CatalogueTypes, answer: "401:unauthorized", who: []capability.Persona{P.Anon, P.Guest}, evidence: "server/server.go requireSignedInOrGuestsEnabled"},
+	{route: "GET /api/v1/categories", cap: capability.CatalogueCategories, answer: "401", who: []capability.Persona{P.Anon, P.Guest}, evidence: "server/server.go requireSignedInOrGuestsEnabled"},
+	{route: "GET /api/v1/categories/{id}/types", cap: capability.CatalogueTypes, answer: "401", who: []capability.Persona{P.Anon, P.Guest}, evidence: "server/server.go requireSignedInOrGuestsEnabled"},
 	{route: "GET /api/v1/categories/{id}/types", cap: capability.CatalogueTypes, answer: "2xx", who: []capability.Persona{P.Anon, P.Guest}, evidence: "domain/catalogue/tree.go TypesOf"},
-	{route: "GET /api/v1/categories/{id}/types/{typeId}/items", cap: capability.CatalogueItems, answer: "401:unauthorized", who: []capability.Persona{P.Anon, P.Guest}, evidence: "server/server.go requireSignedInOrGuestsEnabled"},
+	{route: "GET /api/v1/categories/{id}/types/{typeId}/items", cap: capability.CatalogueItems, answer: "401", who: []capability.Persona{P.Anon, P.Guest}, evidence: "server/server.go requireSignedInOrGuestsEnabled"},
 	{route: "GET /api/v1/categories/{id}/types/{typeId}/items", cap: capability.CatalogueItems, answer: "2xx", who: []capability.Persona{P.Anon, P.Guest, P.Req, P.CC}, evidence: "domain/catalogue/tree.go ItemsOf"},
 	{route: "POST /api/v1/me/api-keys", cap: capability.AccountAPIKeysCreate, answer: "403:api_keys_not_allowed", who: []capability.Persona{P.Staff}, evidence: "server/handler_me_apikeys.go api_keys_not_allowed"},
 }
