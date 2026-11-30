@@ -7642,15 +7642,20 @@ only. **Never hand a browser session cookie to a tool**: it is the whole
 session, unscoped, with no way to revoke one client, and the help desk does not
 document or support it.
 
-### MCP hardening (1.3.0, H4)
+### MCP hardening (1.3.0)
 
 **MCP mirrors the person** (owner decision). A requester's assistant can do over
 MCP exactly what the requester can do on the web, with the same limits, because
-the tools call the same doors REST calls for that viewer: `create_ticket`
+the tools call the same doors REST calls for that viewer, with the viewer the
+MCP handler planted for the request (`Via` is `mcp`; a tool never rebuilds one):
+`create_ticket`
 (`Server.CreateTicket`: category, type, the item only while Items is shown to
 requesters, the form's custom fields, priority and on-behalf handled as on
 REST), `add_reply` (public only; `notify_customer` is not an argument), and
-`create_follow_up` (their own closed ticket, once). `assign_ticket` and
+`create_follow_up` (their own closed ticket, once). A tool that takes a ticket
+resolves it itself (`ByIdentifier`, then `ticket.CanView`) and hands the doors
+that ticket; a ticket that is not there and one the caller may not open answer
+the same words. `assign_ticket` and
 `update_ticket_status` stay staff and administrators, because the web gives a
 requester neither. Reads mirror the page: `get_ticket` is built by the same
 assembler as `GET /tickets/{id}` (`Server.TicketView`), so staff get the
@@ -7669,11 +7674,19 @@ tool" cell in the capability table, so a tool added later is a decision the
 table records. `resources/list` and `prompts/list` stay unsupported.
 
 **What each caller is shown.** `tools/list` lists the tools this caller could
-call: a requester sees nine (not `assign_ticket` or `update_ticket_status`), a
-credential holding `tickets:read` only sees the six read tools, one with no
-`tickets` scope none, staff and administrators all eleven (`WithToolFilter`,
-reading the capability table and the tool's scope). Each description says who
-may call it.
+call, from the capability table's MCP column (`capability.ToolCaps`) and the
+tool's scope (`capability.ToolScopes`): a requester sees nine (not
+`assign_ticket` or `update_ticket_status`), a credential holding `tickets:read`
+only sees the six read tools, staff and administrators all eleven, and `tickets:write`
+lists what the role allows (eleven for staff and administrators, nine for a
+requester: write implies read). A credential with no `tickets` scope, or with
+`*`, `tickets:*` or a malformed scope list, sees none, and so does anyone who
+is not a requester, staff or an administrator (a guest or nobody reaches no
+MCP tool); the empty list is `[]` on the wire, not null. The filter runs on
+`tools/list` only. **Every check inside a tool stays**, so a call to a tool the
+list left out is refused as it always was
+(`TestToolsList_ACallToAFilteredOutToolIsRefused`). Each description ends "Who
+may call it: ..." and says who is mailed.
 
 **Annotations** (UXP-07, MCP-PARITY F3), set at registration and pinned by a test:
 
@@ -7686,29 +7699,57 @@ may call it.
 
 **Ticket text is data, and is marked so.** Every string in a tool's answer is
 returned wrapped where it stands, `"subject": {"untrusted_text": "Printer
-broken"}`, **except** a short list of structural keys whose values the server
-writes or checks (ids, the tracking number, status and priority values, link
-types, formats, enums, timestamps, hashes, MIME types, `reason`, `field`,
-`field_id`, `level`, `color`). Wrapping by default, rather than listing the
-people-written keys, is deliberate: a key that is both people-written in one
-answer and administrator-written in another (`description`, `name`) cannot be
-classified by name, wrapping administrator text costs nothing, and missing
-people-written text is the failure. An empty string is wrapped too, so a key has
-one type. One function applies it (`mcp.untrusted`, on the way out of every
-tool), and `TestMCPResultKeys_EveryStringIsWrappedOrStructural` drives every
-tool and fails for a plain string at a key not on the structural list.
-`initialize` returns instructions saying the same, and that the write tools
-change real tickets and mail people. **The wrapper is a marker, not a
+broken"}`, **except** a short list of structural keys, and a structural key is
+bare **only when its value is one the server wrote or can check**. Each key has
+a value rule, in one map in `internal/mcp/untrusted.go`: `id` and every `*_id`
+only if the value parses as a UUID, `*_at` only if it is an RFC 3339 time,
+`reason` and `field` only if they are in their fixed vocabularies (`not_offered`
+and the custom-field reasons; `priority`, `type_id`, `item_id`, `custom_fields`,
+`notify_customer`), `color` only if it is `green`, `amber` or `red` or a hex
+colour (a status's colour is an administrator's text and is not validated when
+saved), `outcome` (`met` or `breached`), and the enum keys (priority is
+`critical`, `high`, `medium` or `low`; link type, status kind, level, field
+type, text format and source channel are their CHECK sets; tracking numbers,
+SHA-256 hashes and MIME types match their patterns). A value outside its rule is
+wrapped, so read a structural key as "a string or a wrapper". Wrapping by
+default, rather than listing the people-written keys, is deliberate: a key that
+is both people-written in one answer and administrator-written in another
+(`description`, `name`) cannot be classified by name, wrapping administrator
+text costs nothing, and missing people-written text is the failure. An empty
+string is wrapped too, so a key has one type. One function applies it
+(`wrapUntrusted`, which rewrites the marshalled answer with a byte scanner that
+keeps member order and number spelling, called from `jsonResult` and the list
+exit), and `TestMCPResultKeys_EveryStringIsWrappedOrStructural` drives every
+tool as staff and as a requester against canary text and fails for a plain
+string at a key not on the list, a value outside its rule, an unwrapped canary
+or a structural key that no answer exercised. **A refusal is not wrapped**: it
+is a plain sentence the server wrote, though it may quote an identifier you
+sent (a UUID or tracking-number shape, at most 64 characters), the name of an
+undeclared argument (quoted, cut to 64), the name of a custom field or status
+(an administrator's text), or a value or address you sent; treat quoted text as
+data. So is the note after a reply search. `initialize` returns instructions
+that say all this, and that the write tools change real tickets and mail
+people (pinned as a literal by `TestInitialize_HasInstructions`). **The wrapper is a marker, not a
 boundary**: a model may still follow text it was told is data. What holds is
 that a tool can do no more than its credential (the scopes, `tickets:read` for
 an assistant that only reads), the annotations a client uses to ask before a
 write, and the confirmation the instructions ask for. The REST API is
 unchanged: a program reading REST is not steered by what it reads.
 
-**Unknown arguments are refused** ("unknown argument: actor_user_id"), by the
+**Unknown arguments are refused** ("unknown argument: \"actor_user_id\""), by the
 schema (`additionalProperties: false` on every tool) and by the server in the
-registration wrapper, because a client need not validate. Before, an argument
-nobody declared was accepted and ignored.
+registration wrapper `scoped`, because a client need not validate. The wrapper
+asks, in this order: is there an actor, does the credential carry the tool's
+scope, are `arguments` an object ("arguments must be an object"), is every
+argument declared (the first undeclared name in sorted order is reported,
+quoted, cut to 64 characters). Before, an argument nobody declared was accepted
+and ignored (`include_internal` on `list_tickets`, `source_channel` and
+`assignee_user_id` among them). An argument of the wrong JSON type is "invalid
+<name>" (`internal`, `include_replies`, `include_description`, `priority`, and
+ids that are not ids), where it used to be read as absent: `internal: "true"`
+once posted a public reply and mailed the requester. JSON null is "not given".
+An identifier over 64 characters is "invalid id" or "invalid ticket_id" before
+any lookup and is not echoed.
 
 **`list_tickets` returns summaries by default.** Each ticket without its
 `description` (up to 50,000 bytes each, a hundred to a page, used to reach 5 MB);
@@ -7717,15 +7758,22 @@ nobody declared was accepted and ignored.
 **Who did it, through what** (UXP-04, MCP-PARITY F4). Every audit entry gains
 `via` (`web`, `api`, `mcp`, `guest`, `system`, `cli`), `credential_kind`
 (`api_key`, `oauth_client`, `oauth_token`, or null for a session) and
-`credential_id` (the key's id, the client's row id, or the H6 connection's id), migration 000075 (number
-placeholder). They are filled in one place, the audit store's write, from the
+`credential_id` (the key's id, the client's row id, or a connection's id), migration 000075.
+They are filled in one place, the audit store's write, from the
 request's provenance, so an entry written by any service under a key or an MCP
 call says so without that service knowing. The provenance is set **at each
 root, explicitly**: the provenance middleware for every `/api` request (`api`
 for a machine credential, `web` otherwise), the whole `/guest` router `guest`
 (the public `POST /guest/tickets` included, which has no token), the MCP handler
 `mcp`, the scheduler and each background job `system`, the server console
-`cli`. **An entry with no provenance is written with nulls (unknown)**, never
+`cli`. The migration adds the three columns, three CHECK constraints (the six
+doors, three credential kinds, and that kind and id are both present or both
+null) and a partial index on `credential_id`; it locks `audit_log` for the
+seconds it takes to validate and build, before the server answers, and its
+rollback discards provenance for good. `audit.Vias()` and
+`audit.CredentialKinds()` are held equal to the migration's CHECKs by a test, and
+an entry whose provenance is outside them is stored as unknown, never lost to a
+constraint. **An entry with no provenance is written with nulls (unknown)**, never
 `system`: a context lost on the way (a goroutine started from
 `context.Background`) must not record a person's act as the server's. A
 credential id is not a secret (the key lists show it). Entries written before
@@ -7735,31 +7783,44 @@ beside the actor; the Audit Log also filters by door and by credential
 ("everything this key did"), and only the admin-wide view sends
 `credential_id`.
 
-**Every tool call is logged** by the registration wrapper `scoped`, which every
-tool already passes through: tool, actor id, kind, credential kind and id, the
-ticket identifier argument when there is one, outcome (`ok`, `refused`,
-`error`) and duration. No other argument is logged. A refusal used to leave
-only `POST /mcp 200`.
+**Every tool call is logged** at INFO as `mcp tool` by the registration wrapper
+`scoped`, which every tool already passes through, the early refusals (no
+actor, scope, arguments, an undeclared argument) included: `tool`, `actor_id`,
+`kind` (`staff`, `admin`, `requester`, `anonymous`), `credential` (`session`,
+`api_key`, `oauth_client`, `oauth_token`), `credential_id`, `ticket` (the
+identifier argument when it is a string, cut to 64 characters), `outcome` and
+`ms`. `outcome` is `ok`, `refused` (the tool answered an error result) or
+`error` (the server's own fault: a Go error, or a panic, which `scoped`
+recovers, logs with its stack and answers as "internal error"). No other
+argument and no result text is logged. A refusal used to leave only
+`POST /mcp 200`.
 
 **MCP can be turned off.** `mcp_enabled` (Admin → System → Authentication →
 **AI assistants (MCP)**; a boolean, **on** when absent, so nothing changes on
-upgrade) is a session-only, shown setting in H1/H2's settings table. While it is
-off every MCP route answers `404` after the Origin guard and before
-authentication, so the answer does not depend on the credential. The rest of
-the `/mcp` chain runs in this order: the authentication chain, H6's
-`ConnectionAuth` and `mcpChallenge`, `RequireRole`, `RequireMFA`, H1/H2's
-`ActorLimit`, then the viewer (`BuildViewer`). Turning it off
-revokes nothing. **No `mcp:use` scope**: every tool is held to the `tickets`
+upgrade) is a session-only, shown setting in the settings table (`settingPolicy`).
+While it is off every MCP route (`/mcp`, `/mcp/`, `/mcp/sse`, `/mcp/message`)
+answers `404 not_found` ("MCP is turned off on this help desk") after the Origin
+guard and before authentication, so the answer does not depend on the
+credential, carries no `WWW-Authenticate`, and a setting that cannot be read is
+`500`. Only `/mcp*` is switched: the REST API and `/auth/oauth/token` are
+untouched. The `/mcp` chain runs in this order: the Origin guard,
+`mcp_enabled`, the authentication chain, `RequireRole`, `RequireMFA`,
+`ActorLimit`, `Provenance`, then the viewer (`BuildViewer`). Turning it off
+revokes nothing, and streams already open stay open. **No `mcp:use` scope**: every tool is held to the `tickets`
 scopes and returns no more than the same credential reads over REST, so a
 REST-only key would buy nothing a scope can express, and a new scope that
 existing keys lack would cut off every assistant on upgrade. An operator who
 wants no assistants turns MCP off; an assistant that only summarises gets a
 `tickets:read` credential.
 
-**Streams are capped**: at most five open `/mcp/sse` streams per actor and
-credential, counted per server process; the slot is taken under the same lock
-that records the stream, so concurrent opens cannot pass the count together. A
-sixth answers `429 too_many_streams`.
+**Streams are capped**: at most five open `/mcp/sse` streams per owner, counted
+per server process, where the owner is the user and the credential (the key's
+id, or the OAuth client's id): a person's browser sessions count together, each
+key counts apart, and every token of one OAuth client shares one count. The slot
+is taken under the same lock that records the stream, so concurrent opens cannot
+pass the count together, and it is released whether or not the stream ever got a
+session id. A sixth answers `429 too_many_streams`. `POST /mcp` is not a stream
+and is not counted.
 
 ### The capability table and the parity matrix (1.3.0, H5)
 
