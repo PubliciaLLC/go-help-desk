@@ -642,6 +642,25 @@ var parityUnexercised = map[string]string{
 	"GET /api/v1/categories/{id}/types/{typeId}/items | catalogue.items | cc | 2xx | users_show_items=false": leakNoCC,
 }
 
+// parityExercisedNeverNeeded is every Exception that a row exercises and no row can
+// need, by design, with the reason: the judge reads the DOOR's cell of a key (and a
+// variant's), and these depart from something it does not read. Both ways: an
+// Exception exercised and needed by no row that is not here fails, and one here
+// that a row needs, or that no row exercises, fails.
+var parityExercisedNeverNeeded = map[string]string{
+	"POST /api/v1/guest/tickets | ticket.create.priority | guest | 2xx | guest_submission_enabled=true":                       leakBodyCap,
+	"POST /api/v1/guest/tickets | ticket.create.type | guest | 2xx | guest_submission_enabled=true | guests_show_types=false": leakBodyCap,
+	"POST /api/v1/guest/tickets | ticket.create.item | guest | 2xx | guest_submission_enabled=true | guests_show_items=false": leakBodyCap,
+	"POST /api/v1/guest/replies | ticket.reply.internal | guest | 2xx | guest_submission_enabled=true":                        leakBodyCap,
+	"POST /api/v1/tickets#phone | ticket.create.phone | staff (machine) | 400:bad_request":                                    leakYesCell,
+	"POST /api/v1/tickets#phone | ticket.create.phone | admin (machine) | 400:bad_request":                                    leakYesCell,
+}
+
+const (
+	leakBodyCap = "the cell it departs from is a body cap of the key (the guest form's priority, type, item; a guest reply's internal flag), and parityJudge reads the cells of a key's door and its variant's door, not a body cap's: it is exercised (a row answers it, the guard's extras send the members) and the judge cannot need it"
+	leakYesCell = "the Staff and Admin cells of ticket.create.phone are Yes: a machine credential reaches the route and the variant's 400 is an input refusal inside a Yes cell, which the judge allows without it. Making the cells SessionOnly would make it needed, and the table pins the reach (capability TestReachOf: the variant reaches a machine, as its route does), so it stays declared and exercised"
+)
+
 // leakNoCC is the reason the two Exceptions of the CC column are not exercised: CC
 // is a column of the table and no caller (DESIGN H5.3: "CC (planned)", #696). They
 // are exercised by the CC build's own rows, which add the caller.
@@ -746,7 +765,22 @@ func TestParityMatrix_GoldenAgreesWithCapabilityTable(t *testing.T) {
 		case exercised[i] > 0 && why:
 			t.Errorf("the Exception %q is listed as unreachable and %d rows exercise it: take it out of the list", name, exercised[i])
 		case exercised[i] > 0 && needed[i] == 0:
-			t.Logf("the Exception %q is exercised by %d rows and no row needs it: the cell already allows the answer", name, exercised[i])
+			if _, by := parityExercisedNeverNeeded[name]; !by {
+				t.Errorf("the Exception %q is exercised by %d rows and no row needs it (the cell already allows the answer): it is declared for nothing, or belongs in parityExercisedNeverNeeded with its reason", name, exercised[i])
+			}
+		case needed[i] > 0:
+			if _, by := parityExercisedNeverNeeded[name]; by {
+				t.Errorf("the Exception %q is listed as never needed and %d rows need it: take it out of the list", name, needed[i])
+			}
+		}
+	}
+	for _, name := range sortedKeys(parityExercisedNeverNeeded) {
+		found := false
+		for i, e := range capability.Exceptions {
+			found = found || (leakExceptionName(e) == name && exercised[i] > 0 && needed[i] == 0)
+		}
+		if !found {
+			t.Errorf("%q is listed as exercised and never needed and is not (no such Exception, no row exercises it, or a row needs it)", name)
 		}
 	}
 	for _, name := range sortedKeys(parityUnexercised) {
