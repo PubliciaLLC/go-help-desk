@@ -45,14 +45,19 @@ export function CustomFieldsPanel({
     queryKey: ['customFields', ticketId],
     queryFn: () => listTicketCustomFields(ticketId),
   })
-  // The values list holds only fields with a value. The ticket's own fields, and
-  // the order they appear in, come from its classification, the same call the
-  // new-ticket form makes.
+  // The values list holds only fields with a value. For staff, the ticket's own
+  // fields, and the order they appear in, come from its classification, the same
+  // call the new-ticket form makes: it is how an empty field gets filled in.
+  // A requester edits nothing (1.3.0), so they need no list of fields: the values
+  // come in display order and are all there is to show, and the call is not made
+  // (`/tickets/fields` answers them only the rows their form shows, which is not
+  // what this card is about).
   // Not ['ctiFields', ...]: the Categories page caches a single level's
   // assignments under that key, and sharing it would hand this card a partial list.
   const { data: resolved, isLoading: resolvedLoading, isError: resolvedFailed } = useQuery({
     queryKey: ['ctiFieldsResolved', categoryId, typeId, itemId],
     queryFn: () => resolveFieldsForCTI({ category_id: categoryId, type_id: typeId, item_id: itemId }),
+    enabled: isStaffOrAdmin,
   })
 
   const [editValues, setEditValues] = useState<Record<string, string> | null>(null)
@@ -120,15 +125,17 @@ export function CustomFieldsPanel({
   }
   // A value the ticket's classification no longer attaches comes last, in the
   // order the server returned it, and cannot be edited: the server refuses a
-  // write to a field the ticket does not have.
+  // write to a field the ticket does not have. A requester's whole card is this
+  // loop: their values, as the server ordered them, shown as `value` (the server
+  // sends them no options, and nothing here reads any) and never editable.
   for (const v of values ?? []) {
     if (placed.has(v.field_def_id)) continue
     rows.push({
       id: v.field_def_id,
       name: v.field_name,
       type: v.field_type,
-      options: v.options,
-      maxLength: v.effective_max_length,
+      options: isStaffOrAdmin ? v.options : undefined,
+      maxLength: isStaffOrAdmin ? v.effective_max_length : undefined,
       value: v.value,
       editable: false,
       inactive: false,

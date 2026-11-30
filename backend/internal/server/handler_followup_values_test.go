@@ -38,7 +38,7 @@ func newFollowUpValues(t *testing.T, h *harness, closed func() uuid.UUID) follow
 	_, err = h.customFieldSvc.Attach(ctx, customfield.Assignment{FieldDefID: f.hidden.ID, ScopeType: customfield.CategoryScope, ScopeID: h.catID}, nil)
 	require.NoError(t, err)
 	f.orig = closed()
-	require.NoError(t, h.customFieldSvc.SetValues(ctx, f.orig, map[uuid.UUID]string{f.shown.ID: "SN-1", f.hidden.ID: "P1-secret"}))
+	require.NoError(t, h.customFieldSvc.WriteValues(ctx, f.orig, map[uuid.UUID]string{f.shown.ID: "SN-1", f.hidden.ID: "P1-secret"}))
 	return f
 }
 

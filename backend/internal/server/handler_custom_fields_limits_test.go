@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
 )
 
@@ -345,9 +346,9 @@ type spyFields struct {
 	valueReads int
 }
 
-func (s *spyFields) ListValuesForTicket(ctx context.Context, id uuid.UUID) ([]customfield.TicketFieldValue, error) {
+func (s *spyFields) ValuesFor(ctx context.Context, v viewer.Viewer, t customfield.Facts) ([]customfield.ValueView, error) {
 	s.valueReads++
-	return s.Service.ListValuesForTicket(ctx, id)
+	return s.Service.ValuesFor(ctx, v, t)
 }
 
 var _ mcp.CustomFields = (*spyFields)(nil)
@@ -359,7 +360,7 @@ func TestMCPGetTicket_CustomFieldValuesAreStaffOnly(t *testing.T) {
 	field := h.mkField(t, "Internal code", customfield.FieldTypeText, nil, 1)
 	h.attach(t, field, customfield.CategoryScope, h.catID, 1)
 	tk := reporterClosedTicket(t, h) // the requester's own ticket
-	require.NoError(t, h.customFieldSvc.SetValues(ctx, tk.ID, map[uuid.UUID]string{field.ID: "P1-secret"}))
+	require.NoError(t, h.customFieldSvc.WriteValues(ctx, tk.ID, map[uuid.UUID]string{field.ID: "P1-secret"}))
 
 	for _, tc := range []struct {
 		name      string

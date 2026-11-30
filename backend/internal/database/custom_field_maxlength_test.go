@@ -62,7 +62,7 @@ func TestStore_PersistsAFieldsOwnLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, as, 1)
 	require.Equal(t, intp(80), as[0].FieldDef.MaxLength)
-	require.NoError(t, f.svc.SetValues(ctx, f.ticketID, map[uuid.UUID]string{d.ID: "ok"}))
+	require.NoError(t, f.svc.WriteValues(ctx, f.ticketID, map[uuid.UUID]string{d.ID: "ok"}))
 	vals, err := f.svc.ListValuesForTicket(ctx, f.ticketID)
 	require.NoError(t, err)
 	require.Len(t, vals, 1)
@@ -82,7 +82,7 @@ func TestStore_AcceptsTheTypeCapWhereTheAPIRefusesIt(t *testing.T) {
 
 	// The API: 400.
 	for id, v := range atCap {
-		err := f.svc.SetValues(ctx, f.ticketID, map[uuid.UUID]string{id: v})
+		err := f.svc.WriteValues(ctx, f.ticketID, map[uuid.UUID]string{id: v})
 		require.ErrorIs(t, err, customfield.ErrValidation)
 	}
 	_, stored := f.stored(short.ID)

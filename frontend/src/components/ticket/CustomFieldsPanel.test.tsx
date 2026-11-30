@@ -40,6 +40,11 @@ function held(d: FieldDef, value: string): TicketFieldValue {
   }
 }
 
+// A value as a requester is sent it (1.3.0, H3): the four keys and no more.
+function heldNarrow(d: FieldDef, value: string): TicketFieldValue {
+  return { field_def_id: d.id, field_name: d.name, field_type: d.field_type, value }
+}
+
 function setup(opts: {
   fields: Assignment[]
   values: TicketFieldValue[]
@@ -237,29 +242,58 @@ describe('CustomFieldsPanel, Save sends only what changed', () => {
 })
 
 describe('CustomFieldsPanel, requester', () => {
-  it('shows only fields that hold a value, in the resolved order, with no Edit', async () => {
+  // A requester edits nothing after filing a ticket (owner, 1.3.0), and is sent
+  // exactly the values that hold something, already in the order the page shows
+  // them. So the card is that list, and the fields call, which answers them only
+  // the rows their new-ticket form shows, is never made.
+  it('shows the values the server sent, in its order, with no Edit and no call for the fields', async () => {
     const tier = def('f1', 'Tier')
-    const order = def('f2', 'Order')
     const region = def('f3', 'Region')
     const legacy = def('f4', 'Legacy', { active: false })
-    setup({
-      fields: [assignment(tier, 'category'), assignment(order, 'type'), assignment(region, 'item'), assignment(legacy, 'item')],
-      values: [held(region, 'r'), held(tier, 't'), held(legacy, 'old')],
-      staff: false,
-    })
+    const resolve = vi.spyOn(ticketsApi, 'resolveFieldsForCTI').mockResolvedValue([])
+    vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue([
+      heldNarrow(tier, 't'), heldNarrow(region, 'r'), heldNarrow(legacy, 'old'),
+    ])
+    renderWithQuery(<CustomFieldsPanel ticketId="t1" categoryId="c1" typeId="ty1" itemId="i1" isStaffOrAdmin={false} />)
 
     await screen.findByText('Tier')
-    // Order has no value, so it is absent. Legacy holds one, so it shows.
     expect(labels()).toEqual(['Tier', 'Region', 'Legacy'])
+    expect(screen.getByText('old')).toBeTruthy()
     expect(screen.queryByText('Inactive')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+    expect(resolve).not.toHaveBeenCalled()
   })
 
   it('shows nothing when no field holds a value', async () => {
-    const region = def('f1', 'Region')
-    const { container } = setup({ fields: [assignment(region, 'category')], values: [], staff: false })
+    const resolve = vi.spyOn(ticketsApi, 'resolveFieldsForCTI').mockResolvedValue([])
+    vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue([])
+    const { container } = renderWithQuery(
+      <CustomFieldsPanel ticketId="t1" categoryId="c1" typeId="ty1" itemId="i1" isStaffOrAdmin={false} />
+    )
     await waitFor(() => expect(ticketsApi.listTicketCustomFields).toHaveBeenCalled())
     expect(container.innerHTML).toBe('')
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it('is read-only even for a select, and reads `value`, never `options`', async () => {
+    const tier = def('f1', 'Tier', { field_type: 'select', options: ['Gold', 'Silver'] })
+    vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue([heldNarrow(tier, 'Bronze')])
+    renderWithQuery(<CustomFieldsPanel ticketId="t1" categoryId="c1" typeId="ty1" itemId="i1" isStaffOrAdmin={false} />)
+
+    expect(await screen.findByText('Bronze')).toBeTruthy()
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByRole('option')).toBeNull()
+    expect(screen.queryByText(/retired/)).toBeNull()
+  })
+
+  it('does not read options a server did send, either', async () => {
+    const tier = def('f1', 'Tier', { field_type: 'select', options: ['Gold', 'Silver'] })
+    vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue([held(tier, 'Bronze')])
+    renderWithQuery(<CustomFieldsPanel ticketId="t1" categoryId="c1" typeId="ty1" itemId="i1" isStaffOrAdmin={false} />)
+
+    expect(await screen.findByText('Bronze')).toBeTruthy()
+    expect(screen.queryByRole('option')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
   })
 })
 
@@ -296,13 +330,6 @@ describe('CustomFieldsPanel, a retired option', () => {
     setup({ fields: [assignment(tier, 'category')], values: [held(tier, 'Gold')], staff: true })
     await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     expect(screen.queryByRole('option', { name: /retired/ })).toBeNull()
-  })
-
-  it('shows a requester the plain value, with no label', async () => {
-    const tier = def('f1', 'Tier', { field_type: 'select', options: ['Gold', 'Silver'] })
-    setup({ fields: [assignment(tier, 'category')], values: [held(tier, 'Bronze')], staff: false })
-    expect(await screen.findByText('Bronze')).toBeTruthy()
-    expect(screen.queryByText(/retired/)).toBeNull()
   })
 })
 

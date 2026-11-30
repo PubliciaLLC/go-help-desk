@@ -295,7 +295,8 @@ type guestField struct {
 // GET /api/v1/guest/fields?category_id=
 //
 // The fields the public form offers under a category: the ones an administrator
-// switched on for guests, and nothing else (customfield.Service.GuestFields).
+// switched on for guests, and nothing else (customfield.Service.FormFieldsFor for
+// the guest form's viewer, which asks GuestFields).
 // 404 when guest submission is off, like every guest route; throttled on the
 // source address, because it is an unauthenticated read of the operator's data.
 // A category that is not open to guests is a 400, the same answer and the same
@@ -328,7 +329,9 @@ func (s *Server) handleGuestFields(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusBadRequest, "bad_request", "category_id is not a category open to guests")
 		return
 	}
-	offered, err := s.customFields.GuestFields(ctx, categoryID)
+	// The viewer is the guest form's (guestFormViewer), so what a signed-in caller
+	// sees here is the guest form's answer, not their own.
+	offered, err := s.customFields.FormFieldsFor(ctx, authmw.GetViewer(r), categoryID, nil, nil, false)
 	if err != nil {
 		handleError(w, err)
 		return

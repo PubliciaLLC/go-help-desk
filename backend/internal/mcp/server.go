@@ -266,11 +266,15 @@ type Server struct {
 
 // CustomFields is the slice of the custom field service MCP needs: the same
 // rules REST applies when a ticket is created, from the same code.
+//
+// Every method takes the caller's viewer, which decides what it is shown and
+// what it may file (1.3.0, H3): the rules are customfield.Service's, here and on
+// REST.
 type CustomFields interface {
-	ResolveFieldsForCTI(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) ([]customfield.Assignment, error)
-	CheckCreation(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) (hasRequired bool, err error)
-	SetCreationValues(ctx context.Context, ticketID, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) ([]customfield.Warning, error)
-	ListValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]customfield.TicketFieldValue, error)
+	FormFieldsFor(ctx context.Context, v viewer.Viewer, categoryID uuid.UUID, typeID, itemID *uuid.UUID, archived bool) ([]customfield.FormField, error)
+	CheckCreation(ctx context.Context, v viewer.Viewer, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) (hasRequired bool, err error)
+	SetCreationValues(ctx context.Context, v viewer.Viewer, ticketID, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) ([]customfield.Warning, error)
+	ValuesFor(ctx context.Context, v viewer.Viewer, t customfield.Facts) ([]customfield.ValueView, error)
 }
 
 // WithCustomFields supplies the custom field service. A method rather than a
@@ -774,7 +778,7 @@ type ticketWithReplies struct {
 	// CustomFields is the ticket's field values, for staff and administrators
 	// only. A requester's answer is cut to the allowed list (ticketResult), which
 	// does not carry it, so the lookup is not made for one either.
-	CustomFields []customfield.TicketFieldValue `json:"custom_fields,omitempty"`
+	CustomFields []customfield.ValueView `json:"custom_fields,omitempty"`
 }
 
 func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -845,7 +849,11 @@ func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest)
 		}
 	}
 	if s.customFields != nil && requireStaff(caller) {
-		values, err := s.customFields.ListValuesForTicket(ctx, t.ID)
+		v, err := s.authz.ViewerOf(ctx, caller)
+		if err != nil {
+			return storeErr(ctx, "get ticket", err)
+		}
+		values, err := s.customFields.ValuesFor(ctx, v, customfield.Facts{TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID})
 		if err != nil {
 			return storeErr(ctx, "get ticket", err)
 		}
@@ -966,9 +974,14 @@ func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolReque
 		return errResult(err.Error())
 	}
 	hasRequired := false
+	// The caller's viewer decides which fields they are judged over and may fill
+	// (customfield.Service): the same rule REST applies.
 	if s.customFields != nil {
-		var err error
-		hasRequired, err = s.customFields.CheckCreation(ctx, in.CategoryID, in.TypeID, in.ItemID, customFields)
+		cv, err := s.authz.ViewerOf(ctx, actor)
+		if err != nil {
+			return storeErr(ctx, "create ticket", err)
+		}
+		hasRequired, err = s.customFields.CheckCreation(ctx, cv, in.CategoryID, in.TypeID, in.ItemID, customFields)
 		if err != nil {
 			if errors.Is(err, customfield.ErrValidation) {
 				return errResult(err.Error())
@@ -1040,8 +1053,10 @@ func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolReque
 	// back as warnings, and a failure to save is logged and reported the same way.
 	var warnings []customfield.Warning
 	if s.customFields != nil {
-		var err error
-		warnings, err = s.customFields.SetCreationValues(ctx, t.ID, t.CategoryID, t.TypeID, t.ItemID, customFields)
+		cv, err := s.authz.ViewerOf(ctx, actor)
+		if err == nil {
+			warnings, err = s.customFields.SetCreationValues(ctx, cv, t.ID, t.CategoryID, t.TypeID, t.ItemID, customFields)
+		}
 		if err != nil {
 			slog.ErrorContext(ctx, "saving custom field values on a new ticket failed; the ticket was created without them",
 				"ticket_id", t.ID, "error", err)
@@ -1135,13 +1150,19 @@ func (s *Server) handleListTicketFields(ctx context.Context, req mcpgo.CallToolR
 	if err != nil {
 		return errResult(err.Error())
 	}
-	// A level the caller may not see is not resolved (#711).
-	if lv := s.authz.VisibleLevels(ctx, actorFrom(ctx)); !lv.Types {
-		typeID, itemID = nil, nil
-	} else if !lv.Items {
-		itemID = nil
+	// What the new-ticket form offers this caller (customfield.FormFieldsFor: the
+	// levels they see, nothing under an archived node for a requester). The
+	// archived question is the ticket service's, as on REST.
+	v, err := s.authz.ViewerOf(ctx, actorFrom(ctx))
+	if err != nil {
+		return storeErr(ctx, "list ticket fields", err)
 	}
-	fields, err := s.customFields.ResolveFieldsForCTI(ctx, catID, typeID, itemID)
+	typeID, itemID = customfield.CutLevels(v, typeID, itemID)
+	archived, err := s.tickets.ArchivedLevel(ctx, catID, typeID, itemID)
+	if err != nil {
+		return storeErr(ctx, "list ticket fields", err)
+	}
+	fields, err := s.customFields.FormFieldsFor(ctx, v, catID, typeID, itemID, archived != "")
 	if err != nil {
 		return storeErr(ctx, "list ticket fields", err)
 	}

@@ -808,19 +808,22 @@ export interface GuestField {
   max_length?: number
 }
 
+// One value a ticket holds. A requester is sent field_def_id, field_name,
+// field_type and value only (1.3.0, H3); everything else is for staff, so it is
+// optional here and a requester's card reads none of it.
 export interface TicketFieldValue {
-  ticket_id: string
   field_def_id: string
   field_name: string
   field_type: FieldType
+  value: string
+  ticket_id?: string
   options?: string[]
   // Held values no longer offered, so a retired value reads as retired and not
   // as unknown (#626).
   retired_options?: string[]
   // The longest value the server accepts for the field, in characters.
   effective_max_length?: number
-  value: string
-  updated_at: string
+  updated_at?: string
 }
 
 // ── SLA ───────────────────────────────────────────────────────────────────────

@@ -94,7 +94,7 @@ func buildMatrixFixture(t *testing.T, h *harness) matrixFixture {
 	require.NoError(t, err)
 	_, err = h.customFieldSvc.Attach(ctx, customfield.Assignment{FieldDefID: typeF.ID, ScopeType: customfield.TypeScope, ScopeID: tree.typ, VisibleOnNew: true}, nil)
 	require.NoError(t, err)
-	require.NoError(t, h.customFieldSvc.SetValues(ctx, tk.ID, map[uuid.UUID]string{itemF.ID: "VIP-1", typeF.ID: "T-1"}))
+	require.NoError(t, h.customFieldSvc.WriteValues(ctx, tk.ID, map[uuid.UUID]string{itemF.ID: "VIP-1", typeF.ID: "T-1"}))
 	return matrixFixture{tree: tree, tk: tk, itemField: itemF, typeFld: typeF}
 }
 
@@ -227,16 +227,28 @@ func TestCataloguePolicy_MatrixOverTicketRoutes(t *testing.T) {
 				require.Equal(t, wantItems, strings.Contains(body, "VIP-"), "GET custom-fields item value")
 				require.Contains(t, body, "Laptop tag")
 				require.Contains(t, body, `"value":"T-`)
-				// ...and not written, with the answer an unknown field gets.
-				code, body = bodyOf(t, c.do(http.MethodPut, valuesPath, map[string]string{fx.itemField.ID.String(): "VIP-2"}))
-				if wantItems {
-					require.Equal(t, http.StatusNoContent, code, body)
+				// ...and not written. A requester writes no value at all since 1.3.0: the
+				// answer is the same 403 for every field, whatever the levels they see.
+				if c.who != "staff" {
+					for _, id := range []uuid.UUID{fx.itemField.ID, fx.typeFld.ID} {
+						code, body = bodyOf(t, c.do(http.MethodPut, valuesPath, map[string]string{id.String(): "X-2"}))
+						require.Equal(t, http.StatusForbidden, code, body)
+						require.Contains(t, body, "only staff can edit custom fields")
+					}
+					code, body = bodyOf(t, c.do(http.MethodGet, valuesPath, nil))
+					require.Equal(t, http.StatusOK, code, body)
+					require.NotContains(t, body, "X-2", "the refused write left no value")
 				} else {
-					require.Equal(t, http.StatusBadRequest, code, body)
-					require.Contains(t, body, "is not a field on this ticket")
+					code, body = bodyOf(t, c.do(http.MethodPut, valuesPath, map[string]string{fx.itemField.ID.String(): "VIP-2"}))
+					if wantItems {
+						require.Equal(t, http.StatusNoContent, code, body)
+					} else {
+						require.Equal(t, http.StatusBadRequest, code, body)
+						require.Contains(t, body, "is not a field on this ticket")
+					}
+					code, body = bodyOf(t, c.do(http.MethodPut, valuesPath, map[string]string{fx.typeFld.ID.String(): "T-2"}))
+					require.Equal(t, http.StatusNoContent, code, body)
 				}
-				code, body = bodyOf(t, c.do(http.MethodPut, valuesPath, map[string]string{fx.typeFld.ID.String(): "T-2"}))
-				require.Equal(t, http.StatusNoContent, code, body)
 
 				if !c.meShape {
 					return

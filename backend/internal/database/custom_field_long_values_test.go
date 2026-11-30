@@ -30,7 +30,7 @@ func TestLongValues_TenThousandMultiByteCharactersStoreAndReadBack(t *testing.T)
 		"mixed":      randRunes(10_000, 0x20, 0x9FFF),
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.NoError(t, f.svc.SetValues(ctx, f.ticketID, map[uuid.UUID]string{long.ID: value}))
+			require.NoError(t, f.svc.WriteValues(ctx, f.ticketID, map[uuid.UUID]string{long.ID: value}))
 			got, err := f.svc.ListValuesForTicket(ctx, f.ticketID)
 			require.NoError(t, err)
 			require.Len(t, got, 1)
@@ -40,7 +40,7 @@ func TestLongValues_TenThousandMultiByteCharactersStoreAndReadBack(t *testing.T)
 
 	t.Run("ten thousand and one is refused, and nothing is written", func(t *testing.T) {
 		before, _ := f.stored(long.ID)
-		err := f.svc.SetValues(ctx, f.ticketID, map[uuid.UUID]string{long.ID: strings.Repeat("😀", 10_001)})
+		err := f.svc.WriteValues(ctx, f.ticketID, map[uuid.UUID]string{long.ID: strings.Repeat("😀", 10_001)})
 		require.ErrorIs(t, err, customfield.ErrValidation)
 		after, _ := f.stored(long.ID)
 		require.Equal(t, before, after)
@@ -53,7 +53,7 @@ func TestLongValues_ValueQueriesStillWork(t *testing.T) {
 	f := newLockFixture(t)
 	ctx := context.Background()
 	sel := f.field("Brand", customfield.FieldTypeSelect, "Dell", strings.Repeat("é", 255))
-	require.NoError(t, f.svc.SetValues(ctx, f.ticketID, map[uuid.UUID]string{sel.ID: strings.Repeat("é", 255)}))
+	require.NoError(t, f.svc.WriteValues(ctx, f.ticketID, map[uuid.UUID]string{sel.ID: strings.Repeat("é", 255)}))
 
 	// Removing the option a ticket holds is refused: this is FirstHeldCustomFieldValue.
 	_, err := f.svc.PatchFieldDef(ctx, sel.ID, customfield.FieldDefPatch{Options: []string{"Dell"}}, nil)
@@ -80,7 +80,7 @@ func TestMigration065_DownCutsWhatTheOldIndexCannotHoldAndUpRestoresTheIndex(t *
 	long := f.field("Log", customfield.FieldTypeTextarea)
 	short := f.field("Note", customfield.FieldTypeText)
 	huge := strings.Repeat("😀", 10_000)
-	require.NoError(t, f.svc.SetValues(ctx, f.ticketID, map[uuid.UUID]string{long.ID: huge, short.ID: "kept"}))
+	require.NoError(t, f.svc.WriteValues(ctx, f.ticketID, map[uuid.UUID]string{long.ID: huge, short.ID: "kept"}))
 
 	tx, err := f.db.SQL.BeginTx(ctx, nil)
 	require.NoError(t, err)

@@ -327,6 +327,11 @@ var shownKeys = map[string]bool{
 	// other entries keep text that stays hidden.
 	// Shown for EVERY entity type, so no other writer may reuse these key names.
 	"fieldname": true, "optionvalue": true, "scopepath": true,
+	// A custom field value changed on a ticket (custom_field_changed, 1.3.0 H3):
+	// the field's id (a UUID) and whether it holds a value on each side (a flag).
+	// The value is free text and is never written; field_name, shown above, says
+	// which field.
+	"fielddefid": true, "valueset": true,
 	// An OAuth client or webhook being created, changed or deleted. Fixed values
 	// and flags first. events is joined into one string, like scopes, because
 	// the view drops arrays; filter is one JSON string of ids and priorities, for

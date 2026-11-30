@@ -2827,6 +2827,20 @@ func (s *Service) refuseArchivedPick(ctx context.Context, categoryID uuid.UUID, 
 	return nil
 }
 
+// ArchivedLevel names the first archived level of a classification, highest
+// first: "category", "type" or "item", or "" when none is archived. Unlike
+// refuseArchivedPick it is a question and not a refusal, for the callers that
+// ask about a form (a new ticket's fields, which an archived node offers a
+// requester none of) rather than pick a classification: every level given is
+// looked at, since the classification is being picked afresh.
+func (s *Service) ArchivedLevel(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) (string, error) {
+	level, err := s.store.ArchivedCTINode(ctx, &categoryID, typeID, itemID)
+	if err != nil {
+		return "", fmt.Errorf("checking the classification for an archived level: %w", err)
+	}
+	return level, nil
+}
+
 func sameID(a, b *uuid.UUID) bool {
 	if a == nil || b == nil {
 		return a == b
