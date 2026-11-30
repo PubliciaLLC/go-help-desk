@@ -7433,11 +7433,11 @@ it. A handler or a tool that shapes a response itself is a defect.
 | What a reply may set | `ticket.ShapeReply(v, req)` | `POST /tickets/{id}/replies`, MCP `add_reply` |
 | Who is a staff name | `user.Service.ListStaffNames` | `GET /staff` |
 
-**Requester rules live in the service, not the handler.** `handleCreateTicket`
-held the requester's create rules (no on-behalf, no priority, the levels,
-active classification), and MCP's `create_ticket` was staff only because it
-could not reach them. They are now `ticket.ShapeCreate`, a pure function, and
-the plumbing every door shares (identity check, custom-field check and write,
+**Requester rules live in the service, not the handler.** The requester's
+create rules (no on-behalf, no priority, the levels, active classification) are
+`ticket.ShapeCreate`, a pure function, so MCP's `create_ticket` can be offered
+to a requester by calling the same rule REST does, and the plumbing every door
+shares (identity check, custom-field check and write,
 on-behalf resolution and its hourly budget, the tracking prefix, routing) is
 one method each, `Server.CreateTicket`, `Server.AddReply`,
 `Server.CreateFollowUp`, `Server.ListTickets` and `Server.TicketView`, which REST
