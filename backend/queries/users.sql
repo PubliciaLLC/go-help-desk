@@ -227,7 +227,7 @@ FROM users u
 WHERE u.deleted_at IS NULL
   AND NOT u.service_account
   AND (u.role IN ('staff', 'admin')
-       OR EXISTS (SELECT 1 FROM tickets t WHERE t.assignee_user_id = u.id))
+       OR u.id IN (SELECT assignee_user_id FROM tickets WHERE assignee_user_id IS NOT NULL))
 ORDER BY u.display_name;
 
 -- name: DisableUserUnlessLastAdmin :one

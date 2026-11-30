@@ -1,5 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
@@ -21,6 +21,10 @@ import { AdminAuditPage } from './AdminAuditPage'
 // requester who replied, a colleague, a service account. The staff list names
 // staff only (and, since 1.3.0, no requester), so the filter searches the
 // accounts through GET /admin/users, which this page's administrators may read.
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 beforeEach(() => {
   useAuthStore.setState({
@@ -69,9 +73,11 @@ describe('AdminAuditPage, the Actor filter', () => {
     await userEvent.click(await screen.findByRole('button', { name: /rita requester/i }))
 
     await waitFor(() => expect(auditParams(get).some((p) => p.actor_id === 'u-req')).toBe(true))
-    // The search went to the administrator's user list, paged, with the text.
-    const lookup = get.mock.calls.find((c) => c[0] === '/admin/users')
-    expect((lookup![1] as { params: Record<string, unknown> }).params).toMatchObject({ page: 1, q: 'rita' })
+    // The search went to the administrator's user list, paged, with the text. The
+    // LAST lookup is the one that found her: on a slow machine the debounce can
+    // fire between keystrokes and send a shorter text first.
+    const lookups = get.mock.calls.filter((c) => c[0] === '/admin/users')
+    expect((lookups[lookups.length - 1][1] as { params: Record<string, unknown> }).params).toMatchObject({ page: 1, q: 'rita' })
   })
 
   it('never reads the staff list', async () => {
@@ -101,8 +107,15 @@ describe('AdminAuditPage, the Actor filter', () => {
   it('does not search for a single character', async () => {
     const get = mockApi()
     renderWithQuery(<AdminAuditPage />)
-    await userEvent.type(await screen.findByLabelText(/^actor$/i), 's')
-    await new Promise((r) => setTimeout(r, 450))
+    const box = await screen.findByLabelText(/^actor$/i)
+    // Fake time, so "the debounce has had its chance" is a fact and not a sleep.
+    vi.useFakeTimers()
+    // fireEvent, not userEvent: Testing Library only knows jest's fake timers, and
+    // userEvent's own wait would never return under vitest's.
+    fireEvent.change(box, { target: { value: 's' } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
     expect(get.mock.calls.map((c) => c[0])).not.toContain('/admin/users')
   })
 })

@@ -606,8 +606,9 @@ func (s *Server) guestRouter() *chi.Mux {
 	// route it will not serve.
 	r.Post("/tickets", s.handleGuestCreateTicket)
 	// The one public route that builds a viewer: the guest form's. Whatever
-	// credential the request carries, it is answered as the guest form.
-	r.With(authmw.BuildViewer(s.guestFormViewer)).Get("/fields", s.handleGuestFields)
+	// credential the request carries, it is answered as the guest form. The
+	// handler builds it itself, after the 404 and the throttle.
+	r.Get("/fields", s.handleGuestFields)
 	r.Post("/resend", s.handleGuestResend)
 
 	// Reading accepts a closed ticket: closing stops rotating the link, it

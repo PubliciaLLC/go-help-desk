@@ -301,6 +301,10 @@ type guestField struct {
 // source address, because it is an unauthenticated read of the operator's data.
 // A category that is not open to guests is a 400, the same answer and the same
 // test as POST /guest/tickets gives, so the two cannot disagree about it.
+//
+// The viewer is built last of the refusals that need none: a 404 and a 429 cost
+// the server no settings read, so an anonymous caller cannot make it do that work
+// for nothing.
 func (s *Server) handleGuestFields(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
@@ -311,6 +315,13 @@ func (s *Server) handleGuestFields(w http.ResponseWriter, r *http.Request) {
 	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-fields:"+authmw.ClientAddr(r)) {
 		return
 	}
+	authmw.BuildViewer(s.guestFormViewer)(http.HandlerFunc(s.serveGuestFields)).ServeHTTP(w, r)
+}
+
+// serveGuestFields answers once handleGuestFields has let the request through and
+// the guest form's viewer is in its context.
+func (s *Server) serveGuestFields(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	categoryID, err := uuid.Parse(r.URL.Query().Get("category_id"))
 	if err != nil {
 		Error(w, http.StatusBadRequest, "bad_request", "category_id is required")
