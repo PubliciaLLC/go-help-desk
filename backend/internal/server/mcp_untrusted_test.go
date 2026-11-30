@@ -343,7 +343,7 @@ func TestMCPResultKeys_EveryStringIsWrappedOrStructural(t *testing.T) {
 					if call.refusal {
 						refused = true
 						require.Contains(t, blocks[0], canaryRequiredField,
-							"the refusal names the field; this echo is documented (R.10), plain, and not wrapped")
+							"the refusal names the field; this echo is documented, plain, and not wrapped")
 						require.NotContains(t, blocks[0], "CANARY-refused", "the subject the caller sent is not echoed")
 					} else {
 						require.NotContains(t, blocks[0], canary, "%s was refused, and the refusal carries text it should not: %s", call.tool, blocks[0])
