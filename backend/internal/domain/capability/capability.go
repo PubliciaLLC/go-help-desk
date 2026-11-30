@@ -11,8 +11,10 @@
 // that is open only while a setting is on) and refuses while the gate is off.
 // Where the table and a door disagree, the parity matrix fails.
 //
-// The route and tool maps (RouteCaps, ToolCaps, Twins) are not here yet; they
-// are a separate piece of the same work.
+// The route and tool maps are beside the table: RouteCaps and the declared
+// exceptions and profiles (routes.go), ToolCaps and ToolScopes (tools.go) and the
+// tools' REST twins (twins.go). Tests hold them to the table, to the router and
+// to routePolicy, which owns the machine scope of a REST route.
 package capability
 
 import (
