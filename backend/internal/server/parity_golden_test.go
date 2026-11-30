@@ -23,10 +23,6 @@ import (
 //	TEST_DATABASE_URL=... go test ./internal/server -run 'TestParity' -update-parity
 var updateParity = goflag.Bool("update-parity", false, "rewrite the parity goldens from what the server answers")
 
-// parityFull runs the whole cross product where the committed run samples (the
-// sampling rule is in parity_harness_test.go).
-var parityFull = goflag.Bool("parity.full", false, "run every caller against every route, not the sampled set")
-
 // parityRow is one line of a golden. Route is a RouteCaps key (or, in mcp.golden,
 // a tool with its variant), Caller a caller id, Profile "base" or a profile name,
 // Class what parityClassify says, Keys what parityKeys says.

@@ -343,3 +343,19 @@ func TestParityHarness_ALoginRouteWithAnIdentityProviderIsA3xx(t *testing.T) {
 	require.Equal(t, "3xx", class)
 	require.True(t, ok)
 }
+
+// The requester-role OAuth client is an account of its own, not the seeded
+// requester: the ticket it is sent to is one it reported, and the seeded
+// requester's is not its to open.
+func TestParityHarness_TheOAuthRequesterIsSentToItsOwnTicket(t *testing.T) {
+	e, cleanup := newParityEnv(t)
+	defer cleanup()
+	c := mustCaller(t, "oauth_user_role")
+	own := parityBuild("GET /api/v1/tickets/{id}", c, e.fx)
+	require.Equal(t, http.StatusOK, e.send(c, own).Status)
+	other := own
+	other.Path = "/api/v1/tickets/" + idStr(e.fx.tkIn)
+	require.Equal(t, http.StatusNotFound, e.send(c, other).Status, "the seeded requester's ticket is not the client's")
+	closed := parityBuild("POST /api/v1/tickets/{id}/follow-up", c, e.fx)
+	require.Contains(t, closed.Path, idStr(e.fx.tkSvcClosed))
+}

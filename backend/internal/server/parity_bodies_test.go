@@ -445,12 +445,19 @@ func parityBuild(key string, c parityCaller, fx *parityFixture) parityReq {
 
 // parityTicket is the ticket a caller is sent to on a /tickets/{id} route: the
 // out-of-scope one for staff@out, the closed one for the routes that need a Closed
-// ticket to say anything (reopen, follow-up), the in-scope one otherwise.
+// ticket to say anything (reopen, follow-up), the in-scope one otherwise; and for
+// the requester-role OAuth client, whose account is not the seeded requester's,
+// the tickets it reported.
 func parityTicket(route string, c parityCaller, fx *parityFixture) uuid.UUID {
+	closed := strings.HasSuffix(route, "/reopen") || strings.HasSuffix(route, "/follow-up")
 	switch {
 	case c.Out:
 		return fx.tkOut
-	case strings.HasSuffix(route, "/reopen"), strings.HasSuffix(route, "/follow-up"):
+	case c.ID == "oauth_user_role" && closed:
+		return fx.tkSvcClosed
+	case c.ID == "oauth_user_role":
+		return fx.tkSvc
+	case closed:
 		return fx.tkClosed
 	}
 	return fx.tkIn

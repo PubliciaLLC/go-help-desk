@@ -152,6 +152,9 @@ type parityFixture struct {
 	// scope (Software-less General, reported by otherUser), closed (the reopen
 	// and follow-up rows), and one to link to.
 	tkIn, tkOut, tkClosed, tkLink uuid.UUID
+	// The requester-role OAuth client is its own account: the tickets it reported
+	// (an open one and a closed one), since it is not the seeded requester.
+	tkSvc, tkSvcClosed uuid.UUID
 
 	guestTicket uuid.UUID
 	guestToken  string
@@ -169,6 +172,18 @@ type parityFixture struct {
 }
 
 func idStr(id uuid.UUID) string { return id.String() }
+
+// file files a ticket for a reporter and returns its id.
+func (fx *parityFixture) file(t *testing.T, h *harness, subject string, reporter uuid.UUID, cat uuid.UUID, typ, item *uuid.UUID) uuid.UUID {
+	t.Helper()
+	tk, err := h.ticketSvc.Create(context.Background(), ticket.CreateInput{
+		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+		Subject: subject, Description: "parity fixture", CategoryID: cat, TypeID: typ, ItemID: item,
+		ReporterUserID: &reporter,
+	})
+	require.NoError(t, err)
+	return tk.ID
+}
 
 func newParityFixture(t *testing.T, h *harness) *parityFixture {
 	t.Helper()
@@ -196,13 +211,7 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 	require.NoError(t, err)
 
 	file := func(subject string, reporter uuid.UUID, cat uuid.UUID, typ, item *uuid.UUID) uuid.UUID {
-		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{
-			DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-			Subject: subject, Description: "parity fixture", CategoryID: cat, TypeID: typ, ItemID: item,
-			ReporterUserID: &reporter,
-		})
-		require.NoError(t, err)
-		return tk.ID
+		return fx.file(t, h, subject, reporter, cat, typ, item)
 	}
 	fx.tkIn = file("Dock dead", h.userID, tree.cat, idp(tree.typ), idp(tree.item))
 	fx.tkOut = file("Not the staff member's business", fx.otherUser.ID, h.catID, nil, nil)
@@ -421,6 +430,9 @@ func (e *parityEnv) mint(c parityCaller) func(*http.Request) {
 		e.owner[c.ID] = sc.UserID
 		if c.Role == user.RoleUser {
 			require.NoError(t, h.userSvc.SetRole(ctx, sc.UserID, user.RoleUser, nil))
+			e.fx.tkSvc = e.fx.file(t, h, "Reported by the client", sc.UserID, e.fx.tree.cat, idp(e.fx.tree.typ), nil)
+			e.fx.tkSvcClosed = e.fx.file(t, h, "Reported by the client, closed", sc.UserID, e.fx.tree.cat, idp(e.fx.tree.typ), nil)
+			require.NoError(t, h.ticketSvc.Close(ctx, e.fx.tkSvcClosed, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
 		} else {
 			require.NoError(t, h.groupSvc.AddMember(ctx, e.fx.g1, sc.UserID))
 			e.fx.clientRow = sc.ID

@@ -195,10 +195,11 @@ func TestParityDiff(t *testing.T) {
 	require.Contains(t, gone[0], "GET /b")
 }
 
-func TestParityUpdateFlagsAreRegistered(t *testing.T) {
-	// The procedure in CONTRIBUTING.md names these two spellings.
+func TestParityUpdateFlagIsRegistered(t *testing.T) {
+	// The procedure in CONTRIBUTING.md names this spelling. There is no
+	// -parity.full: the whole cross product is what runs (R.15, the spike).
 	require.NotNil(t, goflag.Lookup("update-parity"))
-	require.NotNil(t, goflag.Lookup("parity.full"))
+	require.Nil(t, goflag.Lookup("parity.full"))
 }
 
 func TestParityGolden_AFailedWriteLeavesNoTempFile(t *testing.T) {
