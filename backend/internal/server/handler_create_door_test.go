@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -10,10 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
+	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
 // H3.10, WP-D1: POST /tickets is parse + the create door + respond. What the
@@ -117,12 +120,16 @@ func TestCreate_RequesterItemWarningWhileItemsOff(t *testing.T) {
 	require.Equal(t, tree.typ.String(), *got.TypeID)
 	require.Nil(t, got.ItemID)
 	require.Equal(t, []wireWarning{{Field: "item_id", Reason: "not_offered"}}, warningsOf(t, body))
+	// The answer hides item_id from a requester whatever was stored, so the row
+	// is what says the item was not filed.
+	requireNoStoredItem(t, h, got.ID)
 
 	// a made-up item id is not looked at: it is warned, as it was dropped
 	code, body = requesterCreate(t, h, map[string]any{
 		"category_id": tree.cat.String(), "type_id": tree.typ.String(), "item_id": uuid.NewString()})
 	require.Equal(t, http.StatusCreated, code, string(body))
 	require.Equal(t, []wireWarning{{Field: "item_id", Reason: "not_offered"}}, warningsOf(t, body))
+	requireNoStoredItem(t, h, parseCreated(t, body).ID)
 
 	// no item sent: nothing to say
 	code, body = requesterCreate(t, h, map[string]any{"category_id": tree.cat.String(), "type_id": tree.typ.String()})
@@ -136,6 +143,15 @@ func TestCreate_RequesterItemWarningWhileItemsOff(t *testing.T) {
 	require.Equal(t, http.StatusCreated, code, string(body))
 	require.NotNil(t, parseCreated(t, body).ItemID)
 	require.NotContains(t, keysOfBody(t, body), "warnings")
+}
+
+func requireNoStoredItem(t *testing.T, h *harness, id string) {
+	t.Helper()
+	tid, err := uuid.Parse(id)
+	require.NoError(t, err)
+	stored, err := h.ticketSvc.GetByID(context.Background(), tid)
+	require.NoError(t, err)
+	require.Nil(t, stored.ItemID, "the item was warned about and not filed")
 }
 
 // Staff take any level, so an item is never a warning for them.
@@ -310,7 +326,10 @@ func TestCreate_ClassificationWordsAreKept(t *testing.T) {
 
 // MCP-PARITY F11: the answer to a create is the ticket as the routing left it,
 // from the door itself, so every surface that files through it carries the
-// assignee.
+// assignee. This pins the outcome and not a statement: tickets.Create returns
+// the routed ticket already, so the door does not read it back, and nothing
+// here fails if somebody adds a read; it fails if the answer stops carrying
+// the assignee.
 func TestCreate_ReadBackCarriesRoutedAssignee(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -350,23 +369,68 @@ func TestCreate_ReadBackCarriesRoutedAssignee(t *testing.T) {
 	require.Contains(t, m, "warnings")
 }
 
-// The door's order: ShapeCreate first, then who is asking. A viewer with no
-// person behind it is refused after the shape, before any lookup.
+// The door's order: ShapeCreate first, then who is asking, then the
+// classification and the custom fields. A viewer with no person behind it is
+// refused after the shape (the shape's refusals are the same for everyone) and
+// before any lookup.
 func TestCreate_DoorRefusesInOrder(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
 	req := ticket.CreateRequest{Subject: "s", DescriptionFormat: ticket.TextFormatPlain, CategoryID: h.catID}
+	noPerson := viewer.Viewer{Kind: viewer.Staff, Machine: true, Via: viewer.ViaAPI}
 
 	// no capability: the capability refusal, though there is no identity either
 	_, err := h.srv.CreateTicket(ctx, viewer.Viewer{}, req)
-	require.Error(t, err)
-	require.ErrorContains(t, err, "forbidden")
+	require.ErrorIs(t, err, capability.ErrForbidden)
+	require.NotErrorIs(t, err, server.ErrNoUserIdentity)
 
 	// a staff viewer with no user: the identity refusal, with its own code
-	_, err = h.srv.CreateTicket(ctx, viewer.Viewer{Kind: viewer.Staff, Machine: true, Via: viewer.ViaAPI}, req)
-	require.Error(t, err)
-	require.ErrorContains(t, err, "no user identity")
+	_, err = h.srv.CreateTicket(ctx, noPerson, req)
+	require.ErrorIs(t, err, server.ErrNoUserIdentity)
+
+	// the shape comes before the identity: a blank subject is the answer
+	blank := req
+	blank.Subject = " "
+	_, err = h.srv.CreateTicket(ctx, noPerson, blank)
+	require.ErrorIs(t, err, ticket.ErrValidation)
+	require.ErrorContains(t, err, "subject is required")
+	require.NotErrorIs(t, err, server.ErrNoUserIdentity)
+
+	// and the identity comes before the custom fields: a category with a
+	// required field, nothing sent, is the identity refusal
+	cat, err := h.categorySvc.CreateCategory(ctx, "Needs a serial", 81)
+	require.NoError(t, err)
+	serial := h.mkField(t, "Serial", customfield.FieldTypeText, nil, 1)
+	_, err = h.customFieldSvc.Attach(ctx, customfield.Assignment{
+		FieldDefID: serial.ID, ScopeType: customfield.CategoryScope, ScopeID: cat.ID, VisibleOnNew: true, RequiredOnNew: true,
+	}, nil)
+	require.NoError(t, err)
+	needs := req
+	needs.CategoryID = cat.ID
+	_, err = h.srv.CreateTicket(ctx, noPerson, needs)
+	require.ErrorIs(t, err, server.ErrNoUserIdentity)
+	// with a person, the same request is the required-field refusal
+	sv, err := h.srv.ViewerOf(ctx, actorOf(user.RoleStaff, h.staffID))
+	require.NoError(t, err)
+	_, err = h.srv.CreateTicket(ctx, sv, needs)
+	require.ErrorIs(t, err, customfield.ErrValidation)
+}
+
+// The door's own refusals carry their words (the Refusal contract MCP reads),
+// so a surface that is not REST says them as they are.
+func TestCreate_DoorRefusalsCarryTheirWords(t *testing.T) {
+	for name, err := range map[string]error{
+		"no identity":      server.ErrNoUserIdentity,
+		"filed incomplete": &server.FiledIncompleteError{Tracking: "GHD-2026-000007"},
+	} {
+		var r interface{ Refusal() string }
+		require.True(t, errors.As(err, &r), name)
+		require.Equal(t, err.Error(), r.Refusal(), name)
+	}
+	require.Contains(t, (&server.FiledIncompleteError{Tracking: "GHD-2026-000007"}).Refusal(), "GHD-2026-000007",
+		"the words name the ticket so that nobody files it twice")
+	require.Contains(t, server.ErrNoUserIdentity.Error(), "no user identity")
 }
 
 // A machine credential cannot name a channel: 400, in its own words (DC5). A
