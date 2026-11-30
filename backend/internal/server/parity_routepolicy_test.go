@@ -140,7 +140,7 @@ func (w rpWant) String() string {
 	case w.Any401:
 		return "401"
 	}
-	return "none of 401, 403:forbidden-by-role, 403:insufficient_scope, 403:session_required"
+	return "an answer that is none of the router's refusals (401, 403 insufficient_scope, 403 session_required, a 5xx)"
 }
 
 // holds reports whether the answer is one the want allows.
@@ -198,6 +198,13 @@ func rpGroupScope(key string) (auth.Scope, bool) {
 		action = auth.ActionRead
 	}
 	return auth.Scope{Resource: resource, Action: action}, true
+}
+
+func rpScopeWords(s auth.Scope, has bool) string {
+	if !has {
+		return "none"
+	}
+	return s.String()
 }
 
 // rpMintable reports whether a scope can be put on a credential through the
@@ -362,7 +369,6 @@ type rpRun struct {
 	extras  []parityCaller    // the callers this check adds (rpExtras)
 	own     map[string]string // an extra's own ticket, by caller id
 	rows    []server.RoutePolicyRow
-	asked   int
 }
 
 // rpAsk sends the key to the caller, between a savepoint and its rollback, and
@@ -371,7 +377,7 @@ type rpRun struct {
 // so a want that says Reaches is asked only of a key the harness sends; a want
 // that is a refusal is asked of every key, because the router refuses before
 // the handler (that is what is being held).
-func (r *rpRun) ask(c parityCaller, key string, edit func(*parityReq)) (rpAnswer, bool) {
+func (r *rpRun) ask(c parityCaller, key string, edit func(*parityReq)) rpAnswer {
 	r.e.t.Helper()
 	pr := parityBuild(key, c, r.e.fx)
 	if own, ok := r.own[c.ID]; ok {
@@ -385,8 +391,7 @@ func (r *rpRun) ask(c parityCaller, key string, edit func(*parityReq)) (rpAnswer
 	var res parityResult
 	r.e.savepointed(func() { res = r.e.send(c, pr) })
 	r.e.undoDisk()
-	r.asked++
-	return rpAnswer{res.Status, parityErrorCode(res.Body)}, true
+	return rpAnswer{res.Status, parityErrorCode(res.Body)}
 }
 
 func (r *rpRun) sent(key string) bool { _, skipped := harnessSkips[key]; return !skipped }
@@ -402,6 +407,7 @@ func parityRoutePolicyDynamic(t *testing.T) {
 	}
 	require.Equal(t, 35, len(r.callers), "the machine callers of the harness")
 	r.addExtras(t)
+	before := e.rowCounts()
 
 	t.Run("session_rows_first_refusal", func(t *testing.T) { r.sessionRows(t) })
 	t.Run("machine_rows_scopes", func(t *testing.T) { r.machineRows(t) })
@@ -409,6 +415,10 @@ func parityRoutePolicyDynamic(t *testing.T) {
 	t.Run("me_is_machine_readable", func(t *testing.T) { r.meReadable(t) })
 	t.Run("declared_orders", func(t *testing.T) { r.declaredOrders(t) })
 	t.Run("step_up", func(t *testing.T) { r.stepUp(t) })
+
+	// No request left a row behind or a file on disk: every one ran in a savepoint.
+	require.Equal(t, before, e.rowCounts(), "a request of the route-policy check left rows behind")
+	require.Equal(t, e.disk.state, e.disk.read(t), "a request of the route-policy check left the attachments directory changed")
 }
 
 // The callers this check adds to the harness's, each for one question the
@@ -440,10 +450,9 @@ func (r *rpRun) addExtras(t *testing.T) {
 	r.own[c.ID] = idStr(e.fx.file(t, h, "Reported by rp:user_read", sc.UserID, e.fx.tree.cat, idp(e.fx.tree.typ), nil))
 	r.extras = append(r.extras, c)
 
-	// A staff OAuth client holding one scope the harness's `oauth` holds as well as
-	// three others: the rows whose OAuthScopes it does not cover are the ones this
-	// reads insufficient_scope on, and `oauth` (which holds every scope an OAuth
-	// client of staff may have) never does.
+	// A staff OAuth client holding groups:read alone: the rows whose OAuthScopes
+	// it does not cover are the ones it reads insufficient_scope on, and `oauth`
+	// (which holds every scope an OAuth client of staff may be given) never does.
 	gc := h.newServiceClient(t, "parity rp oauth_groups", "groups:read")
 	g := parityCaller{ID: "rp:oauth_groups", Persona: capability.Staff, Machine: true, Kind: "oauth", Role: user.RoleStaff, Scopes: []string{"groups:read"}}
 	e.cred[g.ID] = func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+gc.Token) }
@@ -487,7 +496,7 @@ func (r *rpRun) sessionRows(t *testing.T) {
 		sessionRows++
 		reached[row.Key] += 0
 		for _, c := range r.all() {
-			got, _ := r.ask(c, row.Key, nil)
+			got := r.ask(c, row.Key, nil)
 			want := rpSessionWant(c, row)
 			if got == rpSessionRequired {
 				if strings.HasPrefix(c.ID, "rp:") {
@@ -510,17 +519,24 @@ func (r *rpRun) sessionRows(t *testing.T) {
 		reachable := !has || rpMintable(scope)
 		switch n := reached[row.Key]; {
 		case reachable && n == 0:
-			bad = append(bad, fmt.Sprintf("%s: no machine caller reaches 403 session_required (its group scope %s can be minted)", row.Key, scope))
+			bad = append(bad, fmt.Sprintf("%s: no machine caller reaches 403 session_required (its group scope, %s, can be minted)", row.Key, rpScopeWords(scope, has)))
 		case !reachable && n > 0:
-			bad = append(bad, fmt.Sprintf("%s: %d callers reach 403 session_required and its group scope %s cannot be minted", row.Key, n, scope))
+			bad = append(bad, fmt.Sprintf("%s: %d callers reach 403 session_required and its group scope, %s, cannot be minted", row.Key, n, rpScopeWords(scope, has)))
 		case !reachable && reachedExtra[row.Key] == 0:
-			bad = append(bad, fmt.Sprintf("%s: not even a stored key holding %s reaches 403 session_required", row.Key, scope))
+			bad = append(bad, fmt.Sprintf("%s: not even a stored key holding %s reaches 403 session_required", row.Key, rpScopeWords(scope, has)))
 		}
 	}
 	sort.Strings(bad)
 	for _, b := range bad {
 		t.Error(b)
 	}
+	var unreachable []string
+	for _, row := range r.rows {
+		if scope, has := rpGroupScope(row.Key); row.Class == "session" && has && !rpMintable(scope) {
+			unreachable = append(unreachable, row.Key)
+		}
+	}
+	t.Logf("%d session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", len(unreachable), strings.Join(unreachable, ", "))
 	t.Logf("%d session rows x %d machine callers = %d requests", sessionRows, len(r.all()), sessionRows*len(r.all()))
 }
 
@@ -541,7 +557,7 @@ func (r *rpRun) machineRows(t *testing.T) {
 			if want.Reaches && !r.sent(row.Key) {
 				continue
 			}
-			got, _ := r.ask(c, row.Key, nil)
+			got := r.ask(c, row.Key, nil)
 			n++
 			if !want.holds(got) {
 				bad = append(bad, fmt.Sprintf("%s on %s answered %s, want %s (%s)", c.ID, row.Key, got, want, want.Why))
@@ -577,7 +593,7 @@ func (r *rpRun) keysWithNoScope(t *testing.T) {
 			if c.Persona == capability.Staff && !rpAdmits(capability.Staff, row.Key) && !rpHandlerRefuses[row.Key] {
 				want = rpForbidden // the role is asked first: the router does not admit staff here
 			}
-			got, _ := r.ask(c, row.Key, nil)
+			got := r.ask(c, row.Key, nil)
 			n++
 			if got != want {
 				bad = append(bad, fmt.Sprintf("%s on %s (KeyScopes %v) answered %s, want %s", id, row.Key, row.KeyScopes, got, want))
@@ -607,7 +623,7 @@ func (r *rpRun) meReadable(t *testing.T) {
 	require.Empty(t, me.OAuthScopes)
 	var bad []string
 	for _, c := range r.all() {
-		got, _ := r.ask(c, me.Key, nil)
+		got := r.ask(c, me.Key, nil)
 		switch {
 		case c.Kind == "disabled_key" || c.Kind == "demoted_key":
 			if got.Status != http.StatusUnauthorized {
@@ -631,7 +647,7 @@ func (r *rpRun) declaredOrders(t *testing.T) {
 	ask := func(id, key string) rpAnswer {
 		c, ok := r.caller(id)
 		require.True(t, ok, id)
-		a, _ := r.ask(c, key, nil)
+		a := r.ask(c, key, nil)
 		return a
 	}
 	// A requester's integration reads the scope before the staff group's role
@@ -719,11 +735,11 @@ func (r *rpRun) stepUp(t *testing.T) {
 		if (row.Class != "session" && row.Class != "machine") || !r.sent(row.Key) {
 			continue
 		}
-		got, _ := r.ask(stale, row.Key, nil)
+		got := r.ask(stale, row.Key, nil)
 		if want := row.StepUp == "always"; (got == rpReauthRequired) != want {
 			bad = append(bad, fmt.Sprintf("admin_stale on %s (step-up %s) answered %s, want reauth_required: %v", row.Key, row.StepUp, got, want))
 		}
-		if got, _ := r.ask(fresh, row.Key, nil); got == rpReauthRequired {
+		if got := r.ask(fresh, row.Key, nil); got == rpReauthRequired {
 			bad = append(bad, fmt.Sprintf("a fresh administrator session on %s (step-up %s) was told reauth_required", row.Key, row.StepUp))
 		}
 	}
@@ -760,12 +776,12 @@ func (r *rpRun) stepUp(t *testing.T) {
 	for _, b := range bodies {
 		seen[b.key] = true
 		edit := func(pr *parityReq) { pr.Body, pr.Raw, pr.ContentType = b.body, nil, "" }
-		got, _ := r.ask(stale, b.key, edit)
+		got := r.ask(stale, b.key, edit)
 		if (got == rpReauthRequired) != b.needs {
 			t.Errorf("admin_stale on %s with a body %s answered %s, want reauth_required: %v", b.key, b.name, got, b.needs)
 		}
 		if b.fresh {
-			if got, _ := r.ask(fresh, b.key, edit); got == rpReauthRequired {
+			if got := r.ask(fresh, b.key, edit); got == rpReauthRequired {
 				t.Errorf("a fresh administrator on %s with a body %s was told reauth_required", b.key, b.name)
 			}
 		}
