@@ -1,0 +1,567 @@
+package server_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+)
+
+// The parity matrix's harness (DESIGN H5.3, H5.4; contract R.15). The matrix
+// sends every caller every route the capability table names, in the profile that
+// flips the settings the route is gated on, and records the class of the answer
+// and the keys of the body in a golden; a leak guard then holds the golden to the
+// table. This file is the core: the caller table, the fixture and its canaries,
+// the savepoint runner and the profile switch. The classifier, the key extractor
+// and the golden's file format are parity_golden_test.go; the request each route
+// is sent is parity_bodies_test.go.
+//
+// Everything runs on one shared transaction (newHarness). Each row is run
+// between SAVEPOINT and ROLLBACK TO SAVEPOINT on it, so a route that writes
+// cannot change what the next row sees, and a statement that fails inside one
+// cannot poison the rows after it.
+
+// The canaries the fixture plants. A caller that may not see one must not be
+// sent it, by any key of any body (TestParityMatrix_NoCanaryInForbiddenBody,
+// step 2d). The out-of-scope ticket's id is the sixth, and is the fixture's.
+const (
+	canaryHidden = "CANARY-HIDDEN-7f3" // a value on a field only the item level supplies
+	canaryNote   = "CANARY-NOTE-91a"   // an internal note
+	canaryPerson = "Canary Otherperson"
+	canaryItem   = "CANARY-ITEM-2c" // an item's name, seen only where Items is on
+	canaryHook   = "CANARY-HOOK-5d" // a webhook URL's path, read only by a session
+)
+
+// ---- The callers ------------------------------------------------------------
+
+// parityCaller is one column of the matrix: who sends the request, as which
+// persona the capability table reads it, and how its credential is made.
+type parityCaller struct {
+	ID string
+	// Persona is the column of the capability table the caller's cells are read
+	// from; Machine says it is an API key or an OAuth token (a session is not).
+	Persona capability.Persona
+	Machine bool
+	// Kind says how the credential is made (parityMint): none, guest, session,
+	// stale_session, half_session, key, oauth, disabled_key, demoted_key.
+	Kind string
+	// Role is the account a key or an OAuth client acts as; Scopes what it holds.
+	Role   user.Role
+	Scopes []string
+	// Out sends the caller to the out-of-scope ticket (staff@out).
+	Out bool
+	// How is the line the callers' documentation prints.
+	How string
+}
+
+// parityCallers is the 43 callers, in a fixed order (DESIGN H5.3). req_oauth is
+// H6's: its connection tokens come with H6's own rows.
+func parityCallers() []parityCaller {
+	cs := []parityCaller{
+		{ID: "anon", Persona: capability.Anonymous, Kind: "none", How: "no credential"},
+		{ID: "guest", Persona: capability.Guest, Kind: "guest", How: "the Authorization: Guest header of the fixture's guest ticket"},
+		{ID: "req", Persona: capability.Requester, Kind: "session", Role: user.RoleUser, How: "a session of the seeded requester (h.asRequester)"},
+		{ID: "oauth_user_role", Persona: capability.Requester, Machine: true, Kind: "oauth", Role: user.RoleUser,
+			Scopes: []string{"tickets:read", "tickets:write"}, How: "an OAuth client whose service user has the user role"},
+
+		{ID: "staff", Persona: capability.Staff, Kind: "session", Role: user.RoleStaff, How: "a session of the seeded staff member, who is in the in-scope group"},
+		{ID: "staff@out", Persona: capability.Staff, Kind: "session", Role: user.RoleStaff, Out: true, How: "the staff session, sent to the out-of-scope ticket"},
+	}
+	for _, s := range []string{"tickets:read", "tickets:write", "groups:read", "requester_search:read"} {
+		cs = append(cs, parityCaller{ID: "staff_key:" + s, Persona: capability.Staff, Machine: true, Kind: "key", Role: user.RoleStaff,
+			Scopes: []string{s}, How: "a staff member's API key holding only " + s})
+	}
+	cs = append(cs,
+		parityCaller{ID: "staff_key:none", Persona: capability.Staff, Machine: true, Kind: "key", Role: user.RoleStaff,
+			Scopes: []string{}, How: "a staff member's API key holding no scope (written to the store directly: creation refuses it)"},
+		parityCaller{ID: "staff_key:wildcard", Persona: capability.Staff, Machine: true, Kind: "key", Role: user.RoleStaff,
+			Scopes: []string{"*"}, How: `a staff member's API key holding {"*"}, which is no scope`},
+		parityCaller{ID: "staff_key:malformed", Persona: capability.Staff, Machine: true, Kind: "key", Role: user.RoleStaff,
+			Scopes: []string{"tickets", "tickets:", ":read", "tickets:*"}, How: "a staff member's API key whose scopes are not scopes"},
+
+		parityCaller{ID: "oauth", Persona: capability.Staff, Machine: true, Kind: "oauth", Role: user.RoleStaff,
+			Scopes: []string{"tickets:read", "tickets:write", "groups:read", "requester_search:read"},
+			How:    "an OAuth client whose service user is staff, in the in-scope group (h.oauthToken)"},
+
+		parityCaller{ID: "admin", Persona: capability.Admin, Kind: "session", Role: user.RoleAdmin, How: "a session of the seeded administrator"},
+	)
+	for _, s := range auth.All() {
+		cs = append(cs, parityCaller{ID: "admin_key:" + s.String(), Persona: capability.Admin, Machine: true, Kind: "key", Role: user.RoleAdmin,
+			Scopes: []string{s.String()}, How: "the administrator's API key holding only " + s.String()})
+	}
+	cs = append(cs,
+		parityCaller{ID: "admin_key:none", Persona: capability.Admin, Machine: true, Kind: "key", Role: user.RoleAdmin,
+			Scopes: []string{}, How: "the administrator's API key holding no scope"},
+		parityCaller{ID: "admin_stale", Persona: capability.Admin, Kind: "stale_session", Role: user.RoleAdmin,
+			How: "an administrator's session whose proof is twenty minutes old (h.staleSessionFor)"},
+
+		parityCaller{ID: "half", Persona: capability.Requester, Kind: "half_session", Role: user.RoleAdmin,
+			How: "an administrator's session that owes the second factor (MFAPassed false)"},
+		parityCaller{ID: "disabled_owner_key", Persona: capability.Staff, Machine: true, Kind: "disabled_key", Role: user.RoleStaff,
+			Scopes: []string{"tickets:read"}, How: "a staff key whose owner was disabled with userSvc.Disable: the key is deleted with it, so 401"},
+		parityCaller{ID: "demoted_owner_key", Persona: capability.Staff, Machine: true, Kind: "demoted_key", Role: user.RoleStaff,
+			Scopes: []string{"tickets:read"}, How: "a staff key whose owner was demoted to the user role with userSvc.SetRole: deleted, so 401"},
+		parityCaller{ID: "demoted_admin_key", Persona: capability.Staff, Machine: true, Kind: "demoted_admin_key", Role: user.RoleAdmin,
+			Scopes: []string{"tickets:read"}, How: "an administrator's tickets:read key after SetRole(staff): it survives and answers as staff (DC12)"},
+	)
+	return cs
+}
+
+// parityCaller is found by its id.
+func parityCallerByID(id string) (parityCaller, bool) {
+	for _, c := range parityCallers() {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return parityCaller{}, false
+}
+
+// ---- The fixture ------------------------------------------------------------
+
+// parityFixture is what the requests are about. It is built once, on the harness
+// transaction, before any row runs; a row that deletes any of it is rolled back.
+type parityFixture struct {
+	tree choiceTree // Hardware > Laptop > the canary item; Software; retired entries
+
+	g1, g2    uuid.UUID // g1: the staff member and the staff OAuth client, covering Hardware; g2: nobody
+	otherUser user.User // Canary Otherperson, a requester who reported the out-of-scope ticket
+
+	// The tickets: in scope (reported by the seeded requester, Hardware), out of
+	// scope (Software-less General, reported by otherUser), closed (the reopen
+	// and follow-up rows), and one to link to.
+	tkIn, tkOut, tkClosed, tkLink uuid.UUID
+
+	guestTicket uuid.UUID
+	guestToken  string
+
+	attach                          uuid.UUID // an attachment on tkIn
+	itemField, typeField, catFld    customfield.FieldDef
+	catAssign, typAssign, itmAssign uuid.UUID // the three assignments of the fields above
+	hook                            uuid.UUID // a webhook whose URL carries canaryHook
+	tag, canned, sla, status        uuid.UUID
+	keyID                           uuid.UUID // an API key the administrator may revoke
+	clientRow                       uuid.UUID // an OAuth client row
+	statusNext                      uuid.UUID // a status the in-scope ticket may move to
+	template                        string    // the name of an email template
+	reqID, staffID, adminID         uuid.UUID // the seeded accounts
+}
+
+func idStr(id uuid.UUID) string { return id.String() }
+
+func newParityFixture(t *testing.T, h *harness) *parityFixture {
+	t.Helper()
+	ctx := context.Background()
+	fx := &parityFixture{tree: buildChoiceTree(t, h), reqID: h.userID, staffID: h.staffID, adminID: h.adminID}
+	tree := fx.tree
+
+	// The item's name is the canary; the field only it supplies holds another.
+	item, err := h.categorySvc.GetItem(ctx, tree.item)
+	require.NoError(t, err)
+	item.Name = canaryItem
+	require.NoError(t, h.categorySvc.UpdateItem(ctx, item))
+
+	g1, err := h.groupSvc.Create(ctx, "Parity in scope", "")
+	require.NoError(t, err)
+	require.NoError(t, h.groupSvc.AddMember(ctx, g1.ID, h.staffID))
+	require.NoError(t, h.groupSvc.AddScope(ctx, group.GroupScope{GroupID: g1.ID, CategoryID: tree.cat}))
+	g2, err := h.groupSvc.Create(ctx, "Parity out of scope", "")
+	require.NoError(t, err)
+	fx.g1, fx.g2 = g1.ID, g2.ID
+
+	fx.otherUser, err = h.userSvc.Create(ctx, user.CreateUserInput{
+		Email: "otherperson@test.local", DisplayName: canaryPerson, Role: user.RoleUser, Password: "password",
+	})
+	require.NoError(t, err)
+
+	file := func(subject string, reporter uuid.UUID, cat uuid.UUID, typ, item *uuid.UUID) uuid.UUID {
+		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{
+			DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+			Subject: subject, Description: "parity fixture", CategoryID: cat, TypeID: typ, ItemID: item,
+			ReporterUserID: &reporter,
+		})
+		require.NoError(t, err)
+		return tk.ID
+	}
+	fx.tkIn = file("Dock dead", h.userID, tree.cat, idp(tree.typ), idp(tree.item))
+	fx.tkOut = file("Not the staff member's business", fx.otherUser.ID, h.catID, nil, nil)
+	fx.tkClosed = file("Closed already", h.userID, tree.cat, idp(tree.typ), nil)
+	fx.tkLink = file("A ticket to link to", h.userID, tree.cat, idp(tree.typ), nil)
+	require.NoError(t, h.ticketSvc.Close(ctx, fx.tkClosed, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
+
+	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
+	_, err = h.ticketSvc.AddReply(ctx, fx.tkIn, canaryNote, ticket.TextFormatPlain, true, false, "", staff, 0, uuid.Nil)
+	require.NoError(t, err)
+
+	// The field only the item level supplies holds the hidden canary: a requester
+	// with Items off is not to read its name or its value (#711).
+	fx.catFld = h.mkField(t, "Parity category field", customfield.FieldTypeText, nil, 1)
+	fx.typeField = h.mkField(t, "Parity type field", customfield.FieldTypeText, nil, 2)
+	fx.itemField = h.mkField(t, "Parity item field", customfield.FieldTypeText, nil, 3)
+	mkAssign := func(def customfield.FieldDef, scope customfield.ScopeType, id uuid.UUID) uuid.UUID {
+		a, err := h.customFieldSvc.CreateAssignment(ctx, def.ID, scope, id, 1, true, false, nil)
+		require.NoError(t, err)
+		return a.ID
+	}
+	fx.catAssign = mkAssign(fx.catFld, customfield.CategoryScope, tree.cat)
+	fx.typAssign = mkAssign(fx.typeField, customfield.TypeScope, tree.typ)
+	fx.itmAssign = mkAssign(fx.itemField, customfield.ItemScope, tree.item)
+	require.NoError(t, h.customFieldSvc.WriteValues(ctx, fx.tkIn, map[uuid.UUID]string{
+		fx.itemField.ID: canaryHidden, fx.typeField.ID: "T-1",
+	}))
+
+	up := uploadAttachmentAs(t, h, h.apiKey, idStr(fx.tkIn), "notes.txt", []byte("parity attachment"))
+	var att struct {
+		ID uuid.UUID `json:"id"`
+	}
+	require.Equal(t, http.StatusCreated, up.StatusCode)
+	require.NoError(t, json.NewDecoder(up.Body).Decode(&att))
+	up.Body.Close()
+	fx.attach = att.ID
+
+	// A link, so that deleting one has something to delete.
+	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+idStr(fx.tkIn)+"/links",
+		map[string]any{"target_id": idStr(fx.tkLink), "link_type": "related_to"})
+	res.Body.Close()
+	require.Less(t, res.StatusCode, 300)
+
+	guestEmail := "guest@test.local"
+	gt, err := h.ticketSvc.Create(ctx, ticket.CreateInput{
+		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+		Subject: "Printer jammed", Description: "again", CategoryID: h.catID,
+		GuestEmail: &guestEmail, GuestName: "Ada",
+	})
+	require.NoError(t, err)
+	fx.guestTicket = gt.ID
+	fx.guestToken, err = h.ticketSvc.IssueGuestToken(ctx, gt.ID)
+	require.NoError(t, err)
+
+	fx.hook = h.seedHookWithURL(t, "https://8.8.8.8/"+canaryHook, nil)
+
+	// What the admin routes name, made through the API as the administrator does.
+	create := func(path string, body any) uuid.UUID {
+		res := h.doSession(t, h.session(t, asAdmin), http.MethodPost, path, body)
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		require.Less(t, res.StatusCode, 300, "%s: %s", path, raw)
+		var out struct {
+			ID uuid.UUID `json:"id"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &out), string(raw))
+		return out.ID
+	}
+	fx.tag = create("/api/v1/admin/tags", map[string]any{"name": "parity-tag"})
+	fx.canned = create("/api/v1/admin/canned-responses", map[string]any{"name": "Parity reply", "body": "Hello"})
+	fx.sla = create("/api/v1/admin/sla/policies", map[string]any{"name": "Parity SLA", "response_target_min": 60, "resolution_target_min": 480})
+	fx.status = create("/api/v1/admin/statuses", map[string]any{"name": "Parity status", "color": "#112233"})
+
+	key, err := h.authStore.GetByHash(ctx, auth.HashToken(h.apiKey))
+	require.NoError(t, err)
+	fx.keyID = key.ID
+
+	// A status the open ticket may move to: the first that is neither the one it
+	// is in nor a closing one, in the order the API lists them.
+	res = h.doAsAdmin(t, http.MethodGet, "/api/v1/statuses", nil)
+	var statuses []struct {
+		ID   uuid.UUID `json:"id"`
+		Name string    `json:"name"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&statuses))
+	res.Body.Close()
+	for _, s := range statuses {
+		if n := strings.ToLower(s.Name); strings.Contains(n, "progress") {
+			fx.statusNext = s.ID
+		}
+	}
+	require.NotEqual(t, uuid.Nil, fx.statusNext, "no in-progress status among %v", statuses)
+
+	res = h.doSession(t, h.session(t, asAdmin), http.MethodGet, "/api/v1/admin/email-templates", nil)
+	var templates struct {
+		Templates []struct {
+			Name string `json:"name"`
+		} `json:"templates"`
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if json.Unmarshal(raw, &templates) != nil || len(templates.Templates) == 0 {
+		var flat []struct {
+			Name string `json:"name"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &flat), string(raw))
+		require.NotEmpty(t, flat)
+		fx.template = flat[0].Name
+	} else {
+		fx.template = templates.Templates[0].Name
+	}
+	return fx
+}
+
+// ---- The environment --------------------------------------------------------
+
+// parityTiming is what the runner spent, for the spike and for the PR.
+type parityTiming struct {
+	Rows      int
+	Requests  time.Duration // inside h.srv.ServeHTTP
+	Savepoint time.Duration // the three statements around a row
+}
+
+// parityEnv is a harness with its fixture and one minted credential per caller.
+type parityEnv struct {
+	t     *testing.T
+	h     *harness
+	fx    *parityFixture
+	cred  map[string]func(*http.Request)
+	owner map[string]uuid.UUID // the account a caller's credential is of
+	spent parityTiming
+}
+
+// newParityEnv builds the harness, the fixture and the 43 credentials. It is the
+// one place the matrix pays for setup.
+func newParityEnv(t *testing.T) (*parityEnv, func()) {
+	t.Helper()
+	h, cleanup := newHarness(t)
+	// The request log is a line a row: ten thousand lines say nothing.
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e := &parityEnv{t: t, h: h, cred: map[string]func(*http.Request){}, owner: map[string]uuid.UUID{}}
+	e.fx = newParityFixture(t, h)
+	for _, c := range parityCallers() {
+		e.cred[c.ID] = e.mint(c)
+	}
+	return e, func() { slog.SetDefault(prev); cleanup() }
+}
+
+func (e *parityEnv) keyFor(owner uuid.UUID, role user.Role, scopes []string) string {
+	e.t.Helper()
+	raw, hashed, err := auth.GenerateToken()
+	require.NoError(e.t, err)
+	require.NoError(e.t, e.h.authStore.CreateAPIKey(context.Background(), auth.APIKey{
+		ID: uuid.New(), Name: "parity", HashedToken: hashed, UserID: owner, Scopes: scopes, CreatedAt: time.Now(),
+	}, role))
+	return raw
+}
+
+func (e *parityEnv) account(email string, role user.Role) user.User {
+	e.t.Helper()
+	u, err := e.h.userSvc.Create(context.Background(), user.CreateUserInput{Email: email, DisplayName: email, Role: role, Password: "password"})
+	require.NoError(e.t, err)
+	return u
+}
+
+// mint makes a caller's credential and returns what puts it on a request.
+func (e *parityEnv) mint(c parityCaller) func(*http.Request) {
+	t, h, ctx := e.t, e.h, context.Background()
+	sessionOf := func(id uuid.UUID, role user.Role, sd auth.SessionData) func(*http.Request) {
+		sd.UserID, sd.Role = id, role
+		cookie := h.sessionCookieFor(t, sd)
+		return func(r *http.Request) { r.Header.Set("Cookie", cookie) }
+	}
+	bearer := func(tok string) func(*http.Request) {
+		return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }
+	}
+	apiKey := func(raw string) func(*http.Request) {
+		return func(r *http.Request) { r.Header.Set("Authorization", "ApiKey "+raw) }
+	}
+	owner := map[user.Role]uuid.UUID{user.RoleStaff: h.staffID, user.RoleAdmin: h.adminID, user.RoleUser: h.userID}[c.Role]
+	e.owner[c.ID] = owner
+	switch c.Kind {
+	case "none":
+		return func(*http.Request) {}
+	case "guest":
+		return func(r *http.Request) { r.Header.Set("Authorization", "Guest "+e.fx.guestToken) }
+	case "session":
+		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: true})
+	case "stale_session":
+		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: true, ProvedAt: staleProof()})
+	case "half_session":
+		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: false})
+	case "key":
+		return apiKey(e.keyFor(owner, c.Role, c.Scopes))
+	case "oauth":
+		sc := h.newServiceClient(t, "parity "+c.ID, c.Scopes...)
+		e.owner[c.ID] = sc.UserID
+		if c.Role == user.RoleUser {
+			require.NoError(t, h.userSvc.SetRole(ctx, sc.UserID, user.RoleUser, nil))
+		} else {
+			require.NoError(t, h.groupSvc.AddMember(ctx, e.fx.g1, sc.UserID))
+			e.fx.clientRow = sc.ID
+		}
+		return bearer(sc.Token)
+	case "disabled_key":
+		u := e.account("disabled-owner@test.local", user.RoleStaff)
+		raw := e.keyFor(u.ID, user.RoleStaff, c.Scopes)
+		require.NoError(t, h.userSvc.Disable(ctx, u.ID, &h.adminID))
+		e.owner[c.ID] = u.ID
+		return apiKey(raw)
+	case "demoted_key":
+		u := e.account("demoted-owner@test.local", user.RoleStaff)
+		raw := e.keyFor(u.ID, user.RoleStaff, c.Scopes)
+		require.NoError(t, h.userSvc.SetRole(ctx, u.ID, user.RoleUser, &h.adminID))
+		e.owner[c.ID] = u.ID
+		return apiKey(raw)
+	case "demoted_admin_key":
+		u := e.account("demoted-admin@test.local", user.RoleAdmin)
+		raw := e.keyFor(u.ID, user.RoleAdmin, c.Scopes)
+		require.NoError(t, h.userSvc.SetRole(ctx, u.ID, user.RoleStaff, &h.adminID))
+		e.owner[c.ID] = u.ID
+		return apiKey(raw)
+	}
+	require.FailNow(t, "caller "+c.ID+" has a kind the harness cannot mint: "+c.Kind)
+	return nil
+}
+
+// ---- Rows -------------------------------------------------------------------
+
+// parityResult is what a request answered.
+type parityResult struct {
+	Status      int
+	ContentType string
+	Body        []byte
+}
+
+// send sends one request as the caller. A request that is nil is not sent.
+func (e *parityEnv) send(c parityCaller, pr parityReq) parityResult {
+	var rd io.Reader
+	switch {
+	case pr.Raw != nil:
+		rd = strings.NewReader(string(pr.Raw))
+	case pr.Body != nil:
+		raw, err := json.Marshal(pr.Body)
+		require.NoError(e.t, err)
+		rd = strings.NewReader(string(raw))
+	}
+	req := httptest.NewRequest(pr.Method, pr.Path, rd)
+	switch {
+	case pr.ContentType != "":
+		req.Header.Set("Content-Type", pr.ContentType)
+	case pr.Body != nil:
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range pr.Header {
+		req.Header.Set(k, v)
+	}
+	e.cred[c.ID](req)
+	rr := httptest.NewRecorder()
+	start := time.Now()
+	e.h.srv.ServeHTTP(rr, req)
+	e.spent.Requests += time.Since(start)
+	return parityResult{Status: rr.Code, ContentType: rr.Header().Get("Content-Type"), Body: rr.Body.Bytes()}
+}
+
+// savepointed runs fn between SAVEPOINT and ROLLBACK TO SAVEPOINT on the harness
+// transaction, so nothing fn does to the database is there afterwards (and a
+// statement of fn's that failed cannot poison what comes after it).
+//
+// What it cannot undo is what a route leaves outside the transaction: a file in
+// the attachments directory (uploads: the file is orphaned and nothing refers to
+// it, and the directory is the test's own and goes with it) and an in-memory
+// reservation (the SSE stream count, released when the stream closes; no REST
+// route is one). TestParityHarness_NothingEscapesTheSavepoint holds the database
+// half to every table.
+func (e *parityEnv) savepointed(fn func()) {
+	e.t.Helper()
+	start := time.Now()
+	e.exec("SAVEPOINT parity_row")
+	e.spent.Savepoint += time.Since(start)
+	defer func() {
+		start := time.Now()
+		e.exec("ROLLBACK TO SAVEPOINT parity_row")
+		e.exec("RELEASE SAVEPOINT parity_row")
+		e.spent.Savepoint += time.Since(start)
+	}()
+	fn()
+}
+
+func (e *parityEnv) exec(stmt string) {
+	e.t.Helper()
+	_, err := e.h.tx.ExecContext(context.Background(), stmt)
+	require.NoError(e.t, err, stmt)
+}
+
+// row sends the key to the caller's request and records the answer.
+func (e *parityEnv) row(c parityCaller, key, profile string) (parityRow, parityResult, bool) {
+	e.t.Helper()
+	pr, ok := parityRequest(key, c, e.fx)
+	if !ok {
+		return parityRow{}, parityResult{}, false
+	}
+	var res parityResult
+	e.savepointed(func() { res = e.send(c, pr) })
+	e.spent.Rows++
+	class, _ := parityClassify(res.Status, res.Body)
+	return parityRow{Route: key, Caller: c.ID, Profile: profile, Class: class, Keys: parityKeys(res.ContentType, res.Body)}, res, true
+}
+
+// withProfile runs fn with the settings of the profile applied through the
+// admin service (the way the harness has always set one: PATCH /admin/settings
+// is session-only and step-up, and the matrix is not testing it), and puts them
+// back afterwards by rolling the transaction back to where it was. BaseProfile
+// applies nothing.
+func (e *parityEnv) withProfile(name string, fn func()) {
+	e.t.Helper()
+	sets, ok := paritySets(name)
+	require.True(e.t, ok, "no profile called %q", name)
+	e.exec("SAVEPOINT parity_profile")
+	defer func() {
+		e.exec("ROLLBACK TO SAVEPOINT parity_profile")
+		e.exec("RELEASE SAVEPOINT parity_profile")
+	}()
+	for k, v := range sets {
+		require.NoError(e.t, e.h.adminSvc.SetRaw(context.Background(), k, []byte(v)), "%s=%s", k, v)
+	}
+	fn()
+}
+
+// paritySets is the settings a profile changes.
+func paritySets(name string) (map[string]string, bool) {
+	if name == capability.BaseProfile {
+		return nil, true
+	}
+	for _, p := range capability.Profiles {
+		if p.Name == name {
+			return p.Sets, true
+		}
+	}
+	return nil, false
+}
+
+// rowCounts is the number of rows of every table of the public schema, for the
+// test that holds the savepoint to leaving nothing.
+func (e *parityEnv) rowCounts() map[string]int {
+	e.t.Helper()
+	ctx := context.Background()
+	rows, err := e.h.tx.QueryContext(ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`)
+	require.NoError(e.t, err)
+	var names []string
+	for rows.Next() {
+		var n string
+		require.NoError(e.t, rows.Scan(&n))
+		names = append(names, n)
+	}
+	require.NoError(e.t, rows.Err())
+	require.NoError(e.t, rows.Close())
+	out := map[string]int{}
+	for _, n := range names {
+		var c int
+		var row *sql.Row = e.h.tx.QueryRowContext(ctx, `SELECT count(*) FROM "`+n+`"`)
+		require.NoError(e.t, row.Scan(&c), n)
+		out[n] = c
+	}
+	return out
+}
