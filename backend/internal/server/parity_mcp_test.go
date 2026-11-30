@@ -246,6 +246,8 @@ func mcpKeys() []mcpKey {
 		{Key: "list_tickets#scope_all", Tool: "list_tickets", Twin: "GET " + restTickets + "#?scope=all", Reads: true, Tickets: true, Args: plain(map[string]any{"scope": "all"})},
 		{Key: "list_tickets#scope_unassigned", Tool: "list_tickets", Twin: "GET " + restTickets + "#?scope=unassigned", Reads: true, Tickets: true, Args: plain(map[string]any{"scope": "unassigned"})},
 		{Key: "list_tickets#include_description", Tool: "list_tickets", Twin: "GET " + restTickets + "#?scope=visible", Reads: true, Tickets: true, Args: plain(map[string]any{"include_description": true})},
+		{Key: "list_tickets#reply_search", Tool: "list_tickets", Twin: "GET " + restTickets + "#?scope=visible", Reads: true, Tickets: true,
+			Args: plain(map[string]any{"q": canaryNote, "search_replies": true})},
 		{Key: "list_tickets#limit_zero", Tool: "list_tickets", Twin: "GET " + restTickets + "#?limit=0", Reads: true, Tickets: true, Args: plain(map[string]any{"limit": 0})},
 		{Key: "list_tickets#limit_1000", Tool: "list_tickets", Twin: "GET " + restTickets + "#?limit=1000", Reads: true, Tickets: true, Args: plain(map[string]any{"limit": 1000})},
 		{Key: "list_attachments", Tool: "list_attachments", Twin: "GET " + restTickets + "/{id}/attachments", Reads: true, Tickets: true, Args: tk(nil)},
@@ -326,7 +328,11 @@ const mcpToolsListKey = "tools/list"
 
 // call sends the key's tools/call as the caller, in a savepoint.
 func (m *parityMCP) call(c parityCaller, k mcpKey) mcpReply {
-	args := k.Args(c, m.e.fx, m)
+	return m.callWith(c, k, k.Args(c, m.e.fx, m))
+}
+
+// callWith is call with the arguments given.
+func (m *parityMCP) callWith(c parityCaller, k mcpKey, args map[string]any) mcpReply {
 	if args == nil {
 		args = map[string]any{}
 	}
@@ -381,12 +387,53 @@ type mcpFaults []string
 
 func (f *mcpFaults) add(format string, args ...any) { *f = append(*f, fmt.Sprintf(format, args...)) }
 
+// mcpCell is one row of the tool matrix before it is run.
+type mcpCell struct {
+	Caller parityCaller
+	Key    mcpKey
+}
+
+// mcpCells is the tool calls a run sends: in the base profile every caller x every
+// key; in a profile, the read keys of the requester callers (every profile runs
+// them: the #711 class) and the keys the profile has something to say about
+// (mcpSensitive) for the callers that can say it. mcp_off sends everything, and
+// every row of it is the same 404.
+func mcpCells(profile string) []mcpCell {
+	var out []mcpCell
+	switch profile {
+	case capability.BaseProfile, "mcp_off":
+		for _, c := range parityCallers() {
+			for _, k := range mcpKeys() {
+				out = append(out, mcpCell{c, k})
+			}
+		}
+		return out
+	}
+	for _, id := range mcpRequesterCallers {
+		for _, k := range mcpKeys() {
+			if k.Reads {
+				out = append(out, mcpCell{mustCallerE(id), k})
+			}
+		}
+	}
+	for _, id := range mcpProfileCallers {
+		if isIn(mcpRequesterCallers, id) {
+			continue
+		}
+		for _, k := range mcpKeys() {
+			if mcpSensitive(profile, k) {
+				out = append(out, mcpCell{mustCallerE(id), k})
+			}
+		}
+	}
+	return out
+}
+
 // parityMCPRows runs the MCP matrix: every caller x every key and tools/list in
 // the base profile, in mcp_off every key and tools/list for every caller, and in
-// the other profiles the keys they say something about.
+// the other profiles the cells mcpCells names.
 func parityMCPRows(e *parityEnv) (rows []parityRow, faults mcpFaults) {
 	m := newParityMCP(e)
-	callers := parityCallers()
 	record := func(c parityCaller, key, profile string, r mcpReply) {
 		rows = append(rows, r.row(key, c.ID, profile))
 		if r.Fault != "" {
@@ -396,41 +443,23 @@ func parityMCPRows(e *parityEnv) (rows []parityRow, faults mcpFaults) {
 			faults.add("%s %s %s (%s): %s", key, c.ID, profile, r.Class, strings.Join(bad, "; "))
 		}
 	}
-	for _, c := range callers {
-		record(c, mcpToolsListKey, capability.BaseProfile, m.list(c))
-		for _, k := range mcpKeys() {
-			record(c, k.Key, capability.BaseProfile, m.call(c, k))
+	run := func(profile string) {
+		for _, cell := range mcpCells(profile) {
+			record(cell.Caller, cell.Key.Key, profile, m.call(cell.Caller, cell.Key))
 		}
 	}
+	for _, c := range parityCallers() {
+		record(c, mcpToolsListKey, capability.BaseProfile, m.list(c))
+	}
+	run(capability.BaseProfile)
 	for _, p := range capability.Profiles {
-		if p.Name == "mcp_off" {
-			e.withProfile(p.Name, func() {
-				for _, c := range callers {
-					record(c, mcpToolsListKey, p.Name, m.list(c))
-					for _, k := range mcpKeys() {
-						record(c, k.Key, p.Name, m.call(c, k))
-					}
-				}
-			})
-			continue
-		}
 		e.withProfile(p.Name, func() {
-			for _, id := range mcpRequesterCallers {
-				c := mustCallerE(id)
-				for _, k := range mcpKeys() {
-					if k.Reads {
-						record(c, k.Key, p.Name, m.call(c, k))
-					}
+			if p.Name == "mcp_off" {
+				for _, c := range parityCallers() {
+					record(c, mcpToolsListKey, p.Name, m.list(c))
 				}
 			}
-			for _, id := range mcpProfileCallers {
-				c := mustCallerE(id)
-				for _, k := range mcpKeys() {
-					if mcpSensitive(p.Name, k) && !isIn(mcpRequesterCallers, id) {
-						record(c, k.Key, p.Name, m.call(c, k))
-					}
-				}
-			}
+			run(p.Name)
 		})
 	}
 	return rows, faults
