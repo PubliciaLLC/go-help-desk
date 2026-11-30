@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
@@ -873,6 +875,391 @@ func TestParityMatrix_NoCanaryInForbiddenBody(t *testing.T) {
 	for _, cn := range leakCanaries() {
 		if len(carried[cn.Name]) == 0 {
 			t.Errorf("no row of the matrix carries the %s", cn.Name)
+		}
+	}
+}
+
+// ---- Guard 2: the key allow-lists ------------------------------------------
+
+// leakListClass is which rules a caller's bodies are held to: the guest's (a
+// guest and a caller with no credential, who meet the guest form and the guest's
+// ticket) or the requester's (a session of a requester, an OAuth client whose
+// service user has the user role, and H6's req_oauth). The staff and
+// administrators' bodies have no allow-list: they are held by the cells and the
+// canaries.
+func leakListClass(c parityCaller) string {
+	switch {
+	case c.Kind == "half_session" || c.Kind == "disabled_key" || c.Kind == "demoted_key":
+		return "" // every answer is the router's refusal
+	case c.Persona == capability.Anonymous || c.Persona == capability.Guest:
+		return "guest"
+	case c.Persona == capability.Requester:
+		return "requester"
+	}
+	return ""
+}
+
+// leakFieldValueKeys is what a requester's custom-field value carries (GET
+// /tickets/{id}/custom-fields): the field's name and type and the value, and not
+// the ticket it is on, when it was written or the length the field allows. A
+// guest is shown none.
+var leakFieldValueKeys = map[string]bool{"field_def_id": true, "field_name": true, "field_type": true, "value": true}
+
+// leakMeRequesterKeys is what GET /me tells a requester (spelt out, not read from
+// the code): the account's own fields, the three that every SESSION is sent
+// (reauth_methods, reauth_sso, needs_backup_factor: handler_me.go:134-137, and
+// stripped for a machine credential at :56-58), and the two settings every
+// signed-in caller reads. Not the staff's: what their email switches amount to,
+// whether they may make a key, SLA tracking.
+var leakMeRequesterKeys = map[string]bool{
+	"attachment_max_bytes": true, "can_choose_item": true, "can_use_available_queue": true, "created_at": true,
+	"disabled": true, "display_name": true, "email": true, "email_notify_activity": true, "email_notify_assigned": true,
+	"email_notify_group": true, "email_notify_sla": true, "id": true, "mfa_enabled": true, "must_change_password": true,
+	"needs_backup_factor": true, "reauth_methods": true, "reauth_sso": true, "role": true, "service_account": true,
+	"theme": true, "updated_at": true,
+}
+
+// leakMeMachineKeys is what GET /me says to a machine credential of a requester
+// (an OAuth client): what the credential is, and nothing of the account.
+var leakMeMachineKeys = map[string]bool{"machine": true, "role": true, "scopes": true}
+
+// leakShapes counts the shaped objects of a body: tickets (a tracking number),
+// replies (a body format), files (a name and a size) and field values (a field
+// definition id and a name).
+type leakShapes struct{ Tickets, Replies, Files, Values int }
+
+func (s *leakShapes) add(v any) (values []map[string]any) {
+	switch x := v.(type) {
+	case map[string]any:
+		_, tk := x["tracking_number"]
+		_, rp := x["body_format"]
+		_, fn := x["filename"]
+		if tk {
+			s.Tickets++
+		}
+		if rp {
+			s.Replies++
+		}
+		if fn && x["size_bytes"] != nil {
+			s.Files++
+		}
+		_, fd := x["field_def_id"]
+		_, nm := x["field_name"]
+		if fd && nm {
+			s.Values++
+			values = append(values, x)
+		}
+		for _, c := range x {
+			values = append(values, s.add(c)...)
+		}
+	case []any:
+		for _, c := range x {
+			values = append(values, s.add(c)...)
+		}
+	}
+	return values
+}
+
+// leakAllowListCheck is every complaint about one body that the allow-lists have,
+// apart from what scanBody says (it fails the test it is given, so it is run in a
+// subtest): a field value with a key outside its list, a /me with a key outside
+// its list. It returns what it counted, so that a test can say it looked.
+func leakAllowListCheck(r leakResult) (shapes leakShapes, bad []string) {
+	var v any
+	if json.Unmarshal(r.Body, &v) != nil {
+		return shapes, nil
+	}
+	values := shapes.add(v)
+	class := leakListClass(r.C)
+	for _, fv := range values {
+		if class == "guest" {
+			bad = append(bad, "a guest is shown a custom-field value")
+			continue
+		}
+		for k := range fv {
+			if !leakFieldValueKeys[k] {
+				bad = append(bad, fmt.Sprintf("a field value carries %q, which is not on the requester's list", k))
+			}
+		}
+	}
+	if r.Key == "GET /api/v1/me" && r.Status == 200 && class == "requester" {
+		if obj, ok := v.(map[string]any); ok {
+			allowed := leakMeRequesterKeys
+			if r.C.Machine {
+				allowed = leakMeMachineKeys
+			}
+			for k := range obj {
+				if !allowed[k] {
+					bad = append(bad, fmt.Sprintf("/me tells a requester %q, which is not on its list", k))
+				}
+			}
+		}
+	}
+	return shapes, bad
+}
+
+// leakReplyWrapperKeys is what a reply-shaped ANSWER may carry beside the reply's
+// own list, by key: the declared Exception of a requester's silent reply (the
+// reply is stored with notify_customer true and the answer carries warnings: field
+// notify_customer, reason not_offered). requesterRules()'s list for a reply is the
+// reply's own keys and does not name the wrapper, which the ticket's list does
+// (RequesterWrapperKeys); the ticket.RequesterReplyKeys list is not the place for
+// a key that only the write answer has, so the guard allows it on that answer and
+// nowhere else. A DISAGREEMENT between the list and the Exception (R.18).
+var leakReplyWrapperKeys = map[string][]string{
+	"POST /api/v1/tickets/{id}/replies#silent": {"warnings"},
+}
+
+// leakRules is the rules a row's body is held to.
+func leakRules(class string, r leakResult) fieldRules {
+	rules := requesterRules()
+	if class == "guest" {
+		rules = guestRules()
+	}
+	for _, k := range leakReplyWrapperKeys[r.Key] {
+		rules.reply[k] = true
+	}
+	return rules
+}
+
+func leakIsJSON(r leakResult) bool {
+	return strings.HasPrefix(r.Type, "application/json") && r.Status >= 200 && r.Status < 300
+}
+
+// TestParityMatrix_KeyAllowLists holds every 2xx body of a guest, a caller with no
+// credential and a requester (a session, an OAuth client of the user role, and
+// H6's req_oauth when it joins the callers) to the lists of what they may be
+// shown: scanBody's (a ticket, a reply, an attachment: requesterRules and
+// guestRules, requester_fields_enforced_test.go) and the field-value and /me
+// lists above.
+func TestParityMatrix_KeyAllowLists(t *testing.T) {
+	m := leakLive(t)
+	seen := map[string]leakShapes{} // by class, to say that the guard looked at something
+	pinned := map[string]leakShapes{}
+	rows := 0
+	for _, r := range m.Rows {
+		class := leakListClass(r.C)
+		if class == "" || !leakIsJSON(r) {
+			continue
+		}
+		rows++
+		shapes, bad := leakAllowListCheck(r)
+		for _, b := range bad {
+			t.Errorf("%s: %s", r.id(), b)
+		}
+		s := seen[class]
+		s.Tickets, s.Replies, s.Files, s.Values = s.Tickets+shapes.Tickets, s.Replies+shapes.Replies, s.Files+shapes.Files, s.Values+shapes.Values
+		seen[class] = s
+		if r.C.ID == "req" || r.C.ID == "guest" {
+			p := pinned[r.C.ID+" "+r.Key+" "+r.Profile]
+			p.Tickets, p.Replies, p.Files, p.Values = shapes.Tickets, shapes.Replies, shapes.Files, shapes.Values
+			pinned[r.C.ID+" "+r.Key+" "+r.Profile] = p
+		}
+		t.Run(r.id(), func(t *testing.T) { leakRules(class, r).scanBody(t, r.id(), r.Body) })
+	}
+	require.Greater(t, rows, 300, "the allow-lists looked at almost no body")
+
+	// The guard looked at each shape it holds a list for.
+	for _, w := range []struct {
+		who, key, profile, what string
+		got                     func(leakShapes) int
+	}{
+		{"req", "GET /api/v1/tickets/{id}", "base", "a ticket", func(s leakShapes) int { return s.Tickets }},
+		{"req", "GET /api/v1/tickets/{id}/replies", "base", "a reply", func(s leakShapes) int { return s.Replies }},
+		{"req", "GET /api/v1/tickets/{id}/attachments", "base", "an attachment", func(s leakShapes) int { return s.Files }},
+		{"req", "GET /api/v1/tickets/{id}/custom-fields", "base", "a field value", func(s leakShapes) int { return s.Values }},
+		{"guest", "GET /api/v1/guest/ticket", "guests_on", "a guest's ticket", func(s leakShapes) int { return s.Tickets }},
+		{"guest", "GET /api/v1/guest/ticket", "guests_on", "a guest's reply", func(s leakShapes) int { return s.Replies }},
+	} {
+		if w.got(pinned[w.who+" "+w.key+" "+w.profile]) == 0 {
+			t.Errorf("%s %s (%s) carried no %s: the list for it was held to nothing", w.who, w.key, w.profile, w.what)
+		}
+	}
+}
+
+// ---- Guard 4: the body caps ------------------------------------------------
+//
+// A body cap (capability.BodyCaps) is what an answer CARRIES, which no status
+// shows: the feed's door (ticket.audit) lets staff in and the setting decides
+// whether the entry has its diff (ticket.audit.diff) and whether the follow
+// entries are in it at all (ticket.audit.follow); the catalogue's door lets
+// everyone in and the archived entries are for staff (catalogue.archived, held by
+// the canaries); a ticket's feed names the door and the kind of credential an
+// entry came through to staff and never the credential itself.
+
+// leakKeysIn is every key at any depth of a decoded body.
+func leakKeysIn(v any, into map[string]bool) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, c := range x {
+			into[k] = true
+			leakKeysIn(c, into)
+		}
+	case []any:
+		for _, c := range x {
+			leakKeysIn(c, into)
+		}
+	}
+}
+
+// leakAuditEntryKeys is what an entry of a ticket's audit feed may carry
+// (ticketAuditEntryView): no credential id, which key it was is the admin audit
+// view's to say.
+var leakAuditEntryKeys = map[string]bool{
+	"id": true, "action": true, "actor_id": true, "actor_name": true, "actor_masked": true, "created_at": true,
+	"before": true, "after": true, "names": true, "via": true, "credential_kind": true,
+}
+
+// leakHistoryEntryKeys is what an entry of a ticket's status timeline may carry.
+var leakHistoryEntryKeys = map[string]bool{
+	"id": true, "ticket_id": true, "from_status_id": true, "from_status_name": true, "from_status_color": true,
+	"to_status_id": true, "to_status_name": true, "to_status_color": true, "changed_by_user_id": true,
+	"changed_by_name": true, "changed_by_masked": true, "created_at": true,
+}
+
+const (
+	leakAuditKey   = "GET /api/v1/tickets/{id}/audit"
+	leakHistoryKey = "GET /api/v1/tickets/{id}/history"
+)
+
+// leakBodyCapProblems is every complaint the body-cap rules have about one row.
+func leakBodyCapProblems(r leakResult) []string {
+	var v any
+	if json.Unmarshal(r.Body, &v) != nil {
+		return nil
+	}
+	var bad []string
+	say := func(format string, args ...any) { bad = append(bad, fmt.Sprintf(format, args...)) }
+	keys := map[string]bool{}
+	leakKeysIn(v, keys)
+
+	// The credential's id is the admin audit view's, to an administrator, and
+	// nobody else's, on any route. Which door an entry came through and what kind
+	// of credential opened it is for staff and administrators, never a requester.
+	route, _ := capability.SplitKey(r.Key)
+	if keys["credential_id"] && !(route == "GET /api/v1/admin/audit" && r.C.Persona == capability.Admin) {
+		say("%s answered a body with a credential_id", r.C.ID)
+	}
+	if (keys["via"] || keys["credential_kind"]) && !leakPersonaIs(r, capability.Staff, capability.Admin) {
+		say("a body for a %s carries via or credential_kind", r.C.Persona)
+	}
+
+	switch r.Key {
+	case leakAuditKey, leakHistoryKey:
+		if !leakIsJSON(r) {
+			break // a refusal: the envelope is held by the test, below
+		}
+		entries, _ := v.([]any)
+		allowed := leakAuditEntryKeys
+		if r.Key == leakHistoryKey {
+			allowed = leakHistoryEntryKeys
+		}
+		if !leakPersonaIs(r, capability.Staff, capability.Admin) {
+			say("a %s was answered the ticket's feed", r.C.Persona)
+		}
+		for _, e := range entries {
+			obj, _ := e.(map[string]any)
+			for k := range obj {
+				if !allowed[k] {
+					say("a feed entry carries %q, which is not on its list", k)
+				}
+			}
+		}
+		if r.Key == leakAuditKey {
+			diff := capability.GateOpen(r.Profile, "staff_can_view_ticket_change_history", capability.Staff)
+			follow := capability.GateOpen(r.Profile, "staff_can_view_follow_audit", capability.Staff)
+			if r.C.Persona == capability.Admin {
+				diff, follow = true, true
+			}
+			for _, e := range entries {
+				obj, _ := e.(map[string]any)
+				action, _ := obj["action"].(string)
+				_, hasBefore := obj["before"]
+				_, hasAfter := obj["after"]
+				switch {
+				case ticket.IsFollowAuditAction(action):
+					if !follow {
+						say("a %s entry is in the feed of %s, and the follow entries are off for it", action, r.C.ID)
+					}
+				case hasBefore || hasAfter:
+					if !diff {
+						say("an %q entry carries its diff to %s, and the diff is off for it", action, r.C.ID)
+					}
+				}
+			}
+		}
+	}
+	return bad
+}
+
+// leakEnvelopeOnly is whether a body is the error envelope and nothing else.
+func leakEnvelopeOnly(r leakResult) bool {
+	return parityKeys(r.Type, r.Body) == "error,error.code,error.message"
+}
+
+func TestParityMatrix_BodyCaps(t *testing.T) {
+	m := leakLive(t)
+	carries := map[string]bool{}
+	for _, r := range m.Rows {
+		for _, b := range leakBodyCapProblems(r) {
+			t.Errorf("%s: %s", r.id(), b)
+		}
+		// What is refused the feed is told nothing of it: its key golden is the
+		// error envelope's, for every persona that is not staff or an administrator.
+		if (r.Key == leakAuditKey || r.Key == leakHistoryKey) && !leakPersonaIs(r, capability.Staff, capability.Admin) &&
+			r.C.Kind != "half_session" && !leakEnvelopeOnly(r) {
+			t.Errorf("%s: a %s was answered the ticket's feed with %s", r.id(), r.C.Persona, parityKeys(r.Type, r.Body))
+		}
+		if !leakIsJSON(r) {
+			continue
+		}
+		var v any
+		if json.Unmarshal(r.Body, &v) != nil {
+			continue
+		}
+		keys := map[string]bool{}
+		leakKeysIn(v, keys)
+		for _, k := range []string{"via", "credential_kind", "credential_id", "before", "after"} {
+			if keys[k] {
+				carries[r.C.ID+" | "+r.Key+" | "+r.Profile+" | "+k] = true
+			}
+		}
+		if r.Key == leakAuditKey {
+			if entries, ok := v.([]any); ok {
+				for _, e := range entries {
+					obj, _ := e.(map[string]any)
+					if a, _ := obj["action"].(string); ticket.IsFollowAuditAction(a) {
+						carries[r.C.ID+" | "+r.Key+" | "+r.Profile+" | follow"] = true
+					}
+				}
+			}
+		}
+	}
+
+	// The converse: where the table lets a body carry the cap, it does, or the
+	// rules above held nothing.
+	for _, want := range []string{
+		"staff | " + leakAuditKey + " | base | via",
+		"staff | " + leakAuditKey + " | base | credential_kind",
+		"admin | " + leakAuditKey + " | base | after",
+		"admin | " + leakAuditKey + " | base | follow",
+		"staff | " + leakAuditKey + " | history_on | after",
+		"staff | " + leakAuditKey + " | follow_audit_on | follow",
+		"admin | GET /api/v1/admin/audit | base | credential_id",
+		"admin | GET /api/v1/admin/audit | base | via",
+	} {
+		if !carries[want] {
+			t.Errorf("%q: the body does not carry what the table lets it: the body-cap rule holds nothing here", want)
+		}
+	}
+	// And where the setting is off, it does not (the same rows, other profile).
+	for _, not := range []string{
+		"staff | " + leakAuditKey + " | base | after",
+		"staff | " + leakAuditKey + " | base | follow",
+		"staff | " + leakAuditKey + " | history_on | follow",
+	} {
+		if carries[not] {
+			t.Errorf("%q: the body carries what the setting is off for", not)
 		}
 	}
 }
