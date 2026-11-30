@@ -7,8 +7,8 @@
 // does not look at an object: Own, InScope and Gated cells return nil and leave
 // the rest to the object check (ticket.CanView) and to the setting reader the
 // caller already has. RequireWith is Require for a caller that has a reader: it
-// asks the gate a cell carries (a Gated cell, or a SessionOnly or InScope cell
-// that is open only while a setting is on) and refuses while the gate is off.
+// asks the gate a cell carries (a Gated cell, or a SessionOnly, InScope or Own
+// cell that is open only while a setting is on) and refuses while the gate is off.
 // Where the table and a door disagree, the parity matrix fails.
 //
 // The route and tool maps are beside the table: RouteCaps and the declared
@@ -104,9 +104,9 @@ func (c Cell) String() string {
 type Rule struct {
 	Cell Cell
 	// Gate is the one settings key that opens the cell, "" for none. A Gated cell
-	// always has one; a SessionOnly or InScope cell may (a session-only action, or
-	// an object check, that is on offer only while the setting is on); no other
-	// cell has one.
+	// always has one; a SessionOnly, InScope or Own cell may (a session-only
+	// action, or an object check, that is on offer only while the setting is on);
+	// no other cell has one.
 	Gate string
 	// MCP is the tool that mirrors this capability for this persona, or "" for
 	// none: a refused cell has none, and a reachable cell with none is a

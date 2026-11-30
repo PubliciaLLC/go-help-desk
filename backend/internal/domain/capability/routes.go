@@ -9,12 +9,18 @@ import "strings"
 // called a particular way (a body, a query: the variants DESIGN's matrix names).
 // A query variant is spelled as the matrix names it, "#?scope=all".
 //
-// The FIRST capability of a key is its door: it decides who is let through, by
-// the table's cell for the caller's persona. Any further capability says what
-// the answer carries (the staff view of a ticket, the internal notes in a
-// thread) or which further rule the request meets (the text default). For a
-// variant, the capability the variant exercises comes first; the route's own
-// door is not repeated, since every variant passes through it.
+// The FIRST capability of a key is its door (Door): it decides who is let
+// through, by the table's cell for the caller's persona, and it is the cap whose
+// cell a 2xx, a 401 or a 403 is read against. Any further capability (BodyCaps)
+// says what the answer carries (the staff view of a ticket, the internal notes in
+// a thread, the archived entries of the catalogue, the diff in an audit entry) or
+// which further rule the request meets (the text default). A capability that
+// only says what an answer carries is never a door, and "archived" is not a
+// request: it is a body cap of the three catalogue routes, checked by a canary
+// in the answer. For a variant, the capability the variant exercises comes
+// first; the route's own door is not repeated, since every variant passes
+// through it, and a persona the base key refuses is refused by it first (see
+// ReachOf).
 //
 // A route's machine scope is not here: routePolicy owns it, and tests hold the
 // two together (TestCapability_RouteCapsAgreeWithRoutePolicy). Nor is the
@@ -76,20 +82,17 @@ var RouteCaps = map[string][]Cap{
 	"PATCH /api/v1/me/email-preferences":       {AccountEmailPreferences},
 
 	// ---- Reference data and lists every signed-in caller reads
-	"GET /api/v1/categories":                                    {CatalogueCategories},
-	"GET /api/v1/categories#archived":                           {CatalogueArchived},
-	"GET /api/v1/categories/{id}/types":                         {CatalogueTypes},
-	"GET /api/v1/categories/{id}/types#archived":                {CatalogueArchived},
-	"GET /api/v1/categories/{id}/types/{typeId}/items":          {CatalogueItems},
-	"GET /api/v1/categories/{id}/types/{typeId}/items#archived": {CatalogueArchived},
-	"GET /api/v1/statuses":                                      {StatusesCounts},
-	"GET /api/v1/dashboard":                                     {Dashboard},
-	"GET /api/v1/reports/kpi":                                   {ReportsKPI},
-	"GET /api/v1/staff":                                         {PeopleStaffList},
-	"GET /api/v1/groups":                                        {GroupsList},
-	"GET /api/v1/tags":                                          {TagsList},
-	"GET /api/v1/users/lookup":                                  {PeopleLookup},
-	"GET /api/v1/tickets/fields":                                {FieldsForm},
+	"GET /api/v1/categories":                           {CatalogueCategories, CatalogueArchived},
+	"GET /api/v1/categories/{id}/types":                {CatalogueTypes, CatalogueArchived},
+	"GET /api/v1/categories/{id}/types/{typeId}/items": {CatalogueItems, CatalogueArchived},
+	"GET /api/v1/statuses":                             {StatusesCounts},
+	"GET /api/v1/dashboard":                            {Dashboard},
+	"GET /api/v1/reports/kpi":                          {ReportsKPI},
+	"GET /api/v1/staff":                                {PeopleStaffList},
+	"GET /api/v1/groups":                               {GroupsList},
+	"GET /api/v1/tags":                                 {TagsList},
+	"GET /api/v1/users/lookup":                         {PeopleLookup},
+	"GET /api/v1/tickets/fields":                       {FieldsForm},
 
 	// ---- Tickets
 	"GET /api/v1/tickets":                                         {ListOwn, ListDefaultScope, ListPaging},
@@ -111,7 +114,7 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/tickets#phone":                                  {TicketCreatePhone},
 	"POST /api/v1/tickets#hidden_field":                           {FieldsValuesAtCreate},
 	"GET /api/v1/tickets/{id}":                                    {TicketRead, TicketStaffView},
-	"PATCH /api/v1/tickets/{id}":                                  {TicketStatus, TicketAssign, TicketPriority, TicketReclassify},
+	"PATCH /api/v1/tickets/{id}":                                  {TicketRead},
 	"PATCH /api/v1/tickets/{id}#status":                           {TicketStatus},
 	"PATCH /api/v1/tickets/{id}#assignee":                         {TicketAssign},
 	"PATCH /api/v1/tickets/{id}#clear_assignee":                   {TicketAssign},
@@ -131,7 +134,7 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/tickets/{id}/links#resolve_as_duplicate":        {TicketLinksWrite, TicketResolve},
 	"DELETE /api/v1/tickets/{id}/links/{targetId}/{linkType}":     {TicketLinksWrite},
 	"GET /api/v1/tickets/{id}/history":                            {TicketHistory},
-	"GET /api/v1/tickets/{id}/audit":                              {TicketAudit},
+	"GET /api/v1/tickets/{id}/audit":                              {TicketAudit, TicketAuditDiff, TicketAuditFollow},
 	"GET /api/v1/tickets/{id}/tags":                               {TicketTags},
 	"POST /api/v1/tickets/{id}/tags":                              {TicketTags},
 	"DELETE /api/v1/tickets/{id}/tags/{tagId}":                    {TicketTags},
@@ -282,6 +285,27 @@ func SplitKey(key string) (route, variant string) {
 	return route, variant
 }
 
+// Door is the capability that is a key's door: the first of its caps.
+func Door(key string) (Cap, bool) {
+	caps, ok := RouteCaps[key]
+	if !ok || len(caps) == 0 {
+		return "", false
+	}
+	return caps[0], true
+}
+
+// BodyCaps is a key's capabilities after the door: what the answer carries, or
+// the further rules the request meets. They never decide whether the request is
+// let through. A matrix checks them with a canary in the answer, not with a
+// status.
+func BodyCaps(key string) []Cap {
+	caps, ok := RouteCaps[key]
+	if !ok || len(caps) < 2 {
+		return nil
+	}
+	return caps[1:]
+}
+
 // Reach is who a key's door lets in, by the table: one answer per kind of
 // credential, true when some persona of that kind has a cell that is not a
 // refusal. A SessionOnly cell reaches a session and not a machine credential.
@@ -295,13 +319,38 @@ type Reach struct {
 }
 
 // ReachOf is the reach of a RouteCaps key's door capability; false for a key
-// that is not one.
+// that is not one. A variant is a request to the route, so it is no wider than
+// the route: its reach is its own door's AND its base key's, kind by kind. A
+// variant door that lets a caller in (catalogue.items for a guest, say, on
+// GET /tickets#?item_id=) says nothing the route does not already say first,
+// and the route answers 401 to a caller with no session.
 func ReachOf(key string) (Reach, bool) {
-	caps, ok := RouteCaps[key]
-	if !ok || len(caps) == 0 {
+	r, ok := reachOfDoor(key)
+	if !ok {
 		return Reach{}, false
 	}
-	rules, ok := table[caps[0]]
+	if route, variant := SplitKey(key); variant != "" {
+		base, ok := reachOfDoor(route)
+		if !ok {
+			return Reach{}, false
+		}
+		r = Reach{
+			Anonymous: r.Anonymous && base.Anonymous,
+			Guest:     r.Guest && base.Guest,
+			Session:   r.Session && base.Session,
+			Machine:   r.Machine && base.Machine,
+		}
+	}
+	return r, true
+}
+
+// reachOfDoor is who the key's own first cap lets in, whatever the route does.
+func reachOfDoor(key string) (Reach, bool) {
+	door, ok := Door(key)
+	if !ok {
+		return Reach{}, false
+	}
+	rules, ok := table[door]
 	if !ok {
 		return Reach{}, false
 	}
@@ -327,116 +376,6 @@ func ReachOf(key string) (Reach, bool) {
 		}
 	}
 	return r, true
-}
-
-// EveryPersona is the Persona of an Exception that holds for all of them.
-const EveryPersona Persona = -1
-
-// GateState is one setting's state in a run: open or closed, as GateOpen says it
-// for the persona the Exception is about.
-type GateState struct {
-	Gate string
-	Open bool
-}
-
-// Condition is when an Exception holds: every GateState true in the run (by
-// GateOpen, for the Exception's persona; for EveryPersona, for any), and State,
-// the part that is not a setting, spelled in words for the fixture to arrange
-// ("the ticket is Closed"). The zero Condition holds always.
-type Condition struct {
-	Gates []GateState
-	State string
-}
-
-// Exception is a place where a door's answer departs from what the capability's
-// cell says, declared with its reason so that the matrix's leak guard reads it
-// as a fact and not as a leak. A cell that refuses and a door that answers 2xx
-// with a warning is one; so is a gated cell whose door says 409, and an input
-// refusal where the cell says yes.
-//
-// Answer is a class the door ADDITIONALLY may answer, in the run and for the
-// caller the Exception names (its persona, Machine, and When): it never replaces
-// what the cell says and is never the one answer a caller must get. A caller
-// the cell lets through may still get the cell's own answer, and one the cell
-// refuses may still get the refusal; the guard reads the Exception as one more
-// permitted class and nothing more. Outside When it has no say.
-type Exception struct {
-	Route   string    // a RouteCaps key, variant included
-	Cap     Cap       // the capability whose cell the answer departs from; one the key exercises
-	Persona Persona   // whose cell, or EveryPersona
-	Machine bool      // only when the caller is a machine credential
-	When    Condition // in which run, and in which state of the object, it holds
-	Answer  string    // the class also permitted, in the golden's class spelling ("2xx", "409:ticket_closed")
-	Why     string
-}
-
-// Holds is whether the Exception's gates all read as it says in the run named by
-// profile, for persona p (an Exception about one persona holds for no other).
-func (e Exception) Holds(profile string, p Persona) bool {
-	if e.Persona != EveryPersona && e.Persona != p {
-		return false
-	}
-	for _, g := range e.When.Gates {
-		if GateOpen(profile, g.Gate, p) != g.Open {
-			return false
-		}
-	}
-	return true
-}
-
-// Quirk is a difference in what a route's body says, which is not a departure of
-// class: every caller the cell lets through is let through and every caller it
-// refuses is refused. It is declared so that a golden that differs from what the
-// cell would lead one to expect is read as a fact and not as a leak.
-type Quirk struct {
-	Route string // a RouteCaps key
-	Cap   Cap    // the capability whose cell it is a quirk of
-	Why   string
-}
-
-// Quirks is every one.
-var Quirks = []Quirk{
-	{"GET /api/v1/guest/fields", FieldsForm,
-		"every caller is answered as the guest form's viewer (guestFormViewer), whatever credential it carries: a requester or a staff credential gets the guest's list of fields, not its own. The cells of the other personas are not read on this route; the body is the same for them all"},
-}
-
-// Exceptions is every one, none undeclared. (R.5, R.6, R.8, R.4.)
-var Exceptions = []Exception{
-	{Route: "POST /api/v1/tickets#priority", Cap: TicketCreatePriority, Persona: Requester, Answer: "2xx",
-		Why: "a requester may not set a priority: it is not applied and the answer reports it under warnings (reason not_offered). The cell is a refusal; the door is not"},
-	{Route: "POST /api/v1/tickets#item", Cap: TicketCreateItem, Persona: Requester, Answer: "2xx",
-		When: Condition{Gates: []GateState{{"users_show_items", false}}},
-		Why:  "with users_show_items off an item is not applied and the answer reports it under warnings (reason not_offered), where the gated cell would refuse"},
-	{Route: "POST /api/v1/tickets/{id}/replies#silent", Cap: TicketReplySilent, Persona: Requester, Answer: "2xx",
-		Why: "a requester's notify_customer false is not honoured: the reply is stored with notify_customer true and the answer carries warnings (field notify_customer, reason not_offered)"},
-	{Route: "POST /api/v1/guest/tickets", Cap: TicketCreatePriority, Persona: Guest, Answer: "2xx",
-		When: Condition{Gates: []GateState{{"guest_submission_enabled", true}}},
-		Why:  "the guest form's priority is accepted and ignored (D7): the ticket is filed without it"},
-	{Route: "POST /api/v1/guest/tickets", Cap: TicketCreateType, Persona: Guest, Answer: "2xx",
-		When: Condition{Gates: []GateState{{"guest_submission_enabled", true}, {"guests_show_types", false}}},
-		Why:  "with guests_show_types off a guest's type_id is accepted and ignored (D7)"},
-	{Route: "POST /api/v1/guest/tickets", Cap: TicketCreateItem, Persona: Guest, Answer: "2xx",
-		When: Condition{Gates: []GateState{{"guest_submission_enabled", true}, {"guests_show_items", false}}},
-		Why:  "with guests_show_items off a guest's item_id is accepted and ignored (D7)"},
-	{Route: "POST /api/v1/guest/replies", Cap: TicketReplyInternal, Persona: Guest, Answer: "2xx",
-		When: Condition{Gates: []GateState{{"guest_submission_enabled", true}}},
-		Why:  "a guest's internal flag is accepted and ignored (D7): the reply is public"},
-	{Route: "POST /api/v1/tickets#phone", Cap: TicketCreatePhone, Persona: Staff, Machine: true, Answer: "400:bad_request",
-		Why: "a machine credential may not file by phone: an input refusal with its own words (DC5), not the cell's 403"},
-	{Route: "POST /api/v1/tickets#phone", Cap: TicketCreatePhone, Persona: Admin, Machine: true, Answer: "400:bad_request",
-		Why: "a machine credential may not file by phone: an input refusal with its own words (DC5), not the cell's 403"},
-	{Route: "POST /api/v1/tickets/{id}/reopen", Cap: TicketReopenClosed, Persona: Staff, Answer: "409:ticket_closed",
-		When: Condition{Gates: []GateState{{"closed_reopen_policy", false}}, State: "the ticket is Closed"},
-		Why:  "with closed_reopen_policy not admitting staff the handler asks Require, not RequireWith, so the gate is not read where the matrix reads it: the door answers 409 where the cell says 403"},
-	{Route: "POST /api/v1/tickets/{id}/reopen", Cap: TicketReopenClosed, Persona: Admin, Answer: "409:ticket_closed",
-		When: Condition{Gates: []GateState{{"closed_reopen_policy", false}}, State: "the ticket is Closed"},
-		Why:  "with closed_reopen_policy not admitting administrators the handler asks Require, not RequireWith, so the gate is not read where the matrix reads it: the door answers 409 where the cell says 403"},
-	{Route: "POST /api/v1/tickets/{id}/reopen", Cap: TicketReopenClosed, Persona: Staff, Answer: "409:ticket_not_closed",
-		When: Condition{Gates: []GateState{{"closed_reopen_policy", false}}, State: "the ticket is not Closed"},
-		Why:  "the handler asks Require, not RequireWith, and Service.Reopen answers a ticket that is not Closed with 409 ticket_not_closed before the policy is read"},
-	{Route: "POST /api/v1/tickets/{id}/reopen", Cap: TicketReopenClosed, Persona: Admin, Answer: "409:ticket_not_closed",
-		When: Condition{Gates: []GateState{{"closed_reopen_policy", false}}, State: "the ticket is not Closed"},
-		Why:  "the handler asks Require, not RequireWith, and Service.Reopen answers a ticket that is not Closed with 409 ticket_not_closed before the policy is read"},
 }
 
 // Profile is the settings one run of the matrix flips (DESIGN's H5.3). The base

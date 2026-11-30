@@ -59,13 +59,12 @@ func TestCapability_TableIsTotal(t *testing.T) {
 
 			require.True(t, r.Cell >= capability.Refused && r.Cell <= capability.NoSuchDoor, "%s: a real cell, got %d", at, r.Cell)
 
-			// Gate: one settings key. A Gated cell always has one; a SessionOnly or
-			// InScope cell may (a staff cell that is open while a setting is on, and
+			// Gate: one settings key. A Gated cell always has one; X			// InScope cell may (a staff cell that is open while a setting is on, and
 			// still a session's or still the object check's); no other cell does.
 			switch r.Cell {
 			case capability.Gated:
 				require.NotEmpty(t, r.Gate, "%s: Gated names its setting", at)
-			case capability.SessionOnly, capability.InScope:
+			case capability.SessionOnly, capability.InScope, capability.Own:
 			default:
 				require.Empty(t, r.Gate, "%s: a %s cell has no gate", at, r.Cell)
 			}
@@ -314,12 +313,12 @@ func TestRequireWith_TheGateOfTheCell(t *testing.T) {
 		{"staff key create, setting off, a machine is refused outright", machine(staff), capability.AccountAPIKeysCreate, on(), capability.ErrForbidden},
 		{"admin key create has no gate", admin, capability.AccountAPIKeysCreate, on(), nil},
 		{"requester key create is refused whatever is on", requester, capability.AccountAPIKeysCreate, on("staff_can_create_api_keys"), capability.ErrForbidden},
-		{"staff change history, setting off", staff, capability.TicketHistory, on(), capability.ErrForbidden},
-		{"staff change history, setting on", staff, capability.TicketHistory, on("staff_can_view_ticket_change_history"), nil},
-		{"staff change history, the other setting does not open it", staff, capability.TicketHistory, on("staff_can_view_follow_audit"), capability.ErrForbidden},
-		{"admin change history has no gate", admin, capability.TicketHistory, on(), nil},
-		{"staff follow audit, setting off", staff, capability.TicketAudit, on(), capability.ErrForbidden},
-		{"staff follow audit, setting on", staff, capability.TicketAudit, on("staff_can_view_follow_audit"), nil},
+		{"staff change history, setting off", staff, capability.TicketAuditDiff, on(), capability.ErrForbidden},
+		{"staff change history, setting on", staff, capability.TicketAuditDiff, on("staff_can_view_ticket_change_history"), nil},
+		{"staff change history, the other setting does not open it", staff, capability.TicketAuditDiff, on("staff_can_view_follow_audit"), capability.ErrForbidden},
+		{"admin change history has no gate", admin, capability.TicketAuditDiff, on(), nil},
+		{"staff follow audit, setting off", staff, capability.TicketAuditFollow, on(), capability.ErrForbidden},
+		{"staff follow audit, setting on", staff, capability.TicketAuditFollow, on("staff_can_view_follow_audit"), nil},
 		{"a Gated cell is closed when its setting is off", requester, capability.MCPUse, on(), capability.ErrForbidden},
 		{"a Gated cell is open when its setting is on", requester, capability.MCPUse, on("mcp_enabled"), nil},
 		{"a cell with no gate never asks", staff, capability.TicketCannedResponses, on(), nil},
@@ -455,8 +454,10 @@ func TestCapability_GatesOnTheCell(t *testing.T) {
 		gate string
 	}{
 		{capability.AccountAPIKeysCreate, capability.Staff, capability.SessionOnly, "staff_can_create_api_keys"},
-		{capability.TicketHistory, capability.Staff, capability.InScope, "staff_can_view_ticket_change_history"},
-		{capability.TicketAudit, capability.Staff, capability.InScope, "staff_can_view_follow_audit"},
+		// What the audit feed carries, not who may open it: the doors (ticket.history,
+		// ticket.audit) have no gate (TestRouteCaps_TheDoorsTheReviewsFound).
+		{capability.TicketAuditDiff, capability.Staff, capability.Gated, "staff_can_view_ticket_change_history"},
+		{capability.TicketAuditFollow, capability.Staff, capability.Gated, "staff_can_view_follow_audit"},
 	}
 	for _, tc := range cases {
 		r, ok := capability.Lookup(tc.c, tc.p)

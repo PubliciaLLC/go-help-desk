@@ -37,6 +37,9 @@ var (
 // set is a cell open while the setting is on.
 func set(key string) cell { return cell{c: Gated, gate: key} }
 
+// ownSet is the caller's-own cell, on offer only while the setting is on.
+func ownSet(key string) cell { return cell{c: Own, gate: key} }
+
 // scopeSet is the object check's cell, on offer only while the setting is on.
 func scopeSet(key string) cell { return cell{c: InScope, gate: key} }
 
@@ -104,8 +107,8 @@ func buildTable() map[Cap][6]Rule {
 
 	return map[Cap][6]Rule{
 		// ---- catalogue
-		CatalogueCategories: row("list_categories", "the tree is open to a guest only while guest submission is on (TreeFor); a machine credential needs tickets:read (catalogueScope)",
-			set(guestSubmission), y, y, y, y, y),
+		CatalogueCategories: row("list_categories", "the tree is open to a caller with no session, a guest included (it has no actor on this route), only while guest submission is on (requireSignedInOrGuestsEnabled answers 401 otherwise); a machine credential needs tickets:read (catalogueScope)",
+			set(guestSubmission), set(guestSubmission), y, y, y, y),
 		CatalogueTypes: row("list_categories", "Viewer.Levels: a guest sees types while guest submission and guests_show_types are on",
 			set(guestsTypes), set(guestsTypes), y, y, y, y),
 		CatalogueItems: row("list_categories", "Viewer.Levels: a guest sees items under guests_show_items, a registered requester under users_show_items",
@@ -114,8 +117,8 @@ func buildTable() map[Cap][6]Rule {
 			no, no, no, no, y, y),
 
 		// ---- custom fields
-		FieldsForm: row("list_ticket_fields", "",
-			no, y, y, no, y, y),
+		FieldsForm: row("list_ticket_fields", "the guest form's field list answers 404 while guest submission is off (GET /guest/fields); the signed-in list has no gate",
+			no, set(guestSubmission), y, no, y, y),
 		FieldsValuesRead: row("get_ticket", "",
 			no, no, own, own, scope, y),
 		FieldsValuesWrite: row("", "field values are edited on the staff ticket screen; no MCP tool is declared for it",
@@ -124,14 +127,14 @@ func buildTable() map[Cap][6]Rule {
 			na, y, y, na, y, y),
 
 		// ---- reading a ticket
-		TicketRead:              row("get_ticket", "", no, own, own, own, scope, y),
+		TicketRead:              row("get_ticket", "a guest reads their own ticket by link only while guest submission is on (GET /guest/ticket answers 404 otherwise, whatever the token)", no, ownSet(guestSubmission), own, own, scope, y),
 		TicketStaffView:         row("get_ticket", "", no, no, no, no, y, y),
 		TicketInternalNotesRead: row("get_ticket", "", no, no, no, no, y, y),
 		TicketLinksRead:         row("get_ticket", "", no, no, no, no, scope, y),
 		TicketLinksWrite:        row("", "linking tickets is a staff screen; no MCP tool is declared for it", no, no, no, no, scope, y),
 
 		// ---- creating
-		TicketCreate:         row("create_ticket", "", na, y, y, na, y, y),
+		TicketCreate:         row("create_ticket", "the guest form files a ticket only while guest submission is on (POST /guest/tickets answers 404 otherwise)", na, set(guestSubmission), y, na, y, y),
 		TicketCreateType:     row("create_ticket", "a guest picks a type only where guests_show_types is on, else the choice is ignored", na, set(guestsTypes), y, na, y, y),
 		TicketCreateItem:     row("create_ticket", "an item is taken from a guest under guests_show_items and from a requester under users_show_items, else ignored or warned", na, set(guestsItems), set(usersItems), na, y, y),
 		TicketCreatePriority: row("create_ticket", "", na, no, no, na, y, y),
@@ -140,7 +143,7 @@ func buildTable() map[Cap][6]Rule {
 			na, no, no, na, y, y),
 
 		// ---- replying
-		TicketReplyPublic:   row("add_reply", "", no, y, own, y, scope, y),
+		TicketReplyPublic:   row("add_reply", "a guest replies by link only while guest submission is on (POST /guest/replies answers 404 otherwise)", no, set(guestSubmission), own, y, scope, y),
 		TicketReplyInternal: row("add_reply", "", no, refuse(internalWords), refuse(internalWords), refuse(internalWords), y, y),
 		TicketReplySilent:   row("", "silent is a web option; add_reply has no argument for it", no, no, no, no, y, y),
 		TicketAttach: row("", "uploads go through the web form and REST; MCP only reads attachments (download-only)",
@@ -148,7 +151,7 @@ func buildTable() map[Cap][6]Rule {
 		TicketAttachmentsRead: row("list_attachments", "", no, no, own, own, scope, y),
 		TicketReputationRecheck: row("", "re-running an attachment's reputation check is a session action (C-18)",
 			no, no, no, no, sess, sess),
-		TicketFollowUp: row("create_follow_up", "", no, y, own, no, scope, y),
+		TicketFollowUp: row("create_follow_up", "a guest follows up a Closed ticket by link only while guest submission is on (POST /guest/follow-up answers 404 otherwise)", no, set(guestSubmission), own, no, scope, y),
 
 		// ---- changing a ticket
 		TicketAssign:  row("assign_ticket", "", no, refuse(genericWords), refuse(genericWords), refuse(genericWords), scope, y),
@@ -160,10 +163,14 @@ func buildTable() map[Cap][6]Rule {
 		TicketPriority:   row("", "priority is changed on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, no, no, no, scope, y),
 		TicketReclassify: row("", "reclassifying is done on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, refuse(reclassifyWords), refuse(reclassifyWords), refuse(reclassifyWords), scope, y),
 		TicketTags:       row("", staffOnlyScreen, no, no, no, no, scope, y),
-		TicketHistory: row("", "the change diff follows staff_can_view_ticket_change_history; no MCP tool is declared for it",
-			no, no, no, no, scopeSet(staffHistory), y),
-		TicketAudit: row("", "follow entries follow staff_can_view_follow_audit; no MCP tool is declared for it",
-			no, no, no, no, scopeSet(staffFollowLog), y),
+		TicketHistory: row("", "the status timeline of a ticket in reach: it reads no setting; no MCP tool is declared for it",
+			no, no, no, no, scope, y),
+		TicketAudit: row("", "the ticket's audit feed: staff with the ticket in reach, no setting at the door; what it carries is ticket.audit.diff and ticket.audit.follow; no MCP tool is declared for it",
+			no, no, no, no, scope, y),
+		TicketAuditDiff: row("", "the field-level diff of an audit entry follows staff_can_view_ticket_change_history; a body difference, the feed answers 200 either way; no MCP tool is declared for it",
+			no, no, no, no, set(staffHistory), y),
+		TicketAuditFollow: row("", "the followed and unfollowed entries follow staff_can_view_follow_audit; a body difference, the feed answers 200 either way; no MCP tool is declared for it",
+			no, no, no, no, set(staffFollowLog), y),
 		TicketFollowersRead: row("", staffOnlyScreen, no, no, no, no, scope, y),
 		TicketFollow:        row("", sessionAction, no, no, no, no, sess, sess),
 		TicketFollowersWrite: row("", sessionAction,
@@ -177,7 +184,7 @@ func buildTable() map[Cap][6]Rule {
 		ListQueues:          row("list_tickets", "", no, no, no, no, y, y),
 		ListAvailable:       row("list_tickets", "available_queue_roles names the roles that may open the Available queue; administrators always may", no, no, no, no, set(availableRoles), y),
 		ListAll:             row("list_tickets", "the all-tickets queue is administrators only: a scoped staff member sees their scope, an unscoped one their queues", no, no, no, no, no, y),
-		ListGroupNotMember:  row("list_tickets", "with scope enforced, a group a staff member does not belong to is not theirs to list; administrators may", no, no, no, no, no, y),
+		ListGroupNotMember:  row("list_tickets", "with ticket_scope_enforced on, a group a staff member does not belong to is not theirs to list (403 forbidden, an Exception that says when); with it off nobody is refused, and an administrator never is; a requester is refused any assignee_group_id", no, no, no, no, y, y),
 		ListRequesterSearch: row("list_tickets", "", no, no, no, no, y, y),
 		ListReporterID:      row("list_tickets", "", no, no, no, no, y, y),
 		ListDefaultScope:    row("list_tickets", "", na, na, own, own, y, y),

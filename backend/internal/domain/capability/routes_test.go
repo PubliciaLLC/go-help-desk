@@ -124,6 +124,9 @@ func TestReachOf(t *testing.T) {
 		{"GET /api/v1/admin/audit", capability.Reach{Session: true, Machine: true}},
 		// A variant is read by its own door cap.
 		{"POST /api/v1/tickets#phone", capability.Reach{Session: true, Machine: true}},
+		// A variant is no wider than its route: catalogue.items lets a guest and a
+		// caller with no credential in, and GET /tickets answers both 401.
+		{"GET /api/v1/tickets#?item_id=", capability.Reach{Session: true, Machine: true}},
 		// The guest form is called with no credential and read as the guest.
 		{"GET /api/v1/guest/fields", capability.Reach{Anonymous: true, Guest: true, Session: true, Machine: true}},
 	}
