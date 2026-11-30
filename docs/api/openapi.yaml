@@ -4227,7 +4227,8 @@ paths:
         scope picks the queue and is ANDed with the filters; see the scope
         parameter for the six values and who may use each (mine is the default;
         all is administrators only; unassigned is administrators, and staff while
-        available_queue_roles lists staff). Any other value is mine. When
+        available_queue_roles lists staff). Any other value is 400 bad_request
+        "unknown scope" (the value is case-sensitive; absent or empty is the default). When
         reporter_id, requester or assignee_group_id is present, mine, unassigned,
         all and visible are not consulted and the queue is "any", so those
         parameters combine with each other and with every other filter
@@ -4269,12 +4270,12 @@ paths:
             visible (the Search view): every ticket the caller can see. Staff and administrators.
             A reporting user has no queues: for mine, assigned_to_me, my_groups and visible they get only their own tickets, and for unassigned and all they are refused as above.
             Yield rule: when reporter_id, requester or assignee_group_id is present, mine, unassigned, all and visible do not apply and do not refuse; the queue is "any". assigned_to_me and my_groups are always applied and narrowed by those filters like any other.
-            Any other value is read as mine; that tolerance is not part of the contract, so send one of these six.
+            Any other value is 400 bad_request "unknown scope" (before 1.3.0 it was read as mine). The value is case-sensitive: Mine is refused. Absent or empty is the default.
           schema:
             type: string
-            # No enum: the server answers an unknown value as mine, and a client
-            # generated from a closed enum would refuse values the server accepts.
-            # The six values are listed in the description above.
+            # No enum: a client generated from a closed enum would fail before it
+            # asks, and the server's 400 names the problem. The six values are
+            # listed in the description above.
         - name: reporter_id
           in: query
           required: false
@@ -4496,7 +4497,7 @@ paths:
                   $ref: '#/components/schemas/TicketView'
         '400':
           description: |
-            `bad_request`: `invalid <param>` for a value that is not a UUID, an unknown
+            `bad_request`: `unknown scope`; `invalid <param>` for a value that is not a UUID, an unknown
             enum value, an unparseable instant or a bad boolean; `created_after must be
             before created_before` (and the same for updated); `too many <param> values
             (max 20)`; `requester must be 2 to 254 characters`; `invalid sort` or `invalid
@@ -4514,8 +4515,8 @@ paths:
           description: |
             Refused by the middleware: the role or MFA or scope check
             failed. Or refused by the handler (application/json, `forbidden`):
-            users cannot list group tickets; `<param> is not available to requesters`
-            for a staff-only filter; `item_id is not available to this account` (or `type_id ...`)
+            `<param> is not available to requesters`
+            for a staff-only filter (`assignee_group_id` among them); `item_id is not available to this account` (or `type_id ...`)
             for a level of the classification the caller is not shown (#711);
             `sort by <column> is not available to requesters`;
             you are not a member of that group (staff, scope enforcement on);
@@ -4899,26 +4900,23 @@ paths:
         Ticket. An empty body is the same as {}: no change, and the response is
         the Ticket. Malformed JSON answers 400 bad_request. The path id is a UUID or a tracking number.
         The changes run in this order: status, then assignment, then
-        classification, then priority. Each is saved on its own, with no
-        transaction around the four, but every refusal the request can meet is
-        decided before the first of them is saved, so a refused request changes
-        nothing and writes no audit entry. Decided first: an invalid priority
-        value (400), a priority from a caller who may not change priorities
-        (403, a reporting user), a classification the caller may not make or
-        that is not valid (403, 400), a priority on a request that would leave
-        the ticket Resolved or Closed (409 ticket_closed, see below), an
-        assignment from a caller who may not assign (403), an assignee that
-        cannot be given a ticket (400) and a group that does not exist (400).
-        The status change is the first write, so its own refusals (403, 404,
-        409) also come before anything is saved. When several apply, the order
-        is the invalid value, then the priority role, then the classification,
-        then the closed state, then the assignment, then the status.
-        What this does not cover: a refusal that can only be known at the
-        moment of writing. A concurrent change between the check and the write
-        (an assignee account disabled, or the ticket closed, in those few
-        milliseconds) is refused by the write's own check, and so is a database
-        failure (500), after the changes ahead of it in the order above were
-        saved.
+        classification, then priority, in one transaction: they are saved
+        together or not at all, and announce one event. Every refusal the
+        request can meet is decided before the first of them is written, so a
+        refused request changes nothing and writes no audit entry. The order of
+        the refusals is: who may (a reporting user is refused 403 for a
+        priority, a reclassification or an assignment before any value is
+        judged, so an invalid priority from a reporting user is 403, not 400);
+        then the values (an invalid priority, 400); then the classification (a
+        classification that does not hold together or is archived, 400); then
+        the closed state (a reclassification or a priority on a request that
+        would leave the ticket Resolved or Closed, 409 ticket_closed, see
+        below); then the assignment (an assignee that cannot be given a ticket,
+        400, and a group that does not exist, 400); then the status (403, 404,
+        409). A concurrent change between the check and the write (an assignee
+        account disabled, or the ticket closed, in those few milliseconds) is
+        refused by the write's own check, and the whole request is rolled back,
+        as is a database failure (500).
         Who may do what:
         - A reporting user cannot change the status (403 forbidden), cannot
           assign (403 forbidden), cannot reclassify (403, "only staff can
@@ -4953,8 +4951,11 @@ paths:
           written with the status change or not at all. A priority sent in the
           same request is applied after the reopen and wins.
         - An assignee must be an account that exists, is not deleted or disabled,
-          and is staff or an administrator (400 bad_request otherwise). A group
-          must exist (400 bad_request).
+          and is staff or an administrator. Whatever the reason it is not, the
+          answer is one 400 bad_request sentence ("validation failed: that
+          account cannot be given a ticket"), so an id does not tell the caller
+          whether the account is deleted, disabled or a requester. A group must
+          exist (400 bad_request).
         - An unknown status_id answers 404 not_found, "status not found". This is
           not the ticket 404 documented here.
         - A status_id that names an inactive status answers 409 status_inactive,
@@ -5047,8 +5048,8 @@ paths:
                 $ref: '#/components/schemas/Ticket'
         '400':
           description: |
-            `bad_request`: invalid JSON; an assignee that is not a user on this
-            help desk, deleted, disabled or a reporting user; a classification
+            `bad_request`: invalid JSON; an assignee that cannot be given a ticket (one
+            sentence for every reason: unknown, deleted, disabled or a reporting user); a classification
             the domain refuses (category_id is not a category on this help desk,
             type_id and item_id do not belong to the category and to each
             other, or a newly chosen category_id, type_id or item_id is archived:
@@ -5486,7 +5487,16 @@ paths:
       summary: List the custom field values on a ticket.
       description: |
         The custom field values stored on the ticket, as a bare array (empty when
-        none are set). The id is a UUID or a tracking number.
+        none are set). The id is a UUID or a tracking number. Staff and
+        administrators get every stored value, with the field's options and
+        limits. A reporting user (the ticket's reporter) gets the values the
+        ticket holds that are not empty, in the order the page shows them, each
+        with four keys only: field_def_id, field_name, field_type and value. A
+        field kept off the new-ticket form is still shown to the requester when
+        it holds a value (not being on the form has never meant "internal"), and
+        a value on a field only a level the requester is not shown supplies is
+        left out. A reporting user never gets ticket_id, options, retired_options,
+        effective_max_length or updated_at.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -5545,8 +5555,14 @@ paths:
         the limits) is left as it is, and a value that does not change is not checked again: it
         may be sent back unchanged, and is not rewritten. A different value is held to the limit.
         The limit is enforced here, in the API; the store and the database know only the type's.
-        A reporting user cannot change a Closed ticket (409 ticket_closed). Staff
-        and administrators can.
+        Only staff and administrators may write a value. A reporting user gets
+        403 forbidden ("only staff can edit custom fields") whatever they send,
+        before the body is looked at, so the answer says nothing about which ids
+        are fields; that includes a Closed ticket (before 1.3.0 the API let a
+        reporting user edit their own ticket's values until it closed, which the
+        web never offered). Every change of a value is audited
+        (custom_field_changed, the field's id and name and whether it holds a
+        value, never the value).
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -5591,12 +5607,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/TicketNotFound'
-        '409':
-          description: "`ticket_closed`: a reporting user tried to change a field on a Closed ticket."
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -5631,7 +5641,11 @@ paths:
         custom_fields the route does not take.
         The ticket must be Closed (409 ticket_not_closed otherwise). The path id is a UUID
         or a tracking number. An OAuth client opens the follow-up as its service user,
-        and needs the tickets:write scope.
+        and needs the tickets:write scope. A reporting user's category and type are
+        checked as active before the follow-up is filed; if the catalogue cannot be
+        read to check, the answer is 500 internal_error, not a 400 validation failure.
+        The 201 body is the new ticket as the caller may read it (a reporting user
+        gets no assignee keys).
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
