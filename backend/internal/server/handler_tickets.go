@@ -302,9 +302,10 @@ func (e *OnBehalfError) Refusal() string { return e.Message }
 
 // ResolveOnBehalf sets who a staff-filed ticket is for on in, from the picked
 // user (reporter_user_id) or the typed address (reporter_email), and sets
-// in.FiledBy to the actor. It is the one implementation of the #290 ruling for
-// REST and MCP, so the two cannot drift: the server resolves an address to an
-// account if one exists, otherwise the ticket is a guest ticket.
+// in.FiledBy to the actor, unless the reporter is the actor: filing for yourself
+// is not filing on someone's behalf. It is the one implementation of the #290
+// ruling for REST and MCP, so the two cannot drift: the server resolves an
+// address to an account if one exists, otherwise the ticket is a guest ticket.
 //
 // Who a ticket can be filed for is the requester picker's rule
 // (user.Service.LookupRequesterByID, LookupRequesterByEmail): an account that is
@@ -352,6 +353,7 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 		// offers, and naming its own id files exactly as leaving the field out.
 		if *id == actorID {
 			in.ReporterUserID = id
+			in.FiledBy = nil
 			return nil
 		}
 		if _, err := s.users.LookupRequesterByID(ctx, *id); err != nil {
@@ -394,6 +396,9 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 	switch {
 	case err == nil:
 		in.ReporterUserID = &u.ID
+		if u.ID == actorID {
+			in.FiledBy = nil
+		}
 	case errors.Is(err, user.ErrNotFound):
 		if !s.adminSvc.GuestSubmissionEnabled(ctx) {
 			return &OnBehalfError{Status: http.StatusBadRequest, Code: "bad_request",
