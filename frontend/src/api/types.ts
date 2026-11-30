@@ -536,19 +536,28 @@ export interface AttachmentProviderVerdict {
   inline: boolean
 }
 
+// A reply as the API sends it. A requester is sent only id, body, body_format,
+// created_at and author_name (1.3.0, ticket.RepliesFor): the keys marked
+// "staff" below are absent for them, and author_name is never empty ("Unknown
+// user" when the author has no name to give).
 export interface Reply {
   id: string
-  ticket_id: string
+  // Staff and administrators only.
+  ticket_id?: string
+  // Staff and administrators only. Absent too for a guest's own reply, which has
+  // no account behind it.
   author_id?: string
   // The author's display name, sent with the reply. Absent for a guest's
-  // reply, which has no account behind it — that is the one case where
-  // author_id is genuinely missing too.
+  // reply on the staff view, which has no account behind it.
   author_name?: string
   body: string
   // How body is shown (#443).
   body_format: TextFormat
-  internal: boolean
-  notify_customer: boolean
+  // Staff and administrators only: a requester is never sent an internal note,
+  // so for them the key is absent and the reply is public.
+  internal?: boolean
+  // Staff and administrators only.
+  notify_customer?: boolean
   created_at: string
 }
 
