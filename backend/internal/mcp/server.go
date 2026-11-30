@@ -693,6 +693,10 @@ func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest)
 		return errResult(noActorMessage)
 	}
 	args := req.GetArguments()
+	include, err := optionalBool(args, "include_replies")
+	if err != nil {
+		return errResult(err.Error())
+	}
 	v := viewerOf(ctx)
 	t, refused, err := s.resolveTicket(ctx, v, "get ticket", args, "id")
 	if refused != nil || err != nil {
@@ -706,7 +710,7 @@ func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest)
 	if err != nil {
 		return storeErr(ctx, "get ticket", err)
 	}
-	if include, ok := args["include_replies"].(bool); ok && !include {
+	if _, given := args["include_replies"].(bool); given && !include {
 		if out, err = without(out, "replies", "links"); err != nil {
 			return storeErr(ctx, "get ticket", err)
 		}
@@ -749,6 +753,31 @@ func (s *Server) handleListAttachments(ctx context.Context, req mcpgo.CallToolRe
 	return jsonResult(ticket.AttachmentsFor(v, atts))
 }
 
+// optionalBool reads an argument that is a boolean or is left out (absent and
+// JSON null are the same). A value of any other type is refused: `"internal":
+// "true"` read as absent is a public reply, mailed to the requester.
+func optionalBool(args map[string]any, name string) (bool, error) {
+	switch v := args[name].(type) {
+	case nil:
+		return false, nil
+	case bool:
+		return v, nil
+	}
+	return false, fmt.Errorf("invalid %s", name)
+}
+
+// optionalString reads an argument that is a string or is left out. Any other
+// type is refused rather than read as absent.
+func optionalString(args map[string]any, name string) (string, error) {
+	switch v := args[name].(type) {
+	case nil:
+		return "", nil
+	case string:
+		return v, nil
+	}
+	return "", fmt.Errorf("invalid %s", name)
+}
+
 // optionalID reads an argument that is a UUID or is left out. A value that is
 // not one is refused rather than dropped: quietly filing the ticket in the wrong
 // place is worse than saying so.
@@ -784,11 +813,17 @@ func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolReque
 	if err != nil {
 		return errResult(err.Error())
 	}
+	// A priority that is not a string is refused, not read as the default: the
+	// caller asked for something and would be told nothing.
+	priority, err := optionalString(args, "priority")
+	if err != nil {
+		return errResult(err.Error())
+	}
 	cr := ticket.CreateRequest{
 		Subject:           str(args, "subject"),
 		Description:       str(args, "description"),
 		DescriptionFormat: format,
-		Priority:          str(args, "priority"),
+		Priority:          priority,
 		GuestName:         str(args, "guest_name"),
 		GuestPhone:        str(args, "guest_phone"),
 	}
@@ -954,12 +989,15 @@ func (s *Server) handleAddReply(ctx context.Context, req mcpgo.CallToolRequest) 
 	if err != nil {
 		return errResult(err.Error())
 	}
+	internal, err := optionalBool(args, "internal")
+	if err != nil {
+		return errResult(err.Error())
+	}
 	v := viewerOf(ctx)
 	t, refused, err := s.resolveTicket(ctx, v, "add reply", args, "ticket_id")
 	if refused != nil || err != nil {
 		return refused, err
 	}
-	internal, _ := args["internal"].(bool)
 	res, err := s.doors.AddReply(ctx, v, t, ticket.ReplyRequest{Body: str(args, "body"), Format: format, Internal: internal})
 	if err != nil {
 		return storeErr(ctx, "add reply", err)
