@@ -2711,7 +2711,7 @@ paths:
                     a guest's reply is never an internal note.
       responses:
         '201':
-          description: The reply as stored.
+          description: The reply as a guest sees it (five keys, no author named), not the stored row.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AccountGuestReply'}
@@ -4797,8 +4797,15 @@ paths:
       summary: List the custom fields for a category, type and item.
       description: |
         The custom field assignments that apply to a classification, used by the
-        new-ticket form. Every signed-in role may call it. category_id is
-        required. type_id and item_id are optional, and each must be a UUID when
+        new-ticket form. Every signed-in role may call it. Staff and administrators
+        get every assignment that applies, including the ones hidden from the form
+        and the deactivated ones, because they edit tickets that carry them. A
+        reporting user gets only what the form offers them: assignments marked
+        visible on the new-ticket form, on an active field, at the levels of the
+        catalogue they are shown (types and items are subject to the #711
+        switches), and nothing when the category, type or item is archived; each
+        row has the same shape as staff's less visible_to_guests and sort_order.
+        category_id is required. type_id and item_id are optional, and each must be a UUID when
         it is sent. Answers an empty array when no field applies.
         One entry per field: a field attached at more than one of the three levels
         is listed once, at its most specific level, with that attachment's settings.
@@ -5951,8 +5958,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware. Or, from the handler
-            (application/json), `forbidden`: only staff can remove a ticket link.
+            Refused by the middleware: a reporting user is refused `forbidden`
+            ("insufficient permissions"), as on the other two link operations
+            (links are staff data). Or, from the handler (application/json),
+            `forbidden`: only staff can remove a ticket link.
           content:
             application/json:
               schema:
@@ -6039,6 +6048,10 @@ paths:
         The reply thread, oldest first. Internal notes are left out for a
         reporting user, and staff and administrators see them. A reply written by
         a guest has no author_id. The id is a UUID or a tracking number.
+        A reporting user gets five keys on each reply: id, body, body_format,
+        created_at and author_name (never empty: "Unknown user" when the author has
+        no name to show). They never get author_id, ticket_id, internal or
+        notify_customer. Staff and administrators get every key of Reply.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -6072,10 +6085,22 @@ paths:
       operationId: addReply
       summary: Post a reply to a ticket.
       description: |
-        Adds a reply and answers 201 with the Reply, including author_name
-        as listReplies sends it. body is required after
-        trimming. notify_customer defaults to true, and is forced to false for an
-        internal note. Internal notes are for staff and administrators only.
+        Adds a reply and answers 201 with the reply as the caller may read it
+        (the same keys listReplies sends that caller, author_name included),
+        plus a `warnings` array only when something the caller sent was not
+        applied. body is required after trimming. notify_customer defaults to
+        true, and is forced to false for an internal note. Internal notes are for
+        staff and administrators only. A reporting user's `notify_customer: false`
+        is not honoured: the reply is stored with notify_customer true, the
+        receipt is sent, and the answer carries
+        `warnings: [{"field": "notify_customer", "reason": "not_offered"}]`
+        (the web client always sends true, so only API callers see it).
+        The checks run in this order: whether the caller may post this kind of
+        reply (a reporting user posting an internal note is 403 even when the
+        body is blank), whether they may post it silently (the warning above),
+        then that the body is not blank (400), then a credential with no user
+        behind it (403 user_identity_required; a blank body with no user is still
+        400 body is required, ahead of it).
         When notify_customer is true and the reporter has an address, the reporter
         is sent the update, except when the author is a staff member or
         administrator replying on a ticket they filed themselves: they are not
@@ -6119,21 +6144,29 @@ paths:
                   description: The reply text. Required after trimming. At most 50,000 bytes of text, the same limit as a description; more is refused with 400 body_too_long and nothing is written.
                   type: string
                 internal:
-                  description: Internal note, seen by staff only. Defaults to false. Staff and administrators only.
+                  description: Internal note, seen by staff only. Defaults to false. Staff and administrators only; from anyone else 403 forbidden, "only staff can post internal notes".
                   type: boolean
                 notify_customer:
-                  description: Whether the reporter is emailed. Defaults to true. Forced to false for an internal note.
+                  description: Whether the reporter is emailed. Defaults to true. Forced to false for an internal note. A reporting user's false is not applied (the reply is mailed as usual) and is listed in `warnings` with the reason not_offered.
                   type: boolean
                 format:
                   description: How body is shown. See TextFormatRequest.
                   $ref: '#/components/schemas/TextFormatRequest'
       responses:
         '201':
-          description: The reply that was posted.
+          description: The reply that was posted, as the caller may read it, with `warnings` when something was not applied.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Reply'
+                allOf:
+                  - $ref: '#/components/schemas/Reply'
+                  - type: object
+                    properties:
+                      warnings:
+                        type: array
+                        description: Parts of the request that were not applied. Absent when there are none.
+                        items:
+                          $ref: '#/components/schemas/CustomFieldWarning'
         '400':
           description: |
             `bad_request`: invalid JSON; body is required; or no valid reopen target status is configured
@@ -6150,8 +6183,10 @@ paths:
           description: |
             Refused by the middleware. Or, from the handler
             (application/json): `forbidden`, "only staff can post internal notes",
-            for a reporting user; `user_identity_required` for a credential with
-            no user behind it.
+            for a reporting user (decided before the body is judged, so a blank
+            internal note from a reporting user is this 403, not a 400);
+            `user_identity_required` for a credential with no user behind it and
+            a body that is not blank.
           content:
             application/json:
               schema:
@@ -13994,28 +14029,29 @@ components:
       description: |
         One message on a ticket thread.
       type: object
-      required: [id, ticket_id, body, body_format, internal, notify_customer, created_at]
+      required: [id, body, body_format, created_at]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
         ticket_id:
+          description: Staff and administrators only; a reporting user is not sent it.
           $ref: '#/components/schemas/Uuid'
         author_id:
-          description: Absent for a reply written by a guest, who has no account.
+          description: Staff and administrators only. Absent for a reply written by a guest, who has no account.
           $ref: '#/components/schemas/Uuid'
         author_name:
           type: string
-          description: The author's display name, as listReplies sends it. Absent for a guest reply.
+          description: The author's display name, as listReplies sends it. A reporting user always gets it ("Unknown user" when there is no name). Absent for a guest reply to staff.
         body:
           type: string
         body_format:
           $ref: '#/components/schemas/TextFormat'
         internal:
           type: boolean
-          description: An internal note. Only staff and administrators are sent these.
+          description: An internal note. Only staff and administrators are sent these, and only they are sent this key.
         notify_customer:
           type: boolean
-          description: Whether the reporter was emailed about this reply. Always false for an internal note.
+          description: Staff and administrators only. Whether the reporter was emailed about this reply. Always false for an internal note.
         created_at:
           type: string
           format: date-time
