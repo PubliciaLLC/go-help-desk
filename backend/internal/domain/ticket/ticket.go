@@ -783,10 +783,10 @@ func reopenRefusal(policy string) error {
 		"create a follow-up ticket instead"}
 }
 
-// closedRefusal is the one place that says a Closed ticket accepts no write
-// from its requester. lifecycleAllowsReply (replies and uploads, guest and
-// account holder) and CanRequesterWrite (everything else a requester can do)
-// both ask it, so the rule cannot be spelled two ways.
+// closedRefusal says a Closed ticket accepts no reply or upload from its
+// requester. lifecycleAllowsReply (replies and uploads, guest and account
+// holder) asks it on the row it read; refuseRequesterOnClosed asks the same
+// question again on the locked row, inside the transaction that writes.
 func closedRefusal(status Status) error {
 	if status.Name == StatusNameClosed {
 		return ErrClosed

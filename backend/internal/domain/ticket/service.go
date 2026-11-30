@@ -1932,26 +1932,6 @@ func (s *Service) CanGuestUploadAttachment(ctx context.Context, ticketID uuid.UU
 	return CanGuestUpdate(t, status, reopenWindowDays)
 }
 
-// CanRequesterWrite is the rule for every write a requester has that is not a
-// reply or an upload: a reporting user may not change a Closed ticket (#349).
-// Staff and admin are not asked. Returns ErrClosed, or ErrNotFound for a
-// ticket that does not exist.
-//
-// A separate question from CanUploadAttachment on purpose. That one is the
-// reply rule, which also refuses a Resolved ticket past its reopen window; an
-// edit to a field or a link has never been held to that, and #349 does not
-// change it. Both ask closedRefusal, so "closed" means one thing.
-func (s *Service) CanRequesterWrite(ctx context.Context, ticketID uuid.UUID, actor Actor) error {
-	if actor.Role != user.RoleUser {
-		return nil
-	}
-	_, status, err := s.ticketAndStatus(ctx, ticketID)
-	if err != nil {
-		return err
-	}
-	return closedRefusal(status)
-}
-
 // ticketAndStatus fetches a ticket and the Status its StatusID names — the
 // pair every authorisation check here needs.
 func (s *Service) ticketAndStatus(ctx context.Context, ticketID uuid.UUID) (Ticket, Status, error) {

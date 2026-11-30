@@ -254,45 +254,6 @@ func TestClosedIsTerminal_StaffKeepTheirOtherActions(t *testing.T) {
 	})
 }
 
-// The requester's side: one rule, asked by every write path that is not a
-// reply. A reporting user may read their closed ticket and change nothing.
-func TestRequesterWrite_ClosedIsReadOnly(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("a reporter is refused on a closed ticket", func(t *testing.T) {
-		h := newHarness(t)
-		seeded := h.seedClosed()
-		err := h.svc.CanRequesterWrite(ctx, seeded.ID,
-			ticket.Actor{UserID: seeded.ReporterUserID, Role: user.RoleUser})
-		require.ErrorIs(t, err, ticket.ErrClosed)
-	})
-
-	t.Run("a reporter is not refused on an open or resolved one", func(t *testing.T) {
-		h := newHarness(t)
-		reporter := uuid.New()
-		open := h.seedOpen()
-		resolved := h.seedResolved(reporter)
-		a := ticket.Actor{UserID: &reporter, Role: user.RoleUser}
-		require.NoError(t, h.svc.CanRequesterWrite(ctx, open.ID, a))
-		require.NoError(t, h.svc.CanRequesterWrite(ctx, resolved.ID, a))
-	})
-
-	t.Run("staff and admin are not refused on a closed one", func(t *testing.T) {
-		h := newHarness(t)
-		seeded := h.seedClosed()
-		for _, role := range []user.Role{user.RoleStaff, user.RoleAdmin} {
-			require.NoError(t, h.svc.CanRequesterWrite(ctx, seeded.ID,
-				ticket.Actor{UserID: ptr(uuid.New()), Role: role}), string(role))
-		}
-	})
-
-	t.Run("a missing ticket is not found", func(t *testing.T) {
-		h := newHarness(t)
-		err := h.svc.CanRequesterWrite(ctx, uuid.New(), ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleUser})
-		require.ErrorIs(t, err, errNotFound)
-	})
-}
-
 // Links are staff data (1.3.0): a requester is refused whatever the tickets'
 // states, so there is no longer a closed-ticket rule for one (#349's check was
 // unreachable and is gone). Staff may link a closed ticket: it is how a

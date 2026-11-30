@@ -376,7 +376,6 @@ func TestForceReopen_RequestersAreReadOnlyInEveryMode(t *testing.T) {
 
 		_, err := h.svc.AddReply(context.Background(), tk.ID, "x", ticket.TextFormatPlain, false, false, "", reporter, 7, h.newStatus.ID)
 		require.ErrorIs(t, err, ticket.ErrClosed, policy)
-		require.ErrorIs(t, h.svc.CanRequesterWrite(context.Background(), tk.ID, reporter), ticket.ErrClosed, policy)
 		require.ErrorIs(t, h.svc.CreateAttachment(context.Background(),
 			ticket.Attachment{ID: uuid.New(), TicketID: tk.ID}, reporter), ticket.ErrClosed, policy)
 	}
