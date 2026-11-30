@@ -539,9 +539,10 @@ Admin row is the default, `off`:
 | Resolved (any requester) | Unchanged: a requester's reply inside the reopen window reopens the ticket; outside it, `409 reopen_window_closed`. |
 
 **One rule, in the domain.** The service decides it, not each handler: the
-reply/upload lifecycle check (`lifecycleAllowsReply`) and the requester's other
-writes (`Service.CanRequesterWrite`) both ask one function (`closedRefusal`);
-guest writes resolve through `TicketForGuestWrite`. Every way out of Closed —
+reply/upload lifecycle check (`lifecycleAllowsReply`, which asks `closedRefusal`)
+and the same refusal on the locked row, inside the transaction that writes
+(`refuseRequesterOnClosed`), are the requester's closed-ticket rule; guest writes
+resolve through `TicketForGuestWrite`. Every way out of Closed —
 `Reopen`, `UpdateStatus`, `Resolve`, `ResolveAsDuplicate`, so the reopen
 endpoint, the status route, resolve, duplicate-of with auto-resolve and MCP
 `update_ticket_status` — asks one predicate, `ticket.CanForceReopen(policy,
@@ -791,10 +792,11 @@ expired rows (a closed ticket collects one per mail sent on it).
   its values, the same trade as the values of an ordinary new ticket, and it is
   not retried. The copy runs on a context detached from the request, so a client
   that hangs up does not decide whether the follow-up keeps its values.
-- **Custom-field edits are not atomic with a close.** A reporter's custom-field
-  edit (through the API; the ticket page offers Edit only to staff and admin) is
-  checked once (`CanRequesterWrite`) and then written in a single transaction of
-  its own through the custom-field service (`SetValues`), which is outside the
+- **Custom-field edits are not atomic with a close.** A custom-field edit
+  (`PUT /tickets/{id}/custom-fields`) is staff's and administrators': a requester
+  is refused before the body is read, so no closed-ticket rule applies to it, and
+  staff may edit a Closed ticket. The values are written in a single transaction of
+  their own through the custom-field service (`SetValues`), which is outside the
   ticket transaction and does not look at the ticket's status. The request's
   values are therefore written together or not at all, never in part. A close
   landing after the check still leaves **all** the values in that request
