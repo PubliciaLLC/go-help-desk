@@ -223,6 +223,8 @@ Use a test database. Each test that writes data runs in a transaction that is ro
 
 ## Running Tests
 
+Adding a route or an MCP tool: follow CONTRIBUTING.md, section "The parity matrix"; the route-policy, capability and golden tests tell you what to add.
+
 ### Unit tests (no DB required)
 
 ```sh

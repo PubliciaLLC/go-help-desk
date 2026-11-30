@@ -138,10 +138,51 @@ cd backend
 go build ./...
 go vet ./...
 go test ./internal/domain/... ./internal/config/... ./internal/middleware/... ./internal/server/notify/...
-TEST_DATABASE_URL="..." go test ./... -race -count=1
+TEST_DATABASE_URL="..." go test ./... -race -count=1 -timeout 20m
 ```
 
-If `TEST_DATABASE_URL` is not set, integration tests are skipped (not failed).
+If `TEST_DATABASE_URL` is not set, integration tests are skipped (not failed). `-timeout 20m` is what CI uses: `internal/server` alone can run longer than `go test`'s default ten minutes under `-race`.
+
+### The parity matrix (routes, tools, and who may call them)
+
+Every route and every MCP tool is called as every kind of caller, under every setting that changes who may call it, and the class of each answer and the keys of its body are compared with two checked-in files: `backend/internal/server/testdata/parity/rest.golden` and `mcp.golden`. The tests are `TestParity*` in `backend/internal/server` and `TestCapability*` there and in `backend/internal/domain/capability`. They need the test database. The whole set takes about 15 seconds on a quiet machine (budget: 45 seconds, or 90 seconds under `-race -shuffle=on`; if a change pushes it past that, fix the change, not the budget):
+
+```sh
+./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/ -run 'TestParity|TestCapability'
+```
+
+Working in a second worktree or beside another agent, set `GHD_TEST_INSTANCE` as described above, or the two runs share one database.
+
+**When you add or remove a route**
+
+1. Run the tests above. `TestRoutePolicy_EveryMachineRouteIsListed` prints the line to paste into `routePolicy` (`internal/server/route_policy_test.go`). Paste it. A route that asks for a fresh sign-in for some bodies needs `stepUp: stepUpConditional` added by hand, and any step-up route changes the counts in `TestRoutePolicy_StepUpCounts`.
+2. `TestCapability_EveryRouteHasACap` names the route and prints the line to add. Add `"METHOD /api/v1/path": {capability.<Cap>},` to `RouteCaps` (`internal/domain/capability/routes.go`). If no row of the capability table describes what the route lets a caller do, that is a design change: add the row to the table in `docs/DESIGN.md` first.
+3. If the route takes a body, give it one the route accepts in `parityBodies` (`internal/server/parity_bodies_test.go`). If its path has a parameter the harness does not know, add it to `parityParam` in the same file.
+4. Add the route to `docs/api/openapi.yaml`.
+5. Regenerate the goldens:
+
+   ```sh
+   ./scripts/test-db.sh test ./internal/server/ -run 'TestParityMatrix' -update-parity
+   ```
+
+   Then run the tests in the first command again, without the flag. They must pass. `-update-parity` writes the files even when a guard objects, so a regenerated file is not a passing one.
+6. Read `git diff backend/internal/server/testdata/parity/`. Every changed row is a change in what some caller is answered. Expect one row per caller for a new route (43), more if a setting gates it. A changed row you did not expect is the test doing its job: find out why before committing.
+
+**When you add an MCP tool**: `ToolCaps` and `ToolScopes` (`internal/domain/capability/tools.go`), a key in `mcpKeys` (`internal/server/parity_mcp_test.go`), a `capability.Twins` entry if a REST route does the same thing, then steps 5 and 6.
+
+**When a test says an answer and the table disagree**: the capability table says a caller may not do something and the server let them (or the reverse). Fix the code or the table. If the answer is right and deliberate, declare it as an `Exception` with its reason in `internal/domain/capability/exceptions.go`. Do not regenerate the golden to make a guard pass: the guards do not read it.
+
+**In the pull request**, say how many golden rows changed and why. Copy this checklist into the description of a pull request that adds, removes or re-groups a route or a tool:
+
+```markdown
+- [ ] Routes added, removed or re-grouped: listed, each with its `routePolicy` row and `RouteCaps` capability
+- [ ] `rest.golden`: N rows added, N removed, N changed. `mcp.golden`: N / N / N
+- [ ] Every changed (not added) row is explained: which caller is now answered differently, and that it is intended
+- [ ] No row's class moved from a refusal (401/403/404) to `2xx` or `ok` without a sentence saying why
+- [ ] New Exceptions, `parityKnown*` or `parityUnexercised` entries: listed with their reason (none is the expected answer)
+- [ ] Step-up counts (`TestRoutePolicy_StepUpCounts`) unchanged, or changed by decision
+- [ ] `go test -race -shuffle=on -run 'TestParity|TestCapability' ./internal/server/ ./internal/domain/capability/` on a fresh test database: time taken
+```
 
 ### Test-coverage guard
 
