@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -148,4 +149,102 @@ func TestParityMatrix_StatusCountsAreScoped(t *testing.T) {
 		seen++
 	}
 	require.Equal(t, len(want), seen, "every caller of the table was read")
+}
+
+// TestParityMatrix_TheAuditMaskIsSeen is the answer difference that makes
+// audit_mask_requester_names a profile (R.21, G2): the setting decides whether a
+// requester's name is in the ticket's own logs (audit and status history) and in the
+// admin log, "everywhere" by default. In the base the requester is the label
+// "Requester" in all of them; under admin_log the ticket's logs name them; under
+// ticket_log the admin log does. The bodies are the ones the matrix recorded.
+func TestParityMatrix_TheAuditMaskIsSeen(t *testing.T) {
+	m := parityRestRecord(t)
+	body := func(caller, key, profile string) string {
+		for _, r := range m.Rows {
+			if r.C.ID == caller && r.Key == key && r.Profile == profile && r.Note == "" {
+				require.Equal(t, "2xx", r.Class, "%s %s %s", caller, key, profile)
+				return string(r.Body)
+			}
+		}
+		t.Fatalf("no row %s | %s | %s", caller, key, profile)
+		return ""
+	}
+	const name = "Reporting User" // the seeded requester, who reported the ticket the feeds are of
+	const history, audit, adminLog = "GET /api/v1/tickets/{id}/history", "GET /api/v1/tickets/{id}/audit", "GET /api/v1/admin/audit"
+	for _, who := range []string{"staff", "admin"} {
+		for _, key := range []string{history, audit} {
+			b := body(who, key, capability.BaseProfile)
+			require.NotContains(t, b, name, "%s %s: the base masks a requester's name", who, key)
+			require.Contains(t, b, `"Requester"`, "%s %s", who, key)
+			b = body(who, key, "audit_mask_ticket_log")
+			require.NotContains(t, b, name, "%s %s: ticket_log masks the ticket's own logs", who, key)
+			b = body(who, key, "audit_mask_admin_log")
+			require.Contains(t, b, name, "%s %s: admin_log leaves the ticket's own logs unmasked", who, key)
+			require.NotContains(t, b, `"Requester"`, "%s %s", who, key)
+		}
+	}
+	require.NotContains(t, body("admin", adminLog, capability.BaseProfile), name)
+	require.NotContains(t, body("admin", adminLog, "audit_mask_admin_log"), name, "admin_log masks the admin log")
+	require.Contains(t, body("admin", adminLog, "audit_mask_ticket_log"), name, "ticket_log leaves the admin log unmasked")
+}
+
+// TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees is why mfa_enforced_roles
+// and passkey_required_roles have no profile (R.21, G2): "a profile that changes nothing is
+// a vacuous profile". Both act at sign-in (the second step a session is made to take, and
+// the passkey a role must use), and the matrix signs nobody in: its sessions are minted,
+// MFA already passed, and its one sign-in row names an account that is not there. With MFA
+// switched on and every role listed in both, every row of the routes that could react
+// (sign-in and sign-out, /me and its security routes, the settings dump) answers as it did,
+// for every caller. The control is a setting that does change answers (the audit mask): the
+// same comparison finds rows that differ, so the check is able to see.
+//
+// A profile for either is wanted the day a row can complete a sign-in as a staff member of
+// a listed role: it would then answer the second step. The test fails that day (a row
+// differs), and says so.
+func TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees(t *testing.T) {
+	e, cleanup := newParityEnv(t)
+	defer cleanup()
+	var keys []string
+	for _, k := range parityRouteKeys() {
+		route, _ := capability.SplitKey(k)
+		_, path, _ := strings.Cut(route, " ")
+		if _, skipped := harnessSkips[k]; skipped {
+			continue
+		}
+		if strings.HasPrefix(path, "/api/v1/auth/") || strings.HasPrefix(path, "/api/v1/me") || path == "/api/v1/admin/settings" ||
+			strings.HasSuffix(path, "/history") || strings.HasSuffix(path, "/audit") || path == "/api/v1/admin/audit" {
+			keys = append(keys, k)
+		}
+	}
+	require.Greater(t, len(keys), 30)
+	run := func() map[string]string {
+		out := map[string]string{}
+		for _, c := range parityCallers() {
+			for _, k := range keys {
+				if row, _, ok := e.row(c, k, capability.BaseProfile); ok {
+					out[row.id()] = row.Class + " " + row.Keys
+				}
+			}
+		}
+		return out
+	}
+	diff := func(settings map[string]string) (n int, first string) {
+		base := run()
+		parityWith(e, settings, func() {
+			for id, v := range run() {
+				if base[id] != v {
+					if n == 0 {
+						first = strings.ReplaceAll(id, "\t", " | ")
+					}
+					n++
+				}
+			}
+		})
+		return n, first
+	}
+	all := `["admin","staff","user"]`
+	n, first := diff(map[string]string{"mfa_enabled": "true", "mfa_enforced_roles": all, "passkey_required_roles": all})
+	require.Zero(t, n, "%d rows answer differently once MFA is on and every role is enforced (the first: %s): the setting is no longer invisible to the matrix, and wants a profile", n, first)
+	n, _ = diff(map[string]string{"audit_mask_requester_names": `"ticket_log"`})
+	require.Positive(t, n, "the control setting changed no row: the comparison cannot see")
 }

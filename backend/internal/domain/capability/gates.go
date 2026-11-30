@@ -28,7 +28,8 @@ var settingDefault = map[string]string{
 	"ticket_scope_enforced":                "false",
 	"sla_enabled":                          "false",
 	"self_signup_enabled":                  "false",
-	"open_registration_enabled":            "false", // no cell is gated on it: signup_on sets it so that the accepting path answers 202 and not domain_not_allowed
+	"audit_mask_requester_names":           `"everywhere"`, // not a switch: the gate reads open where a requester's name is let through in some view
+	"open_registration_enabled":            "false",        // no cell is gated on it: signup_on sets it so that the accepting path answers 202 and not domain_not_allowed
 }
 
 // Gates is every setting key GateOpen answers for, sorted.
@@ -82,6 +83,10 @@ func gateOpenWith(sets map[string]string, gate string, p Persona) bool {
 		return boolOf("guest_submission_enabled") && boolOf(gate)
 	case "guests_show_items":
 		return boolOf("guest_submission_enabled") && boolOf("guests_show_types") && boolOf(gate)
+	case "audit_mask_requester_names":
+		var where string
+		_ = json.Unmarshal([]byte(valueOf(sets, gate)), &where)
+		return where != "everywhere"
 	case "closed_reopen_policy":
 		var policy string
 		_ = json.Unmarshal([]byte(valueOf(sets, gate)), &policy)
@@ -140,6 +145,22 @@ func ProfileTouches(profile, gate string) bool {
 		}
 	}
 	return false
+}
+
+// SettingValue is the value a setting has in a run, as PATCH /admin/settings takes it:
+// the profile's own where it sets the key, the shipped default otherwise. It is the answer
+// for the settings GateOpen answers for (a gate's key), and false for a key it does not
+// know or a name that is no profile. The audit mask is one setting with three values and
+// two views, which a gate cannot say; a test that wants the view reads the value.
+func SettingValue(profile, key string) (string, bool) {
+	sets, ok := profileSets(profile)
+	if !ok {
+		return "", false
+	}
+	if _, known := settingDefault[key]; !known {
+		return "", false
+	}
+	return valueOf(sets, key), true
 }
 
 // profileSets is the settings a run changes: none for the base, a Profile's Sets

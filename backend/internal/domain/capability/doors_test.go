@@ -70,9 +70,9 @@ func TestRouteCaps_TheDoorsTheReviewsFound(t *testing.T) {
 	// reach. The audit feed is the same door, and its diff and its follow entries
 	// are what the two settings change in the answer.
 	require.Equal(t, capability.TicketHistory, first("GET /api/v1/tickets/{id}/history"))
-	require.Empty(t, capability.BodyCaps("GET /api/v1/tickets/{id}/history"))
+	require.Equal(t, []capability.Cap{capability.AuditRequesterNames}, capability.BodyCaps("GET /api/v1/tickets/{id}/history"))
 	require.Equal(t, capability.TicketAudit, first("GET /api/v1/tickets/{id}/audit"))
-	require.Equal(t, []capability.Cap{capability.TicketAuditDiff, capability.TicketAuditFollow}, capability.BodyCaps("GET /api/v1/tickets/{id}/audit"))
+	require.Equal(t, []capability.Cap{capability.TicketAuditDiff, capability.TicketAuditFollow, capability.AuditRequesterNames}, capability.BodyCaps("GET /api/v1/tickets/{id}/audit"))
 	for _, c := range []capability.Cap{capability.TicketHistory, capability.TicketAudit} {
 		for _, p := range []capability.Persona{capability.Staff, capability.Admin} {
 			require.Empty(t, cellOf(t, c, p).Gate, "%s / %s is a door and reads no setting", c, p)

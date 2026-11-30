@@ -148,8 +148,8 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/tickets/{id}/links#resolve_as_duplicate":        {TicketLinksWrite, TicketResolve},
 	"POST /api/v1/tickets/{id}/links#target_out":                  {TicketLinksWrite},
 	"DELETE /api/v1/tickets/{id}/links/{targetId}/{linkType}":     {TicketLinksWrite},
-	"GET /api/v1/tickets/{id}/history":                            {TicketHistory},
-	"GET /api/v1/tickets/{id}/audit":                              {TicketAudit, TicketAuditDiff, TicketAuditFollow},
+	"GET /api/v1/tickets/{id}/history":                            {TicketHistory, AuditRequesterNames},
+	"GET /api/v1/tickets/{id}/audit":                              {TicketAudit, TicketAuditDiff, TicketAuditFollow, AuditRequesterNames},
 	"GET /api/v1/tickets/{id}/tags":                               {TicketTags},
 	"POST /api/v1/tickets/{id}/tags":                              {TicketTags},
 	"DELETE /api/v1/tickets/{id}/tags/{tagId}":                    {TicketTags},
@@ -176,7 +176,7 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/admin/api-keys":                                                              {AdminCredentialsSession},
 	"DELETE /api/v1/admin/api-keys/{id}":                                                       {AdminCredentials},
 	"DELETE /api/v1/admin/api-keys/{id}#other_key":                                             {AdminCredentialsSession},
-	"GET /api/v1/admin/audit":                                                                  {AdminAudit},
+	"GET /api/v1/admin/audit":                                                                  {AdminAudit, AuditRequesterNames},
 	"GET /api/v1/admin/canned-responses":                                                       {AdminOther},
 	"POST /api/v1/admin/canned-responses":                                                      {AdminOther},
 	"DELETE /api/v1/admin/canned-responses/{id}":                                               {AdminOther},
@@ -451,6 +451,13 @@ type Profile struct {
 // gate is checked per profile, and each of these has one), and reopen_admin is
 // the one value of closed_reopen_policy at which the staff and the admin cells
 // differ.
+//
+// Two settings the matrix could be thought to owe a profile have none, on purpose:
+// mfa_enforced_roles and passkey_required_roles act at sign-in, which the matrix does not do
+// (its sessions are minted), and with MFA on and every role listed no row of the routes
+// that could react answers differently (TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees):
+// a profile of either would repeat the base. audit_mask_requester_names has two, one for
+// each view the mask can leave unmasked, and self_signup_enabled has signup_on.
 var Profiles = []Profile{
 	{"scope_on", map[string]string{"ticket_scope_enforced": "true"},
 		"scope enforcement gates no cell: it makes every InScope cell true to its name, so the ticket-reading rows of the staff callers run under it"},
@@ -478,6 +485,10 @@ var Profiles = []Profile{
 		"staff see the followed and unfollowed entries"},
 	{"staff_keys_on", map[string]string{"staff_can_create_api_keys": "true"},
 		"staff may create their own API keys"},
+	{"audit_mask_admin_log", map[string]string{"audit_mask_requester_names": `"admin_log"`},
+		"the mask covers the admin log only: a requester's name is in the ticket's audit and history (the one value at which the ticket feeds name a requester)"},
+	{"audit_mask_ticket_log", map[string]string{"audit_mask_requester_names": `"ticket_log"`},
+		"the mask covers the ticket's own logs only: a requester's name is in the admin log"},
 	{"signup_on", map[string]string{"self_signup_enabled": "true", "open_registration_enabled": "true"},
 		"POST /auth/signup takes a request for an account (it answers 403 signup_disabled otherwise), so the accepting path has rows"},
 }

@@ -47,8 +47,13 @@ const (
 	// staff_can_view_ticket_change_history is on) and the followed and unfollowed
 	// entries (staff, while staff_can_view_follow_audit is on). The feed's own door
 	// is TicketAudit, which reads no setting.
-	TicketAuditDiff       Cap = "ticket.audit.diff"
-	TicketAuditFollow     Cap = "ticket.audit.follow"
+	TicketAuditDiff   Cap = "ticket.audit.diff"
+	TicketAuditFollow Cap = "ticket.audit.follow"
+	// AuditRequesterNames is what the audit feeds (the ticket's audit and status
+	// history, the admin log) carry of a requester: their name, or the label "Requester"
+	// where audit_mask_requester_names masks it (R.21, G2). A body difference, like the
+	// diff and the follow entries: the feeds answer 200 either way.
+	AuditRequesterNames   Cap = "audit.requester_names"
 	TicketFollowersRead   Cap = "ticket.followers.read"
 	TicketFollow          Cap = "ticket.follow"
 	TicketFollowersWrite  Cap = "ticket.followers.write"

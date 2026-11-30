@@ -269,3 +269,33 @@ func TestProfileTouches(t *testing.T) {
 		require.Equal(t, tc.want, capability.ProfileTouches(tc.profile, tc.gate), "%s / %s", tc.profile, tc.gate)
 	}
 }
+
+// audit_mask_requester_names (R.21, G2): "everywhere" is the shipped value and masks a
+// requester's name in the admin log and in the ticket's own logs; "admin_log" and
+// "ticket_log" mask one of the two. The gate reads open when the mask lets a requester's
+// name through somewhere, and SettingValue says which view.
+func TestGateOpen_TheAuditMaskIsOpenWhereARequesterIsNamed(t *testing.T) {
+	for _, who := range []capability.Persona{capability.Staff, capability.Admin} {
+		require.False(t, capability.GateOpen(capability.BaseProfile, "audit_mask_requester_names", who), "everywhere is the default")
+		require.True(t, capability.GateOpen("audit_mask_admin_log", "audit_mask_requester_names", who))
+		require.True(t, capability.GateOpen("audit_mask_ticket_log", "audit_mask_requester_names", who))
+	}
+	for profile, want := range map[string]string{
+		capability.BaseProfile: `"everywhere"`, "audit_mask_admin_log": `"admin_log"`, "audit_mask_ticket_log": `"ticket_log"`, "scope_on": `"everywhere"`,
+	} {
+		got, ok := capability.SettingValue(profile, "audit_mask_requester_names")
+		require.True(t, ok, profile)
+		require.Equal(t, want, got, profile)
+	}
+	_, ok := capability.SettingValue(capability.BaseProfile, "no_such_setting")
+	require.False(t, ok)
+	_, ok = capability.SettingValue("no_such_profile", "audit_mask_requester_names")
+	require.False(t, ok)
+	// The mask's two views each have a profile that unmasks it and no other.
+	require.Equal(t, `"admin_log"`, profileNamed(t, "audit_mask_admin_log").Sets["audit_mask_requester_names"])
+	require.Equal(t, `"ticket_log"`, profileNamed(t, "audit_mask_ticket_log").Sets["audit_mask_requester_names"])
+	// The feeds carry what the mask decides: the body cap is on every one of them.
+	for _, key := range []string{"GET /api/v1/tickets/{id}/audit", "GET /api/v1/tickets/{id}/history", "GET /api/v1/admin/audit"} {
+		require.Contains(t, capability.BodyCaps(key), capability.AuditRequesterNames, key)
+	}
+}

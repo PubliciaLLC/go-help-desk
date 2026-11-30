@@ -55,6 +55,13 @@ var knownDepartures = []departure{
 	{route: "POST /api/v1/guest/replies", cap: capability.TicketReplyPublic, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestAddReply"},
 	{route: "POST /api/v1/guest/follow-up", cap: capability.TicketFollowUp, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestFollowUp"},
 	{route: "POST /api/v1/guest/attachments", cap: capability.TicketAttach, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestUploadAttachment"},
+	// The variants that send the guest routes in the state a write is refused in (R.21): the
+	// same handlers, so the same 404 while the gate is closed.
+	{route: "POST /api/v1/guest/replies#closed", cap: capability.TicketReplyPublic, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestAddReply"},
+	{route: "POST /api/v1/guest/replies#expired", cap: capability.TicketReplyPublic, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestAddReply"},
+	{route: "POST /api/v1/guest/follow-up#second", cap: capability.TicketFollowUp, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestFollowUp"},
+	{route: "POST /api/v1/guest/attachments#closed", cap: capability.TicketAttach, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestUploadAttachment"},
+	{route: "POST /api/v1/guest/attachments#expired", cap: capability.TicketAttach, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestUploadAttachment"},
 	{route: "GET /api/v1/categories", cap: capability.CatalogueCategories, answer: "401", who: []capability.Persona{P.Anon, P.Guest}, evidence: "server/server.go requireSignedInOrGuestsEnabled"},
 	{route: "GET /api/v1/categories/{id}/types", cap: capability.CatalogueTypes, answer: "401", who: []capability.Persona{P.Anon, P.Guest}, evidence: "server/server.go requireSignedInOrGuestsEnabled"},
 	{route: "GET /api/v1/categories/{id}/types", cap: capability.CatalogueTypes, answer: "2xx", who: []capability.Persona{P.Anon, P.Guest}, evidence: "domain/catalogue/tree.go TypesOf"},
