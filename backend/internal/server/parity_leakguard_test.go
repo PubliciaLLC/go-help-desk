@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -498,10 +499,16 @@ func leakSeed(e *parityEnv) {
 	e.fx.guestToken = tok
 }
 
+// leakRowNow is the row being sent, for the watchdog: a route that waits on a lock
+// of its own (a write on a connection that is not the harness's) would hang the
+// run for the test timeout, and the failure should say where.
+var leakRowNow atomic.Value
+
 func leakRunLive(e *parityEnv) []leakResult {
 	leakSeed(e)
 	var out []leakResult
 	run := func(c parityCaller, key, profile string) {
+		leakRowNow.Store(c.ID + " | " + key + " | " + profile)
 		row, res, ok := e.row(c, key, profile)
 		if !ok {
 			return
@@ -572,6 +579,10 @@ func leakRunLive(e *parityEnv) []leakResult {
 	return out
 }
 
+// leakWatchdog is how long the live run may take: about 6 s, 25 s under -race, on a
+// busy machine twice that.
+const leakWatchdog = 60 * time.Second
+
 var leakShared struct {
 	mu sync.Mutex
 	m  *leakMatrix
@@ -589,7 +600,11 @@ func leakLive(t *testing.T) *leakMatrix {
 	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	start := time.Now()
+	watchdog := time.AfterFunc(leakWatchdog, func() {
+		panic(fmt.Sprintf("the live matrix has not finished in %v: it is stuck at %v", leakWatchdog, leakRowNow.Load()))
+	})
 	rows := leakRunLive(e)
+	watchdog.Stop()
 	m := &leakMatrix{Rows: rows, Fx: e.fx, Took: time.Since(start)}
 	for _, k := range e.diskRows {
 		_ = k
