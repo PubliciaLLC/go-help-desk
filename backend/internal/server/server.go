@@ -858,7 +858,7 @@ func (s *Server) buildRouter() *chi.Mux {
 			Get("/tags", s.handleListActiveTags)
 		// Category/type/item listing. Active only for a guest or a
 		// reporting user; the whole tree for staff and administrators, per
-		// DESIGN.md's role table — see catalogueIsFullyVisible.
+		// DESIGN.md's role table — see the catalogue handlers.
 		//
 		// Open to anyone signed in, and to nobody else unless this instance
 		// takes guest submissions. It used to be open to everyone outright:
@@ -928,81 +928,54 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// catalogueIsFullyVisible reports whether this caller sees the whole
-// category/type/item tree rather than only the active part of it.
+// The catalogue handlers: the Category > Type > Item tree, answered according to
+// who asked. One endpoint, not two for staff and for everyone else, because the
+// form used to ask /admin/categories for staff, staff got 403, the pickers fell
+// back to an empty list and a staff member could not file a ticket at all.
 //
-// DESIGN.md's "Ticket Submission by Role" table: a guest and a reporting user
-// get active categories and types only; staff and administrators get All.
-// Staff need the archived ones to read the classification of tickets already
-// filed under it, and to filter and report on it; the UI shows them greyed out.
-// They are NOT for picking: nobody, staff and administrators included, may newly
-// file or reclassify into an archived node (#421; the ticket service enforces it).
-//
-// The form used to ask a different endpoint for staff — /admin/categories —
-// which is wrapped in RequireRole(admin). Staff got 403, the query failed,
-// the picker fell back to an empty list, and a staff member could not file a
-// ticket at all: the category is required and there was nothing in it to
-// pick. The same 403 emptied the type and item pickers. So this is one
-// endpoint that answers according to who asked, not two endpoints where the
-// caller has to guess which one it may use.
-//
-// MFAPassed as well as the role: a session that has passed the password and
-// not the second factor is not yet staff for this purpose, and the archived
-// half of an operator's structure is not something to hand it.
-func catalogueIsFullyVisible(r *http.Request) bool {
-	a := authmw.GetActor(r)
-	return a != nil && a.MFAPassed && !a.MustChangePassword && (a.Role == user.RoleAdmin || a.Role == user.RoleStaff)
-}
+// Who asked is the request's viewer (buildCatalogueViewer, installed on this
+// group): its Levels are what they see of the tree below the category (#711)
+// and IsStaff whether the archived half is theirs too. DESIGN.md's "Ticket
+// Submission by Role" table: a guest and a reporting user get active categories
+// and types only; staff and administrators get all, because they need the
+// archived ones to read the classification of tickets already filed under it,
+// and to filter and report on it (the UI shows them greyed out). They are NOT
+// for picking: nobody, staff and administrators included, may newly file or
+// reclassify into an archived node (#421; the ticket service enforces it). A
+// session that has not finished MFA or owes a password change is not staff
+// here, and was refused before it got this far. The rules are catalogue.TreeFor,
+// TypesOf and ItemsOf: this file restates none of them.
 
-// handleListPublicCategories returns only active categories.
+// handleListPublicCategories returns the categories the caller may see.
 // Used by the ticket-creation form for regular users and guests.
-// No admin auth required — any authenticated user or guest can call this.
 func (s *Server) handleListPublicCategories(w http.ResponseWriter, r *http.Request) {
-	cats, err := s.categories.ListCategories(r.Context(), !catalogueIsFullyVisible(r))
+	v := authmw.GetViewer(r)
+	tree, err := catalogue.TreeFor(r.Context(), s.categories, v.Levels, v.IsStaff(),
+		catalogue.TreeOpts{IncludeInactive: true, Depth: catalogue.DepthCategories})
 	if err != nil {
 		handleError(w, err)
 		return
 	}
+	cats := make([]category.Category, len(tree))
+	for i, n := range tree {
+		cats[i] = n.Category
+	}
 	JSON(w, http.StatusOK, cats)
 }
 
-// categoryIsActive is false only for a category that exists and is archived. One
-// that does not exist reads as active: its list is empty anyway, and an unknown
-// id is not told apart from an empty one. Any other failure is returned, so the
-// caller answers 500 rather than serving children of a parent it could not check.
-func (s *Server) categoryIsActive(ctx context.Context, id uuid.UUID) (bool, error) {
-	c, err := s.categories.GetCategory(ctx, id)
-	if errors.Is(err, category.ErrNotFound) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return c.Active, nil
-}
-
-// levelsFor is what the caller of this request sees of the tree below the
-// category (#711): the one policy, catalogue.VisibleLevels, applied to who is
-// asking. A request with no actor is a guest. A session that has not finished
-// MFA or owes a password change is not staff here, as for the archived rows
-// (catalogueIsFullyVisible), and is a requester. Every surface that serves a
-// type or an item asks this or levelsOfActor and restates nothing.
-func (s *Server) levelsFor(r *http.Request) catalogue.Levels {
-	a := authmw.GetActor(r)
-	switch {
-	case a == nil:
-		return s.levelsOf(r.Context(), catalogue.Guest)
-	case catalogueIsFullyVisible(r):
-		return s.levelsOf(r.Context(), catalogue.Staff)
-	}
-	return s.levelsOf(r.Context(), catalogue.Requester)
+// levelsOf is the one wrapper over the #711 policy for the three places that
+// have no request viewer: GET /site (guest levels), the public guest create and
+// meView, which also answers PATCH /me/appearance and /me/email-preferences from
+// a group where no viewer is built. Everything else reads Viewer.Levels.
+func (s *Server) levelsOf(ctx context.Context, who catalogue.Who) catalogue.Levels {
+	return catalogue.VisibleLevels(ctx, s.adminSvc, who)
 }
 
 // levelsOfActor is the same for a caller that is already an actor: an API key
 // or OAuth client carries its owner's role, so it sees what that person's
 // session sees. A nil actor is nobody (Unknown, which sees nothing below the
-// category), not a guest: the one place that means a guest is levelsFor, on the
-// public catalogue. Everything else, viewerJSON and MCP included, agrees.
+// category). To be removed with its last caller (handlers moved onto the viewer
+// by B, C and D; the MCP tools by F1).
 func (s *Server) levelsOfActor(ctx context.Context, a *authmw.Actor) catalogue.Levels {
 	if a == nil {
 		return s.levelsOf(ctx, catalogue.Unknown)
@@ -1010,45 +983,24 @@ func (s *Server) levelsOfActor(ctx context.Context, a *authmw.Actor) catalogue.L
 	return s.levelsOf(ctx, catalogue.WhoOfRole(a.Role))
 }
 
-func (s *Server) levelsOf(ctx context.Context, who catalogue.Who) catalogue.Levels {
-	return catalogue.VisibleLevels(ctx, s.adminSvc, who)
-}
-
 // VisibleLevels is which levels of the classification the actor may see: the one
 // policy, for the actor's role (mcp.Authorizer). A machine credential's role is
-// its owner's.
+// its owner's. Removed by F1 with the Authorizer interface.
 func (s *Server) VisibleLevels(ctx context.Context, a *authmw.Actor) catalogue.Levels {
 	return s.levelsOfActor(ctx, a)
 }
 
-// handleListPublicTypes returns only active types for a category.
+// handleListPublicTypes returns the types of a category the caller may see.
 func (s *Server) handleListPublicTypes(w http.ResponseWriter, r *http.Request) {
 	catID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		Error(w, http.StatusBadRequest, "invalid_id", "invalid category id")
 		return
 	}
-	staff := catalogueIsFullyVisible(r)
+	v := authmw.GetViewer(r)
 	// A level the caller may not see is the empty answer of a category with no
 	// children (#711), so a refusal is not a different answer to learn from.
-	if !s.levelsFor(r).Types {
-		JSON(w, http.StatusOK, []category.Type{})
-		return
-	}
-	// Archiving does not cascade, so an archived category's types are still
-	// active. Anyone but staff is offered nothing under a retired parent.
-	if !staff {
-		active, err := s.categoryIsActive(r.Context(), catID)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		if !active {
-			JSON(w, http.StatusOK, []category.Type{})
-			return
-		}
-	}
-	types, err := s.categories.ListTypes(r.Context(), catID, !staff)
+	types, err := catalogue.TypesOf(r.Context(), s.categories, v.Levels, v.IsStaff(), catID)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -1056,43 +1008,17 @@ func (s *Server) handleListPublicTypes(w http.ResponseWriter, r *http.Request) {
 	JSON(w, http.StatusOK, types)
 }
 
-// handleListPublicItems returns only active items for a type.
+// handleListPublicItems returns the items of a type the caller may see. The
+// category in the path is not looked up (see the OpenAPI note): the type's own
+// category is the one that counts.
 func (s *Server) handleListPublicItems(w http.ResponseWriter, r *http.Request) {
 	typeID, err := uuid.Parse(chi.URLParam(r, "typeId"))
 	if err != nil {
 		Error(w, http.StatusBadRequest, "invalid_id", "invalid type id")
 		return
 	}
-	staff := catalogueIsFullyVisible(r)
-	if lv := s.levelsFor(r); !lv.Types || !lv.Items { // see handleListPublicTypes
-		JSON(w, http.StatusOK, []category.Item{})
-		return
-	}
-	if !staff {
-		// The category in the path is not looked up (see the OpenAPI note), so the
-		// type's own category is the one that counts.
-		tp, err := s.categories.GetType(r.Context(), typeID)
-		switch {
-		case errors.Is(err, category.ErrNotFound):
-			// No such type: the list below is empty.
-		case err != nil:
-			handleError(w, err)
-			return
-		default:
-			active := tp.Active
-			if active {
-				if active, err = s.categoryIsActive(r.Context(), tp.CategoryID); err != nil {
-					handleError(w, err)
-					return
-				}
-			}
-			if !active {
-				JSON(w, http.StatusOK, []category.Item{})
-				return
-			}
-		}
-	}
-	items, err := s.categories.ListItems(r.Context(), typeID, !staff)
+	v := authmw.GetViewer(r)
+	items, err := catalogue.ItemsOf(r.Context(), s.categories, v.Levels, v.IsStaff(), typeID)
 	if err != nil {
 		handleError(w, err)
 		return

@@ -847,28 +847,32 @@ type Querier interface {
 	ListActiveAdmins(ctx context.Context) ([]User, error)
 	ListActiveTags(ctx context.Context) ([]Tag, error)
 	ListAllTags(ctx context.Context) ([]Tag, error)
-	// The people work can be given to: active staff and administrators, name and
-	// id only.
+	// The staff directory: the names of the people work can be given to, and of the
+	// people it already has been. Name and id only.
 	//
-	// Staff had no way to read a list of users at all — /admin/users is
-	// administrator-only — so the assignee picker on the ticket page was empty
-	// for every staff member, and no name could be resolved for anybody. The page
-	// had to guess, and guessed wrong.
+	// Staff had no way to read a list of users at all (/admin/users is
+	// administrator-only), so the assignee picker on the ticket page was empty for
+	// every staff member, and no name could be resolved for anybody.
 	//
-	// Everyone who is not deleted, with a flag for whether work can be given to
-	// them. The flag rather than a filter, because the page needs both answers:
-	// who can be picked, and whose name to show on a ticket that is already
-	// assigned. Filtering to the assignable ones made a suspended colleague, or
-	// one moved to a reporting role, render as "Former staff member" — which is a
-	// statement about somebody having left, and it was not true. Re-enabling them
-	// would have made the name reappear.
+	// Staff and administrators, disabled ones included, with a flag for whether work
+	// can be given to them. The flag rather than a filter, because the page needs
+	// both answers: who can be picked, and whose name to show on a ticket that is
+	// already assigned. Filtering to the assignable ones made a suspended colleague
+	// render as "Former staff member", which is a statement about somebody having
+	// left, and it was not true.
+	//
+	// Plus anyone who currently holds a ticket: a former colleague now in the user
+	// role is still the assignee of what they held, and the ticket must be able to
+	// name them. Nobody else in the user role: until 1.3.0 this listed every account
+	// that was not deleted, so any credential that could read tickets could read the
+	// name of every requester, a directory #290 had taken away from keys. A
+	// requester's name reaches staff on the ticket that is about them.
 	//
 	// Not the service users (#420): an OAuth client's identity is not a colleague
-	// and cannot be given work. Nothing can be assigned to one, so there is no
-	// assigned ticket whose name this list would have to resolve.
+	// and cannot be given work.
 	//
 	// Deliberately narrow: an id, a display name and that flag. No email, no
-	// role, no login state — that is the administrator's view.
+	// role, no login state: that is the administrator's view.
 	ListAssignableStaff(ctx context.Context) ([]ListAssignableStaffRow, error)
 	// Where a field is attached, in tree order: category by number and name, and
 	// under each the category's own attachment first, then each type's, each followed

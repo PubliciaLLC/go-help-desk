@@ -1761,58 +1761,32 @@ func (s *Server) handleCreateFollowUp(ctx context.Context, req mcpgo.CallToolReq
 	return s.ticketResult(ctx, caller, t)
 }
 
-// catalogCategory is the Category/Type/Item tree as list_categories returns it.
-// Nested rather than three separate tools because a caller opening a ticket
-// needs all three tiers, and one round trip beats N.
-type catalogCategory struct {
-	category.Category
-	Types []catalogType `json:"types"`
-}
-
-type catalogType struct {
-	category.Type
-	Items []category.Item `json:"items"`
-}
-
+// handleListCategories returns the Category/Type/Item tree as the caller sees
+// it: nested rather than three separate tools because a caller opening a ticket
+// needs all three tiers, and one round trip beats N. The tree is
+// catalogue.TreeFor, the function the REST catalogue calls with the same
+// viewer's levels.
 func (s *Server) handleListCategories(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if actorFrom(ctx) == nil {
+	actor := actorFrom(ctx)
+	if actor == nil {
 		return errResult(noActorMessage)
 	}
 	if s.categories == nil {
 		return errResult("category catalogue is not available")
 	}
-	// Retired entries are for staff and admin only, as on REST
-	// (catalogueIsFullyVisible): anyone else gets active entries whatever they
-	// ask for, rather than an error that would say there is something to see.
-	includeInactive, _ := req.GetArguments()["include_inactive"].(bool)
-	activeOnly := !(includeInactive && requireStaff(actorFrom(ctx)))
-	// Only the levels this caller may see (#711): a requester gets categories
-	// and types, and items only while registered users are shown them.
-	lv := s.authz.VisibleLevels(ctx, actorFrom(ctx))
-
-	cats, err := s.categories.ListCategories(ctx, activeOnly)
+	v, err := s.authz.ViewerOf(ctx, actor)
 	if err != nil {
 		return storeErr(ctx, "list categories", err)
 	}
-	out := make([]catalogCategory, 0, len(cats))
-	for _, c := range cats {
-		var types []category.Type
-		if lv.Types {
-			if types, err = s.categories.ListTypes(ctx, c.ID, activeOnly); err != nil {
-				return storeErr(ctx, "list categories", err)
-			}
-		}
-		node := catalogCategory{Category: c, Types: make([]catalogType, 0, len(types))}
-		for _, ty := range types {
-			items := []category.Item{}
-			if lv.Items {
-				if items, err = s.categories.ListItems(ctx, ty.ID, activeOnly); err != nil {
-					return storeErr(ctx, "list categories", err)
-				}
-			}
-			node.Types = append(node.Types, catalogType{Type: ty, Items: items})
-		}
-		out = append(out, node)
+	// Retired entries are for staff and admin only, as on REST: anyone else gets
+	// active entries whatever they ask for, rather than an error that would say
+	// there is something to see. Only the levels this caller may see (#711): a
+	// requester gets categories and types, and items only while registered users
+	// are shown them.
+	includeInactive, _ := req.GetArguments()["include_inactive"].(bool)
+	out, err := catalogue.TreeFor(ctx, s.categories, v.Levels, v.IsStaff(), catalogue.TreeOpts{IncludeInactive: includeInactive})
+	if err != nil {
+		return storeErr(ctx, "list categories", err)
 	}
 	return jsonResult(out)
 }

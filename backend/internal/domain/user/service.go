@@ -478,9 +478,21 @@ func ValidateDisplayName(displayName string) (string, error) {
 	return name, nil
 }
 
-// ListAssignableStaff returns the people work can be given to.
-func (s *Service) ListAssignableStaff(ctx context.Context) ([]AssignableStaff, error) {
+// ListStaffNames is the staff directory, the one answer behind GET /staff: staff
+// and administrators (disabled ones too, flagged not Assignable, so a suspended
+// colleague keeps their name) and anyone who currently holds a ticket (a former
+// colleague now in the user role, flagged not Assignable). It names no other
+// requester, and no service account.
+func (s *Service) ListStaffNames(ctx context.Context) ([]AssignableStaff, error) {
 	return s.store.ListAssignableStaff(ctx)
+}
+
+// ListAssignableStaff is ListStaffNames under its old name.
+//
+// Deprecated: use ListStaffNames. It only still exists because a server test
+// calls it; remove it with that call.
+func (s *Service) ListAssignableStaff(ctx context.Context) ([]AssignableStaff, error) {
+	return s.ListStaffNames(ctx)
 }
 
 // GetByEmail returns the account holding an address.
