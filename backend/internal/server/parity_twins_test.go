@@ -587,7 +587,7 @@ func twinProfiles() []string {
 }
 
 func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
-	e, cleanup := newParityEnv(t)
+	e, cleanup := newParityMatrixEnv(t)
 	defer cleanup()
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 	used := map[int]bool{}
@@ -685,7 +685,7 @@ func twinExtras(e *parityEnv, fn func()) {
 }
 
 func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
-	e, cleanup := newParityEnv(t)
+	e, cleanup := newParityMatrixEnv(t)
 	defer cleanup()
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 
@@ -727,7 +727,7 @@ func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
 }
 
 func TestParityTwins_ListTicketsDefaultScope(t *testing.T) {
-	e, cleanup := newParityEnv(t)
+	e, cleanup := newParityMatrixEnv(t)
 	defer cleanup()
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 	staff := parityMCPCaller("staff")
@@ -762,7 +762,7 @@ func twinIDs(t *testing.T, raw []byte) map[string]bool {
 // TestParityTwins_TheWordsOfUpdateTicketStatus: the tool and POST /close refuse the
 // same callers, in different words (declared, "refusal words").
 func TestParityTwins_TheWordsOfUpdateTicketStatus(t *testing.T) {
-	e, cleanup := newParityEnv(t)
+	e, cleanup := newParityMatrixEnv(t)
 	defer cleanup()
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 	k, _ := mcpKeyByKey("update_ticket_status#closed")

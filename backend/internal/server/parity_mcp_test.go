@@ -775,7 +775,7 @@ func mcpExpectedList(c parityCaller) (class string, tools int) {
 }
 
 func TestParityMatrix_MCPToolsListPerCaller(t *testing.T) {
-	e, cleanup := newParityEnv(t)
+	e, cleanup := newParityMatrixEnv(t)
 	defer cleanup()
 	m := newParityMCP(e)
 	for _, c := range parityCallers() {
@@ -796,7 +796,7 @@ func TestParityMatrix_MCPToolsListPerCaller(t *testing.T) {
 }
 
 func TestParityMatrix_MCPOffIsNotFoundForEveryCaller(t *testing.T) {
-	e, cleanup := newParityEnv(t)
+	e, cleanup := newParityMatrixEnv(t)
 	defer cleanup()
 	m := newParityMCP(e)
 	e.withProfile("mcp_off", func() {
@@ -812,7 +812,7 @@ func TestParityMatrix_MCPOffIsNotFoundForEveryCaller(t *testing.T) {
 }
 
 func TestParityMatrix_MCPGolden(t *testing.T) {
-	e, cleanup := newParityEnv(t)
+	e, cleanup := newParityMatrixEnv(t)
 	defer cleanup()
 	before := e.rowCounts()
 
@@ -1280,7 +1280,7 @@ func (s *parityMCPStream) rpc(method string, params any) parityResult {
 // key and tools/list are asked over a stream of the caller's own, and the class and
 // keys must be what the matrix recorded.
 func TestParityMatrix_MCPOverSSEAnswersAsOverStreamableHTTP(t *testing.T) {
-	e, cleanup := newParityEnv(t)
+	e, cleanup := newParityMatrixEnv(t)
 	defer cleanup()
 	m := newParityMCP(e)
 	h := e.h
@@ -1331,7 +1331,7 @@ func TestParityMatrix_MCPUseIsTheSwitchTheServerReads(t *testing.T) {
 		}
 		require.True(t, capability.GateOpen(capability.BaseProfile, rule.Gate, p), p.String())
 	}
-	e, cleanup := newParityEnv(t)
+	e, cleanup := newParityMatrixEnv(t)
 	defer cleanup()
 	on := func() bool {
 		v, err := e.h.adminSvc.MCPEnabled(context.Background())
