@@ -308,7 +308,8 @@ func (e *OnBehalfError) Refusal() string { return e.Message }
 // (user.Service.LookupRequesterByID, LookupRequesterByEmail): an account that is
 // not deleted, not disabled and not a service account. A picked id that fails
 // it is a 400, in one sentence for every way it can fail (nothing says which
-// ids are real). A typed address that belongs to such an account files for that
+// ids are real). The caller's own id is exempt: naming yourself is not filing
+// for somebody else. A typed address that belongs to such an account files for that
 // account; any other, an address whose account the picker would not offer
 // among them, is filed exactly like a guest ticket (the guest creation path, so
 // the same address rules and the same link by email), which is a dead end while
@@ -344,6 +345,13 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 	}
 	in.FiledBy = &actorID
 	if id != nil {
+		// Naming yourself is not filing for somebody else, so the picker's rule
+		// does not apply: an OAuth client's service user is no account the picker
+		// offers, and naming its own id files exactly as leaving the field out.
+		if *id == actorID {
+			in.ReporterUserID = id
+			return nil
+		}
 		if _, err := s.users.LookupRequesterByID(ctx, *id); err != nil {
 			if errors.Is(err, user.ErrNotFound) {
 				return bad("reporter_user_id is not an account a ticket can be filed for")

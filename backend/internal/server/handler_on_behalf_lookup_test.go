@@ -133,7 +133,7 @@ func TestOnBehalf_ByEmailDisabledFilesAsGuest(t *testing.T) {
 		require.Equal(t, h.userID, *tk.ReporterUserID)
 	})
 
-	t.Run("the budget is taken before the lookup: a disabled account's address costs what a stranger's does", func(t *testing.T) {
+	t.Run("a disabled account's address costs what a stranger's does", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
 		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestSubmissionEnabled, true))
@@ -156,5 +156,38 @@ func TestOnBehalf_ByEmailDisabledFilesAsGuest(t *testing.T) {
 		require.Equal(t, http.StatusTooManyRequests, a.StatusCode, aBody)
 		require.Equal(t, http.StatusTooManyRequests, b.StatusCode)
 		require.Equal(t, aBody, readBody(t, b))
+	})
+}
+
+// Naming yourself is not filing for somebody else. A service account (an OAuth
+// client's service user) is no account the picker offers, so the lookup would
+// refuse it, but a credential that names its own id as the reporter is asking
+// for what it gets with no field at all, and that works. Naming another service
+// account is still refused.
+func TestOnBehalf_ServiceAccountNamingItself(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	me := h.newServiceClient(t, "Names itself", "tickets:read", "tickets:write")
+	other := h.newServiceClient(t, "Named by another", "tickets:read")
+	post := func(reporter uuid.UUID) *http.Response {
+		return h.doBearer(t, me.Token, http.MethodPost, "/api/v1/tickets", map[string]any{
+			"subject": "From a script", "description": "x", "category_id": h.catID.String(),
+			"reporter_user_id": reporter.String(),
+		})
+	}
+
+	t.Run("its own id files, with itself as the reporter", func(t *testing.T) {
+		tk := decodeTicket(t, post(me.UserID))
+		require.NotNil(t, tk.ReporterUserID)
+		require.Equal(t, me.UserID, *tk.ReporterUserID)
+	})
+
+	t.Run("another service account is still refused", func(t *testing.T) {
+		before := ticketCount(t, h)
+		res := post(other.UserID)
+		body := readBody(t, res)
+		require.Equal(t, http.StatusBadRequest, res.StatusCode, body)
+		require.Equal(t, notFileableWords, messageOf(t, []byte(body)))
+		require.Equal(t, before, ticketCount(t, h), "nothing was filed")
 	})
 }
