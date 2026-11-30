@@ -6025,7 +6025,7 @@ Add to that list only a scope that truly gates a parameter.
 
 **MCP is covered too.** Every MCP message is a POST, so the action cannot come
 from the method; each tool declares what it needs at registration. The read
-tools (`get_ticket`, `list_tickets`, `list_categories`, `list_statuses`, `list_ticket_fields`) need
+tools (`get_ticket`, `list_tickets`, `list_attachments`, `list_categories`, `list_statuses`, `list_ticket_fields`) need
 `tickets:read` and the write tools (`create_ticket`, `add_reply`,
 `assign_ticket`, `update_ticket_status`, `create_follow_up`) need `tickets:write`. The two reference
 tools sit under `tickets` rather than `categories`/`settings` because they exist
