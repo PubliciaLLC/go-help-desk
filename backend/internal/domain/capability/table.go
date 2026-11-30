@@ -128,7 +128,7 @@ func buildTable() map[Cap][6]Rule {
 		TicketStaffView:         row("get_ticket", "", no, no, no, no, y, y),
 		TicketInternalNotesRead: row("get_ticket", "", no, no, no, no, y, y),
 		TicketLinksRead:         row("get_ticket", "", no, no, no, no, scope, y),
-		TicketLinksWrite:        row("", "linking tickets is a staff screen; no MCP tool is declared for it", no, no, no, no, y, y),
+		TicketLinksWrite:        row("", "linking tickets is a staff screen; no MCP tool is declared for it", no, no, no, no, scope, y),
 
 		// ---- creating
 		TicketCreate:         row("create_ticket", "", na, y, y, na, y, y),

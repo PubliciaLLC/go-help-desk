@@ -499,3 +499,20 @@ func TestCapability_RefusalWordsOnTheCells(t *testing.T) {
 		}
 	}
 }
+
+// Linking is staff's, and a staff member out of scope never reaches the route:
+// requireTicketAccess answers 404 first. So the staff cell is the object check's
+// (InScope), not a plain yes the matrix would hold to a 2xx.
+func TestCapability_LinksWriteIsInScopeForStaff(t *testing.T) {
+	for _, p := range []capability.Persona{capability.Staff} {
+		r, ok := capability.Lookup(capability.TicketLinksWrite, p)
+		require.True(t, ok)
+		require.Equal(t, capability.InScope, r.Cell, p.String())
+	}
+	r, _ := capability.Lookup(capability.TicketLinksWrite, capability.Admin)
+	require.Equal(t, capability.Yes, r.Cell, "an administrator is never out of scope")
+	for _, p := range []capability.Persona{capability.Anonymous, capability.Guest, capability.Requester, capability.CC} {
+		r, _ := capability.Lookup(capability.TicketLinksWrite, p)
+		require.Equal(t, capability.Refused, r.Cell, p.String())
+	}
+}
