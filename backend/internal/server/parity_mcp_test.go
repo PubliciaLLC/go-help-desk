@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -1193,5 +1194,120 @@ func TestParityMatrix_MCPGoldenIsComplete(t *testing.T) {
 	require.Equal(t, full, count["mcp_off"], "mcp_off is every caller x every key")
 	for _, p := range capability.Profiles {
 		require.Positive(t, count[p.Name], "profile %s has no MCP row", p.Name)
+	}
+}
+
+// ---- The other transport -------------------------------------------------------
+
+// parityMCPStream is an SSE client of the real server: it opens /mcp/sse as the
+// caller (the stream is the caller's, and counts against its five), and sends each
+// message to the endpoint the stream names, reading the answer off the stream.
+type parityMCPStream struct {
+	t        *testing.T
+	e        *parityEnv
+	c        parityCaller
+	ts       *httptest.Server
+	endpoint string
+	events   *bufio.Reader
+	closeFn  func()
+}
+
+func openParityStream(e *parityEnv, ts *httptest.Server, c parityCaller) *parityMCPStream {
+	t := e.t
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/mcp/sse", nil)
+	require.NoError(t, err)
+	e.cred[c.ID](req)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "the stream of %s must open", c.ID)
+	s := &parityMCPStream{t: t, e: e, c: c, ts: ts, events: bufio.NewReader(resp.Body), closeFn: func() { _ = resp.Body.Close() }}
+	for i := 0; i < 10 && s.endpoint == ""; i++ {
+		line, err := s.events.ReadString('\n')
+		require.NoError(t, err)
+		if strings.HasPrefix(line, "data: ") {
+			s.endpoint = strings.TrimSpace(strings.TrimPrefix(line, "data: "))
+		}
+	}
+	require.NotEmpty(t, s.endpoint, "the stream names no endpoint")
+	return s
+}
+
+// rpc sends one JSON-RPC request over the stream and returns the answer as the
+// matrix reads an HTTP one.
+func (s *parityMCPStream) rpc(method string, params any) parityResult {
+	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	require.NoError(s.t, err)
+	req, err := http.NewRequest(http.MethodPost, s.ts.URL+s.endpoint, bytes.NewReader(raw))
+	require.NoError(s.t, err)
+	req.Header.Set("Content-Type", "application/json")
+	s.e.cred[s.c.ID](req)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(s.t, err)
+	_ = resp.Body.Close()
+	require.Less(s.t, resp.StatusCode, 300, "the message POST of %s is refused", s.c.ID)
+
+	done := make(chan string, 1)
+	go func() {
+		for {
+			line, err := s.events.ReadString('\n')
+			if err != nil {
+				done <- ""
+				return
+			}
+			if strings.HasPrefix(line, "data: ") {
+				payload := strings.TrimSpace(strings.TrimPrefix(line, "data: "))
+				if strings.Contains(payload, `"result"`) || strings.Contains(payload, `"error"`) {
+					done <- payload
+					return
+				}
+			}
+		}
+	}()
+	select {
+	case got := <-done:
+		require.NotEmpty(s.t, got, "no JSON-RPC answer on the stream")
+		return parityResult{Status: http.StatusOK, ContentType: "application/json", Body: []byte(got)}
+	case <-time.After(5 * time.Second):
+		s.t.Fatal("timed out waiting for the answer on the stream")
+		return parityResult{}
+	}
+}
+
+// TestParityMatrix_MCPOverSSEAnswersAsOverStreamableHTTP: the matrix's transport is
+// Streamable HTTP, and the other door (the SSE stream and its message endpoint)
+// reaches the same tools through the same wrapper. For a caller of each kind, every
+// key and tools/list are asked over a stream of the caller's own, and the class and
+// keys must be what the matrix recorded.
+func TestParityMatrix_MCPOverSSEAnswersAsOverStreamableHTTP(t *testing.T) {
+	e, cleanup := newParityEnv(t)
+	defer cleanup()
+	m := newParityMCP(e)
+	h := e.h
+	srv := mcp.New(h.ticketSvc, h.srv, h.categorySvc).WithCustomFields(h.customFieldSvc)
+	ts := httptest.NewServer(h.srv.ProtectMCP(srv.Handler()))
+	defer ts.Close()
+
+	for _, id := range []string{"req", "oauth_user_role", "staff", "admin", "staff_key:tickets:read", "staff_key:none", "oauth"} {
+		c := mustCallerE(id)
+		s := openParityStream(e, ts, c)
+		func() {
+			defer s.closeFn()
+			var list parityResult
+			e.savepointed(func() { list = s.rpc("tools/list", map[string]any{}) })
+			want := m.list(c)
+			got := readMCP(list, true)
+			require.Equal(t, want.Class, got.Class, "tools/list %s", id)
+			require.Equal(t, want.Keys, got.Keys, "tools/list %s", id)
+			for _, k := range mcpKeys() {
+				args := k.Args(c, e.fx, m)
+				var res parityResult
+				e.savepointed(func() { res = s.rpc("tools/call", map[string]any{"name": k.Tool, "arguments": args}) })
+				got := readMCP(res, false)
+				want := m.call(c, k)
+				require.Empty(t, got.Fault, "%s %s", k.Key, id)
+				require.Equal(t, want.Class, got.Class, "%s %s", k.Key, id)
+				require.Equal(t, want.Keys, got.Keys, "%s %s", k.Key, id)
+			}
+		}()
 	}
 }
