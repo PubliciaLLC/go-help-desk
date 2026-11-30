@@ -1399,6 +1399,15 @@ func (s *Service) LookupRequesterByID(ctx context.Context, id uuid.UUID) (User, 
 	return s.store.LookupRequesterByID(ctx, id)
 }
 
+// LookupRequesterByEmail is LookupRequesterByID for a typed address: the
+// account a ticket filed for that address belongs to, ErrNotFound when the
+// address has none and when its account is deleted, disabled or a service
+// account, so a caller cannot tell which of those it was. A ticket filed on
+// behalf of such an address is filed as a guest's (H3.12).
+func (s *Service) LookupRequesterByEmail(ctx context.Context, email string) (User, error) {
+	return s.store.LookupRequesterByEmail(ctx, email)
+}
+
 // ListActiveAdmins returns every administrator who is neither disabled nor
 // soft-deleted. See StrandedAdmins.
 func (s *Service) ListActiveAdmins(ctx context.Context) ([]User, error) {

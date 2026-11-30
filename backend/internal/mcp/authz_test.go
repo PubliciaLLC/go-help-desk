@@ -107,7 +107,8 @@ func (r *recordingAuthorizer) ViewerOf(_ context.Context, a *authmw.Actor) (view
 	if a == nil {
 		return viewer.Viewer{}, nil
 	}
-	return viewer.Viewer{Kind: viewer.KindOfRole(a.Role, true), UserID: a.UserID, Levels: r.VisibleLevels(context.Background(), a)}, nil
+	return viewer.Viewer{Kind: viewer.KindOfRole(a.Role, true), UserID: a.UserID, Machine: a.Machine, Scopes: a.Scopes,
+		Levels: r.VisibleLevels(context.Background(), a)}, nil
 }
 
 var _ Authorizer = (*recordingAuthorizer)(nil)

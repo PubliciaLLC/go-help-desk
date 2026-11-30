@@ -190,17 +190,18 @@ func TestListTickets_HeldBy(t *testing.T) {
 	})
 }
 
-// An unknown scope is still mine, an empty one too.
-func TestListTickets_UnknownScopeIsMine(t *testing.T) {
+// An empty scope is still mine. An unknown one used to be read as mine and is
+// now a 400 (H3.10; TestListTickets_UnknownScopeIs400 holds that).
+func TestListTickets_EmptyScopeIsMine(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	fx := newListFixture(t, h)
 
 	runListCases(t, h, fx, []listCase{
-		{name: "unknown", as: "staff", query: "?scope=bogus", want: "abe"},
+		{name: "unknown", as: "staff", query: "?scope=bogus", status: 400, code: "bad_request", message: "unknown scope"},
 		{name: "empty", as: "staff", query: "?scope=", want: "abe"},
 		{name: "padded known", as: "staff", query: "?scope=%20assigned_to_me%20", want: "ae"},
-		{name: "case matters", as: "staff", query: "?scope=ASSIGNED_TO_ME", want: "abe"},
+		{name: "case matters", as: "staff", query: "?scope=ASSIGNED_TO_ME", status: 400, code: "bad_request", message: "unknown scope"},
 	})
 }
 

@@ -225,7 +225,8 @@ func TestListTickets_ExistingRequestsAreUnchanged(t *testing.T) {
 		{name: "admin scope=all", as: "admin", query: "?scope=all", want: "abcdefgh"},
 		{name: "admin scope=unassigned", as: "admin", query: "?scope=unassigned", want: "df"},
 		{name: "admin scope=visible", as: "admin", query: "?scope=visible", want: "abcdefgh"},
-		{name: "an unknown scope is mine", as: "admin", query: "?scope=bogus", want: "g"},
+		{name: "an unknown scope is refused", as: "admin", query: "?scope=bogus", status: 400, code: "bad_request", message: "unknown scope"},
+		{name: "an empty scope is mine", as: "admin", query: "?scope=", want: "g"},
 
 		// reporter_id and assignee_group_id override scope, and the first one
 		// present used to win.
@@ -270,7 +271,7 @@ func TestListTickets_ExistingRequestsAreUnchanged(t *testing.T) {
 		{name: "requester scope=mine", as: "user", query: "?scope=mine", want: "abcd"},
 		{name: "requester scope=all is refused", as: "user", query: "?scope=all", status: 403, code: "forbidden", message: "only admins can use this scope"},
 		{name: "requester scope=unassigned is refused", as: "user", query: "?scope=unassigned", status: 403, code: "forbidden", message: "only admins can use this scope"},
-		{name: "requester may not list a group", as: "user", query: "?assignee_group_id={mine}", status: 403, code: "forbidden", message: "users cannot list group tickets"},
+		{name: "requester may not list a group", as: "user", query: "?assignee_group_id={mine}", status: 403, code: "forbidden", message: "assignee_group_id is not available to requesters"},
 		{name: "requester may not name a reporter", as: "user", query: "?reporter_id={user}", status: 403, code: "forbidden"},
 	})
 }

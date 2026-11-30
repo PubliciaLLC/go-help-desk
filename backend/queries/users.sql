@@ -488,6 +488,13 @@ WHERE id = $1
   AND disabled = FALSE
   AND NOT service_account;
 
+-- name: LookupRequesterByEmail :one
+-- The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
+-- disabled or service account is not an account to file for, so the address is
+-- filed as a guest's.
+SELECT * FROM users
+WHERE lower(email) = lower($1) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account;
+
 -- name: RestoreUser :exec
 UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1;
 

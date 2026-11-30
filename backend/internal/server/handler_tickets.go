@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"slices"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -24,39 +24,70 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// errInvalidLimit and errInvalidOffset are what pageParams refuses.
+// pagingError is a refused limit or offset. It is a validation refusal, so a
+// surface that reports those (MCP) reports it as the caller's mistake; REST
+// writes the code refusePaging gives it.
+type pagingError struct{ msg string }
+
+func (e *pagingError) Error() string { return e.msg }
+
+// Is makes a refused limit or offset an ErrValidation, as a FilterError is when
+// it is invalid.
+func (e *pagingError) Is(target error) bool { return target == ticket.ErrValidation }
+
+// errInvalidLimit and errInvalidOffset are what pageValues refuses.
 var (
-	errInvalidLimit  = errors.New("limit must be a whole number from 1")
-	errInvalidOffset = errors.New("offset must be a whole number from 0")
+	errInvalidLimit  = &pagingError{"limit must be a whole number from 1"}
+	errInvalidOffset = &pagingError{"offset must be a whole number from 0"}
 )
 
-// pageParams reads limit and offset from the query string, for the two lists
-// that take them (GET /tickets and GET /admin/audit).
+// The page a list defaults to and the most it gives, per surface. The same
+// refusals on both (pageValues); the numbers differ on purpose: MCP's answers
+// go into a model's context, so its page is smaller. A limit above the maximum is clamped, not refused, so one request
+// cannot ask for the whole table.
+const (
+	restPageDefault, restPageMax = 100, 200
+	mcpPageDefault, mcpPageMax   = 20, 100
+)
+
+// pageLimitsFor is the default and the maximum page for the surface the viewer
+// came through.
+func pageLimitsFor(v viewer.Viewer) (def, maxLimit int) {
+	if v.Via == viewer.ViaMCP {
+		return mcpPageDefault, mcpPageMax
+	}
+	return restPageDefault, restPageMax
+}
+
+// pageParams reads limit and offset from the request's query string, for the
+// two lists that take them (GET /tickets and GET /admin/audit), with the REST
+// default and maximum.
+func pageParams(r *http.Request) (limit, offset int, err error) {
+	return pageValues(r.URL.Query(), restPageDefault, restPageMax)
+}
+
+// pageValues reads limit and offset from a query, for the list door and the
+// admin audit list, REST and MCP alike.
 //
 // A limit that is not a whole number or is below 1, and an offset that is not a
 // whole number or is below 0, are refused (errInvalidLimit, errInvalidOffset):
 // a quiet fall-back to the default hid a client's mistake behind a page that
-// looked right. (MCP does not do the same today: it refuses only a limit or
-// offset that is not a number and clamps the rest. Whether the two agree is
-// for the MCP parity work to decide; this is the REST rule.) A value left out, or sent empty, is the
-// default. The refusal is written by refusePaging.
+// looked right. A value left out, or sent empty, is def. The refusal is written
+// by refusePaging.
 //
-// Past 100 tickets the older ones used to simply stop appearing, with nothing
-// to say a limit had been reached; the default stays 100 so a client that
-// sends nothing sees what it always saw. A limit above the ceiling is clamped,
-// not refused, so one request cannot ask for the whole table.
-func pageParams(r *http.Request) (limit, offset int, err error) {
-	const defaultLimit, maxLimit = 100, 200
-
-	limit = defaultLimit
-	if v := r.URL.Query().Get("limit"); v != "" {
+// Past def tickets the older ones used to simply stop appearing, with nothing to
+// say a limit had been reached; REST's default stays 100 so a client that sends
+// nothing sees what it always saw. A limit above maxLimit is clamped.
+func pageValues(q url.Values, def, maxLimit int) (limit, offset int, err error) {
+	limit = def
+	if v := q.Get("limit"); v != "" {
 		n, ok := wholeNumber(v)
 		if !ok || n < 1 {
 			return 0, 0, errInvalidLimit
 		}
-		limit = int(min(n, maxLimit))
+		limit = int(min(n, int64(maxLimit)))
 	}
-	if v := r.URL.Query().Get("offset"); v != "" {
+	if v := q.Get("offset"); v != "" {
 		n, ok := wholeNumber(v)
 		if !ok || n < 0 {
 			return 0, 0, errInvalidOffset
@@ -97,17 +128,17 @@ func refusePaging(w http.ResponseWriter, err error) bool {
 
 // GET /api/v1/tickets
 //
-// Every list request is one query. The parameters are parsed and checked by the
-// domain (ticket.ParseListFilter and Filter.AllowedFor, which MCP's list_tickets
-// shares), this handler resolves what the caller may see and which queue they
-// are on, and the store answers with ListFiltered. Filters are ANDed with each
-// other and with visibility, so a filter can only narrow what the caller can
-// already see. See docs/DESIGN.md, Ticket Search and List filters.
+// Parse, call the list door, respond. Which filters the caller may use, which
+// queue a scope names and whether they may open it, and the page are the door's
+// (Server.ListTickets, which MCP's list_tickets shares); the store answers with
+// ListFiltered. Filters are ANDed with each other and with visibility, so a
+// filter can only narrow what the caller can already see. See docs/DESIGN.md,
+// Ticket Search and List filters.
 //
-// The parameters the handler itself reads:
+// The parameters the door reads besides the filters:
 //   - scope=mine|assigned_to_me|my_groups|unassigned|all|visible. The queue,
-//     resolved by ticket.ResolveQueue (#676). "mine" (the default, and what an
-//     absent or unknown value means) is tickets assigned to the caller or to one
+//     resolved by ticket.ResolveQueue (#676). "mine" (the default when the
+//     parameter is absent or empty) is tickets assigned to the caller or to one
 //     of their groups; "assigned_to_me" is the first half of that and
 //     "my_groups" the second; "unassigned" (the Available view) is tickets with
 //     neither a group nor a person; "all" and "visible" are every ticket the
@@ -116,8 +147,9 @@ func refusePaging(w http.ResponseWriter, err error) bool {
 //     staff (403 "only admins can use this scope" otherwise). A staff member
 //     with scope enforcement on gets what the scope admits for "mine", which is
 //     why it does not narrow them; the other queues are applied as named. A
-//     requester always gets their own tickets.
-//   - limit and offset (pageParams).
+//     requester always gets their own tickets. A value that is none of these is
+//     400 "unknown scope": it used to be read as mine.
+//   - limit and offset (pageValues).
 //
 // reporter_id, requester and assignee_group_id make mine, unassigned, all and
 // visible yield: naming who or what you are looking for already says which
@@ -126,114 +158,22 @@ func refusePaging(w http.ResponseWriter, err error) bool {
 // filter. assigned_to_me and my_groups never yield: ResolveQueue always applies
 // them, narrowed by the named set.
 func (s *Server) handleListTickets(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
-	ctx := r.Context()
-
-	f, err := ticket.ParseListFilter(r.URL.Query())
+	list, err := s.ListTickets(r.Context(), authmw.GetViewer(r), r.URL.Query(), ticket.ScopeMine)
 	if err != nil {
-		writeFilterError(w, err)
+		writeListError(w, err)
 		return
 	}
+	writeReplySearchHeaders(w, list.Filter, list.Replies)
+	s.writeTickets(w, r, list.Tickets, list.Matches)
+}
 
-	// This refusal kept its own wording when the checks moved into the domain.
-	if a.Role == user.RoleUser && f.AssigneeGroupID != nil {
-		Error(w, http.StatusForbidden, "forbidden", "users cannot list group tickets")
-		return
-	}
-	lv := s.levelsOfActor(ctx, a) // once for this request: the filter check and the answer
-	if err := f.AllowedForLevels(a.Role, lv, canSearchRequesters(a)); err != nil {
-		writeFilterError(w, err)
-		return
-	}
-
-	// Checked after the role, so a requester asking for sla is told it is not
-	// theirs to use, and not that the feature is off. Read only when the request
-	// needs it: a listing that does not touch SLA costs no extra query.
-	if f.SLA != "" || f.Sort == ticket.SortSLA {
-		on, err := s.adminSvc.SLAEnabled(ctx)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		if !on {
-			// An empty list would read as "nothing is breached".
-			Error(w, http.StatusBadRequest, "bad_request", "SLA tracking is off")
-			return
-		}
-	}
-
-	vis, err := s.TicketVisibility(ctx, a)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-
-	// The queue, and whether this caller may open it. ResolveQueue is the one
-	// rule, shared with MCP's list_tickets: a request that names who it wants
-	// (reporter_id, requester, assignee_group_id) is not on one of the four
-	// older queues, and without enforcement any staff member may name any group,
-	// as they always could. An absent, empty or unknown scope is "mine".
-	scope, ok := ticket.ParseScope(r.URL.Query().Get("scope"))
-	if !ok {
-		scope = ticket.ScopeMine
-	}
-	f.Visibility = vis
-	queue, err := ticket.ResolveQueue(scope, f, a.Role, s.AvailableQueueAllowed(ctx, a))
-	if err != nil {
-		writeFilterError(w, err)
-		return
-	}
-
-	// Refusing only RoleUser was not enough. With scope enforced, the default
-	// listing and GET /tickets/{id} both refuse a ticket outside the caller's
-	// groups, and naming the group handed the same tickets over: group ids are
-	// listed to every staff member by GET /groups, so it was a filter, not a
-	// boundary. An OAuth client acts as staff through its service user, and that
-	// user is in whatever groups an administrator gave it (none, until they do),
-	// which used to make a group-less client every ticket assigned to any group.
-	//
-	// Answered from the scope the request's viewer holds (Enforced and GroupIDs,
-	// loaded once with it), not from a second read of the setting and a second
-	// load of the groups: two reads could disagree with the viewer beside them, and
-	// a fault reading the setting skipped the check. D3 restructures this handler
-	// onto the list door; this is the one spot moved until then.
-	if rv := authmw.GetViewer(r); f.AssigneeGroupID != nil && rv.Kind == viewer.Staff && rv.Scope.Enforced &&
-		!slices.Contains(rv.Scope.GroupIDs, *f.AssigneeGroupID) {
-		Error(w, http.StatusForbidden, "forbidden", "you are not a member of that group")
-		return
-	}
-
-	f.ActorID = a.UserID
-	f.Queue = queue
-	f.IncludeInternal = ticket.IncludeInternalFor(a.Role)
-	f.Limit, f.Offset, err = pageParams(r)
+// writeListError answers a refusal from the list door: a limit or offset, then
+// a refused request (writeFilterError), then anything else (handleError).
+func writeListError(w http.ResponseWriter, err error) {
 	if refusePaging(w, err) {
 		return
 	}
-
-	res, err := s.tickets.ListFilteredWithMeta(ctx, f)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	writeReplySearchHeaders(w, f, res.Replies)
-
-	// The excerpt of the reply each ticket matched through, for the page only, and
-	// only when the reply arm ran: a page chosen without it must not look as if it
-	// had been. f carries the IncludeInternal set above from the caller's role, and
-	// the query applies it again, so a requester is never given a note.
-	var matches map[uuid.UUID]ticket.ReplyMatch
-	if res.Replies.ExcerptsApply() && len(res.Tickets) > 0 {
-		ids := make([]uuid.UUID, len(res.Tickets))
-		for i, t := range res.Tickets {
-			ids[i] = t.ID
-		}
-		if matches, err = s.tickets.ReplyMatches(ctx, f, ids); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-	s.writeTickets(w, r, res.Tickets, matches)
+	writeFilterError(w, err)
 }
 
 // writeReplySearchHeaders tells the caller what a reply search could not do.
@@ -257,19 +197,6 @@ func writeReplySearchHeaders(w http.ResponseWriter, f ticket.Filter, m ticket.Re
 	if m.IndexBuilding {
 		w.Header().Set("X-Reply-Index", "building")
 	}
-}
-
-// canSearchRequesters says whether the caller may send the free-text
-// `requester` filter: always for a person at their browser, and for an API key
-// or OAuth client only if it holds requester_search:read.
-//
-// Free text over every ticket a credential can see maps names and addresses to
-// tickets in bulk, and directory search was taken from machine credentials
-// (#290), so an owner gives it back on purpose. It is checked here, on the
-// parameter, because the route is the same GET /tickets that tickets:read
-// opens: no router middleware can express it.
-func canSearchRequesters(a *authmw.Actor) bool {
-	return !a.Machine || auth.Allows(a.Scopes, auth.Scope{Resource: auth.ResourceRequesterSearch, Action: auth.ActionRead})
 }
 
 // writeFilterError answers a refused listing request with the status the
@@ -377,12 +304,16 @@ func (e *OnBehalfError) Refusal() string { return e.Message }
 // REST and MCP, so the two cannot drift: the server resolves an address to an
 // account if one exists, otherwise the ticket is a guest ticket.
 //
-// A picked id is checked by the ticket service, the same check MCP's
-// create_ticket gets. A typed address that belongs to an account files for that
-// account; any other is filed exactly like a guest ticket (the guest creation
-// path, so the same address rules and the same link by email), which is a
-// dead end while guest submission is off, so it is refused then (#424). A name
-// (guest_name) is required for every typed address, an account's included.
+// Who a ticket can be filed for is the requester picker's rule
+// (user.Service.LookupRequesterByID, LookupRequesterByEmail): an account that is
+// not deleted, not disabled and not a service account. A picked id that fails
+// it is a 400, in one sentence for every way it can fail (nothing says which
+// ids are real). A typed address that belongs to such an account files for that
+// account; any other, an address whose account the picker would not offer
+// among them, is filed exactly like a guest ticket (the guest creation path, so
+// the same address rules and the same link by email), which is a dead end while
+// guest submission is off, so it is refused then (#424). A name (guest_name) is
+// required for every typed address, an account's included.
 //
 // Every typed address that passes validation takes one of the caller's
 // onBehalfMailPerHour units an hour before it is resolved, then a 429 refusal
@@ -413,6 +344,12 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 	}
 	in.FiledBy = &actorID
 	if id != nil {
+		if _, err := s.users.LookupRequesterByID(ctx, *id); err != nil {
+			if errors.Is(err, user.ErrNotFound) {
+				return bad("reporter_user_id is not an account a ticket can be filed for")
+			}
+			return err
+		}
 		in.ReporterUserID = id
 		return nil
 	}
@@ -443,7 +380,7 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 			RetryAfter: taken.RetryAfter,
 		}
 	}
-	u, err := s.users.GetByEmail(ctx, addr)
+	u, err := s.users.LookupRequesterByEmail(ctx, addr)
 	switch {
 	case err == nil:
 		in.ReporterUserID = &u.ID
@@ -478,6 +415,12 @@ func (s *Server) handleGetTicket(w http.ResponseWriter, r *http.Request) {
 }
 
 // PATCH /api/v1/tickets/{id}
+//
+// Parse, build the patch, ask ticket.Service.ValidatePatch whether the whole
+// request may be applied, apply it. Who may change a priority, reclassify or
+// assign is the capability table's, asked first for every part of the request,
+// and the rest of the checks are the service's: a refused request changes
+// nothing (#421, #468).
 func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
 	id := ticketIDFrom(r)
@@ -512,94 +455,6 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := ticket.Actor{UserID: &a.UserID, Role: a.Role}
 
-	// A value that is not a priority is a malformed request, answered before
-	// anything else in it is saved. (ChangePriority checks it too, for every
-	// other caller.)
-	if body.Priority != nil && !ticket.Priority(*body.Priority).Valid() {
-		Error(w, http.StatusBadRequest, "bad_request", "priority must be one of critical, high, medium, low")
-		return
-	}
-	// Whether the caller may change a priority at all is a role question and
-	// does not depend on the ticket, so it is answered here, before any other
-	// change in the request is saved. (ChangePriority applies the same rule.)
-	if body.Priority != nil {
-		if err := ticket.CanChangePriority(actor.Role); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	// A refused classification must leave the whole request unapplied, so it is
-	// checked before the status or the assignee is touched (#421). The write
-	// itself stays where it was, after those.
-	if body.CategoryID != nil {
-		if a.Role == user.RoleUser {
-			Error(w, http.StatusForbidden, "forbidden", "only staff can reclassify tickets")
-			return
-		}
-		if err := s.tickets.ValidateCTI(r.Context(), id, *body.CategoryID, body.TypeID, body.ItemID); err != nil {
-			handleError(w, err)
-			return
-		}
-		// Classification only happens to an open ticket (409 ticket_closed),
-		// asked here so a status or assignment in the same request is not
-		// saved first. The service checks again on the locked row.
-		if err := s.tickets.ValidateReclassify(r.Context(), id, body.StatusID); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	// A Resolved or Closed ticket's priority cannot change, and a request that
-	// would leave the ticket in either state is refused whole: ChangePriority
-	// runs last, so without this the status or assignment ahead of it would be
-	// saved and then answered with a 409. After the 400 and the 403s above, so
-	// those win when several things are wrong.
-	if body.Priority != nil {
-		if err := s.tickets.ValidatePriorityChange(r.Context(), id, body.StatusID); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	// Who the ticket may be given to is decided before the status is saved,
-	// for the same reason (#468): UpdateStatus runs first, so a 400 or 403 from
-	// the assignment after it left the status changed and an audit row
-	// written. Assign checks the same things again on the locked row.
-	//
-	// The role check covers both branches below: clear_assignee is a separate
-	// path from assignee_user_id, and guarding only one would leave a reporter
-	// able to unassign the staff member working their ticket.
-	if body.ClearAssignee || body.AssigneeUserID != nil || body.AssigneeGroupID != nil {
-		if err := ticket.CanAssign(actor.Role); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-	// The assignee is checked here, and not only by the column's foreign key,
-	// because a foreign key can only answer 500.
-	//
-	// Four things got through: an unknown id (a typo, answered with "an
-	// internal error occurred"), a deleted account (which puts the ticket
-	// straight back into the limbo that deleting a user was just fixed to
-	// avoid — it shows as unassigned and is missing from the unassigned
-	// queue), a disabled account, and a reporting user, who is not
-	// somebody work can be assigned to.
-	if !body.ClearAssignee {
-		if body.AssigneeUserID != nil {
-			if err := s.assignableUser(r.Context(), *body.AssigneeUserID); err != nil {
-				Error(w, http.StatusBadRequest, "bad_request", err.Error())
-				return
-			}
-		}
-		if body.AssigneeUserID != nil || body.AssigneeGroupID != nil {
-			if err := s.tickets.ValidateAssignment(r.Context(), body.AssigneeUserID, body.AssigneeGroupID); err != nil {
-				handleError(w, err)
-				return
-			}
-		}
-	}
-
 	// The whole request is one change: one transaction, one event (#506).
 	patch := ticket.Patch{StatusID: body.StatusID}
 	if body.ClearAssignee {
@@ -611,15 +466,15 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 		patch.Assign = &ticket.Assignment{UserID: body.AssigneeUserID, GroupID: body.AssigneeGroupID}
 	}
 	if body.CategoryID != nil {
-		if a.Role == user.RoleUser {
-			Error(w, http.StatusForbidden, "forbidden", "only staff can reclassify tickets")
-			return
-		}
 		patch.CTI = &ticket.Classification{CategoryID: *body.CategoryID, TypeID: body.TypeID, ItemID: body.ItemID}
 	}
 	if body.Priority != nil {
 		p := ticket.Priority(*body.Priority)
 		patch.Priority = &p
+	}
+	if err := s.tickets.ValidatePatch(r.Context(), authmw.GetViewer(r), id, patch); err != nil {
+		handleError(w, err)
+		return
 	}
 	t, err := s.tickets.Update(r.Context(), id, patch, actor)
 	if err != nil {
@@ -708,8 +563,10 @@ func (s *Server) handleResolveTicket(w http.ResponseWriter, r *http.Request) {
 // Resolve cannot disagree about it.
 func (s *Server) handleReopenTicket(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
-	if a.Role == user.RoleUser {
-		Error(w, http.StatusForbidden, "forbidden", "users cannot directly reopen tickets")
+	// The capability table's, and its words: "users cannot directly reopen
+	// tickets" for a requester; whether staff may is the policy (the service).
+	if err := capability.Require(authmw.GetViewer(r), capability.TicketReopenClosed); err != nil {
+		handleError(w, err)
 		return
 	}
 	id := ticketIDFrom(r)
@@ -751,10 +608,14 @@ func (s *Server) handleCreateFollowUp(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/v1/tickets/{id}/close
+//
+// Authorised here and not by the service (a recorded decision: the auto-close
+// scheduler has no actor), by the capability table, whose words for every caller
+// it refuses are "only admins can close tickets".
 func (s *Server) handleCloseTicket(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
-	if a.Role != user.RoleAdmin {
-		Error(w, http.StatusForbidden, "forbidden", "only admins can close tickets")
+	if err := capability.Require(authmw.GetViewer(r), capability.TicketClose); err != nil {
+		handleError(w, err)
 		return
 	}
 	id := ticketIDFrom(r)
@@ -1337,26 +1198,4 @@ func (s *Server) requireUserIdentity(w http.ResponseWriter, r *http.Request) boo
 		return false
 	}
 	return true
-}
-
-// assignableUser reports why a user cannot be given a ticket, or nil.
-//
-// Work goes to somebody who can do it: an account that exists, is not
-// deleted, is not disabled, and belongs to staff. A reporting user is not a
-// queue.
-func (s *Server) assignableUser(ctx context.Context, id uuid.UUID) error {
-	u, err := s.users.GetByID(ctx, id)
-	if err != nil {
-		return errors.New("assignee_user_id is not a user on this help desk")
-	}
-	if u.DeletedAt != nil {
-		return errors.New("that account has been deleted")
-	}
-	if u.Disabled {
-		return errors.New("that account is disabled")
-	}
-	if u.Role == user.RoleUser {
-		return errors.New("tickets are assigned to staff, and that account is a reporting user")
-	}
-	return nil
 }

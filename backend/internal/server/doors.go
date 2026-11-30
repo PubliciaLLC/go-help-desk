@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"reflect"
 
 	"github.com/google/uuid"
@@ -346,6 +347,102 @@ func (s *Server) addThread(ctx context.Context, v viewer.Viewer, t ticket.Ticket
 func emptyList(v any) bool {
 	rv := reflect.ValueOf(v)
 	return !rv.IsValid() || (rv.Kind() == reflect.Slice && rv.Len() == 0)
+}
+
+// ListTickets is the list door: GET /tickets and MCP's list_tickets as one
+// function of the viewer and the query. q is the query string (REST's, or MCP's
+// arguments written as one); def is the scope the surface reads an absent
+// `scope` as (REST: mine; MCP: visible). In order:
+//
+//  1. the filter, parsed (ticket.ParseListFilter);
+//  2. the filter checked against the viewer (Filter.AllowedForViewer), which is
+//     where a requester is refused a filter that reads what they are never sent;
+//  3. the SLA setting, read only when the request uses SLA, and only here: a
+//     listing that does not touch it costs no read, and an empty list would
+//     read as "nothing is breached";
+//  4. what the viewer may see (ticket.TicketVisibility);
+//  5. the scope (ticket.ParseScope; one that names none is a 400);
+//  6. the queue it names and whether the viewer may open it (ticket.ResolveQueue,
+//     which includes the refusal of a group a scoped staff member is not in);
+//  7. the page asked for, by the surface's own default and maximum (pageValues);
+//  8. the tickets and, when the reply search ran to the end, the reply each one
+//     matched through.
+//
+// The answer is the tickets as stored: the surface shapes them for the viewer
+// (writeTickets for REST).
+func (s *Server) ListTickets(ctx context.Context, v viewer.Viewer, q url.Values, def ticket.Scope) (ticket.Listing, error) {
+	f, err := ticket.ParseListFilter(q)
+	if err != nil {
+		return ticket.Listing{}, err
+	}
+	if err := f.AllowedForViewer(v); err != nil {
+		return ticket.Listing{}, err
+	}
+
+	// Checked after the viewer, so a requester asking for sla is told it is not
+	// theirs to use, and not that the feature is off.
+	if f.SLA != "" || f.Sort == ticket.SortSLA {
+		on, err := s.adminSvc.SLAEnabled(ctx)
+		if err != nil {
+			return ticket.Listing{}, err
+		}
+		if !on {
+			return ticket.Listing{}, &ticket.FilterError{Kind: ticket.FilterInvalid, Msg: "SLA tracking is off"}
+		}
+	}
+
+	f.Visibility = ticket.TicketVisibility(v)
+	scope, err := ticket.ParseScope(q.Get("scope"), def)
+	if err != nil {
+		return ticket.Listing{}, err
+	}
+	if f.Queue, err = ticket.ResolveQueue(scope, f, v, s.availableQueueOpen(ctx, v)); err != nil {
+		return ticket.Listing{}, err
+	}
+
+	defLimit, maxLimit := pageLimitsFor(v)
+	if f.Limit, f.Offset, err = pageValues(q, defLimit, maxLimit); err != nil {
+		return ticket.Listing{}, err
+	}
+	f.ActorID = v.UserID
+	f.IncludeInternal = v.IsStaff()
+
+	res, err := s.tickets.ListFilteredWithMeta(ctx, f)
+	if err != nil {
+		return ticket.Listing{}, err
+	}
+	out := ticket.Listing{ListResult: res, Filter: f}
+
+	// The excerpt of the reply each ticket matched through, for the page only,
+	// and only when the reply arm ran: a page chosen without it must not look as
+	// if it had been. f carries IncludeInternal from the viewer, and the query
+	// applies it again, so a requester is never given a note.
+	if res.Replies.ExcerptsApply() && len(res.Tickets) > 0 {
+		ids := make([]uuid.UUID, len(res.Tickets))
+		for i, t := range res.Tickets {
+			ids[i] = t.ID
+		}
+		if out.Matches, err = s.tickets.ReplyMatches(ctx, f, ids); err != nil {
+			return ticket.Listing{}, err
+		}
+	}
+	return out, nil
+}
+
+// The door's guarantee as a surface takes it.
+var _ ticket.ListDoor = (*Server)(nil).ListTickets
+
+// availableQueueOpen is whether the viewer may open the Available queue
+// (scope=unassigned): administrators always, staff while available_queue_roles
+// lists staff, nobody else. The same answer /me gives.
+func (s *Server) availableQueueOpen(ctx context.Context, v viewer.Viewer) bool {
+	switch v.Kind {
+	case viewer.Admin:
+		return true
+	case viewer.Staff:
+		return s.adminSvc.AvailableQueueAllowed(ctx, string(user.RoleStaff))
+	}
+	return false
 }
 
 // actorOfViewer is the actor the view helpers (ticketViews, requesterFor) take,
