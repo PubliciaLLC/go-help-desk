@@ -1,6 +1,6 @@
 package capability
 
-// Table is what each persona gets for each capability: DESIGN.md's capability
+// table is what each persona gets for each capability: DESIGN.md's capability
 // table, row for row, one rule per persona in the order Anonymous, Guest,
 // Requester, CC, Staff, Admin.
 //
@@ -12,7 +12,10 @@ package capability
 // The step-up a row needs (the "reauth" column of routePolicy) and the machine
 // scope a REST route needs are not here: routePolicy owns the first and the
 // route's group the second.
-var Table = buildTable()
+//
+// It is unexported so that no importer can write to it; Lookup, Caps and Rows
+// read it.
+var table = buildTable()
 
 // cell is one persona's cell as a row is written, before the row's tool and
 // reasons are spread over it.
@@ -23,7 +26,7 @@ type cell struct {
 }
 
 var (
-	y     = cell{c: Allowed}
+	y     = cell{c: Yes}
 	no    = cell{c: Refused}
 	own   = cell{c: Own}
 	scope = cell{c: InScope}
@@ -34,12 +37,18 @@ var (
 // set is a cell open while the setting is on.
 func set(key string) cell { return cell{c: Gated, gate: key} }
 
+// scopeSet is the object check's cell, on offer only while the setting is on.
+func scopeSet(key string) cell { return cell{c: InScope, gate: key} }
+
+// sessSet is a session-only cell, on offer only while the setting is on.
+func sessSet(key string) cell { return cell{c: SessionOnly, gate: key} }
+
 // refuse is a refusal with the words the caller is told.
 func refuse(msg string) cell { return cell{c: Refused, msg: msg} }
 
 func reachable(c Cell) bool {
 	switch c {
-	case Allowed, Own, InScope, SessionOnly, Gated:
+	case Yes, Own, InScope, SessionOnly, Gated:
 		return true
 	}
 	return false
@@ -56,7 +65,7 @@ func row(tool, why string, anon, guest, req, cc, staff, admin cell) [6]Rule {
 			r.MCP = tool
 		}
 		sensitive := Persona(i) == Staff || Persona(i) == Admin
-		if c.c == Gated || ((c.c == Refused || c.c == SessionOnly) && sensitive) || (r.MCP == "" && Persona(i) >= Requester && reachable(c.c)) {
+		if c.c == Gated || c.gate != "" || ((c.c == Refused || c.c == SessionOnly) && sensitive) || (r.MCP == "" && Persona(i) >= Requester && reachable(c.c)) {
 			r.Why = why
 		}
 		out[i] = r
@@ -75,7 +84,11 @@ func buildTable() map[Cap][6]Rule {
 		reopenPolicy    = "closed_reopen_policy"
 		availableRoles  = "available_queue_roles"
 		mcpEnabled      = "mcp_enabled"
+		staffHistory    = "staff_can_view_ticket_change_history"
+		staffFollowLog  = "staff_can_view_follow_audit"
+		staffAPIKeys    = "staff_can_create_api_keys"
 
+		closeWords      = "only admins can close tickets"
 		staffOnlyScreen = "a staff web screen; no MCP tool is declared for it"
 		adminConsole    = "the administration console is administrators only (RequireRole); no MCP tool"
 		sessionAction   = "a person's own action: a machine credential is refused (DenyMachineCredentials), so there is no tool"
@@ -133,16 +146,16 @@ func buildTable() map[Cap][6]Rule {
 		TicketAssign:  row("assign_ticket", "", no, no, no, no, scope, y),
 		TicketStatus:  row("update_ticket_status", "", no, no, no, no, scope, y),
 		TicketResolve: row("update_ticket_status", "", no, no, no, no, scope, y),
-		TicketClose:   row("update_ticket_status", "recorded decision: only administrators close tickets; Service.Close itself is unauthorised because the auto-close scheduler has no actor", no, no, no, no, refuse("only admins can close tickets"), y),
+		TicketClose:   row("update_ticket_status", "recorded decision: only administrators close tickets; Service.Close itself is unauthorised because the auto-close scheduler has no actor", no, no, refuse(closeWords), refuse(closeWords), refuse(closeWords), y),
 		TicketReopenClosed: row("update_ticket_status", "closed_reopen_policy decides whether staff may reopen a closed ticket; CanForceReopen enforces it",
 			no, no, refuse("users cannot directly reopen tickets"), no, set(reopenPolicy), set(reopenPolicy)),
 		TicketPriority:   row("", "priority is changed on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, no, no, no, scope, y),
 		TicketReclassify: row("", "reclassifying is done on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, no, no, no, scope, y),
 		TicketTags:       row("", staffOnlyScreen, no, no, no, no, scope, y),
 		TicketHistory: row("", "the change diff follows staff_can_view_ticket_change_history; no MCP tool is declared for it",
-			no, no, no, no, scope, y),
+			no, no, no, no, scopeSet(staffHistory), y),
 		TicketAudit: row("", "follow entries follow staff_can_view_follow_audit; no MCP tool is declared for it",
-			no, no, no, no, scope, y),
+			no, no, no, no, scopeSet(staffFollowLog), y),
 		TicketFollowersRead: row("", staffOnlyScreen, no, no, no, no, scope, y),
 		TicketFollow:        row("", sessionAction, no, no, no, no, sess, sess),
 		TicketFollowersWrite: row("", sessionAction,
@@ -177,7 +190,7 @@ func buildTable() map[Cap][6]Rule {
 		AccountAPIKeysListRevoke: row("", sessionAction, no, no, sess, no, sess, sess),
 		AccountAPIKeysScopes:     row("", sessionAction, no, no, no, no, sess, sess),
 		AccountAPIKeysCreate: row("", "creating a key is a session action behind step-up, and for staff behind staff_can_create_api_keys; a requester owns no key (C-03)",
-			no, no, no, no, sess, sess),
+			no, no, no, no, sessSet(staffAPIKeys), sess),
 		AccountSecurity:         row("", sessionAction, no, no, sess, sess, sess, sess),
 		AccountReauth:           row("", sessionAction, no, no, sess, sess, sess, sess),
 		AccountSessionsRevoke:   row("", sessionAction, no, no, sess, sess, sess, sess),

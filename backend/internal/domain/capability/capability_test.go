@@ -42,16 +42,16 @@ var pendingGates = map[string]string{
 
 func reachable(c capability.Cell) bool {
 	switch c {
-	case capability.Allowed, capability.Own, capability.InScope, capability.SessionOnly, capability.Gated:
+	case capability.Yes, capability.Own, capability.InScope, capability.SessionOnly, capability.Gated:
 		return true
 	}
 	return false
 }
 
 func TestCapability_TableIsTotal(t *testing.T) {
-	require.NotEmpty(t, capability.Table)
+	require.NotEmpty(t, capability.Rows())
 
-	for c, rules := range capability.Table {
+	for c, rules := range capability.Rows() {
 		require.Regexp(t, `^[a-z_]+(\.[a-z_]+)*$`, string(c), "a cap is a lower-case, dotted name")
 		require.Len(t, rules, len(personas), "%s: one rule per persona", c)
 
@@ -61,17 +61,23 @@ func TestCapability_TableIsTotal(t *testing.T) {
 
 			require.True(t, r.Cell >= capability.Refused && r.Cell <= capability.NoSuchDoor, "%s: a real cell, got %d", at, r.Cell)
 
-			// Gate: one settings key, exactly when the cell is Gated.
-			if r.Cell == capability.Gated {
+			// Gate: one settings key. A Gated cell always has one; a SessionOnly or
+			// InScope cell may (a staff cell that is open while a setting is on, and
+			// still a session's or still the object check's); no other cell does.
+			switch r.Cell {
+			case capability.Gated:
 				require.NotEmpty(t, r.Gate, "%s: Gated names its setting", at)
+			case capability.SessionOnly, capability.InScope:
+			default:
+				require.Empty(t, r.Gate, "%s: a %s cell has no gate", at, r.Cell)
+			}
+			if r.Gate != "" {
 				_, known := admin.Policy(r.Gate)
 				if why, pending := pendingGates[r.Gate]; pending {
 					require.False(t, known, "%s: %q now exists (%s); drop it from pendingGates", at, r.Gate, why)
 				} else {
 					require.True(t, known, "%s: gate %q is not a setting", at, r.Gate)
 				}
-			} else {
-				require.Empty(t, r.Gate, "%s: only a Gated cell has a gate", at)
 			}
 
 			// MCP: a tool name, only where the persona can reach the capability at
@@ -85,7 +91,7 @@ func TestCapability_TableIsTotal(t *testing.T) {
 			// Why: staff and admin refusals and session-only cells, every gate,
 			// and every capability a persona can reach without a tool.
 			needsWhy := (r.Cell == capability.Refused || r.Cell == capability.SessionOnly) && (p == capability.Staff || p == capability.Admin)
-			needsWhy = needsWhy || r.Cell == capability.Gated
+			needsWhy = needsWhy || r.Cell == capability.Gated || r.Gate != ""
 			needsWhy = needsWhy || (r.MCP == "" && reachable(r.Cell) && i >= int(capability.Requester))
 			if needsWhy {
 				require.NotEmpty(t, strings.TrimSpace(r.Why), "%s: says why", at)
@@ -128,7 +134,7 @@ func TestCapability_EveryConstantIsARow(t *testing.T) {
 		}
 	}
 	var rows []string
-	for c := range capability.Table {
+	for c := range capability.Rows() {
 		rows = append(rows, string(c))
 	}
 	sort.Strings(declared)
@@ -140,7 +146,7 @@ func TestCapability_EveryConstantIsARow(t *testing.T) {
 func TestCapability_ToolsPerPersona(t *testing.T) {
 	tools := func(p capability.Persona) []string {
 		seen := map[string]bool{}
-		for _, rules := range capability.Table {
+		for _, rules := range capability.Rows() {
 			if m := rules[p].MCP; m != "" && m != "all" && m != "tools/list" {
 				seen[m] = true
 			}
@@ -197,7 +203,7 @@ func TestRequire_Semantics(t *testing.T) {
 		want    error // nil, or the sentinel the refusal wraps
 		wantMsg string
 	}{
-		// Allowed, Own and InScope pass: the object check decides.
+		// Yes, Own and InScope pass: the object check decides.
 		{"allowed", staff, capability.TicketCannedResponses, nil, ""},
 		{"own", requester, capability.TicketRead, nil, ""},
 		{"in scope", staff, capability.TicketAssign, nil, ""},
@@ -221,7 +227,7 @@ func TestRequire_Semantics(t *testing.T) {
 		{"session-only, machine", machine(staff), capability.TicketFollow, capability.ErrSessionRequired, ""},
 		{"session-only, admin machine", machine(admin), capability.AdminSettingsWrite, capability.ErrSessionRequired, ""},
 		{"session-only, admin session", admin, capability.AdminSettingsWrite, nil, ""},
-		{"session-only is still refused to who may not", machine(requester), capability.AccountAPIKeysCreate, capability.ErrForbidden, ""},
+		{"a refused cell stays refused to a machine (requester, api key create)", machine(requester), capability.AccountAPIKeysCreate, capability.ErrForbidden, ""},
 		// A requester through OAuth gets the requester cell.
 		{"requester machine reads", machine(requester), capability.TicketRead, nil, ""},
 	}
@@ -251,7 +257,7 @@ func TestRequire_Semantics(t *testing.T) {
 // Whatever the cell, the table is read for the viewer's persona: staff and
 // admin differ on the same capability.
 func TestRequire_TheCellIsThePersonas(t *testing.T) {
-	for c, rules := range capability.Table {
+	for c, rules := range capability.Rows() {
 		for _, p := range []capability.Persona{capability.Anonymous, capability.Guest, capability.Requester, capability.Staff, capability.Admin} {
 			v := viewer.Viewer{Kind: map[capability.Persona]viewer.Kind{
 				capability.Anonymous: viewer.Anonymous, capability.Guest: viewer.Guest, capability.Requester: viewer.Requester,
@@ -273,5 +279,174 @@ func TestRequire_TheCellIsThePersonas(t *testing.T) {
 				require.NoError(t, machine, "%s/%s", c, p)
 			}
 		}
+	}
+}
+
+// A cell that carries a gate is closed while the setting is off, whatever kind
+// of cell it is: a session-only cell with a gate (staff creating an API key) and
+// an in-scope cell with one (the change history) refuse with the setting off,
+// and a gate that is on leaves the cell's own answer, which for a session-only
+// cell is still "use a session" to a machine.
+func TestRequireWith_TheGateOfTheCell(t *testing.T) {
+	staff := viewer.Viewer{Kind: viewer.Staff}
+	admin := viewer.Viewer{Kind: viewer.Admin}
+	requester := viewer.Viewer{Kind: viewer.Requester}
+	machine := func(v viewer.Viewer) viewer.Viewer { v.Machine = true; return v }
+	on := func(keys ...string) func(string) bool {
+		return func(k string) bool {
+			for _, want := range keys {
+				if k == want {
+					return true
+				}
+			}
+			return false
+		}
+	}
+
+	cases := []struct {
+		name string
+		v    viewer.Viewer
+		c    capability.Cap
+		open func(string) bool
+		want error
+	}{
+		{"staff key create, setting off", staff, capability.AccountAPIKeysCreate, on(), capability.ErrForbidden},
+		{"staff key create, setting on", staff, capability.AccountAPIKeysCreate, on("staff_can_create_api_keys"), nil},
+		{"staff key create, setting on, a machine is told to use a session", machine(staff), capability.AccountAPIKeysCreate, on("staff_can_create_api_keys"), capability.ErrSessionRequired},
+		{"staff key create, setting off, a machine is refused outright", machine(staff), capability.AccountAPIKeysCreate, on(), capability.ErrForbidden},
+		{"admin key create has no gate", admin, capability.AccountAPIKeysCreate, on(), nil},
+		{"requester key create is refused whatever is on", requester, capability.AccountAPIKeysCreate, on("staff_can_create_api_keys"), capability.ErrForbidden},
+		{"staff change history, setting off", staff, capability.TicketHistory, on(), capability.ErrForbidden},
+		{"staff change history, setting on", staff, capability.TicketHistory, on("staff_can_view_ticket_change_history"), nil},
+		{"staff change history, the other setting does not open it", staff, capability.TicketHistory, on("staff_can_view_follow_audit"), capability.ErrForbidden},
+		{"admin change history has no gate", admin, capability.TicketHistory, on(), nil},
+		{"staff follow audit, setting off", staff, capability.TicketAudit, on(), capability.ErrForbidden},
+		{"staff follow audit, setting on", staff, capability.TicketAudit, on("staff_can_view_follow_audit"), nil},
+		{"a Gated cell is closed when its setting is off", requester, capability.MCPUse, on(), capability.ErrForbidden},
+		{"a Gated cell is open when its setting is on", requester, capability.MCPUse, on("mcp_enabled"), nil},
+		{"a cell with no gate never asks", staff, capability.TicketCannedResponses, on(), nil},
+		{"nil reader is Require: the caller's own reader decides", staff, capability.AccountAPIKeysCreate, nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := capability.RequireWith(tc.v, tc.c, tc.open)
+			if tc.want == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tc.want)
+			var ref capability.Refusal
+			require.True(t, errors.As(err, &ref))
+			require.Equal(t, tc.c, ref.Cap)
+		})
+	}
+}
+
+// Total over the table: every cell with a gate is closed to its persona while
+// the gate is off, and answers as Require does while it is on.
+func TestRequireWith_EveryGateIsAsked(t *testing.T) {
+	kinds := map[capability.Persona]viewer.Kind{
+		capability.Guest: viewer.Guest, capability.Requester: viewer.Requester,
+		capability.Staff: viewer.Staff, capability.Admin: viewer.Admin,
+	}
+	gated := 0
+	for c, rules := range capability.Rows() {
+		for p, k := range kinds {
+			r := rules[p]
+			if r.Gate == "" {
+				continue
+			}
+			gated++
+			v := viewer.Viewer{Kind: k}
+			asked := ""
+			err := capability.RequireWith(v, c, func(key string) bool { asked = key; return false })
+			require.ErrorIs(t, err, capability.ErrForbidden, "%s/%s: gate off refuses", c, p)
+			require.Equal(t, r.Gate, asked, "%s/%s: asks its own key", c, p)
+			require.Equal(t, capability.Require(v, c),
+				capability.RequireWith(v, c, func(string) bool { return true }), "%s/%s: gate on is Require", c, p)
+		}
+	}
+	require.Greater(t, gated, 4, "the table has gated cells to test")
+}
+
+func TestAllowed(t *testing.T) {
+	staff := viewer.Viewer{Kind: viewer.Staff}
+	require.True(t, capability.Allowed(staff, capability.TicketCannedResponses))
+	require.False(t, capability.Allowed(viewer.Viewer{Kind: viewer.Requester}, capability.TicketAssign))
+	require.False(t, capability.Allowed(viewer.Viewer{}, capability.TicketRead), "the zero viewer is refused")
+	require.False(t, capability.Allowed(staff, capability.Cap("no.such.cap")))
+	m := staff
+	m.Machine = true
+	require.False(t, capability.Allowed(m, capability.TicketFollow), "a session-only cell is not allowed to a machine")
+	require.True(t, capability.Allowed(staff, capability.TicketFollow))
+	// Allowed is Require(v, c) == nil, over the whole table.
+	for c := range capability.Rows() {
+		for _, k := range []viewer.Kind{viewer.Anonymous, viewer.Guest, viewer.Requester, viewer.Staff, viewer.Admin} {
+			v := viewer.Viewer{Kind: k}
+			require.Equal(t, capability.Require(v, c) == nil, capability.Allowed(v, c), "%s/%d", c, k)
+		}
+	}
+}
+
+// The table is read through accessors and cannot be written by an importer: a
+// copy that is changed leaves the table as it was.
+func TestCapability_AccessorsAreReadOnly(t *testing.T) {
+	rows := capability.Rows()
+	n := len(rows)
+	rows[capability.TicketAssign] = [6]capability.Rule{}
+	delete(rows, capability.TicketRead)
+	cl := rows[capability.TicketClose]
+	cl[capability.Admin].Cell = capability.Refused
+	rows[capability.TicketClose] = cl
+	require.Len(t, capability.Rows(), n)
+	require.NoError(t, capability.Require(viewer.Viewer{Kind: viewer.Staff}, capability.TicketAssign))
+	require.NoError(t, capability.Require(viewer.Viewer{Kind: viewer.Admin}, capability.TicketClose))
+
+	r, ok := capability.Lookup(capability.TicketAssign, capability.Staff)
+	require.True(t, ok)
+	require.Equal(t, capability.InScope, r.Cell)
+	_, ok = capability.Lookup(capability.Cap("no.such.cap"), capability.Staff)
+	require.False(t, ok)
+	_, ok = capability.Lookup(capability.TicketAssign, capability.Persona(99))
+	require.False(t, ok)
+
+	caps := capability.Caps()
+	require.Len(t, caps, n)
+	require.True(t, sort.SliceIsSorted(caps, func(i, j int) bool { return caps[i] < caps[j] }), "Caps is sorted, so goldens read the same every run")
+}
+
+// The words the close handler has always said to anybody who is not an admin
+// live on every non-admin cell, so a door that asks Require keeps the sentence.
+func TestCapability_CloseWordsOnEveryRefusedCell(t *testing.T) {
+	const words = "only admins can close tickets"
+	for _, p := range []capability.Persona{capability.Requester, capability.CC, capability.Staff} {
+		r, ok := capability.Lookup(capability.TicketClose, p)
+		require.True(t, ok)
+		require.Equal(t, capability.Refused, r.Cell, p.String())
+		require.Equal(t, words, r.Msg, p.String())
+	}
+	err := capability.Require(viewer.Viewer{Kind: viewer.Requester}, capability.TicketClose)
+	var ref capability.Refusal
+	require.True(t, errors.As(err, &ref))
+	require.Equal(t, words, ref.Msg)
+}
+
+// The sub-gates the DESIGN row names live on the cell, not only in its prose.
+func TestCapability_GatesOnTheCell(t *testing.T) {
+	cases := []struct {
+		c    capability.Cap
+		p    capability.Persona
+		cell capability.Cell
+		gate string
+	}{
+		{capability.AccountAPIKeysCreate, capability.Staff, capability.SessionOnly, "staff_can_create_api_keys"},
+		{capability.TicketHistory, capability.Staff, capability.InScope, "staff_can_view_ticket_change_history"},
+		{capability.TicketAudit, capability.Staff, capability.InScope, "staff_can_view_follow_audit"},
+	}
+	for _, tc := range cases {
+		r, ok := capability.Lookup(tc.c, tc.p)
+		require.True(t, ok)
+		require.Equal(t, tc.cell, r.Cell, "%s/%s", tc.c, tc.p)
+		require.Equal(t, tc.gate, r.Gate, "%s/%s", tc.c, tc.p)
 	}
 }

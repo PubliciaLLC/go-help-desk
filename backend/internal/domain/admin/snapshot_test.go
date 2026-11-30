@@ -154,3 +154,100 @@ func TestSnapshot_AKeyNotAskedForIsReadFromTheStore(t *testing.T) {
 	require.True(t, snap.UsersShowItems(ctx), "not loaded, so read through rather than answered 'off'")
 	require.Equal(t, 1, m.gets)
 }
+
+// errStore is a Store with no batch read whose reads of one key fail.
+type errStore struct {
+	*fakeAdminStore
+	failKey string
+	err     error
+}
+
+func (e *errStore) Get(ctx context.Context, key string) ([]byte, error) {
+	if key == e.failKey {
+		return nil, fmt.Errorf("getting setting %q: %w", key, e.err)
+	}
+	return e.fakeAdminStore.Get(ctx, key)
+}
+
+// The per-key path answers a fault as the batch path does: only "no row" is off.
+// A decorator without a batch read must not turn an outage into "scope off".
+func TestSnapshot_AFaultOnTheFallbackPathIsAnError(t *testing.T) {
+	boom := errors.New("connection reset")
+	e := &errStore{fakeAdminStore: newFakeAdminStore(), failKey: admin.KeyTicketScopeEnforced, err: boom}
+	_, err := admin.NewService(e).Snapshot(context.Background(), snapshotKeys...)
+	require.ErrorIs(t, err, boom)
+}
+
+func TestSnapshot_AMissingRowOnTheFallbackPathIsOff(t *testing.T) {
+	e := &errStore{fakeAdminStore: newFakeAdminStore(), failKey: admin.KeyTicketScopeEnforced, err: admin.ErrSettingNotFound}
+	ctx := context.Background()
+	snap, err := admin.NewService(e).Snapshot(ctx, snapshotKeys...)
+	require.NoError(t, err)
+	require.False(t, snap.TicketScopeEnforced(ctx))
+}
+
+// ticket_scope_enforced is the one setting where a damaged value must not read
+// as off: off lifts the boundary. It fails closed, in the snapshot (both paths)
+// and in the service. The other settings keep reading a damaged value as off.
+func TestTicketScopeEnforced_ADamagedValueReadsAsEnforced(t *testing.T) {
+	for _, bad := range []string{`"yes"`, `1`, `null`, `{`, ``} {
+		for name, store := range map[string]admin.Store{
+			"batch":    &manyStore{fakeAdminStore: seeded(map[string]string{admin.KeyTicketScopeEnforced: bad})},
+			"fallback": &countingStore{fakeAdminStore: seeded(map[string]string{admin.KeyTicketScopeEnforced: bad})},
+		} {
+			ctx := context.Background()
+			svc := admin.NewService(store)
+			snap, err := svc.Snapshot(ctx, snapshotKeys...)
+			require.NoError(t, err)
+			require.True(t, snap.TicketScopeEnforced(ctx), "snapshot, %s, %q", name, bad)
+			require.True(t, svc.TicketScopeEnforced(ctx), "service, %s, %q", name, bad)
+
+			// A snapshot not asked for the key reads through to the service.
+			other, err := svc.Snapshot(ctx, admin.KeyGuestSubmissionEnabled)
+			require.NoError(t, err)
+			require.True(t, other.TicketScopeEnforced(ctx), "read through, %s, %q", name, bad)
+		}
+	}
+}
+
+func TestTicketScopeEnforced_ValidValuesAndAbsence(t *testing.T) {
+	cases := []struct {
+		name string
+		vals map[string]string
+		want bool
+	}{
+		{"absent is off (the upgrade default)", nil, false},
+		{"false", map[string]string{admin.KeyTicketScopeEnforced: "false"}, false},
+		{"true", map[string]string{admin.KeyTicketScopeEnforced: "true"}, true},
+	}
+	for _, tc := range cases {
+		ctx := context.Background()
+		svc := admin.NewService(&manyStore{fakeAdminStore: seeded(tc.vals)})
+		snap, err := svc.Snapshot(ctx, snapshotKeys...)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, snap.TicketScopeEnforced(ctx), tc.name)
+		require.Equal(t, tc.want, svc.TicketScopeEnforced(ctx), tc.name)
+	}
+}
+
+// A damaged value of any other setting is still off.
+func TestSnapshot_OtherDamagedValuesStayOff(t *testing.T) {
+	m := &manyStore{fakeAdminStore: seeded(map[string]string{admin.KeyGuestsShowItems: `{`, admin.KeyUsersShowItems: `"x"`})}
+	ctx := context.Background()
+	snap, err := admin.NewService(m).Snapshot(ctx, snapshotKeys...)
+	require.NoError(t, err)
+	require.False(t, snap.GuestsShowItems(ctx))
+	require.False(t, snap.UsersShowItems(ctx))
+}
+
+// A zero Snapshot (no service, nothing asked) answers off rather than panicking:
+// the catalogue's zero values are the least a caller sees.
+func TestSnapshot_ZeroValueAnswersOff(t *testing.T) {
+	var snap admin.Snapshot
+	ctx := context.Background()
+	require.False(t, snap.GuestSubmissionEnabled(ctx))
+	require.False(t, snap.GuestsShowTypes(ctx))
+	require.False(t, snap.GuestsShowItems(ctx))
+	require.False(t, snap.UsersShowItems(ctx))
+	require.False(t, snap.TicketScopeEnforced(ctx))
+}

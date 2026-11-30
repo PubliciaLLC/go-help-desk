@@ -25,6 +25,22 @@ const (
 	Admin
 )
 
+func (k Kind) String() string {
+	switch k {
+	case Anonymous:
+		return "anonymous"
+	case Guest:
+		return "guest"
+	case Requester:
+		return "requester"
+	case Staff:
+		return "staff"
+	case Admin:
+		return "admin"
+	}
+	return "kind(?)"
+}
+
 // There is no CC kind: whether a requester is a CC is a per-ticket party, not a
 // property of the caller (see capability.Party).
 

@@ -60,3 +60,13 @@ func TestViewer_IsStaffAndWho(t *testing.T) {
 		require.Equal(t, tc.who, v.Who(), "kind %d", tc.kind)
 	}
 }
+
+func TestKind_String(t *testing.T) {
+	cases := map[viewer.Kind]string{
+		viewer.Anonymous: "anonymous", viewer.Guest: "guest", viewer.Requester: "requester",
+		viewer.Staff: "staff", viewer.Admin: "admin", viewer.Kind(99): "kind(?)",
+	}
+	for k, want := range cases {
+		require.Equal(t, want, k.String())
+	}
+}
