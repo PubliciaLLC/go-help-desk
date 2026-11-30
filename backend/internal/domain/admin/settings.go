@@ -344,6 +344,13 @@ const (
 	// fresh install; an install that upgraded to 1.3.0 never ran that setup, so
 	// the key being absent is exactly "this install has not been asked".
 	KeyPostUpgrade130Seen = "post_upgrade_130_seen" // bool
+
+	// Whether the MCP endpoint (/mcp) answers at all. On when absent, so an upgrade
+	// changes nothing; an administrator turns it off. Off, every MCP request is
+	// answered 404 after the Origin guard and before authentication, whatever the
+	// credential. Turning it off revokes nothing: sessions, keys and OAuth clients
+	// stay valid for the REST API. Read by Service.MCPEnabled.
+	KeyMCPEnabled = "mcp_enabled" // bool
 )
 
 // Values of api_key_max_lifetime_years.
@@ -537,10 +544,9 @@ type SettingPolicy struct {
 }
 
 // settingPolicy is every setting there is (docs/DESIGN.md, API hardening ->
-// Settings). KnownKeys, IsKnownKey, IsServerKeptKey, StepUpKeys, SecretKeys and
-// the deprecated AuthCriticalKeys are read from it, and a test fails for a Key
-// constant that is not a row, so a setting cannot be added without both
-// decisions. A new setting is one line here.
+// Settings). KnownKeys, IsKnownKey, IsServerKeptKey, StepUpKeys and
+// SecretKeys are read from it, and a test fails for a Key constant that is not a
+// row, so a setting cannot be added without both decisions. A new setting is one line here.
 //
 // No setting is writable by a machine credential: the review of 1.3.0 found
 // nine keys a key could still change that decide who may reopen, what mail
@@ -606,7 +612,7 @@ func settingPolicy() map[string]SettingPolicy {
 		KeyStaffCanViewTicketChangeHistory: session, KeyStaffCanViewFollowAudit: session,
 		KeyStaffEmailAssignedOverride: session, KeyStaffEmailActivityOverride: session,
 		KeyStaffEmailGroupOverride: session, KeyStaffEmailSLAOverride: session,
-		KeyUpdateCheckEnabled: session, KeyPostUpgrade130Seen: session,
+		KeyUpdateCheckEnabled: session, KeyPostUpgrade130Seen: session, KeyMCPEnabled: session,
 	}
 }
 
@@ -665,19 +671,6 @@ func StepUpKeys() []string {
 // returned, reported by the dump as "<key>_set".
 func SecretKeys() []string {
 	return keysWhere(func(p SettingPolicy) bool { return p.Dump == DumpFlag })
-}
-
-// AuthCriticalKeys lists every setting the server does not keep.
-//
-// Deprecated: before 1.3.0 this was the deny-list of settings a machine
-// credential could not change, and everything off it was writable by a key.
-// Every key that is not server-kept is session-only or step-up now, so the
-// list is derived from settingPolicy and means nothing more than that: a test
-// that asks whether a key is on it asks nothing, so assert Policy(k).Writer
-// instead. It is removed after H3-H5 merges; it stays until then so callers on
-// branches that have not merged compile.
-func AuthCriticalKeys() []string {
-	return keysWhere(func(p SettingPolicy) bool { return p.Writer != WriterServer })
 }
 
 // The five values KeyAttachmentReputationRefresh takes.

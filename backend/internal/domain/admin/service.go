@@ -258,6 +258,19 @@ func (s *Service) GuestSubmissionEnabled(ctx context.Context) bool {
 	return v
 }
 
+// MCPEnabled reports whether the MCP endpoint answers. A setting with no row is on,
+// so an install that never saw it is unchanged; only a stored false is off. A read
+// that fails for any other reason (a database fault, a value that is not a
+// boolean) is an error, not an answer: the caller must not read an outage as
+// either "on" or "off".
+func (s *Service) MCPEnabled(ctx context.Context) (bool, error) {
+	v, err := s.GetBool(ctx, KeyMCPEnabled)
+	if errors.Is(err, ErrSettingNotFound) {
+		return true, nil
+	}
+	return v, err
+}
+
 // GuestAttachmentsEnabled reports whether a guest may attach files from the web
 // page (#445). Off by default, upgrades included: before this setting a guest
 // could upload through the API whenever guest submission was on, and that is

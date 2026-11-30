@@ -36,9 +36,7 @@ var mcpNames = map[string]bool{
 // Gates the table names that the settings table does not have yet. Each is
 // listed with who adds it; the test fails when the key appears, so the entry is
 // removed rather than left to rot.
-var pendingGates = map[string]string{
-	"mcp_enabled": "H4 F3 adds KeyMCPEnabled and its settingPolicy row",
-}
+var pendingGates = map[string]string{}
 
 func reachable(c capability.Cell) bool {
 	switch c {

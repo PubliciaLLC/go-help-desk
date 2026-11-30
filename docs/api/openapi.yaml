@@ -14525,6 +14525,15 @@ components:
             and after an upgrade (an absent row reads off). Only takes effect while
             guest_submission_enabled and guests_show_types are on. Turning it on
             makes every active item name and description public.
+        mcp_enabled:
+          type: boolean
+          description: |
+            Whether the MCP endpoint (/mcp) answers. On when absent, so an upgrade
+            changes nothing. Off, every MCP request is answered 404 not_found
+            ("MCP is turned off on this help desk") after the Origin check and
+            before authentication, whatever credential came with it. Turning it
+            off revokes nothing: sessions, API keys and OAuth clients stay valid
+            for the rest of the API.
         guest_attachment_max_per_ticket:
           type: integer
           minimum: 1
