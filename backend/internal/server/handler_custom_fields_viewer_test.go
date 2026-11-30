@@ -332,7 +332,7 @@ func TestCreate_RequesterHiddenFieldIsNotOffered(t *testing.T) {
 	}
 
 	tk, warnings := created(h.doAsUser(t, http.MethodPost, "/api/v1/tickets", body()))
-	require.Equal(t, []map[string]any{{"field_id": f.offForm.ID.String(), "reason": "not_offered"}}, warnings)
+	require.Equal(t, []map[string]any{{"field": customFieldsMember, "field_id": f.offForm.ID.String(), "reason": "not_offered"}}, warnings)
 	require.Equal(t, map[uuid.UUID]string{f.shown.ID: "SN-1"}, held(tk), "the field the form offers is written, the other is not")
 
 	tk, warnings = created(h.do(t, http.MethodPost, "/api/v1/tickets", body()))

@@ -18,7 +18,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
@@ -292,23 +291,20 @@ func writeFilterError(w http.ResponseWriter, err error) {
 }
 
 // POST /api/v1/tickets
+//
+// Parse, call the create door, respond. What the caller may set, what is
+// refused and what is said instead of dropped are ticket.ShapeCreate's; the
+// order of everything after it is Server.CreateTicket's (doors.go). The route
+// sits behind RequireRole, so a caller is always signed in: the guest form is
+// POST /guest/tickets.
 func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
-	isGuest := a == nil
-	lv := s.levelsOfActor(r.Context(), a) // once for this request: what may be filed under, and the answer
-
-	if isGuest && !s.adminSvc.GuestSubmissionEnabled(r.Context()) {
-		Error(w, http.StatusUnauthorized, "unauthorized", "authentication required")
-		return
-	}
-
 	var body struct {
 		Subject     string `json:"subject"`
 		Description string `json:"description"`
 		// Optional: plain (the default) or markdown. See restTextFormat.
 		Format json.RawMessage `json:"format"`
 		// Never taken from the caller except "phone" from staff in a browser
-		// session filing for someone else; see restCreateChannel (#130).
+		// session filing for someone else; see ticket.ChannelFor (#130).
 		SourceChannel json.RawMessage `json:"source_channel"`
 		CategoryID    uuid.UUID       `json:"category_id"`
 		TypeID        *uuid.UUID      `json:"type_id"`
@@ -318,7 +314,9 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		// is not the caller. At most one; neither means the caller.
 		ReporterUserID *uuid.UUID `json:"reporter_user_id"`
 		ReporterEmail  *string    `json:"reporter_email"`
-		// Guest-only fields (also read for a typed reporter_email)
+		// guest_email was read only by the guest branch this route never reaches.
+		// It is still declared so that a client that sends it is not refused as
+		// unknown (strict bodies), and it is ignored, as it always was here.
 		GuestEmail string `json:"guest_email"`
 		GuestName  string `json:"guest_name"`
 		GuestPhone string `json:"guest_phone"`
@@ -334,203 +332,26 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if strings.TrimSpace(body.Subject) == "" {
-		Error(w, http.StatusBadRequest, "bad_request", "subject is required")
-		return
-	}
-	if body.CategoryID == uuid.Nil {
-		Error(w, http.StatusBadRequest, "bad_request", "category_id is required")
-		return
-	}
-
-	// Role-based field restrictions:
-	//   - Guest: not reachable on this route (it sits behind RequireRole); the
-	//     guest form is POST /guest/tickets. Kept as a belt: category only, no
-	//     type or item, name + email required
-	//   - User (authenticated non-staff): category + type, and the item only
-	//     while users_show_items is on (#711)
-	//   - Staff/Admin: full CTI, no restrictions
-	isStaffOrAdmin := !isGuest && (a.Role == user.RoleAdmin || a.Role == user.RoleStaff)
-
-	// Filing for someone else is staff work. A requester who sends either field
-	// is refused rather than ignored: a ticket quietly filed under their own
-	// name is not what they asked for.
-	onBehalf := body.ReporterUserID != nil || body.ReporterEmail != nil
-	if onBehalf && !isStaffOrAdmin {
-		Error(w, http.StatusForbidden, "forbidden", "only staff can file a ticket for someone else")
-		return
-	}
-	channel, refusal := restCreateChannel(a, body.SourceChannel, onBehalf)
-	if refusal != "" {
-		Error(w, http.StatusBadRequest, "bad_request", refusal)
-		return
-	}
-
-	if isGuest {
-		body.TypeID = nil
-		body.ItemID = nil
-		if strings.TrimSpace(body.GuestEmail) == "" {
-			Error(w, http.StatusBadRequest, "bad_request", "email is required")
-			return
-		}
-		if strings.TrimSpace(body.GuestName) == "" {
-			Error(w, http.StatusBadRequest, "bad_request", "name is required")
-			return
-		}
-	} else if !isStaffOrAdmin {
-		// Regular authenticated user: a level they may not see (#711) is
-		// dropped, not refused: a ticket filed under the category and type is
-		// what they have always got. A level they may see is validated below
-		// with everything else, by the ticket service, the same code staff go
-		// through.
-		if !lv.Types {
-			body.TypeID, body.ItemID = nil, nil
-		} else if !lv.Items {
-			body.ItemID = nil
-		}
-
-		// And no priority. A reporter setting their own ticket to critical is
-		// a queue every account holder can jump, which is why the guest form
-		// has never taken it from the request either — the only difference
-		// here was that this handler forgot. DESIGN.md's role table says
-		// "— (defaults to Medium)" for User, and now it does.
-		body.Priority = ""
-
-		// Active categories only, the same rule the guest form applies. An
-		// archived category is one an administrator has taken out of
-		// circulation; anyone who kept the id could still file into it.
-		if err := s.categoryIsOpen(r.Context(), body.CategoryID); err != nil {
-			Error(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		}
-	}
-
-	// A type has to belong to the category it is filed under, and this is
-	// checked before anything is written.
-	//
-	// The database says so too — there is a foreign key on the pair — but it
-	// says so at the INSERT, which happens after the tracking number has
-	// already been taken from the sequence. So a mismatched pair answered 500
-	// with a constraint name in the log and left a gap in the ticket numbers:
-	// GHD-2026-000001, a failure, then GHD-2026-000003. The guest handler
-	// already checked its own one id up front for exactly this reason.
-	if body.TypeID != nil {
-		ty, err := s.categories.GetType(r.Context(), *body.TypeID)
-		if err != nil || ty.CategoryID != body.CategoryID {
-			Error(w, http.StatusBadRequest, "bad_request",
-				"type_id does not belong to category_id")
-			return
-		}
-		// And for a reporter, it has to still be in circulation — the same
-		// rule their category is held to, and the one DESIGN.md's role table
-		// states for them. The picker they are shown only lists active types,
-		// so an archived one means the id came from somewhere else.
-		//
-		// Staff and administrators are held to it too, but by the ticket
-		// service (refuseArchivedPick) rather than here, so that MCP and every
-		// other caller get the same rule from one place (#421).
-		if !isStaffOrAdmin && !ty.Active {
-			Error(w, http.StatusBadRequest, "bad_request",
-				"type_id is not an active type")
-			return
-		}
-	}
-
-	// Required custom fields, for every caller (#626). Here, after the item has
-	// been cleared for a requester and before filing on behalf takes a unit from
-	// the staff member's hourly budget (which a refusal would waste), and before
-	// Create, so a refusal spends no tracking number.
-	hasRequired, err := s.customFields.CheckCreation(r.Context(), authmw.GetViewer(r), body.CategoryID, body.TypeID, body.ItemID, body.CustomFields)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-
-	in := ticket.CreateInput{
+	out, err := s.CreateTicket(r.Context(), authmw.GetViewer(r), ticket.CreateRequest{
 		Subject:           body.Subject,
 		Description:       body.Description,
 		DescriptionFormat: descFormat,
-		SourceChannel:     channel,
+		SourceChannel:     body.SourceChannel,
 		CategoryID:        body.CategoryID,
 		TypeID:            body.TypeID,
 		ItemID:            body.ItemID,
-		Priority:          ticket.Priority(body.Priority),
-	}
-	if in.Priority == "" {
-		in.Priority = ticket.PriorityMedium
-	}
-
-	if !isGuest {
-		// A credential with no person behind it cannot be a reporter.
-		if !s.requireUserIdentity(w, r) {
-			return
-		}
-		if onBehalf {
-			if !s.fileOnBehalf(w, r, &in, body.ReporterUserID, body.ReporterEmail, body.GuestName, body.GuestPhone) {
-				return
-			}
-		} else {
-			in.ReporterUserID = &a.UserID
-		}
-	} else {
-		email := body.GuestEmail
-		in.GuestEmail = &email
-		in.GuestName = strings.TrimSpace(body.GuestName)
-		in.GuestPhone = strings.TrimSpace(body.GuestPhone)
-	}
-
-	in.TrackingPrefix = s.adminSvc.TicketPrefix(r.Context())
-	in.AutoAssign = s.Routing(r.Context(), in.CategoryID, in.TypeID)
-
-	t, err := s.tickets.Create(r.Context(), in)
+		Priority:          body.Priority,
+		ReporterUserID:    body.ReporterUserID,
+		ReporterEmail:     body.ReporterEmail,
+		GuestName:         body.GuestName,
+		GuestPhone:        body.GuestPhone,
+		CustomFields:      body.CustomFields,
+	})
 	if err != nil {
-		if errors.Is(err, ticket.ErrValidation) {
-			Error(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		}
-		handleError(w, err)
+		writeDoorError(w, err)
 		return
 	}
-
-	// Set any custom field values supplied on creation.
-	//
-	// Best-effort — the ticket exists and is not going to be refused over a
-	// field — but only for fields this ticket actually has. Without the
-	// check, any field id supplied on creation was stored, including one
-	// assigned to no scope and therefore offered to nobody.
-	//
-	// What is not written is not silent: each non-empty entry that was dropped
-	// comes back in the response's warnings, with a reason. The key is absent
-	// when nothing was dropped, so a response with nothing dropped is what it
-	// always was.
-	warnings, err := s.customFields.SetCreationValues(r.Context(), authmw.GetViewer(r), t.ID, t.CategoryID, t.TypeID, t.ItemID, body.CustomFields)
-	if err != nil {
-		slog.ErrorContext(r.Context(), "saving custom field values on a new ticket failed; the ticket was created without them",
-			"ticket_id", t.ID, "error", err)
-		// The values are best-effort, except that a ticket which was to hold a
-		// required one must not be answered as filed without it: that is what the
-		// required rule is for. Values are bounded, so this is a database fault.
-		if hasRequired {
-			Error(w, http.StatusInternalServerError, "internal_error",
-				"the ticket "+string(t.TrackingNumber)+" was filed but its custom field values could not be saved; check it before filing again")
-			return
-		}
-	}
-
-	// Read back, so the response carries whoever the routing assigned, as
-	// handleCreateFollowUp does. A failed read keeps the ticket as created.
-	if fresh, err := s.tickets.GetByID(r.Context(), t.ID); err == nil {
-		t = fresh
-	}
-	JSON(w, http.StatusCreated, viewerJSON(authmw.GetViewer(r), createdTicket{Ticket: t, Warnings: warnings}))
-}
-
-// createdTicket is POST /tickets' 201 body: the ticket, plus the custom field
-// values that were not written. Embedded, so the ticket's own keys are exactly
-// what they were.
-type createdTicket struct {
-	ticket.Ticket
-	Warnings []customfield.Warning `json:"warnings,omitempty"`
+	JSON(w, http.StatusCreated, out)
 }
 
 // onBehalfMailPerHour is the most tickets one member of staff can file for
@@ -638,26 +459,6 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 		return err
 	}
 	return nil
-}
-
-// fileOnBehalf is ResolveOnBehalf for the REST handler: it reports whether the
-// request may go on, and when it returns false it has answered.
-func (s *Server) fileOnBehalf(w http.ResponseWriter, r *http.Request, in *ticket.CreateInput,
-	id *uuid.UUID, email *string, guestName, guestPhone string) bool {
-	err := s.ResolveOnBehalf(r.Context(), authmw.GetActor(r).UserID, in, id, email, guestName, guestPhone)
-	var refusal *OnBehalfError
-	switch {
-	case errors.As(err, &refusal) && refusal.Status == http.StatusTooManyRequests:
-		tooManyAttempts(w, refusal.RetryAfter)
-		return false
-	case errors.As(err, &refusal):
-		Error(w, refusal.Status, refusal.Code, refusal.Message)
-		return false
-	case err != nil:
-		handleError(w, err)
-		return false
-	}
-	return true
 }
 
 // GET /api/v1/tickets/{id}
@@ -1630,8 +1431,7 @@ func (s *Server) requesterClassificationOpen(ctx context.Context, categoryID uui
 func (s *Server) requireUserIdentity(w http.ResponseWriter, r *http.Request) bool {
 	a := authmw.GetActor(r)
 	if a == nil || a.UserID == uuid.Nil {
-		Error(w, http.StatusForbidden, "user_identity_required",
-			"this credential has no user identity, so it cannot be recorded as having acted on a ticket")
+		Error(w, http.StatusForbidden, "user_identity_required", noUserIdentityMessage)
 		return false
 	}
 	return true

@@ -272,7 +272,7 @@ func TestCreateTicket_AFailedValueWriteIsStillAWarningWhenNothingIsRequired(t *t
 	require.Equal(t, http.StatusCreated, code, string(body))
 	var created createdBody
 	require.NoError(t, json.Unmarshal(body, &created))
-	require.Equal(t, []customfield.Warning{{FieldID: f.line.ID.String(), Reason: customfield.ReasonNotSaved}}, created.Warnings)
+	require.Equal(t, []customfield.Warning{{Field: customFieldsMember, FieldID: f.line.ID.String(), Reason: customfield.ReasonNotSaved}}, created.Warnings)
 }
 
 func TestMCPCreateTicket_AFailedValueWriteFailsTheCallWhenAFieldIsRequired(t *testing.T) {

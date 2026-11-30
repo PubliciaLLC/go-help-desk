@@ -166,8 +166,11 @@ const (
 
 // Warning is one value dropped when a ticket was created. FieldID is the key
 // exactly as sent, which is why it is a string: for invalid_field_id it is not
-// a UUID.
+// a UUID. Field names the request member the entry is about ("custom_fields");
+// this package leaves it empty and the create door sets it, as the door is what
+// knows which member of the request the entries came from.
 type Warning struct {
+	Field   string `json:"field,omitempty"`
 	FieldID string `json:"field_id"`
 	Reason  Reason `json:"reason"`
 }

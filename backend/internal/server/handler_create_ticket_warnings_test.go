@@ -17,6 +17,12 @@ import (
 // POST /tickets answers 201 whatever happens to the custom field values sent
 // with it, and now says which of them were not written (#603).
 
+// customFieldsMember is the "field" of a custom field's warning (1.3.0, H3: every
+// warning names the request member it is about; custom field entries keep
+// field_id and reason exactly and gain this). The amendments to the assertions in
+// this file and its neighbours are that one key, and nothing else about them.
+const customFieldsMember = "custom_fields"
+
 type createdBody struct {
 	ID       string                `json:"id"`
 	Warnings []customfield.Warning `json:"warnings"`
@@ -101,7 +107,7 @@ func TestCreateTicket_WarningsNameEachDroppedField(t *testing.T) {
 			code, got, raw := h.createWith(t, h.do, map[string]string{key: tc.value, f.good.ID.String(): "SN-1"})
 
 			require.Equal(t, http.StatusCreated, code, "the ticket is still created: %s", raw)
-			require.Equal(t, []customfield.Warning{{FieldID: key, Reason: tc.reason}}, got.Warnings)
+			require.Equal(t, []customfield.Warning{{Field: customFieldsMember, FieldID: key, Reason: tc.reason}}, got.Warnings)
 			require.Equal(t, map[string]string{f.good.ID.String(): "SN-1"}, h.storedValues(t, got.ID),
 				"the valid entry was written and the dropped one was not")
 		})
@@ -187,7 +193,7 @@ func TestCreateTicket_RequesterReceivesWarnings(t *testing.T) {
 		f.good.ID.String():     "SN-1",
 	})
 	require.Equal(t, http.StatusCreated, code, string(raw))
-	require.Equal(t, []customfield.Warning{{FieldID: f.inactive.ID.String(), Reason: customfield.ReasonInactive}}, got.Warnings)
+	require.Equal(t, []customfield.Warning{{Field: customFieldsMember, FieldID: f.inactive.ID.String(), Reason: customfield.ReasonInactive}}, got.Warnings)
 
 	var m map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(raw, &m))
@@ -220,9 +226,9 @@ func TestCreateTicket_AFailedWriteIsReportedAsNotSaved(t *testing.T) {
 	})
 	require.Equal(t, http.StatusCreated, code, string(raw))
 	want := []customfield.Warning{
-		{FieldID: f.good.ID.String(), Reason: customfield.ReasonNotSaved},
-		{FieldID: f.number.ID.String(), Reason: customfield.ReasonNotSaved},
-		{FieldID: "not-a-uuid", Reason: customfield.ReasonInvalidFieldID},
+		{Field: customFieldsMember, FieldID: f.good.ID.String(), Reason: customfield.ReasonNotSaved},
+		{Field: customFieldsMember, FieldID: f.number.ID.String(), Reason: customfield.ReasonNotSaved},
+		{Field: customFieldsMember, FieldID: "not-a-uuid", Reason: customfield.ReasonInvalidFieldID},
 	}
 	sort.Slice(want, func(i, j int) bool { return want[i].FieldID < want[j].FieldID })
 	require.Equal(t, want, got.Warnings, "every entry that reached the write is reported, the valid number included")
@@ -239,8 +245,8 @@ func TestCreateTicket_TwoSpellingsOfOneFieldAreBothReported(t *testing.T) {
 	code, got, raw := h.createWith(t, h.do, map[string]string{lower: "one", upper: "two", f.number.ID.String(): "5"})
 	require.Equal(t, http.StatusCreated, code, string(raw))
 	want := []customfield.Warning{
-		{FieldID: lower, Reason: customfield.ReasonDuplicateFieldID},
-		{FieldID: upper, Reason: customfield.ReasonDuplicateFieldID},
+		{Field: customFieldsMember, FieldID: lower, Reason: customfield.ReasonDuplicateFieldID},
+		{Field: customFieldsMember, FieldID: upper, Reason: customfield.ReasonDuplicateFieldID},
 	}
 	sort.Slice(want, func(i, j int) bool { return want[i].FieldID < want[j].FieldID })
 	require.Equal(t, want, got.Warnings)

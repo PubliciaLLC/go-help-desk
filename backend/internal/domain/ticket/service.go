@@ -264,6 +264,13 @@ type CreateInput struct {
 	// is the caller's decision: the service cannot see a role here.
 	FiledBy *uuid.UUID
 
+	// Requester says the filer is a requester, who is held to the classification
+	// their form offers: an active category, and a type of it that is active.
+	// Staff are held to the same by the archived check every create makes; this
+	// is the requester's own wording (validateClassification). It is not a
+	// permission: who may file is ShapeCreate's.
+	Requester bool
+
 	// TrackingPrefix is the instance's configured tracking-number prefix.
 	// Empty falls back to DefaultTrackingPrefix, so a caller that does not
 	// care — a test, a script — still produces well-formed numbers.
@@ -655,6 +662,13 @@ func (s *Service) ValidateCreate(ctx context.Context, in CreateInput) error {
 // validateClassification is the category, type and item part of create's
 // checks, shared with ValidateCreate.
 func (s *Service) validateClassification(ctx context.Context, in CreateInput, followUpOf *Ticket) error {
+	// A requester's own picks first, in their own words (the ones the REST
+	// handler used to write before anything else was looked at).
+	if in.Requester && followUpOf == nil {
+		if err := s.requesterPick(ctx, in); err != nil {
+			return err
+		}
+	}
 	// The category, checked for the same reason as everything else here:
 	// after this point a tracking number has been taken, and an id the
 	// foreign key refuses costs a 500 and a permanent gap in the sequence.
@@ -690,6 +704,39 @@ func (s *Service) validateClassification(ctx context.Context, in CreateInput, fo
 		if err := s.refuseArchivedPick(ctx, in.CategoryID, in.TypeID, in.ItemID, nil); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// requesterPick holds a requester's category and type to what their form offers:
+// the category must exist and be active, the type must belong to it and be
+// active. The item is judged by the checks every create makes. The words are
+// the ones a requester has always been given.
+func (s *Service) requesterPick(ctx context.Context, in CreateInput) error {
+	closedCategory := refusedInput("category_id is not an active category")
+	cat := in.CategoryID
+	if ok, err := s.store.CategoryExists(ctx, cat); err != nil {
+		return err
+	} else if !ok {
+		return closedCategory
+	}
+	if level, err := s.store.ArchivedCTINode(ctx, &cat, nil, nil); err != nil {
+		return err
+	} else if level != "" {
+		return closedCategory
+	}
+	if in.TypeID == nil {
+		return nil
+	}
+	if ok, err := s.store.CTIIsCoherent(ctx, cat, in.TypeID, nil); err != nil {
+		return err
+	} else if !ok {
+		return refusedInput("type_id does not belong to category_id")
+	}
+	if level, err := s.store.ArchivedCTINode(ctx, nil, in.TypeID, nil); err != nil {
+		return err
+	} else if level != "" {
+		return refusedInput("type_id is not an active type")
 	}
 	return nil
 }
