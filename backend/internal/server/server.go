@@ -91,6 +91,11 @@ import (
 // On every MCP route (/mcp, /mcp/, /mcp/sse, /mcp/message) it first refuses any
 // request that came from another origin: see originGuard.
 //
+// Next comes the mcp_enabled switch (mcpEnabled): while it is off every route
+// answers 404 whatever the credential, before authentication is tried. The order is
+// Origin, mcp_enabled, the authentication chain, RequireRole, RequireMFA,
+// ActorLimit, Provenance, BuildViewer.
+//
 // It authenticates; it does not authorise. Every signed-in role is admitted,
 // including RoleUser, and what a caller may then DO is decided by the viewer the
 // chain builds (ProtectMCP installs BuildViewer innermost) and by the doors
@@ -149,7 +154,34 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	// ClientAddress is outermost, as in buildRouter: the address is decided
 	// once, before anything that might key on it.
 	return authmw.ClientAddress(s.cfg.TrustedProxies)(securityHeaders(s.cfg.BaseURL)(
-		chimw.RequestID(jsonRecoverer(requestLogger(s.origin.wrap(chain))))))
+		chimw.RequestID(jsonRecoverer(requestLogger(s.origin.wrap(s.mcpEnabled(chain)))))))
+}
+
+// mcpEnabled answers 404 to every MCP request while the mcp_enabled setting is
+// off, and runs next otherwise. It sits after the Origin guard and before the
+// authentication chain, so the answer does not depend on the credential: a
+// request that would have been refused (no credential, a half-signed-in
+// session, a key that is not one) is told the same thing as one that would
+// have been served, and learns nothing about whether its credential was good.
+// Turning the setting off revokes nothing; it only stops this surface answering.
+//
+// A setting that cannot be read is a fault (500), neither on nor off: an
+// outage must not switch MCP on for a help desk that turned it off, and must
+// not read as a decision to turn it off.
+func (s *Server) mcpEnabled(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		on, err := s.adminSvc.MCPEnabled(r.Context())
+		if err != nil {
+			slog.ErrorContext(r.Context(), "reading mcp_enabled failed", "error", err)
+			Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+			return
+		}
+		if !on {
+			Error(w, http.StatusNotFound, "not_found", "MCP is turned off on this help desk")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // OAuthClientLookup fetches an OAuth client by client ID, with the service user
