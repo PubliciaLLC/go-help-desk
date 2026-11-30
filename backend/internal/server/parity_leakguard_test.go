@@ -107,7 +107,7 @@ func parityGuard(c parityCaller, key, profile, class, code string) []string {
 	}
 	// A key that does not hold the scope the route asks for is refused for it
 	// before any cell is read (routePolicy owns the scope).
-	if c.Kind == "key" && !parityKeyHolds(c.Scopes, parityKeyScopes[route]) {
+	if (c.Kind == "key" || c.Kind == "demoted_admin_key") && !parityKeyHolds(c.Scopes, parityKeyScopes[route]) {
 		if class != "403:insufficient_scope" && class != "403:forbidden" && class != "401" {
 			say("%s does not hold %v for %s and was answered %s, not 403:insufficient_scope", c.ID, parityKeyScopes[route], route, class)
 		}

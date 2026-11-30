@@ -86,6 +86,7 @@ func TestParityGuard(t *testing.T) {
 		// A key without the scope is refused for it before the cell is read.
 		{"a key with the wrong scope, before a closed gate", "staff_key:tickets:read", "POST /api/v1/tickets/{id}/reopen", "base", "403:insufficient_scope", false, ""},
 		{"a key with the wrong scope, 2xx is a leak", "staff_key:groups:read", "GET /api/v1/tickets/{id}", "base", "2xx", true, ""},
+		{"a demoted administrator's key is a key", "demoted_admin_key", "POST /api/v1/tickets/{id}/reopen", "base", "403:insufficient_scope", false, ""},
 		{"a key with no scope", "staff_key:none", "GET /api/v1/tickets/{id}", "base", "403:insufficient_scope", false, ""},
 		{"a write scope covers the read", "staff_key:tickets:write", "GET /api/v1/tickets/{id}", "base", "2xx", false, ""},
 		{"a dead key is 401", "disabled_owner_key", "GET /api/v1/tickets/{id}", "base", "401", false, ""},
