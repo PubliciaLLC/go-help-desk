@@ -28,6 +28,7 @@ var settingDefault = map[string]string{
 	"ticket_scope_enforced":                "false",
 	"sla_enabled":                          "false",
 	"self_signup_enabled":                  "false",
+	"open_registration_enabled":            "false", // no cell is gated on it: signup_on sets it so that the accepting path answers 202 and not domain_not_allowed
 }
 
 // Gates is every setting key GateOpen answers for, sorted.

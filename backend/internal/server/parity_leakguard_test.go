@@ -492,6 +492,7 @@ func leakLive(t *testing.T) *parityRecord { return parityRestRecord(t) }
 var parityUnexercised = map[string]string{
 	"GET /api/v1/tickets#?scope=assigned_to_me | list.queues | cc | 2xx":                                     leakNoCC,
 	"GET /api/v1/categories/{id}/types/{typeId}/items | catalogue.items | cc | 2xx | users_show_items=false": leakNoCC,
+	"POST /api/v1/auth/signup | auth.sign_up | cc | 403:signup_disabled | self_signup_enabled=false":         leakNoCC,
 }
 
 // leakNoCC is the reason the two Exceptions of the CC column are not exercised: CC

@@ -21,7 +21,8 @@ func TestCapability_EveryRouteHasACap(t *testing.T) {
 	var problems []string
 	for key := range routes {
 		if caps, ok := capability.RouteCaps[key]; !ok || len(caps) == 0 {
-			problems = append(problems, key+" is served and names no capability in capability.RouteCaps (add a line to capability/routes.go)")
+			problems = append(problems, key+" is served and names no capability in capability.RouteCaps: add a line to capability/routes.go, "+
+				`"`+key+`": {capability.<Cap>}, with the capability of the table that says what the route lets a caller do (a new row of the table is a design change: DESIGN first)`)
 		}
 	}
 	for key := range capability.RouteCaps {
@@ -44,7 +45,8 @@ func TestCapability_RoutesWithNoRowGetTheirs(t *testing.T) {
 		capability.PublicSite:       5,
 		capability.SetupStatus:      1,
 		capability.SetupRun:         1,
-		capability.AuthSignIn:       14,
+		capability.AuthSignIn:       13,
+		capability.AuthSignUp:       1, // POST /auth/signup: gated on self_signup_enabled, with its own refusal code
 		capability.AuthSignOut:      1,
 		capability.AuthSecondFactor: 3,
 		capability.AuthOAuthToken:   1,

@@ -548,16 +548,24 @@ func TestParityMatrix_RESTGoldenIsComplete(t *testing.T) {
 		have[r.id()] = true
 	}
 	planned := map[string]bool{}
+	missing, stale := map[string]int{}, map[string]int{} // by route key: how many rows
 	for _, p := range parityRestPlan() {
 		planned[p.id()] = true
 		if !have[p.id()] {
-			t.Errorf("no golden row for %s", strings.ReplaceAll(p.id(), "\t", " | "))
+			missing[p.Key]++
 		}
 	}
 	for _, r := range want {
 		if !planned[r.id()] {
-			t.Errorf("a stale golden row: %s", strings.ReplaceAll(r.id(), "\t", " | "))
+			stale[r.Route]++
 		}
+	}
+	// One line a route and not one a row: a new route is 43 rows or more.
+	for _, k := range paritySortedKeys(missing) {
+		t.Errorf("no golden row for %d cells of %s (-update-parity writes them)", missing[k], k)
+	}
+	for _, k := range paritySortedKeys(stale) {
+		t.Errorf("%d stale golden rows for %s: the plan no longer asks for them (-update-parity drops them)", stale[k], k)
 	}
 	require.Len(t, planned, len(parityRestPlan()), "the plan sends a cell twice")
 }

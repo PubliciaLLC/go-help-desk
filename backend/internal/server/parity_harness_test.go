@@ -78,11 +78,17 @@ type parityCaller struct {
 
 // parityCallers is the 43 callers, in a fixed order (DESIGN H5.3).
 //
+// A caller that gets golden rows is added HERE, and nowhere else. The route-policy
+// check mints a few callers of its own (rp:user_read, rp:oauth_groups,
+// rp:users_write, rp:settings_write, rp:redeliver, parity_routepolicy_test.go)
+// straight into e.cred, by design: they hold scopes no caller of the matrix may
+// have, and must not get rows. H6's callers are not like them.
+//
 // req_oauth is H6's, and this is where it goes: H6's PR adds `req_oauth/read`,
 // `req_oauth/write` and the staff, admin and demoted sub-profiles here, each with
 // Persona Requester (or the persona the grant is of), Machine true and a Kind
 // that parityEnv.mint learns to make from H6's connection token, and bumps the
-// count TestParityCallers_AreTheFortyThree pins. mint refuses a Kind it does not
+// count TestParityCallers_AreWhoTheTableDeclares pins. mint refuses a Kind it does not
 // know, so a caller added without a way to make it fails at once, not as a row
 // that answers 401.
 func parityCallers() []parityCaller {

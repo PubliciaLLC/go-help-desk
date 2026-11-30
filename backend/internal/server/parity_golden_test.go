@@ -189,6 +189,11 @@ func writeParityGolden(path string, rows []parityRow) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
 	}
+	// CreateTemp makes a file only its owner reads; a golden is read by whoever runs
+	// the tests (a container's uid on a bind mount), and git stores it 0644 anyway.
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
 	}

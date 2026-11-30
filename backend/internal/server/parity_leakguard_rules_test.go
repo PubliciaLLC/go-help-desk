@@ -133,7 +133,7 @@ func TestParityJudge_ExercisedIsWhatARowAnswers(t *testing.T) {
 	require.NotEmpty(t, leakExercises(row), "a 401 with its code is the 401 Exception")
 	row.Profile = "guests_on"
 	require.Empty(t, leakExercises(row), "with submission on the Exception does not hold")
-	row = leakResult{C: parityCallerT(t, "anon"), Key: "POST /api/v1/guest/tickets", Profile: "guests_on", Class: "2xx"}
+	row = leakResult{C: parityCallerT(t, "anon"), Key: "POST /api/v1/guest/tickets#priority", Profile: "guests_on", Class: "2xx"}
 	require.NotEmpty(t, leakExercises(row), "the guest form is read as the Guest column (AnonymousAs)")
 }
 

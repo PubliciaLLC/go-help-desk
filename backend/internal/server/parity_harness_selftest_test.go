@@ -19,7 +19,7 @@ import (
 // a profile is put back. A matrix whose harness is wrong records a golden that is
 // wrong in the same way and agrees with itself.
 
-func TestParityCallers_AreTheFortyThree(t *testing.T) {
+func TestParityCallers_AreWhoTheTableDeclares(t *testing.T) {
 	cs := parityCallers()
 	require.Len(t, cs, 43, "2 unauthenticated, req, oauth_user_role, 9 staff, oauth, 25 admin, 4 edge cases (req_oauth is H6's)")
 
@@ -71,9 +71,7 @@ func TestParityCallers_AreTheFortyThree(t *testing.T) {
 
 // Each caller's credential is the kind of caller its row says. GET /me answers
 // every signed-in caller, so it says who the server took the credential for.
-func TestParityHarness_EveryCallerIsWhoItSaysItIs(t *testing.T) {
-	e, cleanup := newParityEnv(t)
-	defer cleanup()
+func parityHarnessEveryCallerIsWhoItSaysItIs(t *testing.T, e *parityEnv) {
 
 	type me struct {
 		Role          string          `json:"role"`
@@ -112,9 +110,7 @@ func TestParityHarness_EveryCallerIsWhoItSaysItIs(t *testing.T) {
 // member reads the note, the hidden field's value, the item's name and (in the
 // base profile, with scope off) the other person's ticket; the requester reads
 // none of the first three; only a session reads a webhook's URL.
-func TestParityHarness_TheFixtureHoldsEveryCanary(t *testing.T) {
-	e, cleanup := newParityEnv(t)
-	defer cleanup()
+func parityHarnessTheFixtureHoldsEveryCanary(t *testing.T, e *parityEnv) {
 	staff, _ := parityCallerByID("staff")
 	req, _ := parityCallerByID("req")
 	admin, _ := parityCallerByID("admin")
@@ -228,9 +224,7 @@ func TestParityHarness_NothingEscapesTheSavepoint(t *testing.T) {
 }
 
 // A statement that fails inside a row does not poison the rows after it.
-func TestParityHarness_AFailedStatementDoesNotPoisonTheNextRow(t *testing.T) {
-	e, cleanup := newParityEnv(t)
-	defer cleanup()
+func parityHarnessAFailedStatementDoesNotPoisonTheNextRow(t *testing.T, e *parityEnv) {
 	e.savepointed(func() {
 		_, err := e.h.tx.ExecContext(context.Background(), "SELECT 1/0")
 		require.Error(t, err)
@@ -242,9 +236,7 @@ func TestParityHarness_AFailedStatementDoesNotPoisonTheNextRow(t *testing.T) {
 // Step-up: a session carries a fresh proof by default, so a step-up route answers
 // its real class, and admin_stale is refused with reauth_required where the same
 // route answers the administrator.
-func TestParityHarness_TheStaleSessionIsStaleAndTheOthersAreNot(t *testing.T) {
-	e, cleanup := newParityEnv(t)
-	defer cleanup()
+func parityHarnessTheStaleSessionIsStaleAndTheOthersAreNot(t *testing.T, e *parityEnv) {
 	const key = "POST /api/v1/admin/webhooks" // step-up: always (routePolicy)
 
 	stale, _, ok := e.row(parityCallerT(t, "admin_stale"), key, "base")
@@ -307,9 +299,7 @@ func TestParityHarness_ANormalRunLeavesEveryTableAsItWas(t *testing.T) {
 
 // Nothing is skipped without a line saying why, and a line that says "answers
 // 5xx" is true: a skip that hid a route that works would hide its leaks too.
-func TestParityHarness_EverySkipIsARealKeyThatAnswers5xx(t *testing.T) {
-	e, cleanup := newParityEnv(t)
-	defer cleanup()
+func parityHarnessEverySkipIsARealKeyThatAnswers5xx(t *testing.T, e *parityEnv) {
 	admin := parityCallerT(t, "admin")
 	for key, why := range harnessSkips {
 		t.Run(key, func(t *testing.T) {
@@ -347,9 +337,7 @@ func TestParityHarness_ALoginRouteWithAnIdentityProviderIsA3xx(t *testing.T) {
 // The requester-role OAuth client is an account of its own, not the seeded
 // requester: the ticket it is sent to is one it reported, and the seeded
 // requester's is not its to open.
-func TestParityHarness_TheOAuthRequesterIsSentToItsOwnTicket(t *testing.T) {
-	e, cleanup := newParityEnv(t)
-	defer cleanup()
+func parityHarnessTheOAuthRequesterIsSentToItsOwnTicket(t *testing.T, e *parityEnv) {
 	c := parityCallerT(t, "oauth_user_role")
 	own := parityBuild("GET /api/v1/tickets/{id}", c, e.fx)
 	require.Equal(t, http.StatusOK, e.send(c, own).Status)
@@ -358,4 +346,27 @@ func TestParityHarness_TheOAuthRequesterIsSentToItsOwnTicket(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, e.send(c, other).Status, "the seeded requester's ticket is not the client's")
 	closed := parityBuild("POST /api/v1/tickets/{id}/follow-up", c, e.fx)
 	require.Contains(t, closed.Path, parityID(e.fx.tkSvcClosed))
+}
+
+// The checks above that only read, or work inside a savepoint, share one
+// environment: a fixture, 43 credentials and a transaction cost about a second each
+// under -race, and what these do to it is put back by the savepoint that holds it.
+// The tests that need a pristine one (a profile put back, a row that escapes the
+// savepoint, the disk, a normal run leaving every table as it was) build their own.
+func TestParityHarness_ReadingChecks(t *testing.T) {
+	e, cleanup := newParityEnv(t)
+	defer cleanup()
+	for _, c := range []struct {
+		name string
+		fn   func(*testing.T, *parityEnv)
+	}{
+		{"EveryCallerIsWhoItSaysItIs", parityHarnessEveryCallerIsWhoItSaysItIs},
+		{"TheFixtureHoldsEveryCanary", parityHarnessTheFixtureHoldsEveryCanary},
+		{"AFailedStatementDoesNotPoisonTheNextRow", parityHarnessAFailedStatementDoesNotPoisonTheNextRow},
+		{"TheStaleSessionIsStaleAndTheOthersAreNot", parityHarnessTheStaleSessionIsStaleAndTheOthersAreNot},
+		{"EverySkipIsARealKeyThatAnswers5xx", parityHarnessEverySkipIsARealKeyThatAnswers5xx},
+		{"TheOAuthRequesterIsSentToItsOwnTicket", parityHarnessTheOAuthRequesterIsSentToItsOwnTicket},
+	} {
+		t.Run(c.name, func(t *testing.T) { c.fn(t, e) })
+	}
 }

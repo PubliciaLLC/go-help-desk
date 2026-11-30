@@ -587,7 +587,11 @@ func (r *rpRun) sessionRows(t *testing.T) {
 			unreachable = append(unreachable, row.Key)
 		}
 	}
-	t.Logf("%d session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", len(unreachable), strings.Join(unreachable, ", "))
+	// Twenty today (5 under users:write, 15 under settings:write): covered by the
+	// check's own rp:users_write and rp:settings_write callers. The number is pinned,
+	// because a twenty-first row is a route somebody put behind a scope no key can
+	// hold, and a Logf on a passing test is read by nobody.
+	require.Len(t, unreachable, 20, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
 	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
 }
 
@@ -778,8 +782,11 @@ func (r *rpRun) stepUp(t *testing.T) {
 			conditional = append(conditional, row.Key)
 		}
 	}
-	if len(always) != 17 || len(conditional) != 3 {
-		t.Errorf("step-up rows: %d always, %d conditional; DESIGN says 17 and 3", len(always), len(conditional))
+	// The counts (17 and 3) are pinned once, by TestRoutePolicy_StepUpCounts, which
+	// H6 edits when it adds routes that ask; this check holds that the rows say which
+	// routes they are, and that there are some of each.
+	if len(always) == 0 || len(conditional) == 0 {
+		t.Errorf("step-up rows: %d always, %d conditional: the check holds nothing", len(always), len(conditional))
 	}
 	stale, fresh := parityCallerOrPanic("admin_stale"), parityCallerOrPanic("admin")
 	var bad []string

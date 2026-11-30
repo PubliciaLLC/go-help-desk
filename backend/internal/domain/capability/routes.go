@@ -466,6 +466,6 @@ var Profiles = []Profile{
 		"staff see the followed and unfollowed entries"},
 	{"staff_keys_on", map[string]string{"staff_can_create_api_keys": "true"},
 		"staff may create their own API keys"},
-	{"signup_on", map[string]string{"self_signup_enabled": "true"},
+	{"signup_on", map[string]string{"self_signup_enabled": "true", "open_registration_enabled": "true"},
 		"POST /auth/signup takes a request for an account (it answers 403 signup_disabled otherwise), so the accepting path has rows"},
 }
