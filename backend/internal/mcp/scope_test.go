@@ -137,11 +137,18 @@ func TestMCP_SessionIsNotScoped(t *testing.T) {
 	ctx := context.WithValue(context.Background(), actorCtxKey{}, a)
 
 	// Reaches the handler rather than the scope check. With s.tickets nil the
-	// handler panics, which is the proof it got past `scoped`.
-	require.Panics(t, func() {
-		_, _ = scopedTool("list_tickets", s.handleListTickets)(ctx,
+	// handler panics, which scoped answers "internal error": the proof it got
+	// past the checks (a scope refusal says which scope is missing).
+	lines, _ := captureLog(t, func() {
+		res, err := scopedTool("list_tickets", s.handleListTickets)(ctx,
 			callToolRequest("list_tickets", map[string]any{}))
-	}, "a session must not be refused for lack of scopes")
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		require.Equal(t, "internal error", resultText(t, res),
+			"a session must not be refused for lack of scopes")
+	})
+	require.Len(t, lines, 1)
+	require.Equal(t, "error", lines[0].Outcome)
 }
 
 // Note on what is NOT tested here: whether each tool is actually REGISTERED

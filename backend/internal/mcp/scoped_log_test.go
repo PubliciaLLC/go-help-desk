@@ -83,8 +83,8 @@ func TestScoped_LogsEveryCall(t *testing.T) {
 	readView := staffView
 	readView.Scopes = []string{"tickets:read"}
 
-	ok := func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-		return jsonResult(map[string]any{"a": 1})
+	ok := func(ctx context.Context, _ mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+		return jsonResult(ctx, map[string]any{"a": 1})
 	}
 	refuses := func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 		return errResult("not found: ticket")

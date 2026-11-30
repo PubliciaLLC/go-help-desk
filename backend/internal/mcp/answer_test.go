@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"runtime"
 	"strings"
@@ -20,7 +21,7 @@ func TestJSONResult_SerialisationFailureIsGenericAndLogged(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	defer slog.SetDefault(prev)
 
-	res, err := jsonResult(map[string]any{"subject": make(chan int)})
+	res, err := jsonResult(context.Background(), map[string]any{"subject": make(chan int)})
 	require.NoError(t, err)
 	require.True(t, res.IsError)
 	require.Equal(t, "internal error", resultText(t, res))
