@@ -1364,6 +1364,7 @@ get_ticket	anon	mcp_off	404:not_found	-
 get_ticket	anon	reopen_admin	401:unauthorized	-
 get_ticket	anon	reopen_staff	401:unauthorized	-
 get_ticket	anon	scope_on	401:unauthorized	-
+get_ticket	anon	signup_on	401:unauthorized	-
 get_ticket	anon	sla_on	401:unauthorized	-
 get_ticket	anon	staff_keys_on	401:unauthorized	-
 get_ticket	anon	users_items	401:unauthorized	-
@@ -1385,6 +1386,7 @@ get_ticket	guest	mcp_off	404:not_found	-
 get_ticket	guest	reopen_admin	401:unauthorized	-
 get_ticket	guest	reopen_staff	401:unauthorized	-
 get_ticket	guest	scope_on	401:unauthorized	-
+get_ticket	guest	signup_on	401:unauthorized	-
 get_ticket	guest	sla_on	401:unauthorized	-
 get_ticket	guest	staff_keys_on	401:unauthorized	-
 get_ticket	guest	users_items	401:unauthorized	-
@@ -1404,23 +1406,25 @@ get_ticket	oauth_user_role	mcp_off	404:not_found	-
 get_ticket	oauth_user_role	reopen_admin	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket	oauth_user_role	reopen_staff	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket	oauth_user_role	scope_on	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
+get_ticket	oauth_user_role	signup_on	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket	oauth_user_role	sla_on	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket	oauth_user_role	staff_keys_on	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket	oauth_user_role	users_items	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	available_staff	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	base	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	follow_audit_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	guests_attach	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	guests_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	guests_types_items	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	history_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	available_staff	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	base	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	follow_audit_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	guests_attach	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	guests_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	guests_types_items	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	history_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
 get_ticket	req	mcp_off	404:not_found	-
-get_ticket	req	reopen_admin	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	reopen_staff	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	sla_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	staff_keys_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
-get_ticket	req	users_items	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,item_id,priority,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	reopen_admin	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	reopen_staff	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	signup_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	sla_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	staff_keys_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
+get_ticket	req	users_items	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,item_id,priority,replies,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,sla,status_id,subject,tracking_number,type_id
 get_ticket	staff	base	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].effective_max_length,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].ticket_id,custom_fields[].updated_at,custom_fields[].value,description,description_format,id,item_id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email,requester.name,sla,sla_paused_seconds,source_channel,status_id,subject,tracking_number,type_id,updated_at
 get_ticket	staff	mcp_off	404:not_found	-
 get_ticket	staff	scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].effective_max_length,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].ticket_id,custom_fields[].updated_at,custom_fields[].value,description,description_format,id,item_id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name,replies[].body,replies[].body_format,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email,requester.name,sla,sla_paused_seconds,source_channel,status_id,subject,tracking_number,type_id,updated_at
@@ -1505,6 +1509,7 @@ get_ticket#no_replies	anon	mcp_off	404:not_found	-
 get_ticket#no_replies	anon	reopen_admin	401:unauthorized	-
 get_ticket#no_replies	anon	reopen_staff	401:unauthorized	-
 get_ticket#no_replies	anon	scope_on	401:unauthorized	-
+get_ticket#no_replies	anon	signup_on	401:unauthorized	-
 get_ticket#no_replies	anon	sla_on	401:unauthorized	-
 get_ticket#no_replies	anon	staff_keys_on	401:unauthorized	-
 get_ticket#no_replies	anon	users_items	401:unauthorized	-
@@ -1526,6 +1531,7 @@ get_ticket#no_replies	guest	mcp_off	404:not_found	-
 get_ticket#no_replies	guest	reopen_admin	401:unauthorized	-
 get_ticket#no_replies	guest	reopen_staff	401:unauthorized	-
 get_ticket#no_replies	guest	scope_on	401:unauthorized	-
+get_ticket#no_replies	guest	signup_on	401:unauthorized	-
 get_ticket#no_replies	guest	sla_on	401:unauthorized	-
 get_ticket#no_replies	guest	staff_keys_on	401:unauthorized	-
 get_ticket#no_replies	guest	users_items	401:unauthorized	-
@@ -1545,6 +1551,7 @@ get_ticket#no_replies	oauth_user_role	mcp_off	404:not_found	-
 get_ticket#no_replies	oauth_user_role	reopen_admin	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket#no_replies	oauth_user_role	reopen_staff	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket#no_replies	oauth_user_role	scope_on	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
+get_ticket#no_replies	oauth_user_role	signup_on	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket#no_replies	oauth_user_role	sla_on	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket#no_replies	oauth_user_role	staff_keys_on	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket#no_replies	oauth_user_role	users_items	ok	can_reopen,category_id,created_at,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
@@ -1559,6 +1566,7 @@ get_ticket#no_replies	req	mcp_off	404:not_found	-
 get_ticket#no_replies	req	reopen_admin	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket#no_replies	req	reopen_staff	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket#no_replies	req	scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
+get_ticket#no_replies	req	signup_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket#no_replies	req	sla_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket#no_replies	req	staff_keys_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,priority,sla,status_id,subject,tracking_number,type_id
 get_ticket#no_replies	req	users_items	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name,custom_fields[].field_type,custom_fields[].value,description,description_format,id,item_id,priority,sla,status_id,subject,tracking_number,type_id
@@ -1646,6 +1654,7 @@ list_attachments	anon	mcp_off	404:not_found	-
 list_attachments	anon	reopen_admin	401:unauthorized	-
 list_attachments	anon	reopen_staff	401:unauthorized	-
 list_attachments	anon	scope_on	401:unauthorized	-
+list_attachments	anon	signup_on	401:unauthorized	-
 list_attachments	anon	sla_on	401:unauthorized	-
 list_attachments	anon	staff_keys_on	401:unauthorized	-
 list_attachments	anon	users_items	401:unauthorized	-
@@ -1667,6 +1676,7 @@ list_attachments	guest	mcp_off	404:not_found	-
 list_attachments	guest	reopen_admin	401:unauthorized	-
 list_attachments	guest	reopen_staff	401:unauthorized	-
 list_attachments	guest	scope_on	401:unauthorized	-
+list_attachments	guest	signup_on	401:unauthorized	-
 list_attachments	guest	sla_on	401:unauthorized	-
 list_attachments	guest	staff_keys_on	401:unauthorized	-
 list_attachments	guest	users_items	401:unauthorized	-
@@ -1686,6 +1696,7 @@ list_attachments	oauth_user_role	mcp_off	404:not_found	-
 list_attachments	oauth_user_role	reopen_admin	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	oauth_user_role	reopen_staff	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	oauth_user_role	scope_on	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
+list_attachments	oauth_user_role	signup_on	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	oauth_user_role	sla_on	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	oauth_user_role	staff_keys_on	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	oauth_user_role	users_items	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
@@ -1700,6 +1711,7 @@ list_attachments	req	mcp_off	404:not_found	-
 list_attachments	req	reopen_admin	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	req	reopen_staff	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	req	scope_on	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
+list_attachments	req	signup_on	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	req	sla_on	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	req	staff_keys_on	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	req	users_items	ok	[].created_at,[].detected_mime,[].filename,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
@@ -1788,6 +1800,7 @@ list_categories	anon	mcp_off	404:not_found	-
 list_categories	anon	reopen_admin	401:unauthorized	-
 list_categories	anon	reopen_staff	401:unauthorized	-
 list_categories	anon	scope_on	401:unauthorized	-
+list_categories	anon	signup_on	401:unauthorized	-
 list_categories	anon	sla_on	401:unauthorized	-
 list_categories	anon	staff_keys_on	401:unauthorized	-
 list_categories	anon	users_items	401:unauthorized	-
@@ -1810,6 +1823,7 @@ list_categories	guest	mcp_off	404:not_found	-
 list_categories	guest	reopen_admin	401:unauthorized	-
 list_categories	guest	reopen_staff	401:unauthorized	-
 list_categories	guest	scope_on	401:unauthorized	-
+list_categories	guest	signup_on	401:unauthorized	-
 list_categories	guest	sla_on	401:unauthorized	-
 list_categories	guest	staff_keys_on	401:unauthorized	-
 list_categories	guest	users_items	401:unauthorized	-
@@ -1830,6 +1844,7 @@ list_categories	oauth_user_role	mcp_off	404:not_found	-
 list_categories	oauth_user_role	reopen_admin	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories	oauth_user_role	reopen_staff	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories	oauth_user_role	scope_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
+list_categories	oauth_user_role	signup_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories	oauth_user_role	sla_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories	oauth_user_role	staff_keys_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories	oauth_user_role	users_items	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
@@ -1844,6 +1859,7 @@ list_categories	req	mcp_off	404:not_found	-
 list_categories	req	reopen_admin	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories	req	reopen_staff	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories	req	scope_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
+list_categories	req	signup_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories	req	sla_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories	req	staff_keys_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories	req	users_items	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
@@ -1934,6 +1950,7 @@ list_categories#include_inactive	anon	mcp_off	404:not_found	-
 list_categories#include_inactive	anon	reopen_admin	401:unauthorized	-
 list_categories#include_inactive	anon	reopen_staff	401:unauthorized	-
 list_categories#include_inactive	anon	scope_on	401:unauthorized	-
+list_categories#include_inactive	anon	signup_on	401:unauthorized	-
 list_categories#include_inactive	anon	sla_on	401:unauthorized	-
 list_categories#include_inactive	anon	staff_keys_on	401:unauthorized	-
 list_categories#include_inactive	anon	users_items	401:unauthorized	-
@@ -1954,6 +1971,7 @@ list_categories#include_inactive	guest	mcp_off	404:not_found	-
 list_categories#include_inactive	guest	reopen_admin	401:unauthorized	-
 list_categories#include_inactive	guest	reopen_staff	401:unauthorized	-
 list_categories#include_inactive	guest	scope_on	401:unauthorized	-
+list_categories#include_inactive	guest	signup_on	401:unauthorized	-
 list_categories#include_inactive	guest	sla_on	401:unauthorized	-
 list_categories#include_inactive	guest	staff_keys_on	401:unauthorized	-
 list_categories#include_inactive	guest	users_items	401:unauthorized	-
@@ -1972,6 +1990,7 @@ list_categories#include_inactive	oauth_user_role	mcp_off	404:not_found	-
 list_categories#include_inactive	oauth_user_role	reopen_admin	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories#include_inactive	oauth_user_role	reopen_staff	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories#include_inactive	oauth_user_role	scope_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
+list_categories#include_inactive	oauth_user_role	signup_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories#include_inactive	oauth_user_role	sla_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories#include_inactive	oauth_user_role	staff_keys_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories#include_inactive	oauth_user_role	users_items	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
@@ -1986,6 +2005,7 @@ list_categories#include_inactive	req	mcp_off	404:not_found	-
 list_categories#include_inactive	req	reopen_admin	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories#include_inactive	req	reopen_staff	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories#include_inactive	req	scope_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
+list_categories#include_inactive	req	signup_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories#include_inactive	req	sla_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories#include_inactive	req	staff_keys_on	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
 list_categories#include_inactive	req	users_items	ok	[].active,[].description,[].id,[].name,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description,[].types[].id,[].types[].items,[].types[].name,[].types[].sort_order
@@ -2069,6 +2089,7 @@ list_statuses	anon	mcp_off	404:not_found	-
 list_statuses	anon	reopen_admin	401:unauthorized	-
 list_statuses	anon	reopen_staff	401:unauthorized	-
 list_statuses	anon	scope_on	401:unauthorized	-
+list_statuses	anon	signup_on	401:unauthorized	-
 list_statuses	anon	sla_on	401:unauthorized	-
 list_statuses	anon	staff_keys_on	401:unauthorized	-
 list_statuses	anon	users_items	401:unauthorized	-
@@ -2090,6 +2111,7 @@ list_statuses	guest	mcp_off	404:not_found	-
 list_statuses	guest	reopen_admin	401:unauthorized	-
 list_statuses	guest	reopen_staff	401:unauthorized	-
 list_statuses	guest	scope_on	401:unauthorized	-
+list_statuses	guest	signup_on	401:unauthorized	-
 list_statuses	guest	sla_on	401:unauthorized	-
 list_statuses	guest	staff_keys_on	401:unauthorized	-
 list_statuses	guest	users_items	401:unauthorized	-
@@ -2109,6 +2131,7 @@ list_statuses	oauth_user_role	mcp_off	404:not_found	-
 list_statuses	oauth_user_role	reopen_admin	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
 list_statuses	oauth_user_role	reopen_staff	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
 list_statuses	oauth_user_role	scope_on	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
+list_statuses	oauth_user_role	signup_on	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
 list_statuses	oauth_user_role	sla_on	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
 list_statuses	oauth_user_role	staff_keys_on	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
 list_statuses	oauth_user_role	users_items	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
@@ -2123,6 +2146,7 @@ list_statuses	req	mcp_off	404:not_found	-
 list_statuses	req	reopen_admin	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
 list_statuses	req	reopen_staff	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
 list_statuses	req	scope_on	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
+list_statuses	req	signup_on	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
 list_statuses	req	sla_on	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
 list_statuses	req	staff_keys_on	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
 list_statuses	req	users_items	ok	[].active,[].color,[].id,[].kind,[].name,[].sort_order,[].ticket_count
@@ -2211,6 +2235,7 @@ list_ticket_fields	anon	mcp_off	404:not_found	-
 list_ticket_fields	anon	reopen_admin	401:unauthorized	-
 list_ticket_fields	anon	reopen_staff	401:unauthorized	-
 list_ticket_fields	anon	scope_on	401:unauthorized	-
+list_ticket_fields	anon	signup_on	401:unauthorized	-
 list_ticket_fields	anon	sla_on	401:unauthorized	-
 list_ticket_fields	anon	staff_keys_on	401:unauthorized	-
 list_ticket_fields	anon	users_items	401:unauthorized	-
@@ -2233,6 +2258,7 @@ list_ticket_fields	guest	mcp_off	404:not_found	-
 list_ticket_fields	guest	reopen_admin	401:unauthorized	-
 list_ticket_fields	guest	reopen_staff	401:unauthorized	-
 list_ticket_fields	guest	scope_on	401:unauthorized	-
+list_ticket_fields	guest	signup_on	401:unauthorized	-
 list_ticket_fields	guest	sla_on	401:unauthorized	-
 list_ticket_fields	guest	staff_keys_on	401:unauthorized	-
 list_ticket_fields	guest	users_items	401:unauthorized	-
@@ -2253,6 +2279,7 @@ list_ticket_fields	oauth_user_role	mcp_off	404:not_found	-
 list_ticket_fields	oauth_user_role	reopen_admin	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
 list_ticket_fields	oauth_user_role	reopen_staff	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
 list_ticket_fields	oauth_user_role	scope_on	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
+list_ticket_fields	oauth_user_role	signup_on	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
 list_ticket_fields	oauth_user_role	sla_on	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
 list_ticket_fields	oauth_user_role	staff_keys_on	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
 list_ticket_fields	oauth_user_role	users_items	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
@@ -2267,6 +2294,7 @@ list_ticket_fields	req	mcp_off	404:not_found	-
 list_ticket_fields	req	reopen_admin	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
 list_ticket_fields	req	reopen_staff	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
 list_ticket_fields	req	scope_on	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
+list_ticket_fields	req	signup_on	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
 list_ticket_fields	req	sla_on	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
 list_ticket_fields	req	staff_keys_on	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
 list_ticket_fields	req	users_items	ok	[].field_type,[].id,[].level,[].max_length,[].name,[].required
@@ -2359,6 +2387,7 @@ list_tickets	anon	mcp_off	404:not_found	-
 list_tickets	anon	reopen_admin	401:unauthorized	-
 list_tickets	anon	reopen_staff	401:unauthorized	-
 list_tickets	anon	scope_on	401:unauthorized	-
+list_tickets	anon	signup_on	401:unauthorized	-
 list_tickets	anon	sla_on	401:unauthorized	-
 list_tickets	anon	staff_keys_on	401:unauthorized	-
 list_tickets	anon	users_items	401:unauthorized	-
@@ -2381,6 +2410,7 @@ list_tickets	guest	mcp_off	404:not_found	-
 list_tickets	guest	reopen_admin	401:unauthorized	-
 list_tickets	guest	reopen_staff	401:unauthorized	-
 list_tickets	guest	scope_on	401:unauthorized	-
+list_tickets	guest	signup_on	401:unauthorized	-
 list_tickets	guest	sla_on	401:unauthorized	-
 list_tickets	guest	staff_keys_on	401:unauthorized	-
 list_tickets	guest	users_items	401:unauthorized	-
@@ -2401,6 +2431,7 @@ list_tickets	oauth_user_role	mcp_off	404:not_found	-
 list_tickets	oauth_user_role	reopen_admin	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets	oauth_user_role	reopen_staff	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets	oauth_user_role	scope_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
+list_tickets	oauth_user_role	signup_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets	oauth_user_role	sla_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets	oauth_user_role	staff_keys_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets	oauth_user_role	users_items	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
@@ -2415,6 +2446,7 @@ list_tickets	req	mcp_off	404:not_found	-
 list_tickets	req	reopen_admin	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets	req	reopen_staff	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets	req	scope_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
+list_tickets	req	signup_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets	req	sla_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets	req	staff_keys_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets	req	users_items	ok	[].category_id,[].created_at,[].description_format,[].id,[].item_id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
@@ -2506,6 +2538,7 @@ list_tickets#include_description	anon	mcp_off	404:not_found	-
 list_tickets#include_description	anon	reopen_admin	401:unauthorized	-
 list_tickets#include_description	anon	reopen_staff	401:unauthorized	-
 list_tickets#include_description	anon	scope_on	401:unauthorized	-
+list_tickets#include_description	anon	signup_on	401:unauthorized	-
 list_tickets#include_description	anon	sla_on	401:unauthorized	-
 list_tickets#include_description	anon	staff_keys_on	401:unauthorized	-
 list_tickets#include_description	anon	users_items	401:unauthorized	-
@@ -2527,6 +2560,7 @@ list_tickets#include_description	guest	mcp_off	404:not_found	-
 list_tickets#include_description	guest	reopen_admin	401:unauthorized	-
 list_tickets#include_description	guest	reopen_staff	401:unauthorized	-
 list_tickets#include_description	guest	scope_on	401:unauthorized	-
+list_tickets#include_description	guest	signup_on	401:unauthorized	-
 list_tickets#include_description	guest	sla_on	401:unauthorized	-
 list_tickets#include_description	guest	staff_keys_on	401:unauthorized	-
 list_tickets#include_description	guest	users_items	401:unauthorized	-
@@ -2546,6 +2580,7 @@ list_tickets#include_description	oauth_user_role	mcp_off	404:not_found	-
 list_tickets#include_description	oauth_user_role	reopen_admin	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#include_description	oauth_user_role	reopen_staff	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#include_description	oauth_user_role	scope_on	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
+list_tickets#include_description	oauth_user_role	signup_on	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#include_description	oauth_user_role	sla_on	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#include_description	oauth_user_role	staff_keys_on	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#include_description	oauth_user_role	users_items	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
@@ -2560,6 +2595,7 @@ list_tickets#include_description	req	mcp_off	404:not_found	-
 list_tickets#include_description	req	reopen_admin	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#include_description	req	reopen_staff	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#include_description	req	scope_on	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
+list_tickets#include_description	req	signup_on	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#include_description	req	sla_on	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#include_description	req	staff_keys_on	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#include_description	req	users_items	ok	[].category_id,[].created_at,[].description,[].description_format,[].id,[].item_id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
@@ -2647,6 +2683,7 @@ list_tickets#limit_1000	anon	mcp_off	404:not_found	-
 list_tickets#limit_1000	anon	reopen_admin	401:unauthorized	-
 list_tickets#limit_1000	anon	reopen_staff	401:unauthorized	-
 list_tickets#limit_1000	anon	scope_on	401:unauthorized	-
+list_tickets#limit_1000	anon	signup_on	401:unauthorized	-
 list_tickets#limit_1000	anon	sla_on	401:unauthorized	-
 list_tickets#limit_1000	anon	staff_keys_on	401:unauthorized	-
 list_tickets#limit_1000	anon	users_items	401:unauthorized	-
@@ -2668,6 +2705,7 @@ list_tickets#limit_1000	guest	mcp_off	404:not_found	-
 list_tickets#limit_1000	guest	reopen_admin	401:unauthorized	-
 list_tickets#limit_1000	guest	reopen_staff	401:unauthorized	-
 list_tickets#limit_1000	guest	scope_on	401:unauthorized	-
+list_tickets#limit_1000	guest	signup_on	401:unauthorized	-
 list_tickets#limit_1000	guest	sla_on	401:unauthorized	-
 list_tickets#limit_1000	guest	staff_keys_on	401:unauthorized	-
 list_tickets#limit_1000	guest	users_items	401:unauthorized	-
@@ -2687,6 +2725,7 @@ list_tickets#limit_1000	oauth_user_role	mcp_off	404:not_found	-
 list_tickets#limit_1000	oauth_user_role	reopen_admin	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#limit_1000	oauth_user_role	reopen_staff	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#limit_1000	oauth_user_role	scope_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
+list_tickets#limit_1000	oauth_user_role	signup_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#limit_1000	oauth_user_role	sla_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#limit_1000	oauth_user_role	staff_keys_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#limit_1000	oauth_user_role	users_items	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
@@ -2701,6 +2740,7 @@ list_tickets#limit_1000	req	mcp_off	404:not_found	-
 list_tickets#limit_1000	req	reopen_admin	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#limit_1000	req	reopen_staff	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#limit_1000	req	scope_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
+list_tickets#limit_1000	req	signup_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#limit_1000	req	sla_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#limit_1000	req	staff_keys_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
 list_tickets#limit_1000	req	users_items	ok	[].category_id,[].created_at,[].description_format,[].id,[].item_id,[].priority,[].status_id,[].subject,[].tracking_number,[].type_id
@@ -2788,6 +2828,7 @@ list_tickets#limit_zero	anon	mcp_off	404:not_found	-
 list_tickets#limit_zero	anon	reopen_admin	401:unauthorized	-
 list_tickets#limit_zero	anon	reopen_staff	401:unauthorized	-
 list_tickets#limit_zero	anon	scope_on	401:unauthorized	-
+list_tickets#limit_zero	anon	signup_on	401:unauthorized	-
 list_tickets#limit_zero	anon	sla_on	401:unauthorized	-
 list_tickets#limit_zero	anon	staff_keys_on	401:unauthorized	-
 list_tickets#limit_zero	anon	users_items	401:unauthorized	-
@@ -2809,6 +2850,7 @@ list_tickets#limit_zero	guest	mcp_off	404:not_found	-
 list_tickets#limit_zero	guest	reopen_admin	401:unauthorized	-
 list_tickets#limit_zero	guest	reopen_staff	401:unauthorized	-
 list_tickets#limit_zero	guest	scope_on	401:unauthorized	-
+list_tickets#limit_zero	guest	signup_on	401:unauthorized	-
 list_tickets#limit_zero	guest	sla_on	401:unauthorized	-
 list_tickets#limit_zero	guest	staff_keys_on	401:unauthorized	-
 list_tickets#limit_zero	guest	users_items	401:unauthorized	-
@@ -2828,6 +2870,7 @@ list_tickets#limit_zero	oauth_user_role	mcp_off	404:not_found	-
 list_tickets#limit_zero	oauth_user_role	reopen_admin	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	reopen_staff	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	scope_on	refused:invalid_argument	-
+list_tickets#limit_zero	oauth_user_role	signup_on	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	sla_on	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	staff_keys_on	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	users_items	refused:invalid_argument	-
@@ -2842,6 +2885,7 @@ list_tickets#limit_zero	req	mcp_off	404:not_found	-
 list_tickets#limit_zero	req	reopen_admin	refused:invalid_argument	-
 list_tickets#limit_zero	req	reopen_staff	refused:invalid_argument	-
 list_tickets#limit_zero	req	scope_on	refused:invalid_argument	-
+list_tickets#limit_zero	req	signup_on	refused:invalid_argument	-
 list_tickets#limit_zero	req	sla_on	refused:invalid_argument	-
 list_tickets#limit_zero	req	staff_keys_on	refused:invalid_argument	-
 list_tickets#limit_zero	req	users_items	refused:invalid_argument	-
@@ -2929,6 +2973,7 @@ list_tickets#reply_search	anon	mcp_off	404:not_found	-
 list_tickets#reply_search	anon	reopen_admin	401:unauthorized	-
 list_tickets#reply_search	anon	reopen_staff	401:unauthorized	-
 list_tickets#reply_search	anon	scope_on	401:unauthorized	-
+list_tickets#reply_search	anon	signup_on	401:unauthorized	-
 list_tickets#reply_search	anon	sla_on	401:unauthorized	-
 list_tickets#reply_search	anon	staff_keys_on	401:unauthorized	-
 list_tickets#reply_search	anon	users_items	401:unauthorized	-
@@ -2950,6 +2995,7 @@ list_tickets#reply_search	guest	mcp_off	404:not_found	-
 list_tickets#reply_search	guest	reopen_admin	401:unauthorized	-
 list_tickets#reply_search	guest	reopen_staff	401:unauthorized	-
 list_tickets#reply_search	guest	scope_on	401:unauthorized	-
+list_tickets#reply_search	guest	signup_on	401:unauthorized	-
 list_tickets#reply_search	guest	sla_on	401:unauthorized	-
 list_tickets#reply_search	guest	staff_keys_on	401:unauthorized	-
 list_tickets#reply_search	guest	users_items	401:unauthorized	-
@@ -2969,6 +3015,7 @@ list_tickets#reply_search	oauth_user_role	mcp_off	404:not_found	-
 list_tickets#reply_search	oauth_user_role	reopen_admin	ok	[]
 list_tickets#reply_search	oauth_user_role	reopen_staff	ok	[]
 list_tickets#reply_search	oauth_user_role	scope_on	ok	[]
+list_tickets#reply_search	oauth_user_role	signup_on	ok	[]
 list_tickets#reply_search	oauth_user_role	sla_on	ok	[]
 list_tickets#reply_search	oauth_user_role	staff_keys_on	ok	[]
 list_tickets#reply_search	oauth_user_role	users_items	ok	[]
@@ -2983,6 +3030,7 @@ list_tickets#reply_search	req	mcp_off	404:not_found	-
 list_tickets#reply_search	req	reopen_admin	ok	[]
 list_tickets#reply_search	req	reopen_staff	ok	[]
 list_tickets#reply_search	req	scope_on	ok	[]
+list_tickets#reply_search	req	signup_on	ok	[]
 list_tickets#reply_search	req	sla_on	ok	[]
 list_tickets#reply_search	req	staff_keys_on	ok	[]
 list_tickets#reply_search	req	users_items	ok	[]
@@ -3071,6 +3119,7 @@ list_tickets#scope_all	anon	mcp_off	404:not_found	-
 list_tickets#scope_all	anon	reopen_admin	401:unauthorized	-
 list_tickets#scope_all	anon	reopen_staff	401:unauthorized	-
 list_tickets#scope_all	anon	scope_on	401:unauthorized	-
+list_tickets#scope_all	anon	signup_on	401:unauthorized	-
 list_tickets#scope_all	anon	sla_on	401:unauthorized	-
 list_tickets#scope_all	anon	staff_keys_on	401:unauthorized	-
 list_tickets#scope_all	anon	users_items	401:unauthorized	-
@@ -3093,6 +3142,7 @@ list_tickets#scope_all	guest	mcp_off	404:not_found	-
 list_tickets#scope_all	guest	reopen_admin	401:unauthorized	-
 list_tickets#scope_all	guest	reopen_staff	401:unauthorized	-
 list_tickets#scope_all	guest	scope_on	401:unauthorized	-
+list_tickets#scope_all	guest	signup_on	401:unauthorized	-
 list_tickets#scope_all	guest	sla_on	401:unauthorized	-
 list_tickets#scope_all	guest	staff_keys_on	401:unauthorized	-
 list_tickets#scope_all	guest	users_items	401:unauthorized	-
@@ -3113,6 +3163,7 @@ list_tickets#scope_all	oauth_user_role	mcp_off	404:not_found	-
 list_tickets#scope_all	oauth_user_role	reopen_admin	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	reopen_staff	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	scope_on	refused:forbidden	-
+list_tickets#scope_all	oauth_user_role	signup_on	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	sla_on	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	staff_keys_on	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	users_items	refused:forbidden	-
@@ -3127,6 +3178,7 @@ list_tickets#scope_all	req	mcp_off	404:not_found	-
 list_tickets#scope_all	req	reopen_admin	refused:forbidden	-
 list_tickets#scope_all	req	reopen_staff	refused:forbidden	-
 list_tickets#scope_all	req	scope_on	refused:forbidden	-
+list_tickets#scope_all	req	signup_on	refused:forbidden	-
 list_tickets#scope_all	req	sla_on	refused:forbidden	-
 list_tickets#scope_all	req	staff_keys_on	refused:forbidden	-
 list_tickets#scope_all	req	users_items	refused:forbidden	-
@@ -3219,6 +3271,7 @@ list_tickets#scope_unassigned	anon	mcp_off	404:not_found	-
 list_tickets#scope_unassigned	anon	reopen_admin	401:unauthorized	-
 list_tickets#scope_unassigned	anon	reopen_staff	401:unauthorized	-
 list_tickets#scope_unassigned	anon	scope_on	401:unauthorized	-
+list_tickets#scope_unassigned	anon	signup_on	401:unauthorized	-
 list_tickets#scope_unassigned	anon	sla_on	401:unauthorized	-
 list_tickets#scope_unassigned	anon	staff_keys_on	401:unauthorized	-
 list_tickets#scope_unassigned	anon	users_items	401:unauthorized	-
@@ -3241,6 +3294,7 @@ list_tickets#scope_unassigned	guest	mcp_off	404:not_found	-
 list_tickets#scope_unassigned	guest	reopen_admin	401:unauthorized	-
 list_tickets#scope_unassigned	guest	reopen_staff	401:unauthorized	-
 list_tickets#scope_unassigned	guest	scope_on	401:unauthorized	-
+list_tickets#scope_unassigned	guest	signup_on	401:unauthorized	-
 list_tickets#scope_unassigned	guest	sla_on	401:unauthorized	-
 list_tickets#scope_unassigned	guest	staff_keys_on	401:unauthorized	-
 list_tickets#scope_unassigned	guest	users_items	401:unauthorized	-
@@ -3261,6 +3315,7 @@ list_tickets#scope_unassigned	oauth_user_role	mcp_off	404:not_found	-
 list_tickets#scope_unassigned	oauth_user_role	reopen_admin	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	reopen_staff	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	scope_on	refused:forbidden	-
+list_tickets#scope_unassigned	oauth_user_role	signup_on	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	sla_on	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	staff_keys_on	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	users_items	refused:forbidden	-
@@ -3275,6 +3330,7 @@ list_tickets#scope_unassigned	req	mcp_off	404:not_found	-
 list_tickets#scope_unassigned	req	reopen_admin	refused:forbidden	-
 list_tickets#scope_unassigned	req	reopen_staff	refused:forbidden	-
 list_tickets#scope_unassigned	req	scope_on	refused:forbidden	-
+list_tickets#scope_unassigned	req	signup_on	refused:forbidden	-
 list_tickets#scope_unassigned	req	sla_on	refused:forbidden	-
 list_tickets#scope_unassigned	req	staff_keys_on	refused:forbidden	-
 list_tickets#scope_unassigned	req	users_items	refused:forbidden	-

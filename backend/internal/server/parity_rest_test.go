@@ -477,7 +477,7 @@ func parityMergeGolden(existing, rows []parityRow, ssoRows bool) []parityRow {
 // the table and the golden at odds), but a fact about what the route answers. Each
 // is held to still being flagged (TestParityMatrix_RESTKnownRowsStillHappen).
 var parityKnownRESTRows = map[string]string{
-	"POST /api/v1/auth/saml/acs | sso_on": "a refused assertion is answered by the SAML library's own handler: 403 with the body 'Forbidden' as text/plain, not the API's error envelope (handleSAMLACS hands the request to the library's middleware). Every other refusal in the API is the envelope; this one cannot be classified by code, which is the finding. The fix is the library's OnError, which is production code and not this step's",
+	"POST /api/v1/auth/saml/acs | sso_on": "a refused assertion is answered by the SAML library's own handler: 403 with the body 'Forbidden' as text/plain, not the API's error envelope (handleSAMLACS hands the request to the library's middleware). Every other refusal in the API is the envelope; this one cannot be classified by code, which is the finding. The fix is the library's OnError, which is production code and not this step's: open an issue (the right answer is probably a redirect to the sign-in page with an error, a design decision with a UI half, not a hardening fix); the row fails the day the answer changes",
 }
 
 // parityRowKey is "route | profile" of a "caller | route | profile" disagreement key.
