@@ -40,8 +40,14 @@ func TestMCPTextFormat(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ticket.TextFormatPlain, got)
 
-	for _, bad := range []any{"", "html", "Markdown", float64(1), nil, true} {
+	// A string that is not one of the two, and null (as it has always been), are
+	// the domain's refusal; a value that is not a string is "invalid format".
+	for _, bad := range []any{"", "html", "Markdown", nil} {
 		_, err := mcpTextFormat(map[string]any{"format": bad})
 		require.ErrorIs(t, err, ticket.ErrInvalidTextFormat, "%v", bad)
+	}
+	for _, bad := range []any{float64(1), true, []any{"plain"}, map[string]any{}} {
+		_, err := mcpTextFormat(map[string]any{"format": bad})
+		require.EqualError(t, err, "invalid format", "%v", bad)
 	}
 }

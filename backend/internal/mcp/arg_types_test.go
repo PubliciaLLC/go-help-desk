@@ -30,6 +30,18 @@ func TestArguments_WrongTypeIsRefusedNotIgnored(t *testing.T) {
 		{"get_ticket include_replies as a number", handleGet, map[string]any{"include_replies": float64(0)}, "invalid include_replies"},
 		{"create_ticket priority as a number", handleCreate, map[string]any{"priority": float64(1)}, "invalid priority"},
 		{"create_ticket priority as a list", handleCreate, map[string]any{"priority": []any{"high"}}, "invalid priority"},
+		// The text a ticket is made of: a number there is not "empty", it is a
+		// mistake the caller should hear about (`description: 123` filed a ticket with
+		// no description).
+		{"create_ticket subject as a number", handleCreate, map[string]any{"subject": float64(1)}, "invalid subject"},
+		{"create_ticket description as a number", handleCreate, map[string]any{"description": float64(123)}, "invalid description"},
+		{"create_ticket description as an object", handleCreate, map[string]any{"description": map[string]any{"a": "b"}}, "invalid description"},
+		{"create_ticket guest_name as a boolean", handleCreate, map[string]any{"guest_name": true}, "invalid guest_name"},
+		{"create_ticket guest_phone as a list", handleCreate, map[string]any{"guest_phone": []any{"1"}}, "invalid guest_phone"},
+		{"create_ticket format as a number", handleCreate, map[string]any{"format": float64(1)}, "invalid format"},
+		{"add_reply body as a number", handleReply, map[string]any{"body": float64(5)}, "invalid body"},
+		{"add_reply body as a list", handleReply, map[string]any{"body": []any{"x"}}, "invalid body"},
+		{"add_reply format as a boolean", handleReply, map[string]any{"format": true}, "invalid format"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,6 +66,43 @@ func TestArguments_NullAndRightTypeStillWork(t *testing.T) {
 	msg, isErr = handleCreate(s, map[string]any{"priority": nil})
 	require.False(t, isErr, msg)
 	require.Equal(t, "", d.createReq.Priority)
+
+	// The text arguments: null is "not given", a string is what it says.
+	msg, isErr = handleCreate(s, map[string]any{"description": nil, "guest_name": nil, "guest_phone": nil})
+	require.False(t, isErr, msg)
+	require.Equal(t, "", d.createReq.Description)
+	msg, isErr = handleCreate(s, map[string]any{"description": "d", "guest_name": "Ada", "guest_phone": "555"})
+	require.False(t, isErr, msg)
+	require.Equal(t, "d", d.createReq.Description)
+	require.Equal(t, "Ada", d.createReq.GuestName)
+	require.Equal(t, "555", d.createReq.GuestPhone)
+}
+
+// include_inactive and clear_assignee, the two booleans left, are refused when
+// they are not booleans; null is not given.
+func TestArguments_WrongTypedBooleansAreRefused(t *testing.T) {
+	t.Run("list_categories include_inactive", func(t *testing.T) {
+		// s.categories is nil: the type is judged before the catalogue is asked for.
+		s := &Server{}
+		for _, bad := range []any{"true", float64(1), []any{true}} {
+			res, err := s.handleListCategories(ctxAs(user.RoleStaff), callToolRequest("list_categories", map[string]any{"include_inactive": bad}))
+			require.NoError(t, err)
+			require.True(t, res.IsError, "%v", bad)
+			require.Equal(t, "invalid include_inactive", resultText(t, res), "%v", bad)
+		}
+		res, err := s.handleListCategories(ctxAs(user.RoleStaff), callToolRequest("list_categories", map[string]any{"include_inactive": nil}))
+		require.NoError(t, err)
+		require.Equal(t, "category catalogue is not available", resultText(t, res), "null is not given, and reaches the catalogue")
+	})
+	t.Run("assign_ticket clear_assignee", func(t *testing.T) {
+		for _, bad := range []any{"true", float64(1), []any{true}} {
+			msg, refused := assignArgumentProblem(map[string]any{"clear_assignee": bad})
+			require.True(t, refused, "%v", bad)
+			require.Equal(t, "invalid clear_assignee", msg, "%v", bad)
+		}
+		msg, refused := assignArgumentProblem(map[string]any{"clear_assignee": nil, "assignee_user_id": "6f1c"})
+		require.False(t, refused, msg)
+	})
 }
 
 func handleCreate(s *Server, extra map[string]any) (string, bool) {

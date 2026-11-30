@@ -162,7 +162,10 @@ func assignArgumentProblem(args map[string]any) (string, bool) {
 		return problem, true
 	}
 
-	clear, _ := args["clear_assignee"].(bool)
+	clear, err := optionalBool(args, "clear_assignee")
+	if err != nil {
+		return err.Error(), true
+	}
 	switch {
 	case clear && (userArg != "" || groupArg != ""):
 		return "clear_assignee cannot be combined with an assignee id", true
@@ -842,6 +845,19 @@ func optionalBool(args map[string]any, name string) (bool, error) {
 	return false, fmt.Errorf("invalid %s", name)
 }
 
+// optionalStrings is optionalString for several arguments, in the order named; it
+// stops at the first one that is not a string.
+func optionalStrings(args map[string]any, names ...string) ([]string, error) {
+	out := make([]string, len(names))
+	for i, name := range names {
+		var err error
+		if out[i], err = optionalString(args, name); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // optionalString reads an argument that is a string or is left out. Any other
 // type is refused rather than read as absent.
 func optionalString(args map[string]any, name string) (string, error) {
@@ -895,13 +911,17 @@ func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolReque
 	if err != nil {
 		return errResult(err.Error())
 	}
+	text, err := optionalStrings(args, "subject", "description", "guest_name", "guest_phone")
+	if err != nil {
+		return errResult(err.Error())
+	}
 	cr := ticket.CreateRequest{
-		Subject:           str(args, "subject"),
-		Description:       str(args, "description"),
+		Subject:           text[0],
+		Description:       text[1],
 		DescriptionFormat: format,
 		Priority:          priority,
-		GuestName:         str(args, "guest_name"),
-		GuestPhone:        str(args, "guest_phone"),
+		GuestName:         text[2],
+		GuestPhone:        text[3],
 	}
 	// A channel is recorded from how the ticket arrived (#130), never chosen:
 	// source_channel is not a property of this tool, so one that is sent is the
@@ -1044,7 +1064,14 @@ func mcpTextFormat(args map[string]any) (ticket.TextFormat, error) {
 	if !present {
 		return ticket.TextFormatMarkdown, nil
 	}
-	s, _ := v.(string)
+	// null is refused as it always was; any other type is not a format at all.
+	if v == nil {
+		return ticket.ParseTextFormat("")
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", errors.New("invalid format")
+	}
 	return ticket.ParseTextFormat(s)
 }
 
@@ -1066,12 +1093,16 @@ func (s *Server) handleAddReply(ctx context.Context, req mcpgo.CallToolRequest) 
 	if err != nil {
 		return errResult(err.Error())
 	}
+	body, err := optionalString(args, "body")
+	if err != nil {
+		return errResult(err.Error())
+	}
 	v := viewerOf(ctx)
 	t, refused, err := s.resolveTicket(ctx, v, "add reply", args, "ticket_id")
 	if refused != nil || err != nil {
 		return refused, err
 	}
-	res, err := s.doors.AddReply(ctx, v, t, ticket.ReplyRequest{Body: str(args, "body"), Format: format, Internal: internal})
+	res, err := s.doors.AddReply(ctx, v, t, ticket.ReplyRequest{Body: body, Format: format, Internal: internal})
 	if err != nil {
 		return storeErr(ctx, "add reply", err)
 	}
@@ -1426,6 +1457,10 @@ func (s *Server) handleListCategories(ctx context.Context, req mcpgo.CallToolReq
 	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
+	includeInactive, err := optionalBool(req.GetArguments(), "include_inactive")
+	if err != nil {
+		return errResult(err.Error())
+	}
 	if s.categories == nil {
 		return errResult("category catalogue is not available")
 	}
@@ -1435,7 +1470,6 @@ func (s *Server) handleListCategories(ctx context.Context, req mcpgo.CallToolReq
 	// there is something to see. Only the levels this caller may see (#711): a
 	// requester gets categories and types, and items only while registered users
 	// are shown them.
-	includeInactive, _ := req.GetArguments()["include_inactive"].(bool)
 	out, err := catalogue.TreeFor(ctx, s.categories, v.Levels, v.IsStaff(), catalogue.TreeOpts{IncludeInactive: includeInactive})
 	if err != nil {
 		return storeErr(ctx, "list categories", err)
