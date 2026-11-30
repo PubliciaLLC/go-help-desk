@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 
@@ -53,6 +54,11 @@ func structural(key, s string) bool {
 	case strings.HasSuffix(key, "_at"):
 		_, err := time.Parse(time.RFC3339Nano, s)
 		return err == nil
+	case key == "color":
+		// An SLA band is one of three words; a status's colour is an
+		// administrator's to set and is not checked when it is saved, so only a
+		// hex colour is taken for the server's.
+		return colourBands[s] || hexColour.MatchString(s)
 	case key == "reason":
 		return warningReasons[s]
 	case key == "field":
@@ -67,7 +73,7 @@ var structuralKeys = map[string]bool{
 	"tracking_number": true, "status": true, "priority": true, "link_type": true,
 	"kind": true, "level": true, "field_type": true, "body_format": true,
 	"description_format": true, "format": true, "source_channel": true,
-	"mime_type": true, "detected_mime": true, "sha256": true, "color": true,
+	"mime_type": true, "detected_mime": true, "sha256": true,
 	"reputation_url": true, "scope_type": true,
 	// How an earlier SLA policy ended (sla.earlier.outcome): a word of the server's.
 	"outcome": true,
@@ -87,6 +93,10 @@ var warningReasons = map[string]bool{
 	string(customfield.ReasonTooLong):          true,
 	string(customfield.ReasonNotSaved):         true,
 }
+
+var colourBands = map[string]bool{"green": true, "amber": true, "red": true}
+
+var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{3,8}$`)
 
 var warningFields = map[string]bool{
 	"priority": true, "type_id": true, "item_id": true, "custom_fields": true, "notify_customer": true,
