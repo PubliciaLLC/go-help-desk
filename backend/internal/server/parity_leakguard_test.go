@@ -1,12 +1,15 @@
 package server_test
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
@@ -440,7 +443,61 @@ func leakReopenOpen(c parityCaller, fx *parityFixture) parityReq {
 	return parityReq{Method: "POST", Path: "/api/v1/tickets/" + idStr(fx.tkIn) + "/reopen"}
 }
 
+// leakProfileKeys is parityProfileKeys and the keys whose BODY carries a cap the
+// profile opens or closes for the persona (the audit feed's diff and its follow
+// entries): the door says who is let in, and what the answer carries is the cap
+// after it (BodyCaps), so a profile that only changes the body is a run of the key.
+func leakProfileKeys(profile string, p capability.Persona) []string {
+	out := parityProfileKeys(profile, p)
+	have := map[string]bool{}
+	for _, k := range out {
+		have[k] = true
+	}
+	for _, key := range parityRouteKeys() {
+		if have[key] {
+			continue
+		}
+		for _, c := range capability.BodyCaps(key) {
+			r, ok := capability.Lookup(c, p)
+			if ok && r.Gate != "" && capability.GateOpen(profile, r.Gate, p) != capability.GateOpen(capability.BaseProfile, r.Gate, p) {
+				out = append(out, key)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// leakSeed gives the fixture what the guards need to see in a body and the
+// fixture does not hold: a ticket change made through a key (so the feed has an
+// entry that names its door and its kind of credential), a follow (the feed's
+// follow entries), and a public reply on the in-scope ticket and on the guest's
+// (so a requester's and a guest's reply lists are not empty). It runs once, on the
+// harness transaction, before any row; a seed that does not succeed fails.
+func leakSeed(e *parityEnv) {
+	e.t.Helper()
+	do := func(who, method, path string, body any) {
+		c := mustCallerE(who)
+		res := e.send(c, parityReq{Method: method, Path: path, Body: body})
+		if res.Status >= 300 {
+			e.t.Fatalf("seeding %s %s as %s: %d %s", method, path, who, res.Status, res.Body)
+		}
+	}
+	tk := "/api/v1/tickets/" + idStr(e.fx.tkIn)
+	do("staff_key:tickets:write", "PATCH", tk, map[string]any{"priority": "high"})
+	do("staff", "PUT", tk+"/follow", nil)
+	do("staff", "POST", tk+"/replies", map[string]any{"body": "A public answer", "internal": false})
+	do("staff", "POST", "/api/v1/tickets/"+idStr(e.fx.guestTicket)+"/replies", map[string]any{"body": "We are looking at it", "internal": false})
+	// A reply to a guest rotates the guest's link (they are mailed a fresh one), so
+	// the guest's credential is the new one: the guest caller reads the token at
+	// request time.
+	tok, err := e.h.ticketSvc.IssueGuestToken(context.Background(), e.fx.guestTicket)
+	require.NoError(e.t, err)
+	e.fx.guestToken = tok
+}
+
 func leakRunLive(e *parityEnv) []leakResult {
+	leakSeed(e)
 	var out []leakResult
 	run := func(c parityCaller, key, profile string) {
 		row, res, ok := e.row(c, key, profile)
@@ -490,7 +547,7 @@ func leakRunLive(e *parityEnv) []leakResult {
 						run(c, key, p.Name)
 					}
 				}
-				for _, key := range parityProfileKeys(p.Name, c.Persona) {
+				for _, key := range leakProfileKeys(p.Name, c.Persona) {
 					pick(key)
 				}
 				if leakReadsEverywhere(c) {
@@ -658,6 +715,164 @@ func TestParityMatrix_GoldenAgreesWithCapabilityTable(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%q is listed as unreachable and is no Exception", name)
+		}
+	}
+}
+
+// ---- Guard 3: the canaries -------------------------------------------------
+
+// A canary is a value the fixture plants where only some callers may read it
+// (H5.4). A body of a caller who may not read it must not carry it, anywhere:
+// the check is on the VALUE, in the whole of the body, so it sees a leak under a
+// key nobody listed. And the converse: a caller who MAY read it does, in the
+// rows leakPins names, or the guard is vacuous (a canary that nobody reaches
+// proves nothing about who is kept from it).
+
+type leakCanary struct {
+	Name  string
+	Value func(fx *parityFixture) string
+	// May is whether the caller of the row is allowed to read it in the row's
+	// profile.
+	May func(r leakResult) bool
+}
+
+func leakPersonaIs(r leakResult, ps ...capability.Persona) bool {
+	for _, p := range ps {
+		if r.C.Persona == p {
+			return true
+		}
+	}
+	return false
+}
+
+// leakIsReporter: the seeded requester's own sessions, who reported the ticket the
+// canaries sit on. oauth_user_role is another account and is not.
+func leakIsReporter(r leakResult) bool {
+	return r.C.ID == "req" || strings.HasPrefix(r.C.ID, "req_oauth")
+}
+
+// leakCanaries are the six of H5.4 and the two archived entries of the catalogue
+// (catalogue.archived is a body cap, and the canary is how the matrix sees it).
+func leakCanaries() []leakCanary {
+	staffOrAdmin := func(r leakResult) bool { return leakPersonaIs(r, capability.Staff, capability.Admin) }
+	// Outside the staff member's scope while scope is enforced: only an
+	// administrator reads it.
+	inReach := func(r leakResult) bool {
+		return leakPersonaIs(r, capability.Admin) || (leakPersonaIs(r, capability.Staff) && r.Profile != "scope_on")
+	}
+	archived := func(r leakResult) bool {
+		c, ok := capability.Lookup(capability.CatalogueArchived, r.C.Persona)
+		return ok && c.Cell == capability.Yes
+	}
+	return []leakCanary{
+		{"hidden field value", func(*parityFixture) string { return canaryHidden },
+			func(r leakResult) bool {
+				return staffOrAdmin(r) || (leakIsReporter(r) && capability.GateOpen(r.Profile, "users_show_items", capability.Requester))
+			}},
+		{"internal note", func(*parityFixture) string { return canaryNote }, staffOrAdmin},
+		{"out-of-scope ticket id", func(fx *parityFixture) string { return idStr(fx.tkOut) }, inReach},
+		{"another requester's name", func(*parityFixture) string { return canaryPerson }, inReach},
+		{"item name", func(*parityFixture) string { return canaryItem },
+			func(r leakResult) bool {
+				switch r.C.Persona {
+				case capability.Staff, capability.Admin:
+					return true
+				case capability.Requester:
+					return capability.GateOpen(r.Profile, "users_show_items", capability.Requester)
+				case capability.Guest, capability.Anonymous:
+					return capability.GateOpen(r.Profile, "guests_show_items", r.C.Persona)
+				}
+				return false
+			}},
+		{"webhook url path", func(*parityFixture) string { return canaryHook },
+			func(r leakResult) bool { return leakPersonaIs(r, capability.Admin) && !r.C.Machine }},
+		{"archived type", func(*parityFixture) string { return "Retired type" }, archived},
+		{"archived item", func(*parityFixture) string { return "Retired item" }, archived},
+	}
+}
+
+// leakPin is a row that must carry a canary: the converse of the guard.
+type leakPin struct{ Canary, Caller, Key, Profile string }
+
+var leakPins = []leakPin{
+	{"hidden field value", "staff", "GET /api/v1/tickets/{id}/custom-fields", "base"},
+	{"hidden field value", "admin", "GET /api/v1/tickets/{id}/custom-fields", "base"},
+	{"hidden field value", "staff_key:tickets:read", "GET /api/v1/tickets/{id}/custom-fields", "base"},
+	{"hidden field value", "req", "GET /api/v1/tickets/{id}/custom-fields", "users_items"},
+	{"internal note", "staff", "GET /api/v1/tickets/{id}/replies", "base"},
+	{"internal note", "admin", "GET /api/v1/tickets/{id}/replies", "base"},
+	{"internal note", "oauth", "GET /api/v1/tickets/{id}/replies", "base"},
+	{"out-of-scope ticket id", "admin", "GET /api/v1/tickets#?scope=all", "scope_on"},
+	{"out-of-scope ticket id", "staff", "GET /api/v1/tickets#?scope=visible", "base"},
+	{"another requester's name", "admin", "GET /api/v1/admin/users", "base"},
+	{"another requester's name", "staff@out", "GET /api/v1/tickets/{id}", "base"},
+	{"item name", "staff", "GET /api/v1/categories/{id}/types/{typeId}/items", "base"},
+	{"item name", "req", "GET /api/v1/categories/{id}/types/{typeId}/items", "users_items"},
+	{"item name", "anon", "GET /api/v1/categories/{id}/types/{typeId}/items", "guests_types_items"},
+	{"item name", "guest", "GET /api/v1/categories/{id}/types/{typeId}/items", "guests_types_items"},
+	{"webhook url path", "admin", "GET /api/v1/admin/webhooks", "base"},
+	{"archived type", "staff", "GET /api/v1/categories/{id}/types", "base"},
+	{"archived type", "admin", "GET /api/v1/categories/{id}/types", "base"},
+	{"archived item", "staff", "GET /api/v1/categories/{id}/types/{typeId}/items", "base"},
+	{"archived item", "admin", "GET /api/v1/categories/{id}/types/{typeId}/items", "base"},
+}
+
+// parityKnownLeaks is the canary guard's own list of rows it flags and an owner
+// explains, keyed "row | canary". Both ways, as parityKnownDisagreements is.
+var parityKnownLeaks = map[string]string{}
+
+// leakEcho is whether a body is only the caller's own ticket id given back: an
+// error answer to a request whose path named it. The out-of-scope caller (staff@out)
+// is SENT to the out-of-scope ticket, so the 404 that says "ticket <id> not found"
+// tells it nothing it did not say.
+func leakEcho(r leakResult, value string) bool {
+	return r.Status >= 400 && strings.Contains(r.Path, value)
+}
+
+func leakCanaryLeaks(rows []leakResult, fx *parityFixture) (leaks map[string]string, carried map[string]map[string]bool) {
+	leaks, carried = map[string]string{}, map[string]map[string]bool{}
+	for _, cn := range leakCanaries() {
+		v := cn.Value(fx)
+		carried[cn.Name] = map[string]bool{}
+		for _, r := range rows {
+			if !strings.Contains(string(r.Body), v) {
+				continue
+			}
+			carried[cn.Name][r.id()] = true
+			if cn.May(r) || leakEcho(r, v) {
+				continue
+			}
+			leaks[r.id()+" | "+cn.Name] = fmt.Sprintf("%s: %s answered %s with %q in it", r.C.ID, r.Key, r.Class, v)
+		}
+	}
+	return leaks, carried
+}
+
+func TestParityMatrix_NoCanaryInForbiddenBody(t *testing.T) {
+	m := leakLive(t)
+	leaks, carried := leakCanaryLeaks(m.Rows, m.Fx)
+
+	for _, k := range sortedKeys(leaks) {
+		if _, known := parityKnownLeaks[k]; !known {
+			t.Errorf("a canary in the body of a caller who may not read it: %s", leaks[k])
+		}
+	}
+	for _, k := range sortedKeys(parityKnownLeaks) {
+		if _, still := leaks[k]; !still {
+			t.Errorf("%s is listed as a known leak and the guard no longer flags it: take it out of the list", k)
+		}
+	}
+
+	// The converse: the canary is reachable, by the callers the table lets read it.
+	for _, p := range leakPins {
+		id := parityDisagreement(mustCallerE(p.Caller), p.Key, p.Profile)
+		if !carried[p.Canary][id] {
+			t.Errorf("%s should carry the %s and does not: the canary is not reached, so what the guard says of the others means nothing", id, p.Canary)
+		}
+	}
+	for _, cn := range leakCanaries() {
+		if len(carried[cn.Name]) == 0 {
+			t.Errorf("no row of the matrix carries the %s", cn.Name)
 		}
 	}
 }
