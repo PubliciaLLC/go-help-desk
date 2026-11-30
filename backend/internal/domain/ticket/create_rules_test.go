@@ -259,3 +259,65 @@ func TestChannelFor_GuestWords(t *testing.T) {
 	require.ErrorIs(t, err, ticket.ErrValidation)
 	require.Equal(t, `source_channel can only be "phone", chosen by staff filing for someone else in the web app`, err.Error())
 }
+
+// CreatedTicket splices "warnings" into the encoded ticket by hand, so the
+// bytes are pinned: the key is absent when there is nothing to say, the ticket's
+// own keys come first and are untouched, and a ticket that is not an object, or
+// that already holds a warnings key, is refused and not written twice.
+func TestCreatedTicket_MarshalJSON(t *testing.T) {
+	prio := ticket.Warning{Field: "priority", Reason: "not_offered"}
+	cf := ticket.Warning{Field: "custom_fields", FieldID: "abc", Reason: "inactive"}
+	tk := ticket.Ticket{ID: uuid.New(), Subject: "Printer", Priority: ticket.PriorityMedium}
+	plain, err := json.Marshal(tk)
+	require.NoError(t, err)
+
+	t.Run("no warnings: the ticket's own bytes", func(t *testing.T) {
+		for name, c := range map[string]ticket.CreatedTicket{
+			"nil":   {Ticket: tk},
+			"empty": {Ticket: tk, Warnings: []ticket.Warning{}},
+		} {
+			got, err := json.Marshal(c)
+			require.NoError(t, err, name)
+			require.Equal(t, string(plain), string(got), name)
+		}
+	})
+
+	t.Run("a ticket's keys stay, warnings is added last", func(t *testing.T) {
+		got, err := json.Marshal(ticket.CreatedTicket{Ticket: tk, Warnings: []ticket.Warning{prio, cf}})
+		require.NoError(t, err)
+		require.Equal(t, string(plain[:len(plain)-1])+`,"warnings":[{"field":"priority","reason":"not_offered"},{"field":"custom_fields","field_id":"abc","reason":"inactive"}]}`, string(got))
+	})
+
+	cases := []struct {
+		name     string
+		in       ticket.CreatedTicket
+		want     string // the exact bytes; empty means an error
+		wantText string // part of the error
+	}{
+		{"an object", ticket.CreatedTicket{Ticket: map[string]any{"a": 1}, Warnings: []ticket.Warning{prio}},
+			`{"a":1,"warnings":[{"field":"priority","reason":"not_offered"}]}`, ""},
+		{"an empty object has no comma", ticket.CreatedTicket{Ticket: map[string]any{}, Warnings: []ticket.Warning{prio}},
+			`{"warnings":[{"field":"priority","reason":"not_offered"}]}`, ""},
+		{"an array is not a ticket", ticket.CreatedTicket{Ticket: []int{1}, Warnings: []ticket.Warning{prio}}, "", "an object"},
+		{"a string is not a ticket", ticket.CreatedTicket{Ticket: "x", Warnings: []ticket.Warning{prio}}, "", "an object"},
+		{"nil is not a ticket", ticket.CreatedTicket{Warnings: []ticket.Warning{prio}}, "", "an object"},
+		{"a ticket already holding warnings is refused, not duplicated",
+			ticket.CreatedTicket{Ticket: map[string]any{"warnings": []string{"mine"}}, Warnings: []ticket.Warning{prio}}, "", "warnings"},
+		{"a key that only contains the word is not a collision",
+			ticket.CreatedTicket{Ticket: map[string]any{"no_warnings": "x"}, Warnings: []ticket.Warning{prio}},
+			`{"no_warnings":"x","warnings":[{"field":"priority","reason":"not_offered"}]}`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := json.Marshal(tc.in)
+			if tc.want == "" {
+				require.Error(t, err)
+				require.ErrorContains(t, err, tc.wantText)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(got))
+			require.True(t, json.Valid(got))
+		})
+	}
+}

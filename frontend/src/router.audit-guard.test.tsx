@@ -51,3 +51,26 @@ describe('the /admin/audit route', () => {
     expect(audit).toEqual(await redirectOf('/admin/users'))
   })
 })
+
+// "What this key did" links here with ?credential_id=. The route declares the
+// search so that the link is type-checked and the address is read one way: a
+// credential id that is not a UUID is dropped, as the server would refuse it.
+describe('the /admin/audit search', () => {
+  const KEY = '11111111-1111-4111-8111-111111111111'
+  const validate = (search: Record<string, unknown>) => {
+    const route = (router.routesByPath as Record<string, { options: { validateSearch?: (s: Record<string, unknown>) => unknown } }>)['/admin/audit']
+    expect(route.options.validateSearch, 'the audit route declares no search').toBeTypeOf('function')
+    return route.options.validateSearch!(search)
+  }
+
+  it('keeps a credential_id that is a UUID', () => {
+    expect(validate({ credential_id: KEY })).toEqual({ credential_id: KEY })
+  })
+
+  it('drops one that is not, whatever else is in the address', () => {
+    for (const bad of ['nonsense', '', 7, null, [KEY], `${KEY}x`, ` ${KEY}`]) {
+      expect(validate({ credential_id: bad, other: 'x' })).toEqual({})
+    }
+    expect(validate({})).toEqual({})
+  })
+})

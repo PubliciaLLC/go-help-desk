@@ -69,6 +69,8 @@ describe('AdminAuditPage provenance', () => {
     renderWithQuery(<AdminAuditPage />)
     const door = (await screen.findByLabelText('Door')) as HTMLSelectElement
     expect(Array.from(door.options).map((o) => o.value)).toEqual(['', 'web', 'api', 'mcp', 'guest', 'system', 'cli'])
+    // in the words of the chips
+    expect(Array.from(door.options).map((o) => o.text)).toEqual(['Any', 'via web', 'via API', 'via MCP', 'via guest', 'via system', 'via CLI'])
 
     fireEvent.change(door, { target: { value: 'mcp' } })
     await waitFor(() => expect(auditParams(get).via).toBe('mcp'))
@@ -84,7 +86,7 @@ describe('AdminAuditPage provenance', () => {
     ])
     renderWithQuery(<AdminAuditPage />)
     const row = (await screen.findByText('Sam Staff')).closest('tr')!
-    const link = within(row).getByRole('link', { name: 'via API key' })
+    const link = within(row).getByRole('link', { name: 'Show this API key' })
     expect(link.getAttribute('href')).toBe(`/admin/api-keys#key-${KEY_ID}`)
 
     const session = screen.getByText('Pat Person').closest('tr')!
@@ -103,6 +105,32 @@ describe('AdminAuditPage provenance', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear credential' }))
     await waitFor(() => expect(auditParams(get).credential_id).toBeUndefined())
     expect(screen.queryByText(KEY_ID)).toBeNull()
+  })
+
+  // A reload, or Back, would otherwise read the address again and apply the
+  // filter the person just took off.
+  it('takes the credential out of the address when it is cleared, and leaves the rest', async () => {
+    window.history.replaceState({ keep: 1 }, '', `/admin/audit?credential_id=${KEY_ID}&other=1#top`)
+    mockList([entry()])
+    renderWithQuery(<AdminAuditPage />)
+    await screen.findByText('Sam Staff')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear credential' }))
+    await waitFor(() => expect(window.location.search).toBe('?other=1'))
+    expect(window.location.pathname).toBe('/admin/audit')
+    expect(window.location.hash).toBe('#top')
+    expect(window.history.state).toEqual({ keep: 1 })
+  })
+
+  it('names the credential filter for what it is, not as a label of nothing', async () => {
+    window.history.replaceState({}, '', `/admin/audit?credential_id=${KEY_ID}`)
+    mockList([entry()])
+    renderWithQuery(<AdminAuditPage />)
+    await screen.findByText('Sam Staff')
+    expect(screen.queryByText('Credential', { selector: 'label' })).toBeNull()
+    const group = screen.getByRole('group', { name: 'Credential' })
+    expect(within(group).getByText(KEY_ID)).toBeTruthy()
+    expect(within(group).getByRole('button', { name: 'Clear credential' })).toBeTruthy()
   })
 
   it('ignores a credential_id in the address that is not a UUID', async () => {

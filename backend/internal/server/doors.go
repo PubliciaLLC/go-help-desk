@@ -29,14 +29,18 @@ import (
 //  1. ticket.ShapeCreate: may this caller file, what of the request may be
 //     applied, how it arrived;
 //  2. a user behind the credential (the answer says who filed the ticket);
-//  3. the custom field check, so a refusal spends no tracking number and no
-//     unit of an on-behalf budget;
+//  3. the classification (category, type, item) and then the custom field
+//     check, so a refusal spends no tracking number and no unit of an
+//     on-behalf budget, and the first never depends on the second;
 //  4. who the ticket is for, when it is not the caller (ResolveOnBehalf);
 //  5. the tracking prefix and the routing;
 //  6. the ticket;
 //  7. the custom field values, best effort once the ticket exists;
-//  8. the ticket read back, so the answer carries whoever routing assigned;
-//  9. the ticket shaped for the viewer (ticket.FilterForViewer).
+//  8. the ticket shaped for the viewer (ticket.FilterForViewer).
+//
+// The ticket answered is the one tickets.Create returns, which already carries
+// whoever routing assigned: there is no read back (TestCreate_ReadBackCarriesRoutedAssignee
+// pins that outcome, not a statement).
 //
 // A request the caller may not make is refused before it is validated, so what
 // the refusal says depends on who asks and not on what was sent.
@@ -46,14 +50,9 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 		return ticket.CreatedTicket{}, err
 	}
 	if v.UserID == uuid.Nil {
-		return ticket.CreatedTicket{}, errNoUserIdentity
+		return ticket.CreatedTicket{}, ErrNoUserIdentity
 	}
 	r := shaped.Request
-
-	hasRequired, err := s.customFields.CheckCreation(ctx, v, r.CategoryID, r.TypeID, r.ItemID, r.CustomFields)
-	if err != nil {
-		return ticket.CreatedTicket{}, err
-	}
 
 	in := ticket.CreateInput{
 		Subject:           r.Subject,
@@ -64,11 +63,25 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 		TypeID:            r.TypeID,
 		ItemID:            r.ItemID,
 		Priority:          ticket.Priority(r.Priority),
+		Door:              true,
 		Requester:         !v.IsStaff(),
 	}
 	if in.Priority == "" {
 		in.Priority = ticket.PriorityMedium
 	}
+
+	// The classification before the custom fields, for every caller. A required
+	// field is looked up by category, type and item, so asking after the fields
+	// of a classification nobody may file under would tell a requester which
+	// retired nodes exist and what they hold.
+	if err := s.tickets.ValidateClassification(ctx, in); err != nil {
+		return ticket.CreatedTicket{}, err
+	}
+	hasRequired, err := s.customFields.CheckCreation(ctx, v, r.CategoryID, r.TypeID, r.ItemID, r.CustomFields)
+	if err != nil {
+		return ticket.CreatedTicket{}, err
+	}
+
 	if r.ReporterUserID != nil || r.ReporterEmail != nil {
 		if err := s.ResolveOnBehalf(ctx, v.UserID, &in, r.ReporterUserID, r.ReporterEmail, r.GuestName, r.GuestPhone); err != nil {
 			return ticket.CreatedTicket{}, err
@@ -96,15 +109,10 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 		// required one must not be answered as filed without it: that is what the
 		// required rule is for. Values are bounded, so this is a database fault.
 		if hasRequired {
-			return ticket.CreatedTicket{}, &filedIncompleteError{tracking: t.TrackingNumber}
+			return ticket.CreatedTicket{}, &FiledIncompleteError{Tracking: t.TrackingNumber}
 		}
 	}
 
-	// Read back, so the answer carries whoever the routing assigned. A failed read
-	// keeps the ticket as created.
-	if fresh, err := s.tickets.GetByID(ctx, t.ID); err == nil {
-		t = fresh
-	}
 	shapedTicket, err := ticket.FilterForViewer(v, t)
 	if err != nil {
 		return ticket.CreatedTicket{}, fmt.Errorf("shaping the created ticket: %w", err)
@@ -372,26 +380,38 @@ func customFieldWarnings(ws []customfield.Warning) []ticket.Warning {
 // noUserIdentityMessage is what a credential with no person behind it is told.
 const noUserIdentityMessage = "this credential has no user identity, so it cannot be recorded as having acted on a ticket"
 
-// errNoUserIdentity is a viewer with no account behind it: an OAuth client
+// wordsError is an error that carries the words a surface says to its caller. The
+// Refusal method is the contract MCP reads (interface{ Refusal() string }), so a
+// door's refusals reach an MCP caller in their own words and not as "create
+// ticket failed".
+type wordsError string
+
+func (r wordsError) Error() string   { return string(r) }
+func (r wordsError) Refusal() string { return string(r) }
+
+// ErrNoUserIdentity is a viewer with no account behind it: an OAuth client
 // carries a credential and nobody to record. 403 user_identity_required.
-var errNoUserIdentity = errors.New(noUserIdentityMessage)
+var ErrNoUserIdentity error = wordsError(noUserIdentityMessage)
 
-// filedIncompleteError is a ticket that exists without a value it was to hold.
+// FiledIncompleteError is a ticket that exists without a value it was to hold.
 // The words name the ticket so that nobody files it twice.
-type filedIncompleteError struct{ tracking ticket.TrackingNumber }
+type FiledIncompleteError struct{ Tracking ticket.TrackingNumber }
 
-func (e *filedIncompleteError) Error() string {
-	return "the ticket " + string(e.tracking) + " was filed but its custom field values could not be saved; check it before filing again"
+func (e *FiledIncompleteError) Error() string {
+	return "the ticket " + string(e.Tracking) + " was filed but its custom field values could not be saved; check it before filing again"
 }
+
+// Refusal is the words, for the surfaces that read them (see wordsError).
+func (e *FiledIncompleteError) Refusal() string { return e.Error() }
 
 // writeDoorError answers a refusal from a door: the ones a door has that
 // handleError does not know (no user identity, a refusal to file on someone's
 // behalf, a ticket filed without its required values), then handleError.
 func writeDoorError(w http.ResponseWriter, err error) {
 	var onBehalf *OnBehalfError
-	var incomplete *filedIncompleteError
+	var incomplete *FiledIncompleteError
 	switch {
-	case errors.Is(err, errNoUserIdentity):
+	case errors.Is(err, ErrNoUserIdentity):
 		Error(w, http.StatusForbidden, "user_identity_required", noUserIdentityMessage)
 	case errors.As(err, &onBehalf) && onBehalf.Status == http.StatusTooManyRequests:
 		tooManyAttempts(w, onBehalf.RetryAfter)

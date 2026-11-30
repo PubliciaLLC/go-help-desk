@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import type { AuditCredentialKind, AuditVia } from '@/api/types'
+import { DOOR_LABELS } from '@/lib/auditDoors'
 
 // Which door an audit entry came through and what opened it (migration 000075):
 // "via MCP", "via API key", "via OAuth client", "via assistant". Shared by the
@@ -10,10 +11,10 @@ import type { AuditCredentialKind, AuditVia } from '@/api/types'
 // what "api" means), and an entry with no provenance says nothing at all.
 
 const DOORS: Partial<Record<AuditVia, string>> = {
-  mcp: 'via MCP',
-  guest: 'via guest',
-  system: 'via system',
-  cli: 'via CLI',
+  mcp: DOOR_LABELS.mcp,
+  guest: DOOR_LABELS.guest,
+  system: DOOR_LABELS.system,
+  cli: DOOR_LABELS.cli,
 }
 
 const CREDENTIALS: Record<AuditCredentialKind, string> = {
@@ -49,10 +50,18 @@ export function AuditProvenance({ via, credentialKind, credentialId }: Props) {
 
 function CredentialChip({ kind, label, id }: { kind: AuditCredentialKind; label: string; id?: string }) {
   if (id && kind === 'api_key') {
-    return <Link to="/admin/api-keys" hash={`key-${id}`} data-provenance className={`${chip} hover:underline`}>{label}</Link>
+    return (
+      <Link to="/admin/api-keys" hash={`key-${id}`} aria-label="Show this API key" data-provenance className={`${chip} hover:underline`}>
+        {label}
+      </Link>
+    )
   }
   if (id && kind === 'oauth_client') {
-    return <Link to="/admin/oauth-clients" hash={`client-${id}`} data-provenance className={`${chip} hover:underline`}>{label}</Link>
+    return (
+      <Link to="/admin/oauth-clients" hash={`client-${id}`} aria-label="Show this OAuth client" data-provenance className={`${chip} hover:underline`}>
+        {label}
+      </Link>
+    )
   }
   return <span data-provenance className={chip}>{label}</span>
 }

@@ -99,6 +99,16 @@ func withWarnings(x any, ws []Warning) ([]byte, error) {
 	if len(b) < 2 || b[0] != '{' || b[len(b)-1] != '}' {
 		return nil, errors.New("a door's answer is encoded as an object")
 	}
+	// A ticket that has a "warnings" key of its own would be written twice, and
+	// which one a client reads is up to its decoder. Refuse it: the day a ticket
+	// field takes that name is the day this fails a test and not a client.
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(b, &keys); err != nil {
+		return nil, err
+	}
+	if _, dup := keys["warnings"]; dup {
+		return nil, errors.New(`a created ticket already has a "warnings" key`)
+	}
 	out := make([]byte, 0, len(b)+len(w)+16)
 	out = append(out, b[:len(b)-1]...)
 	if len(b) > 2 {
