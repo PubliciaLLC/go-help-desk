@@ -1,13 +1,18 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -151,16 +156,16 @@ type parityFixture struct {
 	guestTicket uuid.UUID
 	guestToken  string
 
-	attach                          uuid.UUID // an attachment on tkIn
-	itemField, typeField, catFld    customfield.FieldDef
-	catAssign, typAssign, itmAssign uuid.UUID // the three assignments of the fields above
-	hook                            uuid.UUID // a webhook whose URL carries canaryHook
-	tag, canned, sla, status        uuid.UUID
-	keyID                           uuid.UUID // an API key the administrator may revoke
-	clientRow                       uuid.UUID // an OAuth client row
-	statusNext                      uuid.UUID // a status the in-scope ticket may move to
-	template                        string    // the name of an email template
-	reqID, staffID, adminID         uuid.UUID // the seeded accounts
+	attach                              uuid.UUID // an attachment on tkIn
+	itemField, typeField, catFld, spare customfield.FieldDef
+	catAssign, typAssign, itmAssign     uuid.UUID // the three assignments of the fields above
+	hook                                uuid.UUID // a webhook whose URL carries canaryHook
+	tag, canned, sla, status            uuid.UUID
+	keyID                               uuid.UUID // an API key the administrator may revoke
+	clientRow                           uuid.UUID // an OAuth client row
+	statusNext                          uuid.UUID // a status the in-scope ticket may move to
+	template                            string    // the name of an email template
+	reqID, staffID, adminID             uuid.UUID // the seeded accounts
 }
 
 func idStr(id uuid.UUID) string { return id.String() }
@@ -214,6 +219,7 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 	fx.catFld = h.mkField(t, "Parity category field", customfield.FieldTypeText, nil, 1)
 	fx.typeField = h.mkField(t, "Parity type field", customfield.FieldTypeText, nil, 2)
 	fx.itemField = h.mkField(t, "Parity item field", customfield.FieldTypeText, nil, 3)
+	fx.spare = h.mkField(t, "Parity spare field", customfield.FieldTypeText, nil, 4) // attached to nothing: the routes that attach one use it
 	mkAssign := func(def customfield.FieldDef, scope customfield.ScopeType, id uuid.UUID) uuid.UUID {
 		a, err := h.customFieldSvc.CreateAssignment(ctx, def.ID, scope, id, 1, true, false, nil)
 		require.NoError(t, err)
@@ -270,6 +276,18 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 	fx.canned = create("/api/v1/admin/canned-responses", map[string]any{"name": "Parity reply", "body": "Hello"})
 	fx.sla = create("/api/v1/admin/sla/policies", map[string]any{"name": "Parity SLA", "response_target_min": 60, "resolution_target_min": 480})
 	fx.status = create("/api/v1/admin/statuses", map[string]any{"name": "Parity status", "color": "#112233"})
+
+	// A logo and an icon, so that the routes that serve and change them have
+	// something to serve and change.
+	for _, up := range []struct{ path, field string }{{"/api/v1/admin/settings/logo", "logo"}, {"/api/v1/admin/settings/icon", "icon"}} {
+		pb := parityFileAs(up.field, up.field+".png")
+		req := httptest.NewRequest(http.MethodPost, up.path, bytes.NewReader(pb.Raw))
+		req.Header.Set("Content-Type", pb.ContentType)
+		req.Header.Set("Cookie", h.session(t, asAdmin))
+		rr := httptest.NewRecorder()
+		h.srv.ServeHTTP(rr, req)
+		require.Less(t, rr.Code, 300, "%s: %s", up.path, rr.Body.String())
+	}
 
 	key, err := h.authStore.GetByHash(ctx, auth.HashToken(h.apiKey))
 	require.NoError(t, err)
@@ -329,6 +347,10 @@ type parityEnv struct {
 	cred  map[string]func(*http.Request)
 	owner map[string]uuid.UUID // the account a caller's credential is of
 	spent parityTiming
+	disk  *parityDisk
+	// diskRows is every row that changed the attachments directory, and was put
+	// back: the rows whose effects a savepoint cannot take back (R.15 lists them).
+	diskRows []string
 }
 
 // newParityEnv builds the harness, the fixture and the 43 credentials. It is the
@@ -344,6 +366,7 @@ func newParityEnv(t *testing.T) (*parityEnv, func()) {
 	for _, c := range parityCallers() {
 		e.cred[c.ID] = e.mint(c)
 	}
+	e.disk = snapshotParityDisk(t, h.attachDir)
 	return e, func() { slog.SetDefault(prev); cleanup() }
 }
 
@@ -390,7 +413,7 @@ func (e *parityEnv) mint(c parityCaller) func(*http.Request) {
 	case "stale_session":
 		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: true, ProvedAt: staleProof()})
 	case "half_session":
-		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: false})
+		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: false, PendingUntil: auth.PendingDeadline(time.Now(), true)})
 	case "key":
 		return apiKey(e.keyFor(owner, c.Role, c.Scopes))
 	case "oauth":
@@ -488,6 +511,11 @@ func (e *parityEnv) savepointed(fn func()) {
 	fn()
 }
 
+// undoDisk puts the attachments directory back as the fixture left it and says
+// whether it had to. What a route writes there is not in the transaction: the
+// logo is a file, and so is an upload.
+func (e *parityEnv) undoDisk() bool { return e.disk.restore(e.t) }
+
 func (e *parityEnv) exec(stmt string) {
 	e.t.Helper()
 	_, err := e.h.tx.ExecContext(context.Background(), stmt)
@@ -503,6 +531,9 @@ func (e *parityEnv) row(c parityCaller, key, profile string) (parityRow, parityR
 	}
 	var res parityResult
 	e.savepointed(func() { res = e.send(c, pr) })
+	if e.undoDisk() {
+		e.diskRows = append(e.diskRows, key)
+	}
 	e.spent.Rows++
 	class, _ := parityClassify(res.Status, res.Body)
 	return parityRow{Route: key, Caller: c.ID, Profile: profile, Class: class, Keys: parityKeys(res.ContentType, res.Body)}, res, true
@@ -564,4 +595,97 @@ func (e *parityEnv) rowCounts() map[string]int {
 		out[n] = c
 	}
 	return out
+}
+
+// ---- The attachments directory ----------------------------------------------
+
+// parityDisk is the attachments directory as the fixture left it: every path with
+// its size and modification time, and the bytes of every file, so that what a row
+// changes there can be put back. The directory is small (a logo, the fixture's
+// attachment), so a walk a row costs about what a statement does.
+type parityDisk struct {
+	root  string
+	state map[string]parityDiskEntry
+	bytes map[string][]byte
+}
+
+type parityDiskEntry struct {
+	dir  bool
+	size int64
+	mod  int64
+}
+
+func snapshotParityDisk(t *testing.T, root string) *parityDisk {
+	t.Helper()
+	d := &parityDisk{root: root, bytes: map[string][]byte{}}
+	d.state = d.read(t)
+	for p, ent := range d.state {
+		if !ent.dir {
+			b, err := os.ReadFile(filepath.Join(root, p))
+			require.NoError(t, err)
+			d.bytes[p] = b
+		}
+	}
+	return d
+}
+
+func (d *parityDisk) read(t *testing.T) map[string]parityDiskEntry {
+	t.Helper()
+	out := map[string]parityDiskEntry{}
+	require.NoError(t, filepath.WalkDir(d.root, func(path string, de fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(d.root, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		info, err := de.Info()
+		if err != nil {
+			return err
+		}
+		ent := parityDiskEntry{dir: de.IsDir(), size: info.Size(), mod: info.ModTime().UnixNano()}
+		if ent.dir {
+			ent = parityDiskEntry{dir: true} // a directory's size and time move with what is in it
+		}
+		out[rel] = ent
+		return nil
+	}))
+	return out
+}
+
+// restore undoes any difference from the snapshot and reports whether there was one.
+func (d *parityDisk) restore(t *testing.T) bool {
+	t.Helper()
+	now := d.read(t)
+	changed := false
+	for p, ent := range now {
+		if want, ok := d.state[p]; !ok || want.dir != ent.dir {
+			require.NoError(t, os.RemoveAll(filepath.Join(d.root, p)))
+			changed = true
+		}
+	}
+	// Directories first, so a file has somewhere to go.
+	paths := make([]string, 0, len(d.state))
+	for p := range d.state {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		want := d.state[p]
+		full := filepath.Join(d.root, p)
+		if got, ok := now[p]; ok && got == want {
+			continue
+		}
+		changed = true
+		if want.dir {
+			require.NoError(t, os.MkdirAll(full, 0o755))
+			continue
+		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, d.bytes[p], 0o644))
+		when := time.Unix(0, want.mod)
+		require.NoError(t, os.Chtimes(full, when, when))
+	}
+	return changed
 }

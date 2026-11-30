@@ -2,8 +2,10 @@ package server_test
 
 import (
 	"bytes"
+	"image"
+	"image/png"
 	"mime/multipart"
-	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/google/uuid"
@@ -44,8 +46,25 @@ type parityBody struct {
 }
 
 // harnessSkips is every key the matrix does not send, and why. Nothing is skipped
-// without a line here (DESIGN H5.4: never silently).
-var harnessSkips = map[string]string{}
+// without a line here (DESIGN H5.4: never silently), and TestParityHarness_EverySkipIsAKeyWithAReason
+// holds each to a real key. Each is a route whose answer in this harness is a 5xx
+// that says "not available", which the golden refuses by rule (H5.2: a 5xx row
+// fails); none is a fault of the route.
+var harnessSkips = map[string]string{
+	"GET /api/v1/auth/oidc/login":                                 sso,
+	"GET /api/v1/auth/oidc/callback":                              sso,
+	"GET /api/v1/auth/saml/login":                                 sso,
+	"POST /api/v1/auth/saml/acs":                                  sso,
+	"GET /api/v1/auth/saml/complete":                              sso,
+	"GET /api/v1/auth/saml/metadata":                              sso,
+	"POST /api/v1/auth/forgot-password":                           "answers 503 email_not_configured: the harness has no SMTP, and a configured one would make /admin/email-templates/{name}/test dial it",
+	"POST /api/v1/admin/email-templates/{name}/test":              "answers 503 email_not_configured: the harness has no SMTP (a mail sent is not a thing a savepoint can take back)",
+	"POST /api/v1/tickets/{id}/attachments/{attachId}/reputation": "answers 503 reputation_unavailable: no lookup service is configured, and a configured one is a call to the network",
+	"POST /api/v1/admin/plugins":                                  "answers 501 not_implemented: WASM plugin upload is not built",
+	"DELETE /api/v1/admin/plugins/{id}":                           "answers 501 not_implemented: plugin uninstall is not built",
+}
+
+const sso = "answers 503 oidc_not_configured or saml_not_configured: no identity provider is wired in the harness (the answer with one, 302, is pinned by handler_oidc_test.go and handler_passkey_required_sso_test.go; R.15 says what step 2 adds)"
 
 // parityBodies is the body or query a key is sent. A key with no entry is sent
 // with none.
@@ -163,7 +182,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 		return parityBody{Body: newTicket(fx, map[string]any{"reporter_user_id": idStr(fx.reqID)})}
 	},
 	"POST /api/v1/tickets#on_behalf_email": func(fx *parityFixture) parityBody {
-		return parityBody{Body: newTicket(fx, map[string]any{"reporter_email": "otherperson@test.local"})}
+		return parityBody{Body: newTicket(fx, map[string]any{"reporter_email": "otherperson@test.local", "guest_name": canaryPerson})}
 	},
 	"POST /api/v1/tickets#phone": func(fx *parityFixture) parityBody {
 		return parityBody{Body: newTicket(fx, map[string]any{"source_channel": "phone", "reporter_user_id": idStr(fx.reqID)})}
@@ -238,7 +257,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/admin/categories":       func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"name": "Parity category"}} },
 	"PATCH /api/v1/admin/categories/{id}": func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"name": "Renamed"}} },
 	"POST /api/v1/admin/categories/{id}/fields": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"field_def_id": idStr(fx.typeField.ID)}}
+		return parityBody{Body: map[string]any{"field_def_id": idStr(fx.spare.ID)}}
 	},
 	"PATCH /api/v1/admin/categories/{id}/fields/{assignmentId}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"required_on_new": true}}
@@ -250,7 +269,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 		return parityBody{Body: map[string]any{"name": "Renamed"}}
 	},
 	"POST /api/v1/admin/categories/{id}/types/{typeId}/fields": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"field_def_id": idStr(fx.catFld.ID)}}
+		return parityBody{Body: map[string]any{"field_def_id": idStr(fx.spare.ID)}}
 	},
 	"PATCH /api/v1/admin/categories/{id}/types/{typeId}/fields/{assignmentId}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"required_on_new": true}}
@@ -262,7 +281,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 		return parityBody{Body: map[string]any{"name": "Renamed"}}
 	},
 	"POST /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"field_def_id": idStr(fx.catFld.ID)}}
+		return parityBody{Body: map[string]any{"field_def_id": idStr(fx.spare.ID)}}
 	},
 	"PATCH /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields/{assignmentId}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"required_on_new": true}}
@@ -369,7 +388,19 @@ func parityFileAs(field, name string) parityBody {
 	if err != nil {
 		panic(err) // a bytes.Buffer does not fail
 	}
-	_, _ = fw.Write([]byte("parity upload"))
+	content := []byte("parity upload")
+	if strings.HasSuffix(name, ".png") {
+		var img bytes.Buffer
+		side := 8
+		if strings.HasPrefix(name, "icon") {
+			side = 512 // the icon must be at least 512 square
+		}
+		if err := png.Encode(&img, image.NewRGBA(image.Rect(0, 0, side, side))); err != nil {
+			panic(err)
+		}
+		content = img.Bytes()
+	}
+	_, _ = fw.Write(content)
 	_ = mw.Close()
 	return parityBody{Raw: buf.Bytes(), ContentType: mw.FormDataContentType()}
 }
@@ -380,6 +411,11 @@ func parityRequest(key string, c parityCaller, fx *parityFixture) (parityReq, bo
 	if _, skipped := harnessSkips[key]; skipped {
 		return parityReq{}, false
 	}
+	return parityBuild(key, c, fx), true
+}
+
+// parityBuild is the request of a key, skipped or not.
+func parityBuild(key string, c parityCaller, fx *parityFixture) parityReq {
 	route, variant := capability.SplitKey(key)
 	method, path, _ := strings.Cut(route, " ")
 	segs := strings.Split(path, "/")
@@ -404,7 +440,7 @@ func parityRequest(key string, c parityCaller, fx *parityFixture) (parityReq, bo
 	if query != "" {
 		pr.Path += "?" + query
 	}
-	return pr, true
+	return pr
 }
 
 // parityTicket is the ticket a caller is sent to on a /tickets/{id} route: the
@@ -445,7 +481,10 @@ func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) st
 	case "tagId":
 		return idStr(fx.tag)
 	case "userId":
-		return idStr(fx.reqID)
+		if strings.Contains(route, "/groups/") {
+			return idStr(fx.staffID) // a member of the group
+		}
+		return idStr(fx.adminID) // an account that may follow a ticket
 	case "credId", "delivery":
 		return "00000000-0000-4000-8000-0000000000c1"
 	case "name":
@@ -482,4 +521,12 @@ func parityParam(prev, name, route string, c parityCaller, fx *parityFixture) st
 	return "00000000-0000-4000-8000-0000000000c2" // plugins, passkeys: nothing of the fixture's
 }
 
-var _ = http.MethodGet
+// parityRouteKeys is every RouteCaps key, sorted: the rows of a caller's cross product.
+func parityRouteKeys() []string {
+	keys := make([]string, 0, len(capability.RouteCaps))
+	for k := range capability.RouteCaps {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

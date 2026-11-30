@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -90,9 +91,10 @@ func TestParityHarness_EveryCallerIsWhoItSaysItIs(t *testing.T) {
 				require.Equal(t, http.StatusUnauthorized, res.Status, "%s: %s", c.ID, res.Body)
 				return
 			case "half_session":
-				// An administrator who owes the second factor is a requester to the viewer
-				// and is asked for it by the router.
-				require.NotEqual(t, http.StatusOK, res.Status, "%s: %s", c.ID, res.Body)
+				// An administrator who owes the second factor is known to the server (a
+				// session that does not exist would be 401) and is asked for it.
+				require.Equal(t, http.StatusForbidden, res.Status, "%s: %s", c.ID, res.Body)
+				require.Equal(t, "mfa_required", parityErrorCode(res.Body), "%s", res.Body)
 				return
 			}
 			require.Equal(t, http.StatusOK, res.Status, "%s: %s", c.ID, res.Body)
@@ -260,4 +262,84 @@ func mustCaller(t *testing.T, id string) parityCaller {
 	c, ok := parityCallerByID(id)
 	require.True(t, ok, "no caller %s", id)
 	return c
+}
+
+// The logo is a file and so is an upload: a savepoint takes back neither. The
+// runner puts the attachments directory back after every row, and says which rows
+// had to be put back (R.15 lists them).
+func TestParityHarness_WhatARouteWritesToDiskIsPutBack(t *testing.T) {
+	e, cleanup := newParityEnv(t)
+	defer cleanup()
+	admin, staff, anon := mustCaller(t, "admin"), mustCaller(t, "staff"), mustCaller(t, "anon")
+
+	row, _, _ := e.row(anon, "GET /api/v1/logo", "base")
+	require.Equal(t, "2xx", row.Class, "the fixture uploaded a logo")
+	require.Empty(t, e.diskRows, "a read changes nothing on disk")
+
+	row, _, _ = e.row(admin, "DELETE /api/v1/admin/settings/logo", "base")
+	require.Equal(t, "2xx", row.Class)
+	row, _, _ = e.row(anon, "GET /api/v1/logo", "base")
+	require.Equal(t, "2xx", row.Class, "the logo the last row deleted is back")
+
+	row, _, _ = e.row(staff, "POST /api/v1/tickets/{id}/attachments", "base")
+	require.Equal(t, "2xx", row.Class)
+	require.Equal(t, e.disk.state, e.disk.read(t), "the upload's file is gone")
+	require.Equal(t, []string{"DELETE /api/v1/admin/settings/logo", "POST /api/v1/tickets/{id}/attachments"}, e.diskRows,
+		"the rows that wrote outside the transaction are listed")
+}
+
+// Nothing a route does is left in any table when the whole cross product of a
+// caller has run, whatever that caller is: the runner is held to every table, not
+// to the few a hand-picked list of rows touches.
+func TestParityHarness_ANormalRunLeavesEveryTableAsItWas(t *testing.T) {
+	e, cleanup := newParityEnv(t)
+	defer cleanup()
+	before := e.rowCounts()
+	for _, id := range []string{"staff", "admin", "req", "anon"} {
+		c := mustCaller(t, id)
+		for _, key := range parityRouteKeys() {
+			e.row(c, key, "base")
+		}
+	}
+	require.Equal(t, before, e.rowCounts())
+	require.Equal(t, e.disk.state, e.disk.read(t))
+}
+
+// Nothing is skipped without a line saying why, and a line that says "answers
+// 5xx" is true: a skip that hid a route that works would hide its leaks too.
+func TestParityHarness_EverySkipIsARealKeyThatAnswers5xx(t *testing.T) {
+	e, cleanup := newParityEnv(t)
+	defer cleanup()
+	admin := mustCaller(t, "admin")
+	for key, why := range harnessSkips {
+		t.Run(key, func(t *testing.T) {
+			_, real := capability.RouteCaps[key]
+			require.True(t, real, "%s is not a RouteCaps key", key)
+			require.NotEmpty(t, why)
+			var res parityResult
+			e.savepointed(func() { res = e.send(admin, parityBuild(key, admin, e.fx)) })
+			require.GreaterOrEqual(t, res.Status, 500, "%s answers %d, not a 5xx: %s", key, res.Status, res.Body)
+		})
+	}
+	// And the rows that run are the others: every key not in the table has a request.
+	for _, key := range parityRouteKeys() {
+		_, skipped := harnessSkips[key]
+		_, ok := parityRequest(key, admin, e.fx)
+		require.Equal(t, !skipped, ok, key)
+	}
+}
+
+// The one class H5.2 does not list: with an identity provider wired the login
+// routes answer a redirect, which the golden spells 3xx. The harness wires none
+// (harnessSkips), so this is the only place the class is seen on a real answer.
+func TestParityHarness_ALoginRouteWithAnIdentityProviderIsA3xx(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	res := oh.rawGet(t, "/api/v1/auth/oidc/login", nil)
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	class, ok := parityClassify(res.StatusCode, body)
+	require.Equal(t, http.StatusFound, res.StatusCode)
+	require.Equal(t, "3xx", class)
+	require.True(t, ok)
 }
