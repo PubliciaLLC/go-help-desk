@@ -92,4 +92,24 @@ const (
 
 	MCPUse       Cap = "mcp.use"
 	MCPToolsList Cap = "mcp.tools.list"
+
+	// Routes the first table of DESIGN's capability section has no row for (H-a).
+	PublicSite       Cap = "public.site"
+	SetupStatus      Cap = "setup.status"
+	SetupRun         Cap = "setup.run"
+	AuthSignIn       Cap = "auth.sign_in"
+	AuthSignOut      Cap = "auth.sign_out"
+	AuthSecondFactor Cap = "auth.second_factor"
+	AuthOAuthToken   Cap = "auth.oauth_token"
+	GroupsList       Cap = "groups.list"
+	GuestResend      Cap = "guest.resend"
+	// TagsList is GET /tags: the list a staff member picks a tag from. It is not
+	// ticket.tags, whose staff cell is the object check (a ticket in reach); this
+	// route has no ticket.
+	TagsList Cap = "tags.list"
+	// AdminAudit is GET /admin/audit, and AdminOtherSession the administration
+	// routes that have no machine door and no row of their own: admin.other says
+	// yes to an administrator, which a session-only route must not.
+	AdminAudit        Cap = "admin.audit"
+	AdminOtherSession Cap = "admin.other.session"
 )

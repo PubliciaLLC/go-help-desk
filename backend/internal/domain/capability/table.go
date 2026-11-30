@@ -224,6 +224,34 @@ func buildTable() map[Cap][6]Rule {
 			no, no, no, no, no, sess),
 		AdminOther: row("", adminConsole, no, no, no, no, no, y),
 
+		// ---- routes with no row of their own in DESIGN's first table. A public
+		// route does not look at who is calling, so its cells say the same to every
+		// persona; the second-factor routes are for the half-signed-in session,
+		// whose viewer is a requester.
+		PublicSite: row("", "the instance's name, logo and icons are public and read by a page before anybody signs in; no MCP tool",
+			y, y, y, y, y, y),
+		SetupStatus: row("", "whether the first administrator exists is public, so the setup screen can choose itself; no MCP tool",
+			y, y, y, y, y, y),
+		SetupRun: row("", "creating the first administrator answers 409 once any user exists: an object-state check, not a setting, and the same for every caller; no MCP tool",
+			y, y, y, y, y, y),
+		AuthSignIn: row("", "signing in, resetting a password, signing up and the single sign-on exchanges are for a person with no session yet; no MCP tool",
+			y, y, y, y, y, y),
+		AuthSignOut: row("", "ending a session asks for no credential: with none, there is nothing to end; no MCP tool",
+			y, y, y, y, y, y),
+		AuthSecondFactor: row("", "the second-factor step belongs to the half-signed-in session (its viewer is a requester) and is a person's act, so a machine credential is refused; no MCP tool",
+			no, no, sess, sess, sess, sess),
+		AuthOAuthToken: row("", "the OAuth client authenticates in the body of the token request; the route reads no other credential; no MCP tool",
+			y, y, y, y, y, y),
+		GroupsList: row("", "the assignee picker's list of groups (groups:read for a machine credential); a staff web screen, no MCP tool",
+			no, no, no, no, y, y),
+		GuestResend: row("", "answers 404 while guest submission is off, and the same for every caller; no MCP tool",
+			set(guestSubmission), set(guestSubmission), set(guestSubmission), set(guestSubmission), set(guestSubmission), set(guestSubmission)),
+		TagsList: row("", "the list a staff member picks a tag from; it has no ticket, so no object check applies; no MCP tool",
+			no, no, no, no, y, y),
+		AdminAudit: row("", adminConsole, no, no, no, no, no, y),
+		AdminOtherSession: row("", "an administration action or read with no machine door (the route denies machine credentials): email templates, field-definition usage, group membership and scope writes, plugin installs, a user's passkey list; no MCP tool",
+			no, no, no, no, no, sess),
+
 		// ---- MCP itself
 		MCPUse:       row("all", "the MCP endpoint answers 404 when mcp_enabled is off", no, no, set(mcpEnabled), set(mcpEnabled), set(mcpEnabled), set(mcpEnabled)),
 		MCPToolsList: row("tools/list", "", no, no, y, y, y, y),

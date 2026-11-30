@@ -516,3 +516,45 @@ func TestCapability_LinksWriteIsInScopeForStaff(t *testing.T) {
 		require.Equal(t, capability.Refused, r.Cell, p.String())
 	}
 }
+
+// The routes that H5.1's first table has no row for (28 of the router's 199) get
+// theirs: one capability per kind of route, with the cells the contract gives
+// them. A public route does not look at who is calling, so its cells say the
+// same for everybody.
+func TestCapability_RowsForTheRoutesWithNone(t *testing.T) {
+	all := func(c capability.Cell) [6]capability.Cell { return [6]capability.Cell{c, c, c, c, c, c} }
+	cases := []struct {
+		c     capability.Cap
+		cells [6]capability.Cell // anonymous, guest, requester, cc, staff, admin
+		gate  string             // on every reachable cell
+		why   string             // a word the reason must contain
+	}{
+		{capability.PublicSite, all(capability.Yes), "", ""},
+		{capability.SetupStatus, all(capability.Yes), "", ""},
+		{capability.SetupRun, all(capability.Yes), "", "409"},
+		{capability.AuthSignIn, all(capability.Yes), "", ""},
+		{capability.AuthSignOut, all(capability.Yes), "", ""},
+		{capability.AuthSecondFactor, [6]capability.Cell{capability.Refused, capability.Refused, capability.SessionOnly, capability.SessionOnly, capability.SessionOnly, capability.SessionOnly}, "", "half"},
+		{capability.AuthOAuthToken, all(capability.Yes), "", ""},
+		{capability.GroupsList, [6]capability.Cell{capability.Refused, capability.Refused, capability.Refused, capability.Refused, capability.Yes, capability.Yes}, "", ""},
+		{capability.GuestResend, all(capability.Gated), "guest_submission_enabled", "404"},
+		{capability.TagsList, [6]capability.Cell{capability.Refused, capability.Refused, capability.Refused, capability.Refused, capability.Yes, capability.Yes}, "", "no ticket"},
+		{capability.AdminAudit, [6]capability.Cell{capability.Refused, capability.Refused, capability.Refused, capability.Refused, capability.Refused, capability.Yes}, "", ""},
+		{capability.AdminOtherSession, [6]capability.Cell{capability.Refused, capability.Refused, capability.Refused, capability.Refused, capability.Refused, capability.SessionOnly}, "", "machine"},
+	}
+	for _, tc := range cases {
+		for i, p := range personas {
+			r, ok := capability.Lookup(tc.c, p)
+			require.True(t, ok, "%s is a row", tc.c)
+			require.Equal(t, tc.cells[i], r.Cell, "%s / %s", tc.c, p)
+			if reachable(r.Cell) {
+				require.Equal(t, tc.gate, r.Gate, "%s / %s", tc.c, p)
+				require.Empty(t, r.MCP, "%s / %s: none of these has a tool", tc.c, p)
+				if i >= int(capability.Requester) || r.Gate != "" {
+					require.NotEmpty(t, r.Why, "%s / %s", tc.c, p)
+					require.Contains(t, r.Why, tc.why, "%s / %s", tc.c, p)
+				}
+			}
+		}
+	}
+}
