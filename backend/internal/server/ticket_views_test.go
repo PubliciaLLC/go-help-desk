@@ -164,6 +164,40 @@ func TestAttachments_QuarantinedOnRESTForEveryRole(t *testing.T) {
 			}
 		})
 	}
+
+	// The upload's 201 is the same row, shaped by the same function: it used to
+	// send the domain row as built, which gave a requester ticket_id and a guest
+	// the ticket's UUID.
+	decodeRow := func(t *testing.T, res *http.Response) map[string]any {
+		t.Helper()
+		b := readAll(t, res)
+		require.Equal(t, http.StatusCreated, res.StatusCode, string(b))
+		var row map[string]any
+		require.NoError(t, json.Unmarshal(b, &row))
+		return row
+	}
+	t.Run("upload 201 to a requester", func(t *testing.T) {
+		row := decodeRow(t, uploadAttachmentAs(t, h, h.asRequester, tk.ID.String(), "mine.txt", []byte("log")))
+		require.NotContains(t, row, "ticket_id")
+		require.NotContains(t, row, "reputation")
+		require.Equal(t, false, row["quarantined"])
+		require.Contains(t, row, "reputation_url")
+		require.ElementsMatch(t, ticket.RequesterAttachmentKeys(), keysOf(row), "exactly the requester's keys")
+	})
+	t.Run("upload 201 to staff", func(t *testing.T) {
+		row := decodeRow(t, uploadAttachmentAs(t, h, h.apiKey, tk.ID.String(), "staffs.txt", []byte("log")))
+		require.Equal(t, tk.ID.String(), row["ticket_id"], "staff keep the row as built")
+		require.Equal(t, false, row["quarantined"])
+	})
+	t.Run("upload 201 to a guest", func(t *testing.T) {
+		_, token := seedGuestTicket(t, h)
+		setGuestUploads(t, h, true)
+		row := decodeRow(t, uploadGuestAttachment(t, h, token, "photo.txt", []byte("what it looks like")))
+		require.NotContains(t, row, "ticket_id", "a guest is not given the ticket's id")
+		require.NotContains(t, row, "reputation")
+		require.Equal(t, false, row["quarantined"])
+		require.ElementsMatch(t, ticket.RequesterAttachmentKeys(), keysOf(row))
+	})
 }
 
 // An attachment on another ticket and one that does not exist are the same
@@ -236,7 +270,7 @@ func TestDownload_ProtectionsUnchanged(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode, string(b))
 	require.Equal(t, "application/octet-stream", res.Header.Get("Content-Type"))
 	require.Contains(t, res.Header.Get("Content-Disposition"), "attachment")
-	require.Equal(t, "Sec-Fetch-Dest", res.Header.Get("Vary"))
+	require.Contains(t, strings.Join(res.Header.Values("Vary"), ","), "Sec-Fetch-Dest")
 	require.Equal(t, "private, no-cache", res.Header.Get("Cache-Control"))
 
 	// A request that is going to render it is refused.

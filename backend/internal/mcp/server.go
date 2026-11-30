@@ -188,6 +188,27 @@ func (s *Server) visible(ctx context.Context, t ticket.Ticket) bool {
 	return err == nil && ok
 }
 
+// linkEndVisible is the question ticket.LinksFor asks about the other end of a
+// link: may this caller open it. The ticket itself is always yes (the caller
+// already holds it); an end that is not there is no. A fault, reading the end or
+// deciding, is returned and never read as "no": an outage must not look like a
+// ticket with fewer links, which is how REST answers it too.
+func linkEndVisible(self uuid.UUID, load func(uuid.UUID) (ticket.Ticket, error), canView func(ticket.Ticket) (bool, error)) func(uuid.UUID) (bool, error) {
+	return func(id uuid.UUID) (bool, error) {
+		if id == self {
+			return true, nil
+		}
+		other, err := load(id)
+		if errors.Is(err, ticket.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return canView(other)
+	}
+}
+
 // notFoundFor produces the refusal used when the caller may not see a ticket.
 //
 // It reproduces the store's own not-found text (ticketstore.wrapNotFound)
@@ -831,19 +852,9 @@ func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest)
 		if err != nil {
 			return storeErr(ctx, "get ticket", err)
 		}
-		out.Links, err = ticket.LinksFor(vw, links, func(id uuid.UUID) (bool, error) {
-			if id == t.ID {
-				return true, nil
-			}
-			other, err := s.tickets.GetByID(ctx, id)
-			if errors.Is(err, ticket.ErrNotFound) {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
-			return s.visible(ctx, other), nil
-		})
+		out.Links, err = ticket.LinksFor(vw, links, linkEndVisible(t.ID,
+			func(id uuid.UUID) (ticket.Ticket, error) { return s.tickets.GetByID(ctx, id) },
+			func(other ticket.Ticket) (bool, error) { return s.authz.CanViewTicket(ctx, actorFrom(ctx), other) }))
 		if err != nil {
 			return storeErr(ctx, "get ticket", err)
 		}

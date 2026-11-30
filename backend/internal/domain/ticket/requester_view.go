@@ -281,7 +281,7 @@ func RepliesFor(v viewer.Viewer, replies []Reply) any {
 	}
 	out := make([]any, 0, len(visible))
 	for _, r := range visible {
-		out = append(out, shapeReply(v, r))
+		out = append(out, replyView(v, r))
 	}
 	return out
 }
@@ -295,10 +295,10 @@ func ReplyFor(v viewer.Viewer, r Reply) any {
 	if v.IsStaff() {
 		return r
 	}
-	return shapeReply(v, r)
+	return replyView(v, r)
 }
 
-func shapeReply(v viewer.Viewer, r Reply) any {
+func replyView(v viewer.Viewer, r Reply) any {
 	if v.Kind == viewer.Guest {
 		return guestReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, FromYou: r.AuthorID == nil}
 	}
@@ -357,6 +357,21 @@ func AttachmentsFor(v viewer.Viewer, atts []Attachment) any {
 	out, err := keepKeys(views, requesterAttachmentKeys)
 	if err != nil {
 		return []any{} // never the unfiltered rows
+	}
+	return out
+}
+
+// AttachmentFor is AttachmentsFor for one file, the answer to an upload: the
+// same keys, kept by the same list, so the 201 cannot carry one the list does
+// not. It fails closed to an empty object, never the unfiltered row.
+func AttachmentFor(v viewer.Viewer, a Attachment) any {
+	view := AttachmentView{Attachment: a, Quarantined: a.VirusName != nil}
+	if v.IsStaff() {
+		return view
+	}
+	out, err := keepKeys(view, requesterAttachmentKeys)
+	if err != nil {
+		return map[string]any{}
 	}
 	return out
 }

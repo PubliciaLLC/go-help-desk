@@ -1087,7 +1087,9 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	}
 
 	s.addReputationURL(r.Context(), &att)
-	JSON(w, http.StatusCreated, att)
+	// The viewer is the request's: the signed-in caller's, or the guest router's
+	// Guest viewer. The 201 is the list's row, not the domain row.
+	JSON(w, http.StatusCreated, ticket.AttachmentFor(authmw.GetViewer(r), att))
 }
 
 // GET /api/v1/tickets/{id}/attachments
