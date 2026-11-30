@@ -125,8 +125,14 @@ info:
     with no Origin header is not affected. A POST body on any MCP route is
     capped at 1 MiB (413, code request_too_large), and a POST to
     /mcp/message is processed only for the user and credential that opened
-    the stream for its sessionId (403, code forbidden, otherwise). See
-    docs/DESIGN.md, "MCP Interface". It is not described here.
+    the stream for its sessionId (403, code forbidden, otherwise). While the
+    administrator setting mcp_enabled is off, every MCP route answers 404 (code
+    not_found) to every caller, after the Origin check and before the
+    credential is looked at; REST is not affected. A caller may hold at most
+    five open streams on GET /mcp/sse (per user and credential, so a person's
+    session and each of their keys are counted apart); the sixth answers 429
+    (code too_many_streams). See docs/DESIGN.md, "MCP Interface" and "MCP
+    hardening". It is not described here.
   license:
     name: GNU Affero General Public License v3.0
     url: https://github.com/PubliciaLLC/go-help-desk/blob/main/LICENSE
@@ -4525,31 +4531,46 @@ paths:
       summary: Open a new ticket.
       description: |
         Creates a ticket and answers 201 with the new Ticket (the bare ticket,
-        not the TicketView). The tracking number uses the instance's ticket
-        prefix. The ticket is then routed like any new ticket: a group whose
-        category and type rules match takes it first, then the global group, then
-        the round-robin users if they are configured. The response body is the
-        ticket as created, before that routing and before custom fields are
-        written, so assignee_user_id and assignee_group_id are absent from it
-        even when routing assigned the ticket. Read the ticket again to see the
-        assignee. When a custom field value was not written, the body also has a
-        `warnings` array (see below); otherwise that key is absent.
+        not the TicketView), as the caller may read it. The tracking number uses
+        the instance's ticket prefix. The ticket is then routed like any new
+        ticket: a group whose category and type rules match takes it first, then
+        the global group, then the round-robin users if they are configured. The
+        response body is the ticket after that routing, so for staff and
+        administrators it carries assignee_user_id and assignee_group_id when
+        routing assigned the ticket. A reporting user's body carries neither key
+        (a requester is not shown who a ticket is assigned to). When anything the
+        caller sent was not applied, the body also has a `warnings` array (see
+        below); otherwise that key is absent.
         What the caller may set depends on the role.
         - Staff and administrators may set every field, including item_id and
           priority.
-        - A reporting user has priority ignored (priority becomes medium), must
-          file into an active category, and must use an active type when type_id
-          is sent. Their item_id is ignored too, unless an administrator has
-          turned on users_show_items (#711, off by default, upgrades
-          included): then it is validated like staff's (400 bad_request unless
-          it belongs to type_id, which must be sent, and is active). The answer
-          carries item_id for a requester only in that state.
+        - A reporting user must file into an active category, and must use an
+          active type when type_id is sent. A `priority` other than medium is not
+          applied (the ticket is filed at medium) and is listed in `warnings`
+          with the reason `not_offered`; so is a `type_id` while an administrator
+          has Types hidden from requesters, and an `item_id` unless an
+          administrator has turned on users_show_items (#711, off by default,
+          upgrades included). A priority of medium is not a warning. With
+          users_show_items on, item_id is validated like staff's (400 bad_request
+          unless it belongs to type_id, which must be sent, and is active). The
+          answer carries item_id for a requester only in that state.
         - Nobody, staff and administrators included, may file into an archived
           category, type or item (400 bad_request, for example "item_id is not
           an active item"). Staff could before; that exception is gone. A
-          reporting user's item_id is dropped before this check while
-          users_show_items is off, so the item refusal is then only ever seen
-          by staff and administrators.
+          reporting user's item_id is dropped (and reported) before this check
+          while users_show_items is off, so the item refusal is then only ever
+          seen by staff and administrators.
+        The checks run in this order, so the first thing wrong is the one named:
+        whether the caller may make this request at all (a reporting user
+        naming a reporter is 403 even with no subject); the channel
+        (source_channel); what is missing (subject, then category_id); a
+        credential with no user behind it (403 user_identity_required); the
+        classification, for every caller ("type_id does not belong to
+        category_id" when a type is not the category's; for a reporting user a
+        category that does not exist or is archived is "category_id is not an
+        active category"); then the custom fields. Text that is not valid (a NUL
+        byte, invalid UTF-8) is refused before a reporting user's
+        classification words.
         subject is required after trimming. description is optional. subject is
         limited to 500 bytes and description to 50,000 bytes. type_id must belong
         to category_id, and an item_id (staff, administrators, and a reporting user
@@ -4558,7 +4579,15 @@ paths:
         ticket exists, in one transaction, and never fail the request. An empty
         value means "no value" and is skipped without a word. Any other entry that
         is not written is listed in `warnings` in the 201 response, one entry per
-        key as it was sent, sorted by field_id, each with a reason:
+        key as it was sent, sorted by field_id, each with a reason. Every entry
+        has `field`, the member of the request it is about: `priority`,
+        `type_id` or `item_id` for a reporting user's value that was not applied
+        (always with the reason `not_offered` and no `field_id`; these come
+        first, in that order), and `custom_fields` for the custom field entries,
+        which also have `field_id`. A client that reads `field_id` on every
+        entry must allow for its absence. The custom field reasons are
+        `not_offered` (a reporting user sent a value for a field that is on the
+        ticket but is not one the new-ticket form offers them),
         `invalid_field_id` (the key is not a UUID), `duplicate_field_id` (two keys spell the
         same field id, for example in upper and lower case; neither is written and
         each is listed), `not_on_ticket` (the field is
@@ -4579,7 +4608,8 @@ paths:
         value must be one the field accepts, so a retired option, an option that does
         not exist or text in a number field is refused, not dropped; an empty value or
         spaces is no value. The message names each missing field. A reporting user's
-        item_id is dropped before the check. One window remains: a field made required
+        item_id is dropped before the check, and a reporting user is judged only
+        over the fields the form offers them. One window remains: a field made required
         between the check and the create lets that one ticket through without it.
         Follow-ups (POST /tickets/{id}/follow-up) are exempt from the required rule: they take no
         custom_fields. They carry their original's values (see that route), which usually satisfies it.
@@ -4595,11 +4625,19 @@ paths:
 
         Filing for someone else (staff and administrators only). The caller is
         the requester unless reporter_user_id or reporter_email is sent; send at
-        most one. reporter_user_id picks an existing account. reporter_email
-        types an address, which must be ASCII (400 otherwise): if it belongs to an account the ticket is filed for
-        that account, otherwise it is filed exactly like a guest ticket, so the
-        person is sent the guest link at that address. That needs guest
-        submission to be on (400 otherwise, because the link would not open).
+        most one. reporter_user_id picks an account the requester picker would
+        offer (not deleted, not disabled, not a service account); any other id
+        is 400 bad_request "reporter_user_id is not an account a ticket can be
+        filed for", one sentence whatever the reason. The caller's own id is
+        accepted: naming yourself is not filing for someone else. reporter_email
+        types an address, which must be ASCII (400 otherwise) and is matched
+        without regard to case: if it belongs to an active account the ticket is
+        filed for that account; otherwise (no account, a deleted or service
+        account, or a disabled account) it is filed exactly like a guest ticket,
+        so the person is sent the guest link at that address. That needs guest
+        submission to be on (400 otherwise, because the link would not open; the
+        answer is the same for a disabled account's address as for a stranger's).
+        Your own address files as yourself.
         guest_name is required with every reporter_email (400 without a
         non-blank one), whether or not the address has an account, so its
         absence says nothing about the address; it is ignored for an account.
@@ -4608,8 +4646,9 @@ paths:
         your ticket" email with a link to the ticket, through the notification
         outbox, unless it is the caller. Either way the caller, not the requester, is the
         actor in the ticket's history, its created audit entry and the created
-        event. A reporting user who sends either field gets 403 forbidden; the
-        field is never ignored. GET /users/lookup finds an account to pick, in a
+        event. A reporting user who sends either field gets 403 forbidden ("only
+        staff can file a ticket for someone else"), before anything else about
+        the request is judged; the field is never ignored. GET /users/lookup finds an account to pick, in a
         signed-in session only; a key sends reporter_email instead.
 
         Address limit (#290): every reporter_email that passes validation uses
@@ -4656,13 +4695,13 @@ paths:
                 category_id:
                   $ref: '#/components/schemas/Uuid'
                 type_id:
-                  description: Must belong to category_id. A reporting user may only use an active type.
+                  description: Must belong to category_id. A reporting user may only use an active type, and only while Types is shown to requesters (otherwise it is not applied and is listed in `warnings`).
                   $ref: '#/components/schemas/Uuid'
                 item_id:
-                  description: Ignored for a reporting user. Must belong to type_id.
+                  description: Must belong to type_id. A reporting user's is not applied, and is listed in `warnings`, unless users_show_items is on.
                   $ref: '#/components/schemas/Uuid'
                 priority:
-                  description: Ignored for a reporting user, who always gets medium. Defaults to medium when absent.
+                  description: A reporting user's is not applied unless it is medium (the ticket is filed at medium and a `warnings` entry says so). Defaults to medium when absent.
                   $ref: '#/components/schemas/Priority'
                 custom_fields:
                   description: Field id to value. Values are strings. Empty entries are skipped; other entries that are not written are listed in `warnings`.
@@ -4675,12 +4714,13 @@ paths:
                     reporter_user_id or reporter_email: the web app's "Phone call" choice. The channel is
                     otherwise recorded from how the request arrived (web for a session, api for an API key
                     or OAuth client) and cannot be set. Any other use is 400 and nothing is written: any
-                    value from an API key or OAuth client, any value other than "phone", and "phone" without
-                    reporter_user_id or reporter_email.
+                    value from an API key or OAuth client, any value other than "phone", "phone" without
+                    reporter_user_id or reporter_email, and "phone" naming yourself ("phone is for staff
+                    filing on someone's behalf").
                   type: string
                   enum: [phone]
                 reporter_user_id:
-                  description: Staff and administrators only. The existing account the ticket is for. Not with reporter_email. An id that is not a live account is 400.
+                  description: Staff and administrators only. The account the ticket is for. Not with reporter_email. An id the requester picker would not offer (nobody, deleted, disabled, a service account) is 400; your own id is accepted.
                   $ref: '#/components/schemas/Uuid'
                 reporter_email:
                   type: string
@@ -4693,7 +4733,7 @@ paths:
                   description: With reporter_email and no account behind it, the guest's phone. Optional.
       responses:
         '201':
-          description: The ticket as created, before routing assigned it, with `warnings` when a custom field value was dropped.
+          description: The ticket as created and routed, as the caller may read it (a requester's has no assignee keys), with `warnings` when anything the caller sent was not applied.
           content:
             application/json:
               schema:
@@ -4703,7 +4743,7 @@ paths:
                     properties:
                       warnings:
                         type: array
-                        description: Custom field values that were not written. Absent when nothing was dropped.
+                        description: Request members and custom field values that were not applied. Absent when nothing was dropped.
                         items:
                           $ref: '#/components/schemas/CustomFieldWarning'
         '400':
@@ -4719,7 +4759,8 @@ paths:
             category_id, and the domain's own checks (for example priority must
             be one of critical, high, medium, low, or subject is too long). For
             staff and administrators also: both reporter_user_id and
-            reporter_email were sent, reporter_user_id is not a live account,
+            reporter_email were sent, reporter_user_id is not an account a ticket
+            can be filed for,
             reporter_email is not a plain address (reporter_email: ...), or
             reporter_email has no account and guest submission is off, or
             guest_name is missing or blank with reporter_email. source_channel
@@ -15270,16 +15311,27 @@ components:
           description: False once the definition is deactivated.
         created_at: {type: string, format: date-time}
     CustomFieldWarning:
-      description: A custom field value that was sent with a new ticket and not written.
+      description: |
+        A part of a request that was not applied, said so rather than dropped. Used by the
+        create-ticket and reply answers (the name predates request members).
       type: object
-      required: [field_id, reason]
+      required: [field, reason]
       properties:
+        field:
+          type: string
+          description: |
+            The member of the request: priority, type_id, item_id, notify_customer or
+            custom_fields. The last is a custom field entry, which also has field_id.
+          enum: [priority, type_id, item_id, notify_customer, custom_fields]
         field_id:
           type: string
-          description: The key exactly as sent. A string because for invalid_field_id it is not a UUID.
+          description: |
+            A custom field entry only: the key exactly as sent. A string because for
+            invalid_field_id it is not a UUID. Absent from the entries for priority, type_id,
+            item_id and notify_customer.
         reason:
           type: string
-          enum: [invalid_field_id, duplicate_field_id, not_on_ticket, inactive, retired_option, not_an_option, not_a_number, too_long, not_saved]
+          enum: [not_offered, invalid_field_id, duplicate_field_id, not_on_ticket, inactive, retired_option, not_an_option, not_a_number, too_long, not_saved]
     CustomFieldPlaceNode:
       type: object
       required: [id, name, active]
