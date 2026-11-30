@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -91,27 +92,97 @@ func actorFrom(ctx context.Context) *authmw.Actor {
 // accepted and ignored, which is how a caller's "actor_user_id" read as honoured.
 func scoped(tool mcpgo.Tool, required auth.Scope, h toolHandler) toolHandler {
 	return func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-		a := actorFrom(ctx)
-		if a == nil {
-			return errResult(noActorMessage)
-		}
-		// Sessions are not scoped: a session is the person, and scopes exist to
-		// give a machine credential less than its owner.
-		if a.Machine && !auth.Allows(a.Scopes, required) {
-			return errResult("this credential does not carry the " + required.String() + " scope")
-		}
-		// Arguments that are not an object are not "none": a list tool would run
-		// with its defaults.
-		if raw := req.GetRawArguments(); raw != nil {
-			if _, isObject := raw.(map[string]any); !isObject {
-				return errResult("arguments must be an object")
-			}
-		}
-		if name := unknownArgument(tool, req.GetArguments()); name != "" {
-			return errResult(fmt.Sprintf("unknown argument: %q", cut(name, maxIdentifier)))
-		}
-		return h(ctx, req)
+		start := time.Now()
+		res, err := checked(ctx, req, tool, required, h)
+		logCall(ctx, tool, req, res, err, time.Since(start))
+		return res, err
 	}
+}
+
+// checked is what scoped runs around a tool handler: the checks, then the
+// handler. It is split out so that logCall sees every way a call can end,
+// including the refusals that return before the handler runs.
+func checked(ctx context.Context, req mcpgo.CallToolRequest, tool mcpgo.Tool, required auth.Scope, h toolHandler) (*mcpgo.CallToolResult, error) {
+	a := actorFrom(ctx)
+	if a == nil {
+		return errResult(noActorMessage)
+	}
+	// Sessions are not scoped: a session is the person, and scopes exist to
+	// give a machine credential less than its owner.
+	if a.Machine && !auth.Allows(a.Scopes, required) {
+		return errResult("this credential does not carry the " + required.String() + " scope")
+	}
+	// Arguments that are not an object are not "none": a list tool would run
+	// with its defaults.
+	if raw := req.GetRawArguments(); raw != nil {
+		if _, isObject := raw.(map[string]any); !isObject {
+			return errResult("arguments must be an object")
+		}
+	}
+	if name := unknownArgument(tool, req.GetArguments()); name != "" {
+		return errResult(fmt.Sprintf("unknown argument: %q", cut(name, maxIdentifier)))
+	}
+	return h(ctx, req)
+}
+
+// logCall writes the one line every tool call leaves: the tool, who called (the
+// account, what kind of viewer it is, and the credential it came in on), the
+// ticket the call named, how it ended and how long it took. Before it a refused
+// call left only "POST /mcp 200", the same as one that worked.
+//
+// outcome is "ok", "refused" (an answer that says no: a tool's own refusal and
+// the checks before it) or "error" (the handler returned a Go error). A fault
+// the server could not explain is a refusal here too, with its own line from
+// storeErr naming the operation.
+//
+// The only argument logged is the one that names the ticket, and only when it is
+// a string: it is the caller's text, up to the request's 1 MiB and of any JSON
+// type, so it is cut to maxIdentifier and anything else is not logged. The log
+// handler quotes the value, so a newline in it stays inside the one line. No
+// other argument, and none of a result, is logged.
+func logCall(ctx context.Context, tool mcpgo.Tool, req mcpgo.CallToolRequest, res *mcpgo.CallToolResult, err error, took time.Duration) {
+	outcome := "ok"
+	switch {
+	case err != nil:
+		outcome = "error"
+	case res == nil || res.IsError:
+		outcome = "refused"
+	}
+	var actorID string
+	if a := actorFrom(ctx); a != nil {
+		actorID = a.UserID.String()
+	}
+	v := viewerOf(ctx)
+	var credentialID string
+	if v.CredentialID != uuid.Nil {
+		credentialID = v.CredentialID.String()
+	}
+	slog.InfoContext(ctx, "mcp tool",
+		"tool", tool.Name,
+		"actor_id", actorID,
+		"kind", v.Kind.String(),
+		"credential", string(v.Credential),
+		"credential_id", credentialID,
+		"ticket", ticketArgument(tool, req),
+		"outcome", outcome,
+		"ms", took.Milliseconds(),
+	)
+}
+
+// ticketArgument is what the caller sent as the ticket this tool takes
+// (ticket_id, or id for get_ticket), when it is a string, cut to maxIdentifier;
+// otherwise "".
+func ticketArgument(tool mcpgo.Tool, req mcpgo.CallToolRequest) string {
+	for _, name := range []string{"ticket_id", "id"} {
+		if _, declared := tool.InputSchema.Properties[name]; !declared {
+			continue
+		}
+		if s, ok := req.GetArguments()[name].(string); ok {
+			return cut(s, maxIdentifier)
+		}
+		return ""
+	}
+	return ""
 }
 
 // cut is s, or its first n characters.
