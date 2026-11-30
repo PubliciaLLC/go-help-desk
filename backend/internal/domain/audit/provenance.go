@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"slices"
 
 	"github.com/google/uuid"
 )
@@ -24,6 +25,25 @@ const (
 	CredentialOAuthClient = "oauth_client"
 	CredentialOAuthToken  = "oauth_token" // an MCP connection's token
 )
+
+// Vias is the closed set of doors, as audit_log_via_check lists them. A test
+// holds it equal to migration 000075.
+func Vias() []string {
+	return []string{ViaWeb, ViaAPI, ViaMCP, ViaGuest, ViaSystem, ViaCLI}
+}
+
+// ValidVia reports whether s names a door: the one test for a value that came
+// from outside (a filter, a caller's override) before it is stored or searched.
+func ValidVia(s string) bool { return slices.Contains(Vias(), s) }
+
+// CredentialKinds is the closed set of credential kinds, as
+// audit_log_credential_kind_check lists them.
+func CredentialKinds() []string {
+	return []string{CredentialAPIKey, CredentialOAuthClient, CredentialOAuthToken}
+}
+
+// ValidCredentialKind reports whether s is a kind an entry can name.
+func ValidCredentialKind(s string) bool { return slices.Contains(CredentialKinds(), s) }
 
 // Provenance is where a write came from: the door, and the credential that
 // opened it. CredentialKind is "" and CredentialID the zero UUID when there is

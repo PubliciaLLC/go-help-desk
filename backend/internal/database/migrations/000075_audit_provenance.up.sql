@@ -22,5 +22,10 @@ ALTER TABLE audit_log
         CHECK ((credential_kind IS NULL) = (credential_id IS NULL));
 
 -- "Everything this key did", newest first.
+--
+-- Built inside the migration, not concurrently, as 000021 and 000068 built
+-- theirs (and a concurrent build cannot share a file with the ALTER above). The
+-- index is partial and every credential_id is NULL when it is built, so it finds
+-- nothing to index; the cost is one read of the table, before the server answers.
 CREATE INDEX audit_log_credential_idx ON audit_log (credential_id, created_at DESC)
     WHERE credential_id IS NOT NULL;

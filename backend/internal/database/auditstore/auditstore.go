@@ -74,12 +74,16 @@ func ProvenanceFromContext(ctx context.Context) (via, kind sql.NullString, crede
 }
 
 // provenanceColumns is p as the three columns hold it. A session has a door and
-// no credential: its kind is "" and is stored NULL. A kind without an id (or an
-// id without a kind) would break audit_log_credential_pair_check and lose the
-// entry it was meant to describe, so it is stored as no credential.
+// no credential: its kind is "" and is stored NULL. A value the CHECKs would
+// refuse is stored as NULL instead: audit writes run inside the business
+// transaction, so a refused entry would roll the change it describes back with
+// it. That is a door outside audit.Vias, a kind outside audit.CredentialKinds, a
+// kind without an id, or an id without a kind (the last two would break
+// audit_log_credential_pair_check): the door or the whole credential is dropped,
+// and the entry survives. Nothing is logged here: the store is not the boundary.
 func provenanceColumns(p audit.Provenance) (via, kind sql.NullString, credentialID uuid.NullUUID) {
-	via = sql.NullString{String: p.Via, Valid: p.Via != ""}
-	if p.CredentialKind == "" || p.CredentialID == uuid.Nil {
+	via = sql.NullString{String: p.Via, Valid: audit.ValidVia(p.Via)}
+	if !audit.ValidCredentialKind(p.CredentialKind) || p.CredentialID == uuid.Nil {
 		return via, sql.NullString{}, uuid.NullUUID{}
 	}
 	return via, sql.NullString{String: p.CredentialKind, Valid: true}, uuid.NullUUID{UUID: p.CredentialID, Valid: true}
