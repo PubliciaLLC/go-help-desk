@@ -5677,9 +5677,13 @@ paths:
       operationId: listLinks
       summary: List this ticket's links to other tickets.
       description: |
+        Staff and administrators only (second factor required). Links are staff
+        data (1.3.0): a reporting user gets 403 forbidden on a ticket they can see.
         Every link in which this ticket is the source or the target, in no
         guaranteed order. A link is directional: source_id is the ticket it starts
         from and target_id the ticket it points to. The id is a UUID or a tracking number.
+        With ticket scope enforcement on, a staff member is sent only the links
+        whose other end they may also see (the same rule as opening that ticket).
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -5692,7 +5696,7 @@ paths:
         - sessionCookie: []
         - apiKey: ['tickets:read']
         - oauthClient: ['tickets:read']
-      x-ghd-roles: [admin, staff, user]
+      x-ghd-roles: [admin, staff]
       x-ghd-mfa: true
       responses:
         '200':
@@ -5713,6 +5717,9 @@ paths:
       operationId: addLink
       summary: Link this ticket to another ticket.
       description: |
+        Staff and administrators only (second factor required). Links are staff
+        data (1.3.0): a reporting user gets 403 forbidden on a ticket they can see,
+        whatever they send (the refusal comes before the request is checked).
         Creates a directed link from this ticket (the source) to target_id. The
         link type is one of related_to, parent_child (the source is the parent),
         caused_by (the source was caused by the target) or duplicate_of. A new
@@ -5721,15 +5728,13 @@ paths:
         source is also resolved in the same transaction as a duplicate of the
         target. resolution_notes is used as the resolution note, and a blank one
         becomes "Duplicate of" followed by the target's tracking number. That
-        answers 200 with the source Ticket. Resolving needs staff or an
-        administrator, so a reporting user gets 403 forbidden.
+        answers 200 with the source Ticket.
         The target must be a ticket the caller can see. A target they cannot see,
         or one that does not exist, answers 404 not_found with the target's id in
         the message, the same as a missing ticket. A ticket cannot link to
         itself (400 cannot_link_self). The same source, target and type a second
-        time is 409 link_already_exists. A reporting user cannot link a Closed
-        ticket in either direction (409 ticket_closed). An OAuth client links as its
-        service user, and needs the tickets:write scope.
+        time is 409 link_already_exists. Staff may link a Closed ticket. An OAuth
+        client links as its service user, and needs the tickets:write scope.
         The path id is a UUID or a tracking number. target_id is required. Absent, it is the nil
         UUID, which answers 404 not_found.
         A ticket the caller may not see answers 404 not_found, the same answer as a
@@ -5744,7 +5749,7 @@ paths:
         - sessionCookie: []
         - apiKey: ['tickets:write']
         - oauthClient: ['tickets:write']
-      x-ghd-roles: [admin, staff, user]
+      x-ghd-roles: [admin, staff]
       x-ghd-mfa: true
       requestBody:
         required: true
@@ -5789,10 +5794,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware. Or, from the handler
+            Refused by the middleware, which includes `forbidden` ("insufficient
+            permissions") for a reporting user. Or, from the handler
             (application/json): `user_identity_required` for a credential with no
-            user behind it, or `forbidden` for a reporting user using
-            resolve_as_duplicate.
+            user behind it.
           content:
             application/json:
               schema:
@@ -5801,10 +5806,9 @@ paths:
           $ref: '#/components/responses/TicketNotFound'
         '409':
           description: |
-            `link_already_exists`: that link is already there. `ticket_closed`: a
-            reporting user is linking a Closed ticket, or resolve_as_duplicate is
-            applied to a Closed ticket and closed_reopen_policy does not allow the
-            caller's role to reopen it.
+            `link_already_exists`: that link is already there. `ticket_closed`:
+            resolve_as_duplicate is applied to a Closed ticket and
+            closed_reopen_policy does not allow the caller's role to reopen it.
           content:
             application/json:
               schema:
@@ -5830,11 +5834,12 @@ paths:
       operationId: removeLink
       summary: Remove a link from this ticket to another.
       description: |
+        Staff and administrators only (second factor required). Links are staff
+        data (1.3.0): a reporting user gets 403 forbidden on a ticket they can see.
         Deletes the link of type linkType that runs from this ticket to targetId.
         Direction matters: a link stored the other way round is not touched.
         Answers 204 with no body.
-        Staff and administrators only. A reporting user gets 403 forbidden on a
-        ticket they can see. The target must also be visible to the caller,
+        The target must also be visible to the caller,
         otherwise the answer is 404 not_found with the target's id in the message.
         A link that does not exist still answers 204 and announces nothing. A link
         that is removed raises ticket.unlinked on this ticket, in the same transaction,
@@ -5854,7 +5859,7 @@ paths:
         - sessionCookie: []
         - apiKey: ['tickets:write']
         - oauthClient: ['tickets:write']
-      x-ghd-roles: [admin, staff, user]
+      x-ghd-roles: [admin, staff]
       x-ghd-mfa: true
       responses:
         '204':
@@ -13406,12 +13411,13 @@ components:
         keys are absent when unset, never null.
         A reporting user (any role other than staff or administrator) receives
         only these keys: id, tracking_number, subject, description, description_format, status_id,
-        priority, category_id, type_id, item_id, created_at, resolved_at,
-        assignee_user_id and resolution_notes, except that item_id is sent only
+        priority, category_id, type_id, item_id, created_at, resolved_at
+        and resolution_notes, except that item_id is sent only
         while users_show_items is on (#711; off by default, so by default a
         reporting user receives no item_id, in a ticket, a list, the dashboard,
         the answer to creating or following up, or over MCP). Everything else here
-        (assignee_group_id, reporter_user_id, guest_email, guest_name,
+        (assignee_user_id and assignee_group_id, which say who holds the ticket and which a
+        reporting user has no route to turn into a name (1.3.0); reporter_user_id, guest_email, guest_name,
         guest_phone, closed_at, updated_at, pending_since, sla_paused_seconds,
         reopen_count, source_channel, has_quarantined_attachment) is for staff and administrators only. The same list applies to every
         response that carries a ticket, MCP included.

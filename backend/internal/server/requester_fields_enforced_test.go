@@ -32,6 +32,14 @@ import (
 type fieldRules struct {
 	never   map[string]bool
 	allowed map[string]bool // keys a ticket-shaped object may carry
+
+	// The objects around a ticket have lists of their own (1.3.0, H3): a
+	// reply-shaped object (it has a body_format) and an attachment-shaped one
+	// (it has a filename and a size) may carry only these. nil means the viewer
+	// is shown no such object, so the shape is not looked for.
+	reply, attachment map[string]bool
+	replyNever        map[string]bool
+	attachmentNever   map[string]bool
 }
 
 func requesterRules() fieldRules {
@@ -42,7 +50,17 @@ func requesterRules() fieldRules {
 	for _, k := range append(ticket.RequesterTicketKeys(), ticket.RequesterWrapperKeys()...) {
 		r.allowed[k] = true
 	}
+	r.reply, r.replyNever = asKeySet(ticket.RequesterReplyKeys()), asKeySet(ticket.RequesterNeverReplyKeys())
+	r.attachment, r.attachmentNever = asKeySet(ticket.RequesterAttachmentKeys()), asKeySet(ticket.RequesterNeverAttachmentKeys())
 	return r
+}
+
+func asKeySet(keys []string) map[string]bool {
+	m := map[string]bool{}
+	for _, k := range keys {
+		m[k] = true
+	}
+	return m
 }
 
 func guestRules() fieldRules {
@@ -51,6 +69,11 @@ func guestRules() fieldRules {
 	for _, k := range ticket.GuestTicketKeys() {
 		r.allowed[k] = true
 	}
+	// A guest's reply is {id, body, body_format, created_at, from_you}; no
+	// attachment is listed to a guest.
+	r.reply = map[string]bool{"id": true, "body": true, "body_format": true, "created_at": true, "from_you": true}
+	r.replyNever = asKeySet(ticket.RequesterNeverReplyKeys())
+	r.attachment, r.attachmentNever = nil, nil
 	return r
 }
 
@@ -61,7 +84,18 @@ func (r fieldRules) scan(t *testing.T, label string, v any) (sawTicket bool) {
 	switch x := v.(type) {
 	case map[string]any:
 		_, isTicket := x["tracking_number"]
+		_, isReply := x["body_format"]
+		_, isFile := x["filename"]
+		isFile = isFile && x["size_bytes"] != nil
 		for k, child := range x {
+			if isReply && r.reply != nil {
+				require.True(t, r.reply[k], "%s: a reply carries %q, which is not on its allowed list", label, k)
+				require.False(t, r.replyNever[k], "%s: a reply carries %q", label, k)
+			}
+			if isFile && r.attachment != nil {
+				require.True(t, r.attachment[k], "%s: an attachment carries %q, which is not on its allowed list", label, k)
+				require.False(t, r.attachmentNever[k], "%s: an attachment carries %q", label, k)
+			}
 			// updated_at and closed_at are ordinary names (a user has an updated_at
 			// too), so they are checked inside a ticket-shaped object only.
 			if r.never[k] && (isTicket || (k != "updated_at" && k != "closed_at")) {
@@ -131,16 +165,21 @@ func TestRequesterResponses_NoRouteLeaksAFieldOutsideTheAllowedList(t *testing.T
 	})
 	require.NoError(t, err)
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
-	require.NoError(t, h.ticketSvc.AddLink(ctx, tk.ID, other.ID, ticket.LinkRelatedTo, staff))
+	require.NoError(t, addLinkAs(h.ticketSvc, ctx, tk.ID, other.ID, ticket.LinkRelatedTo, staff))
 	newStatus := statusIDNamed(t, h, ticket.StatusNameNew)
 	_, err = h.ticketSvc.AddReply(ctx, tk.ID, "public answer", ticket.TextFormatPlain, false, true, "", staff, 7, newStatus)
 	require.NoError(t, err)
+	_, err = h.ticketSvc.AddReply(ctx, tk.ID, "staff only note", ticket.TextFormatPlain, true, false, "", staff, 7, newStatus)
+	require.NoError(t, err)
+	virus := "Eicar-Test-Signature"
+	addAttachmentRow(t, h, tk.ID, "held.zip", &virus, nil)
 
 	rules := requesterRules()
 	routes := h.srv.RoutesForTest()
 	require.Greater(t, len(routes), 100, "the walk found almost no routes, so it is not looking at the router")
 
 	called, sawTickets := 0, 0
+	sawReplies, sawFiles := false, false
 	byRoute := map[string]bool{}
 	for _, rt := range routes {
 		if !strings.HasPrefix(rt.Pattern, "/api/v1/") || strings.Contains(rt.Pattern, "*") ||
@@ -164,8 +203,9 @@ func TestRequesterResponses_NoRouteLeaksAFieldOutsideTheAllowedList(t *testing.T
 		res.Body.Close()
 		if rt.Method == http.MethodGet && rt.Pattern == "/api/v1/tickets/{id}/" {
 			// The one ticket a requester reads is exactly the allowed list plus the
-			// wrapper keys: nothing on it is missing (assignee_user_id is kept) and
-			// nothing else is there (no closed_at, no updated_at).
+			// wrapper keys: nothing on it is missing and nothing else is there (no
+			// closed_at, no updated_at, and since 1.3.0 no assignee_user_id: owner
+			// ruling Q4).
 			var got map[string]any
 			require.NoError(t, json.Unmarshal(b, &got))
 			keys := []string{}
@@ -176,11 +216,29 @@ func TestRequesterResponses_NoRouteLeaksAFieldOutsideTheAllowedList(t *testing.T
 			// item_id is the conditional key (#711): with Items not visible to
 			// the requester, which is the default, it is not sent.
 			require.ElementsMatch(t, []string{
-				"assignee_user_id", "category_id", "created_at", "description", "description_format", "id", "priority",
+				"category_id", "created_at", "description", "description_format", "id", "priority",
 				"resolution_notes", "resolved_at", "status_id", "subject", "tracking_number", "type_id",
 				"sla", "can_reopen",
 			}, keys)
 			require.NotContains(t, got, "item_id")
+		}
+		if rt.Method == http.MethodGet && rt.Pattern == "/api/v1/tickets/{id}/replies" {
+			// The conversation a requester reads: the public answer, never the
+			// note, each reply cut to its own list.
+			var rows []map[string]any
+			require.NoError(t, json.Unmarshal(b, &rows), string(b))
+			require.Len(t, rows, 1, string(b))
+			require.ElementsMatch(t, ticket.RequesterReplyKeys(), mapKeys(rows[0]))
+			sawReplies = true
+		}
+		if rt.Method == http.MethodGet && rt.Pattern == "/api/v1/tickets/{id}/attachments" {
+			var rows []map[string]any
+			require.NoError(t, json.Unmarshal(b, &rows), string(b))
+			require.Len(t, rows, 1, string(b))
+			require.Equal(t, true, rows[0]["quarantined"])
+			require.NotContains(t, rows[0], "reputation")
+			require.NotContains(t, rows[0], "ticket_id")
+			sawFiles = true
 		}
 		called++
 		if rules.scanBody(t, rt.Method+" "+rt.Pattern, b) {
@@ -189,12 +247,22 @@ func TestRequesterResponses_NoRouteLeaksAFieldOutsideTheAllowedList(t *testing.T
 		}
 	}
 	require.Greater(t, called, 60, "too few routes were called to mean anything")
+	require.True(t, sawReplies, "the replies route was not walked, so no reply was checked")
+	require.True(t, sawFiles, "the attachments route was not walked, so no attachment was checked")
 	// The routes known to return tickets were among those that did, so the scan
 	// was looking at real ticket bodies.
 	for _, want := range []string{"GET /api/v1/tickets/", "GET /api/v1/tickets/{id}/", "PATCH /api/v1/tickets/{id}/"} {
 		require.True(t, byRoute[want], "%s did not return a ticket-shaped body to the requester; got %v", want, byRoute)
 	}
 	require.GreaterOrEqual(t, sawTickets, 3)
+}
+
+func mapKeys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
 
 // The write routes that return a ticket on success need a body that succeeds.

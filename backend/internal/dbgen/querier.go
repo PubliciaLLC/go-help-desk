@@ -202,8 +202,6 @@ type Querier interface {
 	CountTicketsByCategory(ctx context.Context, categoryID uuid.UUID) (int64, error)
 	CountTicketsByItem(ctx context.Context, itemID uuid.NullUUID) (int64, error)
 	CountTicketsByStatus(ctx context.Context, statusID uuid.UUID) (int64, error)
-	CountTicketsByStatusForAssignee(ctx context.Context, arg CountTicketsByStatusForAssigneeParams) (int64, error)
-	CountTicketsByStatusForReporter(ctx context.Context, arg CountTicketsByStatusForReporterParams) (int64, error)
 	// A ticket that holds an item also holds that item's type, so this covers
 	// the type's items too.
 	CountTicketsByType(ctx context.Context, typeID uuid.NullUUID) (int64, error)
@@ -235,6 +233,16 @@ type Querier interface {
 	// third copy of the formula, after sla.ElapsedFrom and ListSLABreachCandidates;
 	// TestListFiltered_SLAAgreesWithStatusFor holds it to the first.
 	CountTicketsFiltered(ctx context.Context, arg CountTicketsFilteredParams) (int64, error)
+	// The counts a caller's status list is made of, one grouped statement each
+	// (ticket.Service.StatusesWithCounts). A status nobody holds has no row.
+	CountTicketsPerStatus(ctx context.Context) ([]CountTicketsPerStatusRow, error)
+	// By ASSIGNMENT, not by what the caller may see: a staff member is counted the
+	// tickets assigned to them or to a group they belong to, which under scope
+	// enforcement can be fewer than they may open. That is the rule (DESIGN,
+	// Statuses). The groups are read here, from group_members, so the count is one
+	// statement and the service needs no group lookup.
+	CountTicketsPerStatusForAssignee(ctx context.Context, userID uuid.UUID) ([]CountTicketsPerStatusForAssigneeRow, error)
+	CountTicketsPerStatusForReporter(ctx context.Context, reporterUserID uuid.NullUUID) ([]CountTicketsPerStatusForReporterRow, error)
 	CountUsers(ctx context.Context) (int64, error)
 	// Accounts that would have to reset their password once the grace period
 	// ends (#453): enabled, not an administrator (every administrator is exempt),

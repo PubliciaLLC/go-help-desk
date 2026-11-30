@@ -11,9 +11,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // Actor is the identity performing an operation. Both authenticated users and
@@ -2265,9 +2267,17 @@ func (s *Service) Resolve(ctx context.Context, ticketID uuid.UUID, notes string,
 // ResolveAsDuplicate creates a duplicate_of link and resolves the source ticket
 // in one atomic transaction. It combines the link creation with the resolution,
 // ensuring both succeed or both fail together.
-func (s *Service) ResolveAsDuplicate(ctx context.Context, sourceID, targetID uuid.UUID, notes string, actor Actor) (Ticket, error) {
+//
+// Links are staff data, so it refuses anybody else (ticket.links.write) before
+// it looks at the request. A requester is refused by the status rule first, with
+// the refusal they have always had (ErrForbidden); both are authorisation, and
+// both come before any validation.
+func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourceID, targetID uuid.UUID, notes string, actor Actor) (Ticket, error) {
 	if err := CanTransitionStatus(s.sys.resolved, actor.Role); err != nil {
 		return Ticket{}, fmt.Errorf("cannot resolve ticket: %w", err)
+	}
+	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
+		return Ticket{}, err
 	}
 	if sourceID == targetID {
 		return Ticket{}, fmt.Errorf("cannot resolve as duplicate: %w", ErrSelfLink)
@@ -2678,7 +2688,15 @@ func (s *Service) ListStatusHistory(ctx context.Context, ticketID uuid.UUID) ([]
 const ticketAuditCap = 500
 
 // AddLink creates a directed link between two tickets.
-func (s *Service) AddLink(ctx context.Context, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+//
+// Links are staff data (DESIGN, "Linked Tickets"): the service refuses anybody
+// but staff and administrators itself (ticket.links.write), so no second caller
+// gets round the route, and it does so first, before it validates the request:
+// a requester who sends a bad link type is told no, not what was wrong with it.
+func (s *Service) AddLink(ctx context.Context, v viewer.Viewer, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
+		return err
+	}
 	if sourceID == targetID {
 		return fmt.Errorf("cannot add link: %w", ErrSelfLink)
 	}
@@ -2688,16 +2706,13 @@ func (s *Service) AddLink(ctx context.Context, sourceID, targetID uuid.UUID, lt 
 	}
 
 	if err := s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
-		source, target, err := lockLinkPair(ctx, st, sourceID, targetID)
+		source, _, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
 			return err
 		}
-		// A link is written onto both tickets' threads, so a requester may
-		// not add one to or from a Closed ticket (#349). Staff may: linking a
-		// closed ticket is how a follow-up is tied to it.
-		if actor.Role == user.RoleUser && (source.StatusID == s.sys.closedID || target.StatusID == s.sys.closedID) {
-			return ErrClosed
-		}
+		// Staff may link a Closed ticket: it is how a follow-up is tied to it.
+		// (A requester may not link at all, so there is no closed-ticket rule
+		// for one: #349's check was unreachable once the service refused them.)
 		link := TicketLink{SourceTicketID: sourceID, TargetTicketID: targetID, LinkType: lt}
 		if err := st.CreateLink(ctx, link); err != nil {
 			return fmt.Errorf("creating link: %w", err)
@@ -2748,9 +2763,12 @@ func lockLinkPair(ctx context.Context, st Store, sourceID, targetID uuid.UUID) (
 //
 // actor is who removed it; a credential with no person behind it passes an
 // Actor with a nil UserID and the event names nobody. Removing a link that is
-// not there is a success and announces nothing. The route is staff-only; that
-// check is the handler's.
-func (s *Service) RemoveLink(ctx context.Context, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+// not there is a success and announces nothing. Links are staff data: the
+// service refuses anybody else itself, as AddLink does.
+func (s *Service) RemoveLink(ctx context.Context, v viewer.Viewer, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
+		return err
+	}
 	return s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
 		source, _, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
@@ -2952,6 +2970,32 @@ func (s *Service) ValidateCTI(ctx context.Context, id, categoryID uuid.UUID, typ
 	return s.refuseArchivedPick(ctx, categoryID, typeID, itemID, &current)
 }
 
+// CanonicalIdentifier is the one spelling of what a caller used to name a
+// ticket: a UUID in its canonical lower-case form, or a tracking number trimmed
+// and upper-cased. It is what a not-found answer says, so the answer for a
+// ticket the caller may not see can be the same words as for one that is not
+// there.
+func CanonicalIdentifier(ident string) string {
+	ident = strings.TrimSpace(ident)
+	if uid, err := uuid.Parse(ident); err == nil {
+		return uid.String()
+	}
+	return strings.ToUpper(ident)
+}
+
+// ByIdentifier is the ticket a caller named, by UUID or by tracking number (in
+// any case, with stray spaces). Every door that takes a ticket resolves it
+// here. A miss is the store's not-found, and a fault is returned as it is.
+//
+// Service.Resolve resolves a ticket's status and is a different thing.
+func (s *Service) ByIdentifier(ctx context.Context, ident string) (Ticket, error) {
+	canon := CanonicalIdentifier(ident)
+	if uid, err := uuid.Parse(canon); err == nil {
+		return s.store.GetByID(ctx, uid)
+	}
+	return s.store.GetByTrackingNumber(ctx, TrackingNumber(canon))
+}
+
 // GetByTrackingNumber returns the ticket with the given tracking number.
 func (s *Service) GetByTrackingNumber(ctx context.Context, tn TrackingNumber) (Ticket, error) {
 	return s.store.GetByTrackingNumber(ctx, tn)
@@ -3039,22 +3083,6 @@ func (s *Service) SaveStatus(ctx context.Context, st Status) (Status, error) {
 		return Status{}, err
 	}
 	return st, nil
-}
-
-// CountByStatus returns the number of tickets currently in the given status.
-func (s *Service) CountByStatus(ctx context.Context, id uuid.UUID) (int64, error) {
-	return s.statuses.CountByStatus(ctx, id)
-}
-
-// CountByStatusForReporter counts tickets in the given status reported by a user.
-func (s *Service) CountByStatusForReporter(ctx context.Context, statusID, userID uuid.UUID) (int64, error) {
-	return s.statuses.CountByStatusForReporter(ctx, statusID, userID)
-}
-
-// CountByStatusForAssignee counts tickets in the given status assigned to a user
-// or to any of the supplied groups.
-func (s *Service) CountByStatusForAssignee(ctx context.Context, statusID, userID uuid.UUID, groupIDs []uuid.UUID) (int64, error) {
-	return s.statuses.CountByStatusForAssignee(ctx, statusID, userID, groupIDs)
 }
 
 // RemoveStatus hard-deletes a custom status. Blocked if the status is a
@@ -3359,9 +3387,22 @@ func (s *Service) refuseRequesterOnClosed(ctx context.Context, st Store, ticketI
 	return locked, nil
 }
 
-// GetAttachment returns a single attachment by ID.
-func (s *Service) GetAttachment(ctx context.Context, id uuid.UUID) (Attachment, error) {
-	return s.store.GetAttachmentByID(ctx, id)
+// AttachmentOn is the attachment attID on ticket ticketID. An attachment that
+// is on another ticket and one that does not exist are the same answer, word
+// for word (ErrNotFound, "not found: attachment <id>"): a caller who may see
+// one ticket learns nothing about an attachment id that is not theirs. The
+// download and the reputation re-check both resolve through it.
+func (s *Service) AttachmentOn(ctx context.Context, ticketID, attID uuid.UUID) (Attachment, error) {
+	att, err := s.store.GetAttachmentByID(ctx, attID)
+	if err != nil {
+		return Attachment{}, err
+	}
+	if att.TicketID != ticketID {
+		// The words the store gives a miss (ticketstore.wrapNotFound): a test in
+		// the server package holds the two together.
+		return Attachment{}, fmt.Errorf("%w: attachment %s", ErrNotFound, attID)
+	}
+	return att, nil
 }
 
 // AnyAttachmentExists reports whether any attachment is stored on the instance.

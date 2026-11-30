@@ -31,9 +31,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -767,7 +767,9 @@ func (s *Server) registerTools() {
 // inlined so a caller that ignores replies sees exactly the old response.
 type ticketWithReplies struct {
 	ticket.Ticket
-	Replies []ticket.Reply      `json:"replies,omitempty"`
+	// Replies is shaped for the caller (ticket.RepliesFor); left out when the
+	// thread is empty, as it always was.
+	Replies any                 `json:"replies,omitempty"`
 	Links   []ticket.TicketLink `json:"links,omitempty"`
 	// CustomFields is the ticket's field values, for staff and administrators
 	// only. A requester's answer is cut to the allowed list (ticketResult), which
@@ -807,21 +809,40 @@ func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest)
 		includeReplies = v
 	}
 	if includeReplies {
+		vw, err := s.authz.ViewerOf(ctx, caller)
+		if err != nil {
+			return storeErr(ctx, "get ticket", err)
+		}
 		replies, err := s.tickets.ListReplies(ctx, t.ID)
 		if err != nil {
 			return storeErr(ctx, "get ticket", err)
 		}
-		out.Replies = ticket.VisibleReplies(replies, caller.Role)
+		if shaped := ticket.RepliesFor(vw, replies); !emptyList(shaped) {
+			out.Replies = shaped
+		}
 
-		// Links are ticket-to-ticket relationships (duplicate-of, blocks, …).
-		// They carry no content of their own, so there is nothing to filter:
-		// the linked ticket itself is still fetched through get_ticket, which
-		// applies its own visibility check.
+		// Links are staff data on every surface: LinksFor gives anybody else
+		// none, and staff in scope only the links whose other end they may see.
 		links, err := s.tickets.ListLinks(ctx, t.ID)
 		if err != nil {
 			return storeErr(ctx, "get ticket", err)
 		}
-		out.Links = links
+		out.Links, err = ticket.LinksFor(vw, links, func(id uuid.UUID) (bool, error) {
+			if id == t.ID {
+				return true, nil
+			}
+			other, err := s.tickets.GetByID(ctx, id)
+			if errors.Is(err, ticket.ErrNotFound) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			return s.visible(ctx, other), nil
+		})
+		if err != nil {
+			return storeErr(ctx, "get ticket", err)
+		}
 	}
 	if s.customFields != nil && requireStaff(caller) {
 		values, err := s.customFields.ListValuesForTicket(ctx, t.ID)
@@ -831,24 +852,6 @@ func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest)
 		out.CustomFields = values
 	}
 	return s.ticketResult(ctx, caller, out)
-}
-
-// attachmentView is list_attachments' row. An explicit struct rather than
-// ticket.Attachment so a field added to the domain type later is not sent to
-// MCP clients by accident; StoragePath in particular must never be.
-type attachmentView struct {
-	ID           uuid.UUID `json:"id"`
-	Filename     string    `json:"filename"`
-	MimeType     string    `json:"mime_type"`
-	SizeBytes    int64     `json:"size_bytes"`
-	CreatedAt    time.Time `json:"created_at"`
-	DetectedMime *string   `json:"detected_mime"`
-	SHA256       *string   `json:"sha256"`
-	VirusName    *string   `json:"virus_name"`
-	Mismatch     *bool     `json:"mismatch"`
-	// Quarantined is virus_name being set, spelled out so a client does not
-	// have to know that is what the column means.
-	Quarantined bool `json:"quarantined"`
 }
 
 func (s *Server) handleListAttachments(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -880,15 +883,14 @@ func (s *Server) handleListAttachments(ctx context.Context, req mcpgo.CallToolRe
 	if err != nil {
 		return storeErr(ctx, "list attachments", err)
 	}
-	out := make([]attachmentView, len(atts))
-	for i, a := range atts {
-		out[i] = attachmentView{
-			ID: a.ID, Filename: a.Filename, MimeType: a.MimeType, SizeBytes: a.SizeBytes,
-			CreatedAt: a.CreatedAt, DetectedMime: a.DetectedMime, SHA256: a.SHA256,
-			VirusName: a.VirusName, Mismatch: a.ContentMismatch, Quarantined: a.VirusName != nil,
-		}
+	vw, err := s.authz.ViewerOf(ctx, caller)
+	if err != nil {
+		return storeErr(ctx, "list attachments", err)
 	}
-	return jsonResult(out)
+	// The same keys as GET /tickets/{id}/attachments, from the one function
+	// (ticket.AttachmentsFor): StoragePath is never on the wire, and a requester
+	// is not sent the paid verdict or the ticket id.
+	return jsonResult(ticket.AttachmentsFor(vw, atts))
 }
 
 func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -1228,7 +1230,13 @@ func (s *Server) handleAddReply(ctx context.Context, req mcpgo.CallToolRequest) 
 	if err != nil {
 		return storeErr(ctx, "add reply", err)
 	}
-	return jsonResult(reply)
+	vw, err := s.authz.ViewerOf(ctx, caller)
+	if err != nil {
+		return storeErr(ctx, "add reply", err)
+	}
+	// The reply as REST answers it for this caller (ticket.ReplyFor): staff get
+	// it as built. A requester's add_reply arrives with F1.
+	return jsonResult(ticket.ReplyFor(vw, reply))
 }
 
 // stringOrStringArray is the schema of an argument that takes one string, as it
@@ -1546,7 +1554,7 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 	}
 	tickets := res.Tickets
 	if !f.SearchReplies {
-		return ticketResultWith(caller, lv, tickets)
+		return s.ticketResult(ctx, caller, tickets)
 	}
 
 	// Excerpts only when the replies were searched: a page chosen without them
@@ -1572,7 +1580,7 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 			out[i].ReplyMatch = &m
 		}
 	}
-	result, err := ticketResultWith(caller, lv, out)
+	result, err := s.ticketResult(ctx, caller, out)
 	if err != nil || result.IsError {
 		return result, err
 	}
@@ -1810,10 +1818,17 @@ func (s *Server) handleListCategories(ctx context.Context, req mcpgo.CallToolReq
 }
 
 func (s *Server) handleListStatuses(ctx context.Context, _ mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if actorFrom(ctx) == nil {
+	caller := actorFrom(ctx)
+	if caller == nil {
 		return errResult(noActorMessage)
 	}
-	statuses, err := s.tickets.ListStatuses(ctx)
+	vw, err := s.authz.ViewerOf(ctx, caller)
+	if err != nil {
+		return storeErr(ctx, "list statuses", err)
+	}
+	// Counted for the caller exactly as GET /statuses counts (it was always 0
+	// here before 1.3.0).
+	statuses, err := s.tickets.StatusesWithCounts(ctx, vw)
 	if err != nil {
 		return storeErr(ctx, "list statuses", err)
 	}
@@ -1830,17 +1845,21 @@ func str(args map[string]any, key string) string {
 // allowed list as the HTTP views (ticket.FilterForViewer), so a requester over
 // MCP is shown what a requester over HTTP is shown.
 func (s *Server) ticketResult(ctx context.Context, a *authmw.Actor, v any) (*mcpgo.CallToolResult, error) {
-	return ticketResultWith(a, s.authz.VisibleLevels(ctx, a), v)
-}
-
-// ticketResultWith is ticketResult for a tool that has already worked out the
-// caller's levels, so a request asks the policy once.
-func ticketResultWith(a *authmw.Actor, lv catalogue.Levels, v any) (*mcpgo.CallToolResult, error) {
-	filtered, err := ticket.FilterForViewer(a.Role, lv, v)
+	vw, err := s.authz.ViewerOf(ctx, a)
+	if err != nil {
+		return storeErr(ctx, "build the viewer", err)
+	}
+	filtered, err := ticket.FilterForViewer(vw, v)
 	if err != nil {
 		return errResult("could not encode the ticket")
 	}
 	return jsonResult(filtered)
+}
+
+// emptyList reports whether v is a list with nothing in it (or nothing at all).
+func emptyList(v any) bool {
+	rv := reflect.ValueOf(v)
+	return !rv.IsValid() || (rv.Kind() == reflect.Slice && rv.Len() == 0)
 }
 
 func jsonResult(v any) (*mcpgo.CallToolResult, error) {

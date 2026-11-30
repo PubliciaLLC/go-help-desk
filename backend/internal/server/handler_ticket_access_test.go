@@ -41,6 +41,23 @@ func foreignTicket(t *testing.T, h *harness) ticket.Ticket {
 	return tk
 }
 
+// scopedStaffWithOwn turns scope enforcement on and returns a ticket the seeded
+// staff member holds (so they can open it) and one they cannot open. Links are
+// staff data (1.3.0), so the tests of what a link request checks about its
+// second ticket are asked as the staff member whose scope it is.
+func scopedStaffWithOwn(t *testing.T, h *harness) (own, foreign ticket.Ticket) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketScopeEnforced, true))
+	own, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+		Subject: "Mine", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+	})
+	require.NoError(t, err)
+	_, err = h.ticketSvc.Assign(ctx, own.ID, &h.staffID, nil, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin})
+	require.NoError(t, err)
+	return own, foreignTicket(t, h)
+}
+
 func TestTicketSubtree_RefusesAnUnrelatedReportingUser(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -232,13 +249,11 @@ func TestAddLink_ChecksTheTargetTicketToo(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	own, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Mine", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
-	})
-	require.NoError(t, err)
-	foreign := foreignTicket(t, h)
+	// Asked as a staff member under scope enforcement (links are staff data): a
+	// requester is refused at the route, whatever the target.
+	own, foreign := scopedStaffWithOwn(t, h)
 
-	res := h.doAsUser(t, http.MethodPost, "/api/v1/tickets/"+own.ID.String()+"/links",
+	res := h.do(t, http.MethodPost, "/api/v1/tickets/"+own.ID.String()+"/links",
 		map[string]any{"target_id": foreign.ID.String(), "link_type": "duplicate_of"})
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()
@@ -249,6 +264,11 @@ func TestAddLink_ChecksTheTargetTicketToo(t *testing.T) {
 	links, err := h.ticketSvc.ListLinks(ctx, foreign.ID)
 	require.NoError(t, err)
 	require.Empty(t, links, "nothing may have been written onto the foreign ticket")
+
+	asUser := h.doAsUser(t, http.MethodPost, "/api/v1/tickets/"+own.ID.String()+"/links",
+		map[string]any{"target_id": foreign.ID.String(), "link_type": "duplicate_of"})
+	asUser.Body.Close()
+	require.Equal(t, http.StatusForbidden, asUser.StatusCode)
 }
 
 // TestRemoveLink_ChecksTheTargetTicketToo pins #211: handleRemoveLink was
@@ -262,19 +282,17 @@ func TestRemoveLink_ChecksTheTargetTicketToo(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	own, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Mine", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
-	})
-	require.NoError(t, err)
-	foreign := foreignTicket(t, h)
+	// Asked as a staff member under scope enforcement: a requester is refused
+	// at the route (links are staff data), whatever the target.
+	own, foreign := scopedStaffWithOwn(t, h)
 
-	// Seed the link directly through the domain service (as staff would),
-	// bypassing the HTTP visibility gate that would otherwise refuse its own
-	// creation against a ticket the user cannot see.
-	staffActor := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
-	require.NoError(t, h.ticketSvc.AddLink(ctx, own.ID, foreign.ID, ticket.LinkRelatedTo, staffActor))
+	// Seed the link directly through the domain service (as an administrator
+	// would), bypassing the HTTP visibility gate that would otherwise refuse its
+	// own creation against a ticket this staff member cannot see.
+	adminActor := ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}
+	require.NoError(t, addLinkAs(h.ticketSvc, ctx, own.ID, foreign.ID, ticket.LinkRelatedTo, adminActor))
 
-	res := h.doAsUser(t, http.MethodDelete,
+	res := h.do(t, http.MethodDelete,
 		"/api/v1/tickets/"+own.ID.String()+"/links/"+foreign.ID.String()+"/related_to", nil)
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()
@@ -285,6 +303,11 @@ func TestRemoveLink_ChecksTheTargetTicketToo(t *testing.T) {
 	links, err := h.ticketSvc.ListLinks(ctx, own.ID)
 	require.NoError(t, err)
 	require.Len(t, links, 1, "the link must survive a forbidden removal attempt")
+
+	asUser := h.doAsUser(t, http.MethodDelete,
+		"/api/v1/tickets/"+own.ID.String()+"/links/"+foreign.ID.String()+"/related_to", nil)
+	asUser.Body.Close()
+	require.Equal(t, http.StatusForbidden, asUser.StatusCode)
 }
 
 // TestAddLink_ReturnsInvalidLinkTypeWith400 verifies that an invalid link type
@@ -303,7 +326,7 @@ func TestAddLink_ReturnsInvalidLinkTypeWith400(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	res := h.doAsUser(t, http.MethodPost, "/api/v1/tickets/"+own.ID.String()+"/links",
+	res := h.do(t, http.MethodPost, "/api/v1/tickets/"+own.ID.String()+"/links",
 		map[string]any{"target_id": target.ID.String(), "link_type": "invalid_type"})
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()
@@ -337,7 +360,7 @@ func TestAddLink_SelfLinkReturns400(t *testing.T) {
 	base := "/api/v1/tickets/" + own.ID.String() + "/links"
 
 	t.Run("plain AddLink", func(t *testing.T) {
-		res := h.doAsUser(t, http.MethodPost, base,
+		res := h.do(t, http.MethodPost, base,
 			map[string]any{"target_id": own.ID.String(), "link_type": "related_to"})
 		b, _ := io.ReadAll(res.Body)
 		res.Body.Close()
@@ -430,7 +453,7 @@ func TestAddLink_ReturnsDuplicateLinkWith409(t *testing.T) {
 	require.NoError(t, err)
 
 	// Create the link the first time
-	res := h.doAsUser(t, http.MethodPost, "/api/v1/tickets/"+own.ID.String()+"/links",
+	res := h.do(t, http.MethodPost, "/api/v1/tickets/"+own.ID.String()+"/links",
 		map[string]any{"target_id": target.ID.String(), "link_type": "related_to"})
 	res.Body.Close()
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "first link creation should succeed")
@@ -441,7 +464,7 @@ func TestAddLink_ReturnsDuplicateLinkWith409(t *testing.T) {
 	require.Len(t, links, 1, "first link should be created")
 
 	// Try to create the same link again
-	res = h.doAsUser(t, http.MethodPost, "/api/v1/tickets/"+own.ID.String()+"/links",
+	res = h.do(t, http.MethodPost, "/api/v1/tickets/"+own.ID.String()+"/links",
 		map[string]any{"target_id": target.ID.String(), "link_type": "related_to"})
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()

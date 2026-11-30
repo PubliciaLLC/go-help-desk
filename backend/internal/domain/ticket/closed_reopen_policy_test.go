@@ -86,7 +86,7 @@ func TestForceReopen_Matrix(t *testing.T) {
 		},
 		"ResolveAsDuplicate": func(h *harness, tk ticket.Ticket, a ticket.Actor) error {
 			other := h.seedOpen()
-			_, err := h.svc.ResolveAsDuplicate(context.Background(), tk.ID, other.ID, "dup", a)
+			_, err := resolveAsDuplicateAs(h.svc, context.Background(), tk.ID, other.ID, "dup", a)
 			return err
 		},
 	}

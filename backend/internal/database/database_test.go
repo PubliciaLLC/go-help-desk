@@ -526,30 +526,38 @@ func TestTicketStore_ScopedListsAndCounts(t *testing.T) {
 		require.Len(t, got, 0)
 	})
 
-	t.Run("CountByStatusForAssignee counts user+group tickets", func(t *testing.T) {
-		count, err := ts.CountByStatusForAssignee(ctx, newSt.ID, staff.ID, []uuid.UUID{grp.ID})
+	t.Run("CountPerStatusForAssignee counts user+group tickets", func(t *testing.T) {
+		// Only direct assignment while the user belongs to no group.
+		counts, err := ts.CountPerStatusForAssignee(ctx, staff.ID)
 		require.NoError(t, err)
-		require.Equal(t, int64(2), count)
+		require.Equal(t, map[uuid.UUID]int64{newSt.ID: 1}, counts)
 
-		// Without the group: only direct assignment.
-		count, err = ts.CountByStatusForAssignee(ctx, newSt.ID, staff.ID, nil)
+		// A group's tickets count for its members.
+		require.NoError(t, gs.AddMember(ctx, grp.ID, staff.ID))
+		counts, err = ts.CountPerStatusForAssignee(ctx, staff.ID)
 		require.NoError(t, err)
-		require.Equal(t, int64(1), count)
+		require.Equal(t, map[uuid.UUID]int64{newSt.ID: 2}, counts)
 
-		// A user with nothing assigned sees zero.
-		count, err = ts.CountByStatusForAssignee(ctx, newSt.ID, uuid.New(), nil)
+		// A user with nothing assigned is counted nothing.
+		counts, err = ts.CountPerStatusForAssignee(ctx, uuid.New())
 		require.NoError(t, err)
-		require.Equal(t, int64(0), count)
+		require.Empty(t, counts)
 	})
 
-	t.Run("CountByStatusForReporter counts only reported tickets", func(t *testing.T) {
-		count, err := ts.CountByStatusForReporter(ctx, newSt.ID, reporter.ID)
+	t.Run("CountPerStatusForReporter counts only reported tickets", func(t *testing.T) {
+		counts, err := ts.CountPerStatusForReporter(ctx, reporter.ID)
 		require.NoError(t, err)
-		require.Equal(t, int64(4), count)
+		require.Equal(t, map[uuid.UUID]int64{newSt.ID: 4}, counts)
 
-		count, err = ts.CountByStatusForReporter(ctx, newSt.ID, staff.ID)
+		counts, err = ts.CountPerStatusForReporter(ctx, staff.ID)
 		require.NoError(t, err)
-		require.Equal(t, int64(0), count)
+		require.Empty(t, counts)
+	})
+
+	t.Run("CountPerStatus counts every ticket", func(t *testing.T) {
+		counts, err := ts.CountPerStatus(ctx)
+		require.NoError(t, err)
+		require.Equal(t, int64(4), counts[newSt.ID])
 	})
 
 	// Sanity: unscoped global count still reflects every ticket.

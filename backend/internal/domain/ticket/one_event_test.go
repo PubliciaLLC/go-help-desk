@@ -97,7 +97,7 @@ func TestOneChange_OneEvent(t *testing.T) {
 		}, [][]notification.EventType{K(reopened, statusChg, priority)}},
 		{"resolve as duplicate", func(t *testing.T, h *prioHarness) {
 			src, other := h.seedMedium(), h.seedOpen()
-			_, err := h.svc.ResolveAsDuplicate(ctx, src.ID, other.ID, "dup", reopenStaff)
+			_, err := resolveAsDuplicateAs(h.svc, ctx, src.ID, other.ID, "dup", reopenStaff)
 			require.NoError(t, err)
 		}, [][]notification.EventType{K(resolved, statusChg, linked)}},
 		// The last four rows of the table: the same move of status, the same
@@ -128,7 +128,7 @@ func TestOneChange_OneEvent(t *testing.T) {
 		}, [][]notification.EventType{K(note)}},
 		{"a link", func(t *testing.T, h *prioHarness) {
 			a, b := h.seedMedium(), h.seedOpen()
-			require.NoError(t, h.svc.AddLink(ctx, a.ID, b.ID, ticket.LinkParentChild, reopenStaff))
+			require.NoError(t, addLinkAs(h.svc, ctx, a.ID, b.ID, ticket.LinkParentChild, reopenStaff))
 		}, [][]notification.EventType{K(linked)}},
 	}
 	for _, tc := range tests {

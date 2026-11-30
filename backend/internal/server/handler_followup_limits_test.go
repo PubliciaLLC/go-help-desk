@@ -61,7 +61,7 @@ func TestTicketView_AClosedTicketCarriesItsFollowUp(t *testing.T) {
 		third, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
 			Subject: "Unrelated", Description: "x", CategoryID: h.catID, ReporterUserID: &h.userID})
 		require.NoError(t, err)
-		require.NoError(t, h.ticketSvc.AddLink(ctx, other.ID, third.ID, ticket.LinkParentChild,
+		require.NoError(t, addLinkAs(h.ticketSvc, ctx, other.ID, third.ID, ticket.LinkParentChild,
 			ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}))
 		require.Nil(t, getJSON(t, h.doAsUser(t, http.MethodGet, "/api/v1/tickets/"+other.ID.String(), nil))["follow_up"])
 

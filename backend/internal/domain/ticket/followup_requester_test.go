@@ -234,7 +234,7 @@ func TestRequesterFollowUp_OnePerClosedTicket(t *testing.T) {
 		h := newHarness(t)
 		orig := closedWithEverything(t, h)
 		other := h.seedOpen()
-		require.NoError(t, h.svc.AddLink(ctx, orig.ID, other.ID, ticket.LinkParentChild,
+		require.NoError(t, addLinkAs(h.svc, ctx, orig.ID, other.ID, ticket.LinkParentChild,
 			ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleStaff}))
 
 		_, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
@@ -247,8 +247,8 @@ func TestRequesterFollowUp_OnePerClosedTicket(t *testing.T) {
 		orig := closedWithEverything(t, h)
 		other := h.seedOpen()
 		staff := ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleStaff}
-		require.NoError(t, h.svc.AddLink(ctx, orig.ID, other.ID, ticket.LinkRelatedTo, staff))
-		require.NoError(t, h.svc.AddLink(ctx, other.ID, orig.ID, ticket.LinkParentChild, staff)) // orig is the child
+		require.NoError(t, addLinkAs(h.svc, ctx, orig.ID, other.ID, ticket.LinkRelatedTo, staff))
+		require.NoError(t, addLinkAs(h.svc, ctx, other.ID, orig.ID, ticket.LinkParentChild, staff)) // orig is the child
 
 		_, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
 

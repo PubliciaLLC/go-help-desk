@@ -94,9 +94,17 @@ func (s *Server) ticketRouter() *chi.Mux {
 		// rule, not a middleware's here.
 		r.Post("/follow-up", s.handleCreateFollowUp)
 
-		r.Post("/links", s.handleAddLink)
-		r.Delete("/links/{targetId}/{linkType}", s.handleRemoveLink)
-		r.Get("/links", s.handleListLinks)
+		// Links are staff data on every surface (1.3.0, DE-2): the page never
+		// showed a requester the linked tickets, and the ids of tickets they
+		// cannot open said staff had tied theirs to others. Staff and
+		// administrators only; the ticket-access check above still answers
+		// first, so a ticket out of reach is a 404 for a requester too.
+		r.Group(func(r chi.Router) {
+			r.Use(authmw.RequireRole(user.RoleAdmin, user.RoleStaff))
+			r.Post("/links", s.handleAddLink)
+			r.Delete("/links/{targetId}/{linkType}", s.handleRemoveLink)
+			r.Get("/links", s.handleListLinks)
+		})
 
 		// The status timeline and the audit feed are history, which a requester
 		// does not get (Erik, 2026-10-15: requesters see the current state of

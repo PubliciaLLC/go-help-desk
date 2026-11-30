@@ -234,7 +234,7 @@ func (s *Server) handleListTickets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.writeTickets(w, r, lv, res.Tickets, matches)
+	s.writeTickets(w, r, res.Tickets, matches)
 }
 
 // writeReplySearchHeaders tells the caller what a reply search could not do.
@@ -522,7 +522,7 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 	if fresh, err := s.tickets.GetByID(r.Context(), t.ID); err == nil {
 		t = fresh
 	}
-	JSON(w, http.StatusCreated, viewerJSON(a, lv, createdTicket{Ticket: t, Warnings: warnings}))
+	JSON(w, http.StatusCreated, viewerJSON(authmw.GetViewer(r), createdTicket{Ticket: t, Warnings: warnings}))
 }
 
 // createdTicket is POST /tickets' 201 body: the ticket, plus the custom field
@@ -661,37 +661,13 @@ func (s *Server) fileOnBehalf(w http.ResponseWriter, r *http.Request, in *ticket
 }
 
 // GET /api/v1/tickets/{id}
+//
+// The ticket is the one requireTicketAccess resolved (by UUID or tracking
+// number, in any case) and authorised: one place decides who may see a ticket,
+// for every role, and this handler neither looks it up a second time nor asks
+// again.
 func (s *Server) handleGetTicket(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-
-	// Support both UUID and tracking number lookup.
-	var t ticket.Ticket
-	var err error
-	var identifier string
-	if uid, parseErr := uuid.Parse(id); parseErr == nil {
-		identifier = uid.String()
-		t, err = s.tickets.GetByID(r.Context(), uid)
-	} else {
-		identifier = strings.ToUpper(id)
-		t, err = s.tickets.GetByTrackingNumber(r.Context(), ticket.TrackingNumber(identifier))
-	}
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-
-	// One place decides who may see a ticket, for every role. Inlining the
-	// rule per handler is what let the reporting-user check exist here while
-	// staff scope existed nowhere.
-	ok, err := s.canViewTicket(r, t)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	if !ok {
-		ticketNotFound(w, identifier)
-		return
-	}
+	t := ticketFrom(r)
 
 	views, err := s.ticketViews(r.Context(), []ticket.Ticket{t}, authmw.GetActor(r))
 	if err != nil {
@@ -721,7 +697,7 @@ func (s *Server) handleGetTicket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	JSON(w, http.StatusOK, s.viewerJSONFor(r, views[0]))
+	JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), views[0]))
 }
 
 // PATCH /api/v1/tickets/{id}
@@ -873,7 +849,7 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, s.viewerJSONFor(r, t))
+	JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), t))
 }
 
 // POST /api/v1/tickets/{id}/replies
@@ -949,7 +925,9 @@ func (s *Server) handleAddReply(w http.ResponseWriter, r *http.Request) {
 	if u, err := s.users.GetByID(r.Context(), a.UserID); err == nil {
 		reply.AuthorName = u.DisplayName
 	}
-	JSON(w, http.StatusCreated, reply)
+	// The reply a requester is answered with is the one they read in the list:
+	// the same keys (ticket.ReplyFor).
+	JSON(w, http.StatusCreated, ticket.ReplyFor(authmw.GetViewer(r), reply))
 }
 
 // GET /api/v1/tickets/{id}/replies
@@ -962,8 +940,8 @@ func (s *Server) handleListReplies(w http.ResponseWriter, r *http.Request) {
 	}
 	// Access to the ticket is not access to the internal notes on it: the
 	// reporter may read their own thread and must still not see staff-only
-	// notes. This returned the raw rows.
-	JSON(w, http.StatusOK, ticket.VisibleReplies(replies, authmw.GetActor(r).Role))
+	// notes, nor who on the staff wrote the rest (ticket.RepliesFor).
+	JSON(w, http.StatusOK, ticket.RepliesFor(authmw.GetViewer(r), replies))
 }
 
 // POST /api/v1/tickets/{id}/resolve
@@ -988,7 +966,7 @@ func (s *Server) handleResolveTicket(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, s.viewerJSONFor(r, t))
+	JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), t))
 }
 
 // POST /api/v1/tickets/{id}/reopen
@@ -1019,7 +997,7 @@ func (s *Server) handleReopenTicket(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, s.viewerJSONFor(r, t))
+	JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), t))
 }
 
 // POST /api/v1/tickets/{id}/follow-up
@@ -1079,7 +1057,7 @@ func (s *Server) handleCreateFollowUp(w http.ResponseWriter, r *http.Request) {
 	if fresh, err := s.tickets.GetByID(r.Context(), t.ID); err == nil {
 		t = fresh
 	}
-	JSON(w, http.StatusCreated, viewerJSON(a, lv, t))
+	JSON(w, http.StatusCreated, viewerJSON(authmw.GetViewer(r), t))
 }
 
 // POST /api/v1/tickets/{id}/close
@@ -1104,7 +1082,7 @@ func (s *Server) handleCloseTicket(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, s.viewerJSONFor(r, t))
+	JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), t))
 }
 
 // POST /api/v1/tickets/{id}/links
@@ -1148,17 +1126,17 @@ func (s *Server) handleAddLink(w http.ResponseWriter, r *http.Request) {
 
 	if body.ResolveAsDuplicate {
 		// Resolve the source ticket as a duplicate of the target in one transaction.
-		t, err := s.tickets.ResolveAsDuplicate(r.Context(), sourceID, body.TargetID, body.ResolutionNotes, actor)
+		t, err := s.tickets.ResolveAsDuplicate(r.Context(), authmw.GetViewer(r), sourceID, body.TargetID, body.ResolutionNotes, actor)
 		if err != nil {
 			handleError(w, err)
 			return
 		}
-		JSON(w, http.StatusOK, s.viewerJSONFor(r, t))
+		JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), t))
 		return
 	}
 
 	// Original path: just create the link.
-	if err := s.tickets.AddLink(r.Context(), sourceID, body.TargetID, ticket.LinkType(body.LinkType), actor); err != nil {
+	if err := s.tickets.AddLink(r.Context(), authmw.GetViewer(r), sourceID, body.TargetID, ticket.LinkType(body.LinkType), actor); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -1191,15 +1169,9 @@ func (s *Server) handleRemoveLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// And it is a staff decision to make. handleAddLink is reachable by a
-	// reporter only for two tickets they own; removal had no role check at
-	// all, so staff classification on a reporter's own ticket was theirs to
-	// undo.
+	// And it is a staff decision to make: the route is staff-and-administrators
+	// and ticket.Service.RemoveLink refuses anybody else itself.
 	a := authmw.GetActor(r)
-	if a == nil || (a.Role != user.RoleAdmin && a.Role != user.RoleStaff) {
-		Error(w, http.StatusForbidden, "forbidden", "only staff can remove a ticket link")
-		return
-	}
 
 	lt := ticket.LinkType(chi.URLParam(r, "linkType"))
 	// An unrecognized link type would otherwise delete nothing and still
@@ -1215,7 +1187,7 @@ func (s *Server) handleRemoveLink(w http.ResponseWriter, r *http.Request) {
 	if a.UserID != uuid.Nil {
 		actor.UserID = &a.UserID
 	}
-	if err := s.tickets.RemoveLink(r.Context(), sourceID, targetID, lt, actor); err != nil {
+	if err := s.tickets.RemoveLink(r.Context(), authmw.GetViewer(r), sourceID, targetID, lt, actor); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -1435,9 +1407,30 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 }
 
 // GET /api/v1/tickets/{id}/links
+//
+// Links are staff data: the route is staff-and-administrators, and a staff
+// member in scope (#391) is sent only the links whose other end they may open
+// (ticket.LinksFor).
 func (s *Server) handleListLinks(w http.ResponseWriter, r *http.Request) {
-	id := ticketIDFrom(r)
-	links, err := s.tickets.ListLinks(r.Context(), id)
+	t := ticketFrom(r)
+	links, err := s.tickets.ListLinks(r.Context(), t.ID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	links, err = ticket.LinksFor(authmw.GetViewer(r), links, func(id uuid.UUID) (bool, error) {
+		if id == t.ID {
+			return true, nil // the gate already let the request in
+		}
+		other, err := s.tickets.GetByID(r.Context(), id)
+		if errors.Is(err, ticket.ErrNotFound) {
+			return false, nil // an end that is not there is not one they can open
+		}
+		if err != nil {
+			return false, err
+		}
+		return s.canViewTicket(r, other)
+	})
 	if err != nil {
 		handleError(w, err)
 		return

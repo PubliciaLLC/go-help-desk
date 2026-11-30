@@ -259,6 +259,16 @@ type StatusStore interface {
 	// ticket_status_history has no ON DELETE action, so history alone can make
 	// a status undeletable.
 	CountStatusHistoryByStatus(ctx context.Context, id uuid.UUID) (int64, error)
-	CountByStatusForReporter(ctx context.Context, statusID, userID uuid.UUID) (int64, error)
-	CountByStatusForAssignee(ctx context.Context, statusID, userID uuid.UUID, groupIDs []uuid.UUID) (int64, error)
+	// The three grouped counts a caller's status list is made of, one statement
+	// each, keyed by status id (a status nobody holds is absent). Which one is
+	// asked is Service.StatusesWithCounts's decision.
+	//
+	// CountPerStatus counts every ticket; CountPerStatusForReporter those a user
+	// reported; CountPerStatusForAssignee those assigned to a user or to a group
+	// they belong to. The last is by ASSIGNMENT, not by what the user may see
+	// (DESIGN, Statuses): the groups come from group membership, not from the
+	// viewer's scope.
+	CountPerStatus(ctx context.Context) (map[uuid.UUID]int64, error)
+	CountPerStatusForReporter(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]int64, error)
+	CountPerStatusForAssignee(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]int64, error)
 }

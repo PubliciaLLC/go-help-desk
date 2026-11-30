@@ -110,11 +110,11 @@ func TestAddLink_RacesResolveAsDuplicateWithoutDeadlocking(t *testing.T) {
 		// ResolveAsDuplicate(A dup-of B) and AddLink(B related_to A) —
 		// opposite directions on the same pair, concurrently.
 		go func() {
-			_, err := svc.ResolveAsDuplicate(ctx, a.ID, b.ID, "A is a duplicate of B", staff)
+			_, err := resolveAsDuplicateAs(svc, ctx, a.ID, b.ID, "A is a duplicate of B", staff)
 			results <- result{err: err}
 		}()
 		go func() {
-			err := svc.AddLink(ctx, b.ID, a.ID, ticket.LinkRelatedTo, staff)
+			err := addLinkAs(svc, ctx, b.ID, a.ID, ticket.LinkRelatedTo, staff)
 			results <- result{err: err}
 		}()
 
