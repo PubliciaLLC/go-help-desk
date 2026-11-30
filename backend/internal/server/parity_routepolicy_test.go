@@ -481,6 +481,52 @@ func (r *rpRun) all() []parityCaller {
 	return append(append([]parityCaller{}, r.callers...), r.extras...)
 }
 
+// sampleCallers is who a row is sent to. Plain run: every machine caller. Race
+// build (rpRace; the race detector makes a request about three times dearer and
+// the matrix as a whole has 45 s): the admin_key:<scope> callers, which are 22 of
+// the 40 and the whole of the cross product's weight, are sampled
+// deterministically, and everything else is kept. A row keeps the admin keys that
+// hold a resource the row asks for (read and write: the ones that decide whether
+// the row's scope is the right one, and the ones that reach the handler or the
+// session check) and one in five of the rest, rotating with the row's position n
+// (so the sample depends on neither map order nor the shuffle, and every scope is
+// met by some row). The 17 other machine callers, admin_key:none and the extras
+// are always sent. resources are the resources of the scopes the row asks.
+func (r *rpRun) sampleCallers(n int, resources []string) []parityCaller {
+	all := r.all()
+	if !rpRace {
+		return all
+	}
+	var out []parityCaller
+	i := 0
+	for _, c := range all {
+		sc, isKey := strings.CutPrefix(c.ID, "admin_key:")
+		if !isKey || sc == "none" {
+			out = append(out, c)
+			continue
+		}
+		i++
+		keep := (i+n)%5 == 0
+		for _, res := range resources {
+			keep = keep || strings.HasPrefix(sc, res+":")
+		}
+		if keep {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// rpResources are the resources of the scopes a list names.
+func rpResources(scopes []string) []string {
+	var out []string
+	for _, sc := range scopes {
+		res, _, _ := strings.Cut(sc, ":")
+		out = append(out, res)
+	}
+	return out
+}
+
 // sessionRows: every machine caller on every session row answers the first
 // refusal of the order, and some caller reaches session_required wherever the
 // group's scope can be minted.
@@ -488,14 +534,19 @@ func (r *rpRun) sessionRows(t *testing.T) {
 	var bad []string
 	reached := map[string]int{}      // session rows by the number of the harness's callers that got session_required
 	reachedExtra := map[string]int{} // the same for this check's extras
-	var sessionRows int
+	var sessionRows, asked int
 	for _, row := range r.rows {
 		if row.Class != "session" {
 			continue
 		}
 		sessionRows++
 		reached[row.Key] += 0
-		for _, c := range r.all() {
+		var res []string
+		if sc, has := rpGroupScope(row.Key); has {
+			res = []string{sc.Resource}
+		}
+		for _, c := range r.sampleCallers(sessionRows, res) {
+			asked++
 			got := r.ask(c, row.Key, nil)
 			want := rpSessionWant(c, row)
 			if got == rpSessionRequired {
@@ -537,19 +588,20 @@ func (r *rpRun) sessionRows(t *testing.T) {
 		}
 	}
 	t.Logf("%d session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", len(unreachable), strings.Join(unreachable, ", "))
-	t.Logf("%d session rows x %d machine callers = %d requests", sessionRows, len(r.all()), sessionRows*len(r.all()))
+	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
 }
 
 // machineRows: every machine row's KeyScopes and OAuthScopes against the keys and
 // the OAuth clients.
 func (r *rpRun) machineRows(t *testing.T) {
 	var bad []string
-	var n int
+	var n, rowN int
 	for _, row := range r.rows {
 		if row.Class != "machine" {
 			continue
 		}
-		for _, c := range r.all() {
+		rowN++
+		for _, c := range r.sampleCallers(rowN, rpResources(append(append([]string{}, row.KeyScopes...), row.OAuthScopes...))) {
 			want, ok := rpMachineWant(c, row)
 			if !ok {
 				continue
@@ -568,7 +620,7 @@ func (r *rpRun) machineRows(t *testing.T) {
 	for _, b := range bad {
 		t.Error(b)
 	}
-	t.Logf("%d machine-row requests", n)
+	t.Logf("%d machine-row requests (sampled: %v)", n, rpRace)
 }
 
 // keysWithNoScope: every machine row's KeyScopes is 403 insufficient_scope to a
@@ -588,7 +640,7 @@ func (r *rpRun) keysWithNoScope(t *testing.T) {
 			continue
 		}
 		for _, id := range []string{"admin_key:none", "staff_key:none", "staff_key:wildcard", "staff_key:malformed"} {
-			c := mustCallerE(id)
+			c := rpCaller(id)
 			want := rpInsufficientScope
 			if c.Persona == capability.Staff && !rpAdmits(capability.Staff, row.Key) && !rpHandlerRefuses[row.Key] {
 				want = rpForbidden // the role is asked first: the router does not admit staff here
@@ -702,6 +754,16 @@ func (r *rpRun) declaredOrders(t *testing.T) {
 	}
 }
 
+// rpCaller is a caller of the harness by id (parityCallerByID, which panics here
+// for an id the harness no longer has: this check names callers it needs).
+func rpCaller(id string) parityCaller {
+	c, ok := parityCallerByID(id)
+	if !ok {
+		panic("route-policy check: the harness has no caller " + id)
+	}
+	return c
+}
+
 // caller finds a caller of the harness or of this check by id.
 func (r *rpRun) caller(id string) (parityCaller, bool) {
 	for _, c := range r.all() {
@@ -729,7 +791,7 @@ func (r *rpRun) stepUp(t *testing.T) {
 	if len(always) != 17 || len(conditional) != 3 {
 		t.Errorf("step-up rows: %d always, %d conditional; DESIGN says 17 and 3", len(always), len(conditional))
 	}
-	stale, fresh := mustCallerE("admin_stale"), mustCallerE("admin")
+	stale, fresh := rpCaller("admin_stale"), rpCaller("admin")
 	var bad []string
 	for _, row := range r.rows {
 		if (row.Class != "session" && row.Class != "machine") || !r.sent(row.Key) {
