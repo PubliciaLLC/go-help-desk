@@ -114,3 +114,58 @@ func jsonString(t *testing.T, s string) string {
 	require.NoError(t, err)
 	return string(b)
 }
+
+// The walker copies bytes rather than decoding tokens, so every string that is
+// not printable ASCII goes through the escaping json.Marshal does, and what is
+// left out of a row is stepped over by its brackets and quotes, not by luck.
+func TestRewrite_AwkwardStringsAndDroppedValues(t *testing.T) {
+	awkward := []string{
+		"", `quote " and backslash \ and slash /`, "tab\tnewline\nreturn\rbell\x07", "<script>&amp;</script>",
+		"café 日本語 \U0001F600", "line separator ", "} ] { [ , :", `A is not an A here`,
+		"bad utf8 \xff\xfe end",
+	}
+	for _, s := range awkward {
+		in, err := json.Marshal(map[string]any{"subject": s, "tags": []string{s}})
+		require.NoError(t, err)
+		out := wrapped(t, string(in))
+		var got struct {
+			Subject struct {
+				Text string `json:"untrusted_text"`
+			} `json:"subject"`
+			Tags []struct {
+				Text string `json:"untrusted_text"`
+			} `json:"tags"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+		want, err := json.Marshal(s)
+		require.NoError(t, err)
+		var wantS string
+		require.NoError(t, json.Unmarshal(want, &wantS))
+		require.Equal(t, wantS, got.Subject.Text, "%q", s)
+		require.Equal(t, wantS, got.Tags[0].Text, "%q", s)
+		// And as text, byte for byte what json.Marshal would write for the string.
+		require.Contains(t, out, `{"untrusted_text":`+string(want)+`}`, "%q", s)
+	}
+
+	// A dropped value is stepped over whole: strings with brackets in them,
+	// nested containers, numbers, null, and a name with an escape in it.
+	drop := map[string]bool{"description": true, "d\"q": true}
+	for _, skipped := range []string{
+		`"} ] { ["`, `"\" } \\"`, `{"a":["}",{"b":"]"}],"c":{}}`, `[1,[2,[3]],"x"]`, `12.5e3`, `null`, `true`,
+	} {
+		in := `[{"description":` + skipped + `,"subject":"s","d\"q":` + skipped + `}]`
+		got, err := rewrite([]byte(in), drop)
+		require.NoError(t, err, skipped)
+		require.Equal(t, `[{"subject":{"untrusted_text":"s"}}]`, string(got), skipped)
+	}
+}
+
+// Input that is not one JSON value is an error, never a guess.
+func TestRewrite_RefusesWhatIsNotOneValue(t *testing.T) {
+	for _, in := range []string{
+		``, `   `, `{`, `[`, `{"a"`, `{"a":}`, `{"a" 1}`, `{"a":1,}`, `[1,]`, `[1 2]`, `"unterminated`, `{"a":"x\`, `tru`, `1 2`, `{} {}`, `{"a":1}x`, `[1]]`, `nul`, `-`,
+	} {
+		_, err := rewrite([]byte(in), nil)
+		require.Error(t, err, "%q", in)
+	}
+}

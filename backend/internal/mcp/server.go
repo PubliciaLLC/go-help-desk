@@ -1295,8 +1295,18 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 	if err != nil {
 		return storeErr(ctx, "list tickets", err)
 	}
+	tickets := list.Tickets
+	if !withDescription {
+		// A summary is never given the description, so it is not carried through
+		// the marshalling just to be dropped (50,000 bytes a row, a hundred rows).
+		tickets = make([]ticket.Ticket, len(list.Tickets))
+		copy(tickets, list.Tickets)
+		for i := range tickets {
+			tickets[i].Description = ""
+		}
+	}
 	if !list.Filter.SearchReplies {
-		return shapedList(v, list.Tickets, withDescription)
+		return shapedList(v, tickets, withDescription)
 	}
 
 	// Excerpts only when the replies were searched: a page chosen without them
@@ -1305,8 +1315,8 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 		ticket.Ticket
 		ReplyMatch *ticket.ReplyMatch `json:"reply_match,omitempty"`
 	}
-	out := make([]listed, len(list.Tickets))
-	for i, tk := range list.Tickets {
+	out := make([]listed, len(tickets))
+	for i, tk := range tickets {
 		out[i].Ticket = tk
 		if m, ok := list.Matches[tk.ID]; ok {
 			out[i].ReplyMatch = &m
@@ -1514,40 +1524,41 @@ func shaped(v viewer.Viewer, x any) (*mcpgo.CallToolResult, error) {
 	return jsonResult(filtered)
 }
 
-// jsonResult is an answer: the value as JSON, with the text people wrote marked
-// as untrusted (see untrusted.go). A refusal is not one: errResult is a plain
-// sentence the server wrote.
 // shapedList is shaped for a list of tickets, as summaries unless
-// withDescription: the description is left out of each row after the viewer's
-// keys are applied.
+// withDescription: the description is left out of each row, after the viewer's
+// keys are applied. The caller has already blanked it (summaries), so none is
+// marshalled to be thrown away; leaving the member out is the safeguard.
 func shapedList(v viewer.Viewer, x any, withDescription bool) (*mcpgo.CallToolResult, error) {
 	filtered, err := ticket.FilterForViewer(v, x)
 	if err != nil {
 		return errResult("could not encode the ticket")
 	}
-	b, err := json.Marshal(filtered)
-	if err != nil {
-		return errResult(fmt.Sprintf("serialisation error: %v", err))
-	}
 	var drop map[string]bool
 	if !withDescription {
 		drop = map[string]bool{"description": true}
 	}
-	if b, err = rewrite(b, drop); err != nil {
-		return errResult(fmt.Sprintf("serialisation error: %v", err))
-	}
-	return mcpgo.NewToolResultText(string(b)), nil
+	return answer(filtered, drop)
 }
 
-func jsonResult(v any) (*mcpgo.CallToolResult, error) {
+// jsonResult is an answer: the value as JSON, with the text people wrote marked
+// as untrusted (see untrusted.go). A refusal is not one: errResult is a plain
+// sentence the server wrote.
+func jsonResult(v any) (*mcpgo.CallToolResult, error) { return answer(v, nil) }
+
+// answer marshals v, marks the text in it and leaves out the members drop names
+// from each row of a list (see rewrite). A failure here is the server's, and
+// the caller is told no more than that: the detail is logged, as storeErr does.
+func answer(v any, drop map[string]bool) (*mcpgo.CallToolResult, error) {
 	b, err := json.Marshal(v)
+	var text string
+	if err == nil {
+		text, err = rewriteText(b, drop)
+	}
 	if err != nil {
-		return errResult(fmt.Sprintf("serialisation error: %v", err))
+		slog.Error("mcp answer could not be serialised", "error", err)
+		return errResult("internal error")
 	}
-	if b, err = wrapUntrusted(b); err != nil {
-		return errResult(fmt.Sprintf("serialisation error: %v", err))
-	}
-	return mcpgo.NewToolResultText(string(b)), nil
+	return mcpgo.NewToolResultText(text), nil
 }
 
 func errResult(msg string) (*mcpgo.CallToolResult, error) {
