@@ -85,10 +85,12 @@ function credentialFromAddress(): string {
 // or Back, would apply it again. replaceState and not a navigation: the page is
 // the same page, and the router has nothing to do.
 function forgetCredentialInAddress() {
-  const url = new URL(window.location.href)
-  if (!url.searchParams.has('credential_id')) return
-  url.searchParams.delete('credential_id')
-  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+  const { pathname, search, hash } = window.location
+  const params = new URLSearchParams(search)
+  if (!params.has('credential_id')) return
+  params.delete('credential_id')
+  const rest = params.toString()
+  window.history.replaceState(window.history.state, '', `${pathname}${rest ? `?${rest}` : ''}${hash}`)
 }
 
 // The fewest characters worth a search: a single letter names half the instance.
