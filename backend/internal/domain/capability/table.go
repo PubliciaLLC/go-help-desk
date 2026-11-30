@@ -90,6 +90,7 @@ func buildTable() map[Cap][6]Rule {
 		staffHistory    = "staff_can_view_ticket_change_history"
 		staffFollowLog  = "staff_can_view_follow_audit"
 		staffAPIKeys    = "staff_can_create_api_keys"
+		selfSignup      = "self_signup_enabled"
 
 		closeWords      = "only admins can close tickets"
 		fieldEditWords  = "only staff can edit custom fields"
@@ -140,7 +141,7 @@ func buildTable() map[Cap][6]Rule {
 		TicketCreatePriority: row("create_ticket", "", na, no, no, na, y, y),
 		TicketCreateOnBehalf: row("create_ticket", "", na, refuse(onBehalfWords), refuse(onBehalfWords), na, y, y),
 		TicketCreatePhone: row("", "a phone filing is a human channel on behalf of a caller: a machine credential gets 400 bad_request (an input refusal), so no tool",
-			na, no, no, na, y, y),
+			na, no, no, na, sess, sess),
 
 		// ---- replying
 		TicketReplyPublic:   row("add_reply", "a guest replies by link only while guest submission is on (POST /guest/replies answers 404 otherwise)", no, set(guestSubmission), own, y, scope, y),
@@ -243,6 +244,8 @@ func buildTable() map[Cap][6]Rule {
 			y, y, y, y, y, y),
 		AuthSignIn: row("", "signing in, resetting a password, signing up and the single sign-on exchanges are for a person with no session yet; no MCP tool",
 			y, y, y, y, y, y),
+		AuthSignUp: row("", "a person with no session asks for an account only while self_signup_enabled is on; POST /auth/signup answers 403 signup_disabled otherwise, with its own code and not forbidden; no MCP tool",
+			set(selfSignup), set(selfSignup), set(selfSignup), set(selfSignup), set(selfSignup), set(selfSignup)),
 		AuthSignOut: row("", "ending a session asks for no credential: with none, there is nothing to end; no MCP tool",
 			y, y, y, y, y, y),
 		AuthSecondFactor: row("", "the second-factor step belongs to the half-signed-in session (its viewer is a requester) and is a person's act, so a machine credential is refused; no MCP tool",

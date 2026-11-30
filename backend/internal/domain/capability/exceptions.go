@@ -84,16 +84,16 @@ var Exceptions = concat(
 			Why:  "with users_show_items off an item is not applied and the answer reports it under warnings (reason not_offered), where the gated cell would refuse"},
 		{Route: "POST /api/v1/tickets/{id}/replies#silent", Cap: TicketReplySilent, Persona: Requester, Answer: "2xx",
 			Why: "a requester's notify_customer false is not honoured: the reply is stored with notify_customer true and the answer carries warnings (field notify_customer, reason not_offered)"},
-		{Route: "POST /api/v1/guest/tickets", Cap: TicketCreatePriority, Persona: Guest, Answer: "2xx",
+		{Route: "POST /api/v1/guest/tickets#priority", Cap: TicketCreatePriority, Persona: Guest, Answer: "2xx",
 			When: Condition{Gates: []GateState{{"guest_submission_enabled", true}}},
 			Why:  "the guest form's priority is accepted and ignored (D7): the ticket is filed without it"},
-		{Route: "POST /api/v1/guest/tickets", Cap: TicketCreateType, Persona: Guest, Answer: "2xx",
+		{Route: "POST /api/v1/guest/tickets#type", Cap: TicketCreateType, Persona: Guest, Answer: "2xx",
 			When: Condition{Gates: []GateState{{"guest_submission_enabled", true}, {"guests_show_types", false}}},
 			Why:  "with guests_show_types off a guest's type_id is accepted and ignored (D7)"},
-		{Route: "POST /api/v1/guest/tickets", Cap: TicketCreateItem, Persona: Guest, Answer: "2xx",
+		{Route: "POST /api/v1/guest/tickets#item", Cap: TicketCreateItem, Persona: Guest, Answer: "2xx",
 			When: Condition{Gates: []GateState{{"guest_submission_enabled", true}, {"guests_show_items", false}}},
 			Why:  "with guests_show_items off a guest's item_id is accepted and ignored (D7)"},
-		{Route: "POST /api/v1/guest/replies", Cap: TicketReplyInternal, Persona: Guest, Answer: "2xx",
+		{Route: "POST /api/v1/guest/replies#internal", Cap: TicketReplyInternal, Persona: Guest, Answer: "2xx",
 			When: Condition{Gates: []GateState{{"guest_submission_enabled", true}}},
 			Why:  "a guest's internal flag is accepted and ignored (D7): the reply is public"},
 		{Route: "POST /api/v1/tickets#phone", Cap: TicketCreatePhone, Persona: Staff, Machine: true, Answer: "400:bad_request",
@@ -130,6 +130,10 @@ var Exceptions = concat(
 	// advertised itself with another answer would say it exists (#424).
 	each404("POST /api/v1/guest/tickets", TicketCreate, "guest_submission_enabled"),
 	each404("GET /api/v1/guest/fields", FieldsForm, "guest_submission_enabled"),
+	// The variants that name a body member are the same route: it answers 404 for
+	// them too, where the cell of their own capability is gated (a type, an item).
+	each404("POST /api/v1/guest/tickets#type", TicketCreateType, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/tickets#item", TicketCreateItem, "guest_submission_enabled"),
 	each404("POST /api/v1/guest/resend", GuestResend, "guest_submission_enabled"),
 	each404("GET /api/v1/guest/ticket", TicketRead, "guest_submission_enabled"),
 	each404("POST /api/v1/guest/replies", TicketReplyPublic, "guest_submission_enabled"),
@@ -163,6 +167,19 @@ var Exceptions = concat(
 		When: Condition{Gates: []GateState{{"users_show_items", false}}},
 		Why:  "a level the caller may not see is the empty answer (#711): 200 and [] (the shipped default for a requester)"},
 		Requester, CC),
+
+	// ---- Self-service signup is off by default, and answers with its own code.
+	each(Exception{Route: "POST /api/v1/auth/signup", Cap: AuthSignUp, Answer: "403:signup_disabled",
+		When: Condition{Gates: []GateState{{"self_signup_enabled", false}}},
+		Why:  "handleSignup answers 403 with its own code, signup_disabled, while self_signup_enabled is off: not the forbidden of a closed gate (handler_signup.go)"},
+		Anonymous, Guest, Requester, CC, Staff, Admin),
+
+	// ---- A key revokes itself and nothing else.
+	[]Exception{
+		{Route: "DELETE /api/v1/admin/api-keys/{id}#other_key", Cap: AdminCredentialsSession, Persona: Admin, Machine: true, Answer: "404:not_found",
+			When: Condition{State: "the key is another's"},
+			Why:  "a machine credential may revoke only its own key: for any other id handleDeleteAPIKey answers 404 not_found, so that the answer does not say which ids exist (the cell says session-only: a session may revoke any key)"},
+	},
 
 	// ---- Staff keys.
 	[]Exception{

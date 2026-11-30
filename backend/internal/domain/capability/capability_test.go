@@ -539,6 +539,7 @@ func TestCapability_RowsForTheRoutesWithNone(t *testing.T) {
 		{capability.SetupStatus, all(capability.Yes), "", ""},
 		{capability.SetupRun, all(capability.Yes), "", "409"},
 		{capability.AuthSignIn, all(capability.Yes), "", ""},
+		{capability.AuthSignUp, all(capability.Gated), "self_signup_enabled", "signup_disabled"},
 		{capability.AuthSignOut, all(capability.Yes), "", ""},
 		{capability.AuthSecondFactor, [6]capability.Cell{capability.Refused, capability.Refused, capability.SessionOnly, capability.SessionOnly, capability.SessionOnly, capability.SessionOnly}, "", "half"},
 		{capability.AuthOAuthToken, all(capability.Yes), "", ""},

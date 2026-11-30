@@ -119,9 +119,23 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 			"subject": "Parity guest", "description": "from the form",
 		}}
 	},
+	// The guest form's body members that a guest may not use and the form accepts and
+	// ignores (D7): the variants that make the Exceptions' answers rows.
+	"POST /api/v1/guest/tickets#priority": func(fx *parityFixture) parityBody {
+		return parityGuestForm(fx, map[string]any{"priority": "high"})
+	},
+	"POST /api/v1/guest/tickets#type": func(fx *parityFixture) parityBody {
+		return parityGuestForm(fx, map[string]any{"type_id": parityID(fx.tree.typ)})
+	},
+	"POST /api/v1/guest/tickets#item": func(fx *parityFixture) parityBody {
+		return parityGuestForm(fx, map[string]any{"type_id": parityID(fx.tree.typ), "item_id": parityID(fx.tree.item)})
+	},
 	"GET /api/v1/guest/fields": func(fx *parityFixture) parityBody { return parityBody{Query: "category_id=" + parityID(fx.tree.cat)} },
 	"POST /api/v1/guest/resend": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"email": "guest@test.local"}}
+	},
+	"POST /api/v1/guest/replies#internal": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"body": "Still broken", "internal": true}}
 	},
 	"POST /api/v1/guest/replies": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"body": "Still broken"}}
@@ -456,6 +470,10 @@ func parityBuild(key string, c parityCaller, fx *parityFixture) parityReq {
 		if strings.HasPrefix(s, "{") {
 			segs[i] = parityParam(segs[i-1], strings.Trim(s, "{}"), route, c, fx)
 		}
+	}
+	// The variant that revokes a key that is not the caller's own: any other key.
+	if variant == "other_key" {
+		segs[len(segs)-1] = parityID(fx.keyID)
 	}
 	pr := parityReq{Method: method, Path: strings.Join(segs, "/")}
 	// A query variant is its own query unless an entry says otherwise.
@@ -897,4 +915,16 @@ func parityAccountOf(c parityCaller, fx *parityFixture) uuid.UUID {
 		return fx.staffID
 	}
 	return fx.reqID
+}
+
+// parityGuestForm is the guest form's body with a key's own members added.
+func parityGuestForm(fx *parityFixture, extra map[string]any) parityBody {
+	b := map[string]any{
+		"category_id": parityID(fx.tree.cat), "guest_email": "walkin@test.local", "guest_name": "Walk In",
+		"subject": "Parity guest", "description": "from the form",
+	}
+	for k, v := range extra {
+		b[k] = v
+	}
+	return parityBody{Body: b}
 }

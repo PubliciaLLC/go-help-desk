@@ -37,7 +37,7 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/auth/local/login":             {AuthSignIn},
 	"POST /api/v1/auth/forgot-password":         {AuthSignIn},
 	"POST /api/v1/auth/reset-password":          {AuthSignIn},
-	"POST /api/v1/auth/signup":                  {AuthSignIn},
+	"POST /api/v1/auth/signup":                  {AuthSignUp},
 	"GET /api/v1/auth/signup/status":            {AuthSignIn},
 	"GET /api/v1/auth/verify-email":             {AuthSignIn},
 	"POST /api/v1/auth/verify-email":            {AuthSignIn},
@@ -55,13 +55,17 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/auth/oauth/token":             {AuthOAuthToken},
 
 	// ---- The guest form and the guest link
-	"POST /api/v1/guest/tickets":     {TicketCreate, TicketCreateType, TicketCreateItem, TicketCreatePriority, FieldsValuesAtCreate},
-	"GET /api/v1/guest/fields":       {FieldsForm},
-	"POST /api/v1/guest/resend":      {GuestResend},
-	"GET /api/v1/guest/ticket":       {TicketRead},
-	"POST /api/v1/guest/replies":     {TicketReplyPublic, TicketReplyInternal},
-	"POST /api/v1/guest/follow-up":   {TicketFollowUp},
-	"POST /api/v1/guest/attachments": {TicketAttach},
+	"POST /api/v1/guest/tickets":          {TicketCreate, TicketCreateType, TicketCreateItem, TicketCreatePriority, FieldsValuesAtCreate},
+	"POST /api/v1/guest/tickets#priority": {TicketCreatePriority},
+	"POST /api/v1/guest/tickets#type":     {TicketCreateType},
+	"POST /api/v1/guest/tickets#item":     {TicketCreateItem},
+	"GET /api/v1/guest/fields":            {FieldsForm},
+	"POST /api/v1/guest/resend":           {GuestResend},
+	"GET /api/v1/guest/ticket":            {TicketRead},
+	"POST /api/v1/guest/replies":          {TicketReplyPublic, TicketReplyInternal},
+	"POST /api/v1/guest/replies#internal": {TicketReplyInternal},
+	"POST /api/v1/guest/follow-up":        {TicketFollowUp},
+	"POST /api/v1/guest/attachments":      {TicketAttach},
 
 	// ---- The signed-in person: /me
 	"GET /api/v1/me":                           {MeRead},
@@ -159,6 +163,7 @@ var RouteCaps = map[string][]Cap{
 	"GET /api/v1/admin/api-keys":                                                               {AdminCredentials},
 	"POST /api/v1/admin/api-keys":                                                              {AdminCredentialsSession},
 	"DELETE /api/v1/admin/api-keys/{id}":                                                       {AdminCredentials},
+	"DELETE /api/v1/admin/api-keys/{id}#other_key":                                             {AdminCredentialsSession},
 	"GET /api/v1/admin/audit":                                                                  {AdminAudit},
 	"GET /api/v1/admin/canned-responses":                                                       {AdminOther},
 	"POST /api/v1/admin/canned-responses":                                                      {AdminOther},
@@ -461,4 +466,6 @@ var Profiles = []Profile{
 		"staff see the followed and unfollowed entries"},
 	{"staff_keys_on", map[string]string{"staff_can_create_api_keys": "true"},
 		"staff may create their own API keys"},
+	{"signup_on", map[string]string{"self_signup_enabled": "true"},
+		"POST /auth/signup takes a request for an account (it answers 403 signup_disabled otherwise), so the accepting path has rows"},
 }

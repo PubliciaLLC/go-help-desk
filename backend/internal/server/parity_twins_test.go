@@ -425,8 +425,6 @@ var twinHandled = map[string]string{
 	"list_categories/include_inactive":   "exercised: list_categories (no include_inactive) is held to REST's tree less its retired entries, and the retired entries have to be there to be cut (TestParityTwins_TheNarrowingsAreThere)",
 	"list_categories/shape":              "by construction: REST's three levels are walked into the tool's nested tree and both are reduced to id and active",
 	"list_ticket_fields/shape":           "by construction: REST's assignments are reduced to the tool's fields (id, name, field_type, required, max_length, level), those hidden from the new-ticket form or deactivated cut, and the cut has to be there (TestParityTwins_TheNarrowingsAreThere)",
-	"assign_ticket/answer":               "STALE DECLARATION (finding): PATCH #assignee answers the same FilterForViewer view as the tool for every caller (key for key, value for value), so the declared lack of sla, can_reopen and has_quarantined_attachment is not a difference; Twin.Differs is H-a's",
-	"update_ticket_status/answer":        "STALE DECLARATION (finding): PATCH #status answers the same view as the tool for every caller; as for assign_ticket",
 	"update_ticket_status/refusal words": "TestParityTwins_TheWordsOfUpdateTicketStatus: the decision is the same and the words of POST /close and /reopen differ from the tool's generic sentence, as declared",
 }
 

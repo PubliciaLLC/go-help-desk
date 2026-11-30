@@ -384,9 +384,12 @@ func (r leakResult) id() string {
 // (leakStateSent) and TestParityMatrix_StateIsWhatTheRequestsSend holds the two
 // to each other, so a change of parityTicket cannot make them disagree.
 func leakStateOf(c parityCaller, key string) string {
-	route, _ := capability.SplitKey(key)
-	if strings.HasSuffix(route, "/reopen") {
+	route, variant := capability.SplitKey(key)
+	switch {
+	case strings.HasSuffix(route, "/reopen"):
 		return "the ticket is Closed"
+	case variant == "other_key":
+		return "the key is another's" // parityBuild sends the staff member's key, which no key caller is
 	}
 	return ""
 }
@@ -394,7 +397,10 @@ func leakStateOf(c parityCaller, key string) string {
 // leakStateSent is the state of the ticket the request names, read from the
 // fixture: Closed when the id is one of the fixture's Closed tickets.
 func leakStateSent(fx *parityFixture, key, path string) string {
-	route, _ := capability.SplitKey(key)
+	route, variant := capability.SplitKey(key)
+	if variant == "other_key" {
+		return "the key is another's"
+	}
 	if !strings.HasSuffix(route, "/reopen") {
 		return ""
 	}
@@ -420,19 +426,6 @@ var leakExtras = []leakExtra{
 		func(c parityCaller, fx *parityFixture) parityReq { return leakReopenOpen(c, fx) }},
 	{"admin", "POST /api/v1/tickets/{id}/reopen", capability.BaseProfile, "an open ticket", "the ticket is not Closed",
 		func(c parityCaller, fx *parityFixture) parityReq { return leakReopenOpen(c, fx) }},
-	// The guest form's priority, type and item are accepted and ignored (D7).
-	{"anon", "POST /api/v1/guest/tickets", "guests_on", "priority, type and item in the body", "",
-		func(c parityCaller, fx *parityFixture) parityReq {
-			return parityReq{Method: "POST", Path: "/api/v1/guest/tickets", Body: map[string]any{
-				"category_id": parityID(fx.tree.cat), "guest_email": "walkin@test.local", "guest_name": "Walk In",
-				"subject": "Parity guest", "description": "from the form",
-				"priority": "high", "type_id": parityID(fx.tree.typ), "item_id": parityID(fx.tree.item)}}
-		}},
-	// A guest's internal flag is accepted and ignored (D7).
-	{"guest", "POST /api/v1/guest/replies", "guests_on", "internal: true in the body", "",
-		func(c parityCaller, fx *parityFixture) parityReq {
-			return parityReq{Method: "POST", Path: "/api/v1/guest/replies", Body: map[string]any{"body": "Still broken", "internal": true}}
-		}},
 }
 
 // leakReopenOpen is the reopen request sent to a ticket that is not Closed.
@@ -500,25 +493,6 @@ var parityUnexercised = map[string]string{
 	"GET /api/v1/tickets#?scope=assigned_to_me | list.queues | cc | 2xx":                                     leakNoCC,
 	"GET /api/v1/categories/{id}/types/{typeId}/items | catalogue.items | cc | 2xx | users_show_items=false": leakNoCC,
 }
-
-// parityExercisedNeverNeeded is every Exception that a row exercises and no row can
-// need, by design, with the reason: the judge reads the DOOR's cell of a key (and a
-// variant's), and these depart from something it does not read. Both ways: an
-// Exception exercised and needed by no row that is not here fails, and one here
-// that a row needs, or that no row exercises, fails.
-var parityExercisedNeverNeeded = map[string]string{
-	"POST /api/v1/guest/tickets | ticket.create.priority | guest | 2xx | guest_submission_enabled=true":                       leakBodyCap,
-	"POST /api/v1/guest/tickets | ticket.create.type | guest | 2xx | guest_submission_enabled=true | guests_show_types=false": leakBodyCap,
-	"POST /api/v1/guest/tickets | ticket.create.item | guest | 2xx | guest_submission_enabled=true | guests_show_items=false": leakBodyCap,
-	"POST /api/v1/guest/replies | ticket.reply.internal | guest | 2xx | guest_submission_enabled=true":                        leakBodyCap,
-	"POST /api/v1/tickets#phone | ticket.create.phone | staff (machine) | 400:bad_request":                                    leakYesCell,
-	"POST /api/v1/tickets#phone | ticket.create.phone | admin (machine) | 400:bad_request":                                    leakYesCell,
-}
-
-const (
-	leakBodyCap = "the cell it departs from is a body cap of the key (the guest form's priority, type, item; a guest reply's internal flag), and parityJudge reads the cells of a key's door and its variant's door, not a body cap's: it is exercised (a row answers it, the guard's extras send the members) and the judge cannot need it"
-	leakYesCell = "the Staff and Admin cells of ticket.create.phone are Yes: a machine credential reaches the route and the variant's 400 is an input refusal inside a Yes cell, which the judge allows without it. Making the cells SessionOnly would make it needed, and the table pins the reach (capability TestReachOf: the variant reaches a machine, as its route does), so it stays declared and exercised"
-)
 
 // leakNoCC is the reason the two Exceptions of the CC column are not exercised: CC
 // is a column of the table and no caller (DESIGN H5.3: "CC (planned)", #696). They
@@ -624,22 +598,7 @@ func TestParityMatrix_GoldenAgreesWithCapabilityTable(t *testing.T) {
 		case exercised[i] > 0 && why:
 			t.Errorf("the Exception %q is listed as unreachable and %d rows exercise it: take it out of the list", name, exercised[i])
 		case exercised[i] > 0 && needed[i] == 0:
-			if _, by := parityExercisedNeverNeeded[name]; !by {
-				t.Errorf("the Exception %q is exercised by %d rows and no row needs it (the cell already allows the answer): it is declared for nothing, or belongs in parityExercisedNeverNeeded with its reason", name, exercised[i])
-			}
-		case needed[i] > 0:
-			if _, by := parityExercisedNeverNeeded[name]; by {
-				t.Errorf("the Exception %q is listed as never needed and %d rows need it: take it out of the list", name, needed[i])
-			}
-		}
-	}
-	for _, name := range paritySortedKeys(parityExercisedNeverNeeded) {
-		found := false
-		for i, e := range capability.Exceptions {
-			found = found || (leakExceptionName(e) == name && exercised[i] > 0 && needed[i] == 0)
-		}
-		if !found {
-			t.Errorf("%q is listed as exercised and never needed and is not (no such Exception, no row exercises it, or a row needs it)", name)
+			t.Errorf("the Exception %q is exercised by %d rows and no row needs it (the cell already allows the answer): it excuses nothing, so either the cell is wrong or the Exception is a line that can rot", name, exercised[i])
 		}
 	}
 	for _, name := range paritySortedKeys(parityUnexercised) {

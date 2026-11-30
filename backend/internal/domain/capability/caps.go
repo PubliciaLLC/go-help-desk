@@ -105,6 +105,7 @@ const (
 	SetupStatus      Cap = "setup.status"
 	SetupRun         Cap = "setup.run"
 	AuthSignIn       Cap = "auth.sign_in"
+	AuthSignUp       Cap = "auth.sign_up"
 	AuthSignOut      Cap = "auth.sign_out"
 	AuthSecondFactor Cap = "auth.second_factor"
 	AuthOAuthToken   Cap = "auth.oauth_token"

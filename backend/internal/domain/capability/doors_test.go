@@ -96,9 +96,9 @@ func TestRouteCaps_TheDoorsTheReviewsFound(t *testing.T) {
 func TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404(t *testing.T) {
 	n := 0
 	for key := range capability.RouteCaps {
-		route, _ := capability.SplitKey(key)
-		if !strings.Contains(route, "/api/v1/guest/") {
-			continue
+		route, variant := capability.SplitKey(key)
+		if !strings.Contains(route, "/api/v1/guest/") || variant != "" {
+			continue // a variant is the route called a particular way, and has the cell of its own capability
 		}
 		n++
 		door, _ := capability.Door(key)
@@ -194,6 +194,11 @@ var variantDoors = map[string]capability.Cap{
 	"PATCH /api/v1/tickets/{id}#cti":               capability.TicketReclassify,
 	"PATCH /api/v1/tickets/{id}#priority":          capability.TicketPriority,
 	"PATCH /api/v1/tickets/{id}#status":            capability.TicketStatus,
+	"DELETE /api/v1/admin/api-keys/{id}#other_key": capability.AdminCredentialsSession,
+	"POST /api/v1/guest/replies#internal":          capability.TicketReplyInternal,
+	"POST /api/v1/guest/tickets#item":              capability.TicketCreateItem,
+	"POST /api/v1/guest/tickets#priority":          capability.TicketCreatePriority,
+	"POST /api/v1/guest/tickets#type":              capability.TicketCreateType,
 	"POST /api/v1/tickets#hidden_field":            capability.FieldsValuesAtCreate,
 	"POST /api/v1/tickets#item":                    capability.TicketCreateItem,
 	"POST /api/v1/tickets#on_behalf_email":         capability.TicketCreateOnBehalf,

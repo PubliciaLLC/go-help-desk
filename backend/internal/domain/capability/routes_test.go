@@ -122,8 +122,10 @@ func TestReachOf(t *testing.T) {
 		{"POST /api/v1/auth/local/mfa/verify", capability.Reach{Session: true}},
 		// Admin only, machine allowed.
 		{"GET /api/v1/admin/audit", capability.Reach{Session: true, Machine: true}},
-		// A variant is read by its own door cap.
-		{"POST /api/v1/tickets#phone", capability.Reach{Session: true, Machine: true}},
+		// A variant is read by its own door cap: a phone filing is a human channel, so
+		// the cell is session-only (a machine credential is answered 400 bad_request, a
+		// declared Exception) although its route takes machines.
+		{"POST /api/v1/tickets#phone", capability.Reach{Session: true}},
 		// A variant is no wider than its route: catalogue.items lets a guest and a
 		// caller with no credential in, and GET /tickets answers both 401.
 		{"GET /api/v1/tickets#?item_id=", capability.Reach{Session: true, Machine: true}},

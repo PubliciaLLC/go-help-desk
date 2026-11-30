@@ -108,7 +108,6 @@ var Twins = []Twin{
 		Routes: []string{"PATCH /api/v1/tickets/{id}#assignee"},
 		Differs: []Difference{
 			UntrustedText,
-			{"answer", "the tool answers FilterForViewer(ticket), not the PATCH's view (no sla, can_reopen or quarantine marker), and it skips ValidatePatch: it asks the capability and CanAssign and nothing of the other parts of a patch (R.9)"},
 		},
 	},
 	{
@@ -123,7 +122,6 @@ var Twins = []Twin{
 		Differs: []Difference{
 			UntrustedText,
 			{"refusal words", "the tool asks ticket.status and then the service's transition rule (CanTransitionStatus), and never asks ticket.close or ticket.reopen_closed: a staff member who moves a ticket to Closed is refused by the same people as POST /close, but in the generic sentence 'you do not have permission to perform this action', where /close says 'only admins can close tickets'; a requester is refused in the generic sentence by ticket.status where /reopen says 'users cannot directly reopen tickets'. Who is refused is the same; the words are not"},
-			{"answer", "the tool answers FilterForViewer(ticket), not the PATCH's view (no sla, can_reopen or quarantine marker), and it skips ValidatePatch: it asks the capability and the status rule and nothing of the other parts of a patch (R.9)"},
 		},
 	},
 	{

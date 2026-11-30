@@ -27,6 +27,7 @@ var settingDefault = map[string]string{
 	"staff_can_create_api_keys":            "false",
 	"ticket_scope_enforced":                "false",
 	"sla_enabled":                          "false",
+	"self_signup_enabled":                  "false",
 }
 
 // Gates is every setting key GateOpen answers for, sorted.

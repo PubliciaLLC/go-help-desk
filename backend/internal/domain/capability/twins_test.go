@@ -75,8 +75,6 @@ func TestTwins_TheKnownDifferencesAreDeclared(t *testing.T) {
 		"create_ticket/source_channel",
 		"add_reply/text format",
 		"add_reply/notify_customer",
-		"assign_ticket/answer",
-		"update_ticket_status/answer",
 		"list_categories/include_inactive",
 		"list_categories/shape",
 		"update_ticket_status/refusal words",
@@ -85,7 +83,6 @@ func TestTwins_TheKnownDifferencesAreDeclared(t *testing.T) {
 	}
 	require.Contains(t, declared["list_attachments/reputation"], "null")
 	require.Contains(t, declared["list_tickets/row keys"], "can_reopen")
-	require.Contains(t, declared["assign_ticket/answer"], "ValidatePatch")
 }
 
 func twinOf(t *testing.T, tool string) capability.Twin {
