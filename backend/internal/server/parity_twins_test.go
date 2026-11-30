@@ -134,13 +134,13 @@ type twinRun struct {
 }
 
 // twinREST is what the REST twin of a call answers, as one view in the tool's own
-// shape, with the class it answered and, for a call that is several routes, which
-// parts were refused.
+// shape, with the class it answered. A part of a call that is several routes (the
+// thread, the links) that REST refuses is left out of the view, so the tool's
+// answer having it is a difference.
 type twinREST struct {
 	Class   string
 	Message string // the error envelope's message, "" when the answer is not an error
 	View    []byte // JSON, the tool's shape
-	Denied  []string
 	// Dropped is how many entries the view cut to the tool's declared narrowing.
 	Dropped int
 }
@@ -202,7 +202,6 @@ func (tw *twinRun) restFor(c parityCaller, k mcpKey) twinREST {
 		for _, p := range parts {
 			res := tw.restRow(c, p.key)
 			if class, _ := twinClass(res); class != "2xx" {
-				out.Denied = append(out.Denied, p.name)
 				continue
 			}
 			view[p.name] = res.Body
@@ -542,14 +541,6 @@ func (tw *twinRun) compare(c parityCaller, k mcpKey, profile string) twinResult 
 				if twinVolatile.MatchString(p) {
 					f[p] = "<made by the call>"
 				}
-			}
-		}
-	}
-	for _, name := range rest.Denied {
-		for p := range tf {
-			if p == name || strings.HasPrefix(p, name+"[") || strings.HasPrefix(p, name+".") {
-				say("REST refused the %s part and the tool answered it: %s", name, p)
-				break
 			}
 		}
 	}
