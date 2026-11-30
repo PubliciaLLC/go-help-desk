@@ -1462,13 +1462,7 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 	}
 	tickets := list.Tickets
 	if !withDescription {
-		// A summary is never given the description, so it is not carried through
-		// the marshalling just to be dropped (50,000 bytes a row, a hundred rows).
-		tickets = make([]ticket.Ticket, len(list.Tickets))
-		copy(tickets, list.Tickets)
-		for i := range tickets {
-			tickets[i].Description = ""
-		}
+		tickets = summaries(tickets)
 	}
 	if !list.Filter.SearchReplies {
 		return shapedList(ctx, v, tickets, withDescription)
@@ -1678,12 +1672,26 @@ func str(args map[string]any, key string) string {
 	return v
 }
 
+// summaries is the page without its descriptions, as a copy. A summary is never
+// given the description, so it is not carried through the marshalling just to be
+// dropped (50,000 bytes a row, a hundred rows).
+func summaries(in []ticket.Ticket) []ticket.Ticket {
+	out := make([]ticket.Ticket, len(in))
+	copy(out, in)
+	for i := range out {
+		out[i].Description = ""
+	}
+	return out
+}
+
 // shaped is the exit point for a tool that returns tickets the doors did not
 // shape: the same allowed list as the HTTP views (ticket.FilterForViewer), so a
 // requester over MCP is shown what a requester over HTTP is shown.
 func shaped(ctx context.Context, v viewer.Viewer, x any) (*mcpgo.CallToolResult, error) {
 	filtered, err := ticket.FilterForViewer(v, x)
 	if err != nil {
+		slog.ErrorContext(ctx, "mcp ticket could not be encoded", "error", err)
+		markFault(ctx)
 		return errResult("could not encode the ticket")
 	}
 	return jsonResult(ctx, filtered)
@@ -1696,6 +1704,8 @@ func shaped(ctx context.Context, v viewer.Viewer, x any) (*mcpgo.CallToolResult,
 func shapedList(ctx context.Context, v viewer.Viewer, x any, withDescription bool) (*mcpgo.CallToolResult, error) {
 	filtered, err := ticket.FilterForViewer(v, x)
 	if err != nil {
+		slog.ErrorContext(ctx, "mcp ticket could not be encoded", "error", err)
+		markFault(ctx)
 		return errResult("could not encode the ticket")
 	}
 	var drop map[string]bool

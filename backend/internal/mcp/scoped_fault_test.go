@@ -57,6 +57,10 @@ func TestScoped_OutcomeSeparatesAFaultFromARefusal(t *testing.T) {
 		{"a failure from below", func(ctx context.Context, _ mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 			return storeErr(ctx, "update ticket", errors.New("connection refused"))
 		}, "error", "update ticket failed"},
+		{"a ticket that cannot be encoded", func(ctx context.Context, _ mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+			// A requester's rows are narrowed through JSON; staff's are not.
+			return shaped(ctx, viewer.Viewer{Kind: viewer.Requester, UserID: uid}, make(chan int))
+		}, "error", "could not encode the ticket"},
 		{"an answer that cannot be serialised", func(ctx context.Context, _ mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 			return jsonResult(ctx, map[string]any{"subject": make(chan int)})
 		}, "error", "internal error"},
