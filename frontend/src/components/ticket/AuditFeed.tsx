@@ -25,6 +25,18 @@ const ACTION_LABELS: Record<string, string> = {
   reopened: 'Reopened',
   followed: 'Started following',
   unfollowed: 'Stopped following',
+  custom_field_changed: 'Custom field changed',
+}
+
+// custom_field_changed: a value on the ticket changed after it was filed. The
+// entry holds the field's name and whether it holds a value, never the value, so
+// the sentence is the whole entry; the name is there only for a viewer who is
+// shown the diff.
+const CUSTOM_FIELD_CHANGED = 'custom_field_changed'
+
+function changedFieldName(e: TicketAuditEntry): string | null {
+  const n = e.after?.field_name ?? e.before?.field_name
+  return typeof n === 'string' && n !== '' ? n : null
 }
 
 function labelFor(action: string): string {
@@ -77,6 +89,21 @@ export function AuditFeed({ ticketId }: AuditFeedProps) {
                 : <span className="font-medium">{e.actor_name || (e.actor_id ? 'Someone' : 'A guest')}</span>}
               {' '}
               <span>{replyActionVerb(e.action)}</span>
+              <span className="block text-fg-faint">
+                {new Date(e.created_at).toLocaleString()}
+              </span>
+            </li>
+          ) : e.action === CUSTOM_FIELD_CHANGED ? (
+            // "<who> changed <field>": the sentence is the whole entry, as for a
+            // reply. Its diff is a field id and a flag, which mean nothing to a reader.
+            <li key={e.id} className="text-xs text-fg-soft wrap-anywhere">
+              {e.actor_masked
+                ? <span className="italic"><EyeOffIcon aria-hidden="true" className="mr-0.5 inline h-3 w-3" />Requester (name hidden)</span>
+                : <span className="font-medium">{e.actor_name || (e.actor_id ? 'Someone' : 'The system')}</span>}
+              {' '}
+              {changedFieldName(e)
+                ? <><span>changed</span>{' '}<span className="font-medium">{changedFieldName(e)}</span></>
+                : <span>changed a custom field</span>}
               <span className="block text-fg-faint">
                 {new Date(e.created_at).toLocaleString()}
               </span>

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useId } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
@@ -29,6 +29,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { TOUCH_SIZE, ROW_BTN } from '@/components/admin/touchTargets'
 import { DescriptionField } from '@/components/admin/DescriptionField'
+import { FieldFormHint } from '@/pages/admin/FieldFormHint'
 import { isDescriptionTooLong, trimDescription } from '@/lib/ctiDescription'
 import {
   ChevronRightIcon, ChevronDownIcon, PlusIcon, TrashIcon,
@@ -391,6 +392,8 @@ const fieldName = (a: Assignment) => a.field_def?.name ?? a.field_def_id
 
 function FieldsSubsection({ scope }: { scope: FieldsScope }) {
   const qc = useQueryClient()
+  // The hint under Show on new-ticket form, which each of its checkboxes names.
+  const hintId = useId()
   const [addingField, setAddingField] = useState(false)
   const [selectedDefId, setSelectedDefId] = useState('')
 
@@ -493,6 +496,7 @@ function FieldsSubsection({ scope }: { scope: FieldsScope }) {
         <span className="text-xs font-semibold uppercase tracking-wide text-fg-faint">Fields</span>
       </div>
       <p className="mb-2 text-xs text-fg-faint">Order is set on Custom Fields.</p>
+      <FieldFormHint id={hintId} />
       {removeError && <p role="alert" className="mb-2 text-xs text-danger-fg">{removeError}</p>}
       {toggleError && <p role="alert" className="mb-2 text-xs text-danger-fg">{toggleError}</p>}
       {addError && <p role="alert" className="mb-2 text-xs text-danger-fg">{addError}</p>}
@@ -514,6 +518,7 @@ function FieldsSubsection({ scope }: { scope: FieldsScope }) {
               <input
                 type="checkbox"
                 aria-label={`Show on new-ticket form for ${fieldName(a)}`}
+                aria-describedby={hintId}
                 checked={a.visible_on_new}
                 onChange={(e) => toggleMutation.mutate({ id: a.id, patch: { visible_on_new: e.target.checked } })}
                 className="h-3 w-3"

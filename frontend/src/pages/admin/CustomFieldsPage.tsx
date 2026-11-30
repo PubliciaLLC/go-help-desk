@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
+import { FieldFormHint } from '@/pages/admin/FieldFormHint'
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, XIcon } from 'lucide-react'
 import type { FieldDef, FieldPlacement, FieldType, FieldUsage } from '@/api/types'
 import { hasOwnLimit, maxLengthHint, parseMaxLength } from '@/lib/fieldLimits'
@@ -533,6 +534,8 @@ function overlapsBelow(p: FieldPlacement, all: FieldPlacement[]): FieldPlacement
 
 function PlacesSection({ def, autoFocusAdd }: { def: FieldDef; autoFocusAdd: boolean }) {
   const qc = useQueryClient()
+  // The hint under Show on new-ticket form, which each of its checkboxes names.
+  const hintId = useId()
   const addRef = useRef<HTMLButtonElement>(null)
   const [focusOnMount] = useState(autoFocusAdd)
   const [formOpen, setFormOpen] = useState(false)
@@ -589,6 +592,7 @@ function PlacesSection({ def, autoFocusAdd }: { def: FieldDef; autoFocusAdd: boo
                       <input
                         type="checkbox"
                         aria-label={`Show on new-ticket form at ${path}`}
+                        aria-describedby={hintId}
                         checked={p.visible_on_new}
                         onChange={(e) => toggleMutation.mutate({ p, patch: { visible_on_new: e.target.checked } })}
                       />
@@ -639,6 +643,7 @@ function PlacesSection({ def, autoFocusAdd }: { def: FieldDef; autoFocusAdd: boo
               )
             })}
           </ul>
+          <FieldFormHint id={hintId} />
           <p className="text-sm text-fg-muted wrap-anywhere">{describePlaces(places)}</p>
           {places.some((p) => p.scope_type === 'item' && p.visible_on_new) && (
             <p className="text-sm text-fg-muted">Requesters don't pick items, so only staff will see this.</p>
