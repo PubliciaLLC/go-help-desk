@@ -235,8 +235,9 @@ func TestMCP_ListCategoriesCarriesDescription(t *testing.T) {
 	setChoice(t, h, usersItemKey, true) // a requester's tree carries items only while registered users are shown them (#711)
 	c := openMCP(t, h, h.asRequester)
 	defer c.closeBody()
-	got := c.call(t, "list_categories", map[string]any{})
-	for _, want := range []string{`description\":\"Category text`, `description\":\"Type text`, `description\":\"Item text`} {
+	got, isErr := mcpToolText(t, c.call(t, "list_categories", map[string]any{}))
+	require.False(t, isErr, got)
+	for _, want := range []string{`"description":"Category text"`, `"description":"Type text"`, `"description":"Item text"`} {
 		require.Contains(t, got, want)
 	}
 }

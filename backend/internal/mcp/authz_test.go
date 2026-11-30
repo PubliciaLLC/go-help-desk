@@ -118,7 +118,7 @@ func TestViewerOf_IsThePlantedOneAndNothingElseIsNobody(t *testing.T) {
 // A missing Doors must deny, not permit. This is the fail-closed guard on the
 // constructor: the original defect was a surface that served whoever asked.
 func TestNew_WithoutDoors_DeniesByDefault(t *testing.T) {
-	s := New(nil, nil, nil, nil, nil, nil)
+	s := New(nil, nil, nil)
 	ctx := ctxAs(user.RoleAdmin)
 	v := viewerOf(ctx)
 

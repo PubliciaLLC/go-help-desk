@@ -445,7 +445,7 @@ func TestMCP_AddReplyWarnings(t *testing.T) {
 	c := mcpTransports[0].open(t, h, h.asRequester)
 	require.NotContains(t, mcpJSON(t, c, "add_reply", map[string]any{"ticket_id": tk.ID.String(), "body": "plain"}), "warnings")
 
-	m := mcp.New(h.ticketSvc, nil, warningDoors{h.srv}, h.categorySvc, nil, nil)
+	m := mcp.New(h.ticketSvc, warningDoors{h.srv}, h.categorySvc)
 	conn := openMCPOn(t, h, h.asRequester, m)
 	t.Cleanup(conn.closeBody)
 	out := mcpJSON(t, conn, "add_reply", map[string]any{"ticket_id": tk.ID.String(), "body": "warned"})

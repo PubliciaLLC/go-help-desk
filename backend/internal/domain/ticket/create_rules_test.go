@@ -63,7 +63,6 @@ func TestShapeCreate(t *testing.T) {
 	const (
 		onBehalfWords = "only staff can file a ticket for someone else"
 		machineWords  = "source_channel cannot be set through the API: it is recorded from how the request arrives"
-		mcpWords      = "source_channel cannot be set: it is recorded from how the ticket arrived"
 		phoneOnly     = `source_channel can only be "phone", chosen by staff filing for someone else in the web app`
 		phoneNeedsOB  = `source_channel "phone" is for filing a ticket on someone's behalf (reporter_user_id or reporter_email)`
 	)
@@ -135,9 +134,6 @@ func TestShapeCreate(t *testing.T) {
 		{name: "a requester token cannot name a channel either", v: reqToken,
 			req:     with(func(r *ticket.CreateRequest) { r.SourceChannel = raw(`"web"`) }),
 			wantErr: ticket.ErrValidation, wantMsg: machineWords},
-		{name: "over MCP a channel is refused in MCP's words", v: staffMCP,
-			req:     with(func(r *ticket.CreateRequest) { r.SourceChannel = raw(`"phone"`) }),
-			wantErr: ticket.ErrValidation, wantMsg: mcpWords},
 		{name: "a requester session naming a channel is refused", v: reqWeb,
 			req:     with(func(r *ticket.CreateRequest) { r.SourceChannel = raw(`"phone"`) }),
 			wantErr: ticket.ErrValidation, wantMsg: phoneNeedsOB},

@@ -62,7 +62,7 @@ func TestMCP_ToolContextCarriesTheViewerViaMCP(t *testing.T) {
 	for name, mk := range open {
 		t.Run(name, func(t *testing.T) {
 			spy := &viewerDoors{Server: h.srv}
-			m := mcp.New(h.ticketSvc, nil, spy, h.categorySvc, nil, nil).WithCustomFields(h.customFieldSvc)
+			m := mcp.New(h.ticketSvc, spy, h.categorySvc).WithCustomFields(h.customFieldSvc)
 			text, isErr := mcpToolText(t, mk(t, m).call(t, "get_ticket", map[string]any{"id": tk.ID.String()}))
 			require.False(t, isErr, text)
 

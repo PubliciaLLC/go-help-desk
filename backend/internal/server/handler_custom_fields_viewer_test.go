@@ -397,7 +397,7 @@ func TestFieldsParity_RESTAndMCPSameRowsForRequester(t *testing.T) {
 	defer cleanup()
 	f := newCFViewFixture(t, h)
 	setChoice(t, h, usersItemKey, true)
-	m := openMCPOn(t, h, h.asRequester, mcpserver.New(h.ticketSvc, nil, h.srv, h.categorySvc, h.srv, h.srv).WithCustomFields(h.customFieldSvc))
+	m := openMCPOn(t, h, h.asRequester, mcpserver.New(h.ticketSvc, h.srv, h.categorySvc).WithCustomFields(h.customFieldSvc))
 	defer m.closeBody()
 
 	rest := func(q string) []string {

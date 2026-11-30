@@ -281,7 +281,7 @@ func TestOnBehalf_ACreateThatFailsAfterTheUnitStillCostsIt(t *testing.T) {
 	c := h.newServiceClient(t, "Filer", "tickets:read", "tickets:write")
 
 	good := newMCPSession(t, h, c.Token)
-	broken := newMCPSessionWith(t, h, c.Token, mcp.New(h.ticketSvc, nil, failingCreate{h.srv}, h.categorySvc, nil, nil))
+	broken := newMCPSessionWith(t, h, c.Token, mcp.New(h.ticketSvc, failingCreate{h.srv}, h.categorySvc))
 	file := func(s *mcpSession, i int) (string, bool) {
 		return s.tool("create_ticket", map[string]any{
 			"subject": "x", "category_id": h.catID.String(),

@@ -31,7 +31,7 @@ type mcpSession struct {
 
 func newMCPSession(t *testing.T, h *harness, token string) *mcpSession {
 	t.Helper()
-	return newMCPSessionWith(t, h, token, mcp.New(h.ticketSvc, nil, h.srv, h.categorySvc, h.srv, h.srv).WithCustomFields(h.customFieldSvc))
+	return newMCPSessionWith(t, h, token, mcp.New(h.ticketSvc, h.srv, h.categorySvc).WithCustomFields(h.customFieldSvc))
 }
 
 // newMCPSessionWith is newMCPSession for an MCP server the test built itself.
@@ -124,6 +124,9 @@ func (s *mcpSession) tool(name string, args map[string]any) (text string, isErro
 	first, _ := content[0].(map[string]any)
 	text, _ = first["text"].(string)
 	isError, _ = res["isError"].(bool)
+	if !isError {
+		text = unwrapIfJSON(s.t, text)
+	}
 	return text, isError
 }
 

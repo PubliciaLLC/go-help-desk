@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -135,4 +137,92 @@ func handleStatus(s *Server, id string) (string, bool) {
 	res, _ := s.handleUpdateTicketStatus(ctxAs(user.RoleStaff), callToolRequest("update_ticket_status", map[string]any{
 		"ticket_id": id, "status_id": uuid.NewString()}))
 	return flat(res), res.IsError
+}
+
+func listingOf(n int) ticket.Listing {
+	var l ticket.Listing
+	for i := 0; i < n; i++ {
+		l.Tickets = append(l.Tickets, ticket.Ticket{
+			ID: uuid.New(), Subject: "Subject", Description: "A long description of the problem",
+			DescriptionFormat: ticket.TextFormatMarkdown, Priority: ticket.PriorityHigh,
+		})
+	}
+	return l
+}
+
+func listAs(t *testing.T, role user.Role, l ticket.Listing, args map[string]any) (*mcpgo.CallToolResult, []map[string]any) {
+	t.Helper()
+	s := &Server{doors: &doorSpy{listing: l}}
+	res, err := s.handleListTickets(ctxAs(role), callToolRequest("list_tickets", args))
+	require.NoError(t, err)
+	if res.IsError {
+		return res, nil
+	}
+	var rows []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(unwrapUntrusted(t, resultText(t, res))), &rows), resultText(t, res))
+	return res, rows
+}
+
+// A list is a page of summaries: each ticket without its description, which can
+// run to 50,000 bytes (a hundred a page used to reach 5 MB). get_ticket has it.
+func TestListTickets_SummaryByDefault(t *testing.T) {
+	for _, role := range []user.Role{user.RoleUser, user.RoleStaff, user.RoleAdmin} {
+		t.Run(string(role), func(t *testing.T) {
+			res, rows := listAs(t, role, listingOf(3), map[string]any{})
+			require.False(t, res.IsError, resultText(t, res))
+			require.Len(t, rows, 3)
+			for _, row := range rows {
+				require.NotContains(t, row, "description")
+				require.Equal(t, "Subject", row["subject"], "the rest of the row is there")
+				require.Equal(t, "markdown", row["description_format"])
+			}
+			require.NotContains(t, resultText(t, res), "A long description")
+		})
+	}
+	t.Run("explicit false", func(t *testing.T) {
+		_, rows := listAs(t, user.RoleStaff, listingOf(1), map[string]any{"include_description": false})
+		require.NotContains(t, rows[0], "description")
+	})
+	t.Run("with a reply search", func(t *testing.T) {
+		l := listingOf(2)
+		l.Filter.SearchReplies = true
+		l.Matches = map[uuid.UUID]ticket.ReplyMatch{l.Tickets[0].ID: {Snippet: "the snippet"}}
+		_, rows := listAs(t, user.RoleStaff, l, map[string]any{"search_replies": true})
+		require.Len(t, rows, 2)
+		for _, row := range rows {
+			require.NotContains(t, row, "description")
+		}
+		require.Contains(t, rows[0], "reply_match", "the excerpt is the search's, and stays")
+	})
+}
+
+func TestListTickets_IncludeDescription(t *testing.T) {
+	for _, role := range []user.Role{user.RoleUser, user.RoleStaff} {
+		t.Run(string(role), func(t *testing.T) {
+			_, rows := listAs(t, role, listingOf(2), map[string]any{"include_description": true})
+			require.Len(t, rows, 2)
+			for _, row := range rows {
+				require.Equal(t, "A long description of the problem", row["description"])
+			}
+		})
+	}
+	t.Run("with a reply search", func(t *testing.T) {
+		l := listingOf(1)
+		l.Filter.SearchReplies = true
+		_, rows := listAs(t, user.RoleStaff, l, map[string]any{"include_description": true, "search_replies": true})
+		require.Equal(t, "A long description of the problem", rows[0]["description"])
+	})
+	t.Run("the wrong type is refused, not read as false", func(t *testing.T) {
+		d := &doorSpy{listing: listingOf(1)}
+		s := &Server{doors: d}
+		res, err := s.handleListTickets(ctxAs(user.RoleStaff), callToolRequest("list_tickets", map[string]any{"include_description": "yes"}))
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		require.Equal(t, "invalid include_description", resultText(t, res))
+		require.Zero(t, d.calls)
+	})
+	t.Run("it is a property of the tool", func(t *testing.T) {
+		_, ok := registered(t)["list_tickets"].InputSchema.Properties["include_description"]
+		require.True(t, ok)
+	})
 }

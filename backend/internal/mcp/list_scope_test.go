@@ -15,7 +15,7 @@ import (
 // (TestListQuery_ScopeTypeChecksAreThisToolsAndTheRestIsTheDoors).
 
 func TestToolSchema_ListTicketsAdvertisesScopeAndHeldBy(t *testing.T) {
-	s := New(nil, nil, nil, nil, nil, nil)
+	s := New(nil, nil, nil)
 	tool := s.mcp.GetTool("list_tickets")
 	require.NotNil(t, tool)
 	props := tool.Tool.InputSchema.Properties

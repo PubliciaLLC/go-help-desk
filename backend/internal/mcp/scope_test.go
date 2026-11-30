@@ -31,19 +31,19 @@ func ctxAsMachine(role user.Role, scopes []string) context.Context {
 func readTools(s *Server) map[string]func(context.Context) (*mcpgo.CallToolResult, error) {
 	return map[string]func(context.Context) (*mcpgo.CallToolResult, error){
 		"get_ticket": func(ctx context.Context) (*mcpgo.CallToolResult, error) {
-			return scoped(mcpRead, s.handleGetTicket)(ctx,
+			return scopedTool("get_ticket", s.handleGetTicket)(ctx,
 				callToolRequest("get_ticket", map[string]any{"id": uuid.New().String()}))
 		},
 		"list_tickets": func(ctx context.Context) (*mcpgo.CallToolResult, error) {
-			return scoped(mcpRead, s.handleListTickets)(ctx,
+			return scopedTool("list_tickets", s.handleListTickets)(ctx,
 				callToolRequest("list_tickets", map[string]any{}))
 		},
 		"list_categories": func(ctx context.Context) (*mcpgo.CallToolResult, error) {
-			return scoped(mcpRead, s.handleListCategories)(ctx,
+			return scopedTool("list_categories", s.handleListCategories)(ctx,
 				callToolRequest("list_categories", map[string]any{}))
 		},
 		"list_attachments": func(ctx context.Context) (*mcpgo.CallToolResult, error) {
-			return scoped(mcpRead, s.handleListAttachments)(ctx,
+			return scopedTool("list_attachments", s.handleListAttachments)(ctx,
 				callToolRequest("list_attachments", map[string]any{"ticket_id": uuid.New().String()}))
 		},
 	}
@@ -52,22 +52,22 @@ func readTools(s *Server) map[string]func(context.Context) (*mcpgo.CallToolResul
 func writeTools(s *Server) map[string]func(context.Context) (*mcpgo.CallToolResult, error) {
 	return map[string]func(context.Context) (*mcpgo.CallToolResult, error){
 		"create_ticket": func(ctx context.Context) (*mcpgo.CallToolResult, error) {
-			return scoped(mcpWrite, s.handleCreateTicket)(ctx,
+			return scopedTool("create_ticket", s.handleCreateTicket)(ctx,
 				callToolRequest("create_ticket", map[string]any{
 					"subject": "x", "category_id": uuid.New().String()}))
 		},
 		"add_reply": func(ctx context.Context) (*mcpgo.CallToolResult, error) {
-			return scoped(mcpWrite, s.handleAddReply)(ctx,
+			return scopedTool("add_reply", s.handleAddReply)(ctx,
 				callToolRequest("add_reply", map[string]any{
 					"ticket_id": uuid.New().String(), "body": "x"}))
 		},
 		"assign_ticket": func(ctx context.Context) (*mcpgo.CallToolResult, error) {
-			return scoped(mcpWrite, s.handleAssignTicket)(ctx,
+			return scopedTool("assign_ticket", s.handleAssignTicket)(ctx,
 				callToolRequest("assign_ticket", map[string]any{
 					"ticket_id": uuid.New().String(), "assignee_user_id": uuid.New().String()}))
 		},
 		"update_ticket_status": func(ctx context.Context) (*mcpgo.CallToolResult, error) {
-			return scoped(mcpWrite, s.handleUpdateTicketStatus)(ctx,
+			return scopedTool("update_ticket_status", s.handleUpdateTicketStatus)(ctx,
 				callToolRequest("update_ticket_status", map[string]any{
 					"ticket_id": uuid.New().String(), "status_id": uuid.New().String()}))
 		},
@@ -139,7 +139,7 @@ func TestMCP_SessionIsNotScoped(t *testing.T) {
 	// Reaches the handler rather than the scope check. With s.tickets nil the
 	// handler panics, which is the proof it got past `scoped`.
 	require.Panics(t, func() {
-		_, _ = scoped(mcpRead, s.handleListTickets)(ctx,
+		_, _ = scopedTool("list_tickets", s.handleListTickets)(ctx,
 			callToolRequest("list_tickets", map[string]any{}))
 	}, "a session must not be refused for lack of scopes")
 }

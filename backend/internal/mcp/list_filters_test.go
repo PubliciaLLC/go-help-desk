@@ -194,7 +194,7 @@ func viewerWith(role user.Role, machine bool, scopes ...string) viewer.Viewer {
 }
 
 func TestToolSchema_ListTicketsAdvertisesTheFilters(t *testing.T) {
-	s := New(nil, nil, nil, nil, nil, nil)
+	s := New(nil, nil, nil)
 	tool := s.mcp.GetTool("list_tickets")
 	require.NotNil(t, tool)
 	props := tool.Tool.InputSchema.Properties

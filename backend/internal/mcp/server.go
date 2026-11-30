@@ -32,6 +32,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,7 +68,9 @@ func actorFrom(ctx context.Context) *authmw.Actor {
 	return a
 }
 
-// scoped wraps a tool handler in a scope check.
+// scoped wraps a tool handler in the checks every tool makes before its own: an
+// authenticated actor, the scope a machine credential must carry for it, and the
+// arguments the tool declares.
 //
 // ProtectMCP authenticates and checks the role; until 1.2.0 nothing on this
 // surface read scopes at all, so a credential carrying none — or carrying only
@@ -80,7 +83,12 @@ func actorFrom(ctx context.Context) *authmw.Actor {
 //
 // Every MCP message is a POST, so the action cannot be derived from the method
 // the way RequireResource does it; each tool declares what it needs.
-func scoped(required auth.Scope, h toolHandler) toolHandler {
+//
+// An argument the tool does not declare is refused, first in sorted order, and
+// the handler never runs: a client need not validate against the schema (which
+// forbids additional properties too), and an argument nobody declared used to be
+// accepted and ignored, which is how a caller's "actor_user_id" read as honoured.
+func scoped(tool mcpgo.Tool, required auth.Scope, h toolHandler) toolHandler {
 	return func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 		a := actorFrom(ctx)
 		if a == nil {
@@ -91,20 +99,30 @@ func scoped(required auth.Scope, h toolHandler) toolHandler {
 		if a.Machine && !auth.Allows(a.Scopes, required) {
 			return errResult("this credential does not carry the " + required.String() + " scope")
 		}
+		if name := unknownArgument(tool, req.GetArguments()); name != "" {
+			return errResult("unknown argument: " + name)
+		}
 		return h(ctx, req)
 	}
 }
 
-type toolHandler = func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error)
+// unknownArgument is the first, in sorted order, of the arguments that the tool
+// does not declare, or "" when there is none.
+func unknownArgument(tool mcpgo.Tool, args map[string]any) string {
+	var unknown []string
+	for name := range args {
+		if _, ok := tool.InputSchema.Properties[name]; !ok {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) == 0 {
+		return ""
+	}
+	sort.Strings(unknown)
+	return unknown[0]
+}
 
-// The MCP surface is a ticket surface. list_categories and list_statuses are
-// reference data for composing a ticket and are available to every role, unlike
-// the administrative category and status endpoints, so they sit under
-// tickets:read rather than categories:read and settings:read.
-var (
-	mcpRead  = auth.Scope{Resource: auth.ResourceTickets, Action: auth.ActionRead}
-	mcpWrite = auth.Scope{Resource: auth.ResourceTickets, Action: auth.ActionWrite}
-)
+type toolHandler = func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error)
 
 // assignArgumentProblem reports what is wrong with an assign_ticket argument
 // set, or false when there is nothing wrong.
@@ -315,28 +333,25 @@ func (deniedDoors) TicketView(context.Context, viewer.Viewer, ticket.Ticket, boo
 
 // New creates a Server and registers all MCP tools.
 //
-// The third argument is the doors (a nil one denies everything). The prefix,
-// on-behalf and routing arguments are no longer read: the doors own the tracking
-// prefix, the reporter rule and routing, and they are kept only so the call
-// sites of 1.2 compile. They are removed in the change that next edits
-// cmd/server (F2/F3).
-func New(
-	tickets *ticket.Service,
-	_ func(context.Context) string,
-	doors Doors,
-	categories CategoryLister,
-	_ any,
-	_ any,
-) *Server {
+// The second argument is the doors (a nil one denies everything): they own the
+// tracking prefix, the reporter rule, routing and every decision about what the
+// caller may do. What a tool list shows a caller, and the instructions an
+// initialize answers with, are set here too.
+func New(tickets *ticket.Service, doors Doors, categories CategoryLister) *Server {
 	if doors == nil {
 		doors = deniedDoors{}
 	}
 	s := &Server{
-		mcp:        mcpserver.NewMCPServer("go-help-desk", version.Version),
 		tickets:    tickets,
 		doors:      doors,
 		categories: categories,
 	}
+	// The tool filter is a method of the server, so the server exists before the
+	// MCP server that holds it.
+	s.mcp = mcpserver.NewMCPServer("go-help-desk", version.Version,
+		mcpserver.WithToolFilter(s.toolFilter),
+		mcpserver.WithInstructions(instructions),
+	)
 	s.registerTools()
 	return s
 }
@@ -562,26 +577,47 @@ func (ids *sseSessionIDs) ownedBy(r *http.Request) bool {
 	return ok && owner == ownerOf(a)
 }
 
+// newTool is a tool with what every tool carries: its annotations (toolHints) and
+// a schema that forbids an argument it does not declare.
+func newTool(name string, opts ...mcpgo.ToolOption) mcpgo.Tool {
+	if h, ok := toolHints[name]; ok {
+		opts = append(opts,
+			mcpgo.WithReadOnlyHintAnnotation(h.readOnly),
+			mcpgo.WithDestructiveHintAnnotation(h.destructive),
+			mcpgo.WithIdempotentHintAnnotation(h.idempotent),
+			mcpgo.WithOpenWorldHintAnnotation(h.openWorld),
+		)
+	}
+	return mcpgo.NewTool(name, append(opts, mcpgo.WithSchemaAdditionalProperties(false))...)
+}
+
+// addTool registers a tool behind scoped, with the scope the capability package
+// names for it (a tool with none is one no machine credential may call).
+func (s *Server) addTool(tool mcpgo.Tool, h toolHandler) {
+	s.mcp.AddTool(tool, scoped(tool, capability.ToolScopes[tool.Name], h))
+}
+
 func (s *Server) registerTools() {
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"get_ticket",
-		mcpgo.WithDescription("Get a ticket by its UUID or tracking number (e.g. GHD-2026-000001), including its replies and linked tickets"),
+		mcpgo.WithDescription("Get a ticket by its UUID or tracking number (e.g. GHD-2026-000001), including its replies and linked tickets. Who may call it: any signed-in user, for a ticket they may open."),
 		mcpgo.WithString("id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
 		mcpgo.WithBoolean("include_replies", mcpgo.Description("Include the reply thread and linked tickets (default true)")),
-	), scoped(mcpRead, s.handleGetTicket))
+	), s.handleGetTicket)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"list_attachments",
 		mcpgo.WithDescription("List the files attached to a ticket: name, type, size, hash, and the scan result. "+
 			"quarantined is true when the scanner identified the file as malicious (virus_name says what it found); "+
 			"mismatch is true when the content contradicts the file's name, and null when the file was never inspected. "+
-			"Metadata only: file contents are download-only in the web interface, and no reputation lookup is made."),
+			"Metadata only: file contents are download-only in the web interface, and no reputation lookup is made. "+
+			"Who may call it: any signed-in user, for a ticket they may open."),
 		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
-	), scoped(mcpRead, s.handleListAttachments))
+	), s.handleListAttachments)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"create_ticket",
-		mcpgo.WithDescription("Open a new help desk ticket. A requester files for themselves, and anything their form does not offer (a priority other than medium, a type or item they are not shown) is left out and listed under warnings."),
+		mcpgo.WithDescription("Open a new help desk ticket. A requester files for themselves, and anything their form does not offer (a priority other than medium, a type or item they are not shown) is left out and listed under warnings. Who may call it: any signed-in user. Who is mailed: nobody when you file your own ticket; the person you file it for is mailed a receipt (a guest is mailed a link to the ticket)."),
 		mcpgo.WithString("subject", mcpgo.Required(), mcpgo.Description("Short summary")),
 		mcpgo.WithString("description", mcpgo.Description("Full description. Rendered as Markdown (CommonMark plus GitHub tables, strikethrough and autolinks; no images, no raw HTML). Escape characters you mean literally (\\*, \\#, \\_). Pass format: \"plain\" to store plain text instead.")),
 		mcpgo.WithString("format", mcpgo.Description("How description is shown: markdown (default) or plain"), mcpgo.Enum("plain", "markdown")),
@@ -602,24 +638,26 @@ func (s *Server) registerTools() {
 		mcpgo.WithString("guest_name", mcpgo.Description("With reporter_email: the name. Required, whether or not the address has an account (ignored for an account).")),
 		mcpgo.WithString("guest_phone", mcpgo.Description("With reporter_email and no account behind it: the guest's phone (optional).")),
 		mcpgo.WithObject("custom_fields", mcpgo.Description("Custom field values: an object of field id to a string value, the ids and the options from list_ticket_fields. A field the category requires must have a value, or the ticket is refused and nothing is created. For any other field, a value that is not accepted is dropped and listed under warnings in the result.")),
-	), scoped(mcpWrite, s.handleCreateTicket))
+	), s.handleCreateTicket)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"add_reply",
-		mcpgo.WithDescription("Add a reply to a ticket the caller can open. A public reply emails the requester (a requester's own reply emails them a receipt); an internal note does not. A requester's reply on a Resolved ticket reopens it."),
+		mcpgo.WithDescription("Add a reply to a ticket the caller can open. A public reply emails the requester (a requester's own reply emails them a receipt); an internal note does not. A requester's reply on a Resolved ticket reopens it. Who may call it: any signed-in user, on a ticket they may open (a requester may post public replies only)."),
 		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
 		mcpgo.WithString("body", mcpgo.Required(), mcpgo.Description("Reply body. Rendered as Markdown (CommonMark plus GitHub tables, strikethrough and autolinks; no images, no raw HTML). Escape characters you mean literally (\\*, \\#, \\_). Pass format: \"plain\" to store plain text instead.")),
 		mcpgo.WithString("format", mcpgo.Description("How body is shown: markdown (default) or plain"), mcpgo.Enum("plain", "markdown")),
 		mcpgo.WithBoolean("internal", mcpgo.Description("Internal note, not visible to the reporter (staff and administrators only; default false)")),
 		// No author parameter: the author is the authenticated caller.
-	), scoped(mcpWrite, s.handleAddReply))
+	), s.handleAddReply)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"list_tickets",
 		mcpgo.WithDescription("List tickets the caller may see, with optional filters. Filters combine with AND and can only narrow what the caller may already see; "+
 			"the values of one list-valued filter are ORed. scope picks a queue (default visible, every ticket the caller may see) and held_by who holds the ticket. An argument of the wrong type, an unknown value, or an unknown sort or order is refused, not ignored. "+
 			"A requester may use only the filters marked as open to them, and is refused the others. "+
-			"Without sort, a search with q is ranked by relevance and everything else is newest first."),
+			"Without sort, a search with q is ranked by relevance and everything else is newest first. "+
+			"Each ticket is a summary without its description unless include_description is true. "+
+			"Who may call it: any signed-in user (a requester is listed their own tickets only)."),
 		mcpgo.WithString("assignee_user_id", mcpgo.Description("Only tickets assigned to this user UUID (staff and administrators)")),
 		mcpgo.WithString("assignee_group_id", mcpgo.Description("Only tickets assigned to this group UUID (staff and administrators)")),
 		mcpgo.WithString("status_id", mcpgo.Description("Only tickets in this status UUID (see list_statuses). Kept for existing callers; status_ids takes several")),
@@ -644,13 +682,14 @@ func (s *Server) registerTools() {
 		mcpgo.WithString("order", mcpgo.Description("asc|desc. Without it a sort uses its natural order: created and updated newest first, the rest first to last (priority and sla most urgent first). Has no effect without sort"), mcpgo.Enum("asc", "desc")),
 		mcpgo.WithString("q", mcpgo.Description("Full-text search over subject, description and tracking number")),
 		mcpgo.WithBoolean("search_replies", mcpgo.Description("With q, also match the replies: a ticket matches when one reply holds every word. Staff and administrators search internal notes too; a requester searches public replies only. A ticket found this way carries a reply_match with an excerpt. If the replies could not be searched (still being prepared after an upgrade, or too slow), a second text block says so (default false)")),
+		mcpgo.WithBoolean("include_description", mcpgo.Description("Include each ticket's description, which can be long (default false: a summary without it; get_ticket always has it)")),
 		mcpgo.WithNumber("limit", mcpgo.Description("Max results, 1-100 (default 20)")),
 		mcpgo.WithNumber("offset", mcpgo.Description("Pagination offset")),
-	), scoped(mcpRead, s.handleListTickets))
+	), s.handleListTickets)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"assign_ticket",
-		mcpgo.WithDescription("Assign a ticket to a user or group, or take it off whoever has it"),
+		mcpgo.WithDescription("Assign a ticket to a user or group, or take it off whoever has it. Who may call it: staff and administrators only; a requester is refused. Who is mailed is decided by the help desk's notification rules, as for the same change in the web interface."),
 		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
 		mcpgo.WithString("assignee_user_id", mcpgo.Description("User UUID to assign to")),
 		mcpgo.WithString("assignee_group_id", mcpgo.Description("Group UUID to assign to")),
@@ -659,43 +698,44 @@ func (s *Server) registerTools() {
 				"both ids is refused rather than treated as unassigning, because "+
 				"that silently took tickets off the people working them.")),
 		// No actor parameter: the actor is the authenticated caller.
-	), scoped(mcpWrite, s.handleAssignTicket))
+	), s.handleAssignTicket)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"update_ticket_status",
-		mcpgo.WithDescription("Move a ticket to a different status. Moving a ticket OUT of Closed depends on the instance setting closed_reopen_policy (off by default, so refused; it can allow admins, or staff and admins): the result says whether reopening is disabled or restricted. A requester can never. To continue the work on a closed ticket either way, use create_follow_up"),
+		mcpgo.WithDescription("Move a ticket to a different status. Moving a ticket OUT of Closed depends on the instance setting closed_reopen_policy (off by default, so refused; it can allow admins, or staff and admins): the result says whether reopening is disabled or restricted. A requester can never. To continue the work on a closed ticket either way, use create_follow_up. Who may call it: staff and administrators only; a requester is refused. Who is mailed is decided by the help desk's notification rules, as for the same change in the web interface."),
 		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
 		mcpgo.WithString("status_id", mcpgo.Required(), mcpgo.Description("Target status UUID (see list_statuses)")),
-	), scoped(mcpWrite, s.handleUpdateTicketStatus))
+	), s.handleUpdateTicketStatus)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"create_follow_up",
 		mcpgo.WithDescription("Open a NEW ticket that continues a closed one, linked back to it. "+
 			"A closed ticket is terminal by default (an instance setting can let admins, or staff and admins, reopen it), so this is the way forward from one in every mode. "+
 			"Copies the subject, description, category/type/item, priority, requester and custom field values (every field that still accepts its value; best-effort, after the ticket is filed); "+
 			"not the replies, attachments or history. The new ticket starts open; "+
-			"the closed one is left as it was. Only works on a closed ticket. A requester may continue their own closed ticket, once."),
+			"the closed one is left as it was. Only works on a closed ticket. A requester may continue their own closed ticket, once. "+
+			"Who may call it: any signed-in user (staff and administrators for any closed ticket they may open). Who is mailed is decided by the help desk's notification rules, as for a ticket opened in the web interface."),
 		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("UUID or tracking number of the CLOSED ticket to continue")),
-	), scoped(mcpWrite, s.handleCreateFollowUp))
+	), s.handleCreateFollowUp)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"list_categories",
-		mcpgo.WithDescription("List the Category/Type/Item catalogue used when opening a ticket. Each entry has a description (plain text, empty when none) saying what belongs under it."),
+		mcpgo.WithDescription("List the Category/Type/Item catalogue used when opening a ticket. Each entry has a description (plain text, empty when none) saying what belongs under it. Who may call it: any signed-in user."),
 		mcpgo.WithBoolean("include_inactive", mcpgo.Description("Include retired entries (default false)")),
-	), scoped(mcpRead, s.handleListCategories))
+	), s.handleListCategories)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"list_ticket_fields",
-		mcpgo.WithDescription("List the custom fields the new-ticket form shows for a category, and a type and item under it: the fields create_ticket's custom_fields takes. Each has an id, a name, a type (text, textarea, number or select), its options for a select, and whether it is required."),
+		mcpgo.WithDescription("List the custom fields the new-ticket form shows for a category, and a type and item under it: the fields create_ticket's custom_fields takes. Each has an id, a name, a type (text, textarea, number or select), its options for a select, and whether it is required. Who may call it: any signed-in user."),
 		mcpgo.WithString("category_id", mcpgo.Required(), mcpgo.Description("Category UUID (see list_categories)")),
 		mcpgo.WithString("type_id", mcpgo.Description("Type UUID, to include the fields attached to the type")),
 		mcpgo.WithString("item_id", mcpgo.Description("Item UUID, to include the fields attached to the item")),
-	), scoped(mcpRead, s.handleListTicketFields))
+	), s.handleListTicketFields)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"list_statuses",
-		mcpgo.WithDescription("List the ticket statuses this instance defines"),
-	), scoped(mcpRead, s.handleListStatuses))
+		mcpgo.WithDescription("List the ticket statuses this instance defines, each with the number of tickets in it that the caller may see. Who may call it: any signed-in user."),
+	), s.handleListStatuses)
 }
 
 func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -841,12 +881,9 @@ func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolReque
 		GuestName:         str(args, "guest_name"),
 		GuestPhone:        str(args, "guest_phone"),
 	}
-	// A channel is recorded from how the ticket arrived, never chosen. One that
-	// is sent, whatever it holds, reaches the door as present and is refused
-	// there, in this surface's words (#130).
-	if _, sent := args["source_channel"]; sent {
-		cr.SourceChannel = json.RawMessage("null")
-	}
+	// A channel is recorded from how the ticket arrived (#130), never chosen:
+	// source_channel is not a property of this tool, so one that is sent is the
+	// unknown argument scoped refuses before this handler runs.
 	// A missing category is the door's refusal ("category_id is required"); one
 	// that is not an id is this tool's.
 	cat, err := optionalID(args, "category_id")
@@ -1181,9 +1218,17 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
-	q, err := listQuery(req.GetArguments())
+	args := req.GetArguments()
+	q, err := listQuery(args)
 	if err != nil {
 		return storeErr(ctx, "list tickets", err)
+	}
+	// Each ticket is a summary unless the description is asked for: it can run to
+	// 50,000 bytes, a hundred a page. A tool-level cut after the door, not a
+	// filter the door knows.
+	withDescription, err := optionalBool(args, "include_description")
+	if err != nil {
+		return errResult(err.Error())
 	}
 	v := viewerOf(ctx)
 	list, err := s.doors.ListTickets(ctx, v, q, ticket.ScopeVisible)
@@ -1191,7 +1236,7 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 		return storeErr(ctx, "list tickets", err)
 	}
 	if !list.Filter.SearchReplies {
-		return shaped(v, list.Tickets)
+		return shapedList(v, list.Tickets, withDescription)
 	}
 
 	// Excerpts only when the replies were searched: a page chosen without them
@@ -1207,7 +1252,7 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 			out[i].ReplyMatch = &m
 		}
 	}
-	result, err := shaped(v, out)
+	result, err := shapedList(v, out, withDescription)
 	if err != nil || result.IsError {
 		return result, err
 	}
@@ -1406,9 +1451,37 @@ func shaped(v viewer.Viewer, x any) (*mcpgo.CallToolResult, error) {
 	return jsonResult(filtered)
 }
 
+// jsonResult is an answer: the value as JSON, with the text people wrote marked
+// as untrusted (see untrusted.go). A refusal is not one: errResult is a plain
+// sentence the server wrote.
+// shapedList is shaped for a list of tickets, as summaries unless
+// withDescription: the description is left out of each row after the viewer's
+// keys are applied.
+func shapedList(v viewer.Viewer, x any, withDescription bool) (*mcpgo.CallToolResult, error) {
+	filtered, err := ticket.FilterForViewer(v, x)
+	if err != nil {
+		return errResult("could not encode the ticket")
+	}
+	b, err := json.Marshal(filtered)
+	if err != nil {
+		return errResult(fmt.Sprintf("serialisation error: %v", err))
+	}
+	var drop map[string]bool
+	if !withDescription {
+		drop = map[string]bool{"description": true}
+	}
+	if b, err = rewrite(b, drop); err != nil {
+		return errResult(fmt.Sprintf("serialisation error: %v", err))
+	}
+	return mcpgo.NewToolResultText(string(b)), nil
+}
+
 func jsonResult(v any) (*mcpgo.CallToolResult, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
+		return errResult(fmt.Sprintf("serialisation error: %v", err))
+	}
+	if b, err = wrapUntrusted(b); err != nil {
 		return errResult(fmt.Sprintf("serialisation error: %v", err))
 	}
 	return mcpgo.NewToolResultText(string(b)), nil

@@ -63,12 +63,12 @@ func TestMCPSourceChannel(t *testing.T) {
 		require.False(t, isErr, text)
 		require.Equal(t, ticket.ChannelMCP, channelOf(text))
 	})
-	t.Run("create_ticket refuses a channel", func(t *testing.T) {
+	t.Run("create_ticket refuses a channel as an argument it does not declare", func(t *testing.T) {
 		for _, v := range []any{"phone", "mcp", "web", "api", "guest", "email", "", float64(1)} {
 			before := ticketCount(t, h)
 			text, isErr := sess.tool("create_ticket", base(map[string]any{"source_channel": v}))
 			require.True(t, isErr, "%v: %s", v, text)
-			require.Contains(t, text, "source_channel")
+			require.Equal(t, "unknown argument: source_channel", text)
 			require.Equal(t, before, ticketCount(t, h), "a refused call writes nothing")
 		}
 	})

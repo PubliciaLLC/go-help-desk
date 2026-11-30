@@ -40,7 +40,7 @@ func (h *harness) staffWithKey(t *testing.T) (user.User, string, uuid.UUID) {
 
 func (h *harness) mcpStatus(t *testing.T, token string) int {
 	t.Helper()
-	ts := httptest.NewServer(h.srv.ProtectMCP(mcp.New(h.ticketSvc, func(context.Context) string { return "GHD" }, h.srv, h.categorySvc, h.srv, h.srv).Handler()))
+	ts := httptest.NewServer(h.srv.ProtectMCP(mcp.New(h.ticketSvc, h.srv, h.categorySvc).Handler()))
 	t.Cleanup(ts.Close)
 	req, err := http.NewRequest(http.MethodGet, ts.URL+"/mcp/sse", nil)
 	require.NoError(t, err)

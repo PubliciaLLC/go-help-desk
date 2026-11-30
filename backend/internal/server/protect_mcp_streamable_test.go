@@ -35,7 +35,7 @@ type streamConn struct {
 
 func serveMCP(t *testing.T, h *harness) string {
 	t.Helper()
-	mcpSrv := mcp.New(h.ticketSvc, func(context.Context) string { return "GHD" }, h.srv, h.categorySvc, h.srv, h.srv)
+	mcpSrv := mcp.New(h.ticketSvc, h.srv, h.categorySvc)
 	ts := httptest.NewServer(h.srv.ProtectMCP(mcpSrv.Handler()))
 	t.Cleanup(ts.Close)
 	return ts.URL
@@ -134,7 +134,17 @@ func toolText(t *testing.T, payload string) string {
 	}
 	require.NoError(t, json.Unmarshal([]byte(payload), &out), "payload: %s", payload)
 	require.NotEmpty(t, out.Result.Content, "payload: %s", payload)
-	return out.Result.Content[0].Text
+	return unwrapIfJSON(t, out.Result.Content[0].Text)
+}
+
+// unwrapIfJSON is an answer with its untrusted_text markers taken off; a refusal's
+// sentence is not JSON and is returned as it is.
+func unwrapIfJSON(t *testing.T, text string) string {
+	t.Helper()
+	if isJSON(text) {
+		return unwrapUntrusted(t, text)
+	}
+	return text
 }
 
 func TestMCPStreamable_InitializeListAndCall(t *testing.T) {

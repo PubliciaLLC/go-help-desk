@@ -516,7 +516,7 @@ func run() error {
 	// call the functions REST's handlers call, so MCP applies the same rules as the
 	// REST API rather than a second copy of them. The prefix, on-behalf and
 	// routing arguments are the doors' now and are not passed.
-	mcpSrv := mcp.New(ticketSvc, nil, srv, categorySvc, nil, nil).
+	mcpSrv := mcp.New(ticketSvc, srv, categorySvc).
 		WithCustomFields(customFieldSvc)
 
 	mux := http.NewServeMux()
