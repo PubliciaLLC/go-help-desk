@@ -34,11 +34,6 @@ type Condition struct {
 // the cell lets through may still get the cell's own answer, and one the cell
 // refuses may still get the refusal; the guard reads the Exception as one more
 // permitted class and nothing more. Outside When it has no say.
-//
-// A class spelt with no code ("401") is a STATUS: it admits every answer of that
-// status whatever its code. The golden spells a 401 "401:<code>", and the router's
-// "unauthorized" and a sign-in route's own "invalid_credentials" are two answers
-// of one status, so the matrix compares a 401 Exception by status.
 type Exception struct {
 	Route   string    // a RouteCaps key, variant included
 	Cap     Cap       // the capability whose cell the answer departs from; one the key exercises
