@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -388,17 +389,33 @@ type leakMatrix struct {
 }
 
 // leakStateOf is the state of the object a row's request meets, for the keys an
-// Exception names a state of: the matrix sends reopen and follow-up the Closed
-// ticket (parityTicket).
+// Exception names a state of, as every matrix request but the guard's own extras
+// has it: reopen is sent a Closed ticket (parityTicket gives every caller one,
+// staff@out its own out-of-scope Closed ticket). It is what the REST matrix's
+// judge assumes; the live matrix reads the state from the ticket it actually sent
+// (leakStateSent) and TestParityMatrix_StateIsWhatTheRequestsSend holds the two
+// to each other, so a change of parityTicket cannot make them disagree.
 func leakStateOf(c parityCaller, key string) string {
 	route, _ := capability.SplitKey(key)
 	if strings.HasSuffix(route, "/reopen") {
-		if c.Out {
-			return "the ticket is not Closed" // staff@out is sent the open out-of-scope ticket
-		}
 		return "the ticket is Closed"
 	}
 	return ""
+}
+
+// leakStateSent is the state of the ticket the request names, read from the
+// fixture: Closed when the id is one of the fixture's Closed tickets.
+func leakStateSent(fx *parityFixture, key, path string) string {
+	route, _ := capability.SplitKey(key)
+	if !strings.HasSuffix(route, "/reopen") {
+		return ""
+	}
+	for _, id := range []uuid.UUID{fx.tkClosed, fx.tkSvcClosed, parityExtrasOf(fx).tkOutClosed} {
+		if id != uuid.Nil && strings.Contains(path, idStr(id)) {
+			return "the ticket is Closed"
+		}
+	}
+	return "the ticket is not Closed"
 }
 
 // leakAsksPrefix: the callers whose every GET key runs in every profile (H5.3:
@@ -515,7 +532,7 @@ func leakRunLive(e *parityEnv) []leakResult {
 		}
 		pr, _ := parityRequest(key, c, e.fx)
 		out = append(out, leakResult{C: c, Key: key, Profile: profile, Class: row.Class, Code: parityErrorCode(res.Body),
-			State: leakStateOf(c, key), Path: pr.Path, Status: res.Status, Type: res.ContentType, Body: res.Body})
+			State: leakStateSent(e.fx, key, pr.Path), Path: pr.Path, Status: res.Status, Type: res.ContentType, Body: res.Body})
 	}
 	extra := func(x leakExtra, profile string) {
 		c := mustCallerE(x.caller)
@@ -597,7 +614,7 @@ func leakLive(t *testing.T) *leakMatrix {
 	if leakShared.m != nil {
 		return leakShared.m
 	}
-	e, cleanup := newParityEnv(t)
+	e, cleanup := newParityMatrixEnv(t) // the environment the REST matrix runs on: the same objects, so the two cannot disagree
 	defer cleanup()
 	start := time.Now()
 	watchdog := time.AfterFunc(leakWatchdog, func() {
@@ -701,6 +718,13 @@ func leakJudgeAll(rows []leakResult) (flagged map[string][]string, needed, exerc
 func TestParityMatrix_GoldenAgreesWithCapabilityTable(t *testing.T) {
 	m := leakLive(t)
 	flagged, needed, exercised := leakJudgeAll(m.Rows)
+
+	// The state the judge assumes for the REST matrix is the state the requests send.
+	for _, r := range m.Rows {
+		if r.Note == "" && r.State != leakStateOf(r.C, r.Key) {
+			t.Errorf("%s: the request names a ticket that is %q and the judge's default is %q: parityTicket and leakStateOf disagree", r.id(), r.State, leakStateOf(r.C, r.Key))
+		}
+	}
 
 	for _, k := range sortedKeys(flagged) {
 		if _, known := parityKnownDisagreements[k]; !known {

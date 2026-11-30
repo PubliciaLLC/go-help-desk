@@ -102,7 +102,7 @@ func TestParityJudge_TheObjectsStateSelectsTheException(t *testing.T) {
 	}
 	// What the state of a row is: staff@out is sent the open, out-of-scope ticket.
 	out, _ := parityCallerByID("staff@out")
-	require.Equal(t, "the ticket is not Closed", leakStateOf(out, "POST /api/v1/tickets/{id}/reopen"))
+	require.Equal(t, "the ticket is Closed", leakStateOf(out, "POST /api/v1/tickets/{id}/reopen"), "staff@out is sent its own Closed ticket")
 	require.Equal(t, "the ticket is Closed", leakStateOf(staff, "POST /api/v1/tickets/{id}/reopen"))
 	require.Equal(t, "", leakStateOf(staff, "GET /api/v1/tickets"))
 }
