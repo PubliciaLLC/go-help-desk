@@ -3,6 +3,7 @@ package server_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -1310,4 +1311,34 @@ func TestParityMatrix_MCPOverSSEAnswersAsOverStreamableHTTP(t *testing.T) {
 			}
 		}()
 	}
+}
+
+// TestParityMatrix_MCPUseIsTheSwitchTheServerReads ties mcp.use to the server: the
+// table's cell for every signed-in persona is gated on mcp_enabled, the mcp_off
+// profile closes that gate (and nothing else does), and that is the setting
+// Server.mcpEnabled reads, so the 404 of every mcp_off row is the table's gate and
+// not a coincidence of two settings.
+func TestParityMatrix_MCPUseIsTheSwitchTheServerReads(t *testing.T) {
+	for _, p := range []capability.Persona{capability.Requester, capability.Staff, capability.Admin} {
+		rule, ok := capability.Lookup(capability.MCPUse, p)
+		require.True(t, ok)
+		require.Equal(t, "mcp_enabled", rule.Gate, p.String())
+		require.False(t, capability.GateOpen("mcp_off", rule.Gate, p), p.String())
+		for _, prof := range capability.Profiles {
+			if prof.Name != "mcp_off" {
+				require.True(t, capability.GateOpen(prof.Name, rule.Gate, p), "%s in %s", p, prof.Name)
+			}
+		}
+		require.True(t, capability.GateOpen(capability.BaseProfile, rule.Gate, p), p.String())
+	}
+	e, cleanup := newParityEnv(t)
+	defer cleanup()
+	on := func() bool {
+		v, err := e.h.adminSvc.MCPEnabled(context.Background())
+		require.NoError(t, err)
+		return v
+	}
+	require.True(t, on())
+	e.withProfile("mcp_off", func() { require.False(t, on(), "the profile flips the setting the server reads") })
+	require.True(t, on())
 }
