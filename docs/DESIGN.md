@@ -6597,10 +6597,9 @@ longer write "invalid JSON" for every kind of failure:
   custom-field values PUT) keeps its keys exact. This is recorded, not fixed.
 - `GET /tickets` and `GET /admin/audit` refuse a `limit` or `offset` that is not
   a whole number, a `limit` below 1 and an `offset` below 0 (`400 invalid_limit`,
-  `400 invalid_offset`). A `limit` above the maximum is still clamped. MCP's list
-  tools do not do the same today: they refuse only a `limit` or `offset` that is
-  not a number and clamp the rest; whether the two agree is for the MCP parity
-  work (H3-H5) to decide.
+  `400 invalid_offset`). A `limit` above the maximum is still clamped. MCP's
+  `list_tickets` refuses the same values in the same words (see *One rule per
+  question*, Queues).
 - `GET /admin/users` without `page` is paged too (C-14): it answers as
   `page=1&per_page=50`, with `X-Total-Count`, instead of the newest 200 in one
   answer. A `users:read` key no longer reads 200 addresses in a call. The SPA's three
@@ -7039,8 +7038,9 @@ route group); what changes is that **no route can be added without a recorded
 decision**, held by a test.
 
 `routePolicy` (`internal/server/route_policy_test.go`) has one row for **every**
-route the chi router serves, and is the one machine-scope table: the H3-H5
-capability table refers to it for machine scope rather than keeping a second.
+route the chi router serves, and is the one machine-scope table: the capability
+table (*The capability table and the parity matrix*) refers to it for machine
+scope rather than keeping a second.
 Each row has a class and a step-up mark:
 
 | Class | Meaning |
@@ -7053,7 +7053,7 @@ Each row has a class and a step-up mark:
 Step-up is `none`, `always` (the router asks) or `conditional` (the handler
 asks for some bodies: `PATCH /admin/users/{id}`, `PATCH /admin/webhooks/{id}`,
 `PATCH /admin/settings`). `TestRoutePolicy_EveryMachineRouteIsListed` (the
-name the H3-H5 design refers to; it checks every route, not only machine ones) walks the
+name the parity matrix's checks refer to; it checks every route, not only machine ones) walks the
 router with the probe the OpenAPI tests already use and fails when a route has
 no row, when a row has no route, when the probe's answer differs from the
 row's class or scopes (a route wrongly placed in a public group is caught as a
@@ -7075,10 +7075,11 @@ no row prints the line to paste, as the router measures it. The counts of
 class is already measured in both directions.
 
 Outside the walk, and so outside this table: the MCP mounts (`/mcp`,
-`/mcp/sse`, `/mcp/message`, on the bare mux; what each tool needs is the H3-H5
-tool table's) and the SPA and static files. `GET /health` is in the walk and has
+`/mcp/sse`, `/mcp/message`, on the bare mux; what each tool needs is the MCP tool
+table's) and the SPA and static files. `GET /health` is in the walk and has
 a `public` row. The OAuth
-authorization routes of H6 add their rows when they are built.
+authorization routes of the MCP connection flow add their rows when they are
+built.
 
 Rulings this package makes on machine access:
 
@@ -7099,8 +7100,8 @@ Rulings this package makes on machine access:
   `PATCH /admin/webhooks/{id}` (Webhooks, below).
 - Kept for machine credentials, by listing rather than by age: the custom-field
   definition routes (`categories:*`); `PATCH` and `DELETE /admin/plugins/{id}`;
-  `GET /staff` and `GET /tickets/fields` (`tickets:read`; H3-H5 changes what
-  they return, not who may call them); webhook list, deliveries, redelivery and
+  `GET /staff` and `GET /tickets/fields` (`tickets:read`; what they return depends
+  on the caller, who may call them does not); webhook list, deliveries, redelivery and
   delete.
 
 #### Webhooks (C-08, DE-7, C-15)
@@ -7333,7 +7334,7 @@ clients, RFC 6749's error shape, its own CORS), not by new cases here.
   they should require it.
 - OAuth clients may use form encoding, Basic and `scope`; JSON still works.
 
-### One rule per question: the viewer layer (1.3.0, API hardening H3)
+### One rule per question: the viewer layer (1.3.0)
 
 **The principle** (owner, 1.3.0): an API key, an OAuth client or token, an MCP
 call or a script acting for a person never sees or does more than that person's
@@ -7350,33 +7351,48 @@ browser, or nowhere. This section is the fix: the rule moves into the domain,
 keyed by who is asking, and the surfaces only parse input and encode output.
 
 It is built on the request policy of *API hardening (1.3.0): request policy and
-credential lifecycle* (H1/H2): the one error envelope, strict JSON bodies, the
-Origin guard, the per-actor limit, step-up and the route policy table are that
+credential lifecycle*: the one error envelope, strict JSON bodies, the Origin
+guard, the per-actor limit, step-up and the route policy table are that
 section's, and this one uses them.
 
 **The viewer.** `viewer.Viewer` (package `internal/domain/viewer`, new) is who
-is asking, built **once per request** by the viewer middleware and passed
-**explicitly** to every domain function that decides what to show or accept.
-It is a value, with no method that reaches a store or a setting:
+is asking, built **once per request**, on the route groups whose handlers
+decide (not on `/health`, `/site`, sign-in, `/tags` or `/staff`), by the viewer
+middleware, and passed **explicitly** to every domain function that decides what
+to show or accept. It is a value, with no method that reaches a store or a
+setting:
 
 | Field | Holds |
 |---|---|
-| `Kind` | `anonymous` (the zero value), `guest` (a guest link token), `requester` (the user role, and any role the code does not recognise), `staff`, `admin`. A session that has not finished MFA or still owes a password change is never `staff` or `admin`: it is a `requester` here, as for #711's levels, and every route that would give it more already refuses it. Whether a requester is a **CC** on a ticket (#696) is not a kind: it is a fact about one ticket, which the ticket service answers (its party), so the viewer stays one value per request. |
+| `Kind` | `anonymous` (the zero value), `guest` (a guest link token), `requester` (the user role, and any role the code does not recognise), `staff`, `admin`. A session that has not finished MFA or still owes a password change is never `staff` or `admin`: it is a `requester` here, as for #711's levels, and every route that would give it more already refuses it. Whether a requester is a **CC** on a ticket (#696) is not a kind: it is a fact about one ticket, which the ticket service answers (its party), so the viewer stays one value per request. On the public catalogue (`GET /categories` and its children), which a caller with no credential reaches only while guest submission is on, that caller is a `guest`. |
 | `UserID` | the account acted as; `uuid.Nil` for `anonymous` and `guest` |
 | `GuestTicketID` | the one ticket a guest token opens |
 | `Levels` | `catalogue.VisibleLevels` for this kind, worked out once (#711). The catalogue policy is the viewer's first field: no function in this section reads the three settings again. |
 | `Scope` | the staff member's groups and category scope when `ticket_scope_enforced` is on (`Enforced: false` otherwise, and for every other kind), read in one query |
 | `Via` | the door: `web`, `api`, `mcp` or `guest` for a request; `system` (the scheduler and background jobs) and `cli` (the server console) only ever appear as the provenance of an audit entry. `api` is any REST request made with an API key, an OAuth client or an OAuth token; `mcp` is set by the MCP handler, whatever the credential. |
-| `Credential`, `CredentialID` | `session`, `api_key`, `oauth_client` or `oauth_token` (H6: a token a person consented to, acting as them), and the key's id, the OAuth client's row id, or for `oauth_token` the H6 **connection's** id (`Actor.ConnectionGrantID`; `uuid.Nil` for a session) |
+| `Credential`, `CredentialID` | `session`, `api_key`, `oauth_client` or `oauth_token` (a token a person consented to, acting as them: the MCP connection flow, a separate section), and the key's id, the OAuth client's row id, or for `oauth_token` the connection's id; `uuid.Nil` for a session |
 | `Machine`, `Scopes` | as on `middleware.Actor`; scopes are only ever read for a machine credential |
 
 A machine credential acts with its owner's **current** role. An API key belongs
-only to staff or an administrator (H1/H2: a key whose owner may hold none
-authenticates nobody). An OAuth token (H6) acts as the person who consented,
+only to staff or an administrator (a key whose owner may hold none
+authenticates nobody). An OAuth token acts as the person who consented,
 requesters included, so **a requester-role machine credential exists**: it is a
 viewer of kind `requester` with `Machine` true, held to everything a requester
 session is held to and refused what is session only. So is an OAuth client whose
 service user was set to the user role.
+
+**Failing closed.** A role the code does not recognise is a requester
+everywhere, as a follower being added or mailed too (before, with enforcement
+off, it saw every ticket). A session that has not finished signing in is a
+requester for the viewer (every route that builds one sits behind `RequireMFA`,
+so none is reached). A failed read of the settings or of a staff member's scope
+on a route that builds a viewer answers `500 internal_error` and the handler
+does not run (before, a failed read of `ticket_scope_enforced` read as off and
+staff saw every ticket for the length of the fault). A stored
+`ticket_scope_enforced` that is not a boolean reads as **on**. A guest token
+whose ticket id is not a UUID is the same `404` as a bad token. `GET /dashboard`
+answers `401 unauthorized` for a viewer with no account; no authentication path
+produces one.
 
 **A viewer for someone else.** Two checks ask whether *another* person may see a
 ticket: adding a follower (`follower_cannot_view_ticket`, #695) and the
@@ -7406,12 +7422,12 @@ it. A handler or a tool that shapes a response itself is a defect.
 | Which keys of an attachment | `ticket.AttachmentsFor(v, atts)` | `GET /tickets/{id}/attachments`, MCP `list_attachments` |
 | Which links | `ticket.LinksFor(v, links, canView)` | `GET /tickets/{id}/links`, MCP `get_ticket` |
 | Which fields a form offers | `customfield.Service.FormFieldsFor(ctx, v, cti)` | `GET /tickets/fields`, MCP `list_ticket_fields`, the create check |
-| Which values a ticket shows | `customfield.Service.ValuesFor(ctx, v, ticketID)` | `GET /tickets/{id}/custom-fields`, MCP `get_ticket` |
-| May this value be written | `customfield.CanEditValue(v, field)` | `PUT /tickets/{id}/custom-fields` (first thing `customfield.Service.SetValues` does) |
+| Which values a ticket shows | `customfield.Service.ValuesFor(ctx, v, facts)` (`customfield.Facts`: the ticket's id, category, type and item) | `GET /tickets/{id}/custom-fields`, MCP `get_ticket` |
+| May a value be written | `customfield.RequireWrite(v)`, and `customfield.CanEditValue(v, field)` per field | `PUT /tickets/{id}/custom-fields` (the first act, before the body is read; `SetValues` asks again) |
 | Which catalogue | `catalogue.TreeFor(ctx, lister, levels, staff, opts)` (takes the levels and a staff flag, not the viewer, so `catalogue` does not import `viewer`) | the three REST catalogue routes, MCP `list_categories` |
 | Which statuses, counted how | `ticket.Service.StatusesWithCounts(ctx, v)` | `GET /statuses`, MCP `list_statuses` |
 | Which ticket an identifier names | `ticket.Service.ByIdentifier(ctx, ident)` | `requireTicketAccess`, every MCP tool that takes a ticket |
-| Which list filters a caller may use | `ticket.Filter.AllowedForViewer(v)` (was `AllowedForLevels(role, levels, requesterSearch)`) | `GET /tickets`, the dashboard, MCP `list_tickets` |
+| Which list filters a caller may use | `ticket.Filter.AllowedForViewer(v)` (was `AllowedForLevels(role, levels, requesterSearch)` and `AllowedFor(role, requesterSearch)`) | `GET /tickets`, the dashboard, MCP `list_tickets` |
 | Which queue | `ticket.ResolveQueue(scope, f, v, availableOK)`, with the surface's default passed to `ticket.ParseScope(raw, def)` | the same three |
 | What a create may set | `ticket.ShapeCreate(v, req)` | `POST /tickets`, MCP `create_ticket` |
 | What a reply may set | `ticket.ShapeReply(v, req)` | `POST /tickets/{id}/replies`, MCP `add_reply` |
@@ -7422,18 +7438,29 @@ held the requester's create rules (no on-behalf, no priority, the levels,
 active classification), and MCP's `create_ticket` was staff only because it
 could not reach them. They are now `ticket.ShapeCreate`, a pure function, and
 the plumbing every door shares (identity check, custom-field check and write,
-on-behalf resolution and its hourly budget, the tracking prefix, routing, the
-read-back) is one method each, `Server.CreateTicket`, `Server.AddReply`,
+on-behalf resolution and its hourly budget, the tracking prefix, routing) is
+one method each, `Server.CreateTicket`, `Server.AddReply`,
 `Server.CreateFollowUp`, `Server.ListTickets` and `Server.TicketView`, which REST
-and MCP both call. Two rules govern the ticket, reply, link and custom-field
-handlers:
+and MCP both call. The create door runs in this order: shape the request
+(`ShapeCreate`), the identity, the classification, the custom-field check
+(`CheckCreation`), on-behalf resolution, the prefix and routing, the create, the
+custom-field write, the answer shaped for the viewer; the create answers the
+routed ticket, so there is no read-back. The reply and follow-up doors take the
+ticket the route's gate already resolved (not an id), and refuse, in the gate's
+own not-found words, a ticket `ticket.CanView` says the viewer cannot open, so a
+second caller cannot reply into a ticket out of its scope. `TicketView` takes
+`withThread`: REST's `GET /tickets/{id}` leaves the thread to its own route
+(`withThread=false`) and MCP's `get_ticket` asks for it. Two rules govern the
+ticket, reply, link and custom-field handlers:
 
 - **A handler refuses only what it cannot parse** (malformed JSON, a path id that
   is not an id). Every other `400`, `403` and `409` that used to come before a
   service call is now the service's error, mapped once by `handleError` (and by
-  MCP's refusal classes). The build contract lists each one moved, and the
-  handlers outside this list (uploads, the guest form, administration) are
-  unchanged.
+  MCP's refusal classes). A test reads the handlers' source and fails for a
+  refusal of any other kind (`TestHandlers_RefuseOnlyMalformedInput`, with a
+  short allow-list, each entry argued), so a new rule cannot be written in a
+  handler by mistake. The handlers outside this list (uploads, the guest form,
+  administration) are unchanged.
 - **Authorisation comes before validation.** A door asks "may this caller do
   this at all" first and checks the input only after. Otherwise a requester
   sending a field id is told `400` "not a field on this ticket" for one id and
@@ -7447,21 +7474,26 @@ success for an item that was never set. Decided per case:
 |---|---|---|
 | `reporter_user_id`, `reporter_email`, `source_channel` | a requester | refused, as before (`403` / `400`; MCP in its own words) |
 | `priority` other than `medium` | a requester (REST, MCP) | filed at `medium`, with a warning |
-| `item_id` while Items is not shown to them | a requester (REST, MCP) | filed without it, with a warning |
+| `type_id` while Types is not shown to them, `item_id` while Items is not | a requester (REST, MCP) | filed without it, with a warning |
 | `notify_customer: false` | a requester's reply | sent with `true`, with a warning |
 | `internal: true` | a requester's reply | refused, as before (`403`) |
 | `type_id`, `item_id`, `priority` | a guest (`POST /guest/tickets`) | **accepted and ignored**, unchanged: the guest form is ours, a guest is never warned (see Custom Fields → Guests), and a form left open while a setting is switched off must still file. The strict JSON rule of H1/H2 declares these members on the guest body so that they are ignored rather than refused as unknown, as it does for `internal` on a guest reply. |
 | an argument a tool does not declare | any MCP caller | refused (below) |
 | an unknown `scope` | `GET /tickets` | refused with `400`, as MCP always did (an absent or empty one is the default) |
 
-A warning is an entry of the response's existing `warnings` array. Entries gain
-a `field` key naming the request member: `{"field": "priority", "reason":
-"not_offered"}`. Custom-field entries keep `field_id` and `reason` exactly and
-gain `"field": "custom_fields"`, so a client that reads only `field_id` sees
-what it always saw. A value equal to what is applied is not a warning (a
-requester sending `"priority": "medium"` is told nothing). The reply answer
-(`POST /tickets/{id}/replies`, MCP `add_reply`) gains the same optional
-`warnings` key. `not_offered` is the one new reason; telling a requester that
+A warning is an entry of the response's `warnings` array. Every entry has a
+`field` key naming the request member (`priority`, `type_id`, `item_id`,
+`notify_customer`, `custom_fields`) and a `reason`. The entry for a request
+member is `{"field": "priority", "reason": "not_offered"}` and has **no
+`field_id`**. A custom-field entry keeps `field_id` (the key as sent) and
+`reason` exactly and gains `"field": "custom_fields"`; a client that reads
+`field_id` on every entry must allow for its absence. Order: request members
+first (`priority`, `type_id`, `item_id`), then the custom-field entries sorted by
+`field_id`. A value equal to what is applied is not a warning (a requester
+sending `"priority": "medium"` is told nothing). The reply answer
+(`POST /tickets/{id}/replies`, MCP `add_reply`) carries the same optional
+`warnings` key beside the reply's own keys, and a reply that has one is the only
+answer that does. `not_offered` is the one new reason; telling a requester that
 Items is not offered reveals nothing `/me`'s `can_choose_item` does not. The web
 form never sends what it does not offer, so the pages show no warnings; the
 warnings are for scripts and assistants.
@@ -7490,7 +7522,7 @@ the REST attachment for every role, so both surfaces carry it.
 requester the Linked tickets panel, and the ids of tickets they cannot open
 said that staff had tied their ticket to others. `GET`, `POST` and `DELETE
 /tickets/{id}/links` move into the staff-and-administrator group (`403
-forbidden` to a requester, after `requireTicketAccess`'s `404` for a ticket out
+forbidden`, "insufficient permissions", to a requester, after `requireTicketAccess`'s `404` for a ticket out
 of reach), `ticket.Service.AddLink` and `RemoveLink` refuse the user role
 themselves (`ErrForbidden`) so no second caller gets round the route, and
 `links` leaves the requester's wrapper keys. The follow-up reference
@@ -7553,7 +7585,7 @@ tool that takes a ticket accepts both, the four write tools included. The
 not-found answer is the store's, as before.
 
 **Queues** (UXP-10, MCP-PARITY F8). The refusal of a group the staff member is
-not in (enforcement on) moves into `ResolveQueue`, so MCP refuses it in REST's
+not in (enforcement on) is in `ResolveQueue`, so MCP refuses it in REST's
 words ("you are not a member of that group") instead of answering `[]`. The
 check that SLA tracking is on for the `sla` filter and sort moves into the list
 door, so it is written once. The default scope is the one documented difference
@@ -7562,11 +7594,15 @@ that stays: REST lists `mine` (the web list's default view) and MCP `visible`
 and what the tool has always listed). Both pass their default to the same
 `ParseScope`, and the capability table records it as a surface default, not a
 rule; so is the text-format default (REST `plain`, MCP `markdown`, #443). A
-requester naming `assignee_group_id` is refused in the domain's words on both
-surfaces ("assignee_group_id is not available to requesters"); REST's older
-wording "users cannot list group tickets" is retired. A `limit` above the
-maximum is clamped on both surfaces (H1/H2 refuses only one that is not a
-number or is below 1).
+`scope` that is none of the six is refused `400` "unknown scope" on both
+surfaces (an absent or empty one is the surface's default; the value is
+case-sensitive). A requester naming `assignee_group_id` is refused in the
+domain's words on both surfaces ("assignee_group_id is not available to
+requesters"). Both surfaces refuse a `limit` or `offset` that is not a whole
+number, a `limit` below 1 and an `offset` below 0, in the same words
+(`invalid_limit`, `invalid_offset`); above its maximum each clamps (REST: 200,
+default 100; MCP: 100, default 20, a declared surface default, from
+`pageLimitsFor(v)`, which the viewer's door decides).
 
 **Small rules moved** (MCP-PARITY F2, REST-AUTHZ F7, DE-10). An empty or
 whitespace reply body is refused by the ticket service for every door (REST,
@@ -7576,20 +7612,30 @@ not disabled, not a service account) on both paths (owner, 1.3.0): a
 `reporter_user_id` naming an account the picker would not offer is `400`, and a
 `reporter_email` whose account is disabled files a **guest ticket** for the
 address, with no link to the account, exactly as an address with no account
-does (so guest submission must be on, and the address gets the guest link). An
+does (so guest submission must be on, and the address gets the guest link; with
+it off the answer is the `400` a stranger's address gets, so the two cannot be
+told apart). The address is matched without regard to case, with a
+deterministic order when two stored rows differ only in case (the exact
+lower-case row, then the oldest). A caller naming **their own** id or address is
+not filing for someone else: it is exempt from the picker's rule (an OAuth
+client's service user naming itself files as itself), leaves `filed_by` unset,
+and with `source_channel: phone` is refused ("phone is for staff filing on
+someone's behalf"). An
 attachment id that exists on another ticket answers exactly as one that does
 not exist, and downloads keep all three recorded protections (the blob content
 type, `Content-Disposition: attachment`, and the `Sec-Fetch-Dest` refusal with
 `Vary`). Assigning to an account that cannot hold a ticket answers one sentence
 whatever the reason, the service's ("that account cannot be given a ticket"),
 so a UUID no longer tells a caller whether the account is deleted, disabled or
-a requester. (The empty tag name, `400` rather than `500`, and the catalogue's
-scope for machine credentials are H1/H2's.)
+a requester. A requester's follow-up (REST or MCP) when the catalogue cannot be
+read to check the original's classification is `500`, not a `400` "validation
+failed", and `GET /tickets/{id}` answers `500` when the answer cannot be shaped
+(it once answered `{}` with `200`).
 
 **How a requester's assistant signs in** (owner, 1.3.0). **OAuth 2.1
-authorization code with PKCE** (H6, its own section): the person consents in the
-browser, and the client gets a short-lived token that acts as them, at their
-current role, revocable per client. For a requester that token is the
+authorization code with PKCE** (the MCP connection flow, its own section): the
+person consents in the browser, and the client gets a short-lived token that
+acts as them, at their current role, revocable per client. For a requester that token is the
 requester-role machine credential above, so a requester's assistant reaches
 every requester tool and nothing more. API keys stay staff and administrators
 only. **Never hand a browser session cookie to a tool**: it is the whole
