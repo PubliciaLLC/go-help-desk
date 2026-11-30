@@ -438,7 +438,9 @@ func mcpCells(profile string) []mcpCell {
 // the other profiles the cells mcpCells names.
 func parityMCPRows(e *parityEnv) (rows []parityRow, faults mcpFaults) {
 	m := newParityMCP(e)
-	record := func(c parityCaller, key, profile string, r mcpReply) {
+	carried := map[string]bool{}
+	canaries := leakCanaries()
+	record := func(c parityCaller, key, profile string, r mcpReply, args map[string]any) {
 		rows = append(rows, r.row(key, c.ID, profile))
 		if r.Fault != "" {
 			faults.add("%s %s %s: %s", key, c.ID, profile, r.Fault)
@@ -446,27 +448,85 @@ func parityMCPRows(e *parityEnv) (rows []parityRow, faults mcpFaults) {
 		if bad := mcpGuard(c, key, profile, r); len(bad) > 0 {
 			faults.add("%s %s %s (%s): %s", key, c.ID, profile, r.Class, strings.Join(bad, "; "))
 		}
+		for _, bad := range mcpCanaries(canaries, e.fx, c, key, profile, r, args, carried) {
+			faults.add("%s %s %s (%s): %s", key, c.ID, profile, r.Class, bad)
+		}
 	}
 	run := func(profile string) {
 		for _, cell := range mcpCells(profile) {
-			record(cell.Caller, cell.Key.Key, profile, m.call(cell.Caller, cell.Key))
+			args := cell.Key.Args(cell.Caller, e.fx, m)
+			record(cell.Caller, cell.Key.Key, profile, m.callWith(cell.Caller, cell.Key, args), args)
 		}
 	}
 	for _, c := range parityCallers() {
-		record(c, mcpToolsListKey, capability.BaseProfile, m.list(c))
+		record(c, mcpToolsListKey, capability.BaseProfile, m.list(c), nil)
 	}
 	run(capability.BaseProfile)
 	for _, p := range capability.Profiles {
 		e.withProfile(p.Name, func() {
 			if p.Name == "mcp_off" {
 				for _, c := range parityCallers() {
-					record(c, mcpToolsListKey, p.Name, m.list(c))
+					record(c, mcpToolsListKey, p.Name, m.list(c), nil)
 				}
 			}
 			run(p.Name)
 		})
 	}
+	for _, p := range mcpCanaryPins {
+		if !carried[p.Canary+" | "+p.Key+" | "+p.Caller+" | "+p.Profile] {
+			faults.add("%s %s %s should carry the %s and does not: the canary is not reached, so what the guard says of the others means nothing", p.Key, p.Caller, p.Profile, p.Canary)
+		}
+	}
 	return rows, faults
+}
+
+// mcpCanaries holds a tool's answer to the canaries of the REST guard (R.21, S4: the REST
+// matrix reads canaries in the bodies it records, and the MCP matrix read none): a value
+// planted where only some callers may read it must not be in what the tool answered to
+// one who may not, whether the answer is a result or a refusal, and the id of a ticket a
+// refusal gives back as the caller named it is not a leak. carried records where each was.
+func mcpCanaries(canaries []leakCanary, fx *parityFixture, c parityCaller, key, profile string, r mcpReply, args map[string]any, carried map[string]bool) []string {
+	if key == mcpToolsListKey || r.Fault != "" || len(r.Texts) == 0 {
+		return nil
+	}
+	body, status := r.Answer, 200
+	if strings.HasPrefix(r.Class, "refused:") {
+		body, status = r.Texts[0], 400
+	} else if r.Class != "ok" {
+		return nil
+	}
+	sent, _ := json.Marshal(args)
+	row := leakResult{C: c, Key: key, Profile: profile, Class: r.Class, Status: status, Sent: string(sent), Body: []byte(body)}
+	var bad []string
+	for _, cn := range canaries {
+		v := cn.Value(fx)
+		if !strings.Contains(body, v) {
+			continue
+		}
+		carried[cn.Name+" | "+key+" | "+c.ID+" | "+profile] = true
+		if cn.May(row) || leakEcho(row, v) {
+			continue
+		}
+		bad = append(bad, fmt.Sprintf("%s: the answer carries the %s (%q) to a caller who may not read it", c.ID, cn.Name, v))
+	}
+	return bad
+}
+
+// mcpCanaryPin is a call that must carry a canary, the converse of the guard.
+type mcpCanaryPin struct{ Canary, Key, Caller, Profile string }
+
+var mcpCanaryPins = []mcpCanaryPin{
+	{"internal note", "get_ticket", "staff", "base"},
+	{"internal note", "get_ticket", "admin", "base"},
+	{"hidden field value", "get_ticket", "staff", "base"},
+	{"out-of-scope ticket id", "get_ticket", "admin", "scope_on"},
+	{"out-of-scope ticket id", "get_ticket", "staff", "base"},
+	{"another requester's name", "get_ticket", "staff@out", "base"},
+	{"item name", "list_categories", "staff", "base"},
+	{"item name", "list_categories", "req", "users_items"},
+	{"item field name", "list_ticket_fields", "staff", "base"},
+	// (The tool's field list drops a field the form does not show, for staff too: it carries the
+	// form-hidden field's name to nobody, which the canary rule holds for everyone.)
 }
 
 func mcpIn(list []string, s string) bool {

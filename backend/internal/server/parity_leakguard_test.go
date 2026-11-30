@@ -692,8 +692,9 @@ func leakIsReporter(r leakResult) bool {
 	return r.C.ID == "req" || strings.HasPrefix(r.C.ID, "req_oauth")
 }
 
-// leakCanaries are the six of H5.4 and the two archived entries of the catalogue
-// (catalogue.archived is a body cap, and the canary is how the matrix sees it).
+// leakCanaries are the six of H5.4, the two archived entries of the catalogue
+// (catalogue.archived is a body cap, and the canary is how the matrix sees it) and the
+// names of two custom fields.
 func leakCanaries() []leakCanary {
 	staffOrAdmin := func(r leakResult) bool { return leakPersonaIs(r, capability.Staff, capability.Admin) }
 	// Outside the staff member's scope while scope is enforced: only an
@@ -727,6 +728,23 @@ func leakCanaries() []leakCanary {
 			}},
 		{"webhook url path", func(*parityFixture) string { return canaryHook },
 			func(r leakResult) bool { return leakPersonaIs(r, capability.Admin) && !r.C.Machine }},
+		// The names of two fields (R.21, S4): a field only the item level supplies is the
+		// requester's where Items is on (M24: the requester's form is not cut to its levels),
+		// and a field the new-ticket form does not show is for staff (M23: the requester's
+		// form is not cut to the fields shown on it).
+		{"item field name", func(*parityFixture) string { return canaryItemField },
+			func(r leakResult) bool {
+				switch r.C.Persona {
+				case capability.Staff, capability.Admin:
+					return true
+				case capability.Requester:
+					return capability.GateOpen(r.Profile, "users_show_items", capability.Requester)
+				case capability.Guest, capability.Anonymous:
+					return capability.GateOpen(r.Profile, "guests_show_items", r.C.Persona)
+				}
+				return false
+			}},
+		{"form-hidden field name", func(*parityFixture) string { return canaryFormHidden }, staffOrAdmin},
 		{"archived type", func(*parityFixture) string { return "Retired type" }, archived},
 		{"archived item", func(*parityFixture) string { return "Retired item" }, archived},
 	}
@@ -752,6 +770,16 @@ var leakPins = []leakPin{
 	{"item name", "anon", "GET /api/v1/categories/{id}/types/{typeId}/items", "guests_types_items"},
 	{"item name", "guest", "GET /api/v1/categories/{id}/types/{typeId}/items", "guests_types_items"},
 	{"webhook url path", "admin", "GET /api/v1/admin/webhooks", "base"},
+	{"item field name", "staff", "GET /api/v1/tickets/fields", "base"},
+	{"item field name", "admin", "GET /api/v1/tickets/fields", "base"},
+	{"item field name", "req", "GET /api/v1/tickets/fields", "users_items"},
+	{"item field name", "oauth_user_role", "GET /api/v1/tickets/fields", "users_items"},
+	{"form-hidden field name", "staff", "GET /api/v1/tickets/fields", "base"},
+	{"form-hidden field name", "admin", "GET /api/v1/tickets/fields", "base"},
+	// The out-of-scope ticket is linked to the in-scope one: the ends of a link are the staff
+	// member's to read only where they could open the other (M03, M04).
+	{"out-of-scope ticket id", "admin", "GET /api/v1/tickets/{id}/links", "scope_on"},
+	{"out-of-scope ticket id", "staff", "GET /api/v1/tickets/{id}/links", "base"},
 	{"archived type", "staff", "GET /api/v1/categories/{id}/types", "base"},
 	{"archived type", "admin", "GET /api/v1/categories/{id}/types", "base"},
 	{"archived item", "staff", "GET /api/v1/categories/{id}/types/{typeId}/items", "base"},
