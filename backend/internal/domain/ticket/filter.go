@@ -162,7 +162,8 @@ type Filter struct {
 	Queue      Queue      // server
 
 	// IncludeInternal says whether a reply search may match internal notes.
-	// server: IncludeInternalFor(role). It is never a request parameter.
+	// server: the list door sets it from the viewer (Viewer.IsStaff), and the
+	// dashboard does the same. It is never a request parameter.
 	IncludeInternal bool
 
 	// Deprecated: use StatusIDs. Read alongside it (AllStatusIDs) until the
