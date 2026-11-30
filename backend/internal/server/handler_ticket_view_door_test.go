@@ -136,6 +136,53 @@ func TestTicketView_DoorShapesForTheViewer_ScopedLinks(t *testing.T) {
 	})
 }
 
+// A link whose other end cannot be found is not one the viewer can open: it is
+// left out, and the view is still answered. (The two ends of a stored link
+// cannot be made to disagree with the tickets table, so the read of one end is
+// pointed at an id that is nobody's.)
+func TestTicketView_DoorShapesForTheViewer_ALinkEndThatIsNotThere(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
+	mk := func() ticket.Ticket {
+		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+			Subject: "Linked", Description: "x", CategoryID: h.catID, ReporterUserID: &h.userID})
+		require.NoError(t, err)
+		return tk
+	}
+	here, gone := mk(), mk()
+	require.NoError(t, addLinkAs(h.ticketSvc, ctx, here.ID, gone.ID, ticket.LinkRelatedTo, staff))
+	scoped := h.viewerOfRole(viewer.Staff, viewer.ViaMCP)
+	scoped.Scope = viewer.Scope{Enforced: true, Scopes: []viewer.ScopeRule{{CategoryID: h.catID}}}
+
+	_, present := viewOf(t, h, scoped, here, true)["links"]
+	require.True(t, present, "with the end there, the link is shown")
+
+	inner := h.rec.DBTX
+	h.rec.DBTX = redirectDB{DBTX: inner, from: gone.ID, to: uuid.New()}
+	defer func() { h.rec.DBTX = inner }()
+	_, present = viewOf(t, h, scoped, here, true)["links"]
+	require.False(t, present, "an end that is not there is not one they can open, and is not an error")
+}
+
+// redirectDB points a one-row read at a different id.
+type redirectDB struct {
+	dbgen.DBTX
+	from, to uuid.UUID
+}
+
+func (r redirectDB) QueryRowContext(ctx context.Context, q string, a ...any) *sql.Row {
+	b := make([]any, len(a))
+	for i, x := range a {
+		b[i] = x
+		if u, ok := x.(uuid.UUID); ok && u == r.from && strings.Contains(q, "GetTicketByID") {
+			b[i] = r.to
+		}
+	}
+	return r.DBTX.QueryRowContext(ctx, q, b...)
+}
+
 // faultDB fails a read the test names, the way a lost connection would, and
 // forwards everything else. The failure is a cancelled context, which database/sql
 // refuses client-side: it does not reach the transaction, so it is not aborted.

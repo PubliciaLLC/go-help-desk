@@ -350,7 +350,7 @@ func TestRequesterResponses_MCP(t *testing.T) {
 		"create_ticket":        {"subject": "x", "category_id": h.catID.String()},
 		"assign_ticket":        {"ticket_id": id, "assignee_user_id": uuid.NewString()},
 		"update_ticket_status": {"ticket_id": id, "status_id": uuid.NewString()},
-		"create_follow_up":     {"ticket_id": id},
+		"create_follow_up":     {"ticket_id": id}, // the open ticket: refused. Each transport below swaps in a closed one.
 	}
 	type toolCall struct {
 		tool string
@@ -366,8 +366,15 @@ func TestRequesterResponses_MCP(t *testing.T) {
 	for _, tr := range mcpTransports {
 		t.Run(tr.name, func(t *testing.T) {
 			c := tr.open(t, h, h.asRequester)
-			sawTicket := false
+			// The follow-up of a closed ticket is a ticket a requester is now given
+			// by this tool, so it is swept like the rest: one closed ticket each,
+			// since a requester has one follow-up per ticket.
+			closed := reporterClosedTicket(t, h)
+			saw := map[string]bool{}
 			for _, tc := range calls {
+				if tc.tool == "create_follow_up" {
+					tc.args = map[string]any{"ticket_id": closed.ID.String()}
+				}
 				raw := c.call(t, tc.tool, tc.args)
 				var rpc struct {
 					Result struct {
@@ -381,7 +388,7 @@ func TestRequesterResponses_MCP(t *testing.T) {
 				}
 				for _, part := range rpc.Result.Content {
 					if rules.scanBody(t, tc.tool, []byte(part.Text)) {
-						sawTicket = true
+						saw[tc.tool] = true
 					}
 					// A refusal's text is a sentence, not JSON; scan it as text too.
 					for k := range rules.never {
@@ -389,7 +396,12 @@ func TestRequesterResponses_MCP(t *testing.T) {
 					}
 				}
 			}
-			require.True(t, sawTicket, "no MCP tool returned a ticket to the requester, so nothing was checked")
+			// The tools a requester may use and that answer with a ticket, each
+			// checked on its own: one flag for all of them let a tool that returned
+			// nothing hide behind the others.
+			for _, tool := range []string{"get_ticket", "list_tickets", "create_ticket", "create_follow_up"} {
+				require.True(t, saw[tool], "%s returned no ticket to the requester, so nothing was checked", tool)
+			}
 		})
 	}
 }

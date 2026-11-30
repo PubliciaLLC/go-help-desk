@@ -55,6 +55,17 @@ func TestMCP_GetTicket_RequesterHasNoLinks(t *testing.T) {
 			asStaff := get(t, tr, h.apiKey)
 			require.Contains(t, asStaff, "links", "staff are sent them")
 			require.Len(t, asStaff["replies"], 2, "and the note")
+
+			// include_replies:false is the thread and the links both, as its
+			// description says; the ticket's own keys stay.
+			c := tr.open(t, h, h.apiKey)
+			bare := mcpJSON(t, c, "get_ticket", map[string]any{"id": mine.ID.String(), "include_replies": false})
+			require.NotContains(t, bare, "replies")
+			require.NotContains(t, bare, "links")
+			require.Equal(t, "Mine", bare["subject"])
+			full := mcpJSON(t, c, "get_ticket", map[string]any{"id": mine.ID.String(), "include_replies": true})
+			require.Contains(t, full, "links")
+			require.Contains(t, full, "replies")
 		})
 	}
 }
