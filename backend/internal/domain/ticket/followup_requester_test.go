@@ -3,6 +3,7 @@ package ticket_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -195,6 +196,24 @@ func TestRequesterFollowUp_TheCreationRulesOfTheRoleApply(t *testing.T) {
 	require.Equal(t, orig.TypeID, sawType, "asked about the type an account holder would carry")
 	require.Equal(t, creates, h.store.creates)
 	require.Empty(t, h.store.links[orig.ID])
+}
+
+// A callback that could not look is a fault, not a refusal: it is not wrapped as
+// ErrValidation (which the surfaces answer as the caller's mistake).
+func TestRequesterFollowUp_ALookupFaultIsNotAValidationRefusal(t *testing.T) {
+	h := newHarness(t)
+	orig := closedWithEverything(t, h)
+	creates := h.store.creates
+	cause := errors.New("connection refused")
+
+	_, err := h.svc.CreateRequesterFollowUp(context.Background(), orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig),
+		func(context.Context, uuid.UUID, *uuid.UUID) error {
+			return fmt.Errorf("%w: %w", ticket.ErrLookupFailed, cause)
+		})
+
+	require.ErrorIs(t, err, cause)
+	require.NotErrorIs(t, err, ticket.ErrValidation)
+	require.Equal(t, creates, h.store.creates)
 }
 
 // One follow-up per closed ticket for a requester: staff-controlled follow-ups

@@ -99,6 +99,20 @@ func (s *Server) FailCategoryLookupForTest(real category.Store) {
 	s.categories = category.NewService(failingCategoryLookup{real})
 }
 
+// failingCategoryList makes the list of active categories fail as an outage
+// would, which is what a requester's classification check reads.
+type failingCategoryList struct{ category.Store }
+
+func (failingCategoryList) ListCategories(context.Context, bool) ([]category.Category, error) {
+	return nil, errors.New("injected category list failure: SQLSTATE 57P01")
+}
+
+// FailCategoryListForTest makes the category list fail as a database outage
+// would, for the follow-up's check that the classification is still open.
+func (s *Server) FailCategoryListForTest(real category.Store) {
+	s.categories = category.NewService(failingCategoryList{real})
+}
+
 // failingSpend makes the SAML hand-over ledger write fail and leaves every
 // other session call alone.
 type failingSpend struct{ SessionStore }

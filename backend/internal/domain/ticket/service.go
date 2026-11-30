@@ -503,6 +503,11 @@ func (s *Service) CreateRequesterFollowUpKeeping(
 	}
 	if open != nil {
 		if err := open(ctx, in.CategoryID, in.TypeID, in.ItemID); err != nil {
+			// Only a refusal is the caller's: a failure to look is ours, and is
+			// not told to them as "your request is invalid".
+			if errors.Is(err, ErrLookupFailed) {
+				return Ticket{}, err
+			}
 			return Ticket{}, fmt.Errorf("%s: %w", err.Error(), ErrValidation)
 		}
 	}
@@ -3465,6 +3470,12 @@ func (s *Service) DeleteGroup(ctx context.Context, actorID *uuid.UUID, groupID u
 // handler — can map them to 400 rather than the 500 handleError falls back to
 // for an error it does not recognise.
 var ErrValidation = errors.New("validation failed")
+
+// ErrLookupFailed marks an error from the open callback of a requester's
+// follow-up that is a failure to look (the database did not answer), not a
+// refusal of what was asked. Any other error the callback returns is a refusal
+// and is wrapped as ErrValidation.
+var ErrLookupFailed = errors.New("lookup failed")
 
 // ── Attachments ───────────────────────────────────────────────────────────────
 

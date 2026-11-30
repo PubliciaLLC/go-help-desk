@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
@@ -1119,7 +1121,7 @@ func (s *Server) reopenTargetStatusID(ctx context.Context) (uuid.UUID, error) {
 func (s *Server) categoryIsOpen(ctx context.Context, id uuid.UUID) error {
 	cats, err := s.categories.ListCategories(ctx, true)
 	if err != nil {
-		return err
+		return classificationFault(err)
 	}
 	for _, c := range cats {
 		if c.ID == id {
@@ -1127,6 +1129,13 @@ func (s *Server) categoryIsOpen(ctx context.Context, id uuid.UUID) error {
 		}
 	}
 	return errors.New("category_id is not an active category")
+}
+
+// classificationFault is a failure to look at the classification, which is not a
+// refusal of it: ticket.ErrLookupFailed keeps the follow-up from answering it as
+// the caller's mistake.
+func classificationFault(err error) error {
+	return fmt.Errorf("checking the classification: %w: %w", ticket.ErrLookupFailed, err)
 }
 
 // followUpKeep is which levels of a closed ticket's classification a
@@ -1164,6 +1173,9 @@ func (s *Server) requesterClassificationOpen(ctx context.Context, categoryID uui
 	}
 	if typeID != nil {
 		ty, err := s.categories.GetType(ctx, *typeID)
+		if err != nil && !errors.Is(err, category.ErrNotFound) {
+			return classificationFault(err)
+		}
 		if err != nil || ty.CategoryID != categoryID {
 			return errors.New("type_id does not belong to category_id")
 		}
@@ -1176,6 +1188,9 @@ func (s *Server) requesterClassificationOpen(ctx context.Context, categoryID uui
 			return errors.New("item_id needs a type_id")
 		}
 		it, err := s.categories.GetItem(ctx, *itemID)
+		if err != nil && !errors.Is(err, category.ErrNotFound) {
+			return classificationFault(err)
+		}
 		if err != nil || it.TypeID != *typeID {
 			return errors.New("item_id does not belong to type_id")
 		}
