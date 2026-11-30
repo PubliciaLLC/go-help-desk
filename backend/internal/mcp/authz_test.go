@@ -13,6 +13,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -99,6 +100,17 @@ func (r *recordingAuthorizer) AvailableQueueAllowed(context.Context, *authmw.Act
 func (r *recordingAuthorizer) VisibleLevels(context.Context, *authmw.Actor) catalogue.Levels {
 	return catalogue.Levels{Types: true}
 }
+
+// ViewerOf builds the literal the test needs: test files may (a viewer outside the
+// builders is refused only in production code, TestViewer_NoLiteralOutsideTheBuilder).
+func (r *recordingAuthorizer) ViewerOf(_ context.Context, a *authmw.Actor) (viewer.Viewer, error) {
+	if a == nil {
+		return viewer.Viewer{}, nil
+	}
+	return viewer.Viewer{Kind: viewer.KindOfRole(a.Role, true), UserID: a.UserID, Levels: r.VisibleLevels(context.Background(), a)}, nil
+}
+
+var _ Authorizer = (*recordingAuthorizer)(nil)
 
 func (r *recordingAuthorizer) TicketVisibility(context.Context, *authmw.Actor) (ticket.Visibility, error) {
 	return r.visibility, nil
@@ -285,4 +297,24 @@ func TestBuildListFilter_SearchRepliesIsAnArgumentIncludeInternalIsNot(t *testin
 	f, err = buildListFilter(map[string]any{"q": "printer"}, ticket.VisibilityAll, uuid.New())
 	require.NoError(t, err)
 	require.False(t, f.SearchReplies, "replies are searched only when asked for")
+}
+
+// The hook B, C and E compile against: a tool asks the Authorizer for the viewer
+// of the actor on its context.
+func TestAuthorizer_ViewerOf(t *testing.T) {
+	id := uuid.New()
+	for name, authz := range map[string]Authorizer{"recording fake": &recordingAuthorizer{}, "denied fallback": deniedAuthorizer{}} {
+		v, err := authz.ViewerOf(context.Background(), nil)
+		require.NoError(t, err, name)
+		require.Equal(t, viewer.Anonymous, v.Kind, "%s: no actor is nobody", name)
+	}
+	v, err := (&recordingAuthorizer{}).ViewerOf(context.Background(), &authmw.Actor{UserID: id, Role: user.RoleStaff})
+	require.NoError(t, err)
+	require.Equal(t, viewer.Staff, v.Kind)
+	require.Equal(t, id, v.UserID)
+
+	// A server built with no Authorizer holds the closed one.
+	nv, err := New(nil, nil, nil, nil, nil, nil).authz.ViewerOf(context.Background(), &authmw.Actor{UserID: id, Role: user.RoleAdmin})
+	require.NoError(t, err)
+	require.Equal(t, viewer.Anonymous, nv.Kind, "no Authorizer is nobody, whoever asks")
 }

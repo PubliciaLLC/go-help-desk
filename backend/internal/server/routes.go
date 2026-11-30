@@ -568,9 +568,9 @@ func (s *Server) meRouter() *chi.Mux {
 	// nothing it could not already infer.
 	r.Group(func(r chi.Router) {
 		r.Use(authmw.RequireMFA)
-		// After RequireMFA, which the router as a whole does not have: a session
-		// that owes a second factor is refused before anything is built for it.
-		r.Use(authmw.BuildViewer(s.buildViewer))
+		// No BuildViewer: nothing here reads a viewer (meView keeps levelsOf), and
+		// the SPA calls this on every load, so an install would cost a settings
+		// read for nothing.
 		r.Get("/", s.handleGetMe)
 	})
 
@@ -604,14 +604,14 @@ func (s *Server) guestRouter() *chi.Mux {
 	// does not revoke it, so the last link sent reads the archive until it
 	// expires (#349).
 	r.Group(func(r chi.Router) {
-		r.Use(authmw.GuestAuth(s.resolveGuestToken))
+		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
 		r.Get("/ticket", s.handleGuestGetTicket)
 	})
 	// The one write that accepts a closed ticket (#349): a guest's follow-up. It
 	// resolves for a READ and requires Closed itself (handleGuestFollowUp), so
 	// it sits apart from the group below, whose rule is the opposite.
 	r.Group(func(r chi.Router) {
-		r.Use(authmw.GuestAuth(s.resolveGuestToken))
+		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
 		r.Post("/follow-up", s.handleGuestFollowUp)
 	})
 	// Every route that changes something resolves through the WRITE lookup,
@@ -620,7 +620,7 @@ func (s *Server) guestRouter() *chi.Mux {
 	// route added here cannot forget it: the rule is "a route in this group
 	// writes", not a check each handler remembers (#349).
 	r.Group(func(r chi.Router) {
-		r.Use(authmw.GuestAuth(s.resolveGuestTokenForWrite))
+		r.Use(authmw.GuestAuth(s.resolveGuestTokenForWrite, s.guestLevels))
 		r.Post("/replies", s.handleGuestAddReply)
 		r.Post("/attachments", s.handleGuestUploadAttachment)
 	})

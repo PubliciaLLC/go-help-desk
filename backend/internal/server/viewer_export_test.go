@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
@@ -26,3 +27,8 @@ func (s *Server) ViewerForUserForTest(ctx context.Context, u user.User) (viewer.
 // SetGroupsForTest swaps the group service, to count what the scope loader sends
 // the database.
 func (s *Server) SetGroupsForTest(g *group.Service) { s.groups = g }
+
+// GuestLevelsForTest is the function GuestAuth is wired with.
+func (s *Server) GuestLevelsForTest(ctx context.Context) (catalogue.Levels, error) {
+	return s.guestLevels(ctx)
+}

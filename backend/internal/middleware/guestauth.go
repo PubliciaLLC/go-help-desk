@@ -2,12 +2,14 @@ package middleware
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
@@ -31,6 +33,10 @@ func GuestTicketID(r *http.Request) (string, bool) {
 // cannot tell them apart.
 type GuestTokenResolver func(ctx context.Context, raw string) (ticketID string, err error)
 
+// GuestLevels is what a guest sees of the catalogue now: the settings read once,
+// for the viewer GuestAuth builds. The server provides it (it owns the settings).
+type GuestLevels func(ctx context.Context) (catalogue.Levels, error)
+
 // GuestAuth admits a request carrying a valid per-ticket guest token.
 //
 // The scheme is "Guest", not "Bearer": a guest token is not an OAuth token and
@@ -43,8 +49,17 @@ type GuestTokenResolver func(ctx context.Context, raw string) (ticketID string, 
 // retry, and not 403, which would confirm the token was real and only lacked
 // permission. Expired, rotated away, never issued, and naming a closed ticket
 // are one answer, because distinguishing them tells whoever is guessing that
-// they guessed something that once existed.
-func GuestAuth(resolve GuestTokenResolver) func(http.Handler) http.Handler {
+// they guessed something that once existed. So is a token that resolves to an id
+// that is not a ticket id (a UUID, and not the nil one): no resolver returns one,
+// and a guest viewer must always carry a real ticket id for the doors to compare.
+//
+// A guest request that passes gets a Guest viewer bound to that ticket, with the
+// catalogue levels a guest has right now (levels, one read of the settings; nil
+// leaves them zero, which sees the least). A fault reading them is a 500 and the
+// handler does not run: it would otherwise answer an outage as a guest who may see
+// less. The public guest routes with no token (POST /guest/tickets, GET
+// /guest/fields) have no GuestAuth and no viewer here; see the contract.
+func GuestAuth(resolve GuestTokenResolver, levels GuestLevels) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			const prefix = "Guest "
@@ -63,12 +78,25 @@ func GuestAuth(resolve GuestTokenResolver) func(http.Handler) http.Handler {
 				guestNotFound(w)
 				return
 			}
+			tid, perr := uuid.Parse(ticketID)
+			if perr != nil || tid == uuid.Nil {
+				// Not logged: the id is what a guest token opens, and the answer is the
+				// refused token's.
+				guestNotFound(w)
+				return
+			}
+			v := viewer.Viewer{Kind: viewer.Guest, GuestTicketID: tid, Via: viewer.ViaGuest}
+			if levels != nil {
+				lv, err := levels(r.Context())
+				if err != nil {
+					slog.ErrorContext(r.Context(), "reading the guest catalogue levels failed; refusing", "error", err)
+					apierr.Write(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+					return
+				}
+				v.Levels = lv
+			}
 			ctx := context.WithValue(r.Context(), guestTicketCtxKey{}, ticketID)
-			// The viewer of a guest link: a Guest bound to the one ticket the
-			// token names, with no account. An id that is not a UUID (no
-			// resolver returns one) binds nothing, so it opens nothing.
-			tid, _ := uuid.Parse(ticketID)
-			ctx = WithViewer(ctx, viewer.Viewer{Kind: viewer.Guest, GuestTicketID: tid, Via: viewer.ViaGuest})
+			ctx = WithViewer(ctx, v)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

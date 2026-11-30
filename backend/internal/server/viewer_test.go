@@ -3,12 +3,14 @@ package server_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -356,76 +358,112 @@ func TestBuildViewer_BuiltOncePerRequestWhereInstalled(t *testing.T) {
 
 	staff, adm, req := h.session(t, asStaff), h.session(t, asAdmin), h.session(t, asReporter)
 	id := tk.ID.String()
+	// A key that holds no tickets scope: the ticket routes refuse it after the
+	// auth layers and before the install point.
+	_, noTickets := h.issueKeyFor(t, adm, h.staffID, "groups:read")
 
 	type probe struct {
 		name   string
 		cookie string // "" = no credential
+		key    string // an API key, when cookie is ""
 		method string
 		path   string
 		want   int // times the viewer was built
 	}
 	probes := []probe{
 		// Installed.
-		{"ticket list", staff, http.MethodGet, "/api/v1/tickets", 1},
-		{"ticket list, requester", req, http.MethodGet, "/api/v1/tickets", 1},
-		{"ticket fields", staff, http.MethodGet, "/api/v1/tickets/fields", 1},
+		{"ticket list", staff, "", http.MethodGet, "/api/v1/tickets", 1},
+		{"ticket list, requester", req, "", http.MethodGet, "/api/v1/tickets", 1},
+		{"ticket list, api key", "", h.apiKey, http.MethodGet, "/api/v1/tickets", 1},
+		{"ticket fields", staff, "", http.MethodGet, "/api/v1/tickets/fields", 1},
 		// One build, however many checks the request makes of it: the access
 		// middleware reads the viewer the group built and rebuilds nothing.
-		{"one ticket", staff, http.MethodGet, "/api/v1/tickets/" + id, 1},
-		{"replies", staff, http.MethodGet, "/api/v1/tickets/" + id + "/replies", 1},
-		{"catalogue, signed in", staff, http.MethodGet, "/api/v1/categories", 1},
-		{"catalogue, no credential, guests on", "", http.MethodGet, "/api/v1/categories", 1},
-		{"statuses", staff, http.MethodGet, "/api/v1/statuses", 1},
-		{"admin statuses", adm, http.MethodGet, "/api/v1/admin/statuses", 1},
-		{"dashboard", staff, http.MethodGet, "/api/v1/dashboard", 1},
-		{"kpi report", staff, http.MethodGet, "/api/v1/reports/kpi", 1},
-		{"me", staff, http.MethodGet, "/api/v1/me", 1},
-		// Not installed.
-		{"health", "", http.MethodGet, "/health", 0},
-		{"site config", "", http.MethodGet, "/api/v1/site", 0},
-		{"logo", "", http.MethodGet, "/api/v1/logo", 0},
-		{"tags", staff, http.MethodGet, "/api/v1/tags", 0},
-		{"assignable staff", staff, http.MethodGet, "/api/v1/staff", 0},
-		{"groups", staff, http.MethodGet, "/api/v1/groups", 0},
-		{"sign in", "", http.MethodPost, "/api/v1/auth/login", 0},
-		// Refused before the install: no credential at all.
-		{"ticket list, no credential", "", http.MethodGet, "/api/v1/tickets", 0},
-		{"admin statuses, not an admin", staff, http.MethodGet, "/api/v1/admin/statuses", 0},
+		{"one ticket", staff, "", http.MethodGet, "/api/v1/tickets/" + id, 1},
+		{"replies", staff, "", http.MethodGet, "/api/v1/tickets/" + id + "/replies", 1},
+		{"catalogue, signed in", staff, "", http.MethodGet, "/api/v1/categories", 1},
+		{"catalogue, no credential, guests on", "", "", http.MethodGet, "/api/v1/categories", 1},
+		{"statuses", staff, "", http.MethodGet, "/api/v1/statuses", 1},
+		{"admin statuses", adm, "", http.MethodGet, "/api/v1/admin/statuses", 1},
+		{"dashboard", staff, "", http.MethodGet, "/api/v1/dashboard", 1},
+		{"kpi report", staff, "", http.MethodGet, "/api/v1/reports/kpi", 1},
+		// Not installed. Each of these is sent with a credential that WOULD be
+		// built for, a signed-in session and an API key, because a request with
+		// no actor builds nothing whether or not the middleware is there and
+		// would pass whatever the placement.
+		{"me (nothing reads a viewer there)", staff, "", http.MethodGet, "/api/v1/me", 0},
+		{"health, session", staff, "", http.MethodGet, "/health", 0},
+		{"health, api key", "", h.apiKey, http.MethodGet, "/health", 0},
+		{"site config, session", staff, "", http.MethodGet, "/api/v1/site", 0},
+		{"site config, api key", "", h.apiKey, http.MethodGet, "/api/v1/site", 0},
+		{"logo, session", staff, "", http.MethodGet, "/api/v1/logo", 0},
+		{"logo, api key", "", h.apiKey, http.MethodGet, "/api/v1/logo", 0},
+		{"tags", staff, "", http.MethodGet, "/api/v1/tags", 0},
+		{"assignable staff", staff, "", http.MethodGet, "/api/v1/staff", 0},
+		{"groups", staff, "", http.MethodGet, "/api/v1/groups", 0},
+		{"sign in, session", staff, "", http.MethodPost, "/api/v1/auth/login", 0},
+		{"sign in, api key", "", h.apiKey, http.MethodPost, "/api/v1/auth/login", 0},
+		// Refused before the install: the credential is real and the route refuses
+		// it after the auth layers.
+		{"ticket list, key without the tickets scope", "", noTickets, http.MethodGet, "/api/v1/tickets", 0},
+		{"admin statuses, not an admin", staff, "", http.MethodGet, "/api/v1/admin/statuses", 0},
+		{"ticket list, nobody", "", "", http.MethodGet, "/api/v1/tickets", 0},
 	}
 	for _, p := range probes {
 		rec.reset()
 		var res *http.Response
-		if p.cookie == "" {
-			res = h.doUnauth(t, p.method, p.path, nil)
-		} else {
+		switch {
+		case p.cookie != "":
 			res = h.doSession(t, p.cookie, p.method, p.path, nil)
+		case p.key != "":
+			res = h.keySend(t, p.key)(p.method, p.path, nil)
+		default:
+			res = h.doUnauth(t, p.method, p.path, nil)
 		}
 		res.Body.Close()
 		require.Equal(t, p.want, rec.snapshots(), "%s %s: times the viewer was built (status %d)", p.method, p.path, res.StatusCode)
 	}
 }
 
-// A half-signed-in session reaches /me's GET only through RequireMFA, and the
-// viewer is installed after it: a session that owes a second factor is refused
-// before anything is built for it.
+// A session that has passed the password and owes a second factor is refused by
+// RequireMFA before anything is built for it, on every route that installs the
+// viewer. It must be a PENDING session (PendingUntil in the future): one with no
+// deadline is treated as expired, attaches no actor, and is refused 401 before it
+// reaches RequireMFA, which would make this an anonymous request that passes
+// whatever the order.
 func TestBuildViewer_NotBuiltForAHalfSignedInSession(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	rec := useRecordingSettings(h)
-	pending := h.sessionCookieFor(t, auth.SessionData{UserID: h.adminID, Role: user.RoleAdmin, MFAPassed: false})
-	res := h.doSession(t, pending, http.MethodGet, "/api/v1/me", nil)
-	res.Body.Close()
-	require.NotEqual(t, http.StatusOK, res.StatusCode, "a session that owes a second factor is refused")
-	require.Zero(t, rec.snapshots())
+	pending := h.sessionCookieFor(t, auth.SessionData{
+		UserID: h.adminID, Role: user.RoleAdmin, MFAPassed: false, PendingUntil: time.Now().Add(time.Hour),
+	})
+	for _, path := range []string{
+		"/api/v1/tickets", "/api/v1/tickets/fields", "/api/v1/statuses",
+		"/api/v1/dashboard", "/api/v1/reports/kpi", "/api/v1/categories",
+	} {
+		rec.reset()
+		res := h.doSession(t, pending, http.MethodGet, path, nil)
+		var body struct {
+			Error struct{ Code string } `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(readAll(t, res), &body))
+		require.Equal(t, http.StatusForbidden, res.StatusCode, path)
+		require.Equal(t, "mfa_required", body.Error.Code, "%s: refused for the second factor, not as a stranger", path)
+		require.Zero(t, rec.snapshots(), "%s: nothing is built for a session that owes a second factor", path)
+	}
 }
 
-// The two public routes and the login carry no viewer, so nothing on them can
-// come to depend on one. The guest router builds its own from the token.
+// The public routes and the login carry no viewer, so nothing on them can come
+// to depend on one. Each is sent as a signed-in staff session and with an API
+// key as well as with nothing: a request with no actor builds nothing whether or
+// not a viewer is installed, so only the credentialled ones can see a misplaced
+// install. The guest router builds its own from the token.
 func TestBuildViewer_NotInstalledOnHealthSiteLogoAuth(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	rec := useRecordingSettings(h)
-	for _, p := range []struct{ method, path string }{
+	staff := h.session(t, asStaff)
+	paths := []struct{ method, path string }{
 		{http.MethodGet, "/health"},
 		{http.MethodGet, "/api/v1/site"},
 		{http.MethodGet, "/api/v1/logo"},
@@ -433,10 +471,93 @@ func TestBuildViewer_NotInstalledOnHealthSiteLogoAuth(t *testing.T) {
 		{http.MethodPost, "/api/v1/auth/login"},
 		{http.MethodGet, "/api/v1/auth/providers"},
 		{http.MethodGet, "/api/v1/guest/ticket"},
-	} {
-		req := httptest.NewRequest(p.method, p.path, nil)
-		rr := httptest.NewRecorder()
-		h.srv.ServeHTTP(rr, req)
-		require.Zero(t, rec.snapshots(), fmt.Sprintf("%s %s built a viewer", p.method, p.path))
 	}
+	creds := map[string]func(*http.Request){
+		"nobody":  func(*http.Request) {},
+		"session": func(r *http.Request) { r.Header.Set("Cookie", staff) },
+		"api key": func(r *http.Request) { r.Header.Set("Authorization", "ApiKey "+h.apiKey) },
+	}
+	for name, set := range creds {
+		for _, p := range paths {
+			rec.reset()
+			req := httptest.NewRequest(p.method, p.path, nil)
+			set(req)
+			h.srv.ServeHTTP(httptest.NewRecorder(), req)
+			require.Zero(t, rec.snapshots(), fmt.Sprintf("%s %s as %s built a viewer", p.method, p.path, name))
+		}
+	}
+}
+
+// issueKeyFor issues a key for userID through the real route and returns the
+// token (the cookie argument is an administrator's session).
+func (h *harness) issueKeyFor(t *testing.T, adminCookie string, userID uuid.UUID, scopes ...string) (uuid.UUID, string) {
+	t.Helper()
+	res, b := h.issueFor(t, adminCookie, userID, scopes...)
+	require.Equal(t, http.StatusCreated, res.StatusCode, "body: %s", b)
+	var k issuedKey
+	require.NoError(t, json.Unmarshal(b, &k))
+	return k.ID, k.Token
+}
+
+// ViewerOf is the one hook the MCP tools get a viewer through (mcp.Authorizer):
+// the request's own when the context carries one built for this account, else a
+// fresh build, and nobody for no actor.
+func TestViewerOf_RequestsViewerOrAFreshOne(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	rec := useRecordingSettings(h)
+
+	staff := actorOf(user.RoleStaff, h.staffID)
+	built, err := h.srv.BuildViewerForTest(ctx, staff)
+	require.NoError(t, err)
+	carrying := authmw.WithViewer(ctx, built)
+
+	rec.reset()
+	got, err := h.srv.ViewerOf(carrying, staff)
+	require.NoError(t, err)
+	require.Equal(t, built, got)
+	require.Zero(t, rec.snapshots(), "the request's viewer is reused: nothing is read")
+
+	rec.reset()
+	got, err = h.srv.ViewerOf(carrying, actorOf(user.RoleUser, h.userID))
+	require.NoError(t, err)
+	require.Equal(t, viewer.Requester, got.Kind, "a context carrying somebody else's viewer is not theirs")
+	require.Equal(t, h.userID, got.UserID)
+	require.Equal(t, 1, rec.snapshots())
+
+	rec.reset()
+	got, err = h.srv.ViewerOf(ctx, staff)
+	require.NoError(t, err)
+	require.Equal(t, viewer.Staff, got.Kind)
+	require.Equal(t, 1, rec.snapshots(), "no viewer on the context: built")
+
+	got, err = h.srv.ViewerOf(carrying, nil)
+	require.NoError(t, err)
+	require.Equal(t, viewer.Viewer{}, got, "no actor is nobody")
+}
+
+// A guest link's viewer carries what a guest sees of the catalogue now: the same
+// policy as every other viewer, from one read of the settings.
+func TestGuestLevels_AreTheGuestsCataloguePolicy(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	for mask := 0; mask < 16; mask++ {
+		setCatalogueSettings(t, h, mask&1 != 0, mask&2 != 0, mask&4 != 0, mask&8 != 0)
+		got, err := h.srv.GuestLevelsForTest(ctx)
+		require.NoError(t, err)
+		require.Equal(t, catalogue.VisibleLevels(ctx, h.adminSvc, catalogue.Guest), got, "settings %04b", mask)
+	}
+
+	rec := useRecordingSettings(h)
+	_, err := h.srv.GuestLevelsForTest(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, rec.snapshots())
+	require.Equal(t, 1, rec.count())
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = h.srv.GuestLevelsForTest(cancelled)
+	require.Error(t, err, "a fault is an error, never 'a guest who sees nothing'")
 }

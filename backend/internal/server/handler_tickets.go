@@ -21,6 +21,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -191,16 +192,16 @@ func (s *Server) handleListTickets(w http.ResponseWriter, r *http.Request) {
 	// boundary. An OAuth client acts as staff through its service user, and that
 	// user is in whatever groups an administrator gave it (none, until they do),
 	// which used to make a group-less client every ticket assigned to any group.
-	if f.AssigneeGroupID != nil && a.Role == user.RoleStaff && s.adminSvc.TicketScopeEnforced(ctx) {
-		scope, err := s.staffScopeFor(ctx, a)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		if !slices.Contains(scope.GroupIDs, *f.AssigneeGroupID) {
-			Error(w, http.StatusForbidden, "forbidden", "you are not a member of that group")
-			return
-		}
+	//
+	// Answered from the scope the request's viewer holds (Enforced and GroupIDs,
+	// loaded once with it), not from a second read of the setting and a second
+	// load of the groups: two reads could disagree with the viewer beside them, and
+	// a fault reading the setting skipped the check. D3 restructures this handler
+	// onto the list door; this is the one spot moved until then.
+	if rv := authmw.GetViewer(r); f.AssigneeGroupID != nil && rv.Kind == viewer.Staff && rv.Scope.Enforced &&
+		!slices.Contains(rv.Scope.GroupIDs, *f.AssigneeGroupID) {
+		Error(w, http.StatusForbidden, "forbidden", "you are not a member of that group")
+		return
 	}
 
 	f.ActorID = a.UserID

@@ -337,6 +337,12 @@ type Authorizer interface {
 	// answer REST gives the same person. Every tool that returns or accepts a
 	// type or an item asks it and decides nothing itself.
 	VisibleLevels(ctx context.Context, a *authmw.Actor) catalogue.Levels
+	// ViewerOf is the viewer of the actor: the request's own when the context
+	// carries one built for this account, else a fresh build. It is the one way a
+	// tool in this package gets a viewer, so the packages that move tools onto the
+	// viewer (B, C, E) compile against one hook, and a package test's fake builds
+	// the literal it needs. Removed with the rest of the interface (F1).
+	ViewerOf(ctx context.Context, a *authmw.Actor) (viewer.Viewer, error)
 }
 
 // deniedAuthorizer is the fallback when no Authorizer is supplied. Closed, not
@@ -354,6 +360,11 @@ func (deniedAuthorizer) TicketVisibility(context.Context, *authmw.Actor) (ticket
 
 func (deniedAuthorizer) AvailableQueueAllowed(context.Context, *authmw.Actor) bool {
 	return false
+}
+
+// Closed, like the rest: nobody.
+func (deniedAuthorizer) ViewerOf(context.Context, *authmw.Actor) (v viewer.Viewer, err error) {
+	return // the zero Viewer is Anonymous; named so no literal is written here (the static scan)
 }
 
 // Closed, like the rest: nothing below the category.

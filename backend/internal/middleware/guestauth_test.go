@@ -15,6 +15,9 @@ import (
 
 var errNope = errors.New("nope")
 
+// guestTicket is a ticket id as a resolver returns it: a UUID.
+const guestTicket = "5b0f3c2e-8d41-4c6a-9f27-0a1b2c3d4e5f"
+
 func guestHandler(t *testing.T, resolve authmw.GuestTokenResolver) http.Handler {
 	t.Helper()
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -22,7 +25,7 @@ func guestHandler(t *testing.T, resolve authmw.GuestTokenResolver) http.Handler 
 		require.True(t, ok, "a request that reaches the handler must carry a ticket")
 		_, _ = w.Write([]byte(id))
 	})
-	return authmw.GuestAuth(resolve)(next)
+	return authmw.GuestAuth(resolve, nil)(next)
 }
 
 func alwaysResolves(id string) authmw.GuestTokenResolver {
@@ -35,7 +38,7 @@ func TestGuestAuth_AdmitsAResolvableToken(t *testing.T) {
 	var seen string
 	h := guestHandler(t, func(_ context.Context, raw string) (string, error) {
 		seen = raw
-		return "the-ticket", nil
+		return guestTicket, nil
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -45,7 +48,7 @@ func TestGuestAuth_AdmitsAResolvableToken(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "abc123", seen, "the raw token reaches the resolver and nothing else")
-	require.Equal(t, "the-ticket", rec.Body.String())
+	require.Equal(t, guestTicket, rec.Body.String())
 }
 
 // Every refusal is the same refusal. A status or body that varied would tell
@@ -56,11 +59,11 @@ func TestGuestAuth_EveryRefusalIsIdentical(t *testing.T) {
 		header  string
 		resolve authmw.GuestTokenResolver
 	}{
-		{"no header", "", alwaysResolves("t")},
-		{"wrong scheme", "Bearer abc123", alwaysResolves("t")},
-		{"bearer is not guest", "Bearer ", alwaysResolves("t")},
-		{"empty token", "Guest ", alwaysResolves("t")},
-		{"whitespace token", "Guest    ", alwaysResolves("t")},
+		{"no header", "", alwaysResolves(guestTicket)},
+		{"wrong scheme", "Bearer abc123", alwaysResolves(guestTicket)},
+		{"bearer is not guest", "Bearer ", alwaysResolves(guestTicket)},
+		{"empty token", "Guest ", alwaysResolves(guestTicket)},
+		{"whitespace token", "Guest    ", alwaysResolves(guestTicket)},
 		{"token does not resolve", "Guest abc123", func(context.Context, string) (string, error) {
 			return "", errNope
 		}},
@@ -98,7 +101,7 @@ func TestGuestAuth_DoesNotProduceAnActor(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Guest abc123")
 	rec := httptest.NewRecorder()
-	authmw.GuestAuth(alwaysResolves("the-ticket"))(next).ServeHTTP(rec, req)
+	authmw.GuestAuth(alwaysResolves(guestTicket), nil)(next).ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 }
 

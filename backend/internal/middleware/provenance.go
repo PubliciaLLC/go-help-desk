@@ -3,9 +3,8 @@ package middleware
 import (
 	"net/http"
 
-	"github.com/google/uuid"
-
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // Provenance stamps the request's context with where its writes come from, for
@@ -41,11 +40,10 @@ func provenanceOf(a *Actor) audit.Provenance {
 		return audit.Provenance{Via: audit.ViaWeb}
 	}
 	p := audit.Provenance{Via: audit.ViaAPI}
-	switch {
-	case a.APIKeyID != uuid.Nil:
-		p.CredentialKind, p.CredentialID = audit.CredentialAPIKey, a.APIKeyID
-	case a.OAuthClientRowID != uuid.Nil:
-		p.CredentialKind, p.CredentialID = audit.CredentialOAuthClient, a.OAuthClientRowID
+	// A machine's credential is the one CredentialOf names; the audit column
+	// holds the same spelling.
+	if kind, id := CredentialOf(a); kind != viewer.CredentialNone && kind != viewer.CredentialSession {
+		p.CredentialKind, p.CredentialID = string(kind), id
 	}
 	return p
 }

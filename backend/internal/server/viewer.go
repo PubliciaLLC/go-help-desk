@@ -46,14 +46,7 @@ func (s *Server) buildViewer(ctx context.Context, a *authmw.Actor) (viewer.Viewe
 	if a.Machine {
 		v.Via = viewer.ViaAPI
 	}
-	switch {
-	case a.APIKeyID != uuid.Nil:
-		v.Credential, v.CredentialID = viewer.CredentialAPIKey, a.APIKeyID
-	case a.OAuthClientRowID != uuid.Nil:
-		v.Credential, v.CredentialID = viewer.CredentialOAuthClient, a.OAuthClientRowID
-	case !a.Machine:
-		v.Credential = viewer.CredentialSession
-	}
+	v.Credential, v.CredentialID = authmw.CredentialOf(a)
 	return s.finish(ctx, v)
 }
 
@@ -114,4 +107,15 @@ func (s *Server) loadScope(ctx context.Context, userID uuid.UUID, enforced bool)
 		scope.Scopes = append(scope.Scopes, viewer.ScopeRule{CategoryID: r.CategoryID, TypeID: r.TypeID})
 	}
 	return scope, nil
+}
+
+// guestLevels is what a guest sees of the catalogue now, for the viewer
+// GuestAuth builds: the same settings read as every other viewer, in one
+// statement, through the same rule.
+func (s *Server) guestLevels(ctx context.Context) (catalogue.Levels, error) {
+	snap, err := s.adminSvc.Snapshot(ctx, viewerSettings...)
+	if err != nil {
+		return catalogue.Levels{}, fmt.Errorf("reading guest levels: %w", err)
+	}
+	return catalogue.VisibleLevels(ctx, snap, catalogue.Guest), nil
 }

@@ -16,23 +16,14 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// staffScopeFor is a staff member's scope as the actor has it, for the one
-// caller that has no request viewer to read it from (handleListTickets'
-// assignee_group_id check, which moves onto the viewer with the list door). It
-// is loadScope for a staff actor and nothing for anybody else; the caller asks
-// only when enforcement is on.
-func (s *Server) staffScopeFor(ctx context.Context, a *authmw.Actor) (ticket.StaffScope, error) {
-	if a == nil || a.Role != user.RoleStaff {
-		return ticket.StaffScope{}, nil
-	}
-	return s.loadScope(ctx, a.UserID, true)
-}
-
-// viewerOf is the viewer for an actor that is not necessarily this request's:
+// ViewerOf is the viewer for an actor that is not necessarily this request's:
 // the request's own when the context carries one built for this account (so a
 // loop over a hundred tickets does not read the settings a hundred times), else
-// a fresh build. A nil actor is nobody.
-func (s *Server) viewerOf(ctx context.Context, a *authmw.Actor) (viewer.Viewer, error) {
+// a fresh build. A nil actor is nobody. Exported for package mcp (it is
+// mcp.Authorizer's hook), where the tools hold a context and an actor and no
+// request; the F packages move the tools onto the viewer on the context and
+// delete the hook with the rest of Authorizer.
+func (s *Server) ViewerOf(ctx context.Context, a *authmw.Actor) (viewer.Viewer, error) {
 	if a == nil {
 		return s.buildViewer(ctx, nil)
 	}
@@ -55,7 +46,7 @@ func (s *Server) viewerOf(ctx context.Context, a *authmw.Actor) (viewer.Viewer, 
 // and the audit view's SQL is checked against this function in
 // handler_admin_audit_scope_test.go.
 func (s *Server) CanViewTicket(ctx context.Context, a *authmw.Actor, t ticket.Ticket) (bool, error) {
-	v, err := s.viewerOf(ctx, a)
+	v, err := s.ViewerOf(ctx, a)
 	if err != nil {
 		return false, err
 	}
@@ -75,7 +66,7 @@ func (s *Server) canViewTicket(r *http.Request, t ticket.Ticket) (bool, error) {
 // which is why both are ticket package functions of the same viewer. No actor,
 // and a role nobody recognises, get the narrowest mode.
 func (s *Server) TicketVisibility(ctx context.Context, a *authmw.Actor) (ticket.Visibility, error) {
-	v, err := s.viewerOf(ctx, a)
+	v, err := s.ViewerOf(ctx, a)
 	if err != nil {
 		return ticket.VisibilityReporter, err
 	}
