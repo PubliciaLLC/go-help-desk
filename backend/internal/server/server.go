@@ -118,10 +118,11 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	//
 	// ActorLimit is next to innermost: after RequireMFA, so a session that has
 	// passed the password and owes a second factor never spends the account's
-	// budget. BuildViewer is innermost, once the request is going to be served:
-	// requestActor hands the viewer to the tools (with Via set to mcp).
+	// budget. Provenance and BuildViewer are innermost, once the request is
+	// going to be served: requestActor hands the viewer and the provenance to the
+	// tools (with the door set to mcp).
 	chain := authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser)(
-		authmw.RequireMFA(authmw.ActorLimit(s.actorLimiter)(authmw.BuildViewer(s.buildViewer)(next))),
+		authmw.RequireMFA(authmw.ActorLimit(s.actorLimiter)(authmw.Provenance()(authmw.BuildViewer(s.buildViewer)(next)))),
 	)
 	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser)(chain)
 	chain = authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook())(chain)
@@ -813,6 +814,10 @@ func (s *Server) buildRouter() *chi.Mux {
 	// RequireMFA (the groups below choose their own), so ActorLimit itself skips
 	// a session that has not finished signing in.
 	r.Use(authmw.ActorLimit(s.actorLimiter))
+	// After the credentials too: stamps the context with the door and the
+	// credential, which the audit trail records with every entry the request
+	// writes. A group that is a door of its own (the guest router) re-stamps it.
+	r.Use(authmw.Provenance())
 
 	// An unknown path and a wrong method answer in the API's JSON envelope,
 	// not chi's plain-text "404 page not found" and empty 405. Set here, on the

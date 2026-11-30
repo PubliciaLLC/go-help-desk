@@ -7,6 +7,7 @@ package dbgen
 
 import (
 	"context"
+	"database/sql"
 
 	uuid "github.com/google/uuid"
 	"github.com/lib/pq"
@@ -132,7 +133,7 @@ WITH gone AS (
     RETURNING id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new
 ),
 audited AS (
-    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at)
+    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id)
     SELECT gen_random_uuid(), $2::uuid, 'custom_field', g.field_def_id, 'custom_field_detached',
            jsonb_build_object(
                'field_name', d.name, 'assignment_id', g.id, 'scope_type', g.scope_type, 'scope_id', g.scope_id,
@@ -146,15 +147,19 @@ audited AS (
                END,
                'visible_on_new', g.visible_on_new, 'required_on_new', g.required_on_new,
                'sort_order', g.sort_order, 'node_deleted', true),
-           NULL, clock_timestamp()
+           NULL, clock_timestamp(),
+           $3::text, $4::text, $5::uuid
     FROM gone g JOIN custom_field_defs d ON d.id = g.field_def_id
 )
 DELETE FROM categories WHERE categories.id = $1
 `
 
 type DeleteCategoryParams struct {
-	ID      uuid.UUID     `json:"id"`
-	ActorID uuid.NullUUID `json:"actor_id"`
+	ID             uuid.UUID      `json:"id"`
+	ActorID        uuid.NullUUID  `json:"actor_id"`
+	Via            sql.NullString `json:"via"`
+	CredentialKind sql.NullString `json:"credential_kind"`
+	CredentialID   uuid.NullUUID  `json:"credential_id"`
 }
 
 // Takes the custom-field assignments of the category, of its types and of
@@ -167,10 +172,18 @@ type DeleteCategoryParams struct {
 // (#603), so the entries and the delete also go together or not at all. Names are
 // read from the statement's snapshot, which is how the entry can say where the
 // field was attached after the node is gone. sqlc.narg(actor_id) is the
-// administrator; NULL when there is none. The path text matches
-// GetAssignmentScopePath.
+// administrator; NULL when there is none. via, credential_kind and credential_id
+// are the write's audit.Provenance, filled by categorystore from the context
+// (this is the one audit insert that is not auditstore's); NULL when there is none.
+// The path text matches GetAssignmentScopePath.
 func (q *Queries) DeleteCategory(ctx context.Context, arg DeleteCategoryParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteCategory, arg.ID, arg.ActorID)
+	result, err := q.db.ExecContext(ctx, deleteCategory,
+		arg.ID,
+		arg.ActorID,
+		arg.Via,
+		arg.CredentialKind,
+		arg.CredentialID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -184,7 +197,7 @@ WITH gone AS (
     RETURNING id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new
 ),
 audited AS (
-    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at)
+    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id)
     SELECT gen_random_uuid(), $2::uuid, 'custom_field', g.field_def_id, 'custom_field_detached',
            jsonb_build_object(
                'field_name', d.name, 'assignment_id', g.id, 'scope_type', g.scope_type, 'scope_id', g.scope_id,
@@ -198,20 +211,30 @@ audited AS (
                END,
                'visible_on_new', g.visible_on_new, 'required_on_new', g.required_on_new,
                'sort_order', g.sort_order, 'node_deleted', true),
-           NULL, clock_timestamp()
+           NULL, clock_timestamp(),
+           $3::text, $4::text, $5::uuid
     FROM gone g JOIN custom_field_defs d ON d.id = g.field_def_id
 )
 DELETE FROM items WHERE items.id = $1
 `
 
 type DeleteItemParams struct {
-	ID      uuid.UUID     `json:"id"`
-	ActorID uuid.NullUUID `json:"actor_id"`
+	ID             uuid.UUID      `json:"id"`
+	ActorID        uuid.NullUUID  `json:"actor_id"`
+	Via            sql.NullString `json:"via"`
+	CredentialKind sql.NullString `json:"credential_kind"`
+	CredentialID   uuid.NullUUID  `json:"credential_id"`
 }
 
 // As DeleteCategory: the item's field assignments go in the same statement.
 func (q *Queries) DeleteItem(ctx context.Context, arg DeleteItemParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteItem, arg.ID, arg.ActorID)
+	result, err := q.db.ExecContext(ctx, deleteItem,
+		arg.ID,
+		arg.ActorID,
+		arg.Via,
+		arg.CredentialKind,
+		arg.CredentialID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -226,7 +249,7 @@ WITH gone AS (
     RETURNING id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new
 ),
 audited AS (
-    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at)
+    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id)
     SELECT gen_random_uuid(), $2::uuid, 'custom_field', g.field_def_id, 'custom_field_detached',
            jsonb_build_object(
                'field_name', d.name, 'assignment_id', g.id, 'scope_type', g.scope_type, 'scope_id', g.scope_id,
@@ -240,21 +263,31 @@ audited AS (
                END,
                'visible_on_new', g.visible_on_new, 'required_on_new', g.required_on_new,
                'sort_order', g.sort_order, 'node_deleted', true),
-           NULL, clock_timestamp()
+           NULL, clock_timestamp(),
+           $3::text, $4::text, $5::uuid
     FROM gone g JOIN custom_field_defs d ON d.id = g.field_def_id
 )
 DELETE FROM types WHERE types.id = $1
 `
 
 type DeleteTypeParams struct {
-	ID      uuid.UUID     `json:"id"`
-	ActorID uuid.NullUUID `json:"actor_id"`
+	ID             uuid.UUID      `json:"id"`
+	ActorID        uuid.NullUUID  `json:"actor_id"`
+	Via            sql.NullString `json:"via"`
+	CredentialKind sql.NullString `json:"credential_kind"`
+	CredentialID   uuid.NullUUID  `json:"credential_id"`
 }
 
 // As DeleteCategory: the type's own and its items' field assignments go in the
 // same statement.
 func (q *Queries) DeleteType(ctx context.Context, arg DeleteTypeParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteType, arg.ID, arg.ActorID)
+	result, err := q.db.ExecContext(ctx, deleteType,
+		arg.ID,
+		arg.ActorID,
+		arg.Via,
+		arg.CredentialKind,
+		arg.CredentialID,
+	)
 	if err != nil {
 		return 0, err
 	}

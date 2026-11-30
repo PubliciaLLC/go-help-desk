@@ -18,8 +18,10 @@ UPDATE categories SET name = $2, description = $3, sort_order = $4, active = $5 
 -- (#603), so the entries and the delete also go together or not at all. Names are
 -- read from the statement's snapshot, which is how the entry can say where the
 -- field was attached after the node is gone. sqlc.narg(actor_id) is the
--- administrator; NULL when there is none. The path text matches
--- GetAssignmentScopePath.
+-- administrator; NULL when there is none. via, credential_kind and credential_id
+-- are the write's audit.Provenance, filled by categorystore from the context
+-- (this is the one audit insert that is not auditstore's); NULL when there is none.
+-- The path text matches GetAssignmentScopePath.
 WITH gone AS (
     DELETE FROM custom_field_assignments
     WHERE (scope_type = 'category' AND scope_id = $1)
@@ -29,7 +31,7 @@ WITH gone AS (
     RETURNING id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new
 ),
 audited AS (
-    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at)
+    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id)
     SELECT gen_random_uuid(), sqlc.narg(actor_id)::uuid, 'custom_field', g.field_def_id, 'custom_field_detached',
            jsonb_build_object(
                'field_name', d.name, 'assignment_id', g.id, 'scope_type', g.scope_type, 'scope_id', g.scope_id,
@@ -43,7 +45,8 @@ audited AS (
                END,
                'visible_on_new', g.visible_on_new, 'required_on_new', g.required_on_new,
                'sort_order', g.sort_order, 'node_deleted', true),
-           NULL, clock_timestamp()
+           NULL, clock_timestamp(),
+           sqlc.narg(via)::text, sqlc.narg(credential_kind)::text, sqlc.narg(credential_id)::uuid
     FROM gone g JOIN custom_field_defs d ON d.id = g.field_def_id
 )
 DELETE FROM categories WHERE categories.id = $1;
@@ -72,7 +75,7 @@ WITH gone AS (
     RETURNING id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new
 ),
 audited AS (
-    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at)
+    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id)
     SELECT gen_random_uuid(), sqlc.narg(actor_id)::uuid, 'custom_field', g.field_def_id, 'custom_field_detached',
            jsonb_build_object(
                'field_name', d.name, 'assignment_id', g.id, 'scope_type', g.scope_type, 'scope_id', g.scope_id,
@@ -86,7 +89,8 @@ audited AS (
                END,
                'visible_on_new', g.visible_on_new, 'required_on_new', g.required_on_new,
                'sort_order', g.sort_order, 'node_deleted', true),
-           NULL, clock_timestamp()
+           NULL, clock_timestamp(),
+           sqlc.narg(via)::text, sqlc.narg(credential_kind)::text, sqlc.narg(credential_id)::uuid
     FROM gone g JOIN custom_field_defs d ON d.id = g.field_def_id
 )
 DELETE FROM types WHERE types.id = $1;
@@ -113,7 +117,7 @@ WITH gone AS (
     RETURNING id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new
 ),
 audited AS (
-    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at)
+    INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id)
     SELECT gen_random_uuid(), sqlc.narg(actor_id)::uuid, 'custom_field', g.field_def_id, 'custom_field_detached',
            jsonb_build_object(
                'field_name', d.name, 'assignment_id', g.id, 'scope_type', g.scope_type, 'scope_id', g.scope_id,
@@ -127,7 +131,8 @@ audited AS (
                END,
                'visible_on_new', g.visible_on_new, 'required_on_new', g.required_on_new,
                'sort_order', g.sort_order, 'node_deleted', true),
-           NULL, clock_timestamp()
+           NULL, clock_timestamp(),
+           sqlc.narg(via)::text, sqlc.narg(credential_kind)::text, sqlc.narg(credential_id)::uuid
     FROM gone g JOIN custom_field_defs d ON d.id = g.field_def_id
 )
 DELETE FROM items WHERE items.id = $1;

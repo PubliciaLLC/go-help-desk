@@ -53,14 +53,17 @@ type AttachmentReputation struct {
 }
 
 type AuditLog struct {
-	ID         uuid.UUID             `json:"id"`
-	ActorID    uuid.NullUUID         `json:"actor_id"`
-	EntityType string                `json:"entity_type"`
-	EntityID   uuid.UUID             `json:"entity_id"`
-	Action     string                `json:"action"`
-	Before     pqtype.NullRawMessage `json:"before"`
-	After      pqtype.NullRawMessage `json:"after"`
-	CreatedAt  time.Time             `json:"created_at"`
+	ID             uuid.UUID             `json:"id"`
+	ActorID        uuid.NullUUID         `json:"actor_id"`
+	EntityType     string                `json:"entity_type"`
+	EntityID       uuid.UUID             `json:"entity_id"`
+	Action         string                `json:"action"`
+	Before         pqtype.NullRawMessage `json:"before"`
+	After          pqtype.NullRawMessage `json:"after"`
+	CreatedAt      time.Time             `json:"created_at"`
+	Via            sql.NullString        `json:"via"`
+	CredentialKind sql.NullString        `json:"credential_kind"`
+	CredentialID   uuid.NullUUID         `json:"credential_id"`
 }
 
 type CannedResponse struct {

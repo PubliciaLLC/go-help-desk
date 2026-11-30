@@ -272,6 +272,9 @@ type Querier interface {
 	// second statement of the same transaction, once they hold the owner's row.
 	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error)
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
+	// via, credential_kind and credential_id are where the write came from (see
+	// audit.Provenance). All NULL when the write carried none, and NULL together or
+	// not at all for the credential (audit_log_credential_pair_check).
 	CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error
 	CreateCannedResponse(ctx context.Context, arg CreateCannedResponseParams) (CannedResponse, error)
 	CreateCategory(ctx context.Context, arg CreateCategoryParams) error
@@ -349,8 +352,10 @@ type Querier interface {
 	// (#603), so the entries and the delete also go together or not at all. Names are
 	// read from the statement's snapshot, which is how the entry can say where the
 	// field was attached after the node is gone. sqlc.narg(actor_id) is the
-	// administrator; NULL when there is none. The path text matches
-	// GetAssignmentScopePath.
+	// administrator; NULL when there is none. via, credential_kind and credential_id
+	// are the write's audit.Provenance, filled by categorystore from the context
+	// (this is the one audit insert that is not auditstore's); NULL when there is none.
+	// The path text matches GetAssignmentScopePath.
 	DeleteCategory(ctx context.Context, arg DeleteCategoryParams) (int64, error)
 	DeleteCustomFieldAssignment(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteCustomFieldValue(ctx context.Context, arg DeleteCustomFieldValueParams) error

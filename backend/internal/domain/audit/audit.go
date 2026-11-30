@@ -19,6 +19,13 @@ type Entry struct {
 	Before     map[string]any `json:"before"` // nil for create actions
 	After      map[string]any `json:"after"`  // nil for delete actions
 	CreatedAt  time.Time      `json:"created_at"`
+
+	// Via, CredentialKind and CredentialID say where the write came from (see
+	// Provenance). Create fills an empty Via from the context; all three are
+	// empty for an entry written with none, and for a session's credential.
+	Via            string     `json:"via,omitempty"`
+	CredentialKind string     `json:"credential_kind,omitempty"`
+	CredentialID   *uuid.UUID `json:"credential_id,omitempty"`
 }
 
 // Store persists audit entries. Implementations must not return errors for
@@ -116,6 +123,12 @@ type Filter struct {
 	From       *time.Time // inclusive
 	To         *time.Time // inclusive
 	Q          string     // see above
+
+	// Via and CredentialID narrow to the entries written through one door, or
+	// with one credential (an API key's id, an OAuth client's row id). Empty and
+	// nil match everything.
+	Via          string
+	CredentialID *uuid.UUID
 
 	// MaskRequesterActors leaves an actor whose role is requester out of Q's
 	// name and email match. Set it where the view masks requester names

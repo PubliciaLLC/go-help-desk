@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -587,6 +588,10 @@ func (s *Server) meRouter() *chi.Mux {
 // routes it will not serve, suspending existing links until the setting is on again (#424).
 func (s *Server) guestRouter() *chi.Mux {
 	r := chi.NewRouter()
+
+	// The door is fixed for the whole group, first: whatever credential header a
+	// request carries, nothing here acts as that credential.
+	r.Use(authmw.WithProvenanceVia(audit.ViaGuest))
 
 	// Public, gated on the instance setting inside the handler so that an
 	// instance with guest submission off answers 404 rather than advertising a

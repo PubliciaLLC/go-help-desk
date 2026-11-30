@@ -39,6 +39,7 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
@@ -401,6 +402,12 @@ func requestActor(ctx context.Context, r *http.Request) context.Context {
 	if v, ok := authmw.ViewerFrom(r.Context()); ok {
 		v.Via = viewer.ViaMCP
 		ctx = authmw.WithViewer(ctx, v)
+	}
+	// The audit provenance ProtectMCP stamped: the same credential, and the door
+	// is MCP. A session keeps no credential.
+	if p, ok := audit.ProvenanceFrom(r.Context()); ok {
+		p.Via = audit.ViaMCP
+		ctx = audit.WithProvenance(ctx, p)
 	}
 	return ctx
 }
