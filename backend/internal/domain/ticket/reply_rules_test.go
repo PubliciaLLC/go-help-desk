@@ -36,16 +36,17 @@ func TestShapeReply(t *testing.T) {
 		name       string
 		v          viewer.Viewer
 		req        ticket.ReplyRequest
-		wantErr    error  // errors.Is
-		wantMsg    string // Refusal.Msg, or err.Error() for any other error
+		wantErr    error          // errors.Is
+		wantMsg    string         // Refusal.Msg, or err.Error() for any other error
+		wantCap    capability.Cap // the capability a Refusal names, when it is one
 		wantNotify bool
 		warnings   []ticket.Warning
 	}{
 		// ---- 1. the capability is first of all
 		{name: "anonymous has no reply, whatever else is wrong", v: anon,
-			req: ticket.ReplyRequest{Internal: true}, wantErr: capability.ErrForbidden},
+			req: ticket.ReplyRequest{Internal: true}, wantErr: capability.ErrForbidden, wantCap: capability.TicketReplyPublic},
 		{name: "anonymous has no public reply either", v: anon,
-			req: ticket.ReplyRequest{Body: "x"}, wantErr: capability.ErrForbidden},
+			req: ticket.ReplyRequest{Body: "x"}, wantErr: capability.ErrForbidden, wantCap: capability.TicketReplyPublic},
 
 		// ---- public replies
 		{name: "staff public reply notifies by default", v: staff,
@@ -67,15 +68,15 @@ func TestShapeReply(t *testing.T) {
 
 		// ---- 2. an internal note is staff's
 		{name: "requester internal note: 403 with the words", v: req,
-			req: ticket.ReplyRequest{Body: "x", Internal: true}, wantErr: capability.ErrForbidden, wantMsg: internalWords},
+			req: ticket.ReplyRequest{Body: "x", Internal: true}, wantErr: capability.ErrForbidden, wantMsg: internalWords, wantCap: capability.TicketReplyInternal},
 		{name: "requester over MCP: the same", v: reqMCP,
-			req: ticket.ReplyRequest{Body: "x", Internal: true}, wantErr: capability.ErrForbidden, wantMsg: internalWords},
+			req: ticket.ReplyRequest{Body: "x", Internal: true}, wantErr: capability.ErrForbidden, wantMsg: internalWords, wantCap: capability.TicketReplyInternal},
 		{name: "a guest may not post an internal note", v: guest,
-			req: ticket.ReplyRequest{Body: "x", Internal: true}, wantErr: capability.ErrForbidden, wantMsg: internalWords},
+			req: ticket.ReplyRequest{Body: "x", Internal: true}, wantErr: capability.ErrForbidden, wantMsg: internalWords, wantCap: capability.TicketReplyInternal},
 		{name: "internal is refused before a blank body is looked at", v: req,
-			req: ticket.ReplyRequest{Body: "  ", Internal: true}, wantErr: capability.ErrForbidden, wantMsg: internalWords},
+			req: ticket.ReplyRequest{Body: "  ", Internal: true}, wantErr: capability.ErrForbidden, wantMsg: internalWords, wantCap: capability.TicketReplyInternal},
 		{name: "internal is refused before the silent reply is said", v: req,
-			req: ticket.ReplyRequest{Body: "x", Internal: true, NotifyCustomer: &no}, wantErr: capability.ErrForbidden, wantMsg: internalWords},
+			req: ticket.ReplyRequest{Body: "x", Internal: true, NotifyCustomer: &no}, wantErr: capability.ErrForbidden, wantMsg: internalWords, wantCap: capability.TicketReplyInternal},
 		{name: "staff internal note never notifies, and is not a warning", v: staff,
 			req: ticket.ReplyRequest{Body: "note", Internal: true}, wantNotify: false},
 		{name: "staff internal note with notify_customer true still never notifies", v: staff,
@@ -107,11 +108,17 @@ func TestShapeReply(t *testing.T) {
 			if tc.wantErr != nil {
 				require.Error(t, err)
 				require.True(t, errors.Is(err, tc.wantErr), "got %v", err)
-				if tc.wantMsg != "" {
-					var r capability.Refusal
-					if errors.As(err, &r) {
-						require.Equal(t, tc.wantMsg, r.Msg)
-					} else {
+				var r capability.Refusal
+				if errors.As(err, &r) {
+					// the step that refused, and the words it said it in: the
+					// anonymous caller is stopped by the capability to reply at
+					// all (no words of ReplyRequest's own), even with an internal
+					// note asked for
+					require.Equal(t, tc.wantCap, r.Cap)
+					require.Equal(t, tc.wantMsg, r.Msg)
+				} else {
+					require.Empty(t, tc.wantCap, "a refusal that is not a capability's")
+					if tc.wantMsg != "" {
 						require.Equal(t, tc.wantMsg, err.Error(), "the words a client reads")
 					}
 				}
@@ -153,4 +160,19 @@ func TestReplyResult_WarningsAreAKeyOfTheReply(t *testing.T) {
 	require.NoError(t, json.Unmarshal(b, &m))
 	require.JSONEq(t, `[{"field":"notify_customer","reason":"not_offered"}]`, string(m["warnings"]))
 	require.Contains(t, m, "body")
+}
+
+// A reply the viewer cannot hold (an internal note shaped for somebody who is not
+// staff) is a nil Reply. The door refuses that before it writes anything, so it
+// is not reached; if it ever is, the answer is the warnings alone, never an
+// error that a handler would turn into a 500 after the write.
+func TestReplyResult_ANilReplyIsTheWarningsAlone(t *testing.T) {
+	ws := []ticket.Warning{{Field: "notify_customer", Reason: ticket.ReasonNotOffered}}
+	b, err := json.Marshal(ticket.ReplyResult{Reply: nil, Warnings: ws})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"warnings":[{"field":"notify_customer","reason":"not_offered"}]}`, string(b))
+
+	b, err = json.Marshal(ticket.ReplyResult{})
+	require.NoError(t, err)
+	require.JSONEq(t, `{}`, string(b), "an object, never null")
 }

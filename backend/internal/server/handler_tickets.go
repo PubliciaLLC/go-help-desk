@@ -505,7 +505,7 @@ func (s *Server) handleAddReply(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	res, err := s.AddReply(r.Context(), authmw.GetViewer(r), ticketIDFrom(r), ticket.ReplyRequest{
+	res, err := s.AddReply(r.Context(), authmw.GetViewer(r), ticketFrom(r), ticket.ReplyRequest{
 		Body: body.Body, Format: format, Internal: body.Internal, NotifyCustomer: body.NotifyCustomer,
 	})
 	if err != nil {
@@ -599,7 +599,7 @@ func (s *Server) handleReopenTicket(w http.ResponseWriter, r *http.Request) {
 // for a requester's second) and the plumbing in the follow-up door
 // (Server.CreateFollowUp).
 func (s *Server) handleCreateFollowUp(w http.ResponseWriter, r *http.Request) {
-	out, err := s.CreateFollowUp(r.Context(), authmw.GetViewer(r), ticketIDFrom(r))
+	out, err := s.CreateFollowUp(r.Context(), authmw.GetViewer(r), ticketFrom(r))
 	if err != nil {
 		writeDoorError(w, err)
 		return

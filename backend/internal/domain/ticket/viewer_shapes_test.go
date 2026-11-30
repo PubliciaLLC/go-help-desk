@@ -203,6 +203,37 @@ func TestRepliesFor_GuestShape(t *testing.T) {
 	require.NotContains(t, string(b), "author", "a guest is never told who on the staff answered")
 }
 
+// Only a Requester is shown who on the staff wrote a reply. A viewer nobody built
+// (Anonymous) or a kind nobody defined gets the guest's shape, which names no
+// author: a route that forgot to build a viewer must not hand out author_name.
+func TestRepliesFor_AnythingButARequesterFailsClosedToTheGuestShape(t *testing.T) {
+	pub := filledReply(t)
+	pub.AuthorName = "Ada Staff"
+	for name, v := range map[string]viewer.Viewer{
+		"anonymous":             {},
+		"unknown":               {Kind: viewer.Kind(99), UserID: uuid.New()},
+		"a guest":               guestViewer(),
+		"a user id but no kind": {Kind: viewer.Anonymous, UserID: uuid.New()},
+	} {
+		for how, got := range map[string]any{
+			"list": ticket.RepliesFor(v, []ticket.Reply{pub}),
+			"one":  []any{ticket.ReplyFor(v, pub)},
+		} {
+			b, err := json.Marshal(got)
+			require.NoError(t, err)
+			var rows []map[string]any
+			require.NoError(t, json.Unmarshal(b, &rows), string(b))
+			require.Len(t, rows, 1, name+" "+how)
+			require.Equal(t, []string{"body", "body_format", "created_at", "from_you", "id"}, sorted(keysOf(t, rows[0])), name+" "+how)
+			require.NotContains(t, string(b), "Ada Staff", name+" "+how)
+		}
+	}
+	// the requester, beside them, is still told the name
+	b, err := json.Marshal(ticket.RepliesFor(viewerFor(user.RoleUser, allLevels), []ticket.Reply{pub}))
+	require.NoError(t, err)
+	require.Contains(t, string(b), `"author_name":"Ada Staff"`)
+}
+
 func TestRepliesFor_NoRepliesIsAnEmptyList(t *testing.T) {
 	for _, v := range []viewer.Viewer{viewerFor(user.RoleUser, allLevels), guestViewer()} {
 		b, err := json.Marshal(ticket.RepliesFor(v, nil))

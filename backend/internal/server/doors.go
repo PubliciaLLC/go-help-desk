@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -124,25 +125,29 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 // The door's guarantee as a surface takes it.
 var _ ticket.CreateDoor = (*Server)(nil).CreateTicket
 
-// AddReply is the reply door. In order:
+// AddReply is the reply door, for the ticket t that the caller resolved and
+// authorised (REST's requireTicketAccess, MCP's ticket lookup). In order:
 //
 //  1. ticket.ShapeReply: may this caller reply, say it internally or silently,
 //     and has it said anything;
-//  2. a user behind the credential (a reply is written by somebody);
-//  3. who the requester is mailed at (ReplyRecipient), when anyone is;
-//  4. the reopen window and the status a reopen goes to;
-//  5. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
+//  2. may the viewer open t at all (ticket.CanView), refused as the gate refuses
+//     it: a belt for the day a surface hands the door a ticket it did not check.
+//     A Guest viewer opens nothing here (a guest link has its own routes), so it
+//     is refused here too, and not told it has no user identity;
+//  3. a user behind the credential (a reply is written by somebody);
+//  4. who the requester is mailed at (ReplyRecipient), when anyone is;
+//  5. the reopen window and the status a reopen goes to;
+//  6. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
 //     answers inside the window;
-//  6. the author's name, so the answer names who wrote it as the list does;
-//  7. the reply shaped for the viewer (ticket.ReplyFor).
-//
-// Whether the caller may see this ticket at all is the gate in front of the door
-// (requireTicketAccess for REST, the MCP visibility check): a door answers for
-// the request, not for the route.
-func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, id uuid.UUID, req ticket.ReplyRequest) (ticket.ReplyResult, error) {
+//  7. the author's name, so the answer names who wrote it as the list does;
+//  8. the reply shaped for the viewer (ticket.ReplyFor).
+func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket, req ticket.ReplyRequest) (ticket.ReplyResult, error) {
 	shaped, err := ticket.ShapeReply(v, req)
 	if err != nil {
 		return ticket.ReplyResult{}, err
+	}
+	if !ticket.CanView(t, v) {
+		return ticket.ReplyResult{}, ticketstore.TicketNotFoundError(t.ID.String())
 	}
 	actor, ok := ticket.ActorOf(v)
 	if !ok {
@@ -150,20 +155,16 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, id uuid.UUID, re
 	}
 	r := shaped.Request
 
-	// A lookup failure is not the reply's: the service sends it without mail
-	// rather than refusing it.
 	var reporterEmail string
 	if shaped.Notify {
-		if t, err := s.tickets.GetByID(ctx, id); err == nil {
-			reporterEmail = s.tickets.ReplyRecipient(ctx, t, actor)
-		}
+		reporterEmail = s.tickets.ReplyRecipient(ctx, t, actor)
 	}
 	reopenDays := s.adminSvc.ReopenWindowDays(ctx)
 	reopenStatusID, err := s.reopenTargetStatusID(ctx)
 	if err != nil {
 		return ticket.ReplyResult{}, err
 	}
-	reply, err := s.tickets.AddReply(ctx, id, r.Body, r.Format, r.Internal, shaped.Notify, reporterEmail, actor, reopenDays, reopenStatusID)
+	reply, err := s.tickets.AddReply(ctx, t.ID, r.Body, r.Format, r.Internal, shaped.Notify, reporterEmail, actor, reopenDays, reopenStatusID)
 	if err != nil {
 		return ticket.ReplyResult{}, err
 	}
@@ -179,22 +180,32 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, id uuid.UUID, re
 // The door's guarantee as a surface takes it.
 var _ ticket.ReplyDoor = (*Server)(nil).AddReply
 
-// CreateFollowUp is the follow-up door: the way forward from a Closed ticket, a
-// new ticket that starts open and links back to the closed one (#349). In order:
+// CreateFollowUp is the follow-up door: the way forward from the Closed ticket
+// orig, a new ticket that starts open and links back to the closed one (#349).
+// The caller resolved and authorised orig. In order:
 //
 //  1. the capability;
-//  2. a user behind the credential;
-//  3. the requester's branch or the staff branch. A requester follows up their
+//  2. may the viewer open orig at all (ticket.CanView), refused as the gate
+//     refuses it. Without it a follow-up of a ticket out of scope would answer
+//     with that ticket's subject and description. A Guest viewer is refused here
+//     (its routes are /guest/*), and not told it has no user identity;
+//  3. a user behind the credential;
+//  4. the requester's branch or the staff branch. A requester follows up their
 //     OWN closed ticket and holds to what they could set on a normal create:
 //     what they may see of its classification is kept, and the category, type
 //     and item must still be open. Staff and administrators copy more. Which
 //     rule applies, and who may, is the service's: the viewer decides which
-//     method will accept the actor, and a validation refusal is a 400 (handleError);
-//  4. the ticket read back, so the answer carries whoever routing assigned;
-//  5. the ticket shaped for the viewer (ticket.FilterForViewer).
-func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, id uuid.UUID) (any, error) {
+//     method will accept the actor. The door returns the service's refusal and
+//     handleError writes it (a validation refusal is a 400);
+//  5. the ticket shaped for the viewer (ticket.FilterForViewer). The service
+//     returns the ticket as routed, so the answer carries whoever routing
+//     assigned and there is no read back.
+func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, orig ticket.Ticket) (any, error) {
 	if err := capability.Require(v, capability.TicketFollowUp); err != nil {
 		return nil, err
+	}
+	if !ticket.CanView(orig, v) {
+		return nil, ticketstore.TicketNotFoundError(orig.ID.String())
 	}
 	actor, ok := ticket.ActorOf(v)
 	if !ok {
@@ -208,30 +219,24 @@ func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, id uuid.UU
 
 	// The follow-up copies what the requester was allowed to choose of the closed
 	// ticket's classification (see followUpKeep), and is routed on that.
-	orig, err := s.tickets.GetByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	var t ticket.Ticket
+	var (
+		t   ticket.Ticket
+		err error
+	)
 	if v.Kind == viewer.Requester {
 		keep := s.followUpKeep(ctx, orig, v.Levels)
 		var routed *uuid.UUID
 		if keep.Types {
 			routed = orig.TypeID
 		}
-		t, err = s.tickets.CreateRequesterFollowUpKeeping(ctx, id, prefix, channel, actor,
+		t, err = s.tickets.CreateRequesterFollowUpKeeping(ctx, orig.ID, prefix, channel, actor,
 			keep, s.requesterClassificationOpen, s.Routing(ctx, orig.CategoryID, routed)...)
 	} else {
-		t, err = s.tickets.CreateFollowUp(ctx, id, prefix, channel, actor,
+		t, err = s.tickets.CreateFollowUp(ctx, orig.ID, prefix, channel, actor,
 			s.Routing(ctx, orig.CategoryID, orig.TypeID)...)
 	}
 	if err != nil {
 		return nil, err
-	}
-	// Read back, so the answer carries whoever the routing assigned. A failed
-	// read keeps the ticket as created.
-	if fresh, err := s.tickets.GetByID(ctx, t.ID); err == nil {
-		t = fresh
 	}
 	out, err := ticket.FilterForViewer(v, t)
 	if err != nil {

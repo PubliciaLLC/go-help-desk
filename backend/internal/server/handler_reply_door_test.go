@@ -11,9 +11,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
+	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
 // H3.10, WP-D2: POST /tickets/{id}/replies, POST /tickets/{id}/follow-up and
@@ -95,7 +98,7 @@ func TestAddReply_BlankBodyRefusedOnEveryDoor(t *testing.T) {
 				h.viewerOfRole(viewer.Staff, viewer.ViaMCP),
 				h.viewerOfRole(viewer.Requester, viewer.ViaMCP),
 			} {
-				_, err := h.srv.AddReply(ctx, v, tk.ID, ticket.ReplyRequest{Body: blank, Format: ticket.TextFormatPlain})
+				_, err := h.srv.AddReply(ctx, v, tk, ticket.ReplyRequest{Body: blank, Format: ticket.TextFormatPlain})
 				require.ErrorIs(t, err, ticket.ErrValidation, v.Kind.String())
 				require.EqualError(t, err, "body is required")
 			}
@@ -158,7 +161,7 @@ func TestReply_RequesterSilentWarning(t *testing.T) {
 	}
 
 	// the door says the same to a requester over MCP
-	ans, err := h.srv.AddReply(context.Background(), h.viewerOfRole(viewer.Requester, viewer.ViaMCP), tk.ID,
+	ans, err := h.srv.AddReply(context.Background(), h.viewerOfRole(viewer.Requester, viewer.ViaMCP), tk,
 		ticket.ReplyRequest{Body: "via the door", Format: ticket.TextFormatPlain, NotifyCustomer: boolPtr(false)})
 	require.NoError(t, err)
 	require.Equal(t, []ticket.Warning{{Field: "notify_customer", Reason: ticket.ReasonNotOffered}}, ans.Warnings)
@@ -267,7 +270,7 @@ func TestFollowUp_DoorSameForRESTAndMCP(t *testing.T) {
 	rest := readAll(t, restRes)
 	require.Equal(t, http.StatusCreated, restRes.StatusCode, string(rest))
 
-	door, err := h.srv.CreateFollowUp(ctx, h.viewerOfRole(viewer.Staff, viewer.ViaMCP), mk().ID)
+	door, err := h.srv.CreateFollowUp(ctx, h.viewerOfRole(viewer.Staff, viewer.ViaMCP), mk())
 	require.NoError(t, err)
 	doorJSON, err := json.Marshal(door)
 	require.NoError(t, err)
@@ -305,6 +308,54 @@ func TestFollowUp_DoorSameForRESTAndMCP(t *testing.T) {
 	require.Equal(t, "api", chOf(string(rest)))
 	require.Equal(t, "mcp", chOf(string(doorJSON)))
 	require.Equal(t, "mcp", chOf(mcpText))
+
+	// and the ticket is the one routing left, whichever way it was asked for: the
+	// service returns it routed, so the door reads nothing back
+	require.Contains(t, string(doorJSON), `"assignee_group_id"`)
+	require.Contains(t, mcpText, `"assignee_group_id"`)
+}
+
+// The requester's leg of the same: what REST answers the requester and what the
+// door answers a Requester viewer that came by MCP are the same ticket, and each
+// is stored as arrived by its own way (the requester's answer has no channel on
+// it: it is not on their list).
+func TestFollowUp_DoorSameForRESTAndMCP_Requester(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	routeEverythingTo(t, h)
+
+	norm := func(s string) string {
+		return strings.TrimSpace(strings.ReplaceAll(volatileFollowUp.ReplaceAllString(s, ""), ",}", "}"))
+	}
+	restRes := h.doAsUser(t, http.MethodPost, "/api/v1/tickets/"+reporterClosedTicket(t, h).ID.String()+"/follow-up", nil)
+	rest := readAll(t, restRes)
+	require.Equal(t, http.StatusCreated, restRes.StatusCode, string(rest))
+
+	rv, err := h.srv.ViewerOf(ctx, actorOf(user.RoleUser, h.userID))
+	require.NoError(t, err)
+	require.Equal(t, viewer.Requester, rv.Kind)
+	rv.Via, rv.Machine = viewer.ViaMCP, true
+	door, err := h.srv.CreateFollowUp(ctx, rv, reporterClosedTicket(t, h))
+	require.NoError(t, err)
+	doorJSON, err := json.Marshal(door)
+	require.NoError(t, err)
+
+	require.ElementsMatch(t, rawKeys(keysOfBody(t, rest)), rawKeys(keysOfBody(t, doorJSON)), "REST and the door")
+	require.NotContains(t, keysOfBody(t, doorJSON), "source_channel")
+	require.Equal(t, norm(string(rest)), norm(string(doorJSON)), "REST and the door, value for value")
+
+	channelOf := func(raw []byte) ticket.SourceChannel {
+		var m struct {
+			ID uuid.UUID `json:"id"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &m))
+		tk, err := h.ticketSvc.GetByID(ctx, m.ID)
+		require.NoError(t, err)
+		return tk.SourceChannel
+	}
+	require.Equal(t, ticket.ChannelWeb, channelOf(rest))
+	require.Equal(t, ticket.ChannelMCP, channelOf(doorJSON))
 }
 
 // The follow-up door's refusals are the handler's, word for word: a requester's
@@ -314,7 +365,18 @@ func TestFollowUp_DoorRefusalsAndRequesterBranch(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	closed := reporterClosedTicket(t, h)
+	// Not the default priority, so the branch is told apart by what it copies: a
+	// requester's follow-up takes the create defaults (medium), a staff member's
+	// copies the original's.
+	high := func() ticket.Ticket {
+		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+			Subject: "Laptop will not boot", Description: "black screen", CategoryID: h.catID, Priority: ticket.PriorityHigh,
+			ReporterUserID: &h.userID})
+		require.NoError(t, err)
+		require.NoError(t, h.ticketSvc.Close(ctx, tk.ID, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
+		return tk
+	}
+	closed := high()
 	path := "/api/v1/tickets/" + closed.ID.String() + "/follow-up"
 
 	res := h.doAsUser(t, http.MethodPost, path, nil)
@@ -325,8 +387,14 @@ func TestFollowUp_DoorRefusalsAndRequesterBranch(t *testing.T) {
 		Priority string `json:"priority"`
 	}
 	require.NoError(t, json.Unmarshal(b, &got))
-	require.Equal(t, "medium", got.Priority)
+	require.Equal(t, "medium", got.Priority, "the requester's branch: the create's default, not the original's")
 	require.NotContains(t, keysOfBody(t, b), "source_channel", "a requester's answer is the allowed list")
+
+	res = h.do(t, http.MethodPost, "/api/v1/tickets/"+high().ID.String()+"/follow-up", nil)
+	b = readAll(t, res)
+	require.Equal(t, http.StatusCreated, res.StatusCode, string(b))
+	require.NoError(t, json.Unmarshal(b, &got))
+	require.Equal(t, "high", got.Priority, "the staff branch copies the original's")
 
 	res = h.doAsUser(t, http.MethodPost, path, nil)
 	b = readAll(t, res)
@@ -340,11 +408,10 @@ func TestFollowUp_DoorRefusalsAndRequesterBranch(t *testing.T) {
 	require.Equal(t, "ticket_not_closed", errCode(t, b))
 
 	// a credential with no person behind it
-	_, err := h.srv.CreateFollowUp(ctx, viewer.Viewer{Kind: viewer.Staff, Via: viewer.ViaAPI, Machine: true}, closed.ID)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "no user identity")
+	_, err := h.srv.CreateFollowUp(ctx, viewer.Viewer{Kind: viewer.Staff, Via: viewer.ViaAPI, Machine: true}, closed)
+	require.ErrorIs(t, err, server.ErrNoUserIdentity)
 	// the capability is first
-	_, err = h.srv.CreateFollowUp(ctx, viewer.Viewer{Kind: viewer.Anonymous, UserID: h.userID}, closed.ID)
+	_, err = h.srv.CreateFollowUp(ctx, viewer.Viewer{Kind: viewer.Anonymous, UserID: h.userID}, closed)
 	require.ErrorIs(t, err, capability.ErrForbidden)
 }
 
@@ -427,4 +494,94 @@ func TestTicketView_DoorShapesForTheViewer(t *testing.T) {
 	rs := repliesIn(rm)
 	require.Len(t, rs, 1, "no internal note")
 	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "author_name"}, rawKeys(rs[0]))
+}
+
+// The reply and follow-up doors take the ticket their caller resolved and
+// authorised, and still refuse one the viewer may not open: the gate in front of
+// REST and MCP is not the only thing that says so. Without the refusal a scoped
+// staff member could reply into any ticket, and open a follow-up of any closed one
+// and read its subject and description off the answer.
+func TestDoors_RefuseATicketTheViewerMayNotOpen(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	open, closed := openTicketOf(t, h), reporterClosedTicket(t, h)
+
+	scoped := h.viewerOfRole(viewer.Staff, viewer.ViaMCP)
+	scoped.Scope = viewer.Scope{Enforced: true} // no group, no rule: nothing is theirs
+	allTickets := func() int {
+		all, err := h.ticketSvc.ListFiltered(ctx, ticket.Filter{Visibility: ticket.VisibilityAll, Limit: 200})
+		require.NoError(t, err)
+		return len(all)
+	}
+	before := allTickets()
+
+	t.Run("reply", func(t *testing.T) {
+		_, err := h.srv.AddReply(ctx, scoped, open, ticket.ReplyRequest{Body: "x", Format: ticket.TextFormatPlain, Internal: true})
+		require.ErrorIs(t, err, ticket.ErrNotFound)
+		require.EqualError(t, err, ticketstore.TicketNotFoundError(open.ID.String()).Error(), "the gate's own words")
+		require.Empty(t, repliesOf(t, h, open.ID))
+	})
+	t.Run("follow-up", func(t *testing.T) {
+		out, err := h.srv.CreateFollowUp(ctx, scoped, closed)
+		require.ErrorIs(t, err, ticket.ErrNotFound)
+		require.Nil(t, out, "nothing of the original is read off the answer")
+		require.Equal(t, before, allTickets(), "no ticket was opened")
+	})
+
+	// the control: a scope that covers the ticket is let through, by the same doors
+	inScope := scoped
+	inScope.Scope = viewer.Scope{Enforced: true, Scopes: []viewer.ScopeRule{{CategoryID: h.catID}}}
+	t.Run("in scope: both go through", func(t *testing.T) {
+		_, err := h.srv.AddReply(ctx, inScope, open, ticket.ReplyRequest{Body: "x", Format: ticket.TextFormatPlain})
+		require.NoError(t, err)
+		_, err = h.srv.CreateFollowUp(ctx, inScope, closed)
+		require.NoError(t, err)
+	})
+}
+
+// A guest link has its own routes (/guest/replies, /guest/follow-up) and is not a
+// caller of these doors. A Guest viewer that reaches one is told the ticket is not
+// there for it, and not that its credential lacks a user: it has no ticket here
+// whoever it is.
+func TestDoors_AGuestViewerIsNotToldItHasNoUserIdentity(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	gt, _ := seedGuestTicket(t, h)
+	closedGuest, _ := seedGuestTicketFor(t, h, "closed-guest@test.local")
+	closeGuestTicket(t, h, closedGuest)
+	guestOf := func(id uuid.UUID) viewer.Viewer {
+		return viewer.Viewer{Kind: viewer.Guest, Via: viewer.ViaGuest, GuestTicketID: id}
+	}
+
+	_, err := h.srv.AddReply(ctx, guestOf(gt.ID), gt, ticket.ReplyRequest{Body: "hello", Format: ticket.TextFormatPlain})
+	require.ErrorIs(t, err, ticket.ErrNotFound)
+	require.NotContains(t, err.Error(), "identity")
+	require.Empty(t, repliesOf(t, h, gt.ID), "nothing was written")
+
+	_, err = h.srv.CreateFollowUp(ctx, guestOf(closedGuest.ID), closedGuest)
+	require.ErrorIs(t, err, ticket.ErrNotFound)
+	require.NotContains(t, err.Error(), "identity")
+}
+
+// A reply is written by somebody: a credential with no person behind it is told so
+// once it has said something worth writing, and a reply with nothing to say is
+// still a 400 for it, so what it learns does not depend on what it sent.
+func TestAddReply_DoorIdentityStep(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	tk := openTicketOf(t, h)
+	nobody := viewer.Viewer{Kind: viewer.Staff, Via: viewer.ViaAPI, Machine: true} // a key with no account
+
+	_, err := h.srv.AddReply(ctx, nobody, tk, ticket.ReplyRequest{Body: "hello", Format: ticket.TextFormatPlain})
+	require.ErrorIs(t, err, server.ErrNoUserIdentity)
+
+	_, err = h.srv.AddReply(ctx, nobody, tk, ticket.ReplyRequest{Body: "  ", Format: ticket.TextFormatPlain})
+	require.ErrorIs(t, err, ticket.ErrValidation)
+	require.EqualError(t, err, "body is required")
+	require.NotErrorIs(t, err, server.ErrNoUserIdentity)
+
+	require.Empty(t, repliesOf(t, h, tk.ID), "nothing was written")
 }

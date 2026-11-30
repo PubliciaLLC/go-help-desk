@@ -269,9 +269,10 @@ func repliesRole(v viewer.Viewer) user.Role {
 //
 //   - Staff and administrators get VisibleReplies as built.
 //   - A requester gets no internal notes and requesterReplyKeys of the rest.
-//     A viewer nobody built, or a role nobody recognises, is a requester.
-//   - A guest gets no internal notes and {id, body, body_format, created_at,
-//     from_you}.
+//     A role nobody recognises is a requester (KindOfRole).
+//   - Anybody else gets no internal notes and {id, body, body_format, created_at,
+//     from_you}: a guest, and also a viewer nobody built or a kind nobody
+//     defined, which fail closed to the shape that names no author.
 //
 // The result is always a list, never null.
 func RepliesFor(v viewer.Viewer, replies []Reply) any {
@@ -298,8 +299,11 @@ func ReplyFor(v viewer.Viewer, r Reply) any {
 	return replyView(v, r)
 }
 
+// replyView is a reply as a viewer who is not staff holds it. Only a Requester is
+// told who answered; everybody else gets the guest's shape, so a caller that
+// forgot to build a viewer cannot be handed a staff member's name.
 func replyView(v viewer.Viewer, r Reply) any {
-	if v.Kind == viewer.Guest {
+	if v.Kind != viewer.Requester {
 		return guestReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, FromYou: r.AuthorID == nil}
 	}
 	name := r.AuthorName
