@@ -145,7 +145,7 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, id uuid.UUID, re
 	}
 	actor, ok := ticket.ActorOf(v)
 	if !ok {
-		return ticket.ReplyResult{}, errNoUserIdentity
+		return ticket.ReplyResult{}, ErrNoUserIdentity
 	}
 	r := shaped.Request
 
@@ -197,7 +197,7 @@ func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, id uuid.UU
 	}
 	actor, ok := ticket.ActorOf(v)
 	if !ok {
-		return nil, errNoUserIdentity
+		return nil, ErrNoUserIdentity
 	}
 	// The channel is how this request arrived, never the original's (which may
 	// have been a phone call) and never chosen by the caller: a create's rule,
