@@ -136,3 +136,166 @@ func TestParityJudge_ExercisedIsWhatARowAnswers(t *testing.T) {
 	row = leakResult{C: mustCaller(t, "anon"), Key: "POST /api/v1/guest/tickets", Profile: "guests_on", Class: "2xx"}
 	require.NotEmpty(t, leakExercises(row), "the guest form is read as the Guest column (AnonymousAs)")
 }
+
+// The canary guard's own rules: who may read each, with no database.
+func TestLeakCanaries_WhoMayRead(t *testing.T) {
+	byName := map[string]leakCanary{}
+	for _, c := range leakCanaries() {
+		byName[c.Name] = c
+	}
+	row := func(caller, profile string) leakResult {
+		c, ok := parityCallerByID(caller)
+		require.True(t, ok, caller)
+		return leakResult{C: c, Profile: profile}
+	}
+	cases := []struct {
+		canary, caller, profile string
+		may                     bool
+	}{
+		{"internal note", "staff", "base", true},
+		{"internal note", "admin", "base", true},
+		{"internal note", "req", "base", false},
+		{"internal note", "req", "users_items", false},
+		{"internal note", "oauth_user_role", "base", false},
+		{"internal note", "guest", "guests_on", false},
+		{"internal note", "anon", "base", false},
+
+		{"hidden field value", "staff", "base", true},
+		{"hidden field value", "req", "base", false},
+		{"hidden field value", "req", "users_items", true},
+		{"hidden field value", "oauth_user_role", "users_items", false}, // another account's ticket
+
+		{"item name", "req", "base", false},
+		{"item name", "req", "users_items", true},
+		{"item name", "oauth_user_role", "users_items", true},
+		{"item name", "guest", "guests_on", false},
+		{"item name", "guest", "guests_types_items", true},
+		{"item name", "anon", "guests_types_items", true},
+		{"item name", "anon", "guests_attach", false},
+
+		{"out-of-scope ticket id", "admin", "scope_on", true},
+		{"out-of-scope ticket id", "staff", "base", true},
+		{"out-of-scope ticket id", "staff", "scope_on", false},
+		{"out-of-scope ticket id", "oauth", "scope_on", false},
+		{"out-of-scope ticket id", "req", "base", false},
+		{"another requester's name", "staff", "base", true},
+		{"another requester's name", "staff", "scope_on", false},
+		{"another requester's name", "admin_key:users:read", "base", true},
+		{"another requester's name", "guest", "guests_on", false},
+
+		{"webhook url path", "admin", "base", true},
+		{"webhook url path", "admin_stale", "base", true},
+		{"webhook url path", "admin_key:webhooks:read", "base", false}, // a key reads url_masked only
+		{"webhook url path", "staff", "base", false},
+
+		{"archived type", "staff", "base", true},
+		{"archived type", "admin_key:categories:read", "base", true},
+		{"archived type", "req", "base", false},
+		{"archived item", "anon", "guests_types_items", false},
+	}
+	for _, tc := range cases {
+		c, ok := byName[tc.canary]
+		require.True(t, ok, tc.canary)
+		require.Equal(t, tc.may, c.May(row(tc.caller, tc.profile)), "%s / %s / %s", tc.canary, tc.caller, tc.profile)
+	}
+	// H5.4's six, and the two archived entries.
+	require.Len(t, byName, 8)
+}
+
+func TestLeakEcho_AnErrorThatGivesBackTheCallersOwnPath(t *testing.T) {
+	id := "6b2f2a3c-0000-4000-8000-000000000001"
+	r := leakResult{Status: 404, Path: "/api/v1/tickets/" + id + "/replies"}
+	require.True(t, leakEcho(r, id), "a 404 to a request that named it tells nothing new")
+	r.Status = 200
+	require.False(t, leakEcho(r, id), "a 2xx that carries it is the ticket")
+	r = leakResult{Status: 404, Path: "/api/v1/tickets"}
+	require.False(t, leakEcho(r, id), "a 404 to a request that did not name it must not carry it")
+}
+
+func TestLeakBodyCapProblems_Rules(t *testing.T) {
+	row := func(caller, key, profile, body string) leakResult {
+		c, ok := parityCallerByID(caller)
+		require.True(t, ok, caller)
+		return leakResult{C: c, Key: key, Profile: profile, Status: 200, Type: "application/json", Body: []byte(body)}
+	}
+	audit := "GET /api/v1/tickets/{id}/audit"
+	cases := []struct {
+		name string
+		r    leakResult
+		bad  bool
+	}{
+		{"staff, the door and the kind", row("staff", audit, "base", `[{"id":"1","action":"updated","via":"api","credential_kind":"api_key"}]`), false},
+		{"nobody reads the credential's id in a ticket feed", row("admin", audit, "base", `[{"id":"1","action":"updated","credential_id":"x"}]`), true},
+		{"the admin audit view names it, to an administrator", row("admin", "GET /api/v1/admin/audit", "base", `{"entries":[{"credential_id":"x","via":"api"}]}`), false},
+		{"and to nobody else", row("staff", "GET /api/v1/admin/audit", "base", `{"entries":[{"credential_id":"x"}]}`), true},
+		{"a requester is not told the door", row("req", "GET /api/v1/tickets/{id}", "base", `{"via":"mcp"}`), true},
+		{"a guest is not told the kind", row("guest", "GET /api/v1/guest/ticket", "guests_on", `{"credential_kind":"api_key"}`), true},
+		{"staff, a diff while the setting is off", row("staff", audit, "base", `[{"id":"1","action":"updated","before":{"a":1},"after":{"a":2}}]`), true},
+		{"staff, a diff while it is on", row("staff", audit, "history_on", `[{"id":"1","action":"updated","before":{"a":1},"after":{"a":2}}]`), false},
+		{"an administrator always has it", row("admin", audit, "base", `[{"id":"1","action":"updated","after":{"a":2}}]`), false},
+		{"staff, a follow entry while follow is off", row("staff", audit, "base", `[{"id":"1","action":"followed"}]`), true},
+		{"staff, a follow entry while follow is on", row("staff", audit, "follow_audit_on", `[{"id":"1","action":"followed"}]`), false},
+		{"a feed entry with a key nobody listed", row("admin", audit, "base", `[{"id":"1","action":"updated","ip_address":"1.2.3.4"}]`), true},
+		{"a status timeline entry", row("staff", "GET /api/v1/tickets/{id}/history", "base", `[{"id":"1","ticket_id":"2","to_status_name":"New","created_at":"x"}]`), false},
+		{"a status timeline entry with a key nobody listed", row("staff", "GET /api/v1/tickets/{id}/history", "base", `[{"id":"1","session_token":"x"}]`), true},
+		{"the feed to a requester", row("req", audit, "base", `[{"id":"1","action":"updated"}]`), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := leakBodyCapProblems(tc.r)
+			if tc.bad {
+				require.NotEmpty(t, bad)
+			} else {
+				require.Empty(t, bad)
+			}
+		})
+	}
+}
+
+func TestLeakAllowListCheck_FieldValuesAndMe(t *testing.T) {
+	row := func(caller, key, body string) leakResult {
+		c, ok := parityCallerByID(caller)
+		require.True(t, ok, caller)
+		return leakResult{C: c, Key: key, Profile: "base", Status: 200, Type: "application/json", Body: []byte(body)}
+	}
+	_, bad := leakAllowListCheck(row("req", "GET /api/v1/tickets/{id}/custom-fields", `[{"field_def_id":"1","field_name":"n","field_type":"text","value":"v"}]`))
+	require.Empty(t, bad)
+	shapes, bad := leakAllowListCheck(row("req", "GET /api/v1/tickets/{id}/custom-fields", `[{"field_def_id":"1","field_name":"n","field_type":"text","value":"v","ticket_id":"t","updated_at":"x"}]`))
+	require.Len(t, bad, 2, "a requester is not told which ticket or when")
+	require.Equal(t, 1, shapes.Values)
+	_, bad = leakAllowListCheck(row("guest", "GET /api/v1/guest/ticket", `{"replies":[{"field_def_id":"1","field_name":"n"}]}`))
+	require.NotEmpty(t, bad, "a guest is shown no field value")
+
+	me := `{"id":"1","email":"a","role":"user","reauth_methods":["password"],"reauth_sso":"oidc","needs_backup_factor":false}`
+	_, bad = leakAllowListCheck(row("req", "GET /api/v1/me", me))
+	require.Empty(t, bad, "reauth_methods, reauth_sso and needs_backup_factor are sent to every session")
+	_, bad = leakAllowListCheck(row("req", "GET /api/v1/me", `{"id":"1","can_create_api_keys":true}`))
+	require.NotEmpty(t, bad, "what only staff are told")
+	_, bad = leakAllowListCheck(row("oauth_user_role", "GET /api/v1/me", `{"machine":true,"role":"user","scopes":["tickets:read"]}`))
+	require.Empty(t, bad)
+	_, bad = leakAllowListCheck(row("oauth_user_role", "GET /api/v1/me", `{"machine":true,"role":"user","scopes":[],"email":"x"}`))
+	require.NotEmpty(t, bad, "a machine credential is told what it is, not whose account")
+}
+
+func TestLeakListClass_AndSelection(t *testing.T) {
+	for id, want := range map[string]string{
+		"anon": "guest", "guest": "guest", "req": "requester", "oauth_user_role": "requester",
+		"staff": "", "admin": "", "half": "", "disabled_owner_key": "", "staff@out": "",
+	} {
+		c, ok := parityCallerByID(id)
+		require.True(t, ok, id)
+		require.Equal(t, want, leakListClass(c), id)
+	}
+	// The body caps pull the feed into the profile that changes only its body.
+	staffKeys := leakProfileKeys("history_on", capability.Staff)
+	require.Contains(t, staffKeys, "GET /api/v1/tickets/{id}/audit")
+	require.NotContains(t, parityProfileKeys("history_on", capability.Staff), "GET /api/v1/tickets/{id}/audit", "the door alone does not name it")
+	require.Contains(t, leakProfileKeys("follow_audit_on", capability.Staff), "GET /api/v1/tickets/{id}/audit")
+	require.NotContains(t, leakProfileKeys("sla_on", capability.Requester), "GET /api/v1/tickets/{id}/audit")
+	for _, id := range []string{"anon", "guest", "req", "oauth_user_role"} {
+		c, _ := parityCallerByID(id)
+		require.True(t, leakReadsEverywhere(c), id)
+	}
+	c, _ := parityCallerByID("staff")
+	require.False(t, leakReadsEverywhere(c))
+}
