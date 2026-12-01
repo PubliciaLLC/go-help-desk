@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -39,7 +40,7 @@ func (s *Server) connectionLookup(ctx context.Context, raw string) (authmw.Conne
 	}
 	t, err := s.connections.LookupToken(ctx, raw)
 	if err != nil {
-		if err == connection.ErrNotFound {
+		if errors.Is(err, connection.ErrNotFound) {
 			return authmw.ConnectionToken{}, false, nil
 		}
 		return authmw.ConnectionToken{}, false, err

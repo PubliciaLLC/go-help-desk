@@ -1,8 +1,11 @@
 package server_test
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -10,9 +13,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/connectionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
+	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
 var (
@@ -405,4 +412,304 @@ func TestConnectionAuth_MarksTheConnectionUsed(t *testing.T) {
 	recent := lastUsed()
 	require.Equal(t, http.StatusOK, mcpStatus(t, h, tok.Access))
 	require.True(t, lastUsed().Equal(recent), "a recent one is left alone: no write per request")
+}
+
+// ---- REST ------------------------------------------------------------------
+
+// A connection token authenticates /mcp and nothing else. Every /api/v1 route
+// answers a request carrying one exactly as it answers a request with no
+// credential: 401 on every route that needs one, and the public routes' own
+// answer on the public ones. The walk is the router's, so a route added later
+// is covered the day it is added.
+func TestConnectionToken_RefusedOnEveryAPIRoute(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	// An administrator's connection with both scopes is the strongest token
+	// there is: if any route took it, it would be a route to everything.
+	tok := mintConnection(t, h, h.adminID, user.RoleAdmin, rw...)
+
+	routes := h.srv.RoutesForTest()
+	require.Greater(t, len(routes), 100, "the walk found almost no routes, so it is not looking at the router")
+
+	do := func(rt server.RouteForTest, set map[string]string) (int, string) {
+		path := rt.Pattern
+		for strings.Contains(path, "{") {
+			i, j := strings.Index(path, "{"), strings.Index(path, "}")
+			path = path[:i] + uuid.NewString() + path[j+1:]
+		}
+		body := ""
+		if rt.Method != http.MethodGet && rt.Method != http.MethodHead {
+			body = "{}"
+			if set == nil {
+				set = map[string]string{}
+			}
+			set["Content-Type"] = "application/json"
+		}
+		res := h.send(newReq(rt.Method, path, body, set))
+		return res.StatusCode, readBody(t, res)
+	}
+
+	walked, refused, controlOpen := 0, 0, 0
+	for _, rt := range routes {
+		if !strings.HasPrefix(rt.Pattern, "/api/v1/") || strings.Contains(rt.Pattern, "*") {
+			continue
+		}
+		walked++
+		anonStatus, anonBody := do(rt, nil)
+		status, body := do(rt, map[string]string{"Authorization": "Bearer " + tok.Access})
+		require.Equal(t, anonStatus, status, "%s %s: a connection token is treated as no credential", rt.Method, rt.Pattern)
+		require.Equal(t, anonBody, body, "%s %s: and the answer is the same", rt.Method, rt.Pattern)
+		if anonStatus == http.StatusUnauthorized {
+			refused++
+		}
+		// The control: an administrator's API key does get in, so the walk would
+		// have seen a route that let a token in.
+		if keyStatus, _ := do(rt, map[string]string{"Authorization": "ApiKey " + h.adminKey}); keyStatus != http.StatusUnauthorized {
+			controlOpen++
+		}
+	}
+	require.Greater(t, walked, 100)
+	require.Greater(t, refused, 50, "most routes answer 401 to no credential")
+	require.Greater(t, controlOpen, 50, "an administrator's API key gets past 401 on most of them")
+}
+
+// The cookie does not rescue it: a Bearer header makes SessionAuth step aside
+// (UXP-13), so a connection token beside a valid session is still nobody.
+func TestConnectionToken_WithASessionCookieIsStillRefusedOnREST(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	tok := mintConnection(t, h, h.staffID, user.RoleStaff, rw...)
+	cookie := h.sessionCookieFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})
+
+	res := h.send(newReq("GET", "/api/v1/me", "", map[string]string{"Cookie": cookie}))
+	require.Equal(t, http.StatusOK, res.StatusCode, "the cookie alone is good")
+	res.Body.Close()
+
+	res = h.send(newReq("GET", "/api/v1/me", "", map[string]string{"Cookie": cookie, "Authorization": "Bearer " + tok.Access}))
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, readBody(t, res))
+}
+
+// The same holds on /mcp: the credential the caller chose wins, so a bad token
+// is not rescued by a cookie, and a good one is the person it names.
+func TestConnectionToken_OnMCPIsNotRescuedByACookie(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	cookie := h.sessionCookieFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})
+	base := serveMCP(t, h)
+
+	bad := switchRequest(t, base, http.MethodPost, "/mcp", func(r *http.Request) {
+		r.Header.Set("Cookie", cookie)
+		r.Header.Set("Authorization", "Bearer ghd_at_"+strings.Repeat("A", 43))
+	})
+	require.Equal(t, http.StatusUnauthorized, bad.StatusCode, readBody(t, bad))
+
+	tok := mintConnection(t, h, h.userID, user.RoleUser, ro...)
+	c := mcpAs(t, h, tok.Access)
+	c.header.Set("Cookie", cookie)
+	require.Len(t, toolNames(t, c), 6, "the token's person and scopes, not the staff session's")
+}
+
+// ---- audit -----------------------------------------------------------------
+
+// A write made over MCP with a connection token is in the audit trail as it
+// came: through MCP, with a credential of kind oauth_token, and the credential
+// is the CONNECTION, which is the same after the token rotates.
+func TestAudit_ConnectionTokenRecordsGrant(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+
+	type row struct {
+		Via, Kind string
+		ID        uuid.UUID
+	}
+	rowsFor := func(grant uuid.UUID) (out []row) {
+		rs, err := h.tx.QueryContext(ctx, `SELECT via, credential_kind, credential_id FROM audit_log WHERE credential_id = $1`, grant)
+		require.NoError(t, err)
+		defer rs.Close()
+		for rs.Next() {
+			var r row
+			require.NoError(t, rs.Scan(&r.Via, &r.Kind, &r.ID))
+			out = append(out, r)
+		}
+		require.NoError(t, rs.Err())
+		return out
+	}
+	require.Empty(t, rowsFor(tok.GrantID), "nothing yet")
+
+	c := mcpAs(t, h, tok.Access)
+	text, isErr := mcpToolText(t, c.call(t, "create_ticket", map[string]any{"subject": "Printer", "description": "It jams", "category_id": h.catID.String()}))
+	require.False(t, isErr, text)
+	first := rowsFor(tok.GrantID)
+	require.NotEmpty(t, first, "the write left an entry that names the connection")
+	for _, r := range first {
+		require.Equal(t, row{Via: "mcp", Kind: "oauth_token", ID: tok.GrantID}, r)
+	}
+
+	// The token rotates; the connection, and so the credential, does not.
+	next := tok.refreshed(t, h)
+	require.NotEqual(t, tok.Access, next.Access)
+	c = mcpAs(t, h, next.Access)
+	text, isErr = mcpToolText(t, c.call(t, "create_ticket", map[string]any{"subject": "Scanner", "description": "It beeps", "category_id": h.catID.String()}))
+	require.False(t, isErr, text)
+	require.Greater(t, len(rowsFor(tok.GrantID)), len(first), "the refreshed token's write names the same connection")
+
+	// And the same write by an API key names the key, not a connection: the
+	// credential kinds are not mixed.
+	var viaOther int
+	require.NoError(t, h.tx.QueryRowContext(ctx,
+		`SELECT count(*) FROM audit_log WHERE credential_kind = 'oauth_token' AND credential_id <> $1`, tok.GrantID).Scan(&viaOther))
+	require.Zero(t, viaOther)
+}
+
+// failingLookupStore is the connection store with a token lookup that fails.
+type failingLookupStore struct{ connection.Store }
+
+func (failingLookupStore) LookupToken(context.Context, string) (connection.TokenOwner, bool, error) {
+	return connection.TokenOwner{}, false, errors.New("pq: the database is down at 10.0.0.5")
+}
+
+// A fault in the lookup is the server's: 500 whatever the token, with nothing
+// of the cause in the answer, and never a 401 (which says "your token is bad")
+// or a way in.
+func TestConnectionAuth_AStoreFaultIs500(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	h.srv.SetConnectionsForTest(connection.NewService(failingLookupStore{connectionstore.New(h.q)}, h.connAtomic,
+		connection.Config{Issuer: "http://localhost:8080"}, time.Now))
+
+	resp, body := mcpAs(t, h, tok.Access).rpc(t, "tools/list", nil)
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode, body)
+	require.Contains(t, body, "internal_error")
+	require.NotContains(t, body, "10.0.0.5")
+	require.NotContains(t, body, tok.Access)
+	require.Empty(t, resp.Header.Values("WWW-Authenticate"))
+
+	// A string that is not a connection token never reaches the lookup.
+	resp, body = mcpAs(t, h, "").rpc(t, "tools/list", nil)
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, body)
+}
+
+// ---- streams ---------------------------------------------------------------
+
+func withBearer(tok string) func(*http.Request) {
+	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }
+}
+
+// The five-stream cap is per connection. One person's two devices are two
+// connections and have a cap each; one connection's tokens, which rotate every
+// hour, are one connection and share one.
+func TestMCPSSE_ConnectionsAreSeparateOwners(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	connectionsOn(t, h)
+	rig := newSSERig(t, h)
+	app := h.newApp(t, "Claude")
+	laptop := mintConnectionFor(t, h, app, h.staffID, user.RoleStaff, rw...)
+	phone := mintConnectionFor(t, h, app, h.staffID, user.RoleStaff, rw...)
+	require.NotEqual(t, laptop.GrantID, phone.GrantID, "two devices, two connections")
+
+	for i := 0; i < mcp.MaxSSEStreamsPerActor; i++ {
+		require.Equal(t, http.StatusOK, rig.open(withBearer(laptop.Access)).status, "laptop stream %d", i+1)
+	}
+	requireTooManyStreams(t, rig.open(withBearer(laptop.Access)))
+
+	// The same connection with another access token is the same owner.
+	rotated := laptop.refreshed(t, h)
+	requireTooManyStreams(t, rig.open(withBearer(rotated.Access)))
+
+	// The phone has streams of its own, and so has the person's API key.
+	for i := 0; i < mcp.MaxSSEStreamsPerActor; i++ {
+		require.Equal(t, http.StatusOK, rig.open(withBearer(phone.Access)).status, "phone stream %d", i+1)
+	}
+	requireTooManyStreams(t, rig.open(withBearer(phone.Access)))
+	require.Equal(t, http.StatusOK, rig.open(rig.withKey(h.apiKey)).status, "the person's key is another owner")
+}
+
+// A stream belongs to the connection that opened it: the same person's other
+// connection, and the same connection's session id on another person's, are
+// refused when they post to it.
+func TestMCPSSE_StreamIsBoundToItsConnection(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	connectionsOn(t, h)
+	app := h.newApp(t, "Claude")
+	laptop := mintConnectionFor(t, h, app, h.staffID, user.RoleStaff, rw...)
+	phone := mintConnectionFor(t, h, app, h.staffID, user.RoleStaff, rw...)
+
+	// Open the stream with the laptop's token.
+	mcpSrv := mcp.New(h.ticketSvc, h.srv, h.categorySvc)
+	ts := httptest.NewServer(h.srv.ProtectMCP(mcpSrv.Handler()))
+	t.Cleanup(ts.Close)
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/mcp/sse", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+laptop.Access)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	br := bufio.NewReader(resp.Body)
+	var endpoint string
+	for i := 0; i < 10 && endpoint == ""; i++ {
+		line, err := br.ReadString('\n')
+		require.NoError(t, err)
+		if strings.HasPrefix(line, "data: ") {
+			endpoint = strings.TrimSpace(strings.TrimPrefix(line, "data: "))
+		}
+	}
+	require.NotEmpty(t, endpoint)
+
+	post := func(set func(*http.Request)) int {
+		r, err := http.NewRequest(http.MethodPost, ts.URL+endpoint, strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"ping"}`))
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "application/json")
+		set(r)
+		res, err := http.DefaultClient.Do(r)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		return res.StatusCode
+	}
+	require.Equal(t, http.StatusAccepted, post(withBearer(laptop.Access)), "the connection that opened it")
+	require.Equal(t, http.StatusAccepted, post(withBearer(laptop.refreshed(t, h).Access)), "the same connection, a rotated token")
+	require.Equal(t, http.StatusForbidden, post(withBearer(phone.Access)), "the same person's other connection")
+	require.Equal(t, http.StatusForbidden, post(func(r *http.Request) { r.Header.Set("Authorization", "ApiKey "+h.apiKey) }), "the same person's key")
+}
+
+// ---- the account's budget ---------------------------------------------------
+
+// A connection's writes count against the account's machine bucket, with its
+// keys: twenty connections do not give twenty budgets.
+func TestActorLimit_ConnectionSharesTheAccountBucket(t *testing.T) {
+	h, cleanup := newActorHarness(t, 3)
+	defer cleanup()
+	connectionsOn(t, h)
+	app := h.newApp(t, "Claude")
+	laptop := mintConnectionFor(t, h, app, h.staffID, user.RoleStaff, rw...)
+	phone := mintConnectionFor(t, h, app, h.staffID, user.RoleStaff, rw...)
+	base := serveMCP(t, h)
+
+	write := func(set func(*http.Request)) int {
+		resp := switchRequest(t, base, http.MethodPost, "/mcp/message?sessionId=nothing", set)
+		_ = readBody(t, resp)
+		return resp.StatusCode
+	}
+	// Three writes, on three credentials of one account, spend the one budget:
+	// a connection, another connection, and a key.
+	require.NotEqual(t, http.StatusTooManyRequests, write(withBearer(laptop.Access)))
+	require.NotEqual(t, http.StatusTooManyRequests, write(withBearer(phone.Access)))
+	require.NotEqual(t, http.StatusTooManyRequests, write(func(r *http.Request) { r.Header.Set("Authorization", "ApiKey "+h.apiKey) }))
+	for name, set := range map[string]func(*http.Request){
+		"the first connection":  withBearer(laptop.Access),
+		"the second connection": withBearer(phone.Access),
+		"the key":               func(r *http.Request) { r.Header.Set("Authorization", "ApiKey "+h.apiKey) },
+	} {
+		require.Equal(t, http.StatusTooManyRequests, write(set), "%s: the account's machine budget is spent", name)
+	}
+	// Another account's connection has a budget of its own.
+	other := mintConnectionFor(t, h, app, h.adminID, user.RoleAdmin, rw...)
+	require.NotEqual(t, http.StatusTooManyRequests, write(withBearer(other.Access)))
+	// A refused token never spends anybody's.
+	require.Equal(t, http.StatusUnauthorized, write(withBearer("ghd_at_"+strings.Repeat("A", 43))))
 }
