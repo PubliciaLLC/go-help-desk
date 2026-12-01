@@ -80,7 +80,7 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Allow = allow
 
-	addr := oauthLimitKey(r)
+	addr := s.oauthLimitKey(r)
 	charges := []registerCharge{
 		{lim: s.oauthRegisterLimiter, key: addr + ":" + nameDigest(in.Name)},
 		{lim: s.oauthRegisterAddrLimiter, key: addr},

@@ -1310,6 +1310,20 @@ type securityWarnings struct {
 	// secret nor the rest of the URL. Always an array.
 	WebhookShortSecret []shortSecretWebhook `json:"webhook_short_secret"`
 
+	// MCPConnectionsNeedHTTPS is true when the MCP connections switch is on and
+	// BASE_URL can no longer be the address of the OAuth server (not https, or it
+	// gained a path): the endpoints answer as if connections were off, and the
+	// switch says why (GET /admin/settings/policy, connections_base_url). Always
+	// present.
+	MCPConnectionsNeedHTTPS bool `json:"mcp_connections_need_https"`
+
+	// TrustedProxiesUnset is true when OAuth requests have arrived from a
+	// private or loopback address while TRUSTED_PROXIES is empty and BASE_URL is
+	// not a loopback host: the shape of a reverse proxy the server was not told
+	// about, so every OAuth limit and pending-request cap counts the proxy and not
+	// the visitor. A per-process flag that stays until restart. Always present.
+	TrustedProxiesUnset bool `json:"trusted_proxies_unset"`
+
 	// Update is set when the opt-in update check (#170) has found a release
 	// newer than the one running. Absent otherwise, including while the check
 	// is off. Read from the stored answer: this endpoint never causes a request.
@@ -1562,6 +1576,8 @@ func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Reques
 		Email:                     s.emailStatus(r.Context()),
 		OriginRefused:             s.originRefusals(time.Now()),
 		WebhookShortSecret:        s.webhooksWithShortSecret(r.Context()),
+		MCPConnectionsNeedHTTPS:   s.connectionsNeedHTTPS(r.Context()),
+		TrustedProxiesUnset:       s.trustedProxiesUnset.Load(),
 	})
 }
 

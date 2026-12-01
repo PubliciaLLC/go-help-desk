@@ -78,6 +78,17 @@ func (s *Server) connectionsEffective(ctx context.Context) bool {
 	return s.adminSvc.MCPConnectionsEnabled(ctx) && s.mcpOn(ctx)
 }
 
+// connectionsNeedHTTPS is the security warning mcp_connections_need_https: the
+// switch is on and BASE_URL is no longer usable. It asks the setting alone, not
+// connectionsEffective: that is also false while MCP itself is off or the
+// service is not wired, which are not an address problem.
+func (s *Server) connectionsNeedHTTPS(ctx context.Context) bool {
+	if ok, _ := usableBaseURL(s.cfg.BaseURL); ok {
+		return false
+	}
+	return s.adminSvc.MCPConnectionsEnabled(ctx)
+}
+
 // mcpOn is whether the MCP endpoint is on: the mcp_enabled setting, which is on
 // when absent. It is not the mcpEnabled middleware (that one answers the 404 on
 // /mcp itself); this is the question connections ask, because a connection is a
@@ -140,16 +151,37 @@ func loopbackHost(host string) bool {
 // a client chose. Without TRUSTED_PROXIES behind a reverse proxy that is the
 // proxy's address, so the limits become instance-wide (LogConnectionsNotice says
 // so at startup).
-func oauthLimitKey(r *http.Request) string {
+//
+// A method because it notices that case: see noteUnlistedProxy.
+func (s *Server) oauthLimitKey(r *http.Request) string {
 	a, err := netip.ParseAddr(authmw.ClientAddr(r))
 	if err != nil {
 		return ""
 	}
 	a = a.WithZone("").Unmap()
+	s.noteUnlistedProxy(a)
 	if a.Is4() {
 		return a.String()
 	}
 	return netip.PrefixFrom(a, 64).Masked().String()
+}
+
+// noteUnlistedProxy remembers, for the security warning trusted_proxies_unset,
+// that an OAuth request came from a private or loopback address while no
+// TRUSTED_PROXIES are listed and BASE_URL names a real host: the shape of a
+// reverse proxy nobody told the server about, in which case every OAuth limit
+// and pending-request cap counts the proxy and not the visitor (R-12). A
+// per-process flag that stays set until restart; a field on the Server, so there
+// is no global state, and one write is enough, so it is a plain atomic.
+func (s *Server) noteUnlistedProxy(a netip.Addr) {
+	if len(s.cfg.TrustedProxies) > 0 || !(a.IsPrivate() || a.IsLoopback()) {
+		return
+	}
+	// A development machine: BASE_URL is loopback, and so is everyone.
+	if u, err := url.Parse(s.cfg.BaseURL); err != nil || loopbackHost(u.Hostname()) {
+		return
+	}
+	s.trustedProxiesUnset.Store(true)
 }
 
 // oauthAllow counts one attempt against key and reports whether the request may
