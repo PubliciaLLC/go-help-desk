@@ -9374,10 +9374,10 @@ sessions carry a fresh step-up proof, so a route that asks for one is reached
 by a normal run and that what a route writes to disk is put back. The fixture,
 including the reply-search index, is built once; the REST plan is sent once and
 every guard reads the one record. The whole set runs in **45 seconds plain and 120
-seconds under `-race -shuffle=on`** (19 and 95 measured), and CI gives the
+seconds under `-race -shuffle=on`** (19 and 98 measured), and CI gives the
 package `-timeout 20m`. The tests that guard the matrix's own rules (`TestLeak*`,
 `TestTwin*`, `TestMCPRefusalClass*`) are outside any pattern that names the
-matrix, so the documented command runs the whole package (about 135 seconds). The golden is regenerated with `-update-parity` and
+matrix, so the documented command runs the whole package (about 165 seconds). The golden is regenerated with `-update-parity` and
 reviewed as a diff; **`-update-parity` writes the files even when a guard
 objects**, so a regenerated file is not a passing one, and the guards do not read
 it. CONTRIBUTING.md has the procedure and the pull request checklist. The #711
