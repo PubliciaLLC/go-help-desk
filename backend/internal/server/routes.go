@@ -590,6 +590,13 @@ func (s *Server) meRouter() *chi.Mux {
 		r.Use(authmw.RequireMFA)
 		r.Get("/api-keys", s.handleListMyAPIKeys)
 		r.Delete("/api-keys/{id}", s.handleDeleteMyAPIKey)
+		// Connected apps (H6): the person's own MCP connections. Session only for
+		// the reason the keys above are: an integration that could end connections
+		// could end the one it is running as. Not behind the switch: disconnecting
+		// works while connections are off.
+		r.Get("/connections", s.handleListMyConnections)
+		r.Delete("/connections", s.handleDeleteMyConnections)
+		r.Delete("/connections/{id}", s.handleDeleteMyConnection)
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff)).Get("/api-keys/scopes", s.handleListMyAPIKeyScopes)
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff), authmw.RequireRecentAuth(time.Now)).
 			Post("/api-keys", s.handleCreateMyAPIKey)
