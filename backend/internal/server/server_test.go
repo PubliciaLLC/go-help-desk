@@ -136,6 +136,7 @@ type harness struct {
 	rateFault       *rateFault          // set its err to make every rate-limit count fail, without touching the transaction
 	connections     *connection.Service // the MCP connection service, over the real store (see joiningConnectionTx)
 	connAtomic      connection.Atomic   // what connections runs its changes through, for a test that drives the store directly
+	sqlDB           *sql.DB             // the pool of a committed harness (nil in the ordinary one): for a test that must hold a row lock of its own
 }
 
 // joiningConnectionTx is connection.Atomic for the harness: it runs each change
@@ -610,6 +611,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		rateFault:       rateFault,
 		connections:     connSvc,
 		connAtomic:      connAtomic,
+		sqlDB:           adminDB,
 		auditStore:      auStore,
 		attachDir:       cfg.AttachmentDir,
 	}
