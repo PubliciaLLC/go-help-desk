@@ -76,6 +76,13 @@ type Actor struct {
 	// this request: the id the audit trail names a client by. Zero for sessions
 	// and API keys. ClientID above stays the client's public id.
 	OAuthClientRowID uuid.UUID
+
+	// ConnectionGrantID is the MCP connection (oauth_grants row) whose access
+	// token authenticated this request: non-zero for a connection token and for
+	// nothing else. It is the connection, not the token, because tokens rotate
+	// and the connection is what the person approved and can revoke; the audit
+	// trail and the stream cap name the connection. Only ConnectionAuth sets it.
+	ConnectionGrantID uuid.UUID
 }
 
 // GetActor retrieves the Actor from the request context. Returns nil if not set.

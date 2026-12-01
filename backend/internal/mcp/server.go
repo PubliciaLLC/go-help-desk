@@ -665,6 +665,11 @@ type sessionOwner struct {
 	apiKeyID uuid.UUID
 	clientID string
 	machine  bool
+	// grantID is the MCP connection (zero for every other credential). It is the
+	// connection, not the token: two devices of one person are two connections
+	// and so two owners with a cap each, and one connection's tokens, which
+	// rotate every hour, are one owner and keep the one count.
+	grantID uuid.UUID
 }
 
 // ownerOf is the zero sessionOwner for a nil actor, which no real actor equals
@@ -673,7 +678,7 @@ func ownerOf(a *authmw.Actor) sessionOwner {
 	if a == nil {
 		return sessionOwner{}
 	}
-	return sessionOwner{userID: a.UserID, apiKeyID: a.APIKeyID, clientID: a.ClientID, machine: a.Machine}
+	return sessionOwner{userID: a.UserID, apiKeyID: a.APIKeyID, clientID: a.ClientID, machine: a.Machine, grantID: a.ConnectionGrantID}
 }
 
 // sseSessionIDs records who opened each SSE stream (#495). mcp-go keys a
