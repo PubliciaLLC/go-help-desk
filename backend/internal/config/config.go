@@ -36,6 +36,14 @@ type Config struct {
 	// is what actually limits throughput.
 	AuthRateLimitPerMinute int `envconfig:"AUTH_RATE_LIMIT_PER_MINUTE" default:"10"`
 
+	// OAuthRateLimitPerMinute is how many requests a minute /oauth/token takes
+	// from one address (an IPv6 address counts as its /64). Looser than
+	// AuthRateLimitPerMinute on purpose: a connected app refreshes its token in
+	// the background, and every app behind one office address shares the count.
+	// The other OAuth endpoints (register, authorize, revoke) have fixed budgets.
+	// 0 turns the limit off.
+	OAuthRateLimitPerMinute int `envconfig:"OAUTH_RATE_LIMIT_PER_MINUTE" default:"600"`
+
 	// AuthThrottleDelay is how long a login for an account that has spent its
 	// budget waits before the password is checked.
 	//
@@ -171,6 +179,13 @@ func Load() (*Config, error) {
 	// a short one is a lock that opens to a loop.
 	if n := len(cfg.SetupToken); n > 0 && n < minSetupTokenLen {
 		return nil, fmt.Errorf("SETUP_TOKEN must be at least %d characters, not %d; use a long random value (for example `openssl rand -hex 24`)", minSetupTokenLen, n)
+	}
+
+	// Validate OAUTH_RATE_LIMIT_PER_MINUTE: 0 is the documented "off"; a negative
+	// number would also switch the limit off (the limiter treats any limit at or
+	// below zero as unlimited), which is a typo and not a choice.
+	if cfg.OAuthRateLimitPerMinute < 0 {
+		return nil, fmt.Errorf("OAUTH_RATE_LIMIT_PER_MINUTE must be 0 (no limit) or a positive number of requests a minute, got %d", cfg.OAuthRateLimitPerMinute)
 	}
 
 	return &cfg, nil

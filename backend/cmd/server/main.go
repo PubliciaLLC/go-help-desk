@@ -23,6 +23,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/cannedresponsestore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/connectionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/customfieldstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/emailtemplatestore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/groupstore"
@@ -47,6 +48,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/passwordreset"
@@ -469,6 +471,13 @@ func run() error {
 	passkeyStore := webauthnstore.NewWithDB(q, sqlDB)
 	passkeySvc, passkeyReason := configurePasskeys(cfg.BaseURL, adminSvc.SiteName(ctx), slog.Default())
 
+	// MCP connections (H6). The issuer is BASE_URL's origin with its default
+	// port dropped (server.Issuer, not canonicalOrigin); "" when BASE_URL cannot
+	// be an issuer, in which case connections stay off whatever the setting says.
+	issuer, _ := server.Issuer(cfg.BaseURL)
+	connectionSvc := connection.NewService(connectionstore.New(q), connectionstore.NewRunner(sqlDB),
+		connection.Config{Issuer: issuer}, time.Now)
+
 	srv := server.New(
 		cfg,
 		sessionStore,
@@ -504,6 +513,7 @@ func run() error {
 		server.WithWebhookRedeliverer(webhookDisp),
 		server.WithPasswordReset(passwordResetSvc),
 		server.WithSetupStore(setupstore.New(q, sqlDB)),
+		server.WithConnections(connectionSvc),
 	)
 
 	srv.InitSAML(ctx)
@@ -519,21 +529,13 @@ func run() error {
 	mcpSrv := mcp.New(ticketSvc, srv, categorySvc).
 		WithCustomFields(customFieldSvc)
 
-	mux := http.NewServeMux()
-	// Wrapped, never bare: Handler() authenticates nothing on its own, and this
-	// mux sits outside srv's middleware chain. Mounted directly, every MCP tool
-	// was reachable with no credentials.
+	// Wrapped, never bare: Handler() authenticates nothing on its own, and the
+	// root mux sits outside srv's middleware chain. Mounted directly, every MCP
+	// tool was reachable with no credentials.
 	mcpHandler := srv.ProtectMCP(mcpSrv.Handler())
-	// "/mcp" must be registered as well as "/mcp/": the mux answers an exact
-	// "/mcp" with a 307 to "/mcp/" before any handler runs, so without this line
-	// the Streamable HTTP endpoint is redirected ahead of the auth chain, and
-	// clients that do not re-POST across a redirect cannot connect. The CI smoke
-	// check on /mcp reads 307 instead of 401 if it goes missing.
-	mux.Handle("/mcp", mcpHandler)  // Streamable HTTP
-	mux.Handle("/mcp/", mcpHandler) // /mcp/ (Streamable HTTP alias), /mcp/sse, /mcp/message
-	mux.Handle("/api/", srv)
-	mux.Handle("/health", srv)
-	mux.Handle("/", server.NewSPAHandler(ui.FS(), srv.ShellHead, cfg.BaseURL))
+	// NewRootMux holds the paths (/mcp and /mcp/, /api/, /health, the OAuth and
+	// discovery endpoints, the SPA); the tests build the same mux.
+	mux := server.NewRootMux(srv, mcpHandler, server.NewSPAHandler(ui.FS(), srv.ShellHead, cfg.BaseURL))
 
 	// Expired rows stop authenticating the moment they expire — GetSession
 	// filters on expires_at — so this is housekeeping, not a security control.
@@ -701,6 +703,15 @@ func run() error {
 		}
 	}()
 
+	// Expired MCP connection rows: requests, tokens, connections, clients. Its
+	// own goroutine, like the rate-limit sweep above and unlike the session
+	// ticker, whose `continue` can starve what comes after it. Expiry is
+	// enforced when a row is read, so this is housekeeping.
+	go runConnectionCleanup(sweepCtx, slog.Default(), connectionCleanupEvery, connectionCleanupTimeout, connectionSvc)
+
+	// Say what the OAuth rate limits are keyed by, once, when connections are on.
+	srv.LogConnectionsNotice(ctx, slog.Default())
+
 	// The audit-log retention sweep (#129, #331): see runAuditRetention.
 	emitAuditRetentionLog(slog.Default(), adminSvc.AuditRetentionDays(sweepCtx))
 	go runAuditRetention(sweepCtx, slog.Default(), auditRetentionFirstRun, auditRetentionEvery,
@@ -795,4 +806,48 @@ func appEnvNotice(set bool) (string, bool) {
 		return "", false
 	}
 	return "APP_ENV is set but has no effect; it is ignored", true
+}
+
+// connectionCleanupEvery is how often the MCP connection housekeeping runs. Not
+// a setting.
+const connectionCleanupEvery = 10 * time.Minute
+
+// connectionCleanupTimeout is the most one cleanup pass may take. A statement
+// that hangs must not stop the housekeeping for good: the pass is cut off and
+// the next tick runs again.
+const connectionCleanupTimeout = 2 * time.Minute
+
+// connectionCleaner is what runConnectionCleanup needs of connection.Service.
+type connectionCleaner interface {
+	Cleanup(ctx context.Context) error
+}
+
+// runConnectionCleanup calls Cleanup every `every` until ctx is done, with no
+// run at start: the first pass is one interval after boot. Each pass gets
+// `timeout` and no more. Cleanup runs each of its statements whatever the
+// others do and returns the failures joined; each one is logged at WARN on its
+// own so the log names the statement.
+func runConnectionCleanup(ctx context.Context, log *slog.Logger, every, timeout time.Duration, c connectionCleaner) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			runCtx, cancel := context.WithTimeout(ctx, timeout)
+			err := c.Cleanup(runCtx)
+			cancel()
+			if err == nil {
+				continue
+			}
+			if joined, ok := err.(interface{ Unwrap() []error }); ok {
+				for _, e := range joined.Unwrap() {
+					log.WarnContext(ctx, "cleaning up MCP connections failed", "error", e)
+				}
+				continue
+			}
+			log.WarnContext(ctx, "cleaning up MCP connections failed", "error", err)
+		}
+	}
 }

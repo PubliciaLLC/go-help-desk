@@ -169,6 +169,28 @@ type NotificationOutbox struct {
 	FailedAt     sql.NullTime    `json:"failed_at"`
 }
 
+type OauthAuthorizationRequest struct {
+	ID            uuid.UUID      `json:"id"`
+	HandleHash    string         `json:"handle_hash"`
+	BindingHash   string         `json:"binding_hash"`
+	ClientID      uuid.UUID      `json:"client_id"`
+	OriginKey     string         `json:"origin_key"`
+	RedirectUri   string         `json:"redirect_uri"`
+	RedirectSent  bool           `json:"redirect_sent"`
+	State         sql.NullString `json:"state"`
+	ErrorCode     sql.NullString `json:"error_code"`
+	CodeChallenge sql.NullString `json:"code_challenge"`
+	Scopes        []string       `json:"scopes"`
+	Resource      sql.NullString `json:"resource"`
+	CreatedAt     time.Time      `json:"created_at"`
+	ExpiresAt     time.Time      `json:"expires_at"`
+	UserID        uuid.NullUUID  `json:"user_id"`
+	GrantID       uuid.NullUUID  `json:"grant_id"`
+	CodeHash      sql.NullString `json:"code_hash"`
+	CodeExpiresAt sql.NullTime   `json:"code_expires_at"`
+	CodeUsedAt    sql.NullTime   `json:"code_used_at"`
+}
+
 type OauthClient struct {
 	ID           uuid.UUID    `json:"id"`
 	ClientID     string       `json:"client_id"`
@@ -178,6 +200,39 @@ type OauthClient struct {
 	CreatedAt    time.Time    `json:"created_at"`
 	UserID       uuid.UUID    `json:"user_id"`
 	LastUsedAt   sql.NullTime `json:"last_used_at"`
+}
+
+type OauthGrant struct {
+	ID         uuid.UUID    `json:"id"`
+	UserID     uuid.UUID    `json:"user_id"`
+	ClientID   uuid.UUID    `json:"client_id"`
+	Scopes     []string     `json:"scopes"`
+	Resource   string       `json:"resource"`
+	CreatedAt  time.Time    `json:"created_at"`
+	ExpiresAt  time.Time    `json:"expires_at"`
+	LastUsedAt sql.NullTime `json:"last_used_at"`
+}
+
+type OauthPublicClient struct {
+	ID              uuid.UUID      `json:"id"`
+	ClientID        string         `json:"client_id"`
+	MetadataHash    string         `json:"metadata_hash"`
+	ClientName      sql.NullString `json:"client_name"`
+	RedirectUris    []string       `json:"redirect_uris"`
+	SoftwareID      sql.NullString `json:"software_id"`
+	SoftwareVersion sql.NullString `json:"software_version"`
+	CreatedAt       time.Time      `json:"created_at"`
+	LastUsedAt      sql.NullTime   `json:"last_used_at"`
+}
+
+type OauthToken struct {
+	TokenHash string       `json:"token_hash"`
+	GrantID   uuid.UUID    `json:"grant_id"`
+	Kind      string       `json:"kind"`
+	Scopes    []string     `json:"scopes"`
+	CreatedAt time.Time    `json:"created_at"`
+	ExpiresAt time.Time    `json:"expires_at"`
+	UsedAt    sql.NullTime `json:"used_at"`
 }
 
 type PasswordResetToken struct {

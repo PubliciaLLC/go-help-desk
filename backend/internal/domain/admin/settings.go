@@ -345,6 +345,21 @@ const (
 	// the key being absent is exactly "this install has not been asked".
 	KeyPostUpgrade130Seen = "post_upgrade_130_seen" // bool
 
+	// Whether people may connect AI assistants to the MCP endpoint with OAuth
+	// (H6). Absent reads as off, which is what an upgraded 1.2 install has;
+	// setup writes true on a fresh install whose BASE_URL is usable. See
+	// Service.MCPConnectionsEnabled. Step-up (settingPolicy): turning it
+	// on lets people hand a credential for their account to a program.
+	KeyMCPConnectionsEnabled = "mcp_connections_enabled" // bool
+
+	// Where an assistant may be sent back to after a person approves it (H6): a
+	// JSON array of redirect URIs, URI prefixes ending in "/", hosts and
+	// "localhost". Absent or [] means no restriction. The reader only hands the
+	// raw JSON over; connection.ParseAllowList reads it and fails closed.
+	// Step-up (settingPolicy): the list is what stops an app that
+	// calls itself by a trusted name.
+	KeyMCPConnectionRedirectHosts = "mcp_connection_redirect_hosts" // JSON array of strings
+
 	// Whether the MCP endpoint (/mcp) answers at all. On when absent, so an upgrade
 	// changes nothing; an administrator turns it off. Off, every MCP request is
 	// answered 404 after the Origin guard and before authentication, whatever the
@@ -613,6 +628,10 @@ func settingPolicy() map[string]SettingPolicy {
 		KeyStaffEmailAssignedOverride: session, KeyStaffEmailActivityOverride: session,
 		KeyStaffEmailGroupOverride: session, KeyStaffEmailSLAOverride: session,
 		KeyUpdateCheckEnabled: session, KeyPostUpgrade130Seen: session, KeyMCPEnabled: session,
+		// Whether people may hand a credential for their account to a program, and
+		// where the program may be sent back to: the second is what stops an app
+		// that calls itself by a trusted name (H6).
+		KeyMCPConnectionsEnabled: stepUp, KeyMCPConnectionRedirectHosts: stepUp,
 	}
 }
 

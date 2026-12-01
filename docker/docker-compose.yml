@@ -175,6 +175,7 @@ services:
       ACTOR_RATE_LIMIT_PER_MINUTE: ${ACTOR_RATE_LIMIT_PER_MINUTE:-300}
       # Reserved: nothing reads it yet. See .env.example.
       SETUP_TOKEN: ${SETUP_TOKEN:-}
+      OAUTH_RATE_LIMIT_PER_MINUTE: ${OAUTH_RATE_LIMIT_PER_MINUTE:-600}
       CLAMAV_ADDR: ${CLAMAV_ADDR:-}
       # Optional — set in .env to enable email notifications
       SMTP_HOST: ${SMTP_HOST:-}
