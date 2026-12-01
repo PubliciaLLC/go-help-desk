@@ -14,7 +14,7 @@ import { forgetReturnTo, rememberReturnTo } from '@/lib/returnTo'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 
-// The consent page (H6): an app has sent the person here to ask for a
+// The consent page: an app has sent the person here to ask for a
 // connection to this help desk. The address holds a one-time handle
 // (/connect?request=<handle>); it is sent to the server in a body, never in a
 // path, and never shown. What this page shows is what the server answers, and

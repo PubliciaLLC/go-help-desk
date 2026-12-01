@@ -1,7 +1,7 @@
 import { fmtAgo } from '@/lib/format'
 import type { AdminConnectionView, ConnectionView } from '@/api/types'
 
-// The words the connected-apps screens share (H6): what a connection may do,
+// The words the connected-apps screens share: what a connection may do,
 // where its app returns to, and when it was last used. All of it is derived from
 // the server's fields; none of the app's own text is ever more than text.
 

@@ -6,7 +6,7 @@ import type { ConnectRequestDetails } from '@/api/types'
 import { api } from '@/api/client'
 import { reauth } from '@/lib/reauth'
 
-// The consent page through the real API client (H6, H1/H2). Approving asks for a
+// The consent page through the real API client (H1/H2). Approving asks for a
 // fresh proof (403 reauth_required on a stale session): the client opens the
 // re-authentication dialog and, once the person has proved who they are, sends
 // the refused call again, so the page never sees the refusal. The page's own

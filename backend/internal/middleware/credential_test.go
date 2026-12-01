@@ -13,7 +13,7 @@ import (
 
 // CredentialOf is the one place an actor is mapped to the credential it
 // presented. The request viewer and the audit provenance both read it, so a new
-// credential (H6's OAuth token) is one case here and both follow.
+// credential (an MCP connection's token) is one case here and both follow.
 func TestCredentialOf(t *testing.T) {
 	key, client, grant := uuid.New(), uuid.New(), uuid.New()
 	cases := []struct {

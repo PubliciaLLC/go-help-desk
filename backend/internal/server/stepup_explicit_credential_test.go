@@ -15,7 +15,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// UXP-13: the credential a caller names wins over the cookie the browser
+// The credential a caller names wins over the cookie the browser
 // happens to hold.
 
 func (h *harness) keyWithScopes(t *testing.T, owner uuid.UUID, scopes ...string) string {

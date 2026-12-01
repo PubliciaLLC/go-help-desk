@@ -346,13 +346,13 @@ const (
 	KeyPostUpgrade130Seen = "post_upgrade_130_seen" // bool
 
 	// Whether people may connect AI assistants to the MCP endpoint with OAuth
-	// (H6). Absent reads as off, which is what an upgraded 1.2 install has;
+	//. Absent reads as off, which is what an upgraded 1.2 install has;
 	// setup writes true on a fresh install whose BASE_URL is usable. See
 	// Service.MCPConnectionsEnabled. Step-up (settingPolicy): turning it
 	// on lets people hand a credential for their account to a program.
 	KeyMCPConnectionsEnabled = "mcp_connections_enabled" // bool
 
-	// Where an assistant may be sent back to after a person approves it (H6): a
+	// Where an assistant may be sent back to after a person approves it: a
 	// JSON array of redirect URIs, URI prefixes ending in "/", hosts and
 	// "localhost". Absent or [] means no restriction. The reader only hands the
 	// raw JSON over; connection.ParseAllowList reads it and fails closed.
@@ -630,7 +630,7 @@ func settingPolicy() map[string]SettingPolicy {
 		KeyUpdateCheckEnabled: session, KeyPostUpgrade130Seen: session, KeyMCPEnabled: session,
 		// Whether people may hand a credential for their account to a program, and
 		// where the program may be sent back to: the second is what stops an app
-		// that calls itself by a trusted name (H6).
+		// that calls itself by a trusted name.
 		KeyMCPConnectionsEnabled: stepUp, KeyMCPConnectionRedirectHosts: stepUp,
 	}
 }

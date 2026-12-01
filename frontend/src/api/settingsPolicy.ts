@@ -10,7 +10,7 @@ export interface SettingsPolicy {
   server_kept: string[]
   /**
    * Whether BASE_URL is an address an AI assistant can be sent to (https, or
-   * this computer), and when it is not, why in a sentence (H6). Optional: a
+   * this computer), and when it is not, why in a sentence. Optional: a
    * server that predates it reads as usable, so nothing is disabled on a guess.
    */
   connections_base_url?: { usable: boolean; reason: string }

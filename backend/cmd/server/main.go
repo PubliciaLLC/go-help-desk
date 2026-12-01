@@ -471,7 +471,7 @@ func run() error {
 	passkeyStore := webauthnstore.NewWithDB(q, sqlDB)
 	passkeySvc, passkeyReason := configurePasskeys(cfg.BaseURL, adminSvc.SiteName(ctx), slog.Default())
 
-	// MCP connections (H6). The issuer is BASE_URL's origin with its default
+	// MCP connections. The issuer is BASE_URL's origin with its default
 	// port dropped (server.Issuer, not canonicalOrigin); "" when BASE_URL cannot
 	// be an issuer, in which case connections stay off whatever the setting says.
 	issuer, _ := server.Issuer(cfg.BaseURL)

@@ -278,8 +278,8 @@ var rpMeDenyFirst = map[string]string{
 // rpSessionWant is the first refusal a machine caller meets on a session row, by
 // the order of DESIGN's "Parity ordering".
 func rpSessionWant(c parityCaller, row server.RoutePolicyRow) rpWant {
-	if c.Kind == "disabled_key" || c.Kind == "demoted_key" {
-		return rpWant{Any401: true, Why: "a dead key is no credential"}
+	if parityNoRESTCredential(c) {
+		return rpWant{Any401: true, Why: "a dead key, or a connection token, is no credential on REST"}
 	}
 	admitted := rpAdmits(c.Persona, row.Key)
 	scope, hasScope := rpGroupScope(row.Key)
@@ -326,8 +326,8 @@ func rpHolds(granted, need []string) bool {
 // (caller, row) pair this check does not hold a want for: the handler's own
 // answers are the matrix's other checks'.
 func rpMachineWant(c parityCaller, row server.RoutePolicyRow) (rpWant, bool) {
-	if c.Kind == "disabled_key" || c.Kind == "demoted_key" {
-		return rpWant{Any401: true, Why: "a dead key is no credential"}, true
+	if parityNoRESTCredential(c) {
+		return rpWant{Any401: true, Why: "a dead key, or a connection token, is no credential on REST"}, true
 	}
 	oauth := c.Kind == "oauth"
 	need := row.KeyScopes
@@ -405,7 +405,7 @@ func parityRoutePolicyDynamic(t *testing.T) {
 			r.callers = append(r.callers, c)
 		}
 	}
-	require.Equal(t, 35, len(r.callers), "the machine callers of the harness")
+	require.Equal(t, 40, len(r.callers), "the machine callers of the harness (the connection tokens are five of them)")
 	r.addExtras(t)
 	before := e.rowCounts()
 
@@ -590,8 +590,8 @@ func (r *rpRun) sessionRows(t *testing.T) {
 	// Twenty-two today (7 under users:write, 15 under settings:write): covered by the
 	// check's own rp:users_write and rp:settings_write callers. The number is pinned,
 	// because a twenty-third row is a route somebody put behind a scope no key can
-	// hold, and a Logf on a passing test is read by nobody. H6's two (the delete of
-	// a person's connections and of one of them) are the same case as the delete of
+	// hold, and a Logf on a passing test is read by nobody. The two administrator deletes of
+	// connections (a person's, and one of them) are the same case as the delete of
 	// a person's passkey: under /admin/users, whose write scope no key is offered.
 	require.Len(t, unreachable, 22, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
 	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
@@ -683,9 +683,9 @@ func (r *rpRun) meReadable(t *testing.T) {
 	for _, c := range r.all() {
 		got := r.ask(c, me.Key, nil)
 		switch {
-		case c.Kind == "disabled_key" || c.Kind == "demoted_key":
+		case parityNoRESTCredential(c):
 			if got.Status != http.StatusUnauthorized {
-				bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 401 (a dead key)", c.ID, got))
+				bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 401 (a dead key, or a connection token)", c.ID, got))
 			}
 		case got.Status != http.StatusOK:
 			bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 200: a live machine credential reads it", c.ID, got))
@@ -772,7 +772,7 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 
 // The step-up classes, spelt out. They are written here from DESIGN ("Fresh proof for
 // actions that make credentials" and "Settings": twenty-one routes always ask (the seventeen of
-// H1/H2 and H6's four: approving a connection and the administrator's three deletes of them), three
+// request policy and four more: approving a connection and the administrator's three deletes of them), three
 // ask for some bodies, twenty-seven settings need a fresh proof) and not read from
 // routePolicy or admin.StepUpKeys(): a list read from the table it holds the table
 // to agrees with it whatever the table says (R.21, M31: a setting demoted to a
@@ -807,7 +807,7 @@ var (
 		"PATCH /api/v1/admin/webhooks/{id}",
 	}
 	// parityStepUpSettings is the twenty-seven settings DESIGN lists as step-up writes:
-	// the twenty-five of H3-H5 and H6's two (mcp_connections_enabled, which lets
+	// the twenty-five of the request policy and two more (mcp_connections_enabled, which lets
 	// people hand a credential for their account to a program, and
 	// mcp_connection_redirect_hosts, which decides where an app is sent back to).
 	parityStepUpSettings = []string{

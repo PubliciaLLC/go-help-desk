@@ -334,7 +334,7 @@ describe('the guest file uploads step', () => {
 })
 
 
-// H6: the step after Staff API keys. Connections are off after an upgrade, so
+// The step after Staff API keys. Connections are off after an upgrade, so
 // the box starts unticked and Skip keeps it off.
 describe('the AI assistant connections step', () => {
   const POLICY_BAD = { connections_base_url: { usable: false, reason: 'BASE_URL must use https: plain http is accepted only for localhost' } }

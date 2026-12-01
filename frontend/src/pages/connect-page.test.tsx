@@ -5,7 +5,7 @@ import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 
 import type { ConnectRequestDetails, ConnectRequestError, Role } from '@/api/types'
 import { RETURN_TO_KEY } from '@/lib/returnTo'
 
-// The consent page (H6): what the person is asked, in their role's words, and
+// The consent page: what the person is asked, in their role's words, and
 // the ways it can end. The API is mocked; its shapes are the contract's.
 
 vi.mock('@/api/connections', () => ({

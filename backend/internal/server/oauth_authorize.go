@@ -12,7 +12,7 @@ import (
 // connectCookie is the binding cookie's name and whether it is Secure. On https
 // it carries the __Host- prefix, which browsers honour only for a Secure cookie
 // with Path=/ and no Domain; on loopback http (development) the prefix cannot
-// be had, so it is a plain name. WP-4a's consent routes read it by the same name.
+// be had, so it is a plain name. The consent routes read it by the same name.
 func connectCookie(baseURL string) (name string, secure bool) {
 	if strings.HasPrefix(strings.ToLower(baseURL), "https://") {
 		return "__Host-ghd_connect", true

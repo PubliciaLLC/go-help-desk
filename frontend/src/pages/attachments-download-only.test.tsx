@@ -137,7 +137,7 @@ describe('attachments are never rendered inline', () => {
     'src/lib/markdownAllowList.ts': 1,
     // Not a renderer either: the `new URL(value)` that parses a remembered
     // return path to check that it stays on this origin (lib/returnTo.ts),
-    // which the regex above reads as a CSS url(). Same entry as H6's.
+    // which the regex above reads as a CSS url(). Same as the consent page's entry.
     'src/lib/returnTo.ts': 1,
     'src/pages/ConnectPage.tsx': 1,
   }

@@ -105,7 +105,7 @@ const (
 	MCPUse       Cap = "mcp.use"
 	MCPToolsList Cap = "mcp.tools.list"
 
-	// MCP connections (H6): the consent page's own routes, a person's connected apps
+	// MCP connections: the consent page's own routes, a person's connected apps
 	// and the administrator's view of every one. MCPConnectRequest is the page's
 	// first and last questions (read a request, cancel it), which an error request
 	// answers without a sign-in; MCPConnect is approving, which needs a session.

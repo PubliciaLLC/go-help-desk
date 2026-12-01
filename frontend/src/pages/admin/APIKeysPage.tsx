@@ -181,7 +181,7 @@ export function APIKeysPage() {
 
             <OwnerPicker value={issueFor} onChange={setIssueFor} disabled={createMutation.isPending} />
 
-            {/* Before the scopes (DESIGN, UXP-11): no scope lifts these. */}
+            {/* Before the scopes (DESIGN, the key-creation screens): no scope lifts these. */}
             <KeyLimits />
 
             <ScopePicker

@@ -153,7 +153,7 @@ export function LoginPage() {
   }, [])
 
   // Where a finished sign-in goes: back to what was interrupted (the consent
-  // page, H6), when a safe path was kept, else the dashboard.
+  // page), when a safe path was kept, else the dashboard.
   function landAfterSignIn() {
     const back = takeReturnTo()
     if (back) navigate({ href: back })

@@ -40,7 +40,7 @@ type fakeUserStore struct {
 	// passkeys is how many each user holds; the fake has no passkey table, and
 	// the only question asked of it is whether ClearFactors took them.
 	passkeys map[uuid.UUID]int
-	// What the lifecycle writes were told (H6: they end the account's MCP
+	// What the lifecycle writes were told (they end the account's MCP
 	// connections, and say who asked and why). The fake ends no connections.
 	passwordDisconnects []bool
 	lifecycleCalls      []lifecycleCall

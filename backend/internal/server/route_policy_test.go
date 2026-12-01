@@ -426,7 +426,7 @@ func TestRoutePolicy_StepUpCounts(t *testing.T) {
 		steps[rule.stepUp]++
 	}
 	// DESIGN, Fresh proof: twenty-one routes always ask, three ask for some bodies
-	// (seventeen, and H6's four: approving a connection and the administrator's
+	// (seventeen, and four more: approving a connection and the administrator's
 	// three deletes of connections).
 	if steps[stepUpAlways] != 21 || steps[stepUpConditional] != 3 {
 		t.Errorf("step-up rows: %d always, %d conditional; want 21 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])

@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { KeyLimits } from './KeyLimits'
 
-// UXP-11: a key is narrower than the person who made it, whatever scopes it
+// A key is narrower than the person who made it, whatever scopes it
 // holds. DESIGN ("API hardening", key lifecycle) owns the list; a change here
 // starts there.
 describe('KeyLimits', () => {

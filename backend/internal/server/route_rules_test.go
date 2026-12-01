@@ -247,7 +247,7 @@ func TestRoutes_AlwaysAskRoutesTellAKeyItNeedsASession(t *testing.T) {
 	}
 }
 
-// UXP-8 / REST-AUTHZ F13: a requester can list and revoke the keys left to
+// A requester can list and revoke the keys left to
 // them (made before their role changed, or by an administrator for them) and
 // cannot make one.
 func TestMeAPIKeys_RequesterMayListAndRevokeButNotCreate(t *testing.T) {

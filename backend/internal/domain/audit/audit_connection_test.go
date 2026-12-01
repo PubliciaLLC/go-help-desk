@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The MCP connection entries (1.3.0, H6) record names, a fixed vocabulary and
+// The MCP connection entries (1.3.0) record names, a fixed vocabulary and
 // counts, and every key survives Redact. A token, code, verifier, handle or
 // hash is not among them.
 func TestAuditRedact_ConnectionFieldsShown(t *testing.T) {

@@ -123,7 +123,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 		// or allow executables either (review ruling, WP-E).
 		admin.KeyAttachmentScanPolicy, admin.KeyAttachmentInfectedHandling,
 		admin.KeyAttachmentMismatchHandling, admin.KeyAttachmentAllowedTypes,
-		// MCP connections (H6): switching them on lets people hand a credential
+		// MCP connections: switching them on lets people hand a credential
 		// for their account to a program, and the redirect list decides where
 		// an app is sent back to.
 		admin.KeyMCPConnectionsEnabled, admin.KeyMCPConnectionRedirectHosts,

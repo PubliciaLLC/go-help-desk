@@ -104,8 +104,8 @@ info:
       affected. The identity provider's POST to /auth/saml/acs is outside the check.
     - Every write (any method but GET, HEAD and OPTIONS) by a signed-in caller counts
       against one of two budgets per account: user:<id>:session for a browser session
-      and user:<id>:machine for every API key and OAuth client of the account together,
-      REST and MCP alike (300 a minute each unless the operator changed
+      and user:<id>:machine for every API key, OAuth client and MCP connection of the account
+      together, REST and MCP alike (300 a minute each unless the operator changed
       ACTOR_RATE_LIMIT_PER_MINUTE; 0 turns it off). Over a budget the answer is 429
       rate_limited with Retry-After (whole seconds, at least 1). A session that has not
       finished signing in is not counted, and one account's keys cannot spend the
@@ -116,8 +116,13 @@ info:
       (private, no-cache). Every response, the single-page app's included, carries
       Strict-Transport-Security (max-age=31536000) when BASE_URL is https.
 
-    The MCP server is JSON-RPC authenticated by the same chain as /api/: the
-    Streamable HTTP transport at /mcp (POST; /mcp/ answers the same), and the
+    The MCP server is JSON-RPC authenticated by the methods /api/ uses (a session, an API
+    key, an OAuth client) and, on MCP routes only, a connection token (ghd_at_...) that
+    a person approved for an AI assistant: every /api/v1 route answers it 401. While
+    connections are on, a 401 from an MCP route carries WWW-Authenticate: Bearer
+    resource_metadata="..." (the protected resource metadata under
+    /.well-known/oauth-protected-resource, built from BASE_URL), and error="invalid_token"
+    when a connection token was refused. The Streamable HTTP transport at /mcp (POST; /mcp/ answers the same), and the
     older HTTP+SSE transport at GET /mcp/sse and POST /mcp/message. Every
     MCP route (/mcp, /mcp/, /mcp/sse, /mcp/message and any unknown path
     under /mcp/) answers 403 (code origin_not_allowed) to a request whose
@@ -130,7 +135,7 @@ info:
     not_found) to every caller, after the Origin check and before the
     credential is looked at; REST is not affected. A caller may hold at most
     five open streams on GET /mcp/sse (per user and credential, so a person's
-    session and each of their keys are counted apart); the sixth answers 429
+    session, each of their keys and each of their MCP connections are counted apart); the sixth answers 429
     (code too_many_streams). See docs/DESIGN.md, "MCP Interface" and "MCP
     hardening". It is not described here.
   license:
@@ -197,7 +202,8 @@ tags:
   - name: MCP connections
     description: >-
       Connecting AI assistants (MCP clients) with a person's own account: the consent page's three routes and a
-      person's own list of connected apps. The OAuth endpoints themselves are under /oauth and /.well-known.
+      person's own list of connected apps. The OAuth endpoints themselves (discovery, registration, authorization,
+      token and revocation) are at the root of the help desk, under /oauth and /.well-known, outside /api/v1.
   - name: "Admin: MCP connections"
     description: >-
       Every connection of every person, and ending them (one, a person's, an app's, or all).
@@ -2182,6 +2188,366 @@ paths:
                   status:
                     type: string
                     enum: [ok]
+  /.well-known/oauth-protected-resource:
+    get:
+      operationId: oauthProtectedResourceRoot
+      summary: Protected resource metadata for the help desk's origin (RFC 9728).
+      description: >-
+        Outside /api/v1, on the root of the help desk. The document for the origin
+        itself: resource is the issuer, and authorization_servers names the one
+        authorization server, which is this help desk. A client that was given
+        only the address of the help desk reads this one. Everything in it comes
+        from BASE_URL, never from the Host header. 404 while MCP connections are
+        off (the administrator setting mcp_connections_enabled), while MCP is off, or
+        while BASE_URL cannot be an issuer (it must be https, or http on a loopback
+        host, with no path). The response is never cached, and any origin may read it
+        (Access-Control-Allow-Origin: *, never with credentials).
+      tags: ['MCP connections']
+      x-ghd-handler: handleProtectedResource
+      security: []
+      responses:
+        '200':
+          description: The metadata.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthProtectedResourceMetadata'}
+        '404':
+          description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      operationId: oauthProtectedResourceMcp
+      summary: Protected resource metadata for /mcp (RFC 9728).
+      description: >-
+        Outside /api/v1. The document a 401 from /mcp points at
+        (WWW-Authenticate: Bearer resource_metadata="..."). resource is the
+        issuer followed by /mcp, the address a person gives an AI assistant; the same
+        document is served at /.well-known/oauth-protected-resource/mcp/ (the
+        address the 1.2 documentation gave, with its trailing slash, which this
+        path cannot spell) with resource ending in /mcp/. A 401 from /mcp names this
+        document, one from /mcp/ the /mcp/ form, and one from /mcp/sse or /mcp/message the
+        document for /mcp/sse. Answers as the root document does, including 404 while
+        connections are off.
+      tags: ['MCP connections']
+      x-ghd-handler: handleProtectedResource
+      security: []
+      responses:
+        '200':
+          description: The metadata.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthProtectedResourceMetadata'}
+        '404':
+          description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /.well-known/oauth-protected-resource/mcp/sse:
+    get:
+      operationId: oauthProtectedResourceMcpSse
+      summary: Protected resource metadata for /mcp/sse (RFC 9728).
+      description: >-
+        Outside /api/v1. As the document for /mcp, with resource ending in /mcp/sse,
+        for a client that was given the address of the older HTTP+SSE transport.
+        Answers 404 while connections are off.
+      tags: ['MCP connections']
+      x-ghd-handler: handleProtectedResource
+      security: []
+      responses:
+        '200':
+          description: The metadata.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthProtectedResourceMetadata'}
+        '404':
+          description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /.well-known/oauth-authorization-server:
+    get:
+      operationId: oauthAuthorizationServer
+      summary: Authorization server metadata (RFC 8414).
+      description: >-
+        Outside /api/v1. The help desk is its own authorization server. The document
+        names the endpoints below, authorization code with PKCE S256 as the only flow,
+        the two grantable scopes (tickets:read and tickets:write), public clients only
+        (token_endpoint_auth_method none), and
+        authorization_response_iss_parameter_supported. client_credentials is not
+        listed: that endpoint is POST /api/v1/auth/oauth/token and is not
+        discovered through this document. 404 while connections are off. Never cached;
+        any origin may read it.
+      tags: ['MCP connections']
+      x-ghd-handler: handleAuthorizationServer
+      security: []
+      responses:
+        '200':
+          description: The metadata.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthAuthorizationServerMetadata'}
+        '404':
+          description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /oauth/register:
+    post:
+      operationId: oauthRegister
+      summary: Register an app (RFC 7591).
+      description: >-
+        Outside /api/v1. An AI assistant registers itself as a public client before it
+        sends a person to the authorize endpoint. The body must be application/json
+        (anything else is 400 invalid_client_metadata; this stops a form on another
+        site registering), at most 16 KiB; members this endpoint does not know are
+        ignored. redirect_uris is required (1 to 10, each https, or http on localhost,
+        127.0.0.1 or [::1] with any port; no private-use schemes, no fragment, never the
+        help desk's own host); client_name is optional (1 to 100 characters, no control,
+        format or separator characters); software_id and software_version are kept
+        (at most 200 bytes) and shown to administrators only. client_uri, logo_uri,
+        tos_uri, policy_uri, contacts, jwks and scope are dropped and never fetched.
+        grant_types, response_types and token_endpoint_auth_method are replaced by the
+        server's values. When the administrator has set a list of apps that may connect
+        (mcp_connection_redirect_hosts), a redirect URI outside it is 400
+        invalid_redirect_uri, and a list that cannot be read answers 404 like a feature
+        that is off. Registering identical metadata again (loopback ports ignored)
+        returns the same client_id. Limits per client address (a /64 for IPv6): 20 new
+        registrations an hour per address and name, and 200 an hour per address; a
+        refusal is 429 temporarily_unavailable with Retry-After. At most 1,000
+        never-approved apps exist: the oldest is deleted to make room, so registration is
+        never refused for the cap. No secret is ever issued.
+      tags: ['MCP connections']
+      x-ghd-handler: handleOAuthRegister
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OAuthRegistrationRequest'}
+      responses:
+        '201':
+          description: The client. There is no client_secret and no registration_access_token.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthRegistrationResponse'}
+        '400':
+          description: invalid_client_metadata (not JSON, too large, a field that breaks the rules) or invalid_redirect_uri.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '404':
+          description: Connections are not available on this help desk, or the list of allowed apps cannot be read.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '429':
+          description: temporarily_unavailable. Retry-After is the whole window, in seconds.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '500':
+          description: server_error, from a store or counter fault.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /oauth/authorize:
+    get:
+      operationId: oauthAuthorize
+      summary: Send a person to the consent page.
+      description: >-
+        Outside /api/v1, and a browser navigation, not a fetch: it answers no foreign
+        origin and reads no session. An app sends the person here with response_type=code,
+        client_id, redirect_uri (omittable when exactly one is registered), code_challenge
+        (43 base64url characters) with code_challenge_method=S256 (plain is refused),
+        state, and optionally scope (tickets:read and tickets:write; none, or nothing
+        left, means both) and resource (the issuer, or its /mcp, /mcp/ or /mcp/sse; stored
+        as the issuer plus /mcp). The answer is always a 302, and never to the app: the help
+        desk does not redirect an error to a client's address by itself, because anyone can
+        register a client. To /connect?request=<handle>, with the binding cookie
+        (__Host-ghd_connect on https, ghd_connect on loopback http; Secure, HttpOnly,
+        SameSite=Lax, 10 minutes), when the request is stored: a good request waits for the
+        person, and a request the app got wrong (an unsupported response_type, a missing
+        or plain challenge, a scope the help desk does not grant, a resource that is not its own, a repeated parameter,
+        request or request_uri) is stored as an error request that the consent page shows
+        with a link the person clicks. To /connect?error=<code> for what is not the app's
+        to hear: unavailable (the feature is off, or the list of allowed apps cannot be
+        read), rate_limited (60 a minute per address, 10 waiting requests per address and
+        app, 100 per address), unknown_app, bad_redirect, invalid_request. A fault of the
+        help desk's own is 500 {"error": "server_error"} and no cookie. Never cached.
+      tags: ['MCP connections']
+      x-ghd-handler: handleConnectionAuthorize
+      security: []
+      parameters:
+        - {name: response_type, in: query, required: true, description: code., schema: {type: string}}
+        - {name: client_id, in: query, required: true, description: The client_id from registration., schema: {type: string}}
+        - {name: redirect_uri, in: query, required: false, description: One of the registered URIs, matched exactly (a loopback port is ignored)., schema: {type: string}}
+        - {name: code_challenge, in: query, required: true, description: BASE64URL(SHA256(code_verifier))., schema: {type: string}}
+        - {name: code_challenge_method, in: query, required: true, description: S256., schema: {type: string, enum: [S256]}}
+        - {name: state, in: query, required: false, description: Returned unchanged with the code. At most 1,024 bytes., schema: {type: string}}
+        - {name: scope, in: query, required: false, description: Space-separated, tickets:read and tickets:write., schema: {type: string}}
+        - {name: resource, in: query, required: false, description: The MCP address the token is for., schema: {type: string}}
+      responses:
+        '302':
+          description: To the consent page (/connect?request=...), or to /connect?error=... with no cookie.
+          headers:
+            Location:
+              description: /connect?request=<handle> or /connect?error=<code>.
+              schema: {type: string}
+            Set-Cookie:
+              description: The binding cookie, on /connect?request=<handle> only.
+              schema: {type: string}
+        '500':
+          description: server_error. The help desk could not store the request.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /oauth/token:
+    post:
+      operationId: oauthConnectionToken
+      summary: Exchange an authorization code, or a refresh token, for a connection token.
+      description: >-
+        Outside /api/v1. The body is application/x-www-form-urlencoded, at most 64 KiB; a
+        repeated parameter is 400 invalid_request. client_id comes from the body or from the
+        username of HTTP Basic (when both are sent and differ, 400 invalid_request); a
+        client_secret or a Basic password is ignored. With grant_type=authorization_code
+        send code, code_verifier, client_id, redirect_uri (required only if the
+        authorization request sent one) and optionally resource. With grant_type=refresh_token
+        send refresh_token, client_id and optionally resource and scope (a subset of the
+        connection's). The request is counted against OAUTH_RATE_LIMIT_PER_MINUTE (600 a
+        minute per address by default) before anything is spent. A resource that is not this
+        help desk's /mcp is 400 invalid_target, and nothing is spent. A code is single use
+        and lasts 60 seconds; presented a second time it is 400 invalid_grant and the
+        connection it made is deleted. A refresh token is rotated on every use; presented
+        again within 10 seconds (the database's clock) it is 400 invalid_grant and nothing
+        else changes, and after the 10 seconds the connection is deleted. The access token
+        (ghd_at_...) lasts one hour and the refresh token (ghd_rt_...) 30 days idle, both
+        capped at the connection's 90 days; they work on /mcp only. client_credentials is
+        unsupported_grant_type: that grant is POST /api/v1/auth/oauth/token. Never cached.
+      tags: ['MCP connections']
+      x-ghd-handler: handleConnectionToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/OAuthConnectionTokenRequest'}
+      responses:
+        '200':
+          description: A new access token and a new refresh token.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+            Pragma:
+              description: no-cache.
+              schema: {type: string, enum: [no-cache]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthConnectionToken'}
+        '400':
+          description: invalid_request, invalid_grant (the code or token is wrong, spent, expired, for another app, or its owner can no longer have a connection), unsupported_grant_type, invalid_scope or invalid_target.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '401':
+          description: invalid_client. WWW-Authenticate Basic realm="oauth" when Basic was presented.
+          headers:
+            WWW-Authenticate:
+              description: Basic realm="oauth", on a Basic attempt only.
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '404':
+          description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '429':
+          description: temporarily_unavailable. Nothing was spent.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '500':
+          description: server_error, from a store fault (the code or token is then not spent).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /oauth/revoke:
+    post:
+      operationId: oauthRevoke
+      summary: Revoke a connection token (RFC 7009).
+      description: >-
+        Outside /api/v1. A form with token and client_id (token_type_hint is ignored).
+        Revoking either kind of token deletes the whole connection. The answer is 200 with
+        an empty body for every token, an unknown one and another app's included: revocation
+        authenticates nobody and tells nothing. The only 400 invalid_request cases are a body
+        that is not a form and a request with no token. It keeps working while connections
+        are switched off. 600 a minute per address.
+      tags: ['MCP connections']
+      x-ghd-handler: handleConnectionRevoke
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/OAuthRevokeRequest'}
+      responses:
+        '200':
+          description: Revoked, or there was nothing to revoke. An empty body.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+        '400':
+          description: invalid_request.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '429':
+          description: temporarily_unavailable.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '500':
+          description: server_error.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
   /api/v1/admin/canned-responses:
     get:
       operationId: adminListCannedResponses
@@ -15803,6 +16169,118 @@ components:
           description: >-
             Space-separated scopes, each one the client holds. Omitted or empty, the token carries all of them.
           examples: ['tickets:read']
+    OAuthError:
+      description: >-
+        The error shape of RFC 6749, 7009 and 7591, used by the root OAuth endpoints (not the
+        house envelope of /api/v1). error_description is fixed text and never holds a token, code,
+        verifier, handle or hash.
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: invalid_request, invalid_client, invalid_grant, invalid_scope, invalid_target, unsupported_grant_type, invalid_client_metadata, invalid_redirect_uri, temporarily_unavailable, not_found or server_error.
+        error_description:
+          type: string
+    OAuthProtectedResourceMetadata:
+      description: Protected resource metadata (RFC 9728), built from BASE_URL.
+      type: object
+      required: [resource, authorization_servers, scopes_supported, bearer_methods_supported, resource_name]
+      properties:
+        resource:
+          type: string
+          description: The issuer, or the issuer followed by /mcp, /mcp/ or /mcp/sse, as the path asked for.
+        authorization_servers:
+          type: array
+          items: {type: string}
+          description: One entry, the issuer.
+        scopes_supported:
+          type: array
+          items: {type: string, enum: ['tickets:read', 'tickets:write']}
+        bearer_methods_supported:
+          type: array
+          items: {type: string, enum: [header]}
+        resource_name:
+          type: string
+          description: The site name.
+    OAuthAuthorizationServerMetadata:
+      description: Authorization server metadata (RFC 8414).
+      type: object
+      required: [issuer, authorization_endpoint, token_endpoint, registration_endpoint, revocation_endpoint, response_types_supported, grant_types_supported, code_challenge_methods_supported, token_endpoint_auth_methods_supported, revocation_endpoint_auth_methods_supported, scopes_supported, authorization_response_iss_parameter_supported]
+      properties:
+        issuer: {type: string, description: The origin of BASE_URL, with the default port dropped and no trailing slash.}
+        authorization_endpoint: {type: string}
+        token_endpoint: {type: string}
+        registration_endpoint: {type: string}
+        revocation_endpoint: {type: string}
+        response_types_supported: {type: array, items: {type: string, enum: [code]}}
+        grant_types_supported: {type: array, items: {type: string, enum: [authorization_code, refresh_token]}}
+        code_challenge_methods_supported: {type: array, items: {type: string, enum: [S256]}}
+        token_endpoint_auth_methods_supported: {type: array, items: {type: string, enum: [none]}}
+        revocation_endpoint_auth_methods_supported: {type: array, items: {type: string, enum: [none]}}
+        scopes_supported: {type: array, items: {type: string, enum: ['tickets:read', 'tickets:write']}}
+        authorization_response_iss_parameter_supported: {type: boolean, enum: [true]}
+    OAuthRegistrationRequest:
+      description: What an app says when it registers (RFC 7591). Members not listed are ignored.
+      type: object
+      required: [redirect_uris]
+      additionalProperties: true
+      properties:
+        redirect_uris:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: {type: string, maxLength: 2000}
+        client_name:
+          type: string
+          description: Shown to the person on the consent page, labelled as the name the app gave itself.
+        software_id: {type: string}
+        software_version: {type: string}
+    OAuthRegistrationResponse:
+      type: object
+      required: [client_id, client_id_issued_at, redirect_uris, grant_types, response_types, token_endpoint_auth_method]
+      properties:
+        client_id:
+          type: string
+          description: ghd_pc_ followed by 32 hexadecimal characters. Public, not a secret.
+        client_id_issued_at: {type: integer}
+        client_name: {type: string}
+        redirect_uris: {type: array, items: {type: string}}
+        grant_types: {type: array, items: {type: string, enum: [authorization_code, refresh_token]}}
+        response_types: {type: array, items: {type: string, enum: [code]}}
+        token_endpoint_auth_method: {type: string, enum: [none]}
+    OAuthConnectionTokenRequest:
+      description: >-
+        An authorization-code or refresh-token request, as a form. A secret in it (client_secret) is ignored.
+      type: object
+      required: [grant_type, client_id]
+      properties:
+        grant_type:
+          type: string
+          enum: [authorization_code, refresh_token]
+        client_id: {type: string}
+        code: {type: string, description: With authorization_code.}
+        code_verifier: {type: string, description: With authorization_code. 43 to 128 unreserved characters.}
+        redirect_uri: {type: string, description: With authorization_code; required only if the authorization request sent one, and the same value.}
+        refresh_token: {type: string, description: With refresh_token.}
+        scope: {type: string, description: With refresh_token. A subset of the connection's scopes.}
+        resource: {type: string, description: Must be this help desk's /mcp (the issuer, /mcp, /mcp/ or /mcp/sse are accepted).}
+    OAuthConnectionToken:
+      type: object
+      required: [access_token, token_type, expires_in, refresh_token, scope]
+      properties:
+        access_token: {type: string, description: 'ghd_at_ followed by 43 characters. Send it as Authorization: Bearer <token> to /mcp only.'}
+        token_type: {type: string, enum: [Bearer]}
+        expires_in: {type: integer, description: Whole seconds left, at most 3600 and never past the connection's expiry.}
+        refresh_token: {type: string, description: 'ghd_rt_ followed by 43 characters. Single use: every refresh returns a new one.'}
+        scope: {type: string, description: The scopes of the token, space-separated.}
+    OAuthRevokeRequest:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, description: An access or a refresh token.}
+        client_id: {type: string}
+        token_type_hint: {type: string, description: Ignored.}
     OAuthClient:
       description: >-
         An OAuth client as the list returns it. The secret hash is never returned,

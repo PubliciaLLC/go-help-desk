@@ -31,7 +31,7 @@ export interface User {
   /** The instance-wide per-file attachment limit in bytes (#673). Only on /me,
    *  not on the login response, so a client reads it after signing in. */
   attachment_max_bytes?: number
-  /** MCP connections (H6): whether the feature is on, and the address an app is
+  /** MCP connections: whether the feature is on, and the address an app is
    *  given to connect to. Only on /me for a session; absent from a server that
    *  predates it, which reads as off. */
   connections_enabled?: boolean
@@ -1049,7 +1049,7 @@ export interface KpiResponse {
   workload: KpiWorkload
 }
 
-// ── MCP connections: the consent page (H6) ───────────────────────────────────
+// ── MCP connections: the consent page ───────────────────────────────────
 // The consent handle names one pending authorisation request. It travels in the
 // JSON body of these three calls and never in a path (DESIGN, E14).
 
@@ -1104,7 +1104,7 @@ export interface ConnectRedirect {
   redirect_to: string
 }
 
-// ── MCP connections: lists and the administrator's view (H6) ─────────────────
+// ── MCP connections: lists and the administrator's view ─────────────────
 
 /** One connection as its owner reads it (`GET /me/connections`). Newest first. */
 export interface ConnectionView {

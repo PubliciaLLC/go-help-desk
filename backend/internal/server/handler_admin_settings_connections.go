@@ -10,7 +10,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 )
 
-// refuseConnectionSettings validates the two MCP connection settings (H6) in a
+// refuseConnectionSettings validates the two MCP connection settings in a
 // PATCH /admin/settings body, before anything is written. It answers and returns
 // true when it refuses.
 //

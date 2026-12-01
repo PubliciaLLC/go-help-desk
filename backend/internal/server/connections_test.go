@@ -353,7 +353,7 @@ func TestOAuthAllow(t *testing.T) {
 }
 
 // oauthLimitKey is also where the server notices it is probably behind a proxy
-// it was not told about (H6, R-12): OAuth requests arriving from a private or
+// it was not told about: OAuth requests arriving from a private or
 // loopback address while TRUSTED_PROXIES is empty and BASE_URL names a real
 // host. Every limit and pending-request cap is then keyed on the proxy's
 // address, so the security warning trusted_proxies_unset says so. A field on the

@@ -532,7 +532,7 @@ func (s *Service) StaffCanCreateAPIKeys(ctx context.Context) bool {
 }
 
 // MCPConnectionsEnabled returns whether people may connect AI assistants with
-// OAuth (H6). Absent is off: an upgraded install has no row, and a feature that
+// OAuth. Absent is off: an upgraded install has no row, and a feature that
 // hands out credentials must not start by itself. A row that is damaged or
 // cannot be read is off too. This is the setting alone; the server also needs a
 // usable BASE_URL and MCP itself on (Server.connectionsEffective).

@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Spinner } from '@/components/ui/spinner'
 
-// Admin -> Users -> a person -> Connected apps (H6). The same list the person
+// Admin -> Users -> a person -> Connected apps. The same list the person
 // sees on their Account page, with each app's software id and version and a
 // link to what the connection did, and Disconnect one / all.
 //

@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import type { AdminAuditEntry } from '@/api/types'
 
-// H6: the Audit Log knows the connection entities, says what each connection
+// The Audit Log knows the connection entities, says what each connection
 // entry is about, and names the door of what an assistant did.
 
 vi.mock('@tanstack/react-router', () => ({

@@ -227,7 +227,7 @@ type RemoveUserPasskeyRow struct {
 // leave the key gone and its sessions alive, or the other way round. The
 // sessions matter because one may carry MFAPassed from the key just removed.
 //
-// end_connections (H6): an ADMINISTRATOR removing another person's key is a
+// end_connections: an ADMINISTRATOR removing another person's key is a
 // recovery, like the MFA reset, so the person's MCP connections and unspent
 // approvals go in the same statement (only when a credential went: a key that
 // is not theirs ends nothing). The owner removing their own passes false and

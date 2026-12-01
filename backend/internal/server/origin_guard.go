@@ -80,7 +80,7 @@ type refusal struct {
 //
 // It is a value owned by Server, with its own memory of refusals, so there is
 // no package state. It covers /api/ (buildRouter, which also runs it for an
-// unrouted path, a 404 or a 405) and every route behind ProtectMCP. H6's
+// unrouted path, a 404 or a 405) and every route behind ProtectMCP. The OAuth
 // /oauth/* and /.well-known/* sit outside it by design: they read no cookie
 // and are called cross-origin by their clients.
 type originGuard struct {

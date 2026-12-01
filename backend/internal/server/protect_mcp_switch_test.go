@@ -140,8 +140,8 @@ func TestProtectMCP_OffIs404ForEveryCredential(t *testing.T) {
 			require.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"), "%s: security headers are on the refusal", where)
 
 			// What the refusal does not carry. A challenge tells an assistant where
-			// to authenticate to a surface that is off (H6 puts one next to this
-			// gate: outside it, it would answer first); a cookie is a credential
+			// to authenticate to a surface that is off (the connection challenge sits next to
+			// this gate: outside it, it would answer first); a cookie is a credential
 			// being handed out; a cache may keep an answer that is true only now.
 			require.Empty(t, resp.Header.Values("WWW-Authenticate"), "%s: no challenge while off", where)
 			require.Empty(t, resp.Header.Values("Set-Cookie"), "%s: no cookie", where)

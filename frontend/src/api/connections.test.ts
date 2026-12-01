@@ -14,7 +14,7 @@ import {
 import { changePassword } from './auth'
 import { revokeAllSessions } from './sessions'
 
-// The calls of the connected-apps screens (H6). The one that matters most is
+// The calls of the connected-apps screens. The one that matters most is
 // "Disconnect everyone from this app": the server reads an absent or empty
 // ?client= as "no app", which for DELETE /admin/connections is every
 // connection there is. The client must therefore never send it without a real

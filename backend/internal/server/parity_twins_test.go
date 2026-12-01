@@ -468,6 +468,10 @@ func twinCaller(c parityCaller) bool {
 	switch c.Kind {
 	case "none", "guest", "disabled_key", "demoted_key", "half_session":
 		return false
+	case "connection", "demoted_connection":
+		// REST answers a connection token 401, so there is no REST answer to hold the
+		// tool's to; the tool's own rows are the MCP matrix's.
+		return false
 	}
 	return true
 }

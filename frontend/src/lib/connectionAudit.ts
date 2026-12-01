@@ -1,6 +1,6 @@
 import { accessWords } from '@/lib/connections'
 
-// What an audit entry about a connection says (H6). The diff view lists only
+// What an audit entry about a connection says. The diff view lists only
 // keys that changed between two sides, and these entries have one side (an
 // approval has only "after", a revocation only "before"), so without this line
 // a row would not say which app or why. The keys are on the server's allow-list

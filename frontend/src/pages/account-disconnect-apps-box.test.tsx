@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import type { ConnectionView } from '@/api/types'
 
-// "Also disconnect connected apps" (H6): on Change password and on Sign out
+// "Also disconnect connected apps": on Change password and on Sign out
 // everywhere. Ticked to begin with, because the people who change a password or
 // end every session do it because something may be wrong, and the safe answer
 // is the default. Offered while connecting is on or the person holds an app

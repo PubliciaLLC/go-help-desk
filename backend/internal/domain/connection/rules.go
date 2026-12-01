@@ -1,4 +1,4 @@
-// Package connection is the domain of MCP connections (1.3.0, H6): a person
+// Package connection is the domain of MCP connections (1.3.0): a person
 // approves an AI assistant in the browser, and the assistant gets its own
 // short-lived, refreshable, revocable token that acts as that person on /mcp
 // only. See DESIGN.md, "MCP connections: OAuth authorization code with PKCE".

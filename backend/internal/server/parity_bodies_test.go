@@ -158,7 +158,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/guest/attachments#closed":  func(fx *parityFixture) parityBody { return parityFile("note.txt") },
 	"POST /api/v1/guest/attachments#expired": func(fx *parityFixture) parityBody { return parityFile("note.txt") },
 
-	// ---- MCP connections (H6): parity_connections_test.go
+	// ---- MCP connections: parity_connections_test.go
 	"POST /api/v1/connect/request": parityConnectHandle,
 	"POST /api/v1/connect/deny":    parityConnectHandle,
 	"POST /api/v1/connect/approve": parityConnectApprove,
@@ -682,7 +682,7 @@ func parityOfRouteClass(c parityCaller, key, profile string) bool {
 		return true
 	}
 	switch {
-	case c.ID == "half", c.Kind == "disabled_key", c.Kind == "demoted_key":
+	case c.ID == "half", parityNoRESTCredential(c):
 		return false
 	case c.Persona == capability.Anonymous || c.Persona == capability.Guest:
 		return parityCatalogue(route) && capability.GateOpen(profile, "guest_submission_enabled", c.Persona)

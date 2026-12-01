@@ -17,6 +17,7 @@
 // reads (scripts/screenshots.sh runs it between the extras seed and the extras
 // capture).
 import { request } from '@playwright/test'
+import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -687,6 +688,38 @@ async function history(admin, seed, U) {
 // counter and its alt text on the site says the number, so change both together.
 const LAPTOP_DESCRIPTION = 'A company laptop that is damaged, slow or will not start. Include the asset tag from the sticker underneath.'
 
+// One MCP connection of a person to an app, made the way a browser and an app make
+// it: the app registers, sends the person to /oauth/authorize, the person allows on
+// the consent page's routes, and the app trades the code for tokens. The person's
+// context holds the session, and the binding cookie the authorize answer sets. The
+// context must have a proof from the last 15 minutes (approve is a step-up route).
+// Nothing here is a secret: it is a made-up app on a screenshot instance.
+async function connectApp(ctx, role, name, scopes) {
+  const redirect = 'https://claude.ai/api/mcp/auth_callback'
+  const anon = await newContext()
+  const reg = await call(anon, 'POST', '/oauth/register', {
+    client_name: name, redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'], token_endpoint_auth_method: 'none',
+  }, 201)
+  const verifier = randomBytes(32).toString('base64url')
+  const challenge = createHash('sha256').update(verifier).digest('base64url')
+  const q = new URLSearchParams({
+    response_type: 'code', client_id: reg.client_id, redirect_uri: redirect, state: 'seed',
+    code_challenge: challenge, code_challenge_method: 'S256', scope: scopes.join(' '),
+  })
+  const res = await ctx.fetch(`/oauth/authorize?${q}`, { maxRedirects: 0 })
+  const handle = new URL(res.headers().location, BASE).searchParams.get('request')
+  if (res.status() !== 302 || !handle) throw new Error(`/oauth/authorize -> ${res.status()}: no consent page`)
+  await call(ctx, 'POST', '/api/v1/connect/request', { handle }, 200)
+  const done = await call(ctx, 'POST', '/api/v1/connect/approve', { handle, scopes, role, disconnect_older: false }, 200)
+  const code = new URL(done.redirect_to).searchParams.get('code')
+  const token = await anon.fetch('/oauth/token', {
+    method: 'POST',
+    form: { grant_type: 'authorization_code', code, client_id: reg.client_id, code_verifier: verifier, redirect_uri: redirect },
+  })
+  if (token.status() !== 200) throw new Error(`/oauth/token -> ${token.status()}`)
+}
+
 async function extras() {
   const mailDir = process.env.SHOTS_MAIL_DIR
   if (!mailDir) throw new Error('SHOTS_MAIL_DIR is required with --extras (the directory fake-smtp.mjs writes to)')
@@ -703,6 +736,16 @@ async function extras() {
   // staff_can_create_api_keys is a step-up setting (1.3.0).
   await reauth(admin)
   await call(admin, 'PATCH', '/api/v1/admin/settings', { staff_can_create_api_keys: true, guest_attachments_enabled: true }, 204)
+
+  // One MCP connection per role, for the Account page's Connected apps and the person's
+  // card in Admin (a requester with write, a staff member and an administrator read only,
+  // which is where the consent page starts them). Setup turned connections on.
+  const morgan = await login(P.morgan.email)
+  await connectApp(morgan, 'user', 'Claude', ['tickets:read', 'tickets:write'])
+  await reauth(jordan)
+  await connectApp(jordan, 'staff', 'Claude Code', ['tickets:read'])
+  await reauth(admin)
+  await connectApp(admin, 'admin', 'MCP Inspector', ['tickets:read'])
 
   // A category that was retired: archived, so the page shows its Restore button (shot 33).
   const cats = await call(admin, 'GET', '/api/v1/admin/categories', null, 200)

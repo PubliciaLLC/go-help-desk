@@ -461,7 +461,7 @@ func TestBearerAuth_NilLookup_RefusesRatherThanTrusts(t *testing.T) {
 	require.Nil(t, captured, "no lookup means no way to check revocation, so refuse")
 }
 
-// ── UXP-13: an explicit credential wins over the cookie ──────────────────────
+// ── an explicit credential wins over the cookie ──────────────────────
 
 // sessionSeen runs SessionAuth over a stored, fully signed-in session and
 // reports whether the handler saw an actor (the session's) for the given
@@ -542,7 +542,7 @@ func TestAPIKeyAuth_RequesterOwnedKeyAuthenticatesNobody(t *testing.T) {
 
 // The asymmetry is deliberate: a service user set to the user role is a
 // requester's integration (DESIGN, A credential's life follows its owner's),
-// so BearerAuth serves it, and a user-consented token (H6) acts at the owner's
+// so BearerAuth serves it, and a user-consented token acts at the owner's
 // current role.
 func TestBearerAuth_UserRoleServiceUserIsServed(t *testing.T) {
 	a := bearerActor(t, serviceUser(func(u *user.User) { u.Role = user.RoleUser }), nil)

@@ -54,7 +54,7 @@ WITH spent AS (
 ), ended AS (
     DELETE FROM sessions WHERE sessions.user_id IN (SELECT id FROM changed) RETURNING sessions.id
 ), connections AS (
-    -- MCP connections (H6): a reset by emailed link is a recovery, so whoever
+    -- MCP connections: a reset by emailed link is a recovery, so whoever
     -- held the account must not keep an assistant connected through it. See
     -- DisableUserUnlessLastAdmin in users.sql.
     DELETE FROM oauth_grants g USING changed WHERE g.user_id = changed.id RETURNING g.id

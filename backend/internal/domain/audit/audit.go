@@ -376,7 +376,7 @@ var shownKeys = map[string]bool{
 	// shows. (The key is icon_sha256, not icon_hash: a name containing "hash"
 	// would be shown as a redaction placeholder.)
 	"iconsha256": true, "iconsourcesize": true, "iconbackground": true, "iconversion": true,
-	// An MCP connection being approved or revoked (1.3.0, H6): the app's name as
+	// An MCP connection being approved or revoked (1.3.0): the app's name as
 	// it called itself (client_name, above), where the browser returns (the host
 	// of the redirect URI and whether it is a web address or an app on the
 	// person's computer), the scopes and owner (above) and why it ended (a fixed

@@ -8,7 +8,7 @@ import { Section, SettingRow, StepUpLock, Toggle } from '@/pages/admin/settings/
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 import { KIND_WORDS, SUGGESTED_ENTRIES, addEntry, classifyEntry } from '@/lib/redirectAllowList'
 
-// Authentication -> AI assistant connections (H6): whether people may connect an
+// Authentication -> AI assistant connections: whether people may connect an
 // assistant with their own account (OAuth, approved in the browser), and which
 // places an app may return to.
 //

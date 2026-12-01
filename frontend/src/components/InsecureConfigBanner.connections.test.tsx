@@ -4,7 +4,7 @@ import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { InsecureConfigBanner } from './InsecureConfigBanner'
 
-// H6: two warnings in GET /admin/security-warnings, both plain booleans that are
+// Two warnings in GET /admin/security-warnings, both plain booleans that are
 // always present. A server that predates them sends neither, and says nothing.
 
 function mockWarnings(extra: Record<string, unknown>) {

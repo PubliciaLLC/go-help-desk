@@ -237,7 +237,7 @@ describe('API keys on the account page', () => {
   })
 })
 
-// UXP-11. A key is a narrower credential than the person who owns it, and no
+// A key is a narrower credential than the person who owns it, and no
 // scope lifts that, so the person minting one is told before choosing scopes.
 describe('what a key cannot do', () => {
   it('is listed in the create form, above the scopes', async () => {
