@@ -456,7 +456,16 @@ type parityEnv struct {
 	// diskRows is every row that changed the attachments directory, and was put
 	// back: the rows whose effects a savepoint cannot take back (R.15 lists them).
 	diskRows []string
+	// minted is when the credentials were made. A session's proof of identity
+	// is fresh for auth.RecentAuthWindow and no longer (a proof dated ahead
+	// counts as now), so a run slower than that would read reauth_required
+	// where the row's answer belongs: savepointed stops it first, saying why.
+	minted time.Time
 }
+
+// parityProofLife is how long into a run the minted sessions' proofs are
+// still fresh, with a margin for the row in flight.
+const parityProofLife = auth.RecentAuthWindow - 30*time.Second
 
 // newParityEnv builds the harness, the fixture and the 49 credentials. It is the
 // one place the matrix pays for setup.
@@ -488,6 +497,7 @@ func newParityEnv(t *testing.T) (*parityEnv, func()) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e := &parityEnv{t: t, h: h, cred: map[string]func(*http.Request){}, owner: map[string]uuid.UUID{}}
 	e.fx = newParityFixture(t, h)
+	e.minted = time.Now()
 	for _, c := range parityCallers() {
 		e.cred[c.ID] = e.mint(c)
 	}
@@ -565,7 +575,9 @@ func (e *parityEnv) mint(c parityCaller) func(*http.Request) {
 	case "stale_session":
 		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: true, ProvedAt: staleProof()})
 	case "half_session":
-		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: false, PendingUntil: auth.PendingDeadline(time.Now(), true)})
+		// A day out, not auth.PendingDeadline's five minutes: the half-signed-in
+		// session must stay half signed in, not expire, for the whole run.
+		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: false, PendingUntil: time.Now().Add(24 * time.Hour)})
 	case "key":
 		return apiKey(e.keyFor(owner, c.Role, c.Scopes))
 	case "oauth":
@@ -663,6 +675,13 @@ func (e *parityEnv) send(c parityCaller, pr parityReq) parityResult {
 // half to every table.
 func (e *parityEnv) savepointed(fn func()) {
 	e.t.Helper()
+	if age := time.Since(e.minted); age > parityProofLife {
+		e.t.Fatalf("the matrix has run %s since its sessions were minted; a session's proof of identity "+
+			"is fresh for %s (auth.RecentAuthWindow), so the rows from here on would answer "+
+			"403 reauth_required instead of what they answer. The machine is too slow for one run, "+
+			"not a route that changed: rerun when it is less loaded, or run fewer tests with -run.",
+			age.Round(time.Second), auth.RecentAuthWindow)
+	}
 	start := time.Now()
 	e.exec("SAVEPOINT parity_row")
 	e.spent.Savepoint += time.Since(start)
