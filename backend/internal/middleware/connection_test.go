@@ -280,3 +280,13 @@ func TestConnectionToken_NoRESTAuthenticatorAcceptsIt(t *testing.T) {
 func TestTokenRejected_FalseWithoutConnectionAuth(t *testing.T) {
 	require.False(t, TokenRejected(httptest.NewRequest(http.MethodGet, "/mcp", nil)))
 }
+
+// "Not found" is the lookup's answer, whatever else it returned beside it: a
+// lookup that hands back a perfectly good token with found false is refused.
+func TestConnectionAuth_NotFoundIsARefusalWhateverElseCameBack(t *testing.T) {
+	lookup := func(context.Context, string) (ConnectionToken, bool, error) { return goodToken(), false, nil }
+	a, rejected, reached, _ := serveConnectionAuth(t, ConnectionAuth(lookup, always(true), testAudience, nil), bearer(rawAccess))
+	require.True(t, reached)
+	require.Nil(t, a)
+	require.True(t, rejected)
+}
