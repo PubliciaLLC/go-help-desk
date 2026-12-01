@@ -119,6 +119,11 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
   // users cannot sign in. Present only while that is true.
   const samlRequired = data?.saml_required_not_loaded
 
+  // H6. Plain booleans, always sent by a server that has them; an older one sends
+  // neither, which reads as fine.
+  const connectionsNeedHTTPS = data?.mcp_connections_need_https === true
+  const proxiesUnset = data?.trusted_proxies_unset === true
+
   const notices: Notice[] = []
   if (update) {
     const title = `Version ${update.latest} is available (you run ${update.current})`
@@ -483,6 +488,51 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
               Open Webhooks
             </a>{' '}
             to set a longer one. It keeps working until you do.
+          </p>
+        </>
+      ),
+    })
+  }
+  if (connectionsNeedHTTPS) {
+    const title = 'AI assistant connections are on, but BASE_URL cannot be used'
+    notices.push({
+      id: 'mcp-connections-need-https',
+      severity: 'failure',
+      signature: '',
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1">
+            An app is told to connect to the address in <code className={CODE}>BASE_URL</code>, which must be https (or
+            localhost, for development) with no path. It is not, so assistants cannot connect, and the connections
+            already made are refused until it is fixed. Set <code className={CODE}>BASE_URL</code> in{' '}
+            <code className={CODE}>docker/.env</code> and restart the server, or{' '}
+            <a className="font-medium underline" href="/admin/settings/authentication">
+              turn connections off under System → Authentication
+            </a>
+            .
+          </p>
+        </>
+      ),
+    })
+  }
+  if (proxiesUnset) {
+    const title = 'Connection requests all look like they come from one address'
+    notices.push({
+      id: 'trusted-proxies-unset',
+      severity: 'config',
+      signature: '',
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1">
+            Requests to the AI assistant sign-in addresses are arriving from a private address, and{' '}
+            <code className={CODE}>TRUSTED_PROXIES</code> is not set. Behind a reverse proxy that makes every visitor look
+            like the proxy, so the limits on registering, signing in and refreshing count everyone together: one
+            anonymous caller can use up the budget for all. Set <code className={CODE}>TRUSTED_PROXIES</code> to the
+            proxy&apos;s address in <code className={CODE}>docker/.env</code> and restart the server.
           </p>
         </>
       ),
