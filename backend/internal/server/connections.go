@@ -134,10 +134,12 @@ func loopbackHost(host string) bool {
 // The empty key, for an address that is not an IP address, is one bucket for
 // everyone it covers: that limits them together and never lets them past.
 //
-// It reads authmw.ClientAddr, the transport address, and never a forwarding
-// header, which a client chooses. Behind a reverse proxy that is the proxy's
-// address, so the limits become instance-wide; the trusted-proxy handling that
-// fixes that arrives with H1/H2's ClientAddress, which this should then call.
+// It reads authmw.ClientAddr: the address the ClientAddress middleware (installed
+// outermost on OAuthHandler) decided, which is the connecting address, or the
+// visitor behind a proxy listed in TRUSTED_PROXIES, and never a forwarding header
+// a client chose. Without TRUSTED_PROXIES behind a reverse proxy that is the
+// proxy's address, so the limits become instance-wide (LogConnectionsNotice says
+// so at startup).
 func oauthLimitKey(r *http.Request) string {
 	a, err := netip.ParseAddr(authmw.ClientAddr(r))
 	if err != nil {
@@ -199,17 +201,22 @@ func oauthError(w http.ResponseWriter, status int, code, desc string) {
 // they are effective (the switch is on and BASE_URL is usable); otherwise it
 // writes nothing.
 //
-// Until the request-policy package (H1/H2) lands, oauthLimitKey reads the
-// transport address, so behind a reverse proxy every OAuth rate limit and the
-// pending-request caps are keyed by the proxy's address and are instance-wide.
-// The line says so, so an operator who sees it knows what the limits count.
-// When H1/H2 lands the key honours TRUSTED_PROXIES and this line is reworded
-// (see the contract's "Rebase on H1/H2").
+// Every OAuth rate limit and the pending-request caps are keyed by the visitor's
+// address as ClientAddress decides it. With TRUSTED_PROXIES empty that is the
+// connecting address, which behind a reverse proxy is the proxy's, so the limits
+// are instance-wide; the line says so, so an operator who sees it knows what
+// the limits count and what to set. With proxies listed, the visitor is found
+// behind them and the line says that instead.
 func (s *Server) LogConnectionsNotice(ctx context.Context, log *slog.Logger) {
 	if !s.connectionsEffective(ctx) {
 		return
 	}
-	log.InfoContext(ctx, "MCP connections are on: their rate limits and pending-request caps are keyed by the connecting address, "+
-		"which behind a reverse proxy is the proxy's address, so they are shared by every user; "+
-		"TRUSTED_PROXIES is not honoured for them yet")
+	if len(s.cfg.TrustedProxies) == 0 {
+		log.InfoContext(ctx, "MCP connections are on: their rate limits and pending-request caps are keyed by the connecting address, "+
+			"which behind a reverse proxy is the proxy's address, so they are shared by every user; "+
+			"set TRUSTED_PROXIES to your proxies so each visitor is counted by their own address")
+		return
+	}
+	log.InfoContext(ctx, "MCP connections are on: their rate limits and pending-request caps are keyed by the visitor's address, "+
+		"found through the proxies listed in TRUSTED_PROXIES")
 }

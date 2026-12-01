@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
@@ -454,11 +456,13 @@ func TestAuthorize_ScopeOmittedMeansBoth(t *testing.T) {
 
 // --- the startup notice ----------------------------------------------------------
 
-// Until the request-policy package lands, every OAuth limit and pending cap is
-// keyed by the transport address, which behind a proxy is the proxy's. Say so
-// when connections are on, once, at startup; say nothing when they are off.
+// Every OAuth limit and pending cap is keyed by the visitor's address as
+// ClientAddress decides it. With no TRUSTED_PROXIES that is the connecting
+// address, which behind a proxy is the proxy's: say so when connections are on,
+// once, at startup. With proxies listed the visitor is found behind them: say
+// that instead. Say nothing when connections are off.
 func TestConnectionsStartupNotice(t *testing.T) {
-	t.Run("on", func(t *testing.T) {
+	t.Run("on, no trusted proxies", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
 		connectionsOn(t, h)
@@ -469,6 +473,22 @@ func TestConnectionsStartupNotice(t *testing.T) {
 		require.Contains(t, out, "MCP connections are on")
 		require.Contains(t, out, "address")
 		require.Contains(t, out, "TRUSTED_PROXIES")
+		require.Contains(t, out, "the proxy's address", "without TRUSTED_PROXIES the limits collapse onto the proxy")
+	})
+	t.Run("on, trusted proxies listed", func(t *testing.T) {
+		h, cleanup := newHarnessCfg(t, 0, "", func(c *config.Config) {
+			c.TrustedProxies = config.PrefixList{netip.MustParsePrefix("10.0.0.1/32")}
+		})
+		defer cleanup()
+		connectionsOn(t, h)
+		var logs bytes.Buffer
+		h.srv.LogConnectionsNotice(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)))
+		out := logs.String()
+		require.Equal(t, 1, strings.Count(out, "\n"), "one line: %s", out)
+		require.Contains(t, out, "MCP connections are on")
+		require.Contains(t, out, "TRUSTED_PROXIES")
+		require.NotContains(t, out, "the proxy's address", "the limits honour TRUSTED_PROXIES: nothing collapses")
+		require.NotContains(t, out, "not honoured")
 	})
 	t.Run("off", func(t *testing.T) {
 		h, cleanup := newHarness(t)
