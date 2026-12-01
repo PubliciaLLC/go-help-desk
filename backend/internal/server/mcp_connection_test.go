@@ -5,10 +5,13 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -156,4 +159,250 @@ func TestConnectionAuth_EveryRefusalIsTheSame401(t *testing.T) {
 			require.Equal(t, anonBody, body, "the body does not say which refusal it was")
 		})
 	}
+}
+
+// ---- the challenge ---------------------------------------------------------
+
+const prmBase = "http://localhost:8080/.well-known/oauth-protected-resource"
+
+func challengeFor(suffix string, rejected bool) string {
+	e := ""
+	if rejected {
+		e = `error="invalid_token", `
+	}
+	return `Bearer ` + e + `resource_metadata="` + prmBase + suffix + `", scope="tickets:read tickets:write"`
+}
+
+// Every 401 from an MCP path says where to sign in, and the document it names
+// follows the path the request came to (E17).
+func TestMCP401_ChallengeFollowsPath(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	connectionsOn(t, h)
+	base := serveMCP(t, h)
+
+	paths := []struct {
+		method, path, suffix string
+	}{
+		{http.MethodPost, "/mcp", "/mcp"},
+		{http.MethodPost, "/mcp/", "/mcp/"},
+		{http.MethodGet, "/mcp/sse", "/mcp/sse"},
+		{http.MethodPost, "/mcp/message?sessionId=x", "/mcp/sse"},
+		{http.MethodDelete, "/mcp", "/mcp"},
+		{http.MethodPost, "/mcp/other", "/mcp"},
+	}
+	creds := []struct {
+		name     string
+		set      func(*http.Request)
+		rejected bool
+	}{
+		{"nobody", func(*http.Request) {}, false},
+		{"a connection token nobody issued", func(r *http.Request) { r.Header.Set("Authorization", "Bearer ghd_at_"+strings.Repeat("A", 43)) }, true},
+		{"a refresh token as a bearer", func(r *http.Request) { r.Header.Set("Authorization", "Bearer ghd_rt_"+strings.Repeat("A", 43)) }, true},
+		{"an API key that is not one", func(r *http.Request) { r.Header.Set("Authorization", "ApiKey nope") }, false},
+		{"a bearer that is not ours", func(r *http.Request) { r.Header.Set("Authorization", "Bearer nope") }, false},
+	}
+	for _, c := range creds {
+		for _, p := range paths {
+			t.Run(c.name+" "+p.method+" "+p.path, func(t *testing.T) {
+				resp := switchRequest(t, base, p.method, p.path, c.set)
+				require.Equal(t, http.StatusUnauthorized, resp.StatusCode, readBody(t, resp))
+				require.Equal(t, []string{challengeFor(p.suffix, c.rejected)}, resp.Header.Values("WWW-Authenticate"))
+			})
+		}
+	}
+
+	t.Run("it is built from BASE_URL, never from the Host header", func(t *testing.T) {
+		resp := switchRequest(t, base, http.MethodPost, "/mcp", func(r *http.Request) { r.Host = "evil.example" })
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		require.Equal(t, []string{challengeFor("/mcp", false)}, resp.Header.Values("WWW-Authenticate"))
+	})
+
+	t.Run("a good token has no challenge and is served", func(t *testing.T) {
+		tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+		resp := switchRequest(t, base, http.MethodPost, "/mcp", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok.Access) })
+		require.Equal(t, http.StatusOK, resp.StatusCode, readBody(t, resp))
+		require.Empty(t, resp.Header.Values("WWW-Authenticate"))
+	})
+
+	t.Run("a refusal that is not a 401 has none", func(t *testing.T) {
+		// Signed in, but owing a password change: the chain says 403.
+		resp := switchRequest(t, base, http.MethodPost, "/mcp", func(r *http.Request) {
+			r.Header.Set("Cookie", h.sessionCookieFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true, MustChangePassword: true}))
+		})
+		require.Equal(t, http.StatusForbidden, resp.StatusCode, readBody(t, resp))
+		require.Empty(t, resp.Header.Values("WWW-Authenticate"))
+	})
+
+	t.Run("a session is served with none", func(t *testing.T) {
+		resp := switchRequest(t, base, http.MethodPost, "/mcp", func(r *http.Request) {
+			r.Header.Set("Cookie", h.sessionCookieFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true}))
+		})
+		require.Equal(t, http.StatusOK, resp.StatusCode, readBody(t, resp))
+		require.Empty(t, resp.Header.Values("WWW-Authenticate"))
+	})
+}
+
+// While connections are not effective there is nowhere to send an assistant:
+// the 401 carries no challenge, whatever the credential, and a connection that
+// exists is refused.
+func TestMCP401_NoChallengeWhileConnectionsAreOff(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	base := serveMCP(t, h)
+
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMCPConnectionsEnabled, false))
+	for _, set := range []func(*http.Request){
+		func(*http.Request) {},
+		func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok.Access) },
+		func(r *http.Request) { r.Header.Set("Authorization", "Bearer ghd_at_"+strings.Repeat("A", 43)) },
+	} {
+		resp := switchRequest(t, base, http.MethodPost, "/mcp", set)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, readBody(t, resp))
+		require.Empty(t, resp.Header.Values("WWW-Authenticate"))
+	}
+}
+
+// ---- off -------------------------------------------------------------------
+
+// The switch (mcp_enabled) is in front of the connection token and of the
+// challenge: off, a connection token of any kind meets the same plain 404 as a
+// caller with no credential, with no challenge and nothing said about it.
+func TestProtectMCP_OffIsPlain404ForConnectionTokens(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	base := serveMCP(t, h)
+
+	good := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	expired := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	execSQL(t, h, `UPDATE oauth_tokens SET expires_at = now() - interval '1 minute' WHERE grant_id = $1 AND kind = 'access'`, expired.GrantID)
+	revoked := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	require.NoError(t, h.connections.RevokeOne(ctx, h.userID, h.userID, revoked.GrantID, "owner"))
+	foreign := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	execSQL(t, h, `UPDATE oauth_grants SET resource = 'https://other.example/mcp' WHERE id = $1`, foreign.GrantID)
+	unused := mintConnection(t, h, h.userID, user.RoleUser, rw...) // not presented while on
+	execSQL(t, h, `UPDATE oauth_grants SET last_used_at = now() - interval '1 hour' WHERE id = $1`, unused.GrantID)
+
+	tokens := map[string]string{
+		"a good token":        good.Access,
+		"an expired token":    expired.Access,
+		"a revoked token":     revoked.Access,
+		"another audience":    foreign.Access,
+		"a token nobody made": "ghd_at_" + strings.Repeat("A", 43),
+		"a refresh token":     good.Refresh,
+		"a never-used token":  unused.Access,
+	}
+	// While on, the good one is served and the rest are refused: these are real.
+	// (The never-used one is left alone: it shows below that off looks at nothing.)
+	require.Equal(t, http.StatusOK, mcpStatus(t, h, good.Access))
+	for name, tok := range tokens {
+		if name != "a good token" && name != "a never-used token" {
+			require.Equal(t, http.StatusUnauthorized, mcpStatus(t, h, tok), name)
+		}
+	}
+
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMCPEnabled, false))
+
+	var want string
+	for _, rt := range mcpRoutes {
+		resp := switchRequest(t, base, rt.method, rt.path, func(*http.Request) {})
+		if rt.method != http.MethodHead {
+			want = readBody(t, resp)
+		}
+		require.Equal(t, http.StatusNotFound, resp.StatusCode)
+	}
+	for name, tok := range tokens {
+		for _, rt := range mcpRoutes {
+			where := name + " " + rt.method + " " + rt.path
+			resp := switchRequest(t, base, rt.method, rt.path, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) })
+			body := readBody(t, resp)
+			require.Equal(t, http.StatusNotFound, resp.StatusCode, "%s: %s", where, body)
+			require.Empty(t, resp.Header.Values("WWW-Authenticate"), "%s: no challenge while off", where)
+			require.Empty(t, resp.Header.Values("Set-Cookie"), where)
+			require.Equal(t, "no-store", resp.Header.Get("Cache-Control"), where)
+			if rt.method != http.MethodHead {
+				require.Equal(t, want, body, "%s: the body is the one a caller with no credential gets", where)
+			}
+		}
+	}
+	grants, err := h.connections.ListForUser(ctx, h.userID)
+	require.NoError(t, err)
+	for _, g := range grants {
+		if g.ID == unused.GrantID {
+			require.NotNil(t, g.LastUsedAt)
+			require.True(t, g.LastUsedAt.Before(time.Now().Add(-30*time.Minute)),
+				"off, a token is not looked at, so the connection is not marked used")
+		}
+	}
+
+	t.Run("on again, the connection is as it was", func(t *testing.T) {
+		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMCPEnabled, true))
+		require.Equal(t, http.StatusOK, mcpStatus(t, h, good.Access))
+		require.Equal(t, http.StatusUnauthorized, mcpStatus(t, h, expired.Access))
+	})
+}
+
+// A setting that cannot be read is the server's fault whatever came with the
+// request: a connection token does not turn it into a 401 (or a way in).
+func TestProtectMCP_AnUnreadableSwitchIs500ForConnectionTokens(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	require.NoError(t, h.adminSvc.SetString(context.Background(), admin.KeyMCPEnabled, "perhaps"))
+
+	for _, bearerToken := range []string{tok.Access, "ghd_at_" + strings.Repeat("A", 43)} {
+		resp := switchRequest(t, serveMCP(t, h), http.MethodPost, "/mcp", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearerToken) })
+		require.Equal(t, http.StatusInternalServerError, resp.StatusCode, readBody(t, resp))
+		require.Empty(t, resp.Header.Values("WWW-Authenticate"))
+	}
+}
+
+// Only the connections switch is off (MCP is on): tokens are refused and the
+// other credentials are untouched; the connection is kept.
+func TestFeatureOff_TokensRefused(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	require.Equal(t, http.StatusOK, mcpStatus(t, h, tok.Access))
+
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMCPConnectionsEnabled, false))
+	require.Equal(t, http.StatusUnauthorized, mcpStatus(t, h, tok.Access), "refused while the switch is off")
+	resp := switchRequest(t, serveMCP(t, h), http.MethodPost, "/mcp", func(r *http.Request) { r.Header.Set("Authorization", "ApiKey "+h.apiKey) })
+	require.Equal(t, http.StatusOK, resp.StatusCode, "an API key is not a connection")
+
+	gs, err := h.connections.ListForUser(ctx, h.userID)
+	require.NoError(t, err)
+	require.Len(t, gs, 1, "the connection is kept")
+
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMCPConnectionsEnabled, true))
+	require.Equal(t, http.StatusOK, mcpStatus(t, h, tok.Access), "switched back on, it works again")
+}
+
+// Use is recorded on the connection (last_used_at), and only when it is stale.
+func TestConnectionAuth_MarksTheConnectionUsed(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	lastUsed := func() time.Time {
+		gs, err := h.connections.ListForUser(ctx, h.userID)
+		require.NoError(t, err)
+		require.Len(t, gs, 1)
+		require.NotNil(t, gs[0].LastUsedAt)
+		return *gs[0].LastUsedAt
+	}
+
+	execSQL(t, h, `UPDATE oauth_grants SET last_used_at = now() - interval '1 hour' WHERE id = $1`, tok.GrantID)
+	stale := lastUsed()
+	require.Equal(t, http.StatusOK, mcpStatus(t, h, tok.Access))
+	require.True(t, lastUsed().After(stale.Add(30*time.Minute)), "a stale connection is marked used by the request")
+
+	execSQL(t, h, `UPDATE oauth_grants SET last_used_at = now() - interval '1 minute' WHERE id = $1`, tok.GrantID)
+	recent := lastUsed()
+	require.Equal(t, http.StatusOK, mcpStatus(t, h, tok.Access))
+	require.True(t, lastUsed().Equal(recent), "a recent one is left alone: no write per request")
 }
