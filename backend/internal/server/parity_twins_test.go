@@ -418,17 +418,17 @@ var twinAllows = []twinAllow{
 // allowance can name, and how the matrix holds it instead (or why it holds none).
 var twinHandled = map[string]string{
 	"get_ticket/include_replies":         "by construction: the tool without replies is held to REST's ticket and custom fields, and the tool with them to the ticket, /replies, /links and /custom-fields together (a part REST refuses must be absent from the tool's answer)",
-	"list_tickets/default scope":         "TestParityTwins_ListTicketsDefaultScope: the tool's default list is REST's scope=visible, and REST's own default (mine) is a different list; the twin of a call is REST asked for scope=visible",
+	"list_tickets/default scope":         "TestParityTwins_ToolAndRESTTwinAgree/ListTicketsDefaultScope: the tool's default list is REST's scope=visible, and REST's own default (mine) is a different list; the twin of a call is REST asked for scope=visible",
 	"list_tickets/paging":                "TestListPaging_SurfaceMaxima and TestListPaging_SameRefusalsOnBothSurfaces (205 tickets: REST 100/200, MCP 20/100); the fixture has too few tickets to page",
 	"list_tickets/reply_match":           "list_tickets#reply_search: both surfaces are asked the same reply search and the rows are compared by value",
 	"list_attachments/reputation":        "NOT EXERCISED: the fixture's attachment has no reputation on either side (the harness has no lookup service), so REST's value is null too; the difference cannot show here",
-	"list_categories/include_inactive":   "exercised: list_categories (no include_inactive) is held to REST's tree less its retired entries, and the retired entries have to be there to be cut (TestParityTwins_TheNarrowingsAreThere)",
+	"list_categories/include_inactive":   "exercised: list_categories (no include_inactive) is held to REST's tree less its retired entries, and the retired entries have to be there to be cut (TestParityTwins_ToolAndRESTTwinAgree/TheNarrowingsAreThere)",
 	"list_categories/shape":              "by construction: REST's three levels are walked into the tool's nested tree and both are reduced to id and active",
-	"list_ticket_fields/shape":           "by construction: REST's assignments are reduced to the tool's fields (id, name, field_type, required, max_length, level), those hidden from the new-ticket form or deactivated cut, and the cut has to be there (TestParityTwins_TheNarrowingsAreThere)",
+	"list_ticket_fields/shape":           "by construction: REST's assignments are reduced to the tool's fields (id, name, field_type, required, max_length, level), those hidden from the new-ticket form or deactivated cut, and the cut has to be there (TestParityTwins_ToolAndRESTTwinAgree/TheNarrowingsAreThere)",
 	"assign_ticket/refusal order":        twinOrderWhy,
 	"add_reply/refusal order":            twinOrderWhy,
 	"update_ticket_status/refusal order": twinOrderWhy,
-	"update_ticket_status/refusal words": "TestParityTwins_TheWordsOfUpdateTicketStatus: the decision is the same and the words of POST /close and /reopen differ from the tool's generic sentence, as declared",
+	"update_ticket_status/refusal words": "TestParityTwins_ToolAndRESTTwinAgree/TheWordsOfUpdateTicketStatus: the decision is the same and the words of POST /close and /reopen differ from the tool's generic sentence, as declared",
 }
 
 // twinOrderWhy is how the refusal order is held: compare accepts exactly the one pair of
@@ -648,6 +648,14 @@ func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
 			t.Errorf("the declared difference %s/%q (%s) excused nothing: take it out, or the difference is gone", a.Tool, a.What, a.Path)
 		}
 	}
+
+	// The three that look at a few rows each run on this environment: each was a test
+	// of its own and so built its own (the harness, the fixture and 44 credentials: a
+	// second of a race run apiece, to send a handful of requests). None leaves anything
+	// behind: they send inside savepoints, and the profiles above are put back.
+	t.Run("TheNarrowingsAreThere", func(t *testing.T) { twinNarrowingsAreThere(t, e) })
+	t.Run("ListTicketsDefaultScope", func(t *testing.T) { twinListTicketsDefaultScope(t, e) })
+	t.Run("TheWordsOfUpdateTicketStatus", func(t *testing.T) { twinWordsOfUpdateTicketStatus(t, e) })
 }
 
 // ---- The accounting of what the Twins declare -------------------------------------
@@ -708,9 +716,7 @@ func twinExtras(e *parityEnv, fn func()) {
 	fn()
 }
 
-func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
-	e, cleanup := newParityEnv(t)
-	defer cleanup()
+func twinNarrowingsAreThere(t *testing.T, e *parityEnv) {
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 
 	// include_inactive: REST gives staff and the administrator the retired entries
@@ -750,9 +756,7 @@ func TestParityTwins_TheNarrowingsAreThere(t *testing.T) {
 	require.NotContains(t, req.Keys, "reply_match")
 }
 
-func TestParityTwins_ListTicketsDefaultScope(t *testing.T) {
-	e, cleanup := newParityEnv(t)
-	defer cleanup()
+func twinListTicketsDefaultScope(t *testing.T, e *parityEnv) {
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 	staff := parityCallerOrPanic("staff")
 	k, _ := mcpKeyByKey("list_tickets")
@@ -783,11 +787,10 @@ func twinIDs(t *testing.T, raw []byte) map[string]bool {
 	return out
 }
 
-// TestParityTwins_TheWordsOfUpdateTicketStatus: the tool and POST /close refuse the
-// same callers, in different words (declared, "refusal words").
-func TestParityTwins_TheWordsOfUpdateTicketStatus(t *testing.T) {
-	e, cleanup := newParityEnv(t)
-	defer cleanup()
+// twinWordsOfUpdateTicketStatus (a subtest of TestParityTwins_ToolAndRESTTwinAgree):
+// the tool and POST /close refuse the same callers, in different words (declared,
+// "refusal words").
+func twinWordsOfUpdateTicketStatus(t *testing.T, e *parityEnv) {
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 	k, _ := mcpKeyByKey("update_ticket_status#closed")
 	for _, id := range []string{"staff", "req"} {

@@ -147,6 +147,24 @@ var Exceptions = concat(
 	each404("POST /api/v1/guest/attachments#closed", TicketAttach, "guest_attachments_enabled"),
 	each404("POST /api/v1/guest/attachments#expired", TicketAttach, "guest_attachments_enabled"),
 
+	// ---- The consent page's routes answer 404 unavailable, with their own code, for
+	// every caller while connections are off (the switch, or an allow-list that
+	// cannot be read), and not the 403 forbidden of a closed gate: the page is a
+	// public one, and its three answers are the ones DESIGN lists.
+	eachUnavailable("POST /api/v1/connect/request", MCPConnectRequest),
+	eachUnavailable("POST /api/v1/connect/deny", MCPConnectRequest),
+	eachUnavailable("POST /api/v1/connect/approve", MCPConnect),
+	// ...and approving asks for a fresh proof before the handler reads the switch
+	// (RequireRecentAuth is the route's middleware), so a stale session is asked to
+	// confirm it is them whether or not connections are on.
+	[]Exception{{Route: "POST /api/v1/connect/approve", Cap: MCPConnect, Persona: EveryPersona, Answer: "403:reauth_required",
+		When: Condition{Gates: []GateState{{"mcp_connections_enabled", false}}},
+		Why:  "RequireRecentAuth is a middleware of the route and answers a stale session before the handler reads the switch: while connections are off a stale session is asked to confirm it is them, not told unavailable"}},
+	// The two public routes refuse a key or an OAuth client in the handler, after the
+	// switch: a public route has no cell that says "a session, not a key".
+	machineRefused("POST /api/v1/connect/request"),
+	machineRefused("POST /api/v1/connect/deny"),
+
 	// ---- The catalogue: a caller with no session is refused 401 while guest
 	// submission is off (requireSignedInOrGuestsEnabled), and a level the caller
 	// may not see is the empty answer, 200 (#711), never a refusal.
@@ -211,6 +229,22 @@ func each404(route string, c Cap, gate string) []Exception {
 	return []Exception{{Route: route, Cap: c, Persona: EveryPersona, Answer: "404:not_found",
 		When: Condition{Gates: []GateState{{gate, false}}},
 		Why:  "every /guest route answers 404 not_found while its gate is closed, whatever the caller and whatever the token, so that a closed instance advertises nothing (#424)"}}
+}
+
+// eachUnavailable is the consent page's closed gate: 404 unavailable for every caller.
+func eachUnavailable(route string, c Cap) []Exception {
+	return []Exception{{Route: route, Cap: c, Persona: EveryPersona, Answer: "404:unavailable",
+		When: Condition{Gates: []GateState{{"mcp_connections_enabled", false}}},
+		Why:  "the consent page's routes answer 404 unavailable while mcp_connections_enabled is off (or the redirect allow-list cannot be read), for every caller and before anything else is looked at, so a closed instance tells nobody what it holds (handler_connect.go connectOpen)"}}
+}
+
+// machineRefused is a key's or an OAuth client's answer on a consent route that is public
+// in the router's terms: 403 session_required, once connections are on.
+func machineRefused(route string) []Exception {
+	return each(Exception{Route: route, Cap: MCPConnectRequest, Machine: true, Answer: "403:session_required",
+		When: Condition{Gates: []GateState{{"mcp_connections_enabled", true}}},
+		Why:  "the route reads no credential, so the router lets a key through; the handler refuses a key or an OAuth client, whose connection would not be a person's (handler_connect.go connectOpen), and the cell of a public route cannot say so"},
+		Requester, Staff, Admin)
 }
 
 func concat(lists ...[]Exception) []Exception {

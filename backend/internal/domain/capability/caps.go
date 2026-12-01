@@ -105,6 +105,17 @@ const (
 	MCPUse       Cap = "mcp.use"
 	MCPToolsList Cap = "mcp.tools.list"
 
+	// MCP connections (H6): the consent page's own routes, a person's connected apps
+	// and the administrator's view of every one. MCPConnectRequest is the page's
+	// first and last questions (read a request, cancel it), which an error request
+	// answers without a sign-in; MCPConnect is approving, which needs a session.
+	// Both are gated on mcp_connections_enabled, which sits beside mcp_enabled so
+	// that every Rule keeps one Gate.
+	MCPConnectRequest  Cap = "mcp.connect.request"
+	MCPConnect         Cap = "mcp.connect"
+	AccountConnections Cap = "account.connections"
+	AdminConnections   Cap = "admin.connections"
+
 	// Routes the first table of DESIGN's capability section has no row for (H-a).
 	PublicSite       Cap = "public.site"
 	SetupStatus      Cap = "setup.status"

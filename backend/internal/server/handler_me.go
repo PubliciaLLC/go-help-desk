@@ -56,6 +56,13 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		v.ReauthMethods = nil
 		v.ReauthSSO = ""
 		v.NeedsBackupFactor = false
+	} else {
+		// MCP connections (H6): for the Account page, which a key has none of.
+		on := s.connectionsEffective(r.Context())
+		v.ConnectionsEnabled = &on
+		if on {
+			v.MCPURL = s.connections.Issuer() + "/mcp"
+		}
 	}
 	JSON(w, http.StatusOK, v)
 }
@@ -107,6 +114,14 @@ type meUser struct {
 	// whether Items is visible to them (users_show_items). Always present, so a client can tell
 	// false from an old server. Not on the public /site, which anyone can read.
 	CanChooseItem bool `json:"can_choose_item"`
+	// ConnectionsEnabled is whether people may connect AI assistants right now
+	// (H6): the switch is on, BASE_URL can be an issuer and MCP is on. Sessions
+	// only, so a client can tell false from an old server (absent). The Account
+	// page shows Connected apps while it is true, or while the list is not empty.
+	ConnectionsEnabled *bool `json:"connections_enabled,omitempty"`
+	// MCPURL is the address a person gives an assistant, present while
+	// connections are on: the issuer's /mcp, which is what a token is issued for.
+	MCPURL string `json:"mcp_url,omitempty"`
 }
 
 // switchState is one email switch as it applies to this person: whether they

@@ -587,11 +587,13 @@ func (r *rpRun) sessionRows(t *testing.T) {
 			unreachable = append(unreachable, row.Key)
 		}
 	}
-	// Twenty today (5 under users:write, 15 under settings:write): covered by the
+	// Twenty-two today (7 under users:write, 15 under settings:write): covered by the
 	// check's own rp:users_write and rp:settings_write callers. The number is pinned,
-	// because a twenty-first row is a route somebody put behind a scope no key can
-	// hold, and a Logf on a passing test is read by nobody.
-	require.Len(t, unreachable, 20, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
+	// because a twenty-third row is a route somebody put behind a scope no key can
+	// hold, and a Logf on a passing test is read by nobody. H6's two (the delete of
+	// a person's connections and of one of them) are the same case as the delete of
+	// a person's passkey: under /admin/users, whose write scope no key is offered.
+	require.Len(t, unreachable, 22, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
 	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
 }
 
@@ -769,7 +771,8 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 }
 
 // The step-up classes, spelt out. They are written here from DESIGN ("Fresh proof for
-// actions that make credentials" and "Settings": seventeen routes always ask, three
+// actions that make credentials" and "Settings": twenty-one routes always ask (the seventeen of
+// H1/H2 and H6's four: approving a connection and the administrator's three deletes of them), three
 // ask for some bodies, twenty-seven settings need a fresh proof) and not read from
 // routePolicy or admin.StepUpKeys(): a list read from the table it holds the table
 // to agrees with it whatever the table says (R.21, M31: a setting demoted to a
@@ -777,16 +780,20 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 var (
 	parityStepUpAlways = []string{
 		"POST /api/v1/admin/api-keys",
+		"DELETE /api/v1/admin/connections",
 		"PUT /api/v1/admin/email-templates/{name}",
 		"POST /api/v1/admin/oauth-clients",
 		"POST /api/v1/admin/oauth-clients/{id}/rotate-secret",
 		"PUT /api/v1/admin/oidc",
 		"PUT /api/v1/admin/saml",
 		"POST /api/v1/admin/users",
+		"DELETE /api/v1/admin/users/{id}/connections",
+		"DELETE /api/v1/admin/users/{id}/connections/{grantId}",
 		"DELETE /api/v1/admin/users/{id}/passkeys/{credId}",
 		"POST /api/v1/admin/users/{id}/password",
 		"POST /api/v1/admin/webhooks",
 		"POST /api/v1/admin/webhooks/{id}/reapprove",
+		"POST /api/v1/connect/approve",
 		"POST /api/v1/me/api-keys",
 		"POST /api/v1/me/mfa/enroll",
 		"POST /api/v1/me/mfa/enroll/confirm",
@@ -816,9 +823,9 @@ var (
 )
 
 // stepUp: routePolicy's step-up marks held to a session whose proof is twenty
-// minutes old (admin_stale): it is told 403 reauth_required on the 17 routes that
+// minutes old (admin_stale): it is told 403 reauth_required on the 21 routes that
 // always ask and on the bodies of the 3 that ask for some, and by no other row; a
-// fresh session (admin) is never told it. The 17, the 3 and the 27 settings are the
+// fresh session (admin) is never told it. The 21, the 3 and the 27 settings are the
 // literal lists above, and the rows of routePolicy and the settings policy are held
 // to them as well as the behaviour.
 func (r *rpRun) stepUp(t *testing.T) {
@@ -836,7 +843,7 @@ func (r *rpRun) stepUp(t *testing.T) {
 	wantAlways, wantConditional := append([]string(nil), parityStepUpAlways...), append([]string(nil), parityStepUpConditional...)
 	sort.Strings(wantAlways)
 	sort.Strings(wantConditional)
-	require.Equal(t, wantAlways, always, "the routes routePolicy says always ask for a fresh proof are not DESIGN's seventeen")
+	require.Equal(t, wantAlways, always, "the routes routePolicy says always ask for a fresh proof are not DESIGN's twenty-one")
 	require.Equal(t, wantConditional, conditional, "the routes routePolicy says ask for a fresh proof for some bodies are not DESIGN's three")
 	wantSettings := append([]string(nil), parityStepUpSettings...)
 	sort.Strings(wantSettings)
