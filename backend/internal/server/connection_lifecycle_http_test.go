@@ -226,3 +226,35 @@ func TestSignOutEverywhere_DisconnectAppsBox(t *testing.T) {
 		require.True(t, h.accessWorks(t, access))
 	})
 }
+
+// The emailed "forgot password" link is a recovery too: whoever held the account
+// must not keep an assistant connected through the owner getting back in.
+func TestForgotPasswordReset_DeletesConnections(t *testing.T) {
+	h, cleanup := harnessWithEmail(t)
+	defer cleanup()
+	access := h.connectFor(t, h.staffID, user.RoleStaff)
+	bystander := h.connectFor(t, h.adminID, user.RoleAdmin)
+
+	status, body := forgot(t, h, "staff@test.local")
+	require.Equal(t, http.StatusAccepted, status, body)
+	res, body := resetPassword(t, h, h.resetMail.latest(t).token, "a-brand-new-password")
+	require.Equal(t, http.StatusNoContent, res.StatusCode, body)
+
+	require.Zero(t, h.connectionCount(t, h.staffID))
+	require.False(t, h.accessWorks(t, access))
+	require.True(t, h.accessWorks(t, bystander), "somebody else's connection is nobody's business here")
+	require.Equal(t, []any{"password_reset"}, h.connectionsRevokedEntries(t, h.staffID))
+}
+
+// A link that does not work (used already) changes nothing and takes nothing.
+func TestForgotPasswordReset_ARefusedLinkKeepsTheConnections(t *testing.T) {
+	h, cleanup := harnessWithEmail(t)
+	defer cleanup()
+	access := h.connectFor(t, h.staffID, user.RoleStaff)
+
+	res, _ := resetPassword(t, h, "not-a-real-link", "a-brand-new-password")
+	require.GreaterOrEqual(t, res.StatusCode, 400)
+
+	require.True(t, h.accessWorks(t, access))
+	require.Empty(t, h.connectionsRevokedEntries(t, h.staffID))
+}

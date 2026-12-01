@@ -12,9 +12,11 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/connectionstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/passwordresetstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/passwordreset"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
@@ -25,31 +27,34 @@ import (
 
 type lifecycleOp struct {
 	name string
-	do   func(svc *user.Service, store *userstore.Store, u user.User, actor uuid.UUID) error
+	do   func(e *lifecycleEnv, u user.User, actor uuid.UUID) error
 }
 
 // every change that must end an account's connections, as the server runs it.
 var lifecycleOps = []lifecycleOp{
-	{"role change", func(svc *user.Service, _ *userstore.Store, u user.User, a uuid.UUID) error {
-		return svc.SetRole(context.Background(), u.ID, user.RoleUser, &a)
+	{"role change", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
+		return e.svc.SetRole(context.Background(), u.ID, user.RoleUser, &a)
 	}},
-	{"disable", func(svc *user.Service, _ *userstore.Store, u user.User, a uuid.UUID) error {
-		return svc.Disable(context.Background(), u.ID, &a)
+	{"disable", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
+		return e.svc.Disable(context.Background(), u.ID, &a)
 	}},
-	{"delete", func(svc *user.Service, _ *userstore.Store, u user.User, a uuid.UUID) error {
-		return svc.SoftDelete(context.Background(), u.ID, &a)
+	{"delete", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
+		return e.svc.SoftDelete(context.Background(), u.ID, &a)
 	}},
-	{"password reset", func(svc *user.Service, _ *userstore.Store, u user.User, a uuid.UUID) error {
-		return svc.AdminSetPassword(context.Background(), u.ID, "a-new-long-passphrase", &a)
+	{"password reset", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
+		return e.svc.AdminSetPassword(context.Background(), u.ID, "a-new-long-passphrase", &a)
 	}},
-	{"MFA reset", func(svc *user.Service, _ *userstore.Store, u user.User, a uuid.UUID) error {
-		return svc.ResetMFA(context.Background(), u.ID, &a)
+	{"MFA reset", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
+		return e.svc.ResetMFA(context.Background(), u.ID, &a)
 	}},
-	{"unlock", func(_ *user.Service, st *userstore.Store, u user.User, _ uuid.UUID) error {
-		return st.Unlock(context.Background(), u.ID, "$2a$04$unlockedpasswordhashunlockedpasswordhashunlockedpassw")
+	{"unlock", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
+		return e.store.Unlock(context.Background(), u.ID, "$2a$04$unlockedpasswordhashunlockedpasswordhashunlockedpassw")
 	}},
-	{"own password change", func(svc *user.Service, _ *userstore.Store, u user.User, _ uuid.UUID) error {
-		return svc.SetPassword(context.Background(), u.ID, "an-owner-chosen-passphrase", true)
+	{"own password change", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
+		return e.svc.SetPassword(context.Background(), u.ID, "an-owner-chosen-passphrase", true)
+	}},
+	{"emailed-link password reset", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
+		return e.emailedReset(u)
 	}},
 }
 
@@ -57,7 +62,21 @@ type lifecycleEnv struct {
 	db    *testutil.DB
 	store *userstore.Store
 	svc   *user.Service
+	reset *passwordreset.Service
 	admin uuid.UUID
+}
+
+// emailedReset is the "forgot password" flow from the link on: a link is issued
+// for the account and spent with a new password.
+func (e *lifecycleEnv) emailedReset(u user.User) error {
+	raw, hash, err := auth.GenerateToken()
+	if err != nil {
+		return err
+	}
+	if err := passwordresetstore.NewWithDB(e.db.Queries, e.db.SQL).Issue(context.Background(), u.ID, hash, time.Hour); err != nil {
+		return err
+	}
+	return e.reset.Reset(context.Background(), raw, "a-brand-new-passphrase")
 }
 
 func newLifecycleEnv(t *testing.T) *lifecycleEnv {
@@ -70,6 +89,8 @@ func newLifecycleEnv(t *testing.T) *lifecycleEnv {
 		svc: user.NewService(store, auth.KeyCeiling, user.WithAuditStore(auditstore.New(db.Queries)), user.WithBcryptCost(4)),
 	}
 	// Two administrators, so no change here is the last-administrator refusal.
+	e.reset = passwordreset.NewService(passwordresetstore.NewWithDB(db.Queries, db.SQL), e.svc, nil, nil,
+		auditstore.New(db.Queries), nil, "https://help.example", nil)
 	e.admin = seedAdmin(t, store)
 	seedAdmin(t, store)
 	return e
@@ -79,7 +100,7 @@ func (e *lifecycleEnv) person(t *testing.T) user.User {
 	t.Helper()
 	u := user.User{
 		ID: uuid.New(), Email: "life-" + uuid.NewString() + "@test.local", DisplayName: "Life",
-		Role: user.RoleStaff, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+		PasswordHash: "$2a$04$seededpasswordhashseededpasswordhashseededpasswordha", Role: user.RoleStaff, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
 	require.NoError(t, e.store.Create(context.Background(), u))
 	return u
@@ -113,7 +134,7 @@ func TestLifecycle_AuditFailureUndoesTheChange(t *testing.T) {
 			app, clientID := seedApp(t, ctx, e.db.SQL)
 			seedConnection(t, ctx, e.db.SQL, target.ID, app, clientID)
 
-			require.Error(t, op.do(e.svc, e.store, target, e.admin), "the entry could not be written, so the change fails")
+			require.Error(t, op.do(e, target, e.admin), "the entry could not be written, so the change fails")
 
 			require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, e.held(t, target.ID), "the connection is as it was")
 			var role string
@@ -148,7 +169,7 @@ func TestLifecycle_EntryDoesNotOutliveAFailedCommit(t *testing.T) {
 			app, clientID := seedApp(t, ctx, e.db.SQL)
 			seedConnection(t, ctx, e.db.SQL, target.ID, app, clientID)
 
-			require.Error(t, op.do(e.svc, e.store, target, e.admin))
+			require.Error(t, op.do(e, target, e.admin))
 
 			require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, e.held(t, target.ID))
 			var n int
@@ -156,6 +177,27 @@ func TestLifecycle_EntryDoesNotOutliveAFailedCommit(t *testing.T) {
 			require.Zero(t, n, "no entry for a change that did not happen")
 		})
 	}
+}
+
+// A link for an account that cannot take it (disabled after the mail went out)
+// is spent all the same, and its connections stay as they are: the statement
+// deletes the link and changes nothing else, and that has to COMMIT. A runner
+// that rolled back on "no row" would give the link back.
+func TestLifecycle_EmailedLinkForADisabledAccountIsSpentAndTouchesNothing(t *testing.T) {
+	e := newLifecycleEnv(t)
+	ctx := context.Background()
+	target := e.person(t)
+	app, clientID := seedApp(t, ctx, e.db.SQL)
+	seedConnection(t, ctx, e.db.SQL, target.ID, app, clientID)
+	_, err := e.db.SQL.ExecContext(ctx, `UPDATE users SET disabled = true WHERE id = $1`, target.ID)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, e.emailedReset(target), passwordreset.ErrTokenInvalid)
+
+	var links int
+	require.NoError(t, e.db.SQL.QueryRow(`SELECT count(*) FROM password_reset_tokens WHERE user_id = $1`, target.ID).Scan(&links))
+	require.Zero(t, links, "the link is spent")
+	require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, e.held(t, target.ID))
 }
 
 // waitForLockWait returns once some backend of this database is waiting on a
@@ -195,7 +237,7 @@ func TestLifecycle_SweepsAnApprovalThatWasInFlight(t *testing.T) {
 			require.NoError(t, approval.QueryRowContext(ctx, `SELECT id, role FROM users WHERE id = $1 FOR NO KEY UPDATE`, target.ID).Scan(&id, &role))
 
 			done := make(chan error, 1)
-			go func() { done <- op.do(e.svc, e.store, target, e.admin) }()
+			go func() { done <- op.do(e, target, e.admin) }()
 			waitForLockWait(t, e.db.SQL)
 
 			seedConnection(t, ctx, approval, target.ID, app, clientID)
@@ -273,7 +315,7 @@ func TestLifecycle_ConcurrentWithATokenSpend(t *testing.T) {
 					)
 					together(
 						func() { pair, out, spendE = sp.spend(c) },
-						func() { opE = op.do(e.svc, e.store, target, e.admin) },
+						func() { opE = op.do(e, target, e.admin) },
 					)
 
 					require.NoError(t, spendE, "round %d: the token request did not fail", round)

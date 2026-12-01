@@ -386,7 +386,7 @@ func run() error {
 	// "Forgot password" queues its request on the same outbox channel as signup
 	// verification; the send-time step is the server's (SendPasswordReset), wired
 	// below once it exists. The link's host is BASE_URL, never the request's.
-	passwordResetSvc := passwordreset.NewService(passwordresetstore.New(q), userSvc, emailDisp, dispatcher, auStore,
+	passwordResetSvc := passwordreset.NewService(passwordresetstore.NewWithDB(q, sqlDB), userSvc, emailDisp, dispatcher, auStore,
 		adminSvc.SAMLEnabled, cfg.BaseURL, slog.Default())
 
 	// ── Plugin registry ───────────────────────────────────────────────────────

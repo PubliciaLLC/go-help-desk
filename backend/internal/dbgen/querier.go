@@ -1318,7 +1318,7 @@ type Querier interface {
 	//
 	// Also clears must_change_password: this is the account holder choosing a
 	// password, which is what that flag is waiting for (#497).
-	RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (uuid.UUID, error)
+	RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (RedeemPasswordResetTokenRow, error)
 	// Gives back one attempt TakeRateLimit counted, for a caller that spent before
 	// the work and found the work did not happen. Only inside the window the attempt
 	// was counted in: if the window has since ended and another begun, giving one

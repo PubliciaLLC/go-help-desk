@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/passwordresetstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -102,6 +104,16 @@ func seedConnection(t *testing.T, ctx context.Context, ex execer, owner, app uui
 		hex64("handle"+c.grant.String()), hex64("binding"+c.grant.String()), app, c.redirect,
 		base64.RawURLEncoding.EncodeToString(challenge[:]), owner, c.grant, connection.HashSecret(c.code))
 	return c
+}
+
+// redeemLink issues the account a "forgot password" link and spends it, through
+// the store the server uses, on the fixture's transaction.
+func (f *keyFixture) redeemLink(id uuid.UUID) (uuid.UUID, error) {
+	_, hash, err := auth.GenerateToken()
+	require.NoError(f.t, err)
+	st := passwordresetstore.New(dbgen.New(f.tx))
+	require.NoError(f.t, st.Issue(f.ctx, id, hash, time.Hour))
+	return st.Redeem(f.ctx, hash, "$2a$04$redeemedpasswordhashredeemedpasswordhashredeemedpas")
 }
 
 func (f *keyFixture) app() (uuid.UUID, string) {
@@ -191,6 +203,10 @@ func TestLifecycle_DeletesConnectionsAndPendingCodes(t *testing.T) {
 		}},
 		{"clear MFA (deprecated)", "mfa_reset", false, func(f *keyFixture, u user.User) error {
 			return f.store.ClearMFA(f.ctx, u.ID)
+		}},
+		{"emailed-link password reset", "password_reset", false, func(f *keyFixture, u user.User) error {
+			_, err := f.redeemLink(u.ID)
+			return err
 		}},
 	}
 	for _, tc := range cases {
@@ -343,6 +359,13 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 		}},
 		{"ClearFactors", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
 			r, err := q.ClearFactors(ctx, id)
+			return r.ConnectionsRevoked, err
+		}},
+		{"RedeemPasswordResetToken", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
+			_, hash, err := auth.GenerateToken()
+			require.NoError(t, err)
+			require.NoError(t, q.IssuePasswordResetToken(ctx, dbgen.IssuePasswordResetTokenParams{UserID: id, TokenHash: hash, TtlSeconds: 3600}))
+			r, err := q.RedeemPasswordResetToken(ctx, dbgen.RedeemPasswordResetTokenParams{TokenHash: hash, PasswordHash: "$2a$04$x"})
 			return r.ConnectionsRevoked, err
 		}},
 		{"SetUserPasswordHash with the box ticked", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
