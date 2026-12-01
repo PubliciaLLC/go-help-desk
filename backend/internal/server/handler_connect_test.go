@@ -867,12 +867,34 @@ func TestConsent_NeverLogsAHandleOrABindingValue(t *testing.T) {
 }
 
 // The consent handle is never in an API path: it would land in the request log.
+// The pending answer always carries client_name, empty for an app that gave no
+// name: it is how the page tells a pending answer from an error request's.
+func TestConsent_AnAppWithNoNameStillSendsClientName(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	connectionsOn(t, h)
+	app, _, err := h.connections.Register(context.Background(), connection.RegistrationInput{RedirectURIs: []string{"https://app.example/cb"}})
+	require.NoError(t, err)
+	handle, binding := h.startRequest(t, app)
+
+	rr := h.browserCall(t, connectRequestPath, map[string]any{"handle": handle}, h.session(t, asReporter), binding)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	got := decodeBody[map[string]any](t, rr)
+	name, present := got["client_name"]
+	require.True(t, present, "client_name is always sent for a pending request")
+	require.Equal(t, "", name)
+	require.NotContains(t, got, "error")
+}
+
 func TestConsent_HandleNeverInAPath(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
 	var seen []string
 	require.NoError(t, chi.Walk(h.srv.RouterForTest(), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		// No route anywhere takes a handle in its path: a forgotten /{handle}
+		// elsewhere would log it too.
+		require.NotContains(t, route, "{handle}", "%s %s", method, route)
 		if strings.HasPrefix(route, "/api/v1/connect/") {
 			seen = append(seen, method+" "+route)
 			require.NotContains(t, route, "{", "%s %s: the consent routes take no path parameter at all", method, route)

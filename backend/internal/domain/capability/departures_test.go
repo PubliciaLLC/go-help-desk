@@ -70,7 +70,7 @@ var knownDepartures = []departure{
 	{route: "POST /api/v1/connect/request", cap: capability.MCPConnectRequest, answer: "404:unavailable", evidence: "server/handler_connect.go connectOpen"},
 	{route: "POST /api/v1/connect/deny", cap: capability.MCPConnectRequest, answer: "404:unavailable", evidence: "server/handler_connect.go connectOpen"},
 	{route: "POST /api/v1/connect/approve", cap: capability.MCPConnect, answer: "404:unavailable", evidence: "server/handler_connect.go connectOpen"},
-	{route: "POST /api/v1/connect/approve", cap: capability.MCPConnect, answer: "403:reauth_required", evidence: "middleware/auth.go RequireRecentAuth"},
+	{route: "POST /api/v1/connect/approve", cap: capability.MCPConnect, answer: "403:reauth_required", who: []capability.Persona{P.Req, P.CC, P.Staff, P.Admin}, evidence: "middleware/auth.go RequireRecentAuth"},
 	{route: "POST /api/v1/connect/request", cap: capability.MCPConnectRequest, answer: "403:session_required", who: []capability.Persona{P.Req, P.Staff, P.Admin}, machine: true, evidence: "server/handler_connect.go connectOpen"},
 	{route: "POST /api/v1/connect/deny", cap: capability.MCPConnectRequest, answer: "403:session_required", who: []capability.Persona{P.Req, P.Staff, P.Admin}, machine: true, evidence: "server/handler_connect.go connectOpen"},
 	{route: "POST /api/v1/auth/signup", cap: capability.AuthSignUp, answer: "403:signup_disabled", who: []capability.Persona{P.Anon, P.Guest, P.Req, P.CC, P.Staff, P.Admin}, evidence: "server/handler_signup.go signup_disabled"},

@@ -16,7 +16,7 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// The consent page's three routes (H6, DESIGN "The consent page"). An app has
+// The consent page's three routes (DESIGN "The consent page"). An app has
 // sent a person's browser to /connect?request=<handle>; the page asks the help
 // desk what the request is (request), and the person allows it (approve) or
 // cancels it (deny).
@@ -26,13 +26,16 @@ import (
 // browser that started the request holds (oauth_authorize.go sets it), so a link
 // forwarded to somebody else is useless. Neither is ever logged.
 //
-// All three answer 404 "unavailable" while connections are off or the redirect
-// allow-list cannot be read, before anything else is looked at, whatever the
-// caller holds. A key or an OAuth client is refused after that: it is not the
-// person at the browser. Approve is also behind the session-only chain of
-// routes.go (role, machine, second factor, fresh proof); request and deny are
-// public routes whose answers depend on the row, which is why they check what
-// they need in here and not in the router.
+// Request and deny answer 404 "unavailable" while connections are off or the
+// redirect allow-list cannot be read, before anything else is looked at,
+// whatever the caller holds; a key or an OAuth client is refused after that (it
+// is not the person at the browser), and then each address's budget is taken.
+// They are public routes whose answers depend on the row, which is why they
+// check what they need in here and not in the router. Approve is behind the
+// session-only chain of routes.go (role, machine, second factor, fresh proof),
+// which answers first: a caller the chain refuses hears the chain's answer
+// (401, 403 session_required, mfa_required, reauth_required), whatever the
+// switch, and only a caller it lets through is told unavailable.
 
 // connectHandleBody is the body of request and deny.
 type connectHandleBody struct {

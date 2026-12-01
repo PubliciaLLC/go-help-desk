@@ -156,10 +156,13 @@ var Exceptions = concat(
 	eachUnavailable("POST /api/v1/connect/approve", MCPConnect),
 	// ...and approving asks for a fresh proof before the handler reads the switch
 	// (RequireRecentAuth is the route's middleware), so a stale session is asked to
-	// confirm it is them whether or not connections are on.
-	[]Exception{{Route: "POST /api/v1/connect/approve", Cap: MCPConnect, Persona: EveryPersona, Answer: "403:reauth_required",
+	// confirm it is them whether or not connections are on. Only a session of one
+	// of the three roles reaches it: RequireRole answers anonymous and guest
+	// callers 401 first.
+	each(Exception{Route: "POST /api/v1/connect/approve", Cap: MCPConnect, Answer: "403:reauth_required",
 		When: Condition{Gates: []GateState{{"mcp_connections_enabled", false}}},
-		Why:  "RequireRecentAuth is a middleware of the route and answers a stale session before the handler reads the switch: while connections are off a stale session is asked to confirm it is them, not told unavailable"}},
+		Why:  "RequireRecentAuth is a middleware of the route and answers a stale session before the handler reads the switch: while connections are off a stale session is asked to confirm it is them, not told unavailable"},
+		Requester, CC, Staff, Admin),
 	// The two public routes refuse a key or an OAuth client in the handler, after the
 	// switch: a public route has no cell that says "a session, not a key".
 	machineRefused("POST /api/v1/connect/request"),

@@ -9,7 +9,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
-// The three capabilities of MCP connections (H6) and what each says to each
+// The four capabilities of MCP connections and what each says to each
 // persona. The matrix reads the same cells; these pin them where a person can
 // read them.
 
