@@ -178,10 +178,12 @@ func TestAdminPasswordReset_SessionsAndKeysGoEvenIfTheRequestWasCancelled(t *tes
 	require.Zero(t, h.keyCount(t, h.staffID), "and the keys revoked, although the request context was cancelled")
 }
 
-// If the password was reset and the sessions could not be ended, the answer
-// says that, and says the keys were not revoked either when they were asked
-// for. A generic internal_error would read as "the reset did not happen".
-func TestAdminPasswordReset_AFailedSessionEndIsNotReportedAsAFailedReset(t *testing.T) {
+// The password and the end of the account's sessions are one statement now
+// (AdminSetPassword ends them with the connections, so nothing can be connected
+// from one of them afterwards). A failure ending the sessions therefore undoes
+// the reset: the answer is a plain failure and never claims the password was
+// reset. It used to be "reset, but sessions NOT ended", from a second statement.
+func TestAdminPasswordReset_AFailedSessionEndFailsTheWholeReset(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	admin := h.session(t, asAdmin)
@@ -196,13 +198,13 @@ func TestAdminPasswordReset_AFailedSessionEndIsNotReportedAsAFailedReset(t *test
 
 	code, b := h.resetPassword(t, admin, h.staffID, map[string]any{"new_password": "a-brand-new-password"})
 	require.Equal(t, http.StatusInternalServerError, code, "body: %s", b)
-	require.Equal(t, "sessions_not_ended", errCode(t, b))
-	require.Contains(t, string(b), "The password was reset, but existing sessions were NOT ended.")
-	require.NotContains(t, string(b), "API keys")
+	require.Equal(t, "internal_error", errCode(t, b))
+	require.NotContains(t, string(b), "was reset")
 }
 
-// The same, when keys were asked to go too: the answer says neither happened.
-func TestAdminPasswordReset_AFailedSessionEndSaysTheKeysWereNotRevokedEither(t *testing.T) {
+// The same when keys were asked to go too: nothing of it happened, and the
+// answer does not say otherwise.
+func TestAdminPasswordReset_AFailedSessionEndRevokesNoKeysEither(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	admin := h.session(t, asAdmin)
@@ -218,6 +220,6 @@ func TestAdminPasswordReset_AFailedSessionEndSaysTheKeysWereNotRevokedEither(t *
 	code, b := h.resetPassword(t, admin, h.staffID,
 		map[string]any{"new_password": "a-brand-new-password", "revoke_api_keys": true})
 	require.Equal(t, http.StatusInternalServerError, code, "body: %s", b)
-	require.Equal(t, "sessions_not_ended", errCode(t, b))
-	require.Contains(t, string(b), "The password was reset, but existing sessions were NOT ended and API keys were NOT revoked.")
+	require.Equal(t, "internal_error", errCode(t, b))
+	require.NotContains(t, string(b), "was reset")
 }

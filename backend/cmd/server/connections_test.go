@@ -14,10 +14,11 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// The console's two recovery commands end the account's MCP connections (H6):
+// The console's two recovery commands end the account's MCP connections:
 // whoever held the account must not keep an assistant connected through the
-// owner's recovery. They run in the command's own transaction, with the
-// connections_revoked entry beside the command's own.
+// owner's recovery. Each runs the change, the sweep and the connections_revoked
+// entry in one transaction: unlock in the command's own (it holds the unlock
+// too), reset-factors in the store's (userstore.NewWithDB).
 
 // connectionOf gives owner one connection with an access token.
 func connectionOf(t *testing.T, db *sql.DB, owner uuid.UUID) {
@@ -33,8 +34,8 @@ func connectionOf(t *testing.T, db *sql.DB, owner uuid.UUID) {
 		{`INSERT INTO oauth_public_clients (id, client_id, metadata_hash, client_name, redirect_uris)
 			VALUES ($1::uuid, 'ghd_pc_' || replace($1::text, '-', ''), $2, 'App', ARRAY['https://app.example/cb'])`,
 			[]any{app.String(), connection.HashSecret(app.String())}},
-		{`INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, expires_at)
-			VALUES ($1, $2, $3, ARRAY['tickets:read'], 'https://help.example/mcp', now() + interval '90 days')`, []any{grant, owner, app}},
+		{`INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, redirect_uri, expires_at)
+			VALUES ($1, $2, $3, ARRAY['tickets:read'], 'https://help.example/mcp', 'https://app.example/cb', now() + interval '90 days')`, []any{grant, owner, app}},
 		{`INSERT INTO oauth_tokens (token_hash, grant_id, kind, scopes, expires_at)
 			VALUES ($1, $2, 'access', ARRAY['tickets:read'], now() + interval '1 hour')`, []any{hash, grant}},
 	} {
@@ -96,4 +97,34 @@ func TestResetFactors_EndsTheAccountsConnections(t *testing.T) {
 		}
 	}
 	require.Equal(t, []any{"mfa_reset"}, reasons)
+}
+
+// The entry and the change are one transaction for reset-factors too: when the
+// connections_revoked entry cannot be written, the command fails and nothing
+// has changed: the factors, the sessions and the connection are as they were.
+// Run with a store that had no database handle, the statement, the sweep and
+// the entry were three autocommits, and a completed recovery was reported as a
+// failure with no entry of it at all.
+func TestResetFactors_AnEntryThatCannotBeWrittenChangesNothing(t *testing.T) {
+	f := newUnlockFixture(t)
+	ctx := context.Background()
+	u, sid := f.lockedOutAdmin(t)
+	connectionOf(t, f.sqlDB, u.ID)
+	_, err := f.sqlDB.ExecContext(ctx, `
+		CREATE FUNCTION refuse_connection_entry() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'audit refused'; END $$;
+		CREATE TRIGGER refuse_connection_entry BEFORE INSERT ON audit_log
+		FOR EACH ROW WHEN (NEW.action = 'connections_revoked') EXECUTE FUNCTION refuse_connection_entry();`)
+	require.NoError(t, err)
+
+	require.Error(t, resetFactors(ctx, u.Email))
+
+	require.Equal(t, 1, connectionsHeldBy(t, f.sqlDB, u.ID), "the connection is as it was")
+	require.Equal(t, 1, f.sessionRows(t, sid), "and the session")
+	after, err := f.users.GetByID(ctx, u.ID)
+	require.NoError(t, err)
+	require.True(t, after.MFAEnabled, "and the factors")
+	var passkeys int
+	require.NoError(t, f.sqlDB.QueryRow(`SELECT count(*) FROM webauthn_credentials WHERE user_id = $1`, u.ID).Scan(&passkeys))
+	require.Equal(t, 1, passkeys)
 }

@@ -26,7 +26,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// The consent page's three routes (H6, DESIGN "The consent page"): the person
+// The consent page's three routes (DESIGN "The consent page"): the person
 // is sent here by an app, reads what is asked and allows or cancels it. The
 // browser holds a binding cookie that only the browser which started the
 // request has; the handle is in the body, never in a path.
@@ -158,7 +158,7 @@ func (h *harness) seedGrant(t *testing.T, app connection.Client, userID uuid.UUI
 		scopes = connection.Grantable()
 	}
 	_, err := h.connections.Approve(context.Background(), connection.ApproveInput{
-		Handle: handle, Binding: binding, UserID: userID, ShownRole: role, Scopes: scopes,
+		Handle: handle, Binding: binding, UserID: userID, SessionID: h.liveSession(t, userID), ShownRole: role, Scopes: scopes,
 	})
 	require.NoError(t, err)
 }
@@ -297,7 +297,7 @@ func TestConsent_ApproveRedirectsToTheShownOrigin(t *testing.T) {
 	require.Equal(t, 1, h.grantCount(t, h.userID))
 }
 
-// E13 reversed: an app's error is never redirected by the help desk; the page
+// an app's error is never redirected by the help desk; the page
 // is given the link and the person clicks it. It needs no sign-in, only the
 // browser the request came from, and reading it dismisses nothing.
 func TestConsent_ErrorRequestShowsReturnLinkWithoutSession(t *testing.T) {
@@ -328,8 +328,12 @@ func TestConsent_ErrorRequestShowsReturnLinkWithoutSession(t *testing.T) {
 	requireRefusal(t, h.browserCall(t, connectRequestPath, map[string]any{"handle": handle}, "", ""), http.StatusForbidden, "request_other_browser")
 
 	// An error request is never approved, and denying it is not how it ends:
-	// deny answers access_denied, which is not the app's error.
+	// deny would answer access_denied, which is not the app's error, so it
+	// refuses it as it refuses a request it does not know, and leaves it be.
 	requireRefusal(t, h.browserCall(t, connectApprovePath, approveBody(handle, user.RoleUser), h.session(t, asReporter), binding), http.StatusNotFound, "request_not_found")
+	requireRefusal(t, h.browserCall(t, connectDenyPath, map[string]any{"handle": handle}, "", binding), http.StatusNotFound, "request_not_found")
+	rr := h.browserCall(t, connectRequestPath, map[string]any{"handle": handle}, "", binding)
+	require.Equal(t, http.StatusOK, rr.Code, "the error request is still there to be read: %s", rr.Body.String())
 }
 
 func TestConsent_PendingNeedsASession(t *testing.T) {
@@ -772,6 +776,28 @@ func TestConsent_AllowListReadAgainAtApproval(t *testing.T) {
 	require.Zero(t, h.grantCount(t, h.userID))
 }
 
+// A request made before an administrator narrowed the allow-list sends no click
+// to the address the list now refuses: not the error request's return link and
+// not a cancel. Each answers 403 redirect_not_allowed, with no address in it.
+func TestConsent_AllowListReadAgainAtDenyAndAtTheReturnLink(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	connectionsOn(t, h)
+	app := h.newApp(t, "Claude", "https://app.example/cb")
+	pending, pendingBinding := h.startRequest(t, app)
+	failed, failedBinding := h.startRequest(t, app, "response_type", "token")
+
+	_, err := h.tx.Exec(`INSERT INTO settings (key, value) VALUES ($1, '["other.example"]') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, admin.KeyMCPConnectionRedirectHosts)
+	require.NoError(t, err)
+
+	rr := h.browserCall(t, connectRequestPath, map[string]any{"handle": failed}, "", failedBinding)
+	requireRefusal(t, rr, http.StatusForbidden, "redirect_not_allowed")
+	require.NotContains(t, rr.Body.String(), "app.example")
+	rr = h.browserCall(t, connectDenyPath, map[string]any{"handle": pending}, "", pendingBinding)
+	requireRefusal(t, rr, http.StatusForbidden, "redirect_not_allowed")
+	require.NotContains(t, rr.Body.String(), "app.example")
+}
+
 // The binding cookie has done its work once the person has answered: both
 // answers expire it (the same name, Path and Secure, Max-Age=0).
 func TestConsent_AnswersExpireTheBindingCookie(t *testing.T) {
@@ -841,12 +867,34 @@ func TestConsent_NeverLogsAHandleOrABindingValue(t *testing.T) {
 }
 
 // The consent handle is never in an API path: it would land in the request log.
+// The pending answer always carries client_name, empty for an app that gave no
+// name: it is how the page tells a pending answer from an error request's.
+func TestConsent_AnAppWithNoNameStillSendsClientName(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	connectionsOn(t, h)
+	app, _, err := h.connections.Register(context.Background(), connection.RegistrationInput{RedirectURIs: []string{"https://app.example/cb"}})
+	require.NoError(t, err)
+	handle, binding := h.startRequest(t, app)
+
+	rr := h.browserCall(t, connectRequestPath, map[string]any{"handle": handle}, h.session(t, asReporter), binding)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	got := decodeBody[map[string]any](t, rr)
+	name, present := got["client_name"]
+	require.True(t, present, "client_name is always sent for a pending request")
+	require.Equal(t, "", name)
+	require.NotContains(t, got, "error")
+}
+
 func TestConsent_HandleNeverInAPath(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
 	var seen []string
 	require.NoError(t, chi.Walk(h.srv.RouterForTest(), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		// No route anywhere takes a handle in its path: a forgotten /{handle}
+		// elsewhere would log it too.
+		require.NotContains(t, route, "{handle}", "%s %s", method, route)
 		if strings.HasPrefix(route, "/api/v1/connect/") {
 			seen = append(seen, method+" "+route)
 			require.NotContains(t, route, "{", "%s %s: the consent routes take no path parameter at all", method, route)

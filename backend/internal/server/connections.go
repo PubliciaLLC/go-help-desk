@@ -18,7 +18,7 @@ import (
 )
 
 // This file is what every OAuth endpoint under /oauth and /.well-known shares
-// (H6, MCP connections): the connection service, the five rate limits, the
+// (MCP connections): the connection service, the five rate limits, the
 // question "are connections on right now", and the OAuth-shaped error. The
 // endpoints themselves are in oauth_*.go.
 
@@ -43,9 +43,14 @@ const (
 	oauthRegisterAddrPerHour = 200
 	oauthAuthorizePerMinute  = 60
 	oauthRevokePerMinute     = 600
+	// connectPagePerMinute is per address, for the consent page's two public
+	// routes together (request and deny). The page sends one of each, so a
+	// person never meets it; something trying handles does.
+	connectPagePerMinute = 60
 )
 
-// buildOAuthLimiters makes the five limiters, counting in the shared store.
+// buildOAuthLimiters makes the OAuth endpoints' five limiters and the consent
+// page's one, counting in the shared store.
 // New calls it after the options, because the store is one of them.
 //
 // Each endpoint has a bucket of its own (the limiter name keeps the keys
@@ -58,6 +63,7 @@ func (s *Server) buildOAuthLimiters() {
 	s.oauthAuthorizeLimiter = ratelimit.New(s.rateStore, "oauth-authorize", oauthAuthorizePerMinute, time.Minute)
 	s.oauthTokenLimiter = ratelimit.New(s.rateStore, "oauth-token", s.cfg.OAuthRateLimitPerMinute, time.Minute)
 	s.oauthRevokeLimiter = ratelimit.New(s.rateStore, "oauth-revoke", oauthRevokePerMinute, time.Minute)
+	s.connectPageLimiter = ratelimit.New(s.rateStore, "connect-page", connectPagePerMinute, time.Minute)
 }
 
 // connectionsEffective reports whether connections are on right now: the
@@ -170,7 +176,7 @@ func (s *Server) oauthLimitKey(r *http.Request) string {
 // that an OAuth request came from a private or loopback address while no
 // TRUSTED_PROXIES are listed and BASE_URL names a real host: the shape of a
 // reverse proxy nobody told the server about, in which case every OAuth limit
-// and pending-request cap counts the proxy and not the visitor (R-12). A
+// and pending-request cap counts the proxy and not the visitor. A
 // per-process flag that stays set until restart; a field on the Server, so there
 // is no global state, and one write is enough, so it is a plain atomic.
 func (s *Server) noteUnlistedProxy(a netip.Addr) {

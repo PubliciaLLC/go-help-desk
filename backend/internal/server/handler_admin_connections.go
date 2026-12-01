@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -11,7 +12,7 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// The administrator's view of every connection (H6): Admin -> System ->
+// The administrator's view of every connection: Admin -> System ->
 // Authentication -> AI assistants (MCP), and a person's page under Users.
 //
 // Session only (adminRouter says so, route by route): a key that could list
@@ -25,13 +26,13 @@ import (
 // and, on the org-wide list, who holds it.
 type adminConnectionView struct {
 	connectionView
-	AppID           uuid.UUID `json:"app_id"`
-	SoftwareID      *string   `json:"software_id"`
-	SoftwareVersion *string   `json:"software_version"`
-	Owner           *owner    `json:"owner,omitempty"`
+	AppID           uuid.UUID        `json:"app_id"`
+	SoftwareID      *string          `json:"software_id"`
+	SoftwareVersion *string          `json:"software_version"`
+	Owner           *connectionOwner `json:"owner,omitempty"`
 }
 
-type owner struct {
+type connectionOwner struct {
 	ID          uuid.UUID `json:"id"`
 	DisplayName string    `json:"display_name"`
 	Email       string    `json:"email"`
@@ -45,14 +46,19 @@ func adminViewOf(g connection.Grant) adminConnectionView {
 	}
 }
 
-// clientQuery reads ?client=, the row id of an app. Absent is nil; one that is
-// not an id is a 400, never a delete of everything.
+// clientQuery reads ?client=, the row id of an app. Absent is nil. Present, it
+// must be exactly one value that is an id: an empty one, a repeated one or one
+// that is not an id is a 400, never a delete of everything.
 func clientQuery(w http.ResponseWriter, r *http.Request) (*uuid.UUID, bool) {
-	raw := r.URL.Query().Get("client")
-	if raw == "" {
+	vals, present := r.URL.Query()["client"]
+	if !present {
 		return nil, true
 	}
-	id, err := uuid.Parse(raw)
+	var id uuid.UUID
+	err := errors.New("client must be given once")
+	if len(vals) == 1 {
+		id, err = uuid.Parse(vals[0])
+	}
 	if err != nil {
 		Error(w, http.StatusBadRequest, "bad_request", "client must be the id of an app")
 		return nil, false
@@ -62,13 +68,18 @@ func clientQuery(w http.ResponseWriter, r *http.Request) (*uuid.UUID, bool) {
 
 // GET /api/v1/admin/connections?client=<app id>&limit=&offset=
 func (s *Server) handleListAllConnections(w http.ResponseWriter, r *http.Request) {
+	if !s.connectionsWired(w) {
+		return
+	}
 	client, ok := clientQuery(w, r)
 	if !ok {
 		return
 	}
 	limit, offset, err := pageParams(r)
 	if err != nil {
-		refusePaging(w, err)
+		if !refusePaging(w, err) {
+			handleError(w, err)
+		}
 		return
 	}
 	rows, total, err := s.connections.ListAll(r.Context(), client, limit, offset)
@@ -79,7 +90,7 @@ func (s *Server) handleListAllConnections(w http.ResponseWriter, r *http.Request
 	out := make([]adminConnectionView, len(rows))
 	for i, g := range rows {
 		out[i] = adminViewOf(g.Grant)
-		out[i].Owner = &owner{ID: g.Owner.ID, DisplayName: g.Owner.DisplayName, Email: g.Owner.Email, Role: string(g.Owner.Role)}
+		out[i].Owner = &connectionOwner{ID: g.Owner.ID, DisplayName: g.Owner.DisplayName, Email: g.Owner.Email, Role: string(g.Owner.Role)}
 	}
 	w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	JSON(w, http.StatusOK, out)
@@ -90,6 +101,9 @@ func (s *Server) handleListAllConnections(w http.ResponseWriter, r *http.Request
 // With an app, everyone's connections to it (one audit entry each, reason
 // admin_app); without, every connection there is (one entry for the lot).
 func (s *Server) handleDeleteAllConnections(w http.ResponseWriter, r *http.Request) {
+	if !s.connectionsWired(w) {
+		return
+	}
 	client, ok := clientQuery(w, r)
 	if !ok {
 		return
@@ -106,7 +120,7 @@ func (s *Server) handleDeleteAllConnections(w http.ResponseWriter, r *http.Reque
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, revoked{Revoked: n})
+	JSON(w, http.StatusOK, revokedCount{Revoked: n})
 }
 
 // ownerParam reads {id}, a person, and proves they exist: an administrator
@@ -126,6 +140,9 @@ func (s *Server) ownerParam(w http.ResponseWriter, r *http.Request) (uuid.UUID, 
 
 // GET /api/v1/admin/users/{id}/connections
 func (s *Server) handleListUserConnections(w http.ResponseWriter, r *http.Request) {
+	if !s.connectionsWired(w) {
+		return
+	}
 	id, ok := s.ownerParam(w, r)
 	if !ok {
 		return
@@ -144,6 +161,9 @@ func (s *Server) handleListUserConnections(w http.ResponseWriter, r *http.Reques
 
 // DELETE /api/v1/admin/users/{id}/connections
 func (s *Server) handleDeleteUserConnections(w http.ResponseWriter, r *http.Request) {
+	if !s.connectionsWired(w) {
+		return
+	}
 	id, ok := s.ownerParam(w, r)
 	if !ok {
 		return
@@ -153,7 +173,7 @@ func (s *Server) handleDeleteUserConnections(w http.ResponseWriter, r *http.Requ
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, revoked{Revoked: n})
+	JSON(w, http.StatusOK, revokedCount{Revoked: n})
 }
 
 // DELETE /api/v1/admin/users/{id}/connections/{grantId}
@@ -161,6 +181,9 @@ func (s *Server) handleDeleteUserConnections(w http.ResponseWriter, r *http.Requ
 // The person is part of the delete, so a connection that is somebody else's is
 // not found, exactly as one that is not there.
 func (s *Server) handleDeleteUserConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.connectionsWired(w) {
+		return
+	}
 	id, ok := s.ownerParam(w, r)
 	if !ok {
 		return

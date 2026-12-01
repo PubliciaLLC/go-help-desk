@@ -203,14 +203,15 @@ type OauthClient struct {
 }
 
 type OauthGrant struct {
-	ID         uuid.UUID    `json:"id"`
-	UserID     uuid.UUID    `json:"user_id"`
-	ClientID   uuid.UUID    `json:"client_id"`
-	Scopes     []string     `json:"scopes"`
-	Resource   string       `json:"resource"`
-	CreatedAt  time.Time    `json:"created_at"`
-	ExpiresAt  time.Time    `json:"expires_at"`
-	LastUsedAt sql.NullTime `json:"last_used_at"`
+	ID          uuid.UUID    `json:"id"`
+	UserID      uuid.UUID    `json:"user_id"`
+	ClientID    uuid.UUID    `json:"client_id"`
+	Scopes      []string     `json:"scopes"`
+	Resource    string       `json:"resource"`
+	RedirectUri string       `json:"redirect_uri"`
+	CreatedAt   time.Time    `json:"created_at"`
+	ExpiresAt   time.Time    `json:"expires_at"`
+	LastUsedAt  sql.NullTime `json:"last_used_at"`
 }
 
 type OauthPublicClient struct {

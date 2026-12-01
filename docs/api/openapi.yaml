@@ -642,7 +642,12 @@ paths:
         that is unknown, already used, replaced by a newer one, expired, or for an
         account that has since been disabled, deleted or left with no password is refused with 422
         token_invalid, the same answer for each. An audit entry
-        password_reset_by_email is written for the account, with no actor. Works
+        password_reset_by_email is written for the account, with no actor. The
+        same step ends the account's MCP connections and their unspent
+        approvals: a reset by emailed link is a recovery. When any went, an audit
+        entry connections_revoked (entity user, connection_reason password_reset,
+        no actor) is written in the same transaction, so a reset whose entry
+        cannot be written changes nothing. Works
         with email switched off, for a link already mailed. Each client address has
         a per-minute budget, and a refused attempt answers 429. Public and needs no
         credential.
@@ -886,8 +891,10 @@ paths:
         A challenge expires five minutes after it was issued. A key whose sign count
         did not advance past the one on record (a counter of zero reported by a key
         that has only ever reported zero is not that) is refused with 401
-        passkey_suspect, the account's sessions all end and an audit entry
-        (passkey_clone_suspected) is written: a copied key shows itself this way.
+        passkey_suspect, the account's sessions and MCP connections all end, in one
+        transaction (audited connections_revoked, connection_reason passkey_suspect, no
+        actor, when any went), and an audit entry (passkey_clone_suspected) is written:
+        a copied key shows itself this way.
         Reachable with a session only (403
         session_required for an API key or OAuth client). The body is read by
         the WebAuthn library, not by the server's JSON decoder, and is capped at
@@ -3267,11 +3274,15 @@ paths:
         the body and never in a path (a path lands in the request log). The
         answer depends on the row. An error request (an error the app made, kept so that the
         person carries it back) is told to anyone holding the binding cookie, with no
-        sign-in: the link to click, never an automatic redirect. A pending request is told to a
+        sign-in: the link to click, never an automatic redirect, and only while the redirect
+        allow-list still admits its address (403 redirect_not_allowed otherwise: an administrator
+        who narrowed the list after the request was made). A pending request is told to a
         signed-in person only, in a session that has passed its second factor and owes no
         password change: the details the page asks the question with; with no session the
         answer is 401, and with a session that has not finished signing in it is 403
-        mfa_required or password_change_required. Nothing is changed by asking. The
+        mfa_required or password_change_required. Nothing is changed by asking. Each client address has
+        a per-minute budget shared with POST /connect/deny (60); over it the answer is 429 rate_limited with
+        Retry-After. The
         route is public in the router's terms (an error request needs no session)
         and refuses a key or an OAuth client with 403 session_required. It answers
         404 unavailable, before anything else, while mcp_connections_enabled is off,
@@ -3320,7 +3331,8 @@ paths:
             request_other_browser (no binding cookie came: "Start the connection again from the
             app on this device."), request_replaced (a binding cookie came that is not this
             request's: a newer request replaced it in this browser), mfa_required or
-            password_change_required (a session that has not finished signing in), session_required
+            password_change_required (a session that has not finished signing in), redirect_not_allowed
+            (an error request whose address the allow-list no longer admits), session_required
             (an API key or OAuth client), or origin_not_allowed.
           content:
             application/json:
@@ -3334,6 +3346,8 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/connect/approve:
@@ -3356,6 +3370,10 @@ paths:
         connections (400 too_many_connections: "Disconnect an app on your Account page first."); the
         connection and a single-use code (60 seconds) are made, the app is marked used and
         connection_approved is audited, all together: a failed audit entry fails the approval.
+        The session the approval is sent from is read again once the person's row is held: a
+        recovery or a sign-out that ended it first (every change that ends a person's connections
+        ends their sessions in the same transaction) makes the approval 401 session_ended, and
+        nothing is made.
         The answer is where the browser goes, the origin of the address the page showed, with code,
         state and iss; the binding cookie is expired. Answers 404 unavailable while connections are off.
         A person may hold several connections to one app.
@@ -3401,14 +3419,20 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          description: >-
+            unauthorized (no session), or session_ended (the session was ended by a recovery or a
+            sign-out while the approval waited; sign in again and start again from the app).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '403':
           description: >-
             reauth_required (the session's last proof of identity is more than 15 minutes old; prove
             it again with POST /me/reauth and repeat the request), request_other_browser,
             request_replaced, redirect_not_allowed (an administrator no longer allows the address the
             app asked to return to), forbidden (a role, or an account that cannot connect apps),
-            mfa_required, session_required (an API key or OAuth client), or origin_not_allowed.
+            mfa_required, password_change_required (the session owes a password change),
+            session_required (an API key or OAuth client), or origin_not_allowed.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3430,8 +3454,13 @@ paths:
         The person says no. It needs no sign-in, only the browser's binding cookie, because cancelling makes no
         credential: the request is deleted and the app is told access_denied and nothing else. The answer is the
         redirect for any app (the person's own act, on a request whose address was matched exactly when it was
-        stored): the app's address with error=access_denied, state and iss; the binding cookie is expired. A key or
-        an OAuth client is refused with 403 session_required. Answers 404 unavailable while connections are off.
+        stored, and is still admitted by the redirect allow-list, read again here): the app's address with
+        error=access_denied, state and iss; the binding cookie is expired. An address the allow-list no longer
+        admits is 403 redirect_not_allowed and the request is left to expire. An error request is not denied (it is
+        dismissed by following its own link): 404 request_not_found, and it stays. A key or an OAuth client is
+        refused with 403 session_required. Answers 404 unavailable while connections are off. Each client
+        address has a per-minute budget shared with POST /connect/request (60); over it the answer is 429
+        rate_limited with Retry-After.
       tags: ['MCP connections']
       x-ghd-handler: handleConnectDeny
       security: []
@@ -3456,8 +3485,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '403':
           description: >-
-            request_other_browser, request_replaced, session_required (an API key or OAuth client), or
-            origin_not_allowed.
+            request_other_browser, request_replaced, redirect_not_allowed (the allow-list no longer admits
+            the app's address), session_required (an API key or OAuth client), or origin_not_allowed.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3469,6 +3498,8 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/me/connections:
@@ -3567,7 +3598,8 @@ paths:
         (name, email, role) and its app, newest first, paged by limit and offset, with the count of what
         matches in X-Total-Count. With client, the connections of one app: the page groups them by app. An
         API key or OAuth client is refused with 403 session_required (a key that could list them would map who
-        has connected what). A client that is not an id is 400 bad_request.
+        has connected what). A client parameter that is present must be one app id, given once: an empty,
+        repeated or malformed one is 400 bad_request.
       tags: ['Admin: MCP connections']
       x-ghd-handler: handleListAllConnections
       security:
@@ -3612,7 +3644,8 @@ paths:
         connection, with the administrator as the actor and connection_reason admin_app, in the same
         transaction. Without it, every connection of every person, with one audit entry for the lot
         (action all_connections_revoked): what the settings page offers when connections are switched off. A
-        client that is not an id is 400 bad_request and nothing is deleted. Session only: an API key or OAuth
+        client parameter that is present must be one app id, given once: an empty one (?client=), a
+        repeated one or one that is not an id is 400 bad_request and nothing is deleted. Session only: an API key or OAuth
         client is refused with 403 session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a
         session whose last proof is more than 15 minutes old is refused with 403 reauth_required before anything is
         changed. POST /me/reauth, or signing in again, gives it a new one.
@@ -3940,7 +3973,10 @@ paths:
       description: |
         Checks a TOTP code against the secret staged in this session by POST /me/mfa/enroll. On success the
         secret becomes the account's TOTP factor, this session counts as having passed its second factor, and
-        every other session for the account ends.
+        every other session for the account ends. When this is the account's first second factor (the session
+        had proved none), the account's MCP connections end with those sessions, in one transaction (audited
+        connections_revoked, connection_reason factor_enrolled): one approved from a session opened with the
+        password alone must not outlive the new protection. A later factor change keeps the connections.
         Each attempt, right or wrong, spends one of the account's TOTP attempts. Too many wrong codes lock
         the account for the lock duration, which Retry-After reports (900 seconds). Session only. As for
         POST /me/mfa/enroll, if the account already has a second factor the session must have proved one,
@@ -4039,6 +4075,9 @@ paths:
         against the challenge staged in this session and stores the new key on the account. A challenge can be
         used once. A registered passkey counts as a passed second factor for this session, and every other
         session for the account ends.
+        When it is the account's first second factor (the session had proved none), the account's MCP
+        connections end with those sessions, in one transaction (audited connections_revoked,
+        connection_reason factor_enrolled). A later key keeps the connections.
         The name query parameter labels the key. A name longer than 128 bytes is cut short on a character
         boundary, not refused. Session only. If the account already has a second factor, the session must
         have proved one, or the answer is 403 mfa_required.
@@ -4230,8 +4269,9 @@ paths:
       summary: Change the caller's password.
       description: |
         Changes the password after checking the current one. The new password must be 8 to 72 bytes long.
-        Every other session for the account ends, and this request's session is re-issued with a new cookie,
-        so this browser stays signed in. Session only, and the second factor must have passed,
+        Every other session for the account ends, in the same statement as the new password (so nothing
+        can be connected from one of them afterwards), and this request's session is re-issued with a new
+        cookie, so this browser stays signed in. Session only, and the second factor must have passed,
         except for a session that owed no second factor when its password was checked and owes this very
         change (login answered password_change_required with neither mfa_needed nor passkey_needed): that
         one may make it without MFA. A flagged account that has since enrolled a factor gets 403 mfa_required
@@ -4379,10 +4419,12 @@ paths:
         takes an optional body (below) and asks for no fresh proof: a session that cannot prove itself
         any more can still leave. Audited (entity_type user, action sessions_revoked_by_owner).
         The body is optional: {"disconnect_apps": true} is the "Also disconnect connected apps" box. With
-        it the account's MCP connections are deleted first, audited with the revocation (connections_revoked,
-        connection_reason owner_sign_out), and the sessions after; if the connections cannot be deleted no
-        session ends and the answer is 500 apps_not_disconnected, so nobody is told "signed out everywhere"
-        while an assistant still works as them. Absent, an empty body or false leaves the connections.
+        it the account's MCP connections, their unspent approvals and the sessions end in one transaction,
+        with the revocation audited in it (connections_revoked, connection_reason owner_sign_out), so an
+        approval in flight from one of these sessions makes nothing. If any of it fails nothing ends,
+        sessions included, and the answer is 500 apps_not_disconnected, so nobody is told "signed out
+        everywhere" while an assistant still works as them. Absent, an empty body or false leaves the
+        connections.
       tags: ['Account']
       x-ghd-handler: handleRevokeMySessions
       security:
@@ -4398,7 +4440,7 @@ paths:
               properties:
                 disconnect_apps:
                   type: boolean
-                  description: Also delete the account's MCP connections, first. Default false.
+                  description: Also delete the account's MCP connections, with the sessions. Default false.
       responses:
         '204':
           description: Every session of the account is gone. The response expires the caller's session cookie.
@@ -10725,9 +10767,10 @@ paths:
         (an OAuth client by the role check, 403 forbidden), whatever the account and
         whatever the body. Sets a new local password without asking for the old one,
         and ends all of the account's sessions, since a reset usually answers a
-        compromise. It also deletes every MCP connection the account holds, in the same
-        statement as the new password (audited, connections_revoked, connection_reason
-        password_reset). The body and the password are checked first (400), then the
+        compromise. The sessions and every MCP connection the account holds end in the same
+        statement as the new password (audited in the same transaction, connections_revoked,
+        connection_reason password_reset), so nothing can be connected from one of those sessions
+        afterwards. The body and the password are checked first (400), then the
         account itself. An unknown or soft-deleted id answers 404; a soft-deleted account's password is not
         set. The reset is recorded in the audit log on a best-effort basis.
         revoke_api_keys, when true, also deletes every API key the account owns,
@@ -10811,10 +10854,11 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           description: >-
-            sessions_not_ended: the password was reset but the account's sessions could not be
-            ended (message "The password was reset, but existing sessions were NOT ended.", and
-            "... and API keys were NOT revoked." when revoke_api_keys was true). Or
-            keys_not_revoked, only when revoke_api_keys was true: the password was
+            sessions_not_ended: the password was reset but a second, belt-and-braces delete of the
+            account's sessions failed (message "The password was reset, but existing sessions were NOT
+            ended.", and "... and API keys were NOT revoked." when revoke_api_keys was true). The reset
+            itself already ended them, so this is rare; a failure to end them in the reset fails the
+            whole reset (internal_error, nothing changed). Or keys_not_revoked, only when revoke_api_keys was true: the password was
             reset and the sessions ended, but the API keys could not be deleted. The
             message is "The password was reset, but the API keys were NOT revoked.
             Revoke them from Admin → API Keys." Any other 500 is internal_error and
@@ -13947,7 +13991,7 @@ components:
             kind: {type: string, enum: [web, loopback]}
             host:
               type: string
-              description: Where the app returns, from its first registered address ("localhost" for an app on this computer).
+              description: Where this connection returns, the address it was approved for, which need not be the app's first registered one ("localhost" for an app on this computer).
         scopes:
           type: array
           items: {type: string, enum: ['tickets:read', 'tickets:write']}

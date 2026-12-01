@@ -10,7 +10,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// What the eleven routes of MCP connections (H6) need of the parity fixture.
+// What the eleven routes of MCP connections need of the parity fixture.
 //
 // A connection is held by each account a route can name: the seeded requester,
 // staff member and administrator (DELETE /me/connections/{id} revokes the
@@ -63,7 +63,7 @@ func parityAddConnections(e *parityEnv) {
 		require.NoError(t, err)
 		require.Equal(t, connection.ResultPending, started.Kind, "the fixture's request is stored: %v", started.PageError)
 		_, err = h.connections.Approve(ctx, connection.ApproveInput{
-			Handle: started.Handle, Binding: started.Binding, UserID: acct.id, ShownRole: acct.role,
+			Handle: started.Handle, Binding: started.Binding, UserID: acct.id, SessionID: h.liveSession(t, acct.id), ShownRole: acct.role,
 			Scopes: []string{"tickets:read"},
 		})
 		require.NoError(t, err)

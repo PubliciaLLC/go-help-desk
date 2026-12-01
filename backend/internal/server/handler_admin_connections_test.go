@@ -16,7 +16,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// The administrator's view of every connection (H6): list them, by app or by
+// The administrator's view of every connection: list them, by app or by
 // person, and end them: one, a person's, everyone's from one app, all. Session
 // only for the reason the person's own are, and every delete asks for a fresh
 // proof and is audited with the administrator as the actor.
@@ -315,4 +315,38 @@ func TestAdminConnections_ClientQueryIsAnId(t *testing.T) {
 	res := h.doSession(t, h.session(t, asAdmin), http.MethodDelete, adminConnections+"?"+q.Encode(), nil)
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "the public client id is not the row id, and nothing is deleted for it")
 	require.Len(t, h.grantIDs(t, h.userID), 2)
+}
+
+// A client parameter that is present is one app's id, exactly once. An empty
+// one (the page building ?client= from a missing id) or a repeated one is a
+// 400 and deletes nothing: without this, "disconnect everyone from this app"
+// with no app was "disconnect everybody from everything".
+func TestAdminConnections_ClientQueryPresentMeansOneId(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	f := h.adminFixture(t)
+	admin := h.session(t, asAdmin)
+	all := func() int {
+		var n int
+		require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM oauth_grants`).Scan(&n))
+		return n
+	}
+	require.Equal(t, 5, all(), "precondition: the five connections")
+	for _, query := range []string{
+		"client=",
+		"client",
+		"client=" + f.claude.ID.String() + "&client=" + f.other.ID.String(),
+		"client=" + f.claude.ID.String() + "&client=",
+		"client=not-a-uuid",
+	} {
+		t.Run(query, func(t *testing.T) {
+			for _, method := range []string{http.MethodDelete, http.MethodGet} {
+				res := h.doSession(t, admin, method, adminConnections+"?"+query, nil)
+				b := readAll(t, res)
+				require.Equal(t, http.StatusBadRequest, res.StatusCode, "%s: %s", method, b)
+				require.Equal(t, "bad_request", errCode(t, b))
+			}
+			require.Equal(t, 5, all(), "nothing was deleted")
+		})
+	}
 }

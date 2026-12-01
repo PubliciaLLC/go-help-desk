@@ -324,12 +324,12 @@ type Server struct {
 	// (templateTestsPerWindow in templateTestWindow).
 	templateTestLimiter *ratelimit.Limiter
 
-	// connections is the MCP connection service (H6): OAuth clients,
+	// connections is the MCP connection service: OAuth clients,
 	// authorization requests and approved connections. Nil unless
 	// WithConnections gave one, in which case connections are off
 	// (connectionsEffective).
 	connections *connection.Service
-	// The OAuth endpoints' limiters (H6), built by buildOAuthLimiters. Each
+	// The OAuth endpoints' limiters, built by buildOAuthLimiters. Each
 	// endpoint has a bucket of its own, keyed by oauthLimitKey (register also by
 	// client name).
 	oauthRegisterLimiter     *ratelimit.Limiter
@@ -337,6 +337,9 @@ type Server struct {
 	oauthAuthorizeLimiter    *ratelimit.Limiter
 	oauthTokenLimiter        *ratelimit.Limiter
 	oauthRevokeLimiter       *ratelimit.Limiter
+	// connectPageLimiter is the consent page's public routes (request, deny),
+	// per address (oauthLimitKey).
+	connectPageLimiter *ratelimit.Limiter
 
 	// trustedProxiesUnset is set by oauthLimitKey when OAuth requests come from a
 	// private or loopback address with TRUSTED_PROXIES empty and BASE_URL a real

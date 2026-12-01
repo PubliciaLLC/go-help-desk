@@ -300,7 +300,7 @@ func (s *Service) newUser(in CreateUserInput) (User, error) {
 
 // SetPassword hashes and stores a new password for the given user.
 //
-// disconnectApps (H6) is the person's "Also disconnect connected apps" box:
+// disconnectApps is the person's "Also disconnect connected apps" box:
 // true ends their MCP connections in the same statement as the new password,
 // audited with it; false leaves them.
 func (s *Service) SetPassword(ctx context.Context, userID uuid.UUID, plain string, disconnectApps bool) error {
@@ -395,7 +395,8 @@ func (s *Service) refusalFor(ctx context.Context, id uuid.UUID) error {
 	return ErrLastAdmin
 }
 
-// SetRole changes an account's role, and in the same statement deletes every
+// SetRole changes an account's role (a role it already holds is a no-op that
+// ends nothing), and in the same statement deletes every
 // key of the account that holds a scope the new role may not (all of them for a
 // requester), so a demotion cannot leave a credential the person could no
 // longer have been given. actorID is who asked, nil for no signed-in person; the
@@ -412,6 +413,12 @@ func (s *Service) SetRole(ctx context.Context, id uuid.UUID, role Role, actorID 
 		return err
 	}
 	if !applied {
+		// The statement changes only a role that differs. No row for an account
+		// that already holds this one (another request may have just set it) is
+		// not a refusal: there is nothing to do, and nothing was ended.
+		if u, err := s.store.GetByIDAdmin(ctx, id); err == nil && u.DeletedAt == nil && u.Role == role {
+			return nil
+		}
 		return s.refusalFor(ctx, id)
 	}
 	return nil
@@ -1470,7 +1477,7 @@ func (s *Service) ResetMFA(ctx context.Context, id uuid.UUID, actorID *uuid.UUID
 }
 
 // AdminRemovePasskey removes one of another user's passkeys, ends all of that
-// user's sessions and, as a recovery, their MCP connections (H6, in the same
+// user's sessions and, as a recovery, their MCP connections (in the same
 // statement, audited in the same transaction), and records who did it (#615). It returns
 // webauthn.ErrNotFound for a credential that is not the user's.
 //

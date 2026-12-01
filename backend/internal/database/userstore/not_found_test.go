@@ -57,3 +57,28 @@ func TestAdminSetPassword_ReportsNotFoundForANonexistentUser(t *testing.T) {
 	require.Error(t, err, "resetting the password of an id that matches no row must fail, not silently succeed")
 	require.True(t, errors.Is(err, user.ErrNotFound), "got %v, want it to wrap user.ErrNotFound", err)
 }
+
+// The owner's own password change on an account deleted under it is not found,
+// not a silent success: the statement returns no row for a deleted account,
+// and the change is not written. Only a race reaches it.
+func TestSetPasswordHash_ReportsNotFoundForADeletedAccount(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	defer rollback()
+	store := userstore.New(q)
+	ctx := context.Background()
+	u := user.User{ID: uuid.New(), Email: "gone-" + uuid.NewString() + "@test.local", DisplayName: "Gone",
+		Role: user.RoleStaff, PasswordHash: "$2a$10$theoldhashtheoldhashtheoldhashtheoldhash"}
+	require.NoError(t, store.Create(ctx, u))
+	_, err := tx.ExecContext(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, u.ID)
+	require.NoError(t, err)
+
+	for _, disconnect := range []bool{false, true} {
+		err := store.SetPasswordHash(ctx, u.ID, "$2a$10$anewhashanewhashanewhashanewhashanewhas", disconnect)
+		require.True(t, errors.Is(err, user.ErrNotFound), "disconnect_apps=%v: got %v, want user.ErrNotFound", disconnect, err)
+	}
+	var stored string
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = $1`, u.ID).Scan(&stored))
+	require.Equal(t, u.PasswordHash, stored)
+}

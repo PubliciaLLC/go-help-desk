@@ -114,13 +114,14 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 
 	// One transaction under one lock: the test that no user exists, the first
 	// category (only when there is none, so a retry cannot stack duplicates),
-	// the two settings and the administrator. Two requests at the same moment
+	// the settings and the administrator. Two requests at the same moment
 	// make one administrator; the other waits for the lock, finds a user and is
 	// told 409. A failure leaves nothing behind that cannot simply be retried,
 	// because it leaves nothing.
 	//
-	// A fresh install starts with MCP connections on (H6) when BASE_URL is one
-	// an assistant can be sent to. The page says why when it is not.
+	// A fresh install starts with MCP connections on when BASE_URL is one an
+	// assistant can be sent to, and off otherwise; GET /admin/settings/policy
+	// says why (connections_base_url.reason).
 	usable, _ := usableBaseURL(s.cfg.BaseURL)
 	err = s.setup.Run(r.Context(), setupstore.FirstAdmin{
 		User:           u,

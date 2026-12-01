@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,7 +16,7 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// The consent page's three routes (H6, DESIGN "The consent page"). An app has
+// The consent page's three routes (DESIGN "The consent page"). An app has
 // sent a person's browser to /connect?request=<handle>; the page asks the help
 // desk what the request is (request), and the person allows it (approve) or
 // cancels it (deny).
@@ -25,13 +26,16 @@ import (
 // browser that started the request holds (oauth_authorize.go sets it), so a link
 // forwarded to somebody else is useless. Neither is ever logged.
 //
-// All three answer 404 "unavailable" while connections are off or the redirect
-// allow-list cannot be read, before anything else is looked at, whatever the
-// caller holds. A key or an OAuth client is refused after that: it is not the
-// person at the browser. Approve is also behind the session-only chain of
-// routes.go (role, machine, second factor, fresh proof); request and deny are
-// public routes whose answers depend on the row, which is why they check what
-// they need in here and not in the router.
+// Request and deny answer 404 "unavailable" while connections are off or the
+// redirect allow-list cannot be read, before anything else is looked at,
+// whatever the caller holds; a key or an OAuth client is refused after that (it
+// is not the person at the browser), and then each address's budget is taken.
+// They are public routes whose answers depend on the row, which is why they
+// check what they need in here and not in the router. Approve is behind the
+// session-only chain of routes.go (role, machine, second factor, fresh proof),
+// which answers first: a caller the chain refuses hears the chain's answer
+// (401, 403 session_required, mfa_required, reauth_required), whatever the
+// switch, and only a caller it lets through is told unavailable.
 
 // connectHandleBody is the body of request and deny.
 type connectHandleBody struct {
@@ -123,6 +127,22 @@ func (s *Server) connectOpen(w http.ResponseWriter, r *http.Request) (connection
 	return allow, true
 }
 
+// connectLimit is the per-address budget of the two public consent routes
+// (request and deny), taken after connectOpen and before any row is read. Over
+// it: 429 rate_limited with Retry-After. A counter that cannot be read refuses.
+func (s *Server) connectLimit(w http.ResponseWriter, r *http.Request) bool {
+	t, err := s.connectPageLimiter.Take(r.Context(), s.oauthLimitKey(r))
+	if err != nil {
+		handleError(w, fmt.Errorf("checking the consent page's rate limit: %w", err))
+		return false
+	}
+	if !t.Allowed {
+		tooManyAttempts(w, t.RetryAfter)
+		return false
+	}
+	return true
+}
+
 func connectUnavailable(w http.ResponseWriter) {
 	Error(w, http.StatusNotFound, "unavailable", "connecting apps is turned off, or cannot be used right now")
 }
@@ -174,6 +194,8 @@ func connectError(w http.ResponseWriter, err error, cookieSent bool) {
 	case errors.Is(err, connection.ErrRedirectNotAllowed):
 		Error(w, http.StatusForbidden, "redirect_not_allowed",
 			"An administrator does not allow apps to return to the address this app asked for.")
+	case errors.Is(err, connection.ErrSessionEnded):
+		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again, then start again from the app.")
 	case errors.Is(err, connection.ErrUserNotEligible):
 		Error(w, http.StatusForbidden, "forbidden", "This account cannot connect apps.")
 	default:
@@ -249,7 +271,8 @@ func defaultScopes(role user.Role, requested []string) []string {
 //   - A pending request answers a signed-in person only: the details the page
 //     asks the question with. Without a session, 401.
 func (s *Server) handleConnectRequest(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.connectOpen(w, r); !ok {
+	allow, ok := s.connectOpen(w, r)
+	if !ok || !s.connectLimit(w, r) {
 		return
 	}
 	handle, ok := readHandle(w, r)
@@ -271,6 +294,12 @@ func (s *Server) handleConnectRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.ErrorCode != nil {
+		// The link is a click to the app's address: not one the allow-list
+		// refuses now, whatever it admitted when the request was made.
+		if red, err := connection.ParseRedirect(req.RedirectURI, s.ownHost()); err != nil || !allow.Admits(red) {
+			connectError(w, connection.ErrRedirectNotAllowed, sent)
+			return
+		}
 		p := url.Values{"error": {*req.ErrorCode}, "iss": {s.connections.Issuer()}}
 		if req.State != nil {
 			p.Set("state", *req.State)
@@ -359,7 +388,7 @@ func (s *Server) handleConnectApprove(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
 
 	to, err := s.connections.Approve(r.Context(), connection.ApproveInput{
-		Handle: handle, Binding: binding, UserID: a.UserID, ShownRole: role,
+		Handle: handle, Binding: binding, UserID: a.UserID, SessionID: a.SessionID, ShownRole: role,
 		Scopes: body.Scopes, DisconnectOlder: body.DisconnectOlder, Allow: allow,
 	})
 	if err != nil {
@@ -375,7 +404,8 @@ func (s *Server) handleConnectApprove(w http.ResponseWriter, r *http.Request) {
 // nothing else. The redirect is the person's own action on a request whose
 // address was matched exactly when it was stored.
 func (s *Server) handleConnectDeny(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.connectOpen(w, r); !ok {
+	allow, ok := s.connectOpen(w, r)
+	if !ok || !s.connectLimit(w, r) {
 		return
 	}
 	handle, ok := readHandle(w, r)
@@ -383,7 +413,7 @@ func (s *Server) handleConnectDeny(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	binding, sent := s.connectBinding(r)
-	to, err := s.connections.Deny(r.Context(), handle, binding)
+	to, err := s.connections.Deny(r.Context(), handle, binding, allow)
 	if err != nil {
 		connectError(w, err, sent)
 		return

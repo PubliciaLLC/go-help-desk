@@ -20,7 +20,7 @@ import (
 // The two Authorization schemes this server authenticates. APIKeyAuth and
 // BearerAuth read them and SessionAuth steps aside for them, so the three
 // agree by sharing the constants. Any further middleware that reads an
-// Authorization scheme (H6's ConnectionAuth reads Bearer) uses these too.
+// Authorization scheme (ConnectionAuth reads Bearer) uses these too.
 const (
 	apiKeyScheme = "ApiKey "
 	bearerScheme = "Bearer "
@@ -39,7 +39,10 @@ const actorKey contextKey = "actor"
 
 // Actor is attached to request context by the auth middleware.
 type Actor struct {
-	UserID    uuid.UUID
+	UserID uuid.UUID
+	// SessionID is the session row that authenticated this request. Set by
+	// SessionAuth only; empty for a machine credential.
+	SessionID string
 	Role      user.Role
 	MFAPassed bool
 	// FactorVerified: see auth.SessionData. Never set for machine
@@ -100,7 +103,7 @@ func setActor(r *http.Request, a *Actor) *http.Request {
 // RequireRole downstream to gate specific endpoints.
 //
 // A request whose Authorization header names an API key or a bearer token
-// never reads the cookie (UXP-13): the credential the caller chose wins, and a
+// never reads the cookie: the credential the caller chose wins, and a
 // bad one authenticates nobody rather than falling back to the session. A
 // browser tool that adds a key on a page where its user happens to be signed
 // in then acts with the key's reach, not the person's whole one. Any other
@@ -155,6 +158,7 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 
 			next.ServeHTTP(w, setActor(r, &Actor{
 				UserID:         sd.UserID,
+				SessionID:      session.ID,
 				Role:           sd.Role,
 				MFAPassed:      sd.MFAPassed,
 				FactorVerified: sd.FactorVerified,
@@ -198,7 +202,7 @@ const apiKeyUsedGranularity = 5 * time.Minute
 // nobody (C-03). Requesters never own keys: the lifecycle statements and
 // migration 000072 delete them, and this refuses any that gets past both. The
 // check is deliberately NOT in BearerAuth: a service user set to the user role
-// is a requester's integration by design, and H6's user-consented tokens act at
+// is a requester's integration by design, and the user-consented connection tokens act at
 // their owner's current role. A key is the person's own credential and follows
 // what the person's role may hold; a client is its own principal.
 //

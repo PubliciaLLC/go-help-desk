@@ -12,7 +12,7 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// Account -> Connected apps (H6): a person's own MCP connections.
+// Account -> Connected apps: a person's own MCP connections.
 //
 // All three routes are session-only (meRouter): a connection is the person's to
 // end, and a key that could list or end them could end the connection it is
@@ -40,7 +40,7 @@ type connectionView struct {
 }
 
 func viewOfGrant(g connection.Grant) connectionView {
-	red := g.Client.Redirect()
+	red := g.Redirect() // where this connection returns, not the app's first address
 	return connectionView{
 		ID: g.ID, ClientName: clientName(g.Client),
 		Redirect:  connectionRedirect{Kind: string(red.Kind), Host: red.Host},
@@ -49,13 +49,16 @@ func viewOfGrant(g connection.Grant) connectionView {
 	}
 }
 
-// revoked is the answer of a delete of many: how many went.
-type revoked struct {
+// revokedCount is the answer of a delete of many: how many went.
+type revokedCount struct {
 	Revoked int64 `json:"revoked"`
 }
 
 // GET /api/v1/me/connections
 func (s *Server) handleListMyConnections(w http.ResponseWriter, r *http.Request) {
+	if !s.connectionsWired(w) {
+		return
+	}
 	a := authmw.GetActor(r)
 	grants, err := s.connections.ListForUser(r.Context(), a.UserID)
 	if err != nil {
@@ -74,6 +77,9 @@ func (s *Server) handleListMyConnections(w http.ResponseWriter, r *http.Request)
 // Somebody else's connection is not found, the answer for one that was never
 // there, so an id tells nobody anything.
 func (s *Server) handleDeleteMyConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.connectionsWired(w) {
+		return
+	}
 	a := authmw.GetActor(r)
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
@@ -89,13 +95,27 @@ func (s *Server) handleDeleteMyConnection(w http.ResponseWriter, r *http.Request
 
 // DELETE /api/v1/me/connections
 func (s *Server) handleDeleteMyConnections(w http.ResponseWriter, r *http.Request) {
+	if !s.connectionsWired(w) {
+		return
+	}
 	a := authmw.GetActor(r)
 	n, err := s.connections.RevokeAllForUser(r.Context(), a.UserID, a.UserID, connection.ReasonOwner)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, revoked{Revoked: n})
+	JSON(w, http.StatusOK, revokedCount{Revoked: n})
+}
+
+// connectionsWired reports whether the Server has the connection service, and
+// answers a plain 500 when it has not. Production always wires it; a Server
+// built without it answers the connection routes rather than panicking.
+func (s *Server) connectionsWired(w http.ResponseWriter) bool {
+	if s.connections == nil {
+		handleError(w, errors.New("the server has no connection service"))
+		return false
+	}
+	return true
 }
 
 // connectionNotFoundOr answers connection.ErrNotFound with 404 and anything else

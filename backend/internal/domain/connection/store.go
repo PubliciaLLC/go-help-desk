@@ -44,21 +44,6 @@ type Client struct {
 	LastUsedAt      *time.Time
 }
 
-// Redirect is where this client sends the browser, from its first registered
-// URI. It is what an audit entry or a list shows; the address a particular
-// request used is on the Request. A URI that no longer parses gives the zero
-// Redirect.
-func (c Client) Redirect() Redirect {
-	if len(c.RedirectURIs) == 0 {
-		return Redirect{}
-	}
-	r, err := ParseRedirect(c.RedirectURIs[0], "")
-	if err != nil {
-		return Redirect{}
-	}
-	return r
-}
-
 // Request is a pending or an error authorization request (an
 // oauth_authorization_requests row with no user yet).
 type Request struct {
@@ -76,14 +61,17 @@ type Request struct {
 
 // Grant is one connection: one person's approval of one app on one occasion.
 type Grant struct {
-	ID         uuid.UUID
-	UserID     uuid.UUID
-	Client     Client
-	Scopes     []string
-	Resource   string
-	CreatedAt  time.Time
-	ExpiresAt  time.Time
-	LastUsedAt *time.Time
+	ID       uuid.UUID
+	UserID   uuid.UUID
+	Client   Client
+	Scopes   []string
+	Resource string
+	// RedirectURI is where this connection's code was sent: the address it
+	// was approved for, which need not be the app's first registered one.
+	RedirectURI string
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+	LastUsedAt  *time.Time
 }
 
 // Owner is who a connection belongs to, for the administrator's list.
@@ -201,11 +189,13 @@ type LockedUser struct {
 	Role string
 }
 
-// NewGrant is a connection to insert.
+// NewGrant is a connection to insert. RedirectURI is the request's, the one
+// the code is sent to.
 type NewGrant struct {
 	ID, UserID, ClientRowID uuid.UUID
 	Scopes                  []string
 	Resource                string
+	RedirectURI             string
 	TTL                     time.Duration
 }
 
@@ -214,6 +204,7 @@ type NewGrant struct {
 type DeletedGrant struct {
 	ID, UserID, ClientRowID uuid.UUID
 	Scopes                  []string
+	RedirectURI             string
 }
 
 // SpentCode is what spending an authorization code returns: the connection it
@@ -286,6 +277,7 @@ type GrantRow struct {
 	ID, UserID, ClientRowID     uuid.UUID
 	Scopes                      []string
 	Resource                    string
+	RedirectURI                 string
 	CreatedAt, ExpiresAt        time.Time
 	LastUsedAt                  *time.Time
 	ClientName                  *string
@@ -327,8 +319,8 @@ type Store interface {
 	// RequestHandleExists: a live, unapproved request has this handle hash,
 	// whatever its binding.
 	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
-	// DeleteConnectRequest deletes an unapproved request (deny, dismissing an
-	// error request) and returns what the redirect needs.
+	// DeleteConnectRequest deletes an unapproved pending request (deny; never
+	// an error request) and returns what the redirect needs.
 	DeleteConnectRequest(ctx context.Context, handleHash, bindingHash string) (ReturnTarget, bool, error)
 	// ApproveRequest reports whether the request was live, unapproved, not an
 	// error request and matched handle and binding.
@@ -338,6 +330,8 @@ type Store interface {
 	// LockUser is its first statement. False: no such person, or disabled,
 	// deleted or a service account.
 	LockUser(ctx context.Context, userID uuid.UUID) (LockedUser, bool, error)
+	// SessionLive: the session sessionID exists, is unexpired and is userID's.
+	SessionLive(ctx context.Context, sessionID string, userID uuid.UUID) (bool, error)
 	CountGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) (int, error)
 	DeleteGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) ([]DeletedGrant, error)
 	// InsertGrant reports false when the person holds maxGrants connections.
@@ -376,7 +370,13 @@ type Store interface {
 	DeleteGrant(ctx context.Context, grantID uuid.UUID) (DeletedGrant, bool, error)
 	// DeleteGrantForUser is false for somebody else's connection.
 	DeleteGrantForUser(ctx context.Context, grantID, userID uuid.UUID) (DeletedGrant, bool, error)
+	// DeleteGrantsForUser deletes every connection of the person and their
+	// unspent approvals. It takes the account's row first (the lock an approval
+	// takes), so it must run inside Atomic.InTx: an approval in flight is then
+	// either waited for and deleted, or comes after and is the person's own.
 	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeletedGrant, error)
+	// DeleteSessionsForUser ends every session of the person.
+	DeleteSessionsForUser(ctx context.Context, userID uuid.UUID) (int64, error)
 	DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID) ([]DeletedGrant, error)
 	DeleteAllGrants(ctx context.Context) (int64, error)
 
@@ -401,6 +401,20 @@ type Atomic interface {
 // view drops arrays.
 func scopeText(scopes []string) string { return strings.Join(scopes, ",") }
 
+// redirectOf is a stored redirect URI as the lists and the audit entries show
+// it. A URI that no longer parses gives the zero Redirect.
+func redirectOf(raw string) Redirect {
+	r, err := ParseRedirect(raw, "")
+	if err != nil {
+		return Redirect{}
+	}
+	return r
+}
+
+// Redirect is where this connection returns: its own address, the one it was
+// approved for.
+func (g Grant) Redirect() Redirect { return redirectOf(g.RedirectURI) }
+
 func clientOf(row GrantRow) Client {
 	return Client{ID: row.ClientRowID, Name: row.ClientName, RedirectURIs: row.RedirectURIs, SoftwareID: row.SoftwareID, SoftwareVersion: row.SoftwareVersion}
 }
@@ -408,7 +422,7 @@ func clientOf(row GrantRow) Client {
 func grantOf(r GrantRow) Grant {
 	return Grant{
 		ID: r.ID, UserID: r.UserID, Client: clientOf(r), Scopes: r.Scopes, Resource: r.Resource,
-		CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, LastUsedAt: r.LastUsedAt,
+		RedirectURI: r.RedirectURI, CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, LastUsedAt: r.LastUsedAt,
 	}
 }
 

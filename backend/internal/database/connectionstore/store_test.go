@@ -86,7 +86,7 @@ func (f *fx) grant(userID, clientRow uuid.UUID, scopes ...string) uuid.UUID {
 	id := uuid.New()
 	ok, err := f.s.InsertGrant(f.ctx, connection.NewGrant{
 		ID: id, UserID: userID, ClientRowID: clientRow, Scopes: scopes,
-		Resource: "https://h.example/mcp", TTL: 90 * 24 * time.Hour,
+		Resource: "https://h.example/mcp", RedirectURI: "https://app.example/cb", TTL: 90 * 24 * time.Hour,
 	}, 1000)
 	require.NoError(f.t, err)
 	require.True(f.t, ok)
@@ -359,6 +359,16 @@ func TestDeleteConnectRequest_ReturnsTheRedirectAndOnlyOnce(t *testing.T) {
 
 	_, found, _ = f.s.DeleteConnectRequest(f.ctx, hs("h1"), hs("bind-h1"))
 	require.False(t, found)
+
+	// An error request is not denied: it is dismissed by its own link.
+	e := newReq(c.ID, "h2")
+	e.ErrorCode, e.CodeChallenge, e.Scopes, e.Resource = ptr("invalid_scope"), nil, nil, nil
+	_, err = f.s.InsertRequest(f.ctx, e, roomy)
+	require.NoError(t, err)
+	_, found, err = f.s.DeleteConnectRequest(f.ctx, hs("h2"), hs("bind-h2"))
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Equal(t, 1, f.count("oauth_authorization_requests"))
 }
 
 func TestApprove_Transaction(t *testing.T) {
@@ -397,7 +407,7 @@ func TestApprove_Transaction(t *testing.T) {
 
 		ok, err := f.s.InsertGrant(f.ctx, connection.NewGrant{
 			ID: uuid.New(), UserID: uid, ClientRowID: c.ID, Scopes: []string{"tickets:read"},
-			Resource: "r", TTL: time.Hour,
+			Resource: "r", RedirectURI: "https://app.example/cb", TTL: time.Hour,
 		}, 1)
 		require.NoError(t, err)
 		require.False(t, ok, "the person holds the maximum")
@@ -409,10 +419,11 @@ func TestApprove_Transaction(t *testing.T) {
 		require.Equal(t, uid, gone[0].UserID)
 		require.Equal(t, c.ID, gone[0].ClientRowID)
 		require.Equal(t, []string{"tickets:read"}, gone[0].Scopes)
+		require.Equal(t, "https://app.example/cb", gone[0].RedirectURI, "the address it was approved for, for the entry")
 
 		ok, err = f.s.InsertGrant(f.ctx, connection.NewGrant{
 			ID: uuid.New(), UserID: uid, ClientRowID: c.ID, Scopes: []string{"tickets:read"},
-			Resource: "r", TTL: time.Hour,
+			Resource: "r", RedirectURI: "https://app.example/cb", TTL: time.Hour,
 		}, 1)
 		require.NoError(t, err)
 		require.True(t, ok, "room again after the older one went")

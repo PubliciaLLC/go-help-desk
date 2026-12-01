@@ -28,7 +28,7 @@ type Store struct {
 	q  *dbgen.Queries
 	db *sql.DB // nil: SetFirstMFA runs on q as it is; see database.InTx
 
-	// retryPause replaces the wait between guardedWrite attempts. Nil in
+	// retryPause replaces the wait between lifecycleWrite attempts. Nil in
 	// production, which waits a jittered 10-50 ms; a test sets it to hold the
 	// next attempt until the transaction that killed the last one has
 	// finished, because a fixed delay cannot promise that on a loaded runner.
@@ -256,7 +256,7 @@ func (s *Store) ClearMFA(ctx context.Context, id uuid.UUID) error {
 // every session it holds, in one statement, and reports how many passkeys were
 // removed. See the ClearFactors query for why it is one statement.
 //
-// It ends the account's MCP connections too (H6): in that statement, with a
+// It ends the account's MCP connections too: in that statement, with a
 // sweep and the connections_revoked audit entry in the same transaction. actorID
 // is who asked (nil for the server console), reason is what the entry says
 // (user.ConnReasonMFAReset, or user.ConnReasonUnlocked for the unlock command).
@@ -283,7 +283,7 @@ func (s *Store) ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UU
 // RemovePasskey removes one of the user's credentials and ends their sessions
 // (all but keepSessionID), in one statement. See the RemoveUserPasskey query.
 //
-// endConnections is an administrator removing another person's key (H6): then it
+// endConnections is an administrator removing another person's key: then it
 // is lifecycleWrite's transaction, taking the account's row first (ordering it
 // with an approval, since this statement does not update the row), with the
 // connection sweep and the connections_revoked entry naming actorID. A key that
@@ -364,7 +364,7 @@ func (s *Store) GetMFALock(ctx context.Context, id uuid.UUID) (int, *time.Time, 
 }
 
 // AdminSetPassword stores hash as the account's password and ends its MCP
-// connections (H6) in the same statement, with a sweep and the
+// connections in the same statement, with a sweep and the
 // connections_revoked audit entry in the same transaction. actorID is who asked.
 func (s *Store) AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID) error {
 	applied, _, err := s.lifecycleWrite(ctx, id, actorID, user.ConnReasonPasswordReset,
@@ -504,11 +504,15 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 		// "not empty": the statement would delete nothing for a requester.
 		keepScopes = []string{}
 	}
+	// The role the account already holds changes nothing: the statement says so
+	// (role_changed), and then nothing of the connections is swept either.
+	var changed bool
 	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonRoleChange,
 		func(q *dbgen.Queries) (int64, int64, error) {
 			row, err := q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{
 				ID: id, Role: role, KeepScopes: keepScopes,
 			})
+			changed = row.RoleChanged
 			return row.KeysRevoked, row.ConnectionsRevoked, err
 		},
 		func(q *dbgen.Queries) (int64, error) {
@@ -516,7 +520,12 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 				UserID: id, KeepScopes: keepScopes,
 			})
 		},
-		s.sweepConnections(ctx, id))
+		func(q *dbgen.Queries) (int64, error) {
+			if !changed {
+				return 0, nil
+			}
+			return q.DeleteUserConnections(ctx, id)
+		})
 }
 
 // sweepConnections is lifecycleWrite's step 3 for id's account.
@@ -526,8 +535,11 @@ func (s *Store) sweepConnections(ctx context.Context, id uuid.UUID) func(q *dbge
 
 // lifecycleWrite runs one account change that ends what the account holds: its
 // API keys (the three statements above) and its MCP connections (those and the
-// recovery statements: password reset, MFA reset, unlock, and the owner's own
-// password change). Every one of them reads its answer here.
+// recovery statements: password reset, MFA reset, unlock, the owner's own
+// password change, an administrator removing a passkey). Every one of them
+// reads its answer here, and every one ends the account's sessions in its own
+// statement, so an approval that queued behind it on the account's row finds
+// its session gone.
 //
 // It retries on a deadlock, for the same reason txrunner.InTx does, and this
 // is the side that needs it more. Each of these statements locks every
@@ -538,8 +550,10 @@ func (s *Store) sweepConnections(ctx context.Context, id uuid.UUID) func(q *dbge
 // starts by locking the whole administrator set and waits there. Without a
 // retry the assignment commits and the administrator gets "an internal error
 // occurred" for a disable that did nothing. A token spend on one of the
-// account's connections takes locks of its own, and the same retry is what
-// covers it.
+// account's connections does not close a cycle with these (it takes the
+// connection's row and then its token or request rows, never the account's;
+// TestLifecycle_ConcurrentWithATokenSpend shows the end state, not a retry):
+// the retry is not what covers it.
 //
 // The attempts, the pause and which errors count (a deadlock or a
 // serialization failure) are dbretry's, shared with txrunner.InTx. One attempt
@@ -624,7 +638,7 @@ func (s *Store) lifecycleWrite(ctx context.Context, id uuid.UUID, actorID *uuid.
 	case errors.Is(err, sql.ErrNoRows):
 		return false, 0, nil
 	}
-	return false, 0, fmt.Errorf("guarded write: %w", inertViolation(err))
+	return false, 0, fmt.Errorf("account change: %w", inertViolation(err))
 }
 
 // CountOtherActiveAdmins counts the administrators this instance would still
@@ -660,7 +674,7 @@ func (s *Store) EmailIsTaken(ctx context.Context, email string) (bool, error) {
 // SetPasswordHash, SetMFA and SyncFederated each write the one thing they
 // name, so a slow caller cannot write a stale copy of everything else back.
 //
-// disconnectApps is the owner's "Also disconnect connected apps" box (H6): when
+// disconnectApps is the owner's "Also disconnect connected apps" box: when
 // true the account's MCP connections go in the same statement, with the
 // connections_revoked entry in the same transaction (the owner is the actor);
 // when false nothing of them is touched.

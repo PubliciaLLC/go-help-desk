@@ -47,7 +47,7 @@ func TestAuditProvenance_RootMuxEntriesAreExplicit(t *testing.T) {
 	actor := uuid.New()
 	for name, e := range map[string]provenance{
 		"revoked by a person":      entryProvenance(revokedEntry(at, actor, grantID, map[string]any{}, ReasonOwner)),
-		"all of a person's gone":   entryProvenance(userRevokedEntry(at, actor, uuid.New(), 2, ReasonOwner)),
+		"all of a person's gone":   entryProvenance(userRevokedEntry(at, &actor, uuid.New(), 2, ReasonOwner)),
 		"every connection is gone": entryProvenance(allRevokedEntry(at, actor, 2)),
 	} {
 		t.Run(name, func(t *testing.T) {

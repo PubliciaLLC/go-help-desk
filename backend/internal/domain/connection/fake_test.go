@@ -3,7 +3,6 @@ package connection
 import (
 	"context"
 	"errors"
-	"maps"
 	"sort"
 	"time"
 
@@ -17,7 +16,7 @@ import (
 // queries/oauth_connections.sql: what a statement matches, what it returns, and
 // that "now" is a clock the test moves. InTx works on a snapshot and puts it
 // back when fn fails, as a rolled-back transaction would. It is for the
-// Service's decisions; the SQL itself is WP-1a's, against Postgres.
+// Service's decisions; the SQL itself is tested against Postgres.
 type fake struct {
 	s    *fakeState
 	now  time.Time
@@ -62,6 +61,7 @@ type fakeGrant struct {
 	id, userID, clientID uuid.UUID
 	scopes               []string
 	resource             string
+	redirectURI          string
 	createdAt, expiresAt time.Time
 	lastUsedAt           *time.Time
 }
@@ -83,6 +83,9 @@ type fakeUser struct {
 	service  bool
 	name     string
 	email    string
+	// sessionsEnded: every session of the person was ended
+	// (DeleteSessionsForUser, or a test standing in for a recovery).
+	sessionsEnded bool
 }
 
 func newFake(now time.Time) *fake {
@@ -114,7 +117,10 @@ func (s *fakeState) clone() *fakeState {
 		x := *v
 		c.tokens[k] = &x
 	}
-	maps.Copy(c.users, s.users)
+	for k, v := range s.users {
+		x := *v
+		c.users[k] = &x
+	}
 	return c
 }
 
@@ -350,11 +356,30 @@ func (f *fake) LockUser(_ context.Context, id uuid.UUID) (LockedUser, bool, erro
 	return LockedUser{ID: u.id, Role: string(u.role)}, true, nil
 }
 
+// SessionLive: a person's sessions are live until they are ended.
+func (f *fake) SessionLive(_ context.Context, _ string, userID uuid.UUID) (bool, error) {
+	if err := f.enter("SessionLive"); err != nil {
+		return false, err
+	}
+	u := f.s.users[userID]
+	return u != nil && !u.sessionsEnded, nil
+}
+
+func (f *fake) DeleteSessionsForUser(_ context.Context, userID uuid.UUID) (int64, error) {
+	if err := f.enter("DeleteSessionsForUser"); err != nil {
+		return 0, err
+	}
+	if u := f.s.users[userID]; u != nil {
+		u.sessionsEnded = true
+	}
+	return 1, nil
+}
+
 func (f *fake) deleteWhere(match func(*fakeGrant) bool) []DeletedGrant {
 	var out []DeletedGrant
 	for id, g := range f.s.grants {
 		if match(g) {
-			out = append(out, DeletedGrant{ID: g.id, UserID: g.userID, ClientRowID: g.clientID, Scopes: g.scopes})
+			out = append(out, DeletedGrant{ID: g.id, UserID: g.userID, ClientRowID: g.clientID, Scopes: g.scopes, RedirectURI: g.redirectURI})
 			delete(f.s.grants, id)
 			for h, t := range f.s.tokens {
 				if t.grantID == id {
@@ -394,7 +419,7 @@ func (f *fake) InsertGrant(_ context.Context, g NewGrant, maxGrants int) (bool, 
 	}
 	f.s.grants[g.ID] = &fakeGrant{
 		id: g.ID, userID: g.UserID, clientID: g.ClientRowID, scopes: g.Scopes,
-		resource: g.Resource, createdAt: f.now, expiresAt: f.now.Add(g.TTL),
+		resource: g.Resource, redirectURI: g.RedirectURI, createdAt: f.now, expiresAt: f.now.Add(g.TTL),
 	}
 	return true, nil
 }
@@ -419,7 +444,7 @@ func (f *fake) DeleteConnectRequest(_ context.Context, handleHash, bindingHash s
 		return ReturnTarget{}, false, err
 	}
 	for id, r := range f.s.requests {
-		if r.handleHash == handleHash && r.bindingHash == bindingHash && r.userID == nil && f.live(r.expiresAt) {
+		if r.handleHash == handleHash && r.bindingHash == bindingHash && r.userID == nil && r.errorCode == nil && f.live(r.expiresAt) {
 			delete(f.s.requests, id)
 			return ReturnTarget{RedirectURI: r.redirectURI, State: r.state}, true, nil
 		}
@@ -564,7 +589,7 @@ func (f *fake) GrantByTokenAndClient(_ context.Context, tokenHash, publicClientI
 func (f *fake) grantRow(g *fakeGrant) GrantRow {
 	c := f.s.clients[g.clientID].Client
 	return GrantRow{
-		ID: g.id, UserID: g.userID, ClientRowID: c.ID, Scopes: g.scopes, Resource: g.resource, CreatedAt: g.createdAt,
+		ID: g.id, UserID: g.userID, ClientRowID: c.ID, Scopes: g.scopes, Resource: g.resource, RedirectURI: g.redirectURI, CreatedAt: g.createdAt,
 		ExpiresAt: g.expiresAt, LastUsedAt: g.lastUsedAt,
 		ClientName: c.Name, RedirectURIs: c.RedirectURIs, SoftwareID: c.SoftwareID, SoftwareVersion: c.SoftwareVersion,
 	}
@@ -607,7 +632,13 @@ func (f *fake) DeleteGrantsForUser(_ context.Context, userID uuid.UUID) ([]Delet
 	if err := f.enter("DeleteGrantsForUser"); err != nil {
 		return nil, err
 	}
-	return f.deleteWhere(func(g *fakeGrant) bool { return g.userID == userID }), nil
+	out := f.deleteWhere(func(g *fakeGrant) bool { return g.userID == userID })
+	for id, r := range f.s.requests {
+		if r.userID != nil && *r.userID == userID {
+			delete(f.s.requests, id)
+		}
+	}
+	return out, nil
 }
 
 func (f *fake) DeleteGrantsForClient(_ context.Context, clientRowID uuid.UUID) ([]DeletedGrant, error) {

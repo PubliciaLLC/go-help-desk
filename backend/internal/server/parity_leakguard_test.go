@@ -537,10 +537,20 @@ func leakLive(t *testing.T) *parityRecord { return parityRestRecord(t) }
 // parityKnownDisagreements: the test fails on one that is needed after all.
 // Keyed by the Exception's spelling (leakExceptionName).
 var parityUnexercised = map[string]string{
-	"GET /api/v1/tickets#?scope=assigned_to_me | list.queues | cc | 2xx":                                     leakNoCC,
-	"GET /api/v1/categories/{id}/types/{typeId}/items | catalogue.items | cc | 2xx | users_show_items=false": leakNoCC,
-	"POST /api/v1/auth/signup | auth.sign_up | cc | 403:signup_disabled | self_signup_enabled=false":         leakNoCC,
+	"GET /api/v1/tickets#?scope=assigned_to_me | list.queues | cc | 2xx":                                           leakNoCC,
+	"GET /api/v1/categories/{id}/types/{typeId}/items | catalogue.items | cc | 2xx | users_show_items=false":       leakNoCC,
+	"POST /api/v1/auth/signup | auth.sign_up | cc | 403:signup_disabled | self_signup_enabled=false":               leakNoCC,
+	"POST /api/v1/connect/approve | mcp.connect | cc | 403:reauth_required | mcp_connections_enabled=false":        leakNoCC,
+	"POST /api/v1/connect/approve | mcp.connect | requester | 403:reauth_required | mcp_connections_enabled=false": leakOnlyAdminStale,
+	"POST /api/v1/connect/approve | mcp.connect | staff | 403:reauth_required | mcp_connections_enabled=false":     leakOnlyAdminStale,
 }
+
+// leakOnlyAdminStale is why a step-up Exception of a session that is not an
+// administrator's is not exercised: the matrix's one stale session is
+// admin_stale. A stale requester's or staff member's session is refused by the
+// same middleware (RequireRecentAuth) the same way; TestConsent_StaleProofAsks
+// sends one.
+const leakOnlyAdminStale = "the matrix's only stale session is the administrator's (admin_stale)"
 
 // leakNoCC is the reason the two Exceptions of the CC column are not exercised: CC
 // is a column of the table and no caller (DESIGN H5.3: "CC (planned)", #696). They

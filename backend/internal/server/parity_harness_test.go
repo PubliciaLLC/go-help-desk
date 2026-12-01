@@ -89,12 +89,12 @@ type parityCaller struct {
 // check mints a few callers of its own (rp:user_read, rp:oauth_groups,
 // rp:users_write, rp:settings_write, rp:redeliver, parity_routepolicy_test.go)
 // straight into e.cred, by design: they hold scopes no caller of the matrix may
-// have, and must not get rows. H6's callers are not like them.
+// have, and must not get rows. The MCP connection callers are not like them.
 //
-// req_oauth is H6's, and this is where it goes: H6's PR adds `req_oauth/read`,
-// `req_oauth/write` and the staff, admin and demoted sub-profiles here, each with
-// Persona Requester (or the persona the grant is of), Machine true and a Kind
-// that parityEnv.mint learns to make from H6's connection token, and bumps the
+// req_oauth (a connection token) goes here: `req_oauth/read`, `req_oauth/write`
+// and the staff, admin and demoted sub-profiles, each with Persona Requester (or
+// the persona the grant is of), Machine true and a Kind that parityEnv.mint
+// learns to make from a connection token, and bumps the
 // count TestParityCallers_AreWhoTheTableDeclares pins. mint refuses a Kind it does not
 // know, so a caller added without a way to make it fails at once, not as a row
 // that answers 401.
@@ -425,6 +425,10 @@ func newParityEnv(t *testing.T) (*parityEnv, func()) {
 	// mcp.golden as [] (and the next full run would fail the diff).
 	testutil.EnsureReplySearchReady(t)
 	h, cleanup := newHarness(t)
+	// Every row comes from one address, and a rate-limit answer is not a row:
+	// the consent page's per-address budget is off here, as ActorLimit is
+	// (TestConsent_RequestAndDenyAreLimitedPerAddress holds it).
+	h.srv.ConnectPageLimitOffForTest()
 	// The request log is a line a row: ten thousand lines say nothing.
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))

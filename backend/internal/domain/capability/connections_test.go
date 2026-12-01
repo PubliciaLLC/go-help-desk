@@ -9,7 +9,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
-// The three capabilities of MCP connections (H6) and what each says to each
+// The four capabilities of MCP connections and what each says to each
 // persona. The matrix reads the same cells; these pin them where a person can
 // read them.
 
@@ -74,7 +74,7 @@ func TestConnectionCaps_MachineAndSwitch(t *testing.T) {
 // The profile is real, flips the one setting, and the gate reads it.
 func TestConnectionCaps_ProfileOpensTheGate(t *testing.T) {
 	for _, p := range []capability.Persona{capability.Anonymous, capability.Guest, capability.Requester, capability.Staff, capability.Admin} {
-		require.False(t, capability.GateOpen(capability.BaseProfile, connectionsGate, p), "absent is off (E11): the matrix database never went through /setup")
+		require.False(t, capability.GateOpen(capability.BaseProfile, connectionsGate, p), "absent is off: the matrix database never went through /setup")
 		require.True(t, capability.GateOpen("connections_on", connectionsGate, p), p.String())
 		require.False(t, capability.GateOpen("mcp_off", connectionsGate, p), "MCP off is mcp_enabled's gate, not this one")
 	}

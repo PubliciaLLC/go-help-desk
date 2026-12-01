@@ -432,7 +432,8 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// Disabling an account that keeps working until its cookie
-			// expires is not disabling it.
+			// expires is not disabling it. The statement already ended its
+			// sessions with its connections; this is belt and braces.
 			if err := s.sessions.DeleteForUser(r.Context(), id); err != nil {
 				handleError(w, err)
 				return
@@ -546,7 +547,9 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			//
 			// The order that survives a failure is: change the authority,
 			// then revoke what was granted under the old one, then do the
-			// cosmetic part.
+			// cosmetic part. The role statement itself now ends the sessions,
+			// in the transaction that ends the connections; this delete is
+			// belt and braces.
 			if err := s.sessions.DeleteForUser(r.Context(), id); err != nil {
 				handleError(w, err)
 				return
@@ -659,6 +662,11 @@ func (e *keysNotRevokedError) Unwrap() error { return e.err }
 
 // finishAdminReset is what follows AdminSetPassword: the account's sessions end
 // (a reset usually answers a compromise) and, when asked, its API keys go.
+//
+// AdminSetPassword's statement already ended every session, in the transaction
+// that ended the connections (so an approval queued behind it on the account's
+// row finds its session gone); the delete here finds nothing today and is kept
+// as belt and braces, as the MFA reset keeps its own.
 //
 // All of it is detached from the request, from the moment the password has
 // changed. The sessions come first, so a client that hangs up there would

@@ -50,7 +50,7 @@ func New(db *sql.DB, channels []string, wake func()) *Runner {
 func (r *Runner) InTx(ctx context.Context, fn func(ticket.Store, audit.Store, *notification.Changes) error) error {
 	// Retried when Postgres aborts the transaction to break a lock cycle or
 	// refuse a serialization conflict, and only then (dbretry holds the rules
-	// and the reasoning; guardedWrite in userstore follows the same ones).
+	// and the reasoning; lifecycleWrite in userstore follows the same ones).
 	//
 	// Two transactions can take the same two row locks in opposite orders,
 	// and Postgres breaks the tie by killing one of them. The measured case:

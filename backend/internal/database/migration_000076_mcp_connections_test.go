@@ -16,7 +16,7 @@ const (
 	migration076Down = "migrations/000076_mcp_connections.down.sql"
 )
 
-// Migration 000076 creates the MCP connection tables (H6). Every constraint the
+// Migration 000076 creates the MCP connection tables. Every constraint the
 // code leans on is exercised against the real tables, and the down migration
 // removes all four so the up migration can run again.
 //
@@ -99,9 +99,23 @@ func TestMigration076_MCPConnections(t *testing.T) {
 	})
 
 	grantID := uuid.New()
-	const insertGrant = `INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, expires_at)
-		VALUES ($1, $2, $3, $4, 'https://h.example/mcp', now() + interval '90 days')`
+	const insertGrant = `INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, redirect_uri, expires_at)
+		VALUES ($1, $2, $3, $4, 'https://h.example/mcp', 'https://app.example/cb', now() + interval '90 days')`
+	const insertGrantTo = `INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, redirect_uri, expires_at)
+		VALUES ($1, $2, $3, '{tickets:read}', 'https://h.example/mcp', $4, now() + interval '90 days')`
 	t.Run("grants", func(t *testing.T) {
+		// Where the connection returns is stored with it, and is an absolute
+		// http(s) URI with a host.
+		refused("no redirect", insertGrantTo, uuid.New(), userID, clientID, nil)
+		refused("a relative redirect", insertGrantTo, uuid.New(), userID, clientID, "/cb")
+		refused("a redirect with no host", insertGrantTo, uuid.New(), userID, clientID, "https:///cb")
+		refused("a redirect of another scheme", insertGrantTo, uuid.New(), userID, clientID, "javascript://x/%0aalert(1)")
+		refused("a redirect with userinfo", insertGrantTo, uuid.New(), userID, clientID, "https://me@app.example/cb")
+		refused("a redirect over 2,000 bytes", insertGrantTo, uuid.New(), userID, clientID, "https://app.example/"+strings.Repeat("a", 2000))
+		must(insertGrantTo, uuid.New(), userID, clientID, "http://127.0.0.1:6274/oauth/callback")
+		must(insertGrantTo, uuid.New(), userID, clientID, "https://app.example")
+		_, err := tx.ExecContext(ctx, `DELETE FROM oauth_grants`)
+		require.NoError(t, err)
 		refused("no scopes", insertGrant, uuid.New(), userID, clientID, `{}`)
 		refused("a scope outside the grantable set", insertGrant, uuid.New(), userID, clientID, `{tickets:read,admin:all}`)
 		refused("an unknown user", insertGrant, uuid.New(), uuid.New(), clientID, `{tickets:read}`)

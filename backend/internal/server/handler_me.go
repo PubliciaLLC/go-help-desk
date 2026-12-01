@@ -57,7 +57,7 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		v.ReauthSSO = ""
 		v.NeedsBackupFactor = false
 	} else {
-		// MCP connections (H6): for the Account page, which a key has none of.
+		// MCP connections: for the Account page, which a key has none of.
 		on := s.connectionsEffective(r.Context())
 		v.ConnectionsEnabled = &on
 		if on {
@@ -115,7 +115,7 @@ type meUser struct {
 	// false from an old server. Not on the public /site, which anyone can read.
 	CanChooseItem bool `json:"can_choose_item"`
 	// ConnectionsEnabled is whether people may connect AI assistants right now
-	// (H6): the switch is on, BASE_URL can be an issuer and MCP is on. Sessions
+	//: the switch is on, BASE_URL can be an issuer and MCP is on. Sessions
 	// only, so a client can tell false from an old server (absent). The Account
 	// page shows Connected apps while it is true, or while the list is not empty.
 	ConnectionsEnabled *bool `json:"connections_enabled,omitempty"`
@@ -282,7 +282,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		// either way.
 		Password string `json:"password"`
 		// DisconnectApps ends the person's MCP connections in the same statement
-		// as the new password (H6). Absent means false, so a script written
+		// as the new password. Absent means false, so a script written
 		// before connections existed keeps its behaviour; the page sends true
 		// by default, as a ticked box.
 		DisconnectApps bool `json:"disconnect_apps"`
@@ -333,7 +333,9 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	// the other sessions must die — but signing yourself out of the tab you
 	// just used to do it is a bug, not security.
 	// Detached: the new password is already written, so a client that hangs
-	// up here must not leave the sessions it was evicting alive.
+	// up here must not leave the sessions it was evicting alive. The password
+	// statement already ended every session in its own transaction (so nothing
+	// can be connected from one of them afterwards); this is belt and braces.
 	if err := s.sessions.DeleteForUser(context.WithoutCancel(r.Context()), a.UserID); err != nil {
 		handleError(w, err)
 		return
@@ -505,7 +507,7 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 	//
 	// Unless the sign-in owes a passkey (#616c): an authenticator proves a
 	// factor there, which lets a key be registered, but only the key passes.
-	if err := s.writeSessionAfterNewFactor(w, r, afterTOTPEnrol(sd, a)); err != nil {
+	if err := s.writeSessionAfterNewFactor(w, r, afterTOTPEnrol(sd, a), !a.FactorVerified); err != nil {
 		handleError(w, err)
 		return
 	}

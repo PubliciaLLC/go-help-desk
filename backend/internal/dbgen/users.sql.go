@@ -18,8 +18,11 @@ const adminSetPassword = `-- name: AdminSetPassword :one
 WITH upd AS (
     UPDATE users SET password_hash = $2, updated_at = now() WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
+), ended AS (
+    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    -- MCP connections: see DisableUserUnlessLastAdmin.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
     DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
@@ -39,7 +42,7 @@ type AdminSetPasswordRow struct {
 
 // Returns a row only when an account matched, for the same reason as ClearMFA
 // above: a nonexistent id reported success (204, no error) and still wrote an
-// audit entry. Ends the account's MCP connections (H6) in the same statement.
+// audit entry. Ends the account's MCP connections in the same statement.
 func (q *Queries) AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (AdminSetPasswordRow, error) {
 	row := q.db.QueryRowContext(ctx, adminSetPassword, arg.ID, arg.PasswordHash)
 	var i AdminSetPasswordRow
@@ -163,7 +166,7 @@ WITH gone AS (
     WHERE id = $1
     RETURNING id
 ), connections AS (
-    -- MCP connections (H6): see DisableUserUnlessLastAdmin. Recovery ends
+    -- MCP connections: see DisableUserUnlessLastAdmin. Recovery ends
     -- them, so an attacker who held the account briefly cannot keep a
     -- 90-day connection through the owner's reset.
     DELETE FROM oauth_grants g USING cleared WHERE g.user_id = cleared.id RETURNING g.id
@@ -215,8 +218,11 @@ const clearMFA = `-- name: ClearMFA :one
 WITH upd AS (
     UPDATE users SET mfa_secret = '', mfa_enabled = false, updated_at = now() WHERE users.id = $1
     RETURNING users.id
+), ended AS (
+    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    -- MCP connections: see DisableUserUnlessLastAdmin.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
     DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
@@ -236,7 +242,7 @@ type ClearMFARow struct {
 // audit row for an account that never existed. The caller checks rows
 // affected and reports ErrNotFound when it is zero.
 //
-// Ends the account's MCP connections (H6) like the other recovery statements,
+// Ends the account's MCP connections like the other recovery statements,
 // and returns how many, with no row when nothing matched.
 func (q *Queries) ClearMFA(ctx context.Context, id uuid.UUID) (ClearMFARow, error) {
 	row := q.db.QueryRowContext(ctx, clearMFA, id)
@@ -414,7 +420,7 @@ WITH connections AS (
 SELECT (SELECT count(*) FROM connections)::bigint AS connections_revoked
 `
 
-// Step 2 for every statement above that ends an account's MCP connections (H6),
+// Step 2 for every statement above that ends an account's MCP connections,
 // run in the same transaction after it. The statement's own CTEs share its
 // snapshot, so a connection approved while it waited for the account's row
 // (LockUserForGrant holds that row) is not in it; this one starts after the
@@ -450,8 +456,13 @@ WITH admins AS (
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
+), ended AS (
+    -- Every session of the account, in this statement: an approval queued
+    -- behind it on the account's row finds the session it came from gone (the
+    -- approval checks), so no connection can be made after this change.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- MCP connections: the person approved "exactly your access"; this
     -- change (role, state, or how the account proves itself) ends them.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
@@ -479,7 +490,7 @@ type DisableUserUnlessLastAdminRow struct {
 // to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin below, and for
 // SetUserRoleUnlessLastAdmin where the new role may not hold the key.
 //
-// In two steps, which the store (userstore.guardedWrite) runs in ONE
+// In two steps, which the store (userstore.lifecycleWrite) runs in ONE
 // transaction:
 //  1. This statement. The data-modifying CTE shares the statement's snapshot
 //     and runs whether or not it is referenced, so the account cannot change
@@ -494,7 +505,7 @@ type DisableUserUnlessLastAdminRow struct {
 //     disable and be revived by the next enable.
 //
 // The counts of both go to the audit entry, written in the same transaction.
-// A user's MCP connections (H6) go the same way: CTEs beside revoked, each
+// A user's MCP connections go the same way: CTEs beside revoked, each
 // adding its count to the final SELECT, and a sweep of their own as step 2
 // (DeleteUserConnections), for the key's reason: an approval that was waiting
 // for the account's row when this statement began is not in its snapshot.
@@ -1660,6 +1671,11 @@ WITH upd AS (
     SET password_hash = $1, must_change_password = false, updated_at = now()
     WHERE users.id = $2 AND users.deleted_at IS NULL
     RETURNING users.id
+), ended AS (
+    -- Every session of the account, the box ticked or not (the caller is given
+    -- a new one): in this statement, so an approval queued behind it finds the
+    -- session it came from gone.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
     DELETE FROM oauth_grants g USING upd
     WHERE g.user_id = upd.id AND $3::bool
@@ -1700,7 +1716,7 @@ type SetUserPasswordHashRow struct {
 // Also clears must_change_password (#497): this is the account holder choosing
 // a password, which is what that flag is waiting for.
 //
-// disconnect_apps (H6): the person's own "Also disconnect connected apps" box.
+// disconnect_apps: the person's own "Also disconnect connected apps" box.
 // When true, the account's MCP connections and unspent approvals are deleted in
 // this statement; when false the two CTEs delete nothing. Returns how many
 // connections went (0 when the box was not ticked), and no row for a deleted
@@ -1723,26 +1739,43 @@ WITH admins AS (
     SET role = $1, updated_at = now()
     WHERE t.id = $2
       AND t.deleted_at IS NULL
+      -- Only a change. Here and not only in the handler's earlier read: a
+      -- second identical request that waited for this row re-checks it after
+      -- the first commits, finds the role already set, and changes nothing.
+      AND t.role IS DISTINCT FROM $1
       AND ($1 = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> $2) > 0)
     RETURNING t.id
+), held AS (
+    -- The account already holds the role (as this statement sees it): nothing
+    -- changes and nothing ends, but a key outside the role's ceiling still goes.
+    SELECT u.id FROM users u
+    WHERE u.id = $2 AND u.deleted_at IS NULL AND u.role = $1
+), target AS (
+    SELECT upd.id FROM upd UNION ALL SELECT held.id FROM held
 ), revoked AS (
     DELETE FROM api_keys k
-    USING upd
-    WHERE k.user_id = upd.id
+    USING target
+    WHERE k.user_id = target.id
       AND (cardinality($3::text[]) = 0
            OR NOT (k.scopes <@ $3::text[]))
     RETURNING k.id
+), ended AS (
+    -- Every session of the account, in this statement: an approval queued
+    -- behind it on the account's row finds the session it came from gone (the
+    -- approval checks), so no connection can be made after this change.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- MCP connections: the person approved "exactly your access"; this
     -- change (role, state, or how the account proves itself) ends them.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
     -- An approval whose code has not been spent must not become a token later.
     DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
 )
-SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
-       (SELECT count(*) FROM connections)::bigint AS connections_revoked
-FROM upd
+SELECT target.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked,
+       EXISTS (SELECT 1 FROM upd) AS role_changed
+FROM target
 `
 
 type SetUserRoleUnlessLastAdminParams struct {
@@ -1755,6 +1788,7 @@ type SetUserRoleUnlessLastAdminRow struct {
 	ID                 uuid.UUID `json:"id"`
 	KeysRevoked        int64     `json:"keys_revoked"`
 	ConnectionsRevoked int64     `json:"connections_revoked"`
+	RoleChanged        bool      `json:"role_changed"`
 }
 
 // The same guard for a role change. See DisableUserUnlessLastAdmin.
@@ -1776,10 +1810,22 @@ type SetUserRoleUnlessLastAdminRow struct {
 //
 // Step 2 of the pair described at DisableUserUnlessLastAdmin is
 // RevokeAPIKeysOutsideScopes, with the same keep_scopes.
+//
+// The role it already holds is not a change: no row from upd, so no session,
+// connection or pending approval ends (role_changed false, and the store skips
+// its connection sweep), and the keys outside the role's ceiling still go. No
+// row at all when the role was set by another request while this one waited
+// (this statement's snapshot is older): the Service reads the account again and
+// answers that as the no-op it is, not as a refusal.
 func (q *Queries) SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error) {
 	row := q.db.QueryRowContext(ctx, setUserRoleUnlessLastAdmin, arg.Role, arg.ID, pq.Array(arg.KeepScopes))
 	var i SetUserRoleUnlessLastAdminRow
-	err := row.Scan(&i.ID, &i.KeysRevoked, &i.ConnectionsRevoked)
+	err := row.Scan(
+		&i.ID,
+		&i.KeysRevoked,
+		&i.ConnectionsRevoked,
+		&i.RoleChanged,
+	)
 	return i, err
 }
 
@@ -1829,8 +1875,13 @@ WITH admins AS (
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
+), ended AS (
+    -- Every session of the account, in this statement: an approval queued
+    -- behind it on the account's row finds the session it came from gone (the
+    -- approval checks), so no connection can be made after this change.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- MCP connections: the person approved "exactly your access"; this
     -- change (role, state, or how the account proves itself) ends them.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
@@ -1895,8 +1946,11 @@ WITH upd AS (
         updated_at = now()
     WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
+), ended AS (
+    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    -- MCP connections: see DisableUserUnlessLastAdmin.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
     DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
@@ -1921,7 +1975,7 @@ type UnlockUserRow struct {
 // right password, and ends within a minute, so there is nothing of it to clear
 // here.
 //
-// Ends the account's MCP connections (H6), as ClearFactors does: whoever held
+// Ends the account's MCP connections, as ClearFactors does: whoever held
 // the account must not keep an assistant connected through the recovery. No
 // row for a deleted account, which is what zero rows meant before.
 func (q *Queries) UnlockUser(ctx context.Context, arg UnlockUserParams) (UnlockUserRow, error) {
@@ -1956,7 +2010,7 @@ type UpdateUserParams struct {
 }
 
 // Writes role among the rest and deletes no API key (C-03) and no MCP
-// connection (H6): a role change goes through SetUserRoleUnlessLastAdmin, which
+// connection: a role change goes through SetUserRoleUnlessLastAdmin, which
 // does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
 // the server calls them for a person's account, and one that did would leave
 // the connections standing.

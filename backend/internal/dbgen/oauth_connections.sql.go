@@ -47,6 +47,31 @@ func (q *Queries) ApproveAuthorizationRequest(ctx context.Context, arg ApproveAu
 	return result.RowsAffected()
 }
 
+const approvingSessionLive = `-- name: ApprovingSessionLive :one
+SELECT EXISTS (SELECT 1 FROM sessions
+               WHERE id = $1 AND user_id = $2 AND expires_at > clock_timestamp())
+`
+
+type ApprovingSessionLiveParams struct {
+	SessionID string        `json:"session_id"`
+	UserID    uuid.NullUUID `json:"user_id"`
+}
+
+// Second statement of the approval transaction, after LockUserForGrant: the
+// session the approval was made from still exists and is this person's. The
+// middleware checked it before the handler ran, but a change that ends the
+// account's connections may have committed while the approval waited for the
+// row: every such change ends the account's sessions in its own transaction,
+// so a session gone here is a recovery or a sign-out that came first, and the
+// approval must make nothing. A plain read: the row lock above orders this
+// against every such change.
+func (q *Queries) ApprovingSessionLive(ctx context.Context, arg ApprovingSessionLiveParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, approvingSessionLive, arg.SessionID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const cleanupAuthorizationRequests = `-- name: CleanupAuthorizationRequests :execrows
 DELETE FROM oauth_authorization_requests
 WHERE created_at < now() - interval '1 day'
@@ -150,7 +175,7 @@ func (q *Queries) DeleteAllGrants(ctx context.Context) (int64, error) {
 
 const deleteConnectRequest = `-- name: DeleteConnectRequest :one
 DELETE FROM oauth_authorization_requests
-WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND expires_at > now()
+WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND error_code IS NULL AND expires_at > now()
 RETURNING redirect_uri, state
 `
 
@@ -164,7 +189,8 @@ type DeleteConnectRequestRow struct {
 	State       sql.NullString `json:"state"`
 }
 
-// Deny, and dismissing an error request. Returns what the redirect needs.
+// Deny: a pending request only (an error request is dismissed by following its
+// link, and is left to expire). Returns what the redirect needs.
 func (q *Queries) DeleteConnectRequest(ctx context.Context, arg DeleteConnectRequestParams) (DeleteConnectRequestRow, error) {
 	row := q.db.QueryRowContext(ctx, deleteConnectRequest, arg.HandleHash, arg.BindingHash)
 	var i DeleteConnectRequestRow
@@ -173,14 +199,15 @@ func (q *Queries) DeleteConnectRequest(ctx context.Context, arg DeleteConnectReq
 }
 
 const deleteGrant = `-- name: DeleteGrant :one
-DELETE FROM oauth_grants WHERE id = $1 RETURNING id, user_id, client_id, scopes
+DELETE FROM oauth_grants WHERE id = $1 RETURNING id, user_id, client_id, scopes, redirect_uri
 `
 
 type DeleteGrantRow struct {
-	ID       uuid.UUID `json:"id"`
-	UserID   uuid.UUID `json:"user_id"`
-	ClientID uuid.UUID `json:"client_id"`
-	Scopes   []string  `json:"scopes"`
+	ID          uuid.UUID `json:"id"`
+	UserID      uuid.UUID `json:"user_id"`
+	ClientID    uuid.UUID `json:"client_id"`
+	Scopes      []string  `json:"scopes"`
+	RedirectUri string    `json:"redirect_uri"`
 }
 
 func (q *Queries) DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow, error) {
@@ -191,12 +218,13 @@ func (q *Queries) DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow
 		&i.UserID,
 		&i.ClientID,
 		pq.Array(&i.Scopes),
+		&i.RedirectUri,
 	)
 	return i, err
 }
 
 const deleteGrantForUser = `-- name: DeleteGrantForUser :one
-DELETE FROM oauth_grants WHERE id = $1 AND user_id = $2 RETURNING id, client_id, scopes
+DELETE FROM oauth_grants WHERE id = $1 AND user_id = $2 RETURNING id, client_id, scopes, redirect_uri
 `
 
 type DeleteGrantForUserParams struct {
@@ -205,26 +233,33 @@ type DeleteGrantForUserParams struct {
 }
 
 type DeleteGrantForUserRow struct {
-	ID       uuid.UUID `json:"id"`
-	ClientID uuid.UUID `json:"client_id"`
-	Scopes   []string  `json:"scopes"`
+	ID          uuid.UUID `json:"id"`
+	ClientID    uuid.UUID `json:"client_id"`
+	Scopes      []string  `json:"scopes"`
+	RedirectUri string    `json:"redirect_uri"`
 }
 
 func (q *Queries) DeleteGrantForUser(ctx context.Context, arg DeleteGrantForUserParams) (DeleteGrantForUserRow, error) {
 	row := q.db.QueryRowContext(ctx, deleteGrantForUser, arg.ID, arg.UserID)
 	var i DeleteGrantForUserRow
-	err := row.Scan(&i.ID, &i.ClientID, pq.Array(&i.Scopes))
+	err := row.Scan(
+		&i.ID,
+		&i.ClientID,
+		pq.Array(&i.Scopes),
+		&i.RedirectUri,
+	)
 	return i, err
 }
 
 const deleteGrantsForClient = `-- name: DeleteGrantsForClient :many
-DELETE FROM oauth_grants WHERE client_id = $1 RETURNING id, user_id, scopes
+DELETE FROM oauth_grants WHERE client_id = $1 RETURNING id, user_id, scopes, redirect_uri
 `
 
 type DeleteGrantsForClientRow struct {
-	ID     uuid.UUID `json:"id"`
-	UserID uuid.UUID `json:"user_id"`
-	Scopes []string  `json:"scopes"`
+	ID          uuid.UUID `json:"id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Scopes      []string  `json:"scopes"`
+	RedirectUri string    `json:"redirect_uri"`
 }
 
 func (q *Queries) DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID) ([]DeleteGrantsForClientRow, error) {
@@ -236,7 +271,12 @@ func (q *Queries) DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID)
 	var items []DeleteGrantsForClientRow
 	for rows.Next() {
 		var i DeleteGrantsForClientRow
-		if err := rows.Scan(&i.ID, &i.UserID, pq.Array(&i.Scopes)); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			pq.Array(&i.Scopes),
+			&i.RedirectUri,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -251,15 +291,23 @@ func (q *Queries) DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID)
 }
 
 const deleteGrantsForUser = `-- name: DeleteGrantsForUser :many
-DELETE FROM oauth_grants WHERE user_id = $1 RETURNING id, client_id, scopes
+WITH pending AS (
+    DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1 RETURNING r.id
+)
+DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id, g.client_id, g.scopes, g.redirect_uri
 `
 
 type DeleteGrantsForUserRow struct {
-	ID       uuid.UUID `json:"id"`
-	ClientID uuid.UUID `json:"client_id"`
-	Scopes   []string  `json:"scopes"`
+	ID          uuid.UUID `json:"id"`
+	ClientID    uuid.UUID `json:"client_id"`
+	Scopes      []string  `json:"scopes"`
+	RedirectUri string    `json:"redirect_uri"`
 }
 
+// Every connection of one person and their approvals whose code is unspent.
+// Only after LockUserForConnectionEnd in the same transaction (the store runs
+// both): an approval holding the account's row has an insert this statement
+// cannot see, so it waits for the row first, and its snapshot then has it.
 func (q *Queries) DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeleteGrantsForUserRow, error) {
 	rows, err := q.db.QueryContext(ctx, deleteGrantsForUser, userID)
 	if err != nil {
@@ -269,7 +317,12 @@ func (q *Queries) DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]
 	var items []DeleteGrantsForUserRow
 	for rows.Next() {
 		var i DeleteGrantsForUserRow
-		if err := rows.Scan(&i.ID, &i.ClientID, pq.Array(&i.Scopes)); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.ClientID,
+			pq.Array(&i.Scopes),
+			&i.RedirectUri,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -284,7 +337,7 @@ func (q *Queries) DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]
 }
 
 const deleteGrantsForUserClient = `-- name: DeleteGrantsForUserClient :many
-DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id, scopes
+DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id, scopes, redirect_uri
 `
 
 type DeleteGrantsForUserClientParams struct {
@@ -293,8 +346,9 @@ type DeleteGrantsForUserClientParams struct {
 }
 
 type DeleteGrantsForUserClientRow struct {
-	ID     uuid.UUID `json:"id"`
-	Scopes []string  `json:"scopes"`
+	ID          uuid.UUID `json:"id"`
+	Scopes      []string  `json:"scopes"`
+	RedirectUri string    `json:"redirect_uri"`
 }
 
 // "Also disconnect my older connections to this app".
@@ -307,7 +361,7 @@ func (q *Queries) DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrant
 	var items []DeleteGrantsForUserClientRow
 	for rows.Next() {
 		var i DeleteGrantsForUserClientRow
-		if err := rows.Scan(&i.ID, pq.Array(&i.Scopes)); err != nil {
+		if err := rows.Scan(&i.ID, pq.Array(&i.Scopes), &i.RedirectUri); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -319,6 +373,21 @@ func (q *Queries) DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrant
 		return nil, err
 	}
 	return items, nil
+}
+
+const deleteSessionsOfUser = `-- name: DeleteSessionsOfUser :execrows
+DELETE FROM sessions WHERE user_id = $1
+`
+
+// Every session of one person, in the transaction that ends their connections
+// (sign out everywhere with the box ticked; a suspected cloned key; the first
+// second factor).
+func (q *Queries) DeleteSessionsOfUser(ctx context.Context, userID uuid.NullUUID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSessionsOfUser, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const evictUnusedClients = `-- name: EvictUnusedClients :execrows
@@ -415,7 +484,7 @@ func (q *Queries) GetConnectRequest(ctx context.Context, arg GetConnectRequestPa
 }
 
 const getGrantWithClient = `-- name: GetGrantWithClient :one
-SELECT g.id, g.user_id, g.client_id, g.scopes, g.resource, g.created_at, g.expires_at, g.last_used_at, c.client_name, c.redirect_uris, c.software_id, c.software_version
+SELECT g.id, g.user_id, g.client_id, g.scopes, g.resource, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at, c.client_name, c.redirect_uris, c.software_id, c.software_version
 FROM oauth_grants g JOIN oauth_public_clients c ON c.id = g.client_id WHERE g.id = $1
 `
 
@@ -425,6 +494,7 @@ type GetGrantWithClientRow struct {
 	ClientID        uuid.UUID      `json:"client_id"`
 	Scopes          []string       `json:"scopes"`
 	Resource        string         `json:"resource"`
+	RedirectUri     string         `json:"redirect_uri"`
 	CreatedAt       time.Time      `json:"created_at"`
 	ExpiresAt       time.Time      `json:"expires_at"`
 	LastUsedAt      sql.NullTime   `json:"last_used_at"`
@@ -443,6 +513,7 @@ func (q *Queries) GetGrantWithClient(ctx context.Context, id uuid.UUID) (GetGran
 		&i.ClientID,
 		pq.Array(&i.Scopes),
 		&i.Resource,
+		&i.RedirectUri,
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.LastUsedAt,
@@ -580,19 +651,20 @@ func (q *Queries) InsertAuthorizationRequestUnderCaps(ctx context.Context, arg I
 }
 
 const insertGrantUnderCap = `-- name: InsertGrantUnderCap :execrows
-INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, expires_at)
-SELECT $1, $2, $3, $4, $5, now() + make_interval(secs => $6::float8)
-WHERE (SELECT count(*) FROM oauth_grants g WHERE g.user_id = $2) < $7::int
+INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, redirect_uri, expires_at)
+SELECT $1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7::float8)
+WHERE (SELECT count(*) FROM oauth_grants g WHERE g.user_id = $2) < $8::int
 `
 
 type InsertGrantUnderCapParams struct {
-	ID         uuid.UUID `json:"id"`
-	UserID     uuid.UUID `json:"user_id"`
-	ClientID   uuid.UUID `json:"client_id"`
-	Scopes     []string  `json:"scopes"`
-	Resource   string    `json:"resource"`
-	TtlSeconds float64   `json:"ttl_seconds"`
-	MaxGrants  int32     `json:"max_grants"`
+	ID          uuid.UUID `json:"id"`
+	UserID      uuid.UUID `json:"user_id"`
+	ClientID    uuid.UUID `json:"client_id"`
+	Scopes      []string  `json:"scopes"`
+	Resource    string    `json:"resource"`
+	RedirectUri string    `json:"redirect_uri"`
+	TtlSeconds  float64   `json:"ttl_seconds"`
+	MaxGrants   int32     `json:"max_grants"`
 }
 
 // After LockUserForGrant (and any DeleteGrantsForUserClient) in the same
@@ -604,6 +676,7 @@ func (q *Queries) InsertGrantUnderCap(ctx context.Context, arg InsertGrantUnderC
 		arg.ClientID,
 		pq.Array(arg.Scopes),
 		arg.Resource,
+		arg.RedirectUri,
 		arg.TtlSeconds,
 		arg.MaxGrants,
 	)
@@ -675,7 +748,7 @@ func (q *Queries) InsertToken(ctx context.Context, arg InsertTokenParams) (int32
 }
 
 const listGrants = `-- name: ListGrants :many
-SELECT g.id, g.scopes, g.created_at, g.expires_at, g.last_used_at,
+SELECT g.id, g.scopes, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at,
        c.id AS client_row_id, c.client_name, c.redirect_uris, c.software_id, c.software_version,
        u.id AS owner_user_id, u.display_name, u.email, u.role,
        count(*) OVER () AS total
@@ -696,6 +769,7 @@ type ListGrantsParams struct {
 type ListGrantsRow struct {
 	ID              uuid.UUID      `json:"id"`
 	Scopes          []string       `json:"scopes"`
+	RedirectUri     string         `json:"redirect_uri"`
 	CreatedAt       time.Time      `json:"created_at"`
 	ExpiresAt       time.Time      `json:"expires_at"`
 	LastUsedAt      sql.NullTime   `json:"last_used_at"`
@@ -724,6 +798,7 @@ func (q *Queries) ListGrants(ctx context.Context, arg ListGrantsParams) ([]ListG
 		if err := rows.Scan(
 			&i.ID,
 			pq.Array(&i.Scopes),
+			&i.RedirectUri,
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.LastUsedAt,
@@ -752,7 +827,7 @@ func (q *Queries) ListGrants(ctx context.Context, arg ListGrantsParams) ([]ListG
 }
 
 const listGrantsForUser = `-- name: ListGrantsForUser :many
-SELECT g.id, g.scopes, g.created_at, g.expires_at, g.last_used_at,
+SELECT g.id, g.scopes, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at,
        c.id AS client_row_id, c.client_name, c.redirect_uris, c.software_id, c.software_version
 FROM oauth_grants g JOIN oauth_public_clients c ON c.id = g.client_id
 WHERE g.user_id = $1 ORDER BY g.created_at DESC, g.id
@@ -761,6 +836,7 @@ WHERE g.user_id = $1 ORDER BY g.created_at DESC, g.id
 type ListGrantsForUserRow struct {
 	ID              uuid.UUID      `json:"id"`
 	Scopes          []string       `json:"scopes"`
+	RedirectUri     string         `json:"redirect_uri"`
 	CreatedAt       time.Time      `json:"created_at"`
 	ExpiresAt       time.Time      `json:"expires_at"`
 	LastUsedAt      sql.NullTime   `json:"last_used_at"`
@@ -783,6 +859,7 @@ func (q *Queries) ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]Li
 		if err := rows.Scan(
 			&i.ID,
 			pq.Array(&i.Scopes),
+			&i.RedirectUri,
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.LastUsedAt,

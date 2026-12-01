@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // #333: "nothing was owed at login" is not "a second factor was proved".
@@ -230,4 +231,28 @@ func TestMFA_PasswordChangeKeepsAProvedFactor(t *testing.T) {
 
 	res, body = s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode, "the proved factor was lost with the password change; body: %s", body)
+}
+
+// #333's reason holds for connections too: an assistant approved from a session
+// someone opened with the password alone must not outlive the owner's first
+// second factor. The first one ends the connections with the sessions (reason
+// factor_enrolled, the owner the actor); a later one, from a session that proved
+// a factor, ends the other sessions and keeps the connections.
+func TestFirstSecondFactor_EndsConnections_LaterOnesDoNot(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
+
+	owner := staffPasswordLogin(t, h)
+	enrolTOTP(t, owner)
+
+	require.Zero(t, connectionCount(t, h, h.staffID), "a connection outlived the first second factor")
+	require.Equal(t, []string{"factor_enrolled (actor)"}, connectionEntriesOf(t, h, h.staffID))
+
+	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
+	enrolTOTP(t, owner) // a rotation, from the session that proved the first
+
+	require.Equal(t, 1, connectionCount(t, h, h.staffID), "a later factor change is the owner's, not a recovery")
+	require.Len(t, connectionEntriesOf(t, h, h.staffID), 1)
 }
