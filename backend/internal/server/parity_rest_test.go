@@ -761,6 +761,16 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 				get++
 			}
 		}
+		if only, gateOnly := parityGateOnlyProfiles[p.Name]; gateOnly {
+			// The reads it names, and no others: see parityGateOnlyProfiles.
+			for _, id := range []string{"req", "oauth_user_role"} {
+				for _, k := range only {
+					require.Contains(t, parityProfileSelection(parityCallerOrPanic(id), p.Name), k, "%s reads %s in %s", id, k, p.Name)
+				}
+			}
+			require.Less(t, profiles[p.Name]["req"], get, "%s is a profile of the keys it reads, not of every GET key", p.Name)
+			continue
+		}
 		for _, id := range []string{"anon", "guest", "req", "oauth_user_role"} {
 			require.GreaterOrEqual(t, profiles[p.Name][id], get, "%s reads every GET key in %s", id, p.Name)
 		}
@@ -790,6 +800,10 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 	other := parityCallerOrPanic("req@other")
 	for _, p := range capability.Profiles {
 		if p.Name == "mcp_off" {
+			continue
+		}
+		if _, gateOnly := parityGateOnlyProfiles[p.Name]; gateOnly {
+			require.Empty(t, parityProfileSelection(other, p.Name), "req@other in %s: nothing under a ticket reads its gate", p.Name)
 			continue
 		}
 		var want []string
@@ -847,6 +861,11 @@ var parityStrictCallers = []string{"admin", "staff", "req", "guest", "anon"}
 // body at all (a route that is closed by a setting answers before it decodes).
 var parityStrictSettings = map[string]map[string]string{
 	"POST /api/v1/auth/signup": {"self_signup_enabled": "true", "open_registration_enabled": "true"},
+	// The consent page's routes answer 404 unavailable before they read a body while
+	// connections are off (and they are off in the base).
+	"POST /api/v1/connect/request": {"mcp_connections_enabled": "true"},
+	"POST /api/v1/connect/approve": {"mcp_connections_enabled": "true"},
+	"POST /api/v1/connect/deny":    {"mcp_connections_enabled": "true"},
 }
 
 // parityStrictAlt is the routes whose body is a map (a settings patch, a ticket's
