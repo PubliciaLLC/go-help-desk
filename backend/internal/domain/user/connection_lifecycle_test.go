@@ -42,3 +42,22 @@ func TestRecoveryWrites_TellTheStoreWhoAskedAndWhy(t *testing.T) {
 		{"ClearFactors", &actor, user.ConnReasonMFAReset},
 	}, store.lifecycleCalls)
 }
+
+// An administrator removing another person's passkey is a recovery and asks the
+// store to end that person's connections, naming themselves; the owner removing
+// their own is not, and does not.
+func TestPasskeyRemoval_AdminEndsConnectionsOwnDoesNot(t *testing.T) {
+	store := newFakeUserStore()
+	target := seedActiveUser(store)
+	store.passkeys[target.ID] = 2
+	actor := uuid.New()
+	svc := user.NewService(store, testCeiling)
+
+	require.NoError(t, svc.AdminRemovePasskey(context.Background(), target.ID, uuid.New(), &actor))
+	require.NoError(t, svc.RemoveOwnPasskey(context.Background(), target.ID, uuid.New(), "my-session"))
+
+	require.Equal(t, []lifecycleCall{
+		{`RemovePasskey keep="" end=true`, &actor, ""},
+		{`RemovePasskey keep="my-session" end=false`, nil, ""},
+	}, store.lifecycleCalls)
+}

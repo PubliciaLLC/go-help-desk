@@ -173,21 +173,32 @@ WITH gone AS (
       AND sessions.id <> $3::text
       AND EXISTS (SELECT 1 FROM gone)
     RETURNING sessions.id
+), connections AS (
+    DELETE FROM oauth_grants g
+    WHERE g.user_id = $2 AND $4::bool AND EXISTS (SELECT 1 FROM gone)
+    RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r
+    WHERE r.user_id = $2 AND $4::bool AND EXISTS (SELECT 1 FROM gone)
+    RETURNING r.id
 )
 SELECT
     (SELECT count(*) FROM gone)::int  AS passkeys_removed,
-    (SELECT count(*) FROM ended)::int AS sessions_ended
+    (SELECT count(*) FROM ended)::int AS sessions_ended,
+    (SELECT count(*) FROM connections)::bigint AS connections_revoked
 `
 
 type RemoveUserPasskeyParams struct {
-	ID          uuid.UUID `json:"id"`
-	UserID      uuid.UUID `json:"user_id"`
-	KeepSession string    `json:"keep_session"`
+	ID             uuid.UUID `json:"id"`
+	UserID         uuid.UUID `json:"user_id"`
+	KeepSession    string    `json:"keep_session"`
+	EndConnections bool      `json:"end_connections"`
 }
 
 type RemoveUserPasskeyRow struct {
-	PasskeysRemoved int32 `json:"passkeys_removed"`
-	SessionsEnded   int32 `json:"sessions_ended"`
+	PasskeysRemoved    int32 `json:"passkeys_removed"`
+	SessionsEnded      int32 `json:"sessions_ended"`
+	ConnectionsRevoked int64 `json:"connections_revoked"`
 }
 
 // Removes ONE credential of a user, and ends the user's sessions with it, as one
@@ -208,10 +219,22 @@ type RemoveUserPasskeyRow struct {
 // One statement, like ClearFactors, so that a failure between the two cannot
 // leave the key gone and its sessions alive, or the other way round. The
 // sessions matter because one may carry MFAPassed from the key just removed.
+//
+// end_connections (H6): an ADMINISTRATOR removing another person's key is a
+// recovery, like the MFA reset, so the person's MCP connections and unspent
+// approvals go in the same statement (only when a credential went: a key that
+// is not theirs ends nothing). The owner removing their own passes false and
+// keeps their connections: that is not recovery. The store locks the account's
+// row first and sweeps after (RemovePasskey in userstore).
 func (q *Queries) RemoveUserPasskey(ctx context.Context, arg RemoveUserPasskeyParams) (RemoveUserPasskeyRow, error) {
-	row := q.db.QueryRowContext(ctx, removeUserPasskey, arg.ID, arg.UserID, arg.KeepSession)
+	row := q.db.QueryRowContext(ctx, removeUserPasskey,
+		arg.ID,
+		arg.UserID,
+		arg.KeepSession,
+		arg.EndConnections,
+	)
 	var i RemoveUserPasskeyRow
-	err := row.Scan(&i.PasskeysRemoved, &i.SessionsEnded)
+	err := row.Scan(&i.PasskeysRemoved, &i.SessionsEnded, &i.ConnectionsRevoked)
 	return i, err
 }
 

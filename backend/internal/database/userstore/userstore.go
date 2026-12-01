@@ -282,12 +282,41 @@ func (s *Store) ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UU
 
 // RemovePasskey removes one of the user's credentials and ends their sessions
 // (all but keepSessionID), in one statement. See the RemoveUserPasskey query.
-func (s *Store) RemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string) error {
-	row, err := s.q.RemoveUserPasskey(ctx, dbgen.RemoveUserPasskeyParams{ID: passkeyID, UserID: userID, KeepSession: keepSessionID})
+//
+// endConnections is an administrator removing another person's key (H6): then it
+// is lifecycleWrite's transaction, taking the account's row first (ordering it
+// with an approval, since this statement does not update the row), with the
+// connection sweep and the connections_revoked entry naming actorID. A key that
+// is not the user's removes nothing and ends nothing. The owner's own removal
+// passes false and is the one statement as it always was.
+func (s *Store) RemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string, endConnections bool, actorID *uuid.UUID) error {
+	if !endConnections {
+		row, err := s.q.RemoveUserPasskey(ctx, dbgen.RemoveUserPasskeyParams{ID: passkeyID, UserID: userID, KeepSession: keepSessionID})
+		if err != nil {
+			return fmt.Errorf("removing passkey %s of user %s: %w", passkeyID, userID, err)
+		}
+		if row.PasskeysRemoved == 0 {
+			return webauthn.ErrNotFound
+		}
+		return nil
+	}
+	applied, _, err := s.lifecycleWrite(ctx, userID, actorID, user.ConnReasonPasskeyRemoved,
+		func(q *dbgen.Queries) (int64, int64, error) {
+			if err := q.LockUserForConnectionEnd(ctx, userID); err != nil {
+				return 0, 0, fmt.Errorf("locking the account: %w", err)
+			}
+			row, err := q.RemoveUserPasskey(ctx, dbgen.RemoveUserPasskeyParams{
+				ID: passkeyID, UserID: userID, KeepSession: keepSessionID, EndConnections: true,
+			})
+			if err == nil && row.PasskeysRemoved == 0 {
+				err = sql.ErrNoRows // not this user's key: nothing changed
+			}
+			return 0, row.ConnectionsRevoked, err
+		}, nil, s.sweepConnections(ctx, userID))
 	if err != nil {
 		return fmt.Errorf("removing passkey %s of user %s: %w", passkeyID, userID, err)
 	}
-	if row.PasskeysRemoved == 0 {
+	if !applied {
 		return webauthn.ErrNotFound
 	}
 	return nil

@@ -1470,7 +1470,8 @@ func (s *Service) ResetMFA(ctx context.Context, id uuid.UUID, actorID *uuid.UUID
 }
 
 // AdminRemovePasskey removes one of another user's passkeys, ends all of that
-// user's sessions, and records who did it (#615). It returns
+// user's sessions and, as a recovery, their MCP connections (H6, in the same
+// statement, audited in the same transaction), and records who did it (#615). It returns
 // webauthn.ErrNotFound for a credential that is not the user's.
 //
 // Not transactional with its audit entry, on purpose and for the reasons
@@ -1484,7 +1485,7 @@ func (s *Service) ResetMFA(ctx context.Context, id uuid.UUID, actorID *uuid.UUID
 // is the route's rule (D2), not this method's.
 func (s *Service) AdminRemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, actorID *uuid.UUID) error {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.store.RemovePasskey(ctx, userID, passkeyID, ""); err != nil {
+	if err := s.store.RemovePasskey(ctx, userID, passkeyID, "", true, actorID); err != nil {
 		return err
 	}
 	s.writeAuditEntry(ctx, audit.Entry{
@@ -1511,7 +1512,7 @@ func (s *Service) AdminRemovePasskey(ctx context.Context, userID, passkeyID uuid
 // as AdminRemovePasskey's is. The label is never written, only the id.
 func (s *Service) RemoveOwnPasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string) error {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.store.RemovePasskey(ctx, userID, passkeyID, keepSessionID); err != nil {
+	if err := s.store.RemovePasskey(ctx, userID, passkeyID, keepSessionID, false, nil); err != nil {
 		return err
 	}
 	s.writeAuditEntry(ctx, audit.Entry{

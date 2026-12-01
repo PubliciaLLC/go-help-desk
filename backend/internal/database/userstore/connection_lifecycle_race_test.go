@@ -56,14 +56,23 @@ var lifecycleOps = []lifecycleOp{
 	{"emailed-link password reset", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
 		return e.emailedReset(u)
 	}},
+	{"administrator removes a passkey", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
+		return e.svc.AdminRemovePasskey(context.Background(), u.ID, e.passkey(u.ID), &a)
+	}},
 }
 
 type lifecycleEnv struct {
+	t     *testing.T
 	db    *testutil.DB
 	store *userstore.Store
 	svc   *user.Service
 	reset *passwordreset.Service
 	admin uuid.UUID
+}
+
+// passkey gives the account one passkey and returns its id.
+func (e *lifecycleEnv) passkey(id uuid.UUID) uuid.UUID {
+	return seedPasskey(e.t, e.db.Queries, id)
 }
 
 // emailedReset is the "forgot password" flow from the link on: a link is issued
@@ -85,7 +94,7 @@ func newLifecycleEnv(t *testing.T) *lifecycleEnv {
 	t.Cleanup(closeDB)
 	store := userstore.NewWithDB(db.Queries, db.SQL)
 	e := &lifecycleEnv{
-		db: db, store: store,
+		t: t, db: db, store: store,
 		svc: user.NewService(store, auth.KeyCeiling, user.WithAuditStore(auditstore.New(db.Queries)), user.WithBcryptCost(4)),
 	}
 	// Two administrators, so no change here is the last-administrator refusal.

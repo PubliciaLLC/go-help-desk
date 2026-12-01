@@ -1214,6 +1214,12 @@ type Querier interface {
 	// recorded as not there. This serialises them; NO KEY UPDATE, so the foreign key
 	// checks of the value inserts (FOR KEY SHARE on the ticket) are not held up.
 	LockTicketForValueEdit(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// First statement of a change that ends an account's MCP connections without
+	// updating the account's row (RemoveUserPasskey): the same lock as an approval
+	// (LockUserForGrant, FOR NO KEY UPDATE), so the two are ordered, and the
+	// statement that follows sees every approval committed before it. Matches no row
+	// for an unknown id, which is not an error.
+	LockUserForConnectionEnd(ctx context.Context, id uuid.UUID) error
 	// Takes the user row so that two writers of a first factor are ordered (#617).
 	//
 	// A first TOTP confirm and a first passkey registration each ask "does this
@@ -1373,6 +1379,13 @@ type Querier interface {
 	// One statement, like ClearFactors, so that a failure between the two cannot
 	// leave the key gone and its sessions alive, or the other way round. The
 	// sessions matter because one may carry MFAPassed from the key just removed.
+	//
+	// end_connections (H6): an ADMINISTRATOR removing another person's key is a
+	// recovery, like the MFA reset, so the person's MCP connections and unspent
+	// approvals go in the same statement (only when a credential went: a key that
+	// is not theirs ends nothing). The owner removing their own passes false and
+	// keeps their connections: that is not recovery. The store locks the account's
+	// row first and sweeps after (RemovePasskey in userstore).
 	RemoveUserPasskey(ctx context.Context, arg RemoveUserPasskeyParams) (RemoveUserPasskeyRow, error)
 	// Position n (from 1) becomes the field's number. Only rows whose number
 	// changes are written.

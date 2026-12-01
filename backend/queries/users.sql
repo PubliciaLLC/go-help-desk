@@ -676,6 +676,14 @@ WITH upd AS (
 )
 SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
 
+-- name: LockUserForConnectionEnd :exec
+-- First statement of a change that ends an account's MCP connections without
+-- updating the account's row (RemoveUserPasskey): the same lock as an approval
+-- (LockUserForGrant, FOR NO KEY UPDATE), so the two are ordered, and the
+-- statement that follows sees every approval committed before it. Matches no row
+-- for an unknown id, which is not an error.
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE;
+
 -- name: DeleteUserConnections :one
 -- Step 2 for every statement above that ends an account's MCP connections (H6),
 -- run in the same transaction after it. The statement's own CTEs share its

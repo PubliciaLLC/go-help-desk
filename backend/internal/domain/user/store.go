@@ -180,5 +180,10 @@ type Store interface {
 	// sessions, in one statement; keepSessionID is the one session left alone
 	// ("" keeps none). The credential is matched on its owner in the statement;
 	// one that is not this user's is webauthn.ErrNotFound, and no session ends.
-	RemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string) error
+	//
+	// endConnections (H6) is true when an administrator removes another person's
+	// key, a recovery: the person's MCP connections and unspent approvals go in
+	// the same statement, with a connections_revoked entry naming actorID, in one
+	// transaction. The owner removing their own key passes false (and nil).
+	RemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string, endConnections bool, actorID *uuid.UUID) error
 }

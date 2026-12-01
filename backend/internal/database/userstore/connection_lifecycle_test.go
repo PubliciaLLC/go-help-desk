@@ -19,10 +19,12 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/passwordresetstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/webauthnstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
@@ -104,6 +106,20 @@ func seedConnection(t *testing.T, ctx context.Context, ex execer, owner, app uui
 		hex64("handle"+c.grant.String()), hex64("binding"+c.grant.String()), app, c.redirect,
 		base64.RawURLEncoding.EncodeToString(challenge[:]), owner, c.grant, connection.HashSecret(c.code))
 	return c
+}
+
+// seedPasskey gives the account one passkey and returns its id.
+func seedPasskey(t *testing.T, q *dbgen.Queries, owner uuid.UUID) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	st := webauthnstore.New(q)
+	require.NoError(t, st.Create(ctx, webauthn.Credential{
+		UserID: owner, CredentialID: []byte("key-" + uuid.NewString()), PublicKey: []byte("pk"), Transports: []string{"usb"}, Name: "Key",
+	}))
+	creds, err := st.ListByUser(ctx, owner)
+	require.NoError(t, err)
+	require.NotEmpty(t, creds)
+	return creds[len(creds)-1].ID
 }
 
 // redeemLink issues the account a "forgot password" link and spends it, through
@@ -206,6 +222,9 @@ func TestLifecycle_DeletesConnectionsAndPendingCodes(t *testing.T) {
 		}},
 		{"clear MFA (deprecated)", "mfa_reset", false, func(f *keyFixture, u user.User) error {
 			return f.store.ClearMFA(f.ctx, u.ID)
+		}},
+		{"administrator removes a passkey", "passkey_removed_by_admin", true, func(f *keyFixture, u user.User) error {
+			return f.svc.AdminRemovePasskey(f.ctx, u.ID, seedPasskey(f.t, dbgen.New(f.tx), u.ID), &f.admin.ID)
 		}},
 		{"emailed-link password reset", "password_reset", false, func(f *keyFixture, u user.User) error {
 			_, err := f.redeemLink(u.ID)
@@ -371,6 +390,10 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 			r, err := q.RedeemPasswordResetToken(ctx, dbgen.RedeemPasswordResetTokenParams{TokenHash: hash, PasswordHash: "$2a$04$x"})
 			return r.ConnectionsRevoked, err
 		}},
+		{"RemoveUserPasskey for an administrator", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
+			r, err := q.RemoveUserPasskey(ctx, dbgen.RemoveUserPasskeyParams{ID: seedPasskey(t, q, id), UserID: id, EndConnections: true})
+			return r.ConnectionsRevoked, err
+		}},
 		{"SetUserPasswordHash with the box ticked", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
 			r, err := q.SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{ID: id, PasswordHash: "$2a$04$x", DisconnectApps: true})
 			return r.ConnectionsRevoked, err
@@ -404,4 +427,36 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 		require.Zero(t, r.ConnectionsRevoked)
 		require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, f.heldBy(target))
 	})
+}
+
+// The owner removing their OWN passkey is not a recovery: their other sessions
+// end (the key is presumed lost), but the apps they connected stay, and so does
+// the raw statement's answer when the caller does not ask for connections to go.
+func TestOwnPasskeyRemoval_DoesNotEndConnections(t *testing.T) {
+	f := newKeyFixture(t)
+	owner := f.person(user.RoleStaff)
+	app, clientID := f.app()
+	f.connection(owner, app, clientID)
+
+	require.NoError(t, f.svc.RemoveOwnPasskey(f.ctx, owner.ID, seedPasskey(f.t, dbgen.New(f.tx), owner.ID), "the-session-they-keep"))
+
+	require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, f.heldBy(owner))
+	require.Empty(t, f.connectionEntries(owner))
+}
+
+// A credential that is not the account's removes nothing, so it ends nothing:
+// naming another person's key under this account's path cannot be used to
+// disconnect them.
+func TestAdminPasskeyRemoval_ForeignKeyEndsNoConnections(t *testing.T) {
+	f := newKeyFixture(t)
+	target := f.person(user.RoleStaff)
+	other := f.person(user.RoleStaff)
+	app, clientID := f.app()
+	f.connection(target, app, clientID)
+
+	err := f.svc.AdminRemovePasskey(f.ctx, target.ID, seedPasskey(f.t, dbgen.New(f.tx), other.ID), &f.admin.ID)
+
+	require.ErrorIs(t, err, webauthn.ErrNotFound)
+	require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, f.heldBy(target))
+	require.Empty(t, f.connectionEntries(target))
 }

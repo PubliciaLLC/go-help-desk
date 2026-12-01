@@ -274,3 +274,32 @@ func TestForgotPasswordReset_ARefusedLinkKeepsTheConnections(t *testing.T) {
 	require.True(t, h.accessWorks(t, access))
 	require.Empty(t, h.connectionsRevokedEntries(t, h.staffID))
 }
+
+// An administrator removing another person's passkey is a recovery: their
+// connections go with it. The owner removing their own key is not.
+func TestAdminRemovePasskey_DeletesConnections(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	first, _ := seedPasskeys(t, h, h.staffID)
+	access := h.connectFor(t, h.staffID, user.RoleStaff)
+	bystander := h.connectFor(t, h.adminID, user.RoleAdmin)
+
+	res, body := loggedInAdmin(t, h).send(t, http.MethodDelete, adminPasskeysPath(h.staffID)+"/"+first.String(), nil)
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+
+	require.Zero(t, h.connectionCount(t, h.staffID))
+	require.False(t, h.accessWorks(t, access))
+	require.True(t, h.accessWorks(t, bystander), "somebody else's connection is nobody's business here")
+	require.Equal(t, []any{"passkey_removed_by_admin"}, h.connectionsRevokedEntries(t, h.staffID))
+}
+
+func TestOwnPasskeyRemoval_KeepsTheConnections(t *testing.T) {
+	h, owner, second := signedInWithKey(t)
+	access := h.connectFor(t, h.staffID, user.RoleStaff)
+
+	res, body := owner.send(t, http.MethodDelete, "/api/v1/me/passkeys/"+second.String(), nil)
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+
+	require.True(t, h.accessWorks(t, access), "removing your own key is not a recovery")
+	require.Empty(t, h.connectionsRevokedEntries(t, h.staffID))
+}

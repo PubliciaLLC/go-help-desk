@@ -3,6 +3,7 @@ package user_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -539,7 +540,8 @@ func (f *fakeUserStore) ClearFactors(_ context.Context, id uuid.UUID, actorID *u
 
 // RemovePasskey mirrors the statement's count: one credential goes if the user
 // holds any. The fake has no table to tell whose id it is, and no sessions.
-func (f *fakeUserStore) RemovePasskey(_ context.Context, userID, _ uuid.UUID, _ string) error {
+func (f *fakeUserStore) RemovePasskey(_ context.Context, userID, _ uuid.UUID, keepSessionID string, endConnections bool, actorID *uuid.UUID) error {
+	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{fmt.Sprintf("RemovePasskey keep=%q end=%v", keepSessionID, endConnections), actorID, ""})
 	if f.passkeys[userID] == 0 {
 		return webauthn.ErrNotFound
 	}

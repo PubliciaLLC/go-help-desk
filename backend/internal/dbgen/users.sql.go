@@ -1105,6 +1105,20 @@ func (q *Queries) LiveUserHoldsEmail(ctx context.Context, lower string) (bool, e
 	return exists, err
 }
 
+const lockUserForConnectionEnd = `-- name: LockUserForConnectionEnd :exec
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// First statement of a change that ends an account's MCP connections without
+// updating the account's row (RemoveUserPasskey): the same lock as an approval
+// (LockUserForGrant, FOR NO KEY UPDATE), so the two are ordered, and the
+// statement that follows sees every approval committed before it. Matches no row
+// for an unknown id, which is not an error.
+func (q *Queries) LockUserForConnectionEnd(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.ExecContext(ctx, lockUserForConnectionEnd, id)
+	return err
+}
+
 const lockUserForFactorWrite = `-- name: LockUserForFactorWrite :one
 SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
 `

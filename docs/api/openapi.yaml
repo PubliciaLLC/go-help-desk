@@ -10115,7 +10115,11 @@ paths:
         change how a person signs in: an API key is refused with 403 session_required (an
         OAuth client, by the role check, with 403 forbidden). Removes that one key and ends
         every session the account has, whether or not it was the last factor, because the
-        key is presumed lost or compromised. The removal and the sessions ending are one
+        key is presumed lost or compromised. It also deletes every MCP connection the
+        account holds, and the approvals not yet redeemed, in that same statement (audited
+        on the account: connections_revoked, connection_reason passkey_removed_by_admin);
+        the person removing their own key through DELETE /me/passkeys/{id} keeps theirs.
+        The removal and the sessions ending are one
         statement. The credential is matched on its owner in that statement: an id that is
         another account's answers the same 404 as one that does not exist, and ends no
         session. The removal is recorded in the audit log (passkey_removed_by_admin, with the

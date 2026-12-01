@@ -13,4 +13,6 @@ const (
 	ConnReasonMFAReset      = "mfa_reset"
 	ConnReasonUnlocked      = "unlocked"
 	ConnReasonOwnerPassword = "owner_password"
+	// ConnReasonPasskeyRemoved is an administrator removing another person's passkey.
+	ConnReasonPasskeyRemoved = "passkey_removed_by_admin"
 )
