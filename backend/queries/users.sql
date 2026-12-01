@@ -56,7 +56,7 @@ SELECT * FROM users WHERE oidc_subject = $1 AND oidc_subject != '' AND deleted_a
 
 -- name: UpdateUser :exec
 -- Writes role among the rest and deletes no API key (C-03) and no MCP
--- connection (H6): a role change goes through SetUserRoleUnlessLastAdmin, which
+-- connection: a role change goes through SetUserRoleUnlessLastAdmin, which
 -- does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
 -- the server calls them for a person's account, and one that did would leave
 -- the connections standing.
@@ -102,7 +102,7 @@ SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT
 -- Also clears must_change_password (#497): this is the account holder choosing
 -- a password, which is what that flag is waiting for.
 --
--- disconnect_apps (H6): the person's own "Also disconnect connected apps" box.
+-- disconnect_apps: the person's own "Also disconnect connected apps" box.
 -- When true, the account's MCP connections and unspent approvals are deleted in
 -- this statement; when false the two CTEs delete nothing. Returns how many
 -- connections went (0 when the box was not ticked), and no row for a deleted
@@ -136,7 +136,7 @@ SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked
 -- right password, and ends within a minute, so there is nothing of it to clear
 -- here.
 --
--- Ends the account's MCP connections (H6), as ClearFactors does: whoever held
+-- Ends the account's MCP connections, as ClearFactors does: whoever held
 -- the account must not keep an assistant connected through the recovery. No
 -- row for a deleted account, which is what zero rows meant before.
 WITH upd AS (
@@ -296,7 +296,7 @@ ORDER BY u.display_name;
 --      for), and sees it. Without step 2 that key would outlive the account's
 --      disable and be revived by the next enable.
 -- The counts of both go to the audit entry, written in the same transaction.
--- A user's MCP connections (H6) go the same way: CTEs beside revoked, each
+-- A user's MCP connections go the same way: CTEs beside revoked, each
 -- adding its count to the final SELECT, and a sweep of their own as step 2
 -- (DeleteUserConnections), for the key's reason: an approval that was waiting
 -- for the account's row when this statement began is not in its snapshot.
@@ -645,7 +645,7 @@ SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
 -- audit row for an account that never existed. The caller checks rows
 -- affected and reports ErrNotFound when it is zero.
 --
--- Ends the account's MCP connections (H6) like the other recovery statements,
+-- Ends the account's MCP connections like the other recovery statements,
 -- and returns how many, with no row when nothing matched.
 WITH upd AS (
     UPDATE users SET mfa_secret = '', mfa_enabled = false, updated_at = now() WHERE users.id = $1
@@ -694,7 +694,7 @@ WITH gone AS (
     WHERE id = $1
     RETURNING id
 ), connections AS (
-    -- MCP connections (H6): see DisableUserUnlessLastAdmin. Recovery ends
+    -- MCP connections: see DisableUserUnlessLastAdmin. Recovery ends
     -- them, so an attacker who held the account briefly cannot keep a
     -- 90-day connection through the owner's reset.
     DELETE FROM oauth_grants g USING cleared WHERE g.user_id = cleared.id RETURNING g.id
@@ -709,7 +709,7 @@ SELECT
 -- name: AdminSetPassword :one
 -- Returns a row only when an account matched, for the same reason as ClearMFA
 -- above: a nonexistent id reported success (204, no error) and still wrote an
--- audit entry. Ends the account's MCP connections (H6) in the same statement.
+-- audit entry. Ends the account's MCP connections in the same statement.
 WITH upd AS (
     UPDATE users SET password_hash = $2, updated_at = now() WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
@@ -733,7 +733,7 @@ SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked
 SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE;
 
 -- name: DeleteUserConnections :one
--- Step 2 for every statement above that ends an account's MCP connections (H6),
+-- Step 2 for every statement above that ends an account's MCP connections,
 -- run in the same transaction after it. The statement's own CTEs share its
 -- snapshot, so a connection approved while it waited for the account's row
 -- (LockUserForGrant holds that row) is not in it; this one starts after the

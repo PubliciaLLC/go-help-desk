@@ -114,7 +114,7 @@ func (h *harness) requireStored(t *testing.T, rr *httptest.ResponseRecorder) con
 	return req
 }
 
-// requireErrorRequest is E13: an app's error is a stored error request, the
+// requireErrorRequest: an app's error is a stored error request, the
 // browser goes to the consent page, and nothing goes to the app.
 func (h *harness) requireErrorRequest(t *testing.T, rr *httptest.ResponseRecorder, want string) {
 	t.Helper()
@@ -128,7 +128,7 @@ func (h *harness) requireErrorRequest(t *testing.T, rr *httptest.ResponseRecorde
 	require.NotContains(t, loc, "127.0.0.1")
 }
 
-// approve is the person's Allow, which is WP-4a's route: here it goes through
+// approve is the person's Allow, which is the consent page's route: here it goes through
 // the Service the route will call, for the person the harness seeds.
 func (h *harness) approve(t *testing.T, rr *httptest.ResponseRecorder, scopes ...string) (redirect *url.URL) {
 	t.Helper()
@@ -189,7 +189,7 @@ func TestAuthorize_NeverMarksClientUsed(t *testing.T) {
 	require.Nil(t, got.LastUsedAt, "a GET cannot make a client look used")
 }
 
-// E13: no error is ever redirected to an app, whatever the app.
+// no error is ever redirected to an app, whatever the app.
 func TestAuthorize_ErrorsNeverRedirect(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()

@@ -16,7 +16,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// H6: the changes to an account that end its MCP connections, through the
+// the changes to an account that end its MCP connections, through the
 // routes that make them. The statements are tested against Postgres in
 // userstore; here is what the routes say and do.
 

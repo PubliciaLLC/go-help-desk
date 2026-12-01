@@ -256,7 +256,7 @@ func (s *Store) ClearMFA(ctx context.Context, id uuid.UUID) error {
 // every session it holds, in one statement, and reports how many passkeys were
 // removed. See the ClearFactors query for why it is one statement.
 //
-// It ends the account's MCP connections too (H6): in that statement, with a
+// It ends the account's MCP connections too: in that statement, with a
 // sweep and the connections_revoked audit entry in the same transaction. actorID
 // is who asked (nil for the server console), reason is what the entry says
 // (user.ConnReasonMFAReset, or user.ConnReasonUnlocked for the unlock command).
@@ -283,7 +283,7 @@ func (s *Store) ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UU
 // RemovePasskey removes one of the user's credentials and ends their sessions
 // (all but keepSessionID), in one statement. See the RemoveUserPasskey query.
 //
-// endConnections is an administrator removing another person's key (H6): then it
+// endConnections is an administrator removing another person's key: then it
 // is lifecycleWrite's transaction, taking the account's row first (ordering it
 // with an approval, since this statement does not update the row), with the
 // connection sweep and the connections_revoked entry naming actorID. A key that
@@ -364,7 +364,7 @@ func (s *Store) GetMFALock(ctx context.Context, id uuid.UUID) (int, *time.Time, 
 }
 
 // AdminSetPassword stores hash as the account's password and ends its MCP
-// connections (H6) in the same statement, with a sweep and the
+// connections in the same statement, with a sweep and the
 // connections_revoked audit entry in the same transaction. actorID is who asked.
 func (s *Store) AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID) error {
 	applied, _, err := s.lifecycleWrite(ctx, id, actorID, user.ConnReasonPasswordReset,
@@ -674,7 +674,7 @@ func (s *Store) EmailIsTaken(ctx context.Context, email string) (bool, error) {
 // SetPasswordHash, SetMFA and SyncFederated each write the one thing they
 // name, so a slow caller cannot write a stale copy of everything else back.
 //
-// disconnectApps is the owner's "Also disconnect connected apps" box (H6): when
+// disconnectApps is the owner's "Also disconnect connected apps" box: when
 // true the account's MCP connections go in the same statement, with the
 // connections_revoked entry in the same transaction (the owner is the actor);
 // when false nothing of them is touched.

@@ -1,4 +1,4 @@
--- MCP connections (1.3.0, H6): a person approves an AI assistant in the browser
+-- MCP connections (1.3.0): a person approves an AI assistant in the browser
 -- and the assistant gets its own short-lived, refreshable, revocable token,
 -- acting as that person on /mcp only. See DESIGN.md, MCP connections.
 

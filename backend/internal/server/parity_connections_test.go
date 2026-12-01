@@ -10,7 +10,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// What the eleven routes of MCP connections (H6) need of the parity fixture.
+// What the eleven routes of MCP connections need of the parity fixture.
 //
 // A connection is held by each account a route can name: the seeded requester,
 // staff member and administrator (DELETE /me/connections/{id} revokes the

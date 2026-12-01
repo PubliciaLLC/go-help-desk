@@ -16,7 +16,7 @@ import (
 // queries/oauth_connections.sql: what a statement matches, what it returns, and
 // that "now" is a clock the test moves. InTx works on a snapshot and puts it
 // back when fn fails, as a rolled-back transaction would. It is for the
-// Service's decisions; the SQL itself is WP-1a's, against Postgres.
+// Service's decisions; the SQL itself is tested against Postgres.
 type fake struct {
 	s    *fakeState
 	now  time.Time

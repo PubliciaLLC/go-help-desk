@@ -16,7 +16,7 @@ const (
 	migration076Down = "migrations/000076_mcp_connections.down.sql"
 )
 
-// Migration 000076 creates the MCP connection tables (H6). Every constraint the
+// Migration 000076 creates the MCP connection tables. Every constraint the
 // code leans on is exercised against the real tables, and the down migration
 // removes all four so the up migration can run again.
 //

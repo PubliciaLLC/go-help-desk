@@ -22,7 +22,7 @@ type Querier interface {
 	AddTicketTag(ctx context.Context, arg AddTicketTagParams) error
 	// Returns a row only when an account matched, for the same reason as ClearMFA
 	// above: a nonexistent id reported success (204, no error) and still wrote an
-	// audit entry. Ends the account's MCP connections (H6) in the same statement.
+	// audit entry. Ends the account's MCP connections in the same statement.
 	AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (AdminSetPasswordRow, error)
 	// Binds an OIDC subject to a local account found by email address, and
 	// reports whether it applied.
@@ -162,7 +162,7 @@ type Querier interface {
 	// audit row for an account that never existed. The caller checks rows
 	// affected and reports ErrNotFound when it is zero.
 	//
-	// Ends the account's MCP connections (H6) like the other recovery statements,
+	// Ends the account's MCP connections like the other recovery statements,
 	// and returns how many, with no row when nothing matched.
 	ClearMFA(ctx context.Context, id uuid.UUID) (ClearMFARow, error)
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
@@ -469,7 +469,7 @@ type Querier interface {
 	// As DeleteCategory: the type's own and its items' field assignments go in the
 	// same statement.
 	DeleteType(ctx context.Context, arg DeleteTypeParams) (int64, error)
-	// Step 2 for every statement above that ends an account's MCP connections (H6),
+	// Step 2 for every statement above that ends an account's MCP connections,
 	// run in the same transaction after it. The statement's own CTEs share its
 	// snapshot, so a connection approved while it waited for the account's row
 	// (LockUserForGrant holds that row) is not in it; this one starts after the
@@ -509,7 +509,7 @@ type Querier interface {
 	//      for), and sees it. Without step 2 that key would outlive the account's
 	//      disable and be revived by the next enable.
 	// The counts of both go to the audit entry, written in the same transaction.
-	// A user's MCP connections (H6) go the same way: CTEs beside revoked, each
+	// A user's MCP connections go the same way: CTEs beside revoked, each
 	// adding its count to the final SELECT, and a sweep of their own as step 2
 	// (DeleteUserConnections), for the key's reason: an approval that was waiting
 	// for the account's row when this statement began is not in its snapshot.
@@ -1607,7 +1607,7 @@ type Querier interface {
 	// Also clears must_change_password (#497): this is the account holder choosing
 	// a password, which is what that flag is waiting for.
 	//
-	// disconnect_apps (H6): the person's own "Also disconnect connected apps" box.
+	// disconnect_apps: the person's own "Also disconnect connected apps" box.
 	// When true, the account's MCP connections and unspent approvals are deleted in
 	// this statement; when false the two CTEs delete nothing. Returns how many
 	// connections went (0 when the box was not ticked), and no row for a deleted
@@ -1795,7 +1795,7 @@ type Querier interface {
 	// right password, and ends within a minute, so there is nothing of it to clear
 	// here.
 	//
-	// Ends the account's MCP connections (H6), as ClearFactors does: whoever held
+	// Ends the account's MCP connections, as ClearFactors does: whoever held
 	// the account must not keep an assistant connected through the recovery. No
 	// row for a deleted account, which is what zero rows meant before.
 	UnlockUser(ctx context.Context, arg UnlockUserParams) (UnlockUserRow, error)
@@ -1818,7 +1818,7 @@ type Querier interface {
 	UpdateTicketCTI(ctx context.Context, arg UpdateTicketCTIParams) error
 	UpdateType(ctx context.Context, arg UpdateTypeParams) error
 	// Writes role among the rest and deletes no API key (C-03) and no MCP
-	// connection (H6): a role change goes through SetUserRoleUnlessLastAdmin, which
+	// connection: a role change goes through SetUserRoleUnlessLastAdmin, which
 	// does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
 	// the server calls them for a person's account, and one that did would leave
 	// the connections standing.

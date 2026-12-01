@@ -26,7 +26,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// The consent page's three routes (H6, DESIGN "The consent page"): the person
+// The consent page's three routes (DESIGN "The consent page"): the person
 // is sent here by an app, reads what is asked and allows or cancels it. The
 // browser holds a binding cookie that only the browser which started the
 // request has; the handle is in the body, never in a path.
@@ -297,7 +297,7 @@ func TestConsent_ApproveRedirectsToTheShownOrigin(t *testing.T) {
 	require.Equal(t, 1, h.grantCount(t, h.userID))
 }
 
-// E13 reversed: an app's error is never redirected by the help desk; the page
+// an app's error is never redirected by the help desk; the page
 // is given the link and the person clicks it. It needs no sign-in, only the
 // browser the request came from, and reading it dismisses nothing.
 func TestConsent_ErrorRequestShowsReturnLinkWithoutSession(t *testing.T) {

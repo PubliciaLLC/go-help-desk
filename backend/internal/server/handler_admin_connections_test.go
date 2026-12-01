@@ -16,7 +16,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// The administrator's view of every connection (H6): list them, by app or by
+// The administrator's view of every connection: list them, by app or by
 // person, and end them: one, a person's, everyone's from one app, all. Session
 // only for the reason the person's own are, and every delete asks for a fresh
 // proof and is audited with the administrator as the actor.

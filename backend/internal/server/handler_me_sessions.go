@@ -17,7 +17,7 @@ import (
 
 // POST /api/v1/me/sessions/revoke: sign out everywhere.
 //
-// Ends every session the caller's account holds, this one included (R-15), and
+// Ends every session the caller's account holds, this one included, and
 // expires the caller's cookie as handleLogout does. API keys and OAuth clients
 // are credentials of their own and are not touched: a person who signs out of
 // every browser has not asked for their scripts to stop.

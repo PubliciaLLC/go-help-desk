@@ -300,7 +300,7 @@ func (s *Service) newUser(in CreateUserInput) (User, error) {
 
 // SetPassword hashes and stores a new password for the given user.
 //
-// disconnectApps (H6) is the person's "Also disconnect connected apps" box:
+// disconnectApps is the person's "Also disconnect connected apps" box:
 // true ends their MCP connections in the same statement as the new password,
 // audited with it; false leaves them.
 func (s *Service) SetPassword(ctx context.Context, userID uuid.UUID, plain string, disconnectApps bool) error {
@@ -1477,7 +1477,7 @@ func (s *Service) ResetMFA(ctx context.Context, id uuid.UUID, actorID *uuid.UUID
 }
 
 // AdminRemovePasskey removes one of another user's passkeys, ends all of that
-// user's sessions and, as a recovery, their MCP connections (H6, in the same
+// user's sessions and, as a recovery, their MCP connections (in the same
 // statement, audited in the same transaction), and records who did it (#615). It returns
 // webauthn.ErrNotFound for a credential that is not the user's.
 //

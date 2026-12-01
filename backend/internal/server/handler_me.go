@@ -57,7 +57,7 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		v.ReauthSSO = ""
 		v.NeedsBackupFactor = false
 	} else {
-		// MCP connections (H6): for the Account page, which a key has none of.
+		// MCP connections: for the Account page, which a key has none of.
 		on := s.connectionsEffective(r.Context())
 		v.ConnectionsEnabled = &on
 		if on {
@@ -115,7 +115,7 @@ type meUser struct {
 	// false from an old server. Not on the public /site, which anyone can read.
 	CanChooseItem bool `json:"can_choose_item"`
 	// ConnectionsEnabled is whether people may connect AI assistants right now
-	// (H6): the switch is on, BASE_URL can be an issuer and MCP is on. Sessions
+	//: the switch is on, BASE_URL can be an issuer and MCP is on. Sessions
 	// only, so a client can tell false from an old server (absent). The Account
 	// page shows Connected apps while it is true, or while the list is not empty.
 	ConnectionsEnabled *bool `json:"connections_enabled,omitempty"`
@@ -282,7 +282,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		// either way.
 		Password string `json:"password"`
 		// DisconnectApps ends the person's MCP connections in the same statement
-		// as the new password (H6). Absent means false, so a script written
+		// as the new password. Absent means false, so a script written
 		// before connections existed keeps its behaviour; the page sends true
 		// by default, as a ticked box.
 		DisconnectApps bool `json:"disconnect_apps"`

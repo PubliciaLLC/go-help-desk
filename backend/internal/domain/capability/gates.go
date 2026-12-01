@@ -29,7 +29,7 @@ var settingDefault = map[string]string{
 	"sla_enabled":                          "false",
 	"self_signup_enabled":                  "false",
 	"audit_mask_requester_names":           `"everywhere"`, // not a switch: the gate reads open where a requester's name is let through in some view
-	"mcp_connections_enabled":              "false",        // absent is off (E11): the matrix's database never went through /setup, which writes it on
+	"mcp_connections_enabled":              "false",        // absent is off: the matrix's database never went through /setup, which writes it on
 	"open_registration_enabled":            "false",        // no cell is gated on it: signup_on sets it so that the accepting path answers 202 and not domain_not_allowed
 }
 

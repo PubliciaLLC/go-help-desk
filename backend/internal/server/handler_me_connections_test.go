@@ -16,7 +16,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// Account -> Connected apps (H6): a person's own connections, listed, and
+// Account -> Connected apps: a person's own connections, listed, and
 // disconnected one at a time or all at once. Session only: a connection is the
 // person's to end, and an integration that could end them would end the one it
 // is running as.

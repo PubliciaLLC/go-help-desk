@@ -89,8 +89,7 @@ func TestParityMatrix_PinnedAnswers(t *testing.T) {
 
 // TestParityMatrix_ReqOtherIsNotFoundForEveryTicketKey: a requester sent a ticket another
 // requester reported is told it is not found by every key under a ticket, in the base
-// and in every profile that runs REST (the profile does not change who reported it)
-// except the ones that are about a route no ticket sits under (parityGateOnlyProfiles).
+// and in every profile that runs REST (the profile does not change who reported it).
 func TestParityMatrix_ReqOtherIsNotFoundForEveryTicketKey(t *testing.T) {
 	m := parityRestRecord(t)
 	profiles := map[string]int{}
@@ -112,10 +111,6 @@ func TestParityMatrix_ReqOtherIsNotFoundForEveryTicketKey(t *testing.T) {
 	require.Greater(t, keys, 30)
 	for _, p := range append([]capability.Profile{{Name: capability.BaseProfile}}, capability.Profiles...) {
 		if p.Name == "mcp_off" {
-			continue
-		}
-		if _, gateOnly := parityGateOnlyProfiles[p.Name]; gateOnly {
-			require.Zero(t, profiles[p.Name], "req@other sends nothing in %s: no key under a ticket reads its gate (parityGateOnlyProfiles)", p.Name)
 			continue
 		}
 		require.Equal(t, keys, profiles[p.Name], "req@other sends every key under a ticket in %s", p.Name)
