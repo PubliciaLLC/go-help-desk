@@ -92,6 +92,7 @@ func buildTable() map[Cap][6]Rule {
 		auditMask       = "audit_mask_requester_names"
 		staffAPIKeys    = "staff_can_create_api_keys"
 		selfSignup      = "self_signup_enabled"
+		connectionsOn   = "mcp_connections_enabled"
 
 		closeWords      = "only admins can close tickets"
 		fieldEditWords  = "only staff can edit custom fields"
@@ -268,5 +269,15 @@ func buildTable() map[Cap][6]Rule {
 		// ---- MCP itself
 		MCPUse:       row("all", "the MCP endpoint answers 404 when mcp_enabled is off", no, no, set(mcpEnabled), set(mcpEnabled), set(mcpEnabled), set(mcpEnabled)),
 		MCPToolsList: row("tools/list", "", no, no, y, y, y, y),
+
+		// ---- MCP connections (H6)
+		MCPConnectRequest: row("", "the consent page reads a request and cancels one: an error request (the link back to an app) is shown to anybody holding the browser's binding cookie, with no sign-in, so every cell is open while the switch is on; a pending request needs a signed-in person (401 otherwise: an object state the cell cannot say), and a key or an OAuth client is refused 403 session_required by the handler (a public route has no cell that says so: Exceptions); all of it answers 404 unavailable, with its own code, while mcp_connections_enabled is off or the allow-list cannot be read; no MCP tool",
+			set(connectionsOn), set(connectionsOn), set(connectionsOn), set(connectionsOn), set(connectionsOn), set(connectionsOn)),
+		MCPConnect: row("", "approving makes a credential that outlives the session: a person's act behind step-up, never a key's, and 404 unavailable, with its own code, while mcp_connections_enabled is off; no MCP tool",
+			no, no, sessSet(connectionsOn), sessSet(connectionsOn), sessSet(connectionsOn), sessSet(connectionsOn)),
+		AccountConnections: row("", "a person lists and ends their own connections; a key that could would end the connection it is running as, so it is a session action, and it works while connections are off (ending access); no MCP tool",
+			no, no, sess, sess, sess, sess),
+		AdminConnections: row("", "the administrator's view of every connection and the deletes of them (behind step-up): a key that could list them would map who has connected what, so it is a session action; no MCP tool",
+			no, no, no, no, no, sess),
 	}
 }
