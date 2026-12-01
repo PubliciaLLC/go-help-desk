@@ -282,7 +282,7 @@ ORDER BY u.display_name;
 -- to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin below, and for
 -- SetUserRoleUnlessLastAdmin where the new role may not hold the key.
 --
--- In two steps, which the store (userstore.guardedWrite) runs in ONE
+-- In two steps, which the store (userstore.lifecycleWrite) runs in ONE
 -- transaction:
 --   1. This statement. The data-modifying CTE shares the statement's snapshot
 --      and runs whether or not it is referenced, so the account cannot change

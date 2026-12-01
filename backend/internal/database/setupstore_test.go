@@ -14,8 +14,8 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
-// C-16: the category, the two settings and the administrator are one
-// transaction. A failure on the last leaves none of the first three, and an
+// The category, the settings and the administrator are one transaction. A
+// failure on the last leaves none of the others, and an
 // instance that has any user, deleted or disabled ones included, is refused.
 func TestSetupStore_AllOrNothing(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
@@ -72,7 +72,7 @@ func TestSetupStore_KeepsAnExistingCategory(t *testing.T) {
 	require.Equal(t, 1, n)
 }
 
-// H6: the connections switch is written in the setup transaction, with the other
+// The connections switch is written in the setup transaction, with the other
 // two settings, and rolls back with them.
 func TestSetupStore_WritesTheConnectionsSwitch(t *testing.T) {
 	for _, on := range []bool{true, false} {

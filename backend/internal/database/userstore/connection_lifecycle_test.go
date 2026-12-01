@@ -193,7 +193,7 @@ var (
 	none = held{}
 )
 
-// Each of the seven changes deletes every connection of the account, its
+// Each of the changes deletes every connection of the account, its
 // tokens and its unredeemed approvals, and nobody else's, and says so in the
 // audit log with the reason.
 func TestLifecycle_DeletesConnectionsAndPendingCodes(t *testing.T) {

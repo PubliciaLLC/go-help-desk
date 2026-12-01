@@ -303,9 +303,11 @@ func together(fns ...func()) {
 
 // A token spend and the change race: the app refreshes (or exchanges its code)
 // at the instant the account is demoted, disabled, deleted, reset, unlocked or
-// changes its password. Whoever wins, nothing fails with a deadlock, and the
-// end state is the same: the person holds no connection, and whatever pair the
-// spend issued is dead with it.
+// changes its password. Whoever wins, nothing fails, and the end state is the
+// same: the person holds no connection, and whatever pair the spend issued is
+// dead with it. This is an end-state check: the two take their locks in one
+// order (a spend never takes the account's row), so no deadlock is expected
+// and none is retried here.
 func TestLifecycle_ConcurrentWithATokenSpend(t *testing.T) {
 	e := newLifecycleEnv(t)
 	ctx := context.Background()
@@ -345,7 +347,7 @@ func TestLifecycle_ConcurrentWithATokenSpend(t *testing.T) {
 					)
 
 					require.NoError(t, spendE, "round %d: the token request did not fail", round)
-					require.NoError(t, opE, "round %d: the change did not fail (a deadlock is retried)", round)
+					require.NoError(t, opE, "round %d: the change did not fail", round)
 					require.Equal(t, none, e.held(t, target.ID), "round %d: no connection, token or pending code survives", round)
 					if out == connection.Issued {
 						_, err := conns.LookupToken(ctx, pair.Access)
