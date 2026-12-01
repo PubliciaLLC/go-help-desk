@@ -31,9 +31,10 @@ CREATE TABLE oauth_grants (
     resource     TEXT NOT NULL,
     -- Where this connection's code was sent: the request's redirect URI at
     -- approval. The lists and the audit entries show this, not the app's
-    -- first registered address, which may be a different host entirely.
+    -- first registered address, which may be a different host entirely. The
+    -- authority starts with a host character: not empty, not just a port.
     redirect_uri TEXT NOT NULL CHECK (octet_length(redirect_uri) <= 2000
-                                      AND redirect_uri ~* '^https?://[^/?#@[:space:]]+([/?]|$)'),
+                                      AND redirect_uri ~* '^https?://[^/?#@:[:space:]][^/?#@[:space:]]*([/?]|$)'),
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at   TIMESTAMPTZ NOT NULL,
     last_used_at TIMESTAMPTZ NULL
