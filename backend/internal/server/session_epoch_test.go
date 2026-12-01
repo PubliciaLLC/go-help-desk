@@ -223,3 +223,27 @@ func TestEpoch_AFirstSecondFactorFromAnEndedSessionIsRefused(t *testing.T) {
 	res, _ = s.send(t, http.MethodGet, "/api/v1/me", nil)
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
 }
+
+// Sign out everywhere WITHOUT the box (H6-FIX2 Opus S2): it ends every
+// session, so it moves the epoch too. A session re-minted by a request in
+// flight across it (a passkey sign-in step needs no fresh proof) is dead and
+// approves nothing. With the box it always did.
+func TestEpoch_ASessionReMintedAcrossAPlainSignOutEverywhereIsDead(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+	require.NoError(t, h.passkeyStore.Create(context.Background(), passkeyFor(h.staffID, "key-"+uuid.NewString())))
+	owner := h.sessionFor(t, h.staffID, user.RoleStaff)
+	attacker := h.sessionFor(t, h.staffID, user.RoleStaff)
+	before := h.epochOf(t, h.staffID)
+
+	h.srv.AfterSessionLoadForTest(func() {
+		res, body := owner.send(t, http.MethodPost, "/api/v1/me/sessions/revoke", nil)
+		require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	})
+	res, body := attacker.send(t, http.MethodPost, "/api/v1/auth/local/passkey/start", nil)
+	require.Less(t, res.StatusCode, 300, "the handler finished as usual: %s", body)
+
+	require.Equal(t, before+1, h.epochOf(t, h.staffID), "a plain sign-out everywhere moves the epoch")
+	requireDeadSession(t, h, attacker)
+}

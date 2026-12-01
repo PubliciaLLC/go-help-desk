@@ -15,8 +15,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -253,6 +255,20 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 // change, password change, MFA reset.
 func (s *Store) DeleteForUser(ctx context.Context, userID uuid.UUID) error {
 	return s.q.DeleteSessionsForUser(ctx, database.NullUUID(&userID))
+}
+
+// EndForUser ends every session a user holds by moving the account's
+// security epoch and deleting the rows, in one statement (EndSessionsOfUser):
+// a session minted afterwards by a request already in flight carries the old
+// epoch and never loads. Plain sign out everywhere (without the box, which
+// ends the connections too in the connection service's transaction). A user
+// that does not exist ends nothing and is not an error.
+func (s *Store) EndForUser(ctx context.Context, userID uuid.UUID) error {
+	_, err := s.q.EndSessionsOfUser(ctx, dbgen.EndSessionsOfUserParams{UserID: userID})
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("ending sessions: %w", err)
+	}
+	return nil
 }
 
 // DeleteExpired removes rows past their expiry. Sessions are already refused

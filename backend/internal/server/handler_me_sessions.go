@@ -17,7 +17,8 @@ import (
 
 // POST /api/v1/me/sessions/revoke: sign out everywhere.
 //
-// Ends every session the caller's account holds, this one included, and
+// Ends every session the caller's account holds, this one included, by the
+// account's security epoch as well as by delete (with or without the box), and
 // expires the caller's cookie as handleLogout does. API keys and OAuth clients
 // are credentials of their own and are not touched: a person who signs out of
 // every browser has not asked for their scripts to stop.
@@ -58,7 +59,10 @@ func (s *Server) handleRevokeMySessions(w http.ResponseWriter, r *http.Request) 
 				"Your connected apps could not be disconnected, so nothing was signed out. Try again.")
 			return
 		}
-	} else if err := s.sessions.DeleteForUser(ctx, a.UserID); err != nil {
+	} else if err := s.sessions.EndForUser(ctx, a.UserID); err != nil {
+		// By the epoch as well as by delete, like the box: a session a request
+		// in flight re-mints afterwards (a passkey sign-in step needs no fresh
+		// proof) would otherwise survive the sign-out.
 		handleError(w, err)
 		return
 	}

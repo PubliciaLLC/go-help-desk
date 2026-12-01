@@ -760,6 +760,10 @@ type SessionStore interface {
 	// change, MFA reset.
 	DeleteForUser(ctx context.Context, userID uuid.UUID) error
 
+	// EndForUser is DeleteForUser that also moves the account's security
+	// epoch, so a session a request in flight mints afterwards is dead too.
+	EndForUser(ctx context.Context, userID uuid.UUID) error
+
 	// Delete removes one session, which is how the id is rotated when a
 	// session gains authority.
 	Delete(ctx context.Context, id string) error
