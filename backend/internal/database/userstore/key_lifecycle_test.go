@@ -61,7 +61,6 @@ func (f *keyFixture) person(role user.Role) user.User {
 	u := user.User{
 		ID: uuid.New(), Email: "keys-" + uuid.NewString() + "@test.local", DisplayName: "Keys",
 		Role: role, CreatedAt: now, UpdatedAt: now,
-		PasswordHash: "$2a$04$seededpasswordhashseededpasswordhashseededpasswordha",
 	}
 	require.NoError(f.t, f.store.Create(f.ctx, u))
 	return u

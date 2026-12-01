@@ -111,6 +111,9 @@ func seedConnection(t *testing.T, ctx context.Context, ex execer, owner, app uui
 func (f *keyFixture) redeemLink(id uuid.UUID) (uuid.UUID, error) {
 	_, hash, err := auth.GenerateToken()
 	require.NoError(f.t, err)
+	// A link only works for an account that has a password to replace.
+	_, err = f.tx.ExecContext(f.ctx, `UPDATE users SET password_hash = '$2a$04$seededpasswordhashseededpasswordhashseededpasswordha' WHERE id = $1`, id)
+	require.NoError(f.t, err)
 	st := passwordresetstore.New(dbgen.New(f.tx))
 	require.NoError(f.t, st.Issue(f.ctx, id, hash, time.Hour))
 	return st.Redeem(f.ctx, hash, "$2a$04$redeemedpasswordhashredeemedpasswordhashredeemedpas")
@@ -377,6 +380,9 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newKeyFixture(t)
 			target := f.person(user.RoleStaff)
+			// A reset link only works for an account that has a password to replace.
+			_, err := f.tx.ExecContext(ctx, `UPDATE users SET password_hash = '$2a$04$seededpasswordhashseededpasswordhashseededpasswordha' WHERE id = $1`, target.ID)
+			require.NoError(t, err)
 			app, clientID := f.app()
 			f.connection(target, app, clientID)
 			f.connection(target, app, clientID)
