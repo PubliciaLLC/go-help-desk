@@ -229,8 +229,8 @@ it.)
 - **Settings API.** The keys are accepted by `PATCH /admin/settings` and
   returned by `GET /admin/settings` once saved (absent before; the page reads
   absent as `false`). A value that is not a JSON boolean is a `400`, null
-  included, and nothing is stored. All three are in `AuthCriticalKeys`:
-  **session only**, an API key or OAuth client sending one gets `403
+  included, and nothing is stored. All three are **session only**
+  (API hardening → Settings: one table): an API key or OAuth client sending one gets `403
   session_required`, because turning one on publishes names to the anonymous
   internet or to every registered user, and a leaked key must not be able to.
   Changes are **not audited**, like the plain settings beside them (settings
@@ -448,19 +448,19 @@ Three roles: **Admin**, **Staff**, **User**
 | **Staff** | Create tickets. View/edit/assign tickets within their scope (see [Groups & Scope](#groups--scope)). Search tickets by tracking number, subject, or description keywords. Jump directly to any ticket by tracking number or UUID. Assign tickets to any staff member or group. Add and remove tags on tickets. |
 | **User** | Create tickets. View their own tickets. Reply to and attach files to their own tickets until they are Closed; a Closed ticket is read-only to them (see [Closed is terminal](#closed-is-terminal-and-read-only)). Reopen a Resolved ticket by replying within a configurable window (admin setting: "Users can reopen tickets for X days after resolution"); the ticket is flagged, raised one priority level the first time, and its SLA starts over (see the Ticket Lifecycle). |
 
-**Admin → Roles** is a read-mostly page: it shows the three roles with a one-line description each and, under each, the users who hold it, with a dropdown that changes a user's role (`PATCH /admin/users/{id}`, the same call the user page makes). It does not define permissions; the roles are fixed. The dropdown is disabled on administrator rows (demote an administrator from their user page) and it shows the first 200 accounts only: it calls `GET /admin/users` without `page`, which returns at most 200 (the paged mode below is what lifts that cap, and this page does not use it yet).
+**Admin → Roles** is a read-mostly page: it shows the three roles with a one-line description each and, under each, the users who hold it, with a dropdown that changes a user's role (`PATCH /admin/users/{id}`, the same call the user page makes). It does not define permissions; the roles are fixed. The dropdown is disabled on administrator rows (demote an administrator from their user page) and it pages: it calls `GET /admin/users?page=N&per_page=200` (the largest page) and, past 200 accounts, shows "Showing a-b of N" with Previous and Next (before 1.3.0's hardening it called the endpoint without `page`, which now answers 50).
 
 **Custom admin-defined roles (v3):** admins will be able to define additional roles and grant a curated set of permissions (e.g., "Tier 1 Agent" with ticket read/reply but no assignment rights). The three built-in roles remain as defaults and cannot be removed. Permissions are stored as discrete capability flags rather than hardcoded in code, with the built-in roles expressed as preset bundles so existing behavior is preserved.
 
 ### User Management (Admin)
 
-Admins manage accounts from **Admin → Users**. The list is paged, 50 to a page, with a search box (a substring of the name or email, ignoring case) and a role filter, and shows "Showing 1-50 of N" with Previous and Next. `GET /admin/users?page=N` is what asks for that: it also takes `per_page` (default 50, maximum 200), `q`, `role` and `service_account` (`true` = only service accounts, `false` = only people), answers a bare array, and puts the number of matches in `X-Total-Count`; a bad `page`, `per_page`, `role` or `service_account` is a 400. **Without `page` the endpoint is unchanged** — the newest 200 accounts, with `limit`, `offset`, `q`, `role` and `service_account` ignored, as before — so an existing client sees no difference, and the 200 cap lifts only for a client that asks for later pages. The list is clickable — clicking a user opens a detail page with:
+Admins manage accounts from **Admin → Users**. The list is paged, 50 to a page, with a search box (a substring of the name or email, ignoring case) and a role filter, and shows "Showing 1-50 of N" with Previous and Next. `GET /admin/users?page=N` is what asks for that: it also takes `per_page` (default 50, maximum 200), `q`, `role` and `service_account` (`true` = only service accounts, `false` = only people), answers a bare array, and puts the number of matches in `X-Total-Count`; a bad `page`, `per_page`, `role` or `service_account` is a 400. **Without `page`** the endpoint answered the newest 200 accounts in one call until the 1.3.0 hardening (C-14: a `users:read` key read 200 addresses at once); it now answers as `page=1` with the default `per_page` of 50 and `X-Total-Count`, so a client that wants more asks for later pages. The list is clickable — clicking a user opens a detail page with:
 
 - **Profile** — edit display name, email address, and role. Changes take effect immediately.
 - **Account info** — member since date, login type (Local / SSO (SAML) / SSO (OIDC) / Local + SSO), MFA enrollment status. The login type is read off what the account holds: a password, a SAML subject, an OIDC subject. The API reports it as `auth_type`: `local`, `saml`, `oidc`, `both` (password and SAML), or a `+`-joined combination that includes `oidc` (`local+oidc`, `saml+oidc`, `local+saml+oidc`).
 - **MFA reset** — clears every second factor the user holds (the authenticator and all registered passkeys) and ends all of their sessions, so the user re-enrols on next login. Only shown when the user holds any second factor, and not on your own account (refused with `409 own_account`; see Passkeys, Losing a key).
 - **Passkeys** — the user's registered passkeys, each with **Remove**: one key goes and the user is signed out everywhere (`GET` and `DELETE /admin/users/{id}/passkeys[/{credId}]`, session only, audited). Not offered on your own account.
-- **Enable / Disable** — disabled accounts cannot log in. Tickets and history are preserved. Re-enable at any time.
+- **Enable / Disable** — disabled accounts cannot log in. Tickets and history are preserved. Re-enable at any time. Disabling deletes the account's API keys in the same statement, and re-enabling does not bring them back (1.3.0 hardening; a role change deletes the keys the new role could not hold, and deleting an account deletes them all; see API hardening → A credential's life follows its owner's). Re-enabling, changing a role or an email address, resetting MFA and removing one of the person's passkeys ask the administrator for a proof of identity from the last 15 minutes; disabling never does. The Disable confirmation names how many API keys go with it and that webhooks made with them stop until re-approved.
 - **Password reset** — set a new password directly (shown only for accounts with a local password). No email link required for admin-initiated resets. The account holder can also reset their own by email (Authentication → Forgot password, #451); the administrator's route is unchanged and is the way back when email is off.
 - **Groups** — view current group membership, add to groups, or remove from groups.
 - **One edit, one outcome.** A single save from the detail page can change several fields (disabled, MFA reset, role, name, email). Every field is validated, the account is confirmed to exist, and the two refusals the database would otherwise give mid-save (a change that would remove the last active administrator, and an email address another account holds) are checked, all before the first write, so a refused save changes nothing. The writes themselves stay guarded statements, so a request that loses a race with another administrator is still refused by them, possibly after earlier steps have been applied. A deleted account answers `404` to every edit and to a password reset, and the checks run in the same order for a session and an API key.
@@ -881,7 +881,7 @@ Entries with the same timestamp are ordered by id, so the order is exact. Paging
 
 **Retention is opt-in and off by default.** `audit_retention_days` (admin setting) governs a daily sweep that hard-deletes anything older, with no archive table. The delete runs in batches of 5,000 (oldest first, `FOR UPDATE SKIP LOCKED`, the context checked between batches), so the first sweep over a large log is many short statements and not one that holds every expired row; a shutdown stops it between batches, and what was already deleted is reported. The first sweep runs two minutes after start rather than only on the 24-hour tick, so an instance restarted more often than daily still prunes, and startup logs the window when one is set. **Unset, zero, negative or unreadable means keep forever**, which is what every release before retention did by having nothing prune at all. The default is deliberate: a 365-day default would delete the first year of history on any instance older than that, a day after upgrading, from a setting the operator never touched (the "existing behaviour must not change" rule), and an audit log is the worst thing in the system to shorten by accident because it cannot be reconstructed. The upper bound is **36,525 days** (`admin.AuditRetentionMaxDays`, a Gregorian century): the settings endpoint refuses anything above it, and a stored value above it (written before the check existed, or directly in the database) is read as the cap, because a cutoff computed from a larger number can overflow into the future and delete everything.
 
-`audit_retention_days` is **auth-critical** (`admin.AuthCriticalKeys`), so a machine credential cannot change it. Shortening retention is the one setting that destroys evidence rather than merely widening access: set it to 1 and tomorrow's sweep removes every `mfa_reset` and `password_reset_by_admin` entry, so a leaked API key that performed a credential reset could erase the record of having done it. That is #306's reasoning about `ResetMFA` ("the exact action an attacker would want unrecorded") applied to the record rather than the act.
+`audit_retention_days` is **step-up** (API hardening → Settings: one table: no machine credential writes any setting, and a session must also have proved itself in the last 15 minutes). Shortening retention is the one setting that destroys evidence rather than merely widening access: set it to 1 and tomorrow's sweep removes every `mfa_reset` and `password_reset_by_admin` entry, so a leaked API key that performed a credential reset could erase the record of having done it. That is #306's reasoning about `ResetMFA` ("the exact action an attacker would want unrecorded") applied to the record rather than the act.
 
 ### Tags
 
@@ -1018,7 +1018,7 @@ It is relative to the caller, so it needs no account id and a page can send it w
 - **The setting.** `available_queue_roles`, a JSON array of role names, the same shape as `mfa_enforced_roles`. Accepted values are `admin` and `staff`; any other value (`user` included: a requester has no queues) is `400 bad_request` "available_queue_roles may list only admin and staff", and a value that is not an array of strings is `400` as for every typed setting. `[]` is accepted. Duplicates are harmless and stored as sent. Roles are a fixed set of three until v3's custom roles, which will extend the accepted values.
 - **Administrators always.** The rule is `role == admin OR role is listed`, so an administrator's access does not depend on what is stored. The settings control shows Administrators ticked and disabled and sends `["admin","staff"]` or `["admin"]`, so the stored value reads as what is in force.
 - **Default: admins only.** The key is absent on every install, fresh or upgraded, and absent reads as `[]`. So is a stored value that cannot be read or parsed: the reader fails closed. There is **no migration** and no setting changes value on upgrade (what the page shows does change; see **Upgrade**).
-- **Session-only.** It is in `admin.AuthCriticalKeys`, with `ticket_scope_enforced`, so an API key or OAuth client that sends it is `403 session_required`: widening who sees which tickets is a permission change, and a leaked key must not make it.
+- **Session-only.** It is a session row in the settings table (API hardening → Settings: one table), as `ticket_scope_enforced` is, so an API key or OAuth client that sends it is `403 session_required`: widening who sees which tickets is a permission change, and a leaked key must not make it.
 - **Domain.** `admin.KeyAvailableQueueRoles`, listed in `KnownKeys`; `Service.AvailableQueueRoles(ctx) []string` (a missing or damaged row reads as none); `Service.AvailableQueueAllowed(ctx, role string) bool`. One function decides it for REST, MCP, `/me` and the sidebar.
 - **Machine credentials** take the role they act as: an API key its owner's, an OAuth client its service user's (staff). So ticking Staff opens `scope=unassigned` to an OAuth client too, as it opens it to every staff member.
 
@@ -1113,7 +1113,7 @@ The `scope` key is dropped in the rewrite; the API `scope` is derived from the v
 - Under scope enforcement a staff member's `mine` still means everything their scope admits; only the new values are narrow. Rejected: narrowing `mine`, a breaking change.
 - The setting is a role list with `admin` implicit and always allowed, accepting only `admin` and `staff`. Rejected: a boolean (the owner asked for the role-list pattern), and accepting `user` (a requester has no queues).
 - No migration: the absent key reads as admins only (the reader treats a missing row as an empty list). Rejected: a migration seeding `[]`, which costs a migration number and changes nothing. (The open #616 branch seeds its `passkey_required_roles` in migration 000066; that is its own choice and does not bind this one, and nothing here takes a migration number.)
-- The setting is session-only (`AuthCriticalKeys`). Rejected: automatable, since it widens who sees tickets, the family `ticket_scope_enforced` is in.
+- The setting is session-only (a session row in the settings table). Rejected: automatable, since it widens who sees tickets, the family `ticket_scope_enforced` is in.
 - MCP `list_tickets` gains `scope`, defaulting to `visible`, and refuses an unknown value. Rejected: no `scope` (no parity), or a default of `mine` (would change every existing caller's answer).
 - `/me` carries `can_use_available_queue` in every answer for a person (an OAuth client's machine answer has no such field). Rejected: the page reading the setting (staff cannot read settings) or guessing from a `403`.
 - Queue views narrow within the queue and the "Only <queue>" chip is retired; Search is the wide search. Rejected: keeping the widening on every view, which makes a queue stop being that queue the moment something is typed, and gives two ways to do what Search does.
@@ -1762,6 +1762,7 @@ did.
 | **Seen** | Listed on **Admin → Users** with `service_account: true` and `auth_type: "service"` (the page shows a "Service" badge and a filter for it). It can be renamed, given groups, disabled and set to staff or user, and nothing else: `PATCH /admin/users/{id}` answers `409 service_account` to a body carrying `email`, a `role` of `admin`, or `reset_mfa: true`, and applies none of it (a `reset_mfa: false` asks for nothing and is accepted; a `role` of `staff` or `user` is accepted, Q2 on #434). The page never sent the refused ones; the server now refuses them too. Renaming it renames its OAuth client in the same statement, so the two names cannot drift. The password route (`POST /admin/users/{id}/password`), MFA reset and API keys issued on its behalf are refused as well. Disabling it stops its client on the next request, and enabling it again restores it. It **cannot be deleted on its own**: `DELETE /admin/users/{id}` answers `409 service_account` with "This is the service account for OAuth client <name>. Delete the client instead.", because a client left listed with a dead user is worse than a refusal. It is left out of assignee pickers (`GET /staff`), assignment (`IsAssignableUser`, so round-robin skips it) and the plain user list. |
 | **Scopes** | A client may be created only with scopes its service user's role can use. The user is made `staff`, so `POST /admin/oauth-clients` answers `400 invalid_scope` for anything beyond `auth.ScopesForRole("staff")` (for example `audit:read`, `settings:*`, `users:*`, `credentials:*`), exactly as a key owned by staff is refused (#450), and the picker on the OAuth clients page offers only the staff scopes. That list includes `requester_search:read`, which is never implied and has to be ticked on purpose. Checked at creation only: a client that already holds a wider scope, or whose user is later changed to `user`, keeps it, and the role check at request time still refuses what the role cannot reach. |
 | **Rotating the secret** | `POST /admin/oauth-clients/{id}/rotate-secret` (#622, a signed-in administrator; refused to keys and clients) replaces the secret at once. There is no grace period with two valid secrets: the usual reason to rotate is a leak. The answer carries `{id, client_id, client_secret}`; the secret is shown once, and the `client_id` and service user do not change. Every access token issued under the old secret is refused: tokens carry an `sv` claim, the first 16 hex characters of the stored hash, and `BearerAuth` compares it with the client's current hash. A token with no `sv` (issued before the claim existed) is still accepted until it expires, at most an hour. Audited in the same transaction as `oauth_client_secret_rotated`, with the name, scopes and service user id and `credential_replaced: true`; no secret and no hash is written. |
+| **Token** | `POST /auth/oauth/token` takes form encoding or JSON, client authentication by HTTP Basic or in the body, an optional `scope` that must be a subset of the client's, answers with `no-store`, and refuses a client whose service user is disabled or deleted at issuance (1.3.0 hardening; API hardening → OAuth token endpoint). Each issuance records `last_used_at`. A service user set to `user` is valid and acts as a requester: that is how a requester's integration works, and `BearerAuth` does not refuse it (unlike an API key, which a requester never owns). |
 | **Writes** | Under its scopes, a client creates tickets and replies **as its user**. The audit trail and authorship show the client's name. |
 | **Mail** | Never. A service user's address is made up (`oauth-<client id>@service-account.invalid`, which can never receive mail), and requester mail is not queued for a ticket it reported. Staff notifications go out as normal. |
 | **Scope** | Ticket scope enforcement (`ticket_scope_enforced`) applies to its user like any staff member's: it sees what its groups cover. Turning enforcement on warns, on that save, which clients have a user in no group; the Security warnings banner (`oauth_clients_without_groups`) keeps saying so until each has a group or is disabled. |
@@ -1825,7 +1826,7 @@ Routing is best-effort in one respect: a candidate that cannot be given a ticket
 - **Logo** — uploaded via **Admin → System → Branding**. Accepted formats: PNG, JPEG, GIF. Max 2 MB. Images are proportionally scaled to fit within **320 × 64 px** and re-encoded as PNG. When set, the logo replaces the site name text in the sidebar. **SVG is not accepted** (#165): the logo is the only upload rendered inline in this origin, and pattern-matching SVG for scripts is a game you have to keep winning. An SVG logo uploaded by an earlier release stops being served after the upgrade — the route serves PNG and nothing else, so the sidebar falls back to the site name. The settings page says so where the logo would be: the file picker no longer offers SVG, a sentence explains why it went, and an instance whose stored logo can no longer be loaded is told that rather than shown an empty space.
 - Both are managed via **Admin → System → Branding**. The site name and the logo's URL are settings in the database; the logo image itself is a file, `ATTACHMENT_DIR/site/logo.png`, so it is backed up with the attachments volume, not with the database. (The icon below is kept differently, in the database, for the reasons given there.)
 - A public `GET /api/v1/site` endpoint returns `{name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, guests_show_types, guests_show_items}` (the last two, #711, are the effective values: `false` while guest submission is off, items also while types is, and they reveal only what opening `/submit` shows anyone), plus `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket` and `guest_attachment_uploads_per_hour` while guests may attach (#445) — no authentication required, so the shell and the login page render correctly before login (`guest_submission_enabled` is what decides whether the login page links to `/submit`; it reveals only what an unauthenticated `POST /guest/tickets` would reveal by answering 404). `guest_attachments_enabled` and the three figures are different: `POST /guest/attachments` answers the same `404` whether the setting or the token failed, so it never says whether uploads are on, but `/site` does, together with the effective per-file limit, to anyone. That disclosure was accepted (#445): it is low sensitivity, and it keeps the guest ticket response's allow-list unchanged.
-- A public `GET /api/v1/logo` endpoint serves the stored logo file with a 5-minute cache header. `logo_url` in the site response points here when a logo is uploaded.
+- A public `GET /api/v1/logo` endpoint serves the stored logo file with a 5-minute cache header. `logo_url` in the site response points here when a logo is uploaded. `site_logo_url` is written only by the upload and delete (server-kept since the 1.3.0 hardening: `PATCH /admin/settings` refuses it), and `/site` reports it only when it is the upload's own path (`/api/v1/logo`, optionally with a query, no control byte or backslash), because the content security policy blocks any other.
 - **Icon** and **home screen name** (#708, 1.3.0): below.
 
 #### Icon and home screen (#708)
@@ -2249,7 +2250,7 @@ logo they upload.
 
 An administrator can have the server check for newer releases. It is **off unless chosen**, on a fresh install and on an upgraded one alike, and **while it is off the server makes no request at all**. That is how this respects an air-gapped or no-outbound deployment: DESIGN.md has no separate no-outbound rule (the only other outbound call is the reputation lookup, which is also opt-in), so there is nothing to configure, and the setting never needs to be hunted down and disabled.
 
-- **Setting.** `update_check_enabled` (boolean; PATCH refuses any other JSON type, null included; unset reads as off), under Admin → System → General → Updates. It is in `AuthCriticalKeys`, so an API key or OAuth client cannot change it (403 `session_required`): it decides what leaves the server, the same family as the reputation toggles. Choosing it is a decision for a signed-in person.
+- **Setting.** `update_check_enabled` (boolean; PATCH refuses any other JSON type, null included; unset reads as off), under Admin → System → General → Updates. It is session-only (a row in the settings table), so an API key or OAuth client cannot change it (403 `session_required`): it decides what leaves the server, the same family as the reputation toggles. Choosing it is a decision for a signed-in person.
 - **The request.** At most once every 7 days, `GET https://api.github.com/repos/PubliciaLLC/go-help-desk/releases/latest`. Its own headers are exactly `User-Agent: go-help-desk` (fixed, **no version**) and `Accept: application/vnd.github+json`; no query string, body, cookie or identifier. Ten-second timeout. GitHub learns that an IP address fetched the file, once a week, and nothing about the instance, which is what the checkbox says ("contacts GitHub once a week; sends nothing about your server"). A change to what is sent must change that wording; a test pins the exact headers. Issue #170 asks for no version in the User-Agent because a version turns "an instance exists here" into "an instance running 1.2.0 exists here", a list of applicable CVEs. An earlier draft of this feature sent the version; it does not.
 - **When.** A background goroutine started in `cmd/server/main.go` wakes hourly and does nothing unless the setting is on and the stored `checked_at` is more than 7 days old. Rendering an admin page never causes a request. A restart cannot re-check, because the time is stored (`update_check_result` in the settings table: `checked_at` and the newest stable `latest`). `checked_at` is written **before** the request, detached from the caller's context, so a process killed mid-request (SIGTERM, a crash loop) cannot ask again on restart. A failed check consumes the window too, so an instance with no egress does not retry hourly; the previous answer is kept. If the record cannot be read at all, that tick is skipped rather than treated as "never checked".
 - **What counts.** The endpoint already skips drafts and prereleases, and the checker ignores a response flagged either. The tag must be exactly `v?MAJOR.MINOR.PATCH` with no leading zeros, no `+build` part and no prerelease; anything else is no answer. What is stored and shown is rebuilt from the parsed numbers (`%d.%d.%d`), never the tag's text, and the link is built from that, so a hostile response cannot choose where an administrator is sent. The stored value is re-checked the same way when read. Versions are compared as semantic versions against `internal/version`, so `1.3.0-beta` is behind `1.3.0` and `1.10.0` is ahead of `1.9.0`.
@@ -3064,7 +3065,7 @@ A person who cannot sign in can ask for a link by email and choose a new passwor
 - **Ask.** `POST /api/v1/auth/forgot-password` takes `{email}` and **always answers `202`** to a well-formed request (`400` only for a body that is not JSON), with the same body whether or not the address has an account. A string that is not an email address is also answered `202` and queues nothing. The request does the same work for every address: it validates the string and queues **one outbox event** carrying the address, and looks nothing up and writes nothing else, so the timing does not say who has an account either (pinned by a Postgres work-counting test in the style of signup's, #348). Each client address has the `AUTH_RATE_LIMIT_PER_MINUTE` budget (`429`).
 - **Decided at send time.** The worker (the `verification` outbox channel, which also carries signup's mail) looks the account up and mails nothing, and does not retry, for an address with no account, a disabled or deleted account, a service account, an account that cannot use a password because `saml_enabled` limits password sign-in to administrators (`user.IsLocalAuthAllowed`, the rule sign-in applies; an administrator keeps it), or an account with **no password** (`password_hash` empty: an identity-provider account, or a local account created without one). **An account is mailed at most once per five minutes**, charged once per request (a retry skips the charge only if an earlier attempt of that row made it, not merely because it is a retry), so the endpoint cannot be used to fill an inbox; the earlier link is still good, so nobody is left without one. The budget is a counter in the database (`rate_limit_counters`, key `password-reset:<account id>`, see Rate limits), so a restart does not clear it and every replica shares it; if the counter cannot be written the send fails and the worker retries it, and nothing is mailed meanwhile. A mail that fails to send is retried by the worker.
 - **The link.** `{BASE_URL}/reset-password?token=…`, never built from the request's host. The token is 256 random bits made **when the mail is sent**, so the outbox row holds the address that was typed and no token, and only its **SHA-256 is stored** (`password_reset_tokens`, migration `000049`): a copy of the database holds nothing that can be turned into a reset. **One live link per account**: a newer link replaces the older. **Single use**, and **valid 30 minutes** by the database's clock (`passwordreset.TokenTTL`).
-- **Choose.** `POST /api/v1/auth/reset-password` takes `{token, password}`. The password goes through `user.ValidatePassword` first (`400 password_too_short` or `password_too_long`) and a refused password does not use the link up. Then **one SQL statement** spends the link, stores the new hash, clears `must_change_password` and **ends every session the account holds**, so a failure part-way cannot leave a spent link with the old password or a new password with old sessions signed in. A link that is unknown, used, replaced, expired, or for an account disabled, deleted or left with no password since is `422 token_invalid`, one answer for all of them. It works with email switched off afterwards: a mailed link was a promise made while it was on. Counted per client address like the request (`429`), which bounds the bcrypt work an anonymous caller can cause.
+- **Choose.** `POST /api/v1/auth/reset-password` takes `{token, password}`. The password goes through `user.ValidatePassword` first (`400 password_too_short` or `password_too_long`) and a refused password does not use the link up. A link that is not live is refused next, by one indexed read and before the password is hashed, so a made-up link costs no bcrypt (1.3.0 hardening). Then **one SQL statement** spends the link, stores the new hash, clears `must_change_password` and **ends every session the account holds**, so a failure part-way cannot leave a spent link with the old password or a new password with old sessions signed in. A link that is unknown, used, replaced, expired, or for an account disabled, deleted or left with no password since is `422 token_invalid`, one answer for all of them. It works with email switched off afterwards: a mailed link was a promise made while it was on. Counted per client address like the request (`429`), which bounds the bcrypt work an anonymous caller can cause.
 - **The link never gives a session.** On success the response is `204` with no cookie. The page says the password is changed and goes back to `/login`, and the person signs in with the new password **and their second factor**, if they have one. A reset link is a credential that sits in an inbox; if it also skipped MFA, a stolen inbox alone would be a stolen account. A test pins that an MFA-enrolled account still answers `mfa_needed` after a reset and that its session cannot read `/me`.
 - **Audit.** `entity_type: "user"`, `action: "password_reset_by_email"`, `after: {sessions_revoked: true}`, **no actor** (nobody was signed in, and naming the account would record a claim; the same reasoning as `reset-factors`), distinct from `password_reset_by_admin`. Like that one it is **not** transactional with the write it describes: the password is already changed, a lost entry is logged and swallowed rather than reported as a failed reset, and the write is detached from the caller's context so hanging up cannot suppress it.
 - **The #453 refusal.** `403 password_reset_required` (a correct password on a hash below the current cost, after the grace period) has three wordings. Email on and the link queued: it says to check email (and names "Forgot password" for a second link). Email off: it says to ask an administrator and that "Forgot password" is unavailable. Email on but nothing queued (the per-address budget is spent, or the queue insert failed): "We could not send a reset link just now. Try again in a minute, or ask an administrator." This one deliberately does not name "Forgot password", because that endpoint shares the budget and would answer 429 for the rest of the minute. So the first two contain "Forgot password" and the third does not.
@@ -3076,8 +3077,9 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 
 | Limiter | Key | Budget |
 |---|---|---|
-| sign-in and wrong current password | `auth:login:<email>`, `auth:change-password:<user id>` | `AUTH_RATE_LIMIT_PER_MINUTE` a minute, failures only |
-| signup, guest form, guest form field lookup (`GET /guest/fields`), guest resend form, forgot-password request, reset-password | `auth:<route>:<source address>` | the same figure, per address |
+| sign-in, and a wrong current password (the Account page's change form and the step-up re-authentication share it) | `auth:login:<email>`, `auth:change-password:<user id>` | `AUTH_RATE_LIMIT_PER_MINUTE` a minute, failures only |
+| signup, guest form, guest form field lookup (`GET /guest/fields`), guest resend form, forgot-password request, reset-password, verify-email (`GET` and `POST`) | `auth:<route>:<client address>` | the same figure, per address (the client address is the connecting address, or with `TRUSTED_PROXIES` the forwarded one; API hardening → Rate limits) |
+| authenticated writes and MCP calls, fully signed-in callers only | `actor:user:<user id>:session` (a browser session) and `actor:user:<user id>:machine` (every API key and OAuth connection of the account together) | `ACTOR_RATE_LIMIT_PER_MINUTE` a minute each (default 300, `0` off) |
 | `reporter_email` | `on-behalf:<staff user id>` | 40 an hour |
 | guest uploads | `guest-upload:<ticket id>` | `guest_attachment_uploads_per_hour` an hour |
 | refused guest uploads | `guest-refusal:<ticket id>` | 20 an hour |
@@ -3648,7 +3650,7 @@ upgrade leaves it (migration 000066), every path behaves as before.
   or removed, an unchanged list) is never refused. A refused
   save writes nothing. It applies whether or not `mfa_enabled` is on, because
   switching it on later would otherwise activate the policy under the saver. A
-  machine credential cannot reach the key at all (`AuthCriticalKeys`; `a machine
+  machine credential cannot reach the key at all (no setting is machine-writable; `a machine
   credential is refused` in `TestPatchSettings_PasskeyRequiredRoles`), so the saver
   is always a signed-in person. Server-side only: the settings page shows the
   refusal through its existing error display. The same narrow race as #300 is
@@ -3787,7 +3789,7 @@ A visitor creates a `User`-role account for themselves and proves they own the a
 
 - Settings, all under **Admin → System → Authentication → Registration** and all auth-critical (a machine credential cannot change them): `self_signup_enabled` (off), `allowed_email_domains` (one domain per line) and `open_registration_enabled`. With a non-empty domain list only those domains may sign up. With an empty list, signup is refused (`422 domain_not_allowed`) unless open registration is on, so "anyone with any address" is a separate, confirmed choice and never the accident of a blank list. The same domain list also gates SAML provisioning and OIDC sign-in (above).
 - `GET /api/v1/auth/signup/status` (public) returns `{enabled, open_registration, restricted_by_domain_list, saml_enabled}`; the login page offers "Create one" from it. `open_registration` is what is in force: the setting **and** no domain list, because a non-empty list overrides open registration. `restricted_by_domain_list` is true when such a list limits signup, which is why `open_registration` can be false while its setting is on (#421). Who may sign up is unchanged.
-- `POST /api/v1/auth/signup` takes `{email}` and answers `403 signup_disabled` when off. The signup form takes only the address: no password (#360) and no display name (#374), and either one sent by an older client is ignored. The address must be a single valid email (`400`), and not one whose local part needs quotation marks (#389, see Guest Submission). Attempts are counted per source address (`AUTH_RATE_LIMIT_PER_MINUTE`, `429`). It stores a **pending registration** (address and a 24-hour token; one pending row per address, and a repeat only re-issues the token, since no name or password is stored) and queues one event naming only that registration's id; the verification mail, a link to `{BASE_URL}/verify-email?token=…`, is sent from the notification outbox, not on the request (see the signup bullet under Notifications). Nothing is sent if SMTP is not configured, so signup cannot complete on an instance without email; turning `self_signup_enabled` on in that state is refused (`400 email_required`, see Notifications), and an instance that already has it on is warned in the admin security warnings.
+- `POST /api/v1/auth/signup` takes `{email}` and answers `403 signup_disabled` when off. The signup form takes only the address: no password (#360) and no display name (#374), and either one sent by an older client is ignored. The address must be a single valid email (`400`), and not one whose local part needs quotation marks (#389, see Guest Submission). Attempts are counted per source address (`AUTH_RATE_LIMIT_PER_MINUTE`, `429`). It stores a **pending registration** (address and a 24-hour expiry; one pending row per address, and a repeat only re-issues the link, since no name or password is stored; the link's token is 256 random bits made when the mail is sent and stored only as its SHA-256, since the 1.3.0 hardening: see API hardening → First-run setup and signup links) and queues one event naming only that registration's id; the verification mail, a link to `{BASE_URL}/verify-email?token=…`, is sent from the notification outbox, not on the request (see the signup bullet under Notifications). Nothing is sent if SMTP is not configured, so signup cannot complete on an instance without email; turning `self_signup_enabled` on in that state is refused (`400 email_required`, see Notifications), and an instance that already has it on is warned in the admin security warnings.
 - **Same answer whether or not the address already has an account.** The response is `202` with the same body either way (deleted accounts still own their address; only an administrator's New user form and a SAML sign-in by the owner of a deleted SAML-created account retire it, see User Management → Delete), and a new and a taken address do the same work on the request: the address is checked, the pending row written and one event queued. Whether a mail goes out is decided when it would be sent, off the request: the send re-reads the row and mails nothing if the row is gone or expired or the address has an account, so a taken address gets a pending row that is never mailed and expires unused. Because neither case dials the mail server on the request, the timing does not tell them apart either. That is the request only: the timing of the send is a separate signal, recorded under Guest Submission. Anything that distinguished them would make signup a way to find out who has an account here; the person who forgot they have one reaches for the login page.
 - **The display name and password are chosen at verification** (#360, #374). The link opens the `/verify-email` page, which asks for both, neither pre-filled. `POST /api/v1/auth/verify-email` takes `{token, display_name, password}`: `422 token_invalid` for an unknown, used or malformed token, `422 token_expired` past 24 hours, `400 display_name_required` for a blank name, `400 password_too_short` for a password under 8 characters and `400 password_too_long` for one over 72 bytes; all three are refused without using up the link. An address that has gained an account since the link was mailed is also `422 token_invalid`. Anything that is not a verdict on the link, such as a database fault, is `500 internal_error` on the POST and on the lookup below, and the page keeps the form for it (#373). On success it creates the account with that name and password, deletes the pending row and signs the person in. When MFA is on and enforced for the `user` role (`mfa_enforced_roles`) the response says `mfa_enrollment_needed`, the session does not count as having passed MFA yet, and the page shows the same enrolment form a password login does before it goes to the dashboard (#369). When `user` is in `passkey_required_roles` instead (#616c) the response says `passkey_enrollment_needed` (and `mfa_enrollment_needed` false) and the page asks for a passkey rather than an authenticator. The page first looks the link up with `GET /api/v1/auth/verify-email?token=` (#370), which answers `{email}` and nothing else and refuses an unknown, used, malformed or expired link the same way the POST does (`422 token_invalid` or `token_expired`), and so an address that has gained an account since the link was mailed (`422 token_invalid`, #421; before that the lookup answered 200 and only the POST refused). This reopens nothing from #348: `POST /auth/signup` is untouched, and a token for a taken address was never mailed, so its only holder is the inbox owner who received the link before the account existed. A link can still fail at the POST if the account appears between the two calls. That lets it show which address the account is for, hand a password manager the address, and say a dead link is dead before anything is typed. It never returns a display name, because none is stored before verification. Choosing the name and password there means only whoever holds the link, that is the owner of the mailbox, sets them: when signup carried them, anyone who knew an address could sign up after its owner and have the owner's newest link create an account with the other person's password, and later with their name (an attacker's words, on this site, in front of the inbox's owner).
 
@@ -4054,7 +4056,7 @@ in 1.2.0.
   - **Size.** `guest_attachment_max_mb` is a per-file maximum for guests, 5 MB by default, set with a slider that runs from 1 MB to the per-file limit every upload has (`attachment_max_mb`, 25 MB by default; see Per-file size limit, #673). The server holds the guest to the **lower** of the two. A value outside 1 to that limit is refused at save (`400 bad_request`) and not stored; a stored value that the limit was later lowered beneath is kept, and the limit applies until one of them changes (the page says so). An unreadable stored value, or one outside 1 to 100, reads as 5. Over the limit is `413 too_large`, with the limit that applied in the message ("file exceeds 5 MB limit"); the body is capped while it is read, as for every upload.
   - **Per-ticket cap and hourly rate** (Erik, 2026-10-19). `guest_attachment_max_per_ticket` is the most files guests may attach to one ticket (1 to 50, default 5); `guest_attachment_uploads_per_hour` is how many uploads one guest link may make per hour (1 to 30, default 3). Both are set under the uploads switch in Settings, unavailable while it is off, session-only, validated at save (`400`, nothing stored) and read as their defaults when unset or damaged, so an upgraded install gets 5 and 3 as soon as an administrator turns uploads on. Both are checked on the guest upload route after the setting, the token and the lifecycle check, the cap first: a full ticket answers `409 guest_attachment_limit` ("This ticket already has the most files a guest can attach"), and the cap does not spend the hour. Past the hourly figure the answer is `429 rate_limited` with `Retry-After` in whole seconds. The rate is keyed by the **ticket the link names**, not the address, so a guest behind a shared address cannot use up another's hour; it counts in the database like every limiter (see Rate limits), through `ratelimit.Limiter.TakeWithLimit`, because the figure is an admin setting that changes while the server runs. The window is the ticket's own, opened by its first upload in an hour, so `Retry-After` is the time left in that ticket's window; a restart does not clear it and every replica shares it. The unit is spent before the work, so parallel uploads cannot all pass a budget with one slot left, and **given back only when the refusal was decided before the scanner**: a wrong type, an over-size file, a name or request the parser refuses (`unsupported_type`, `too_large`, `invalid_filename`, `bad_request`). Those cost the server a body read and nothing more. Everything decided after the scan keeps its unit: `invalid_image`, `invalid_file` (a content mismatch), a malware verdict (`422 infected`), a scanner or storage fault (`503`) and any 5xx, and so does the cap refusal that comes from inside the transaction. Refunding a post-scan refusal let a guest make the server scan without limit (measured: twenty bad PNGs at a budget of one were twenty scans). Because a pre-scan refusal is free of the hour, **every refused attempt also draws on a second, fixed budget of 20 per hour per ticket** (`guestRefusalLimiter`, not a setting), whether or not its unit came back; it is charged up front in one locked step (so parallel refusals cannot overshoot it) and given back when the upload is accepted, and it is charged before the hourly budget, so an attempt turned away by it never spends an hourly upload (#559). Once spent, the route answers `429 rate_limited` with `Retry-After` before reading anything, a good file included, until the window ends. It is in the database too, with the window of its own ticket. The cap counts **only guest uploads**, for which `attachments.uploaded_by_guest` (migration 000054) records the fact, because nothing recorded who uploaded a file; staff and reporter files never count. Files a guest attached before the migration are not counted (the column defaults to false). The cap is **exact**: the authority is `ticket.Service.CreateGuestAttachment`, which counts inside the transaction that already locks the ticket row, so uploads racing for the last slot leave exactly one file there (`TestCreateGuestAttachment_ParallelUploadsCannotOvershootTheCap`). A cheaper count before the file is read and scanned only saves that work. `GET /site` carries the cap and the hourly figure with the size, and the page offers at most the lower of what the ticket has room for and the hour allows, worded "up to 3 files now (5 per ticket)" when they differ.
   - **Refusal.** With uploads off the route answers the generic `404 not_found`, byte-identical to a bad link and to guest submission being off, like every other guest refusal: a different status would tell an anonymous caller which setting is in force.
-  - **Session only.** All four keys are in `AuthCriticalKeys`: they widen what anonymous people can do, and a leaked API key must not be able to turn them on and use them. They are in `KnownKeys`.
+  - **Session only.** All four keys are session-only (a session row in the settings table): they widen what anonymous people can do, and a leaked API key must not be able to turn them on and use them. They are in `KnownKeys`.
   - **One migration.** 000054 adds `attachments.uploaded_by_guest BOOLEAN NOT NULL DEFAULT false`, so the cap can count only guest uploads (nothing recorded who uploaded a file). The settings themselves are rows read with defaults and need none; files guests attached before the upgrade are not counted.
   - **Where the control is.** The guest ticket page (`/g`) shows **Add files** on an open ticket when `GET /site` says `guest_attachments_enabled`, with the effective per-file limit in `guest_attachment_max_bytes` (the lower of the two figures, so the page never promises more than the server takes). Files go up one after another as they are chosen, to `POST /guest/attachments` with the `Authorization: Guest` header; there is no draft, because a guest's attachment belongs to the ticket and not to a reply. The server's own reason is shown for a refusal. There is no control on the submission page (`/submit`): the link that identifies the ticket is emailed after the ticket exists, so a guest attaches from that link. The page does not list the guest's uploads (the guest read has no attachment list) and renders none of their content; attachments stay download-only.
 - Unauthenticated users submit a ticket at `/submit` and receive a **tracking number**
@@ -4587,9 +4589,10 @@ reads as **25**, so a damaged row can neither lift the limit nor drop it to
 zero. Constants beside the guest ones in `domain/admin/settings.go`:
 `AttachmentMaxMBDefault = 25`, `AttachmentMaxMBMin = 1`, `AttachmentMaxMBMax =
 100`, and `ValidAttachmentMaxMB(v int) bool`. It is listed in `KnownKeys` and in
-`AuthCriticalKeys` (session-only), for the reason `attachment_allowed_types` is:
-a leaked API key must not be able to widen what this instance accepts and then
-upload it. A machine credential that sends it gets `403 session_required`.
+a session-written row of the settings table (`attachment_allowed_types` is a
+step-up row, since 1.3.0's review): a leaked API key must not be able to widen
+what this instance accepts and then upload it. A machine credential that sends
+it gets `403 session_required`.
 
 **One limit, one place.** `attachMaxBytes` is removed. The server reads the
 limit through one method, `(*Server).attachmentMaxBytes(ctx) int64` (=
@@ -4905,9 +4908,9 @@ say "an upload".
 **Tests.**
 
 - `domain/admin`: `AttachmentMaxMB` reads 25 when unset and for 0, -1, 101 and a
-  string; reads a stored 1, 50, 100 as stored. `KnownKeys` and
-  `AuthCriticalKeys` contain it (the existing reflection test covers the
-  first).
+  string; reads a stored 1, 50, 100 as stored. `KnownKeys` contains it and
+  it is a session row in `settingPolicy` (the reflection tests of
+  API hardening → Settings cover both).
 - `server` (Postgres): **default 25 behaves as today**: a 25 MiB file is `201`,
   25 MiB + 1 is `413` naming "25 MB", with the setting unset. **A lower limit
   refuses larger files** naming it: at 10, a 10 MiB file is `201` and 10 MiB + 1
@@ -5784,16 +5787,16 @@ Serves both the frontend SPA and external integrations.
 - `GET /api/v1/logo` — the stored logo (PNG), with a 5-minute cache header
 - `GET /api/v1/branding/icons/{file}` — the uploaded site icon's generated files (#708), versioned with `?v=`; `404` while none is uploaded
 - `GET /api/v1/branding/manifest.webmanifest` — the web app manifest (#708), always served
-- `GET /api/v1/setup/status` — whether first-run setup is needed; `POST /api/v1/setup` creates the first administrator (and the first category, see Ticket Classification). It answers `409 already_configured` once **any** user row exists, disabled and deleted accounts included, so setup never reopens.
+- `GET /api/v1/setup/status` — whether first-run setup is needed; `POST /api/v1/setup` creates the first administrator (and the first category, see Ticket Classification). It answers `409 already_configured` once **any** user row exists, disabled and deleted accounts included, so setup never reopens. The "no users yet" test and the writes are one transaction under one lock, so two requests at once make one administrator, and an operator can require a setup token (`SETUP_TOKEN`; see API hardening → First-run setup).
 - `/api/v1/auth/*` — `POST /local/login`, `POST /local/logout`, `GET /providers`, `POST /oauth/token` (OAuth client credentials), the SAML and OIDC sign-in routes, and `GET /signup/status`, `POST /signup`, `GET` and `POST /verify-email` (see Authentication). `POST /local/mfa/verify` and `POST /local/passkey/*` need the session the password step produced and are refused to machine credentials.
 - `/api/v1/guest/*` — `POST /tickets` (submit), `GET /fields?category_id=` (the custom fields the form offers, #627) and `POST /resend` (re-request a link) are public, throttled, and answer `404` while guest submission is off. `GET /ticket`, `POST /follow-up`, `POST /replies` and `POST /attachments` are authenticated by the per-ticket link token alone (see Guest Submission); `POST /follow-up`, `GET /ticket`, `POST /replies` and `POST /attachments` answer `404` while guest submission is off (#424).
-- `GET /api/v1/categories` and its `/{id}/types` and `/{id}/types/{typeId}/items` children — public **only while guest submission is on**, because the guest form needs them; otherwise they require a fully signed-in caller (a session that has passed MFA and owes no password change, an API key or an OAuth token; a half-signed-in session gets `403` like every other route). Active entries for a guest or a reporting user, all of them for staff and administrators; nothing under an archived parent for anyone else. Each entry carries its `description`.
+- `GET /api/v1/categories` and its `/{id}/types` and `/{id}/types/{typeId}/items` children — public **only while guest submission is on**, because the guest form needs them; otherwise they require a fully signed-in caller (a session that has passed MFA and owes no password change, or an API key or OAuth token that carries `tickets:read`, as MCP `list_categories` needs; a half-signed-in session gets `403` like every other route). Active entries for a guest or a reporting user, all of them for staff and administrators; nothing under an archived parent for anyone else. Each entry carries its `description`.
 
 Everything else under `/api/v1` requires a session, API key or OAuth token, and the role and scope rules below.
 
 **Unknown settings keys.** `PATCH /admin/settings` accepts only the keys declared as `Key*` constants in `internal/domain/admin/settings.go` (`admin.KnownKeys()`, held equal to the constants by a test, with further tests that every key the settings pages send and every key a migration seeds is in it). A body with any other key is refused whole with `400 unknown_setting` naming the first such key (sorted), and nothing is written, the valid keys beside it included. A key ending in `_set` keeps its own `400 readonly_setting`. Before 1.3.0 any key was stored, so a typo answered 204 and changed nothing (#421).
 
-**Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421).
+**Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 no_such_route` (`not_found` is kept for a thing that was named and is not there, so a client may read it as "already gone"), a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy). The exceptions are listed there too (One error shape).
 
 **Settings dump and choice-list settings.** Six settings take one value from a fixed list: `closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_reputation_refresh`. `PATCH /admin/settings` refuses any other value, `null` and a non-string included. `GET /admin/settings` reports each one as the value in force, not the stored bytes. A stored value the `PATCH` would refuse (only a direct database edit can put one there) is reported as what the server does with it instead: `off`, `everywhere`, `refuse`, `refuse` and `biweekly` respectively. The exception is `attachment_scan_policy`, which is reported as unset, because an unrecognised scan policy follows the scanner address exactly as an unset one does. Echoing the stored value made every save on every tab fail until someone changed that one dropdown, because the settings page sent every setting on each save ([#383](https://github.com/PubliciaLLC/go-help-desk/issues/383)). The page now sends only the settings the operator changed ([#394](https://github.com/PubliciaLLC/go-help-desk/issues/394)), so a damaged value of any kind blocks only a save that changes it. The dump still reports the value in force, for clients that send it back whole. An unset setting stays absent from the dump.
 
@@ -5837,7 +5840,7 @@ was a breaking change to the REST API's published contract, made deliberately
 in this beta's bug-fix branch rather than deferred to a major version — see
 `ticketNotFound` in `backend/internal/server/ticket_access.go` and #174.
 
-**Origin.** The MCP specification asks servers to validate the `Origin` header against DNS rebinding, and so does every MCP route: `/mcp`, `/mcp/`, `/mcp/sse` and `/mcp/message`. mcp-go does not, so `ProtectMCP` does it.
+**Origin.** The MCP specification asks servers to validate the `Origin` header against DNS rebinding, and so does every MCP route: `/mcp`, `/mcp/`, `/mcp/sse` and `/mcp/message`. mcp-go does not, so `ProtectMCP` does it. Since the 1.3.0 hardening the check below is one function, `originGuard`, installed in front of `/api/` as well, with one addition for both surfaces (an unsafe method whose `Sec-Fetch-Site` says `cross-site` or `same-site` is refused too); see API hardening → One request policy.
 
 - A request with **no `Origin` header** passes. Only browsers send one on a cross-origin request, and MCP clients that are not browsers (SDKs, editors, `curl`) send none.
 - A request with an `Origin` must carry exactly one, and it must be the origin of `BASE_URL`: scheme, host and port, compared without regard to case and with the default ports (80 for `http`, 443 for `https`) filled in. Anything else, `null` included, is refused with `403` and the error code `origin_not_allowed`.
@@ -5880,6 +5883,15 @@ create one with `GET /auth/oidc/login`. The OIDC callback builds a fresh
 session rather than editing the one the browser held, so a previous sign-in's
 password-change or enrolment state cannot ride onto it. SAML's library cookie is not a
 session; it is spent at hand-over (see Authentication → SAML).
+
+A request that carries an `Authorization: ApiKey …` or `Authorization: Bearer …`
+header is **never** authenticated by the session cookie, even when the cookie
+is valid: the explicit credential wins, and if it does not verify the request
+is anonymous. Other schemes (a proxy's `Basic`) leave the session alone. A browser tool that attaches
+a `tickets:read` key while its user is signed in therefore acts as the key, not
+as the unscoped session. A session also records when it last proved who it is
+(`SessionData.ProvedAt`); the actions that make credentials ask for a proof from
+the last 15 minutes. Both are in API hardening below.
 
 **The generated JWT signing key is stored unencrypted in `instance_secrets`,
 on purpose (#454).** When `JWT_SECRET` is unset or under 32 bytes, the server
@@ -5940,7 +5952,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 
 | Resource | Covers |
 |----------|--------|
-| `tickets` | Tickets and everything under `/tickets/{id}` — replies, links, tags, attachments, custom fields, status transitions — plus the staff picker (`/staff`) |
+| `tickets` | Tickets and everything under `/tickets/{id}` — replies, links, tags, attachments, custom fields, status transitions — plus the staff picker (`/staff`) and the signed-in catalogue (`GET /categories` and its children, 1.3.0: before, a credential with no scope read it) |
 | `audit` | The admin-wide audit view (`/admin/audit`), administrators only: staff get `403` whatever scope their credential holds, and a key owned by staff cannot be given `audit:read`. A signed-in administrator needs no scope; an administrator's API key needs `audit:read`, which an administrator grants on purpose and which `tickets:read` does not imply. There is no `audit:write`: only the running server writes audit entries, so granting it to an API key or OAuth client is refused like an unknown scope, and one stored before the refusal ([#371](https://github.com/PubliciaLLC/go-help-desk/issues/371)) grants nothing, not even `audit:read` |
 | `requester_search` | The free-text `requester` filter on `GET /tickets` and the same argument of the MCP `list_tickets` tool: tickets whose reporter's name or email, or whose guest name or email, contains the text. **It gates a parameter, not a route**, so the handler checks it and the router cannot. It is **never implied** by another scope (`tickets:read`, `users:read` and `tickets:write` do not grant it, and a key that exists before the scope does not gain it), and nothing is implied by it. A key owned by **staff or an administrator** may hold it, and so may an OAuth client, whose service user is staff; a requester never owns a key. A browser session needs no scope: staff and administrators may send free text on the web (Erik, 2026-11-10: "free text on web, api keys need explicit freetext search permission"). It does **not** open `GET /users/lookup`, which stays session-only ([#290](https://github.com/PubliciaLLC/go-help-desk/issues/290)), and the id-based `reporter_id` filter needs only `tickets:read`. There is no `requester_search:write`: it is refused like an unknown scope, and one stored by hand grants nothing |
 | `users` | Reading users, and the requester lookup (`GET /users/lookup`, #444). **Read only for keys:** keys can't write users, so `users:write` is no longer offered by the catalogue or the pickers (it still parses, so a stored key or a script that names it keeps working, and it opens nothing) |
@@ -5949,7 +5961,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 | `tags` | Tag administration |
 | `canned_responses` | Canned response templates |
 | `sla` | SLA policies |
-| `settings` | Instance settings, statuses, and SAML/OIDC configuration |
+| `settings` | Reading instance settings, statuses, and SAML/OIDC configuration. **Read only for keys:** since 1.3.0 no setting, logo, icon or status is machine-writable, so `settings:write` is no longer offered by the catalogue or the pickers, and a new key cannot carry it (`400 invalid_scope`). It still parses, so a stored key keeps working: write has always implied read, so such a key reads settings and writes nothing (owner ruling, review of WP-R) |
 | `plugins` | Plugin administration |
 | `webhooks` | Webhook subscriptions |
 | `credentials` | API keys and OAuth clients |
@@ -5962,7 +5974,10 @@ Four rules govern them:
    user's role (staff or user, never admin; see
    [OAuth Clients and Service Users](#oauth-clients-and-service-users)).
 2. **An empty scope list denies everything.** A credential with no scopes
-   reaches nothing at all.
+   reaches nothing at all, with one named exception: `GET /me`, which tells a
+   credential who it acts as and discloses nothing it could not infer. The
+   route-policy test (API hardening → Routes) fails on any other route a
+   scopeless credential reaches.
 3. **Write implies read** on the same resource, except `audit` and
    `requester_search`, which have no write scope. An integration that may create tickets but not read them back
    is not a useful shape.
@@ -6044,8 +6059,17 @@ Four more things are off limits to a machine credential, for the same reason:
   Blocked on both doors: the dedicated config routes and the `saml_*` / `oidc_*`
   settings keys. Reading the configuration stays available to automation, since
   the handlers already blank the secrets.
-- **Changing an auth-critical setting** (`admin.AuthCriticalKeys()`; refused
-  with `403 session_required`). These decide who may authenticate and how, or
+- **Changing any instance setting** (1.3.0 hardening). `PATCH /admin/settings`
+  and the logo and icon uploads carry `DenyMachineCredentials`; a key with
+  `settings:read` still reads the dump. Before, the rule was a list of
+  auth-critical keys and everything off it was writable by a key, which made "a
+  key may" the default for every setting added later; the review found nine
+  keys a key could change that decide who may reopen, what mail staff get,
+  what the sign-in page says and how tickets are numbered. Every key is now
+  classified in one table (API hardening → Settings), and no key is
+  machine-writable today. The auth-critical set described next is the reasoning
+  behind most of the table; `admin.AuthCriticalKeys()` survives only as a
+  deprecated name for every key that is not server-kept, derived from the table. These decide who may authenticate and how, or
   what the instance will accept and keep: MFA enablement and enforcement; the
   SAML and OIDC keys; the email-domain allowlist and the signup toggles; guest
   submission (#177: it decides not just whether anonymous people can file a
@@ -6056,8 +6080,8 @@ Four more things are off limits to a machine credential, for the same reason:
   reputation toggles, keys and refresh interval); and audit retention, staff
   visibility of change history and whether requester names are masked in audit
   views; who may create API keys (`staff_can_create_api_keys`) and how long a new one may live (`api_key_max_lifetime_years`, #450); and who sees tickets and who is handed them (`ticket_scope_enforced`, `auto_assign_group_id`, `auto_assign_user_ids`, #450; `available_queue_roles`, #676): a key that could switch scope enforcement off, or point auto-assign at an account it controls, would widen what that account sees or is given.
-  Ordinary configuration such as the site name
-  stays automatable.
+  Ordinary configuration such as the site name was left automatable until the
+  1.3.0 hardening, and is session-only since (above).
 - **Verifying a second factor** (`POST /auth/local/mfa/verify` and
   `POST /auth/local/passkey/start|finish`). A machine credential reaching the
   code check could spend the account's durable failed-attempt budget and lock
@@ -6098,9 +6122,14 @@ one is a permission decision with one switch and no per-user exceptions.
   and revoke their own keys whatever it says, including a key an administrator
   issued for them. Revoking only ever removes access, and a person must be able
   to remove a credential that acts as them.
-- **Requesters never own keys.** `/me/api-keys` answers them `403`, and an
-  administrator cannot issue one for them either (`400 requester_cannot_own_key`).
-  A requester's integration uses an OAuth client or a staff member's key.
+- **Requesters never own keys.** `POST /me/api-keys` and
+  `GET /me/api-keys/scopes` answer them `403`, and an administrator cannot issue
+  one for them either (`400 requester_cannot_own_key`). A requester's
+  integration uses an OAuth client or a staff member's key. Listing and
+  revoking (`GET /me/api-keys`, `DELETE /me/api-keys/{id}`) are open to every
+  role since the 1.3.0 hardening, because a person must be able to see and
+  remove any credential that acts as them; after the lifecycle rules below a
+  requester's list is always empty, and the route answering is what proves it.
 - **An administrator can issue a key for a staff member, or for themselves**
   (`user_id` on `POST /admin/api-keys`, a signed-in session only, or `user_id`
   equal to their own id). The key belongs to that account and acts as it. Not for
@@ -6117,7 +6146,9 @@ one is a permission decision with one switch and no per-user exceptions.
   one another, so the limit would mean nothing, and revoking the first would
   remove none of the rest. `GET/POST /me/api-keys`, `GET /me/api-keys/scopes` and
   `DELETE /me/api-keys/{id}` sit inside `meRouter` behind
-  `DenyMachineCredentials`, `RequireMFA` and `RequireRole(admin, staff)`;
+  `DenyMachineCredentials` and `RequireMFA`, with `RequireRole(admin, staff)` on
+  the create and the scope list only (1.3.0 hardening; the create also carries
+  `RequireRecentAuth`);
   `POST /admin/api-keys` carries `DenyMachineCredentials` too. An administrator's
   API key gets `403 session_required` on both; an OAuth client is a staff
   identity, so on the admin route the role check refuses it first (`403
@@ -6129,12 +6160,21 @@ one is a permission decision with one switch and no per-user exceptions.
   Erik, 2026-10-16): `POST /admin/oauth-clients` carries
   `DenyMachineCredentials` (an API key `403 session_required`, an OAuth client `403
   forbidden`). A client made by a leaked key would outlive it. A key can still
-  list and delete clients. `POST /admin/oauth-clients/{id}/rotate-secret` (#622)
+  list clients. Deleting one is session-only since the 1.3.0 hardening
+  (`DenyMachineCredentials` on `DELETE /admin/oauth-clients/{id}`): the reason
+  a key may revoke only itself among keys, that a leaked key must not remove
+  what the owner relies on, applies to the integrations an administrator runs
+  just as much. `POST /admin/oauth-clients/{id}/rotate-secret` (#622)
   mints a new secret for an existing client, so it carries the same
   `DenyMachineCredentials`: creating and rotating are the only paths that make
   one.
-- **A webhook dies with the key that made it** (Erik, 2026-10-16). A key may
-  still create and edit webhooks. The hook records the API key that created it
+- **A webhook dies with the key that made it** (Erik, 2026-10-16). Since the
+  1.3.0 hardening a key can no longer create or edit a webhook at all (owner,
+  2026-11-26: a hook is a standing channel that outlives its maker); it may
+  list, read delivery history, redeliver (with `tickets:read` as well) and
+  delete, and reads a hook's address masked (`url_masked`) and never its full
+  `url`; see API hardening → Webhooks. The rules below about keys editing
+  hooks describe hooks keys made before 1.3.0, which keep them. The hook records the API key that created it
   or last changed its URL (`webhook_configs.api_key_id`, no foreign key, so
   deleting the key does not forget it); a hook made or last re-pointed in a
   session has none. When that key is no longer active (revoked, expired, or its owner disabled or
@@ -6147,28 +6187,45 @@ one is a permission decision with one switch and no per-user exceptions.
   foreign key**, so deleting the key cannot null it and make the hook look
   session-made: a missing key counts the same as a revoked one, and so does a
   key whose owner is disabled or deleted (it no longer authenticates). Every one
-  of those fails closed. A key cannot lift the pause by editing: any `PATCH` of a
-  paused hook with a key is `403 webhook_paused` (re-pointing it would tie it to
-  the editing key and un-pause it unseen); a key may still delete it. Changing a hook's URL in a session is an
-  approval of that destination, by a person who typed it, so it clears the link;
-  any other session edit (events, filter, enabled) does not, and a paused hook
-  stays paused until it is re-approved explicitly. A key changing something else
-  leaves the link as it was. `POST /admin/webhooks/{id}/reapprove` (session only) clears the link,
+  of those fails closed. A key cannot lift the pause by editing: it cannot edit
+  a hook at all (`403 session_required`; before 1.3.0 a key's `PATCH` of a paused
+  hook was `403 webhook_paused`, because re-pointing it would have tied it to the
+  editing key and un-paused it unseen); a key may still delete it. Changing a
+  hook's URL in a session is an approval of that destination, by a person who
+  typed it and has just proved it is them, so it clears the link. The URL is
+  compared as the raw string: a spelling that differs only in case, a trailing
+  slash, userinfo, a default port or a fragment counts as a change and asks for
+  proof, which can cost a prompt but never lets a change through. An edit that
+  resends the URL as it is (the Webhooks page sends the whole form on every
+  save) is no approval: it keeps the link, and a paused hook stays paused. So
+  does any other session edit (events, filter, enabled, secret), except that
+  turning a switched-off hook on asks for the proof and leaves the link alone. The decision
+  is made on the hook as it is when the change is written (the row is locked
+  first), so an edit that raced with a re-point neither puts the old address
+  back nor skips the proof. `POST /admin/webhooks/{id}/reapprove` (session only; it
+  answers `204` and has no body) clears the link,
   and the hook fires again; the Webhooks page shows a Paused badge with the
   reason and a Re-approve button. Nothing is written to the delivery history for
   a skipped delivery, as for a disabled hook; #518's dropped-delivery record was
   not merged when this was built, so this does not use it.
-- **A change of role keeps the person's keys** (Erik, 2026-10-16). A key acts
-  within its owner's *current* role: the role check runs on every request, and
-  the scope table only limits what can be put on a key at creation. Demoting an
-  administrator leaves their keys alive but able to reach only what staff can.
-  Promoting a staff member leaves their keys alive and, by the same rule, able to
-  reach what an administrator can reach, so "issue a key for a staff member, then
-  promote them" leaves an administrator holding a key another administrator
-  issued. That is an accepted consequence, not an oversight; revoke the keys, or
-  use the password-reset checkbox, if it is not wanted.
-- **`staff_can_create_api_keys` is auth-critical** (`admin.AuthCriticalKeys`), so
-  a machine credential cannot change it. Switching it on widens who may hold a
+- **A change of role revokes the keys the new role could not have been given**
+  (1.3.0 hardening, replacing "a change of role keeps the person's keys", Erik,
+  2026-10-16). That ruling relied on the role check refusing what a demoted
+  key's scopes no longer reach, and it did, but it left a requester holding a
+  working `tickets:write` key that the Account page did not show them and the
+  route would not let them list or revoke (review C-03, confirmed: a demoted
+  staff member's key kept filing tickets over REST and MCP). Now the statement
+  that changes the role deletes, in the same statement, every key of the account
+  whose scopes are not all within `auth.ScopesForRole(new role)`, and every key
+  when the new role is `user`. Promotion revokes nothing, so "issue a key for a
+  staff member, then promote them" still leaves an administrator holding a key
+  another administrator issued; that remains accepted. Disabling and deleting an
+  account delete its keys the same way, and `APIKeyAuth` refuses a key whose
+  owner's role may hold no key at all. See API hardening → A credential's life
+  follows its owner's.
+- **`staff_can_create_api_keys` is a step-up setting** (API hardening → Settings:
+  one table: a session saving it must have proved itself in the last 15
+  minutes, and no machine credential writes any setting). Switching it on widens who may hold a
   bearer credential, the same kind of change as `closed_reopen_policy`, and a
   leaked administrator key must not be able to switch it on and then use it.
   (The alternative, session-gated detail for settings that only widen what staff
@@ -6324,11 +6381,34 @@ so they are not removed as dead weight:
 - **Security headers** on every response: a content security policy, `nosniff`,
   `X-Frame-Options: DENY` and a referrer policy. The uploaded logo and the
   site icon's files are served with a stricter, sandboxed policy, so a file
-  that got past the upload check still cannot execute.
+  that got past the upload check still cannot execute. Since the 1.3.0 hardening, also `Cache-Control:
+  no-store` on every `/api/` and `/mcp` response whose handler did not choose
+  its own (the logo keeps five minutes; attachment downloads send `private,
+  no-cache`), and
+  `Strict-Transport-Security: max-age=31536000` on every response when
+  `BASE_URL` is `https` (no `includeSubDomains`, no `preload`: sibling hosts
+  are the operator's business).
 - **Webhook targets are address-checked** at the moment of connection, so a
   hostname resolving to an internal address, a redirect to one, and DNS
-  rebinding are all refused. The SAML metadata and OIDC issuer URLs are
-  deliberately *not* address-checked — a self-hosted identity provider on a
+  rebinding are all refused. Besides loopback, private, link-local, unspecified
+  and multicast addresses, the refused ranges are `0.0.0.0/8`,
+  `100.64.0.0/10`, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`,
+  `64:ff9b::/96`, and since the 1.3.0 hardening `2002::/16` (6to4, which
+  embeds an IPv4 address: `2002:7f00:1::` is 127.0.0.1), `2001::/32`
+  (Teredo), `64:ff9b:1::/48` (local-use NAT64, which an operator may map to
+  any IPv4 address), `::/96` (deprecated IPv4-compatible), `fec0::/10`
+  (deprecated site-local), `100::/64` (discard-only), `2001:db8::/32`
+  (documentation), the three IPv4 documentation networks `192.0.2.0/24`,
+  `198.51.100.0/24` and `203.0.113.0/24`, and `192.88.99.0/24` (deprecated 6to4
+  relay anycast). The list is closed and cannot be complete: a NAT64 prefix an
+  operator chose for their own network (any `/96`) is just a public-looking
+  address, and so is an ISATAP address; neither can be listed. `2001::/23` is
+  not refused as a whole because it holds globally reachable assignments.
+  Outbound ports are not restricted, and the error class stored with a failed
+  delivery (`timeout`, `connection`, `tls`) tells the administrator who
+  configured the hook whether a host and port answered. That is accepted:
+  only an administrator can configure a hook, and the class is all they see.
+  The SAML metadata and OIDC issuer URLs are deliberately *not* address-checked — a self-hosted identity provider on a
   private network is a normal topology — and are restricted by who may set them
   instead.
 - **Webhook payloads never carry the text of an internal note.** A staff-only
@@ -6349,6 +6429,883 @@ so they are not removed as dead weight:
 returned by the API and no code read them, so every credential issued as
 restricted was unrestricted. Credentials created before enforcement carry no
 scopes and are therefore denied; they must be re-issued.
+
+### API hardening (1.3.0): request policy and credential lifecycle
+
+Owner rule, from which everything below follows: **an API key, OAuth client, MCP
+call or script acting for a person never sees or does more than that person's
+own browser session could, and every surface enforces the same rule from one
+place.** Five independent reviews of the beta (REST authorization, MCP parity,
+data exposure, UI parity, credentials and scopes) found the places where that
+was not yet true. This section is what was decided for the two packages that
+cover the request itself (H1) and the life of a credential and of a setting
+(H2). Review item ids (C-01, DE-9, UXP-13 and so on) are given so the probes the
+reviewers ran can be found; each became a regression test.
+
+#### One request policy (H1)
+
+Three things every request meets, each in one function, installed once.
+
+**1. Origin (`originGuard`, review C-01, F8).** A signed-in browser's cookie is
+`SameSite=Lax`, which stops other *sites* and not other *origins on the same
+site*: a page on a sibling subdomain, or on another port of the same host
+(cookies ignore the port), sends the cookie with a "simple" cross-origin `POST`
+(`text/plain`, or a multipart form), and the server ran it. The review created
+an administrator that way. The MCP routes already refused a foreign `Origin`;
+the REST API did not. Now one function, `originGuard`, in
+`internal/server/origin_guard.go`, built on the same `originPolicy` as before,
+is installed in front of `/api/` (in `buildRouter`, before authentication) and
+replaces `requireMCPOrigin` in `ProtectMCP`. H6's OAuth endpoints on the root
+mux (`/oauth/*`, `/.well-known/*`) sit outside it by design: they read no
+session cookie, and are called cross-origin by the clients they exist for (an
+H6 route that did read the cookie would be H6's to guard). Its rule, for every request it
+covers:
+
+- An `Origin` header, if present, must be exactly `BASE_URL`'s origin, compared
+  as the MCP check always compared it (scheme, host and port; one header; no
+  path, userinfo or escapes; `null` refused). Any method, any caller.
+- For any method other than `GET`, `HEAD` and `OPTIONS`, a request with no
+  `Origin` whose `Sec-Fetch-Site` is present must say `same-origin` or `none`.
+- A request with neither header passes. Every browser that can carry the
+  cookie sends `Origin` on an unsafe method, so requiring one of the two would
+  refuse only clients that cannot be made to send a forged request in the first
+  place: SDKs, `curl`, a cookie-jar script, the screenshot seeder.
+- The refusal is `403 origin_not_allowed`, before authentication, the same for
+  every caller, as on MCP. It covers multipart uploads (logo, icon,
+  attachments, guest attachments) because it does not look at the body.
+- **One exemption: `POST /api/v1/auth/saml/acs`.** The identity provider's
+  sign-in form posts there from its own origin by design, and the request is
+  authenticated by the signed assertion, not by a cookie (IdP-initiated sign-in
+  is off and the request tracker binds the assertion, so this opens no login
+  CSRF). It is one constant comparison in the guard with a test, not a pattern.
+- `BASE_URL` with no usable origin refuses every request that carries an
+  `Origin`, as before for MCP. A developer running the Vite dev server on
+  another port gets the proxy to send the target's origin (`vite.config.ts`).
+- **The guard can lock out an install whose `BASE_URL` is not the address
+  people type** (the compose default `http://localhost:8080` reached as
+  `http://helpdesk:8080`, or `http://` behind a TLS proxy). Browsers send
+  `Origin` on a same-origin `POST`, so sign-in and first-run setup are refused
+  along with everything else, and nothing inside the application can fix it.
+  So the refusal says what is wrong, in every place someone will look:
+  - the `403` message names both: "This request came from <received origin>,
+    but this help desk is configured as <BASE_URL origin>. If that is not the
+    address in your browser, the administrator must set BASE_URL to it." (The
+    configured address is public anyway: it is in every link the server mails.)
+    The configured origin is written as an operator would write `BASE_URL`: the
+    default port is left off (`https://help.example.com`, not
+    `https://help.example.com:443`); an explicit non-default port stays. The
+    comparison itself is on the canonical form, which always has the port.
+  - the sign-in page and the setup page show that message as it is, rather
+    than a generic failure;
+  - the server logs a `WARN` naming both origins, at most once a minute per
+    received origin (the guard keeps a small bounded map; no global state);
+  - startup logs one line: "browser requests are accepted only from <BASE_URL
+    origin> (BASE_URL); requests from any other origin are refused";
+  - the security warnings list (`GET /admin/security-warnings`, id
+    `origin_refused`) names up to five origins refused in the last 24 hours
+    with counts, kept in memory per process, so an administrator who can still
+    sign in from the right address sees that others cannot. What a stranger
+    sends is not trusted into that list: only a value that parses as an origin
+    is remembered (as `scheme://host[:port]`, default port left off), plus the
+    two `Sec-Fetch-Site` values a browser sends (`cross-site`, `same-site`),
+    each entry says which kind it is so the page can word it as "what was
+    received, not verified", at most 200 bytes each, the entry with the fewest
+    refusals evicted first so a burst of one-off values cannot push out an
+    origin that keeps coming back; the log still gets one `WARN` per distinct
+    value per minute;
+  - the 1.3.0 upgrade notes lead with it.
+- Not covered, and stated: a browser that sends neither `Origin` nor
+  `Sec-Fetch-Site` and also ignores `SameSite` (none in support), and a proxy
+  that strips both headers.
+
+**2. The JSON body (`decodeJSON`, C-11, C-12).** One function in `respond.go`
+reads every JSON request body, and its refusals are its own, so handlers no
+longer write "invalid JSON" for every kind of failure:
+
+- `Content-Type` must be `application/json` (parameters such as `charset`
+  allowed) when the body is not empty, or `415 unsupported_media_type`. An empty
+  body, or white space alone, is an empty body whatever its `Content-Type`
+  (nothing is read, so no type is named), and an empty body is `400 bad_request`
+  "a JSON body is required" except on exactly three routes, which read it as `{}`:
+  `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`
+  (`PATCH /me/appearance` is not one of them). The SPA always sends
+  `application/json`; multipart uploads never come here; `POST /auth/oauth/token`
+  has its own reader (below): until WP-H lands it reads JSON only, through this
+  same decoder (a form post is `415`, and a JSON `scope` is `400 unknown_field`
+  until H declares it), so no release goes out between the two.
+- Over 1 MiB is `413 request_too_large`, as on MCP, not `400`.
+- An unknown field is `400 unknown_field` naming it (nested objects included),
+  and anything after the first JSON value is `400 bad_request` ("unexpected
+  data after the JSON body"). A value of the wrong type is `400 bad_request`
+  naming the field and what it must be (`"name" must be a string`); a body that
+  is not JSON at all is "invalid JSON". Before, both were ignored: a misspelt field was a
+  silent no-op, the same failure `unknown_setting` was introduced to stop for
+  settings (#421). It ships in 1.3.0: a review compared every body the SPA
+  (113 calls), the screenshot seeder, the CI smoke test and the OpenAPI file
+  send with the Go structs and found no field sent that is not declared.
+  **Compatibility rule:** a field a form legitimately sends, or the
+  documentation promises is ignored, stays declared on the body struct, typed
+  `json.RawMessage` and commented "accepted and ignored since <release>", so
+  its behaviour stays "ignored" and never becomes a 400. Declared this way:
+  the signup form's `password` and `display_name`; the guest create form's
+  `priority`, `type_id` and `item_id` (where the catalogue rules of #711 do not
+  already read them), the guest reply's `internal`, a `category_id` in the body of
+  `PATCH /admin/categories/{id}/types/{typeId}` and a `type_id` in the body of
+  the matching item `PATCH` (a type or an item never moves). All are marked in
+  the code `accepted and ignored since 1.3.0`. Refused from now on,
+  because silently ignoring them hid a mistake: an unknown email-preference
+  switch on `PATCH /me/email-preferences`, recipient fields (`to`,
+  `recipient`, `email`) on the email-template test send, `theme` on an
+  administrator's `PATCH /admin/users/{id}` (a person's own choice), any key but
+  `theme` on `PATCH /me/appearance`, `revoke_api_keys` on a person's own
+  `PATCH /me/password` (it belongs to the administrator's reset) and `expires_at`
+  on `POST /admin/oauth-clients` (a client has no expiry).
+- Duplicate keys are not detected; the last one wins, as Go's decoder does.
+  Keys are also matched to declared fields without regard to case, and Unicode
+  case folding applies (`"SCOPES"`, and `"ſcopes"` with U+017F, reach `scopes`),
+  so a proxy or WAF that matches keys exactly would disagree with the server
+  about what a body says. Only declared fields can match, so this cannot set
+  anything a handler does not read; a map target (the settings PATCH, the
+  custom-field values PUT) keeps its keys exact. This is recorded, not fixed.
+- `GET /tickets` and `GET /admin/audit` refuse a `limit` or `offset` that is not
+  a whole number, a `limit` below 1 and an `offset` below 0 (`400 invalid_limit`,
+  `400 invalid_offset`). A `limit` above the maximum is still clamped. MCP's list
+  tools do not do the same today: they refuse only a `limit` or `offset` that is
+  not a number and clamp the rest; whether the two agree is for the MCP parity
+  work (H3-H5) to decide.
+- `GET /admin/users` without `page` is paged too (C-14): it answers as
+  `page=1&per_page=50`, with `X-Total-Count`, instead of the newest 200 in one
+  answer. A `users:read` key no longer reads 200 addresses in a call. The SPA's three
+  readers say what they want: the Roles page pages 200 at a time and shows
+  "n of N", the group member picker reads every page of staff and administrators,
+  and the dashboard's By Client list reads `role=user` 50 at a time with a "Show
+  more clients" button.
+- **Not done, deliberately (C-12):** no `ETag`/`If-Match` on `PATCH` and no
+  idempotency key on creates. Both need a version or key on every resource and
+  a client that sends it; no lost update or duplicate create has been reported,
+  and the narrow writers already refuse the races that matter. Revisit with v2's
+  plugin API.
+
+**3. One error shape (C-11).** `{"error":{"code","message"}}` as
+`application/json` for every HTTP-level refusal. The authentication middleware
+wrote that JSON with `http.Error`, as `text/plain`; it now writes through the
+same writer as the handlers (`internal/apierr`, which `server.Error` and MCP's
+writer wrap). An unknown path under `/api/` (`/api/nope` as well as
+`/api/v1/nope`) is `404 no_such_route` and a wrong method `405
+method_not_allowed`; before, chi answered "404 page not found" in plain text
+and 405 with no body. The router's 404 has its own code because `not_found`
+means a thing the caller named is not there, and a client may act on that: the
+SPA's delete helper treats `not_found` on a `DELETE` as "already gone" (#418),
+and a mistyped URL must not read as success. chi does not hand a custom 405
+handler the allowed methods, so the handler finds them by looking the path up,
+once per method, in a flat copy of the route table taken when the router is
+built (`allowProbe`). chi's own `Routes.Match` cannot be asked instead: at a
+mount point itself (`/tickets`, `/tickets/{id}`) it reports every method. The
+lookup uses `RawPath` when set, as chi routes on it, so `%2F` in a segment is
+one segment. One line per method as before (`handler_tickets_allow_test.go`
+stays green); a test walks the real router and checks `Allow` for every route.
+The SPA shell and static files are unchanged.
+
+*Exceptions, all deliberate.* The logo and site-icon file routes answer a missing
+file with `http.NotFound`, plain text (`handler_site_icon_test.go` pins it), so
+`/api/v1/branding/icons/` is a JSON 404 and `/api/v1/branding/icons/foo.png` is
+a text one. The SAML routes' refusals that the SAML library writes (the
+assertion consumer's `403 Forbidden`, the hand-over session, a login request
+that could not be built) are plain text. Each is marked on its operation in
+`openapi.yaml`, and a source-scan test (`TestNoPlainTextErrorWriters`) fails on
+any other `http.Error` or `http.NotFound` under `internal/server` and
+`internal/middleware`. MCP's own refusals use `apierr` too, the body that could
+not be read included; a JSON-RPC error inside a `200` is MCP's own shape.
+
+**Cache and transport headers (C-10).** `Cache-Control: no-store` on every
+`/api/`, `/mcp` and `/oauth/` response unless the handler sets its own, and HSTS
+when `BASE_URL` is `https` on every response, the SPA shell's included (Other
+protections). One constructor, `securityHeaders(baseURL string)
+func(http.Handler) http.Handler`, used by `buildRouter`, `ProtectMCP`, the SPA
+handler and H6's root-mux endpoints alike; a route that needs a different
+content security policy sets its own header, as the logo does. The default is set on the header before the handler runs, as the
+CSP default is, and a handler that wants another overwrites it; there is no
+wrapping response writer, which would have to forward `Flush` or break the SSE
+stream. The responses this exists for carry a secret or a session: sign-in,
+`/me`, a new key or client secret, a token. The logo keeps its five minutes;
+an attachment download changes from `private, max-age=3600` to
+`private, no-cache`, so a browser asks again and a person whose access was
+removed is not served the file from cache for an hour (REST-AUTHZ F13).
+
+**The session cookie is never logged (DE-8).** The debug line that wrote the
+`Set-Cookie` value is gone; the request log keeps its two booleans
+(`session_cookie_in`, `session_cookie_out`).
+
+**The explicit credential wins (UXP-13).** `SessionAuth` does not read the cookie
+of a request whose `Authorization` header uses one of the two schemes this
+server authenticates, `ApiKey ` or `Bearer `. Refusing the combination would
+break a browser tool that adds a key on a page where its user happens to be
+signed in; letting the session win, as before, gave that tool the person's
+whole reach instead of the key's. Any other scheme is not ours and changes
+nothing: a reverse proxy with HTTP Basic authentication (nginx `auth_basic`,
+an SSO proxy that passes its header on) makes the browser send `Authorization:
+Basic …` on every request, and the session must still count. The guest link's
+`Authorization: Guest …` is read only on guest routes, which never read the
+session.
+
+#### Fresh proof for actions that make credentials (C-02)
+
+A session lasts seven days. A borrowed one (an unlocked laptop, a session
+stolen some other way) could mint an API key that lives up to two years and
+survives the session's revocation. So the actions that **create or replace a
+way to act as someone, add, replace or remove a way to sign in, decide who may
+authenticate, or open a standing channel that outlives the session** ask for a
+proof of identity from the last **15 minutes** (`auth.RecentAuthWindow`, a
+constant, no setting). Actions that only remove someone else's access never
+ask: incident response must not wait for a prompt.
+
+- **What counts as proof.** The session records `ProvedAt`
+  (`auth.SessionData`, so no migration; a session saved before it decodes zero
+  and is asked, failing closed). It is set by:
+  - a password sign-in, at the password step (so it is set on the half-signed-in
+    session too, which is what lets a person compelled to enrol at sign-in do
+    it: the pending window is 5 or 15 minutes, never longer than the proof);
+  - a TOTP code or a passkey assertion from a factor the account **already
+    had**, at sign-in or mid-session (`POST /auth/local/mfa/verify`,
+    `POST /auth/local/passkey/start|finish`, the routes the Account page
+    already uses to prove a factor, #336);
+  - an SSO sign-in, at **the moment the provider says it authenticated the
+    person**: the OIDC `auth_time` claim or the SAML `AuthnInstant`, never
+    later than now. A silent sign-in on an old provider session therefore
+    carries the old time and is asked again. An **OIDC sign-in whose ID token
+    has no `auth_time` carries no proof at all** (`ProvedAt` stays zero): OIDC
+    Core obliges a provider to send it only when `max_age` was asked for, so
+    "no time" must not read as "just now", or a silent round trip through a
+    borrowed browser that still holds a live provider session would mint a
+    fresh proof without ever asking for re-authentication. The session works
+    and the first step-up action asks. `auth_time` is read as any JSON number
+    (RFC 7519 NumericDate, whole or not, truncated to seconds); anything else
+    reads as absent; a sign-in never fails because of it. SAML is unchanged:
+    `AuthnInstant` is mandatory, and an assertion without one is malformed and
+    read as now. **One exception**: an SSO sign-in that leaves the session
+    **pending for a second factor** (the role must hold a passkey or
+    authenticator and the person must still enrol or verify it) is stamped now,
+    as the password step is, whatever the provider said. The enrolment routes
+    ask for a recent proof, and an hour-old provider session is the normal
+    case; without this the person could not finish signing in. It buys nothing
+    else (a pending session can only enrol or verify) and ages from the
+    sign-in like any other once the person is in;
+  - a password change on the Account page (it takes the current password) and
+    signup verification (it sets the password);
+  - `POST /me/reauth`.
+
+  **Enrolling a factor never sets it**: TOTP enrolment confirm and passkey
+  registration carry the earlier value, so a factor added by a borrowed session
+  is not a way to manufacture a fresh proof. Every other rewrite of a session
+  carries it unchanged.
+- **The rule, in one function.** `authmw.RequireRecentAuth` refuses a session
+  whose `ProvedAt` is older than the window with `403 reauth_required` ("Confirm
+  it's you to continue."). It implies `DenyMachineCredentials`: a machine
+  credential that reaches it is refused `403 session_required`, so a route
+  wrongly opened to keys fails closed. Handlers that ask only for some bodies
+  call the same function (`authmw.RecentAuthOrRefuse`), never a copy.
+- **Routes that always ask:** `POST /me/api-keys`, `POST /admin/api-keys`,
+  `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`,
+  `POST /admin/users`, `POST /admin/users/{id}/password`, `PUT /admin/saml`,
+  `PUT /admin/oidc`, `POST /admin/webhooks`,
+  `POST /admin/webhooks/{id}/reapprove`, `PUT /admin/email-templates/{name}`
+  (a borrowed session could point the reset mail at its own link, and the
+  template outlives the session), `DELETE /admin/users/{id}/passkeys/{credId}`,
+  and every route that adds, replaces or removes the caller's own factor:
+  `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm`,
+  `POST /me/passkeys/register/start`, `POST /me/passkeys/register/finish`,
+  `DELETE /me/passkeys/{id}`. Without the last group a borrowed session with
+  no proof could enrol its own authenticator (first enrolment needs no factor,
+  `requireFactorOrFirstEnrolment`, and adding one needs only `FactorVerified`,
+  which can be days old), prove it, and then mint a key (review B1). Those
+  routes keep `requireFactorOrFirstEnrolment` as well.
+- **Routes that ask for some bodies:** `PATCH /admin/users/{id}` when it changes
+  `role` or `email`, sets `reset_mfa: true`, or sets `disabled: false`
+  (re-enabling); not for a rename or for disabling. `PATCH /admin/webhooks/{id}`
+  when it changes `url` or sends `enabled: true` for a hook that is switched
+  off (turning one back on re-opens a channel, as re-approving does). `PATCH /admin/settings` when the body names a step-up
+  key (Settings, below). In OpenAPI these carry `x-ghd-step-up: conditional`
+  and the description says which bodies; the always-ask routes carry
+  `x-ghd-step-up: always`.
+- **`PATCH /me/password`** is not behind the rule: it demands the current
+  password itself and sets `ProvedAt`, but only where sign-in would accept a
+  password for the account (`user.IsLocalAuthAllowed`, the check
+  `POST /me/reauth` makes); where it would not (SAML is required for the role)
+  the change still goes through and the earlier `ProvedAt` is carried.
+- **Proving it again.** With a factor: the mid-session verify routes above.
+  With a password: `POST /me/reauth` takes `{"password"}` and answers `204`,
+  rewriting the session with `ProvedAt` now. Session only, behind
+  `RequireMFA`. A wrong password is `400 invalid_current_password`, the code
+  `PATCH /me/password` uses, never 401 (the SPA reads 401 as signed out,
+  #555), and spends **the same** per-account budget as a wrong current password
+  (`auth:change-password:<user id>`, failures only, the same tarpit), so
+  someone holding the session guesses no faster than the change form already
+  lets them. A password is accepted only where sign-in would accept it
+  (`user.IsLocalAuthAllowed`: with SAML required, administrators only); an
+  account with no password is answered `409 no_password`.
+- **Through the identity provider.** `GET /auth/oidc/login?reauth=1` sends
+  `prompt=login` and `max_age=0`; `GET /auth/saml/login?reauth=1` sends
+  `ForceAuthn="true"` (a per-request copy of the service provider with
+  `ForceAuthn` set; crewjam/saml v0.5.1 has the field). The pre-login session
+  remembers that a re-authentication was asked for, and the callback then
+  requires the provider's `auth_time` or `AuthnInstant` to be present, at
+  most five minutes old and not more than a minute ahead of this server;
+  otherwise the sign-in is refused (`/login?error=reauth_not_proved`, "Your
+  identity provider did not confirm a fresh sign-in") and the existing
+  session's content is kept as it was (fail closed; the session id rotates).
+  The callback also requires the provider to name **the same account** as the
+  session that asked: a different one (or a subject nobody holds, which would
+  be provisioned) is refused with `/login?error=reauth_wrong_account`, again
+  keeping the session. Both checks run before anything is provisioned, adopted
+  or updated, SAML included: a refused re-authentication writes nothing. An
+  ordinary SSO sign-in is not held to this (it may be a different person
+  signing in); it sets `ProvedAt` from the provider's time as above. The SAML
+  flag rides in the URL the library records in its signed tracking cookie
+  (`/saml/complete?reauth=1`), a constant and the only place the return trip
+  is decided; dropping it gives an ordinary sign-in, which is the milder check.
+  Whether a given provider honours `prompt=login`/`ForceAuthn` and sends
+  `auth_time` is **a manual pre-beta check against Microsoft Entra ID and
+  Google** (the contract's release gates): an OIDC-only account on a provider
+  that does neither can never satisfy `reauth=1`, and the operator is told to
+  add `auth_time` to the ID token (Entra: optional claim) or to have
+  administrators add an authenticator or passkey **before the upgrade to 1.3.0**:
+  afterwards, enrolling either asks for the very proof such an account cannot
+  give (the enrolment routes are step-up, and an OIDC sign-in with no
+  `auth_time` carries none), so the advice is circular once the upgrade has
+  happened, and the way out is then another administrator or `server unlock
+  <email>` (Break-glass, below). The action the person was
+  doing is not replayed across the redirect: the SPA returns them to the page
+  they were on and they press the button again.
+- **What the browser sees.** `GET /me` reports `reauth_methods`, the subset of
+  `password`, `totp`, `passkey` and `sso` this account can use now, possibly
+  empty. `sso` is listed only where an SSO sign-in would be accepted for the
+  account: the provider is up, and with SAML required a role other than
+  administrator may use SAML and not OIDC. Beside it `reauth_sso` says which
+  provider to send the person to, `"oidc"` or `"saml"`, present only when
+  `sso` is listed; an account with both subjects and both providers usable gets
+  `"saml"` (the provider an administrator can require, and the one whose
+  authentication time is mandatory). The dialog opens
+  `/auth/<reauth_sso>/login?reauth=1`. The SPA's API client catches `403 reauth_required`, opens one dialog
+  ("Confirm it's you") offering those methods, and on success re-sends the
+  refused request once, unchanged (multipart bodies included); on cancel the
+  original refusal goes back to the page, which shows it as it would any error.
+  Several requests refused at once wait behind the same dialog. With no method
+  available the dialog says so and names the way out below.
+- **Break-glass, for an administrator who cannot prove anything.** An SSO-only
+  administrator with no TOTP or passkey whose provider stops working (an
+  expired signing certificate, #707) cannot re-authenticate, so cannot repair
+  `PUT /admin/saml` or `/admin/oidc` from the session they still hold. The way
+  back is another administrator, or the server console: `server unlock
+  <email>` (#497) gives the account a one-time password, which signs in (an
+  administrator keeps password sign-in under SAML) and proves it. The Account
+  page shows an administrator with no password and no second factor a notice:
+  "Add an authenticator app or a passkey, so you can confirm it's you if your
+  identity provider is unavailable." **The notice is only useful while the
+  administrator can still prove who they are** (a provider that sends
+  `auth_time`, or a fresh sign-in): for one who cannot, enrolment itself asks
+  for the proof they lack, so the notice's advice has to be followed before
+  the provider fails, and the upgrade notes tell operators to have every
+  SSO-only administrator enrol a factor before upgrading.
+- **Credentials that act as a person through OAuth (H6, designed separately).**
+  A user-consented OAuth token is a machine credential (`Machine` true), so
+  every route here refuses it. Granting one at the consent screen creates a
+  way to act as someone, so that consent is a step-up action under this rule.
+
+#### A credential's life follows its owner's (C-03, F5)
+
+What happens to an account's API keys is decided in the statements that change
+the account, in `user.Service`, so every caller (the admin user page, the Roles
+page, any later door) gets it, and in the same statement as the change, so the
+change cannot apply without it. Approved by the owner (2026-11-26), replacing
+"a change of role keeps the person's keys" (2026-10-16).
+
+| Change | Keys |
+|---|---|
+| Role change | Deleted when not every scope is within `auth.ScopesForRole(new role)`; all deleted when the new role is `user`. Promotion deletes nothing of a key whose scopes are all in the vocabulary; a key holding a scope string the table does not list at all (a retired or unknown one, such as a legacy `*`) is outside every ceiling and goes on **any** role change, a promotion included. |
+| Disable | All deleted. |
+| Delete (soft) | All deleted. |
+| Re-enable | Nothing comes back. |
+
+- **Revoke, not inert.** A disabled owner's key was already refused, and came
+  back to life the moment the account was re-enabled (review, confirmed).
+  Re-enabling is "this person may sign in again", not "and every credential
+  they had is good again"; keys are cheap to re-issue and dangerous to
+  resurrect.
+- **Disabling pauses the account's webhooks.** A hook made or last re-pointed
+  with one of the account's keys pauses as soon as the key is gone (the paused
+  rule under Credential Scopes) and needs a person's re-approval. The Disable
+  confirmation on the user page names what goes: "This also deletes their N API
+  keys; webhooks they set up with those keys stop until an administrator
+  re-approves them."
+- **No key outlives an owner who is going, in either order.** The key insert
+  reads the owner's row `FOR SHARE` and requires it not disabled, not deleted,
+  not a service account, not a requester, and **still the role the scopes were
+  checked against** (the store takes that role as an argument; a demotion that
+  lands between the handler's scope check and the insert is refused, `409
+  conflict`, "try again"). So a create that begins after a disable, delete or
+  demotion has the row waits for it and is refused. The other order is closed by
+  the lifecycle write itself: each of the three statements is followed, in the
+  **same transaction**, by a second `DELETE` of the account's keys (all of them,
+  or the ones outside the new role's ceiling) that takes a fresh snapshot after
+  the first statement has the row, so a key whose create was mid-flight when the
+  change began, and committed while the change waited, is deleted too. The one
+  survivor is by design: a key created in the narrow window of a change to a role
+  that **still covers its scopes** (an administrator demoted to staff, a key
+  holding only `tickets:read`) is the key of a person who still holds that role.
+  Enable, unlock and restore delete nothing; they are not lifecycle ends.
+- **The ceiling comes from `auth`.** `internal/domain/user` cannot import
+  `auth` (which imports `user`), so `user.NewService` takes the table as a
+  **required** argument (`auth.KeyCeiling`, the strings of
+  `auth.ScopesForRole`); a nil ceiling makes `NewService` refuse to construct
+  (a panic at wiring time, which every test meets at once), because the
+  alternative, a ceiling that silently revokes every key on every role change,
+  destroys data the moment the wiring is forgotten.
+- **Audited** as `api_keys_revoked` on the account (`entity_type` `user`),
+  `keys_revoked` the count and `key_revocation_reason` one of `role_change`,
+  `disabled`, `deleted`, `upgrade` (not a bare `reason`: a shown key is shown for
+  every entity type); written only when the count is above zero. The entry is
+  written **in the same transaction** as the change and the deletions (by
+  the store, with the actor), so it cannot be lost to a failure after the fact:
+  if the entry cannot be written the whole change is undone, the account and
+  every key as they were, and the administrator is told it failed. A refusal
+  (the last administrator) deletes nothing and writes nothing. The upgrade's
+  entries are written by the migration in its own statement.
+- **The cap is 25 keys per account, expired keys included.** Someone holding 25
+  expired keys revokes one before creating another; an account already above 25
+  keeps its keys and cannot add one. The 26th create answers `409
+  too_many_keys` ("Revoke a key before creating another; an account holds at
+  most 25."). The other two refusals the insert can make, for an owner who
+  changed after the handler looked, are `400 user_disabled` and `400
+  requester_cannot_own_key`; a changed role is `409 conflict`. Two creates at the
+  same instant can both pass the count: it is a tidiness limit, not a boundary.
+- **Defence in depth in `APIKeyAuth`.** A key whose owner's role may hold no key
+  (`len(auth.ScopesForRole(role)) == 0`, today `user`) authenticates nobody.
+  It cannot exist after the rules above and migration 000072, and if it ever
+  does it reaches nothing. **API keys stay staff and administrator
+  credentials.**
+- **OAuth tokens follow a different rule, deliberately.** `BearerAuth` serves
+  two kinds of token, and the role check is the boundary for both: a client
+  credentials token acts as its client's service user at that user's stored
+  role (`staff` or `user`), with the client's scopes; a service user set to
+  `user` is how a requester's integration works, so it is valid and reaches what
+  a requester reaches. The user-consented tokens of H6 (authorization code with
+  PKCE, every role) will act as the person who consented, at that person's
+  **current** role, so a demotion narrows them on the next request exactly as it
+  narrows the person's session. Nothing in this package refuses a token for its
+  role being `user`.
+- **Upgrade.** Migration 000072 deletes the keys whose owner is deleted,
+  disabled or a requester, and writes one `api_keys_revoked` entry per affected
+  account (`key_revocation_reason: upgrade`, `keys_revoked`, no actor), in the same statement.
+  It does not touch staff keys that hold a scope staff are no longer offered
+  (a `users:read` from before #290): those keys work today within the role
+  check, and deleting a working integration at upgrade is not this release's
+  call. They go at the next role change or by hand. The upgrade notes give the
+  query to run first:
+  `SELECT u.email, count(*) FROM api_keys k JOIN users u ON u.id = k.user_id WHERE u.deleted_at IS NOT NULL OR u.disabled OR u.role = 'user' GROUP BY 1;`
+- **Every role lists and revokes its own keys** (`GET /me/api-keys`,
+  `DELETE /me/api-keys/{id}`). Creating stays administrators', and staff's
+  while `staff_can_create_api_keys` is on. `GET /me` no longer tells a
+  requester `can_create_api_keys` or `api_key_max_lifetime_years`.
+- **The key-creation screens say what a key cannot do** (UXP-11): sign in;
+  change a password, a second factor or a passkey; create keys, OAuth clients
+  or webhooks; change any setting or the sign-in providers; create or change
+  users, group membership or group scopes; follow tickets or choose followers;
+  look people up (`/users/lookup`); delete OAuth clients; re-check a file's
+  reputation. These are narrowings by credential type, which no scope can
+  lift, so the person minting a key sees them before choosing scopes.
+- **Key and client metadata (C-13).** A key's or OAuth client's `name` is 1 to
+  100 characters after trimming, with no control, format or separator
+  characters (Unicode categories Cc, Cf, Zl and Zp: so no newline or escape, no
+  right-to-left override or isolate, no zero-width space, joiner or byte order
+  mark, no U+2028 or U+2029; a name that is only such characters is empty) (`400
+  invalid_name`), and is stored trimmed; scopes are de-duplicated before they are checked and stored;
+  an account holds at most **25** keys, counted in the insert itself (`409
+  too_many_keys`, "Revoke a key before creating another"; two creates at the
+  same instant can pass 25, which is accepted: it is a tidiness cap).
+- **Sign out everywhere.** `POST /me/sessions/revoke` (session only) ends every
+  session the account holds, the caller's included, so a person whose session
+  was borrowed has a way to end it without changing a password they may not
+  have (an SSO-only account). The Account page offers it in its own "Sign out
+  everywhere" section; its confirmation says that API keys are not affected and
+  links to them.
+- **OAuth client use is visible.** `oauth_clients.last_used_at` (migration
+  000074) is written when a token is issued, and Admin → OAuth clients shows it as a
+  "Last used" column, so an administrator can find an integration nobody uses
+  before revoking it. Keys already record `last_used_at` and show it on both key
+  lists (the Account page and Admin → API keys).
+- **A person's display theme is not in the administrator's view of them**
+  (CREDENTIALS B-01): the admin user responses leave out `theme`, which a
+  `users:read` key also reads; it is the person's own choice and shows only on
+  their own `/me`.
+
+#### Settings: one table (C-04, DE-9, C-20)
+
+Every setting key is a row in one table in `internal/domain/admin/settings.go`,
+`settingPolicy`, with two columns: **who may write it** and **what the dump
+shows**. `KnownKeys()` and `AuthCriticalKeys()` are derived from it, and a test
+reads the package's `Key*` constants and fails for any constant that is not a
+row, so a new setting cannot be added without both decisions. A branch that
+adds a setting adds a row; appending to `AuthCriticalKeys()` no longer does
+anything (it is derived, and deprecated until the branches in flight have
+merged).
+
+Writers: **session** (a signed-in session; `PATCH /admin/settings` is refused to
+machine credentials outright), **step-up** (a session that proved itself in the
+last 15 minutes), **server** (refused as `400 readonly_setting`; the server
+writes it). There is no "machine" writer: the review ruled on every key a key
+could still change and none of them was ordinary configuration. A future key
+that is gets a fourth value then, by the same test.
+
+| Writer | Keys (70 with the merged rows below: 25 step-up, 3 server, 42 session; 66 on the beta line) |
+|---|---|
+| step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
+| server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
+| session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced` and the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`), which stay session by the same review, and the nine keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
+
+Rows for the settings that arrive with the branches merging before or after
+this one, decided here so each merge only adds its row:
+
+| Key | Branch | Writer | Dump |
+|---|---|---|---|
+| `users_show_items`, `guests_show_types`, `guests_show_items` | #711 (PR #713, merges first) | session | shown |
+| `site_short_name` | home-screen icon (#708) | session (it was "not session-only" on its branch: the name under the icon is identity, like `site_name`) | shown |
+| `mcp_enabled` | H3-H5 | session; its reader treats an absent row as on | shown |
+| `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day` | CC recipients (#696) | session | shown |
+| (none) | dark mode | the theme is a per-person preference on `PATCH /me/appearance`, not a setting | |
+
+The icon branch's routes (`POST`, `PATCH` and `DELETE /admin/settings/icon`)
+are session-only like the logo's: `DenyMachineCredentials` is added to them in
+the merge of whichever of the two lands second, with a test that a
+key that holds `settings:write` (one stored before the scope was retired; it is
+not offered) gets `403 session_required` on each.
+
+- **`site_logo_url` is server-kept.** Only the logo upload and delete write it.
+  It accepted any `https` URL that the content security policy (`img-src 'self'
+  data:`) then blocked, so it never worked for anything but the upload's own
+  path. `GET /site` reports `logo_url` only when the stored value is the upload's
+  own path: it starts with `/api/v1/logo`, is followed by nothing or by `?`, and
+  holds no byte below `0x20`, no `DEL` and no backslash (a browser deletes tab,
+  line feed and carriage return from a URL before parsing it, so `/<TAB>/evil.example`
+  would otherwise be `//evil.example`, and it reads `\` as `/`). A value stored by
+  an earlier release reads as no logo; no migration.
+- **The dump is an allow-list (DE-9).** Dump visibility is the table's second
+  column: **shown**, **flag** (a write-only secret, reported as `<key>_set`) or
+  **hidden** (server-kept). A stored row with no table entry is omitted rather
+  than echoed. The test that every key is a row also fails for a key whose name
+  contains `key`, `secret`, `token`, `pass` or `pem` and is shown, unless it is
+  on a short list of keys shown by decision with the reason (`saml_cert_pem`:
+  a certificate is public; `api_key_max_lifetime_years`,
+  `staff_can_create_api_keys`, `passkey_required_roles` and
+  `password_rehash_grace_days`: settings about credentials, not credentials).
+- **The settings pages show it.** `GET /admin/settings/policy` returns
+  `{"step_up": [...], "server_kept": [...]}` from the table; each page says once,
+  under its title, that changes need a signed-in browser session, and a field
+  whose key is step-up carries a lock icon ("Saving this asks you to confirm
+  it's you").
+
+#### Routes: one table of who may call what
+
+At run time a route admits a machine credential unless it carries
+`DenyMachineCredentials`, because that middleware is added route by route;
+`routes.go` said as much of the custom-field routes ("predate the rule and still
+accept an API key"). That runtime default stays (inverting it would touch every
+route group); what changes is that **no route can be added without a recorded
+decision**, held by a test.
+
+`routePolicy` (`internal/server/route_policy_test.go`) has one row for **every**
+route the chi router serves, and is the one machine-scope table: the H3-H5
+capability table refers to it for machine scope rather than keeping a second.
+Each row has a class and a step-up mark:
+
+| Class | Meaning |
+|---|---|
+| `public` | no credential needed (sign-in, setup, `/site`, the guest forms, the token endpoint) |
+| `guest` | the per-ticket guest token, and nothing else |
+| `session` | a signed-in session; machine credentials are refused |
+| `machine(<scopes>)` | a session, or an API key or OAuth client holding these scopes |
+
+Step-up is `none`, `always` (the router asks) or `conditional` (the handler
+asks for some bodies: `PATCH /admin/users/{id}`, `PATCH /admin/webhooks/{id}`,
+`PATCH /admin/settings`). `TestRoutePolicy_EveryMachineRouteIsListed` (the
+name the H3-H5 design refers to; it checks every route, not only machine ones) walks the
+router with the probe the OpenAPI tests already use and fails when a route has
+no row, when a row has no route, when the probe's answer differs from the
+row's class or scopes (a route wrongly placed in a public group is caught as a
+`public` answer on a non-`public` row), when a `machine` row admits a
+credential with no scope at all (rule 2) other than `GET /me`, and when an
+`always` row does not refuse a session whose proof is 30 minutes old (twice the
+window, so no clock edge decides it). The
+`conditional` mark cannot be probed (the handler decides) and is held to the
+handler tests and to OpenAPI. `TestOpenAPISpec_AuthMatchesRouter` already holds
+each operation's `security` to the router; it now also requires
+`x-ghd-step-up` to match the table's mark. The full table, as decided for
+1.3.0, is in the build contract; at the beta it was 189 routes, 117 of them
+machine-reachable; with the rulings below and the routes merged since (the icon
+and branding routes, `PATCH /me/appearance`) it is 199 routes, 107 of them
+machine-reachable (the `machine` class). A route that fails the walk for having
+no row prints the line to paste, as the router measures it. The counts of
+`always` (17) and `conditional` (3) rows stay pinned in
+`TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
+class is already measured in both directions.
+
+Outside the walk, and so outside this table: the MCP mounts (`/mcp`,
+`/mcp/sse`, `/mcp/message`, on the bare mux; what each tool needs is the H3-H5
+tool table's) and the SPA and static files. `GET /health` is in the walk and has
+a `public` row. The OAuth
+authorization routes of H6 add their rows when they are built.
+
+Rulings this package makes on machine access:
+
+- The signed-in catalogue (`GET /categories` and its two children) needs
+  `tickets:read` (C-06, matching MCP's `list_categories`). This package owns
+  that rule, in one wrapper in `server.go` that applies the scope only when a
+  caller is present, so the anonymous guest-form caller still passes.
+- Session-only from now on: `DELETE /admin/oauth-clients/{id}` (C-07);
+  `POST /tickets/{id}/attachments/{attachId}/reputation` (C-18: it spends the
+  operator's provider allowance, the reason MCP never offered it);
+  `PATCH /admin/settings`, `POST` and `DELETE /admin/settings/logo` and the icon
+  routes (Settings); `POST`, `PATCH` and `DELETE /admin/statuses...` (a status
+  is instance configuration of the same kind as a setting, and "no key writes
+  settings" should not have a side door); `POST /admin/plugins` (installing is
+  a standing change to what the server runs, though it answers 501 in 1.x);
+  `GET /admin/users/{id}/passkeys` (which authenticators a person holds is not
+  an integration's business); `POST /admin/webhooks` and
+  `PATCH /admin/webhooks/{id}` (Webhooks, below).
+- Kept for machine credentials, by listing rather than by age: the custom-field
+  definition routes (`categories:*`); `PATCH` and `DELETE /admin/plugins/{id}`;
+  `GET /staff` and `GET /tickets/fields` (`tickets:read`; H3-H5 changes what
+  they return, not who may call them); webhook list, deliveries, redelivery and
+  delete.
+
+#### Webhooks (C-08, DE-7, C-15)
+
+- **Creating a hook and re-pointing one are session-only, with step-up**
+  (owner decision, 2026-11-26). A hook is a standing channel that sends ticket
+  data out and outlives the session or key that made it; a key that could make
+  one could leave a `*` hook behind that keeps receiving every ticket event
+  after the key is revoked (it would pause, but only once someone noticed).
+  `POST /admin/webhooks` asks always; `PATCH /admin/webhooks/{id}` is refused
+  to machine credentials and asks a session when it changes `url` or turns a
+  switched-off hook on. Machine
+  credentials keep what does not open a channel: list and delivery history
+  (`webhooks:read`), delete (`webhooks:write`), and redelivery, which resends
+  ticket data to the existing address and so needs `tickets:read` as well as
+  `webhooks:write` (review C-08: `webhooks:write` alone must not be read access
+  to tickets by another name). Hooks a key made before 1.3.0 keep their link to
+  it and the pause rule. The handlers refuse a machine credential themselves
+  (`403 session_required`, the same text as the route's), so the rule does not
+  rest on the route table alone.
+- **Step-up covers the address and switching a hook back on** (owner decision,
+  review of WP-R). A stale session can still widen what an approved hook
+  receives (events to `*`, clearing the filter), switch it off, or change or
+  clear its signing secret, because none of those opens a channel to a new
+  destination; the person re-proves when they point it somewhere else or turn
+  a switched-off hook on again (`enabled: true` where the stored value is
+  false; `enabled: true` on a hook that is on asks nothing). Both decisions are
+  made on the locked row, in the write. A new or changed secret is held to 16 characters
+  (`400 secret_too_short`), counted as characters; a blank one clears it.
+- **The address is a secret to a key.** For Slack, Teams and Discord the URL is
+  the credential, and the code already treats it as one in audit (host only),
+  the outbox (a hash) and logs. Every webhook response now carries
+  `url_masked` (scheme, host and port, and `/…` when there is a path, query or
+  fragment; userinfo dropped); `url` is returned to a signed-in session only,
+  which is what the Webhooks page shows an administrator. A key never reads it.
+  The one answer with no body, re-approve, carries neither.
+- **Signatures carry a timestamp and the delivery id.** The existing
+  `X-GHD-Signature` (and its deprecated twin `X-OHD-Signature`) sign the body
+  alone, so a captured delivery verified for ever. Each attempt now also
+  carries `X-GHD-Timestamp: <unix seconds>` and `X-GHD-Signature-V2:
+  sha256=<hex HMAC of "<timestamp>.<X-GHD-Delivery>.<body>">`. A receiver
+  verifies V2, refuses a timestamp more than five minutes from its clock, and
+  de-duplicates on `X-GHD-Delivery` (the same on every retry, and now covered
+  by the signature, so a replay cannot pass the de-duplication with a fresh
+  id). The body-only headers stay, unchanged, so no receiver breaks, and are
+  deprecated: removed no earlier than 2.0, with notice in the release notes
+  before. A receiver requires the timestamp to be digits only and the delivery
+  id to be UUID-shaped before it recomputes, compares signatures in constant
+  time, and may accept a signature made with either of two secrets while a
+  secret is being rotated (a delivery retried after the rotation is signed
+  with the new secret, whatever secret it was first sent with). **A receiver
+  that has started verifying V2 must then require it**: one
+  that falls back to the body-only header when V2 is missing can still be
+  replayed, and the upgrade notes say so.
+- **A secret is at least 16 characters** when one is set or changed (`400
+  secret_too_short`), counted as characters (runes), not bytes. A blank secret
+  still clears it. A shorter secret stored before keeps working, and the
+  security warnings list names such hooks (`webhook_short_secret`) so they get
+  rotated.
+
+#### OAuth token endpoint (C-09)
+
+`POST /auth/oauth/token` is usable by standard client-credentials libraries.
+It stays the client-credentials endpoint and nothing else: H6's user-consented
+tokens are issued by H6's own endpoint, `/oauth/token` on the root mux (public
+clients, RFC 6749's error shape, its own CORS), not by new cases here.
+
+- `grant_type` must be `client_credentials`; any other value is `400
+  unsupported_grant_type`, as now.
+- The body may be `application/x-www-form-urlencoded` (what RFC 6749 and every
+  library send) or `application/json` (what 1.2 documented); anything else is
+  `415`. HTTP Basic is read on the **form** branch only, where it is the
+  client's authentication (`client_id:client_secret`, each half form-decoded; a
+  malformed header or percent-escape is `401 invalid_client`). A `client_secret`
+  in the body beside it is `400 invalid_request` (two ways of authenticating);
+  so is a `client_id` that differs from Basic's, while one that matches is
+  accepted, being no credential. On the **JSON** branch an `Authorization`
+  header is ignored: a reverse proxy that guards the site with HTTP Basic adds
+  one to every request, and a 1.2 client with its credentials in the body must
+  not be broken by it. A `401 invalid_client` to a Basic attempt carries
+  `WWW-Authenticate: Basic realm="go-help-desk"`. A form field sent twice is
+  `400 invalid_request`, and a form over 64 KiB is `413 request_too_large`;
+  credentials in the query string are ignored.
+- The client's lookup failing is a `500`, not a `401`: an outage must not look
+  like a revoked secret. `last_used_at` is written at most once a minute per
+  client.
+- `scope`, when sent, is a space-separated list that must be a subset of the
+  client's scopes, and the token then carries only those (`400 invalid_scope`
+  naming the first that is not the client's); absent, the token carries all of
+  them. The response adds `scope` (what the token carries) and has
+  `Cache-Control: no-store` and `Pragma: no-cache`.
+- A client whose service user is disabled or deleted is refused at issuance
+  (`401 invalid_client`, "this client is switched off"), after the secret is
+  checked, instead of being handed a token every request then refuses.
+- Errors keep the house envelope, not RFC 6749's `{"error": "<code>"}`: one
+  error shape for the whole API. Libraries read the status and pass the body on.
+- **No `iss`, `aud` or `jti`** on client-credentials tokens. The token is signed
+  with a key that never leaves this server and is verified only by it; `iss`
+  and `aud` would guard against a second service sharing `JWT_SECRET`, which is
+  not a supported topology, and revocation is already the client lookup plus
+  the `sv` claim on every request. H6 decides its own claims for the tokens its
+  endpoint issues; `BearerAuth` tells the two kinds apart by a claim of their
+  own, not by the absence of these. The house error envelope and
+  `allowOrRefuse` stay as they are; the RFC 6749-shaped error and 429 writer
+  that H6's endpoints need is H6's, beside them.
+- **No failure limit.** Client secrets are 256 random bits compared through
+  SHA-256, so guessing is not the threat, and a bucket keyed on the address (or
+  on the client id, which anyone can send) would let one caller stop every
+  integration's token refresh. The per-actor limit does not apply either: there
+  is no actor yet. Each request costs one indexed read and one SHA-256.
+
+#### Rate limits and client addresses (C-05)
+
+- **`TRUSTED_PROXIES`** (comma-separated addresses and CIDR ranges; default
+  empty; an invalid entry stops the server at start, naming it). One
+  middleware, first in `buildRouter` and in `ProtectMCP`, decides the client
+  address once, and every address-keyed limit reads it through
+  `authmw.ClientAddr` (seven callers today, unchanged). The connecting address
+  is unmapped (`::ffff:10.0.0.1` is `10.0.0.1`) and, when it is in the list,
+  the client is found in `X-Forwarded-For`: **every** line of the header,
+  joined in order and split on commas, read from the right, skipping entries
+  that are in the list; the first entry that is not, and parses, is the client.
+  If none is found the connecting address is the client. Only
+  `X-Forwarded-For` is read. List only your own proxies: a range broad enough to
+  include clients lets those clients name any address they like. With the list
+  empty nothing changes. Without it, behind the documented reverse proxy, every
+  visitor shared one bucket per route, so one client could stop signup, guest
+  submission and password reset for everyone.
+- **Per person.** Every authenticated request with a method other than `GET`,
+  `HEAD` or `OPTIONS`, and every MCP `POST`, counts against
+  one of two buckets of the account, by the kind of credential that
+  authenticated it: `actor:user:<user id>:session` for a browser session and
+  `actor:user:<user id>:machine` for every machine credential together (all its
+  API keys and any OAuth connection of H6 acting as it: there is no per-key or
+  per-connection bucket). Each is `ACTOR_RATE_LIMIT_PER_MINUTE` a minute,
+  default 300, `0` off (a negative value stops the server at start). The
+  machine bucket is shared by REST and MCP, so twenty-five keys or twenty
+  connections are not twenty-five or twenty budgets; an OAuth client's service
+  user is its own account. The split is so that a leaked key, which can spend
+  the machine bucket as fast as it likes (a refused request counts too), cannot
+  stop its owner from revoking it or signing out: those are session requests,
+  and no key can spend the session's budget. It counts only callers who are fully signed in (a session that has
+  passed its second factor and owes no password change, or a machine
+  credential): in `ProtectMCP` it sits after `RequireMFA`, and in
+  `buildRouter`, where `RequireMFA` is per group, it skips a half-signed-in
+  session, so someone holding only a person's password cannot spend that
+  person's budget. A requester session could file tickets without bound, each
+  one mailing staff, and nothing bounded MCP calls.
+- **New limits:** `GET` and `POST /auth/verify-email` (per address), and
+  `POST /me/reauth` (the change-password budget, above). **Not**
+  `GET /auth/oidc/login`: it is every OIDC user's sign-in, and behind a NAT or a
+  proxy without `TRUSTED_PROXIES` a per-address limit of ten a minute would
+  refuse an organisation's ordinary sign-ins. What that route costs is a
+  pre-login session row, so it bounds the row instead: a visitor whose browser
+  already holds a pre-login session reuses it (new state, nonce and verifier in
+  the same row) rather than getting another, and pre-login rows past their ten
+  minutes are deleted by the existing session sweep.
+- **`POST /auth/reset-password` checks the link before it hashes the
+  password**, so an anonymous caller with a made-up link costs one indexed
+  read, not a bcrypt. The statement that spends the link still decides.
+
+#### First-run setup and signup links (C-16, C-17)
+
+- **Setup is one transaction.** `POST /setup` validates and hashes first, then,
+  in one transaction under a transaction-scoped advisory lock, tests that no
+  user row exists, writes the first category and settings and inserts the
+  administrator. A second request at the same moment waits for the lock, finds
+  a user and answers `409 already_configured`. Before, two requests could both
+  pass the test.
+- **Setup token (optional).** With `SETUP_TOKEN` set, `POST /setup` needs it in
+  `setup_token` (compared in constant time; `403 setup_token_invalid`), and
+  `GET /setup/status` reports `token_required: true` so the form asks for it.
+  A `SETUP_TOKEN` shorter than 16 characters stops the server at start, because
+  setup has no rate limit and a guess costs nothing; use a long random value.
+  Unset, setup is as before: whoever reaches the port first becomes the
+  administrator, which is the operator's to prevent by not exposing an
+  unconfigured instance. An environment variable rather than a token printed at
+  start, because with several replicas the log that printed it need not be the
+  one that answers. The setup page shows an `origin_not_allowed` refusal's
+  message as it is (One request policy).
+- **A signup link is a 256-bit token stored as a hash.** The link's token was a
+  random UUID in the row's `token` column, stored as it was sent, so a read of
+  `pending_registrations` completed anybody's signup. The token is now made
+  **when the mail is sent** (like a reset link), 32 random bytes, and only its
+  SHA-256 is stored (`token_hash`, migration 000073). A repeat signup clears the
+  hash, and each send, a retry included, replaces the link: the older link
+  stops working when the newer is sent, and a mail that was delivered but
+  retried by the worker is superseded by the retry's. The token is hashed as
+  lower case, so a link that was upper-cased still opens. Links mailed
+  before the upgrade keep working for their 24 hours: a token that parses as a
+  UUID is looked up in the old column, only on a row with no hash. That
+  fallback and the old column are removed in the release after 1.3.0 (delete
+  after 2027-01-31).
+
+#### Small items
+
+- **Empty tag name** on `POST /tickets/{id}/tags` is `400 bad_request`, not
+  `500 add_failed` (F11).
+- **`legacysession` is gone.** `ExpireLegacySession` ("DELETE THIS AFTER
+  2026-10-15") is removed with `auth.LegacySessionName`; a stale `ohd_session`
+  cookie in a browser that skipped 1.2 is harmless and expires on its own.
+- **SAML metadata fetch is capped at 4 MiB**, beside its 15-second timeout; a
+  larger document is refused with an error naming the limit.
+
+#### What an existing install or script sees
+
+- **First, the address.** Every write from a browser whose origin is not
+  `BASE_URL`'s is refused, sign-in included; set `BASE_URL` to the address
+  people type (One request policy).
+- A JSON body without `Content-Type: application/json` is `415` (`curl -d`
+  sends `application/x-www-form-urlencoded`; add `-H 'Content-Type:
+  application/json'`). An unknown or misspelt field is `400 unknown_field`.
+- A bad `limit` or `offset` is `400`, not the first page. `GET /admin/users`
+  without `page` answers 50 with `X-Total-Count`.
+- Errors from the authentication middleware are `application/json`, and an
+  unknown path's 404 is JSON with the code `no_such_route`.
+- A `405` now has a JSON body (`method_not_allowed`) as well as its `Allow`
+  header, which still lists one line per method.
+- A JSON body over 1 MiB is `413 request_too_large`, not `400`; the first routes
+  to say so are the two tag routes, and the decoder change brings the rest.
+- Adding a tag to a ticket answers `500 internal_error` for a failure that is not
+  the caller's, not `500 add_failed` with the database's message.
+- Keys can no longer write settings or statuses, upload a logo or icon, delete
+  OAuth clients, install plugins, list a person's passkeys, re-check reputation,
+  or create or edit webhooks; the catalogue needs `tickets:read`; redelivery
+  needs `tickets:read`; a key reads webhook addresses masked.
+- A key whose owner was demoted, disabled or deleted is gone (and the upgrade
+  deletes the ones that already were, with an audit entry per account).
+- Webhook receivers keep their signature header and may move to V2, after which
+  they should require it.
+- OAuth clients may use form encoding, Basic and `scope`; JSON still works.
 
 ---
 

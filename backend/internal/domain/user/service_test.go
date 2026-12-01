@@ -47,6 +47,12 @@ type fakeUserStore struct {
 	errGetByEmail error
 	errGetBySAML  error
 
+	// What the guarded writes report as deleted keys, and the ceilings
+	// SetRoleUnlessLastAdmin was handed, in order.
+	keysRevoked int64
+	keepScopes  [][]string
+	actors      []*uuid.UUID // the actor each guarded write was handed
+
 	// Rehash injection, for the sign-in upgrade tests.
 	rehashCalls  int
 	errRehash    error
@@ -228,14 +234,6 @@ func (f *fakeUserStore) Enable(_ context.Context, id uuid.UUID) error {
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
 	return nil
-}
-
-func (f *fakeUserStore) ListAdmin(_ context.Context, _, _ int) ([]user.User, error) {
-	out := make([]user.User, 0, len(f.byID))
-	for _, u := range f.byID {
-		out = append(out, u)
-	}
-	return out, nil
 }
 
 func (f *fakeUserStore) SearchAdmin(_ context.Context, _, _ string, _ *bool, _, _ int) ([]user.User, int64, error) {
@@ -437,29 +435,38 @@ func (f *fakeUserStore) lastActiveAdmin(id uuid.UUID) bool {
 	return true
 }
 
-func (f *fakeUserStore) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error) {
+// The three guarded writes answer keysRevoked (set by a test) as the number of
+// keys the statement deleted, and SetRoleUnlessLastAdmin remembers the ceiling
+// it was handed. Which keys a statement deletes is SQL, and is tested against
+// Postgres in internal/database/userstore; here the question is only what the
+// service passes and what it does with the count.
+func (f *fakeUserStore) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+	f.actors = append(f.actors, actorID)
 	if f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
-		return false, nil
+		return false, 0, nil
 	}
-	return true, f.Disable(ctx, id)
+	return true, f.keysRevoked, f.Disable(ctx, id)
 }
 
-func (f *fakeUserStore) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error) {
+func (f *fakeUserStore) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+	f.actors = append(f.actors, actorID)
 	if f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
-		return false, nil
+		return false, 0, nil
 	}
-	return true, f.SoftDelete(ctx, id)
+	return true, f.keysRevoked, f.SoftDelete(ctx, id)
 }
 
-func (f *fakeUserStore) SetRoleUnlessLastAdmin(_ context.Context, id uuid.UUID, role string) (bool, error) {
+func (f *fakeUserStore) SetRoleUnlessLastAdmin(_ context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (bool, int64, error) {
+	f.actors = append(f.actors, actorID)
+	f.keepScopes = append(f.keepScopes, keepScopes)
 	if role != string(user.RoleAdmin) && f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
-		return false, nil
+		return false, 0, nil
 	}
 	u := f.byID[id]
 	u.Role = user.Role(role)
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
-	return true, nil
+	return true, f.keysRevoked, nil
 }
 
 // ListAssignableStaff returns the active staff and admins in this fake.
@@ -548,7 +555,7 @@ func (f *fakeUserStore) AdminSetPassword(_ context.Context, id uuid.UUID, hash s
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 func TestUserService_Create_Valid(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "Alice@Example.COM",
 		DisplayName: "Alice",
@@ -563,7 +570,7 @@ func TestUserService_Create_Valid(t *testing.T) {
 }
 
 func TestUserService_Create_MissingEmail(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	_, err := svc.Create(context.Background(), user.CreateUserInput{
 		DisplayName: "Alice",
 		Role:        user.RoleUser,
@@ -572,7 +579,7 @@ func TestUserService_Create_MissingEmail(t *testing.T) {
 }
 
 func TestUserService_VerifyPassword_Valid(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	_, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "bob@example.com",
 		DisplayName: "Bob",
@@ -587,7 +594,7 @@ func TestUserService_VerifyPassword_Valid(t *testing.T) {
 }
 
 func TestUserService_VerifyPassword_WrongPassword(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	_, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "carol@example.com",
 		DisplayName: "Carol",
@@ -601,7 +608,7 @@ func TestUserService_VerifyPassword_WrongPassword(t *testing.T) {
 }
 
 func TestUserService_VerifyPassword_InactiveUser(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "dave@example.com",
 		DisplayName: "Dave",
@@ -609,14 +616,14 @@ func TestUserService_VerifyPassword_InactiveUser(t *testing.T) {
 		Password:    "a-passphrase",
 	})
 	require.NoError(t, err)
-	require.NoError(t, svc.SoftDelete(context.Background(), u.ID))
+	require.NoError(t, svc.SoftDelete(context.Background(), u.ID, nil))
 
 	_, err = svc.VerifyPassword(context.Background(), "dave@example.com", "a-passphrase")
 	require.Error(t, err)
 }
 
 func TestUserService_SetPassword(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "eve@example.com",
 		DisplayName: "Eve",
@@ -635,7 +642,7 @@ func TestUserService_SetPassword(t *testing.T) {
 }
 
 func TestUserService_EnrollMFA(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "frank@example.com",
 		DisplayName: "Frank",
@@ -651,7 +658,7 @@ func TestUserService_EnrollMFA(t *testing.T) {
 }
 
 func TestUserService_ConfirmMFAEnrollment(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "grace@example.com",
 		DisplayName: "Grace",
@@ -681,7 +688,7 @@ func TestUserService_ConfirmMFAEnrollment(t *testing.T) {
 // system would notice, and no test would fail. This one does.
 func TestNewService_DefaultsToCost12(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store) // no options: exactly how cmd/server builds it
+	svc := user.NewService(store, testCeiling) // no options: exactly how cmd/server builds it
 
 	created, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "cost@example.com",
@@ -704,7 +711,7 @@ func TestNewService_DefaultsToCost12(t *testing.T) {
 // bcrypt itself rejects.
 func TestWithBcryptCost_FloorsAtMinCost(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store, user.WithBcryptCost(1)) // below bcrypt.MinCost
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(1)) // below bcrypt.MinCost
 
 	created, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "floor@example.com",
@@ -729,7 +736,7 @@ func TestWithBcryptCost_FloorsAtMinCost(t *testing.T) {
 // against the HTTP surface before the fix. See
 // internal/server/mfa_bypass_exploit_test.go for that half.
 func TestUserService_EnrollMFA_RefusesSilentReEnrolment(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "heidi@example.com",
 		DisplayName: "Heidi",
@@ -774,7 +781,7 @@ func TestUserService_EnrollMFA_RefusesSilentReEnrolment(t *testing.T) {
 // the miss path was orders of magnitude faster, so anything near parity proves
 // the work is being spent.
 func TestVerifyPassword_MissCostsTheSameAsAHit(t *testing.T) {
-	svc := user.NewService(newFakeUserStore(), user.WithBcryptCost(bcrypt.DefaultCost))
+	svc := user.NewService(newFakeUserStore(), testCeiling, user.WithBcryptCost(bcrypt.DefaultCost))
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email: "real@example.com", DisplayName: "Real", Role: user.RoleUser, Password: "correct horse",
 	})
@@ -936,13 +943,13 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// Subcase: 72-byte password succeeds
 			store := newFakeUserStore()
-			svc := user.NewService(store, user.WithBcryptCost(bcrypt.MinCost))
+			svc := user.NewService(store, testCeiling, user.WithBcryptCost(bcrypt.MinCost))
 			_, err := tc.method(svc, validPass)
 			require.NoError(t, err, "a 72-byte password must be accepted")
 
 			// Subcase: too-long password (75 bytes) fails with the right error
 			store = newFakeUserStore()
-			svc = user.NewService(store, user.WithBcryptCost(bcrypt.MinCost))
+			svc = user.NewService(store, testCeiling, user.WithBcryptCost(bcrypt.MinCost))
 			email, err := tc.method(svc, tooLongPass)
 			require.Error(t, err)
 			require.ErrorIs(t, err, user.ErrPasswordTooLong,
@@ -960,7 +967,7 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 
 			// Subcase: too-short password fails with the right error
 			store = newFakeUserStore()
-			svc = user.NewService(store, user.WithBcryptCost(bcrypt.MinCost))
+			svc = user.NewService(store, testCeiling, user.WithBcryptCost(bcrypt.MinCost))
 			email, err = tc.method(svc, tooShortPass)
 			require.Error(t, err)
 			require.ErrorIs(t, err, user.ErrPasswordTooShort,
@@ -978,7 +985,7 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 
 	// Guard: the minimum message must stay unchanged (caught by string comparison)
 	store := newFakeUserStore()
-	svc := user.NewService(store, user.WithBcryptCost(bcrypt.MinCost))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(bcrypt.MinCost))
 	_, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "msg@example.com",
 		DisplayName: "M",
@@ -993,7 +1000,7 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 // full password.
 func TestVerifyPassword_DoesNotApplyTheMaximum(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store, user.WithBcryptCost(bcrypt.MinCost))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(bcrypt.MinCost))
 
 	// Seed a user with a hash of 72 bytes (what a truncating bcrypt would make).
 	h, _ := bcrypt.GenerateFromPassword([]byte(strings.Repeat("a", 72)), bcrypt.MinCost)
@@ -1027,7 +1034,7 @@ func TestService_GetByIDs(t *testing.T) {
 	store := newFakeUserStore()
 	a := user.User{ID: uuid.New(), DisplayName: "A"}
 	store.byID[a.ID] = a
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	got, err := svc.GetByIDs(context.Background(), []uuid.UUID{a.ID, uuid.New()})
 	require.NoError(t, err)

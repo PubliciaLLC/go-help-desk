@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"net/http"
 	"os"
@@ -40,11 +41,11 @@ func TestUpdateSettings_UnknownKeyRefusesTheWholeBody(t *testing.T) {
 			before, err := h.adminSvc.ListAll(ctx)
 			require.NoError(t, err)
 
-			res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", tc.body)
+			res, raw := adminSession(t, h).send(t, http.MethodPatch, "/api/v1/admin/settings", tc.body)
 			var e struct {
 				Error struct{ Code, Message string } `json:"error"`
 			}
-			decodeJSON(t, res, &e)
+			require.NoError(t, json.Unmarshal(raw, &e))
 			require.Equal(t, http.StatusBadRequest, res.StatusCode)
 			// readonly_setting is the existing, more specific refusal for
 			// the "_set" flags and stays so.
@@ -60,28 +61,25 @@ func TestUpdateSettings_UnknownKeyRefusesTheWholeBody(t *testing.T) {
 	}
 }
 
-// A machine credential is asked about the key first: an unknown key is 400,
-// and an auth-critical one is still 403, as before.
+// A machine credential is refused before the body is read (C-04): an unknown
+// key is 403 like every other, so a key learns nothing about which keys exist.
 func TestUpdateSettings_UnknownKeyFromAMachineCredential(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"nonsense": true})
-	res.Body.Close()
-	require.Equal(t, http.StatusBadRequest, res.StatusCode)
-
-	res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"mfa_enabled": true})
-	res.Body.Close()
-	require.Equal(t, http.StatusForbidden, res.StatusCode)
+	for _, body := range []map[string]any{{"nonsense": true}, {"mfa_enabled": true}, {}} {
+		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", body)
+		res.Body.Close()
+		require.Equal(t, http.StatusForbidden, res.StatusCode, "%v", body)
+	}
 }
 
 // Known keys are unaffected.
 func TestUpdateSettings_KnownKeysStillWrite(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings",
+	res, _ := adminSession(t, h).send(t, http.MethodPatch, "/api/v1/admin/settings",
 		map[string]any{"site_name": "Renamed", "sla_enabled": true, "ticket_prefix": "ABC"})
-	res.Body.Close()
 	require.Equal(t, http.StatusNoContent, res.StatusCode)
 	v, err := h.adminSvc.GetString(context.Background(), admin.KeySiteName)
 	require.NoError(t, err)

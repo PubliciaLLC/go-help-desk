@@ -152,7 +152,7 @@ func TestMCP_ListTickets_RequesterKeyCannotUseStaffOnlyFilters(t *testing.T) {
 	}
 	for _, tr := range mcpTransports {
 		t.Run(tr.name, func(t *testing.T) {
-			c := tr.open(t, h, h.userKey)
+			c := tr.open(t, h, h.asRequester)
 			for name, args := range staffOnly {
 				t.Run(name, func(t *testing.T) {
 					logs := &syncBuffer{}

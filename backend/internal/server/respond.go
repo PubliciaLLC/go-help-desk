@@ -1,15 +1,22 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"math"
+	"mime"
 	"net/http"
+	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -33,7 +40,8 @@ func JSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// errResponse is the standard error envelope returned by the API.
+// errResponse is the standard error envelope returned by the API. apierr
+// writes it; this is the same shape for code that reads one back.
 type errResponse struct {
 	Error struct {
 		Code    string `json:"code"`
@@ -41,15 +49,12 @@ type errResponse struct {
 	} `json:"error"`
 }
 
-// Error writes a JSON error response.
+// Error writes a JSON error response. It is apierr.Write, kept under the name
+// every handler already uses.
 func Error(w http.ResponseWriter, status int, code, message string) {
-	var body errResponse
-	body.Error.Code = code
-	body.Error.Message = message
-	JSON(w, status, body)
+	apierr.Write(w, status, code, message)
 }
 
-// DecodeJSON reads and decodes JSON from r.Body into dst.
 // maxJSONBody bounds a decoded request body.
 //
 // Nothing capped this, so any unauthenticated endpoint read an arbitrarily
@@ -59,8 +64,154 @@ func Error(w http.ResponseWriter, status int, code, message string) {
 // through their own multipart path and are unaffected.
 const maxJSONBody = 1 << 20 // 1 MiB
 
-func DecodeJSON(r *http.Request, dst any) error {
-	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxJSONBody)).Decode(dst)
+// decodeJSON reads the request's JSON body into dst. When it returns false it
+// has already answered, and the handler returns:
+//
+//   - 400 bad_request "a JSON body is required" for no body at all, or white
+//     space alone;
+//   - 415 unsupported_media_type unless Content-Type is application/json
+//     (parameters such as charset are fine);
+//   - 413 request_too_large over 1 MiB;
+//   - 400 unknown_field for a field dst does not declare, nested objects
+//     included: a misspelt field is an error, not a silent no-op (C-12);
+//   - 400 bad_request for anything after the first value, 400 bad_request
+//     naming the field for a value of the wrong type, and "invalid JSON" for
+//     what is not JSON.
+//
+// A field a client legitimately sends and the server ignores stays declared on
+// dst as a json.RawMessage, commented "accepted and ignored since <release>:
+// <why>". A map target takes any key, so the unknown-field rule never applies
+// to it.
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return readJSON(w, r, dst, false, "")
+}
+
+// decodeJSONOr is decodeJSON for a route that keeps its own words for a value
+// of the wrong type (PATCH /me/email-preferences). Every other refusal is the
+// decoder's.
+func decodeJSONOr(w http.ResponseWriter, r *http.Request, dst any, typeMsg string) bool {
+	return readJSON(w, r, dst, false, typeMsg)
+}
+
+// decodeOptionalJSON is decodeJSON for the routes where no body means {}:
+// PATCH /tickets/{id}, POST /tickets/{id}/resolve and POST /guest/resend, and
+// only those three. An empty body (or white space alone, whatever its
+// Content-Type) returns true and leaves dst untouched; a body is held to every
+// rule above.
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return readJSON(w, r, dst, true, "")
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, dst any, optional bool, typeMsg string) bool {
+	br := bufio.NewReader(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	// A body that is only white space is as empty as one with no bytes, and
+	// naming a media type for it would be a refusal about nothing, so the type
+	// is checked once there is a byte that is not white space.
+	for {
+		c, err := br.ReadByte()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return emptyJSON(w, optional)
+			}
+			return refuseJSON(w, err, "")
+		}
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			continue
+		}
+		_ = br.UnreadByte()
+		break
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		Error(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "send the body as application/json")
+		return false
+	}
+	dec := json.NewDecoder(br)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return refuseJSON(w, err, typeMsg)
+	}
+	// Nothing may follow the value. Another Decode returns io.EOF when only
+	// white space is left; anything else is data the handler never saw.
+	var extra json.RawMessage
+	switch err := dec.Decode(&extra); {
+	case errors.Is(err, io.EOF):
+		return true
+	case isTooLarge(err):
+		return refuseJSON(w, err, "")
+	default:
+		Error(w, http.StatusBadRequest, "bad_request", "unexpected data after the JSON body")
+		return false
+	}
+}
+
+// emptyJSON answers a body with nothing in it.
+func emptyJSON(w http.ResponseWriter, optional bool) bool {
+	if optional {
+		return true
+	}
+	Error(w, http.StatusBadRequest, "bad_request", "a JSON body is required")
+	return false
+}
+
+func isTooLarge(err error) bool {
+	var tooBig *http.MaxBytesError
+	return errors.As(err, &tooBig)
+}
+
+// refuseJSON answers a body that could not be read or decoded, and returns
+// false. Over the cap is 413 (the caller sent too much, which is not the
+// mistake of sending something that is not JSON); a field dst does not declare
+// is named; a value of the wrong type names its field (typeMsg, when the route
+// has its own words for it); the rest is "invalid JSON".
+func refuseJSON(w http.ResponseWriter, err error, typeMsg string) bool {
+	if isTooLarge(err) {
+		Error(w, http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("the request body is larger than %d MiB", maxJSONBody>>20))
+		return false
+	}
+	// The unknown field is found in the error's text, because encoding/json
+	// has no type for it. TestDecodeJSON_Refusals is the guard: a change in
+	// that wording fails there, instead of turning unknown_field into
+	// bad_request unnoticed.
+	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		if field, uerr := strconv.Unquote(name); uerr == nil {
+			// The name is the caller's own text and can be as long as the body.
+			if len(field) > 100 {
+				field = field[:100] + "..."
+			}
+			Error(w, http.StatusBadRequest, "unknown_field", fmt.Sprintf("unknown field %q", field))
+			return false
+		}
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) && typeErr.Field != "" {
+		msg := typeMsg
+		if msg == "" {
+			msg = fmt.Sprintf("%q must be %s", typeErr.Field, wantedType(typeErr.Type))
+		}
+		Error(w, http.StatusBadRequest, "bad_request", msg)
+		return false
+	}
+	Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	return false
+}
+
+// wantedType says what the field was meant to hold, in a caller's words.
+func wantedType(t reflect.Type) string {
+	switch t.Kind() {
+	case reflect.Bool:
+		return "true or false"
+	case reflect.String:
+		return "a string"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return "a number"
+	case reflect.Slice, reflect.Array:
+		return "an array"
+	case reflect.Struct, reflect.Map:
+		return "an object"
+	}
+	return "a different kind of value"
 }
 
 // handleError maps common sentinel errors to HTTP status codes.
@@ -96,7 +247,7 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusBadRequest, "invalid_format", err.Error())
 		return
 	}
-	if errors.Is(err, ticket.ErrValidation) {
+	if errors.Is(err, ticket.ErrValidation) || errors.Is(err, tag.ErrValidation) {
 		Error(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}

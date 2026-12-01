@@ -22,7 +22,6 @@ func (s *Store) Upsert(ctx context.Context, r registration.PendingRegistration) 
 	row, err := s.q.UpsertPendingRegistration(ctx, dbgen.UpsertPendingRegistrationParams{
 		ID:        r.ID,
 		Email:     r.Email,
-		Token:     r.Token,
 		ExpiresAt: r.ExpiresAt,
 		CreatedAt: r.CreatedAt,
 	})
@@ -33,7 +32,7 @@ func (s *Store) Upsert(ctx context.Context, r registration.PendingRegistration) 
 }
 
 func (s *Store) GetByToken(ctx context.Context, token uuid.UUID) (registration.PendingRegistration, error) {
-	row, err := s.q.GetPendingRegistrationByToken(ctx, token)
+	row, err := s.q.GetPendingRegistrationByToken(ctx, uuid.NullUUID{UUID: token, Valid: true})
 	if errors.Is(err, sql.ErrNoRows) {
 		return registration.PendingRegistration{}, registration.ErrNotFound
 	}
@@ -41,6 +40,25 @@ func (s *Store) GetByToken(ctx context.Context, token uuid.UUID) (registration.P
 		return registration.PendingRegistration{}, fmt.Errorf("getting pending registration by token: %w", err)
 	}
 	return fromRow(row), nil
+}
+
+func (s *Store) GetByTokenHash(ctx context.Context, hash string) (registration.PendingRegistration, error) {
+	row, err := s.q.GetPendingRegistrationByTokenHash(ctx, sql.NullString{String: hash, Valid: true})
+	if errors.Is(err, sql.ErrNoRows) {
+		return registration.PendingRegistration{}, registration.ErrNotFound
+	}
+	if err != nil {
+		return registration.PendingRegistration{}, fmt.Errorf("getting pending registration by token hash: %w", err)
+	}
+	return fromRow(row), nil
+}
+
+func (s *Store) SetTokenHash(ctx context.Context, id uuid.UUID, hash string) (bool, error) {
+	n, err := s.q.SetPendingRegistrationTokenHash(ctx, dbgen.SetPendingRegistrationTokenHashParams{ID: id, TokenHash: sql.NullString{String: hash, Valid: true}})
+	if err != nil {
+		return false, fmt.Errorf("setting pending registration token hash: %w", err)
+	}
+	return n > 0, nil
 }
 
 func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (registration.PendingRegistration, error) {
@@ -59,11 +77,15 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 }
 
 func fromRow(r dbgen.PendingRegistration) registration.PendingRegistration {
-	return registration.PendingRegistration{
+	pr := registration.PendingRegistration{
 		ID:        r.ID,
 		Email:     r.Email,
-		Token:     r.Token,
+		Token:     r.Token.UUID, // uuid.Nil when the row has none
 		ExpiresAt: r.ExpiresAt,
 		CreatedAt: r.CreatedAt,
 	}
+	if r.TokenHash.Valid {
+		pr.TokenHash = r.TokenHash.String
+	}
+	return pr
 }

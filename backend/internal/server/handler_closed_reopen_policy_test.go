@@ -146,7 +146,7 @@ func TestClosedReopenPolicy_SettingIsValidatedAndSessionGated(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyClosedReopenPolicy)
+	requireWriter(t, admin.WriterSession, admin.KeyClosedReopenPolicy)
 
 	// An API key is refused before validation is reached.
 	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings",
@@ -285,7 +285,7 @@ func TestClosedReopenPolicy_OverMCP(t *testing.T) {
 	defer staff.closeBody()
 	adm := openMCP(t, h, h.adminKey)
 	defer adm.closeBody()
-	rep := openMCP(t, h, h.userKey)
+	rep := openMCP(t, h, h.asRequester)
 	defer rep.closeBody()
 
 	move := func(c *mcpConn, id string) string {

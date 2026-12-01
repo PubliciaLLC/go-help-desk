@@ -509,10 +509,25 @@ func TestEmailTemplates_TestSendGoesOnlyToTheSignedInAdmin(t *testing.T) {
 	h, smtp, cleanup := harnessWithSMTP(t)
 	defer cleanup()
 
-	// A recipient in the request is not a thing: it is ignored, not honoured.
+	// A recipient in the request is not a thing. Until 1.3.0 it was ignored;
+	// now the request is refused outright (C-12), because a field that did
+	// nothing hid the mistake of thinking it addressed the mail. Nothing is
+	// sent to anybody.
+	for _, field := range []string{"to", "recipient", "email"} {
+		res := h.doAsAdminSession(t, http.MethodPost, tmplPath+"/ticket_created/test", map[string]any{
+			"subject": "Try {{.TrackingNumber}}", "body": "Open {{.TicketURL}}",
+			field: "victim@example.com",
+		})
+		b := readAll(t, res)
+		require.Equal(t, http.StatusBadRequest, res.StatusCode, field+": "+string(b))
+		require.Contains(t, string(b), `"code":"unknown_field"`, field)
+	}
+	refusedRcpt, _ := smtp.snapshot()
+	require.Empty(t, refusedRcpt, "a refused test send mails nobody")
+
+	// The send itself goes only to the signed-in administrator.
 	res := h.doAsAdminSession(t, http.MethodPost, tmplPath+"/ticket_created/test", map[string]any{
 		"subject": "Try {{.TrackingNumber}}", "body": "Open {{.TicketURL}}",
-		"to": "victim@example.com", "recipient": "victim@example.com", "email": "victim@example.com",
 	})
 	b := readAll(t, res)
 	require.Equal(t, http.StatusOK, res.StatusCode, string(b))

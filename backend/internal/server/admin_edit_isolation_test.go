@@ -105,7 +105,7 @@ func TestUpdateProfile_WritesOnlyTheAddressAndTheName(t *testing.T) {
 	// Everything about this account changes AFTER a caller would have read
 	// it: a new password, a promotion.
 	require.NoError(t, h.userSvc.SetPassword(ctx, h.staffID, "a-brand-new-passphrase"))
-	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleAdmin))
+	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleAdmin, nil))
 
 	// And then the rename lands.
 	require.NoError(t, h.userSvc.UpdateProfile(ctx, h.staffID, "renamed@test.local", "Renamed Staff"))
@@ -235,7 +235,7 @@ func TestUserService_ARefusalNamesTheRightReason(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("an id that matches nothing is not the last administrator", func(t *testing.T) {
-		err := h.userSvc.SoftDelete(ctx, uuid.New())
+		err := h.userSvc.SoftDelete(ctx, uuid.New(), nil)
 		require.ErrorIs(t, err, user.ErrNotFound,
 			"a nonexistent account was reported as the only administrator: %v", err)
 	})
@@ -248,19 +248,19 @@ func TestUserService_ARefusalNamesTheRightReason(t *testing.T) {
 			Password:    "a-real-passphrase",
 		})
 		require.NoError(t, err)
-		require.NoError(t, h.userSvc.SoftDelete(ctx, made.ID))
+		require.NoError(t, h.userSvc.SoftDelete(ctx, made.ID, nil))
 
-		require.ErrorIs(t, h.userSvc.SoftDelete(ctx, made.ID), user.ErrNotFound,
+		require.ErrorIs(t, h.userSvc.SoftDelete(ctx, made.ID, nil), user.ErrNotFound,
 			"deleting an already-deleted account claimed it was the only administrator")
-		require.ErrorIs(t, h.userSvc.Disable(ctx, made.ID), user.ErrNotFound,
+		require.ErrorIs(t, h.userSvc.Disable(ctx, made.ID, nil), user.ErrNotFound,
 			"disabling a deleted account claimed it was the only administrator")
-		require.ErrorIs(t, h.userSvc.SetRole(ctx, made.ID, user.RoleAdmin), user.ErrNotFound,
+		require.ErrorIs(t, h.userSvc.SetRole(ctx, made.ID, user.RoleAdmin, nil), user.ErrNotFound,
 			"promoting a deleted account claimed it was the only administrator")
 	})
 
 	// And the real last-administrator case still says so, or this would trade
 	// one wrong message for another.
 	t.Run("the actual last administrator still says so", func(t *testing.T) {
-		require.ErrorIs(t, h.userSvc.SetRole(ctx, h.adminID, user.RoleUser), user.ErrLastAdmin)
+		require.ErrorIs(t, h.userSvc.SetRole(ctx, h.adminID, user.RoleUser, nil), user.ErrLastAdmin)
 	})
 }

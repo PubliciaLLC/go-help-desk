@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -148,7 +149,7 @@ func TestVerifyEmailLookup(t *testing.T) {
 		require.Equal(t, "token_invalid", body["error"].(map[string]any)["code"], bad)
 	}
 
-	_, err := h.tx.Exec(`UPDATE pending_registrations SET expires_at = now() - interval '1 minute' WHERE token = $1`, link)
+	_, err := h.tx.Exec(`UPDATE pending_registrations SET expires_at = now() - interval '1 minute' WHERE token_hash = $1`, auth.HashToken(link))
 	require.NoError(t, err)
 	status, body = lookup(link)
 	require.Equal(t, http.StatusUnprocessableEntity, status)
@@ -320,7 +321,7 @@ func TestVerifyEmail_AnExpiredLinkIsADeadLink(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, res.StatusCode)
 	link := h.verifyMail.latest(t)
 
-	_, err := h.tx.Exec(`UPDATE pending_registrations SET expires_at = now() - interval '1 minute' WHERE token = $1`, link)
+	_, err := h.tx.Exec(`UPDATE pending_registrations SET expires_at = now() - interval '1 minute' WHERE token_hash = $1`, auth.HashToken(link))
 	require.NoError(t, err)
 
 	res = h.doUnauth(t, http.MethodPost, "/api/v1/auth/verify-email",

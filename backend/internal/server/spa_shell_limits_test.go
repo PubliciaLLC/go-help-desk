@@ -83,7 +83,7 @@ func TestShell_ReadsThatNeverReturnAreCutOff(t *testing.T) {
 	h.srv.SetAdminServiceForTest(admin.NewService(blockingAdminStore{}))
 
 	start := time.Now()
-	_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead), "/")
+	_, body := getShell(server.NewSPAHandler(shellFS(shellFixture), h.srv.ShellHead, "http://localhost:8080"), "/")
 	took := time.Since(start)
 
 	require.Equal(t, shellWith(defaultBlock), body, "the page is served with the built-in icon and name")

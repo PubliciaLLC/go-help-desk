@@ -169,7 +169,9 @@ func TestListTickets_FiltersThroughTheHandler(t *testing.T) {
 		{name: "a category", as: "admin", query: "?scope=all&category_id={cat}", want: "abcdefgh"},
 		{name: "a category nothing is in", as: "admin", query: "?scope=all&category_id=" + uuid.NewString(), want: ""},
 		{name: "an assignee", as: "admin", query: "?scope=all&assignee_user_id={staff}", want: "ae"},
-		{name: "source channel", as: "admin", query: "?scope=all&source_channel=api", want: "abcdefgh"},
+		// The requester files from the browser: a requester has no key (C-03).
+		{name: "source channel", as: "admin", query: "?scope=all&source_channel=api", want: "efgh"},
+		{name: "source channel web", as: "admin", query: "?scope=all&source_channel=web", want: "abcd"},
 		{name: "a source channel nobody used", as: "admin", query: "?scope=all&source_channel=phone", want: ""},
 		{name: "requester text on the default queue is every queue", as: "admin", query: "?requester=Reporting", want: "abcd"},
 		{name: "requester text, any case", as: "admin", query: "?requester=reporting+USER", want: "abcd"},

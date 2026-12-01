@@ -98,7 +98,7 @@ func TestUpload_AReporterUploadLosingTheRaceToTheCloseIsConflict(t *testing.T) {
 	require.NoError(t, err)
 	closeTicketWhenTheUploadPipelineReadsTheAllowlist(t, h, tk.ID.String())
 
-	res := uploadAttachmentAs(t, h, h.userKey, tk.ID.String(), "shot.txt", []byte("log"))
+	res := uploadAttachmentAs(t, h, h.asRequester, tk.ID.String(), "shot.txt", []byte("log"))
 	body := readBody(t, res)
 
 	require.Equal(t, http.StatusConflict, res.StatusCode, body)

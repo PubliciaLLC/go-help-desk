@@ -93,3 +93,27 @@ func TestHandler_Expect100ContinueGets413NotContinue(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, line, "413", line)
 }
+
+// brokenBody fails the first read, as a client that hangs up mid-body does.
+type brokenBody struct{}
+
+func (brokenBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+func (brokenBody) Close() error             { return nil }
+
+// Every HTTP-level refusal from /mcp is the API's JSON envelope (C-11), the
+// body that cannot be read included.
+func TestHandler_UnreadableBodyIs400WithJSONEnvelope(t *testing.T) {
+	s := New(nil, nil, nil, nil, nil, nil)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	req.Body = brokenBody{}
+	s.Handler().ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	var env struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env), rec.Body.String())
+	require.Equal(t, "bad_request", env.Error.Code)
+}

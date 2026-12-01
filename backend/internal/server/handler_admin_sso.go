@@ -19,7 +19,7 @@ import (
 )
 
 // Admin SSO configuration for OIDC and SAML. Both write credentials that
-// must never be echoed back; see secretSettingKeys in handler_admin_settings.go.
+// must never be echoed back; see the DumpFlag rows of settingPolicy (admin.SecretKeys).
 //
 // Split out of handler_admin.go, which had grown to 1,332 lines across twelve
 // unrelated resources. Moved verbatim: no handler logic changed.
@@ -59,8 +59,7 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		ClientSecret string `json:"client_secret"`
 	}
 
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -388,8 +387,7 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 		// RegenerateCert replaces the stored pair with a newly generated one.
 		RegenerateCert bool `json:"regenerate_cert"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// One request, one source for the pair.

@@ -33,8 +33,7 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	g, err := s.groups.Create(r.Context(), body.Name, body.Description)
@@ -74,8 +73,7 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		Name        *string `json:"name"`
 		Description *string `json:"description"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.Name != nil {
@@ -132,8 +130,7 @@ func (s *Server) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		UserID uuid.UUID `json:"user_id"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.UserID == uuid.Nil {
@@ -220,8 +217,7 @@ func (s *Server) handleAddGroupScope(w http.ResponseWriter, r *http.Request) {
 		CategoryID uuid.UUID  `json:"category_id"`
 		TypeID     *uuid.UUID `json:"type_id"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.CategoryID == uuid.Nil {
@@ -249,8 +245,7 @@ func (s *Server) handleRemoveGroupScope(w http.ResponseWriter, r *http.Request) 
 		CategoryID uuid.UUID  `json:"category_id"`
 		TypeID     *uuid.UUID `json:"type_id"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if err := s.groups.RemoveScope(r.Context(), groupID, body.CategoryID, body.TypeID); err != nil {

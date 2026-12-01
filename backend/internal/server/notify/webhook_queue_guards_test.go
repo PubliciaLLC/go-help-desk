@@ -387,6 +387,11 @@ func TestQueue_SecretChangedBetweenAttemptsUsesTheCurrentSecret(t *testing.T) {
 	require.Equal(t, 2, rc.count())
 	body := bodies()[1]
 	require.Equal(t, "sha256="+hmacSHA256("rotated", []byte(body)), rc.header(1, SignatureHeader))
+	// V2 follows the secret the same way: the retry signs timestamp, delivery
+	// id and body with the new one, and the old one no longer verifies it.
+	signed := rc.header(1, TimestampHeader) + "." + rc.header(1, DeliveryHeader) + "." + body
+	require.Equal(t, "sha256="+hmacSHA256("rotated", []byte(signed)), rc.header(1, SignatureV2Header))
+	require.NotEqual(t, "sha256="+hmacSHA256(hook.Secret, []byte(signed)), rc.header(1, SignatureV2Header))
 }
 
 // ── Retry-After ──────────────────────────────────────────────────────────────

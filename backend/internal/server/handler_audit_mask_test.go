@@ -193,8 +193,8 @@ func TestAudit_RequesterMaskReadsTheActorsCurrentRole(t *testing.T) {
 
 	reqTicket := createTicketVia(t, h, h.doAsUser)
 	staffTicket := createTicketVia(t, h, h.do)
-	require.NoError(t, h.userSvc.SetRole(ctx, h.userID, user.RoleStaff))
-	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleUser))
+	require.NoError(t, h.userSvc.SetRole(ctx, h.userID, user.RoleStaff, nil))
+	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleUser, nil))
 
 	// Promoted since filing: named.
 	promoted := maskEntryFor(t, maskEntriesFor(t, h, "admin", reqTicket), "created")

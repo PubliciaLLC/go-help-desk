@@ -2,6 +2,8 @@
 export type TextFormat = 'plain' | 'markdown'
 
 export type Role = 'admin' | 'staff' | 'user'
+/** A way to prove who you are again (step-up), in the order the dialog offers them. */
+export type ReauthMethod = 'password' | 'totp' | 'passkey' | 'sso'
 /** How the person wants the web UI to look (#709). `device` follows the browser's colour scheme. */
 export type ThemePreference = 'light' | 'dark' | 'device'
 export type Priority = 'critical' | 'high' | 'medium' | 'low'
@@ -53,6 +55,16 @@ export interface User {
    *  staff and administrators, for a requester while Show Items to registered users
    *  is on. Only on /me; absent reads as staff and administrators only. */
   can_choose_item?: boolean
+  /** The ways this session can confirm it is the person (step-up), in the order
+   *  to offer them; possibly empty. Always present on a session's /me, absent
+   *  from the login response and from a server that predates step-up. */
+  reauth_methods?: ReauthMethod[]
+  /** Which provider "sso" means for this account: the one `/auth/<it>/login?reauth=1`
+   *  is sent to. Present only when `reauth_methods` lists `sso`; never guessed. */
+  reauth_sso?: 'oidc' | 'saml'
+  /** An administrator with no password, authenticator or passkey: nothing to
+   *  confirm with if the identity provider is down. Only on /me. */
+  needs_backup_factor?: boolean
   /** Whether SLA tracking is on. Only on /me, only for staff and
    *  administrators. Absent means unknown (a requester, or the server could not
    *  read the setting), never off: the ticket list shows its SLA filter,
@@ -619,6 +631,8 @@ export interface OAuthClient {
   // "unknown" rather than "none".
   user_id?: string
   groups?: { id: string; name: string }[]
+  /** When a token was last issued to this client (1.3.0); absent or null when never. */
+  last_used_at?: string | null
 }
 
 // payload_format reshapes the same lifecycle event for a chat/ITSM service's
@@ -669,7 +683,11 @@ export type WebhookDropReason = 'disabled' | 'unsubscribed' | 'url_changed' | 'f
 
 export interface WebhookConfig {
   id: string
-  url: string
+  /** The address, for a signed-in session only: for Slack, Teams and Discord it
+   *  is the credential, so a key is never sent it. Absent for anything else. */
+  url?: string
+  /** Scheme, host and port, and "/…" when there is more. Always sent. */
+  url_masked?: string
   events: string[]
   // Optional only because fixtures written before #413 omit it; the server
   // always sends it.

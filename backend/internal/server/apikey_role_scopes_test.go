@@ -42,6 +42,10 @@ func scopesTheRouterGives(t *testing.T, role user.Role) []string {
 			switch {
 			case slices.ContainsFunc(probeIgnored, func(s string) bool { return strings.Contains(name, s) }):
 			case strings.Contains(name, ".requireTicketAccess"), strings.Contains(name, ".requireSignedInOrGuestsEnabled"):
+			case strings.Contains(name, ".catalogueScope"):
+				// Runs: it is the scope a key needs for the catalogue (C-06),
+				// and it needs nothing from the server it is a method of.
+				chain = append(chain, m)
 			case strings.Contains(name, "internal/middleware.GuestAuth"):
 				guest = true
 			case strings.Contains(name, "internal/middleware."):

@@ -43,8 +43,10 @@ func withOrigin(c *streamConn, origins ...string) *streamConn {
 }
 
 // requireOriginRefused asserts the refusal and returns its body. The body is
-// the repo's standard error envelope, and it does not repeat BASE_URL: telling
-// a foreign page what the right origin is would help nobody.
+// the repo's standard error envelope. Since the 1.3.0 hardening it names both
+// origins (the one received and the configured one), because an install whose
+// BASE_URL is not the address people type is otherwise a lockout nobody can
+// diagnose; the configured address is in every link the server mails anyway.
 func requireOriginRefused(t *testing.T, resp *http.Response) string {
 	t.Helper()
 	body := readBody(t, resp)
@@ -59,7 +61,8 @@ func requireOriginRefused(t *testing.T, resp *http.Response) string {
 	require.NoError(t, json.Unmarshal([]byte(body), &env), body)
 	require.Equal(t, "origin_not_allowed", env.Error.Code, body)
 	require.NotEmpty(t, env.Error.Message)
-	require.NotContains(t, body, "localhost")
+	require.Contains(t, env.Error.Message, "configured as")
+	require.Contains(t, env.Error.Message, "BASE_URL")
 	require.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"))
 	require.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"), "security headers are on every MCP response")
 	return body
@@ -212,7 +215,7 @@ func TestMCPOrigin_RefusalComesBeforeAuthentication(t *testing.T) {
 		plainBody   string
 	}{
 		{"valid staff key", h.apiKey, nil, http.StatusOK, ""},
-		{"valid reporting-user key", h.userKey, nil, http.StatusOK, ""},
+		{"valid reporting-user session", h.asRequester, nil, http.StatusOK, ""},
 		{"garbage key", "not-a-real-key", nil, http.StatusUnauthorized, "unauthorized"},
 		{"no credential", "", nil, http.StatusUnauthorized, "unauthorized"},
 		{"session owing MFA", "", pending, http.StatusForbidden, "mfa_required"},
@@ -223,7 +226,7 @@ func TestMCPOrigin_RefusalComesBeforeAuthentication(t *testing.T) {
 		mk := func() *streamConn {
 			c := &streamConn{base: base, url: base + "/mcp", header: http.Header{}, cookies: tc.cookies}
 			if tc.token != "" {
-				c.header.Set("Authorization", "ApiKey "+tc.token)
+				h.authorizeHeader(t, c.header, tc.token)
 			}
 			return c
 		}

@@ -76,7 +76,12 @@ func TestMe_AppearanceIsSavedForEveryRole(t *testing.T) {
 				var view map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(body, &view))
 				require.Contains(t, view, "email", "the answer is the /me view, not just the theme")
-				require.Contains(t, view, "can_create_api_keys")
+				if name == "requester" {
+					require.NotContains(t, view, "can_create_api_keys")
+				} else {
+					require.Contains(t, view, "can_create_api_keys")
+				}
+				require.Contains(t, view, "reauth_methods", "the dialog's methods come with every /me view")
 
 				res = h.doSession(t, cookie, http.MethodGet, "/api/v1/me", nil)
 				body = readAll(t, res)
@@ -92,22 +97,16 @@ func TestMe_AppearanceRefusesWhatIsNotATheme(t *testing.T) {
 	cookie := h.session(t, asStaff)
 
 	for name, body := range map[string]string{
-		"no body":       ``,
-		"empty object":  `{}`,
-		"null":          `{"theme":null}`,
-		"a number":      `{"theme":1}`,
-		"a boolean":     `{"theme":true}`,
-		"an object":     `{"theme":{}}`,
-		"auto":          `{"theme":"auto"}`,
-		"system":        `{"theme":"system"}`,
-		"wrong case":    `{"theme":"Dark"}`,
-		"empty string":  `{"theme":""}`,
-		"padded":        `{"theme":" dark"}`,
-		"bad JSON":      `{"theme":`,
-		"not an object": `"dark"`,
-		"another field": `{"colour":"dark"}`,
-		"an array":      `["dark"]`,
-		"another key":   `{"theme2":"dark"}`,
+		"empty object": `{}`,
+		"null":         `{"theme":null}`,
+		"a number":     `{"theme":1}`,
+		"a boolean":    `{"theme":true}`,
+		"an object":    `{"theme":{}}`,
+		"auto":         `{"theme":"auto"}`,
+		"system":       `{"theme":"system"}`,
+		"wrong case":   `{"theme":"Dark"}`,
+		"empty string": `{"theme":""}`,
+		"padded":       `{"theme":" dark"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, b := rawPatch(t, h, cookie, body)
@@ -121,16 +120,42 @@ func TestMe_AppearanceRefusesWhatIsNotATheme(t *testing.T) {
 	require.Equal(t, user.ThemeDevice, u.Theme, "a refusal changed something")
 }
 
-func TestMe_AppearanceIgnoresUnknownKeys(t *testing.T) {
+// What is not a body this route reads is the decoder's refusal, like any other
+// JSON route's (C-12): malformed JSON, the wrong shape, and a key the route does
+// not take. The last used to be ignored, so that {"theme":"dark","role":"admin"}
+// changed the theme and left the role alone; now it changes nothing at all, and
+// says why.
+func TestMe_AppearanceRefusesABodyItDoesNotRead(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	res := h.doSession(t, h.session(t, asStaff), http.MethodPatch, meAppearance,
-		map[string]any{"theme": "dark", "role": "admin", "disabled": true})
-	body := readAll(t, res)
-	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	cookie := h.session(t, asStaff)
+
+	for name, tc := range map[string]struct{ body, code string }{
+		// Strict, like every body but the three optional ones: no body is not
+		// "a body with no theme".
+		"no body":                {``, "bad_request"},
+		"white space only":       {" \n", "bad_request"},
+		"bad JSON":               {`{"theme":`, "bad_request"},
+		"not an object":          {`"dark"`, "bad_request"},
+		"an array":               {`["dark"]`, "bad_request"},
+		"another field":          {`{"colour":"dark"}`, "unknown_field"},
+		"another key":            {`{"theme2":"dark"}`, "unknown_field"},
+		"a theme and a role":     {`{"theme":"dark","role":"admin"}`, "unknown_field"},
+		"a theme and a disabled": {`{"theme":"dark","disabled":true}`, "unknown_field"},
+		"bytes after the object": {`{"theme":"dark"}{"theme":"light"}`, "bad_request"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, b := rawPatch(t, h, cookie, tc.body)
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", b)
+			require.Equal(t, tc.code, errCode(t, b))
+			if tc.body == "" {
+				require.Contains(t, string(b), "a JSON body is required")
+			}
+		})
+	}
 	u, err := h.userSvc.GetByID(context.Background(), h.staffID)
 	require.NoError(t, err)
-	require.Equal(t, user.ThemeDark, u.Theme)
+	require.Equal(t, user.ThemeDevice, u.Theme, "a refusal changed something")
 	require.Equal(t, user.RoleStaff, u.Role)
 	require.False(t, u.Disabled)
 }
@@ -232,20 +257,34 @@ func TestLogin_AnswerCarriesTheTheme(t *testing.T) {
 	require.Equal(t, "dark", got.User.Theme)
 }
 
-// The administrator's user page cannot set, or put back, somebody's choice.
+// The administrator's user page cannot set, or put back, somebody's choice. It
+// used to ignore a theme in the body; since 1.3.0 (C-12) it refuses it, so the
+// attempt is not mistaken for something that worked, and the rest of the
+// request is not applied either.
 func TestAdminUpdateUser_DoesNotTouchTheTheme(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	require.NoError(t, h.userSvc.SetTheme(context.Background(), h.staffID, user.ThemeLight))
+	path := "/api/v1/admin/users/" + h.staffID.String()
 
-	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, path,
 		map[string]any{"display_name": "Renamed", "theme": "dark"})
 	body := readAll(t, res)
-	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
-	require.Equal(t, "light", themeOf(t, body), "the administrator's view reports it, read-only")
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+	require.Contains(t, string(body), `"code":"unknown_field"`)
 
 	u, err := h.userSvc.GetByID(context.Background(), h.staffID)
 	require.NoError(t, err)
-	require.Equal(t, "Renamed", u.DisplayName)
+	require.NotEqual(t, "Renamed", u.DisplayName, "a refused request changed something")
 	require.Equal(t, user.ThemeLight, u.Theme)
+
+	// Without it the edit works, and the administrator's view does not carry
+	// the person's own appearance choice at all (B-01, TestAdminUserView_HasNoTheme).
+	res = h.doAsAdminSession(t, http.MethodPatch, path, map[string]any{"display_name": "Renamed"})
+	body = readAll(t, res)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	require.NotContains(t, string(body), `"theme"`)
+	u, err = h.userSvc.GetByID(context.Background(), h.staffID)
+	require.NoError(t, err)
+	require.Equal(t, user.ThemeLight, u.Theme, "an edit by an administrator leaves the person's own choice alone")
 }

@@ -116,7 +116,7 @@ func TestCataloguePolicy_EverySurfaceAgrees(t *testing.T) {
 		{"guest", "guest", func(p string) *http.Response { return h.doUnauth(t, http.MethodGet, p, nil) }, ""},
 		{"guest link", "guest", func(p string) *http.Response { return h.getAsGuestToken(t, guestToken, p) }, ""},
 		{"requester session", "requester", func(p string) *http.Response { return h.doSession(t, reporter, http.MethodGet, p, nil) }, ""},
-		{"requester API key", "requester", func(p string) *http.Response { return h.doAsUser(t, http.MethodGet, p, nil) }, h.userKey},
+		{"requester session (the MCP connection is the same session)", "requester", func(p string) *http.Response { return h.doAsUser(t, http.MethodGet, p, nil) }, h.asRequester},
 		{"staff session", "staff", func(p string) *http.Response { return h.doSession(t, staffSess, http.MethodGet, p, nil) }, ""},
 		{"staff API key", "staff", func(p string) *http.Response { return h.do(t, http.MethodGet, p, nil) }, h.apiKey},
 		{"admin API key", "staff", func(p string) *http.Response { return h.doAsAdmin(t, http.MethodGet, p, nil) }, h.adminKey},
@@ -197,7 +197,7 @@ func TestCataloguePolicy_RequesterTicketsCarryNoItemWhileItemsIsOff(t *testing.T
 	tree := buildChoiceTree(t, h)
 	tk := reporterTicketWithItem(t, h, tree)
 	reporter := h.session(t, asReporter)
-	mcp := openMCP(t, h, h.userKey)
+	mcp := openMCP(t, h, h.asRequester)
 	defer mcp.closeBody()
 
 	one := func(do func(string) *http.Response) map[string]json.RawMessage {
@@ -272,7 +272,7 @@ func TestCataloguePolicy_ItemFilterIsRefusedWithoutItems(t *testing.T) {
 	defer cleanup()
 	tree := buildChoiceTree(t, h)
 	reporterTicketWithItem(t, h, tree)
-	mcp := openMCP(t, h, h.userKey)
+	mcp := openMCP(t, h, h.asRequester)
 	defer mcp.closeBody()
 	staffMCP := openMCP(t, h, h.apiKey)
 	defer staffMCP.closeBody()
@@ -311,7 +311,7 @@ func TestCataloguePolicy_ItemFieldsAreNotResolvedWithoutItems(t *testing.T) {
 	def := h.mkField(t, "Dock serial", customfield.FieldTypeText, nil, 1)
 	_, err := h.customFieldSvc.Attach(ctx, customfield.Assignment{FieldDefID: def.ID, ScopeType: customfield.ItemScope, ScopeID: tree.item, VisibleOnNew: true}, nil)
 	require.NoError(t, err)
-	mcp := openMCPOn(t, h, h.userKey, mcpserver.New(h.ticketSvc, nil, h.srv, h.categorySvc, h.srv, h.srv).WithCustomFields(h.customFieldSvc))
+	mcp := openMCPOn(t, h, h.asRequester, mcpserver.New(h.ticketSvc, nil, h.srv, h.categorySvc, h.srv, h.srv).WithCustomFields(h.customFieldSvc))
 	defer mcp.closeBody()
 
 	path := "/api/v1/tickets/fields?category_id=" + tree.cat.String() + "&type_id=" + tree.typ.String() + "&item_id=" + tree.item.String()

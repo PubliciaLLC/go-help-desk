@@ -81,7 +81,7 @@ const SETTINGS: Record<string, unknown> = {
   attachment_reputation_polyswarm_enabled: false,
   attachment_reputation_circl_enabled: true,
   attachment_reputation_refresh: 'monthly',
-  // The keys themselves are never here — they are in secretSettingKeys next to
+  // The keys themselves are never here — they are in `admin.SecretKeys` next to
   // the OIDC client secret, and the settings dump replaces each with a flag
   // saying only whether something is stored. That flag is the whole of what
   // this page can know about them.

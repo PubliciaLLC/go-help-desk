@@ -1,5 +1,5 @@
 import { Section } from '@/components/admin/Section'
-import { SettingRow, Toggle } from '@/pages/admin/settings/primitives'
+import { SettingRow, StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getSAMLConfig, saveSAMLConfig } from '@/api/admin'
@@ -357,6 +357,8 @@ function SAMLSection() {
         <Button size="sm" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
           {saveMutation.isPending ? 'Saving…' : 'Save SAML config'}
         </Button>
+        {/* Every save of this form asks (Appendix B): whichever of these changed. */}
+        <StepUpLock settingKey={['saml_enabled', 'saml_metadata_url', 'saml_metadata_xml', 'saml_cert_pem', 'saml_key_pem']} />
         {saveError && <p role="alert" className="text-sm text-danger-fg">{saveError}</p>}
         {saved && !warning && <p className="text-sm text-success-fg">SAML config saved.</p>}
         {warning && <p className="text-sm text-warning-fg">{warning}</p>}
@@ -378,6 +380,7 @@ export function SAMLSettingsSection({ draft }: { draft: SettingsDraft }) {
         </div>
         <div className="border-t">
           <SettingRow
+            settingKey="saml_enabled"
             label="Require SAML for staff and users"
             description='SAML is switched on by "Save SAML config" above, not by this switch. This switch only turns off password and OIDC sign-in for staff and users (administrators keep both). Saved by Save changes, not by Save SAML config.'
           >

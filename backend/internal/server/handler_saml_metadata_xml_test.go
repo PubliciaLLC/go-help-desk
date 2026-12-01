@@ -332,7 +332,7 @@ func TestUpdateSettings_SAMLMetadataXML(t *testing.T) {
 }
 
 // An API key is a machine credential: repointing the IdP is a route to a
-// session, so it stays session-only (AuthCriticalKeys).
+// session, so no key may write it (a step-up row in the settings table).
 func TestUpdateSettings_SAMLMetadataXMLRequiresASession(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()

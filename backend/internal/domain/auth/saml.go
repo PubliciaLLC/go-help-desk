@@ -11,6 +11,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -24,6 +25,10 @@ import (
 // would otherwise hang the reload indefinitely, with the admin UI simply never
 // returning.
 const metadataFetchTimeout = 15 * time.Second
+
+// maxMetadataBytes bounds the IdP metadata document read from a URL. Real
+// metadata, even a federation's with hundreds of entities, is well under it.
+const maxMetadataBytes = 4 << 20
 
 // SAMLHandoverMaxAge is how long the SAML library's own "token" cookie, and
 // the JWT inside it, stay valid. The library's default is an hour, but the
@@ -74,6 +79,7 @@ func (c HandoverCodec) New(assertion *saml.Assertion) (samlsp.Session, error) {
 		return nil, fmt.Errorf("generating jti: %w", err)
 	}
 	claims.Id = base64.RawURLEncoding.EncodeToString(jtiBytes)
+	setSAMLAuthnInstant(claims.Attributes, assertion)
 	return claims, nil
 }
 
@@ -309,7 +315,28 @@ func fetchIdPMetadata(ctx context.Context, rawURL string, client *http.Client, h
 			return nil
 		}
 	}
-	idpMeta, err := samlsp.FetchMetadata(fetchCtx, c, *metadataURL)
+	// samlsp.FetchMetadata reads the whole body with io.ReadAll, so the fetch is
+	// done here, as it does it, with the read bounded.
+	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, metadataURL.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: %w", rawURL, err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: %w", rawURL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: failed to fetch metadata: unexpected status code %d", rawURL, resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMetadataBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: %w", rawURL, err)
+	}
+	if len(data) > maxMetadataBytes {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: IdP metadata is larger than 4 MiB", rawURL)
+	}
+	idpMeta, err := samlsp.ParseMetadata(data)
 	if err != nil {
 		return nil, fmt.Errorf("fetching IdP metadata from %s: %w", rawURL, err)
 	}

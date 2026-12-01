@@ -13,6 +13,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -159,14 +160,23 @@ type walkedRoute struct {
 }
 
 // probeSessionStore answers Get from the X-Probe-Session header, "role:mfa"
-// or "role:nomfa", so the auth probe can present any session it likes.
+// or "role:nomfa", so the auth probe can present any session it likes. A third
+// part, "role:mfa:stale", is a session whose proof of identity is older than
+// the step-up window (C-02); without it the proof is fresh, so a route behind
+// RequireRecentAuth is admitted like any other and the probe measures who may
+// call it, not whether this session is recent.
 type probeSessionStore struct{ SessionStore }
 
 func (probeSessionStore) Get(r *http.Request, name string) (*sessions.Session, error) {
 	s := sessions.NewSession(nil, name)
-	role, mfa, ok := strings.Cut(r.Header.Get("X-Probe-Session"), ":")
-	if !ok {
+	parts := strings.Split(r.Header.Get("X-Probe-Session"), ":")
+	if len(parts) < 2 {
 		return s, nil // IsNew: no session
+	}
+	role, mfa := parts[0], parts[1]
+	provedAt := time.Now()
+	if len(parts) > 2 && parts[2] == "stale" {
+		provedAt = provedAt.Add(-2 * auth.RecentAuthWindow)
 	}
 	s.IsNew = false
 	// A half-signed-in session needs a live deadline: without one it counts as
@@ -175,27 +185,20 @@ func (probeSessionStore) Get(r *http.Request, name string) (*sessions.Session, e
 	s.Values[auth.SessionDataKey] = auth.SessionData{
 		UserID: uuid.New(), Role: user.Role(role), MFAPassed: mfa == "mfa",
 		PendingUntil: time.Now().Add(time.Hour),
+		ProvedAt:     provedAt,
 	}
 	return s, nil
 }
 
 type probeOAuthClients struct{}
 
-func (probeOAuthClients) GetByClientID(_ context.Context, id string) (auth.OAuthClient, error) {
-	if id != "probe" {
-		return auth.OAuthClient{}, errors.New("unknown client")
-	}
-	return auth.OAuthClient{ClientID: id}, nil
-}
-
 // GetWithUser is what BearerAuth calls (#420): the client and the staff-role
 // service user it acts as.
-func (p probeOAuthClients) GetWithUser(ctx context.Context, id string) (auth.OAuthClient, user.User, error) {
-	c, err := p.GetByClientID(ctx, id)
-	if err != nil {
-		return auth.OAuthClient{}, user.User{}, err
+func (probeOAuthClients) GetWithUser(_ context.Context, id string) (auth.OAuthClient, user.User, error) {
+	if id != "probe" {
+		return auth.OAuthClient{}, user.User{}, errors.New("unknown client")
 	}
-	return c, user.User{ID: uuid.New(), DisplayName: "probe", Role: user.RoleStaff, ServiceAccount: true}, nil
+	return auth.OAuthClient{ClientID: id}, user.User{ID: uuid.New(), DisplayName: "probe", Role: user.RoleStaff, ServiceAccount: true}, nil
 }
 
 type probeKey struct {
@@ -534,6 +537,18 @@ func TestCallerSentence(t *testing.T) {
 	}
 }
 
+// plainTextOps are the operations that answer in text/plain, by design: the
+// SAML library's own refusals (the assertion consumer's 403, the hand-over
+// read, the login request that could not be built) and the two files' 404s.
+// Every other error is the JSON envelope.
+var plainTextOps = map[string]bool{
+	"POST /api/v1/auth/saml/acs":        true,
+	"GET /api/v1/auth/saml/complete":    true,
+	"GET /api/v1/auth/saml/login":       true,
+	"GET /api/v1/logo":                  true,
+	"GET /api/v1/branding/icons/{file}": true,
+}
+
 func TestOpenAPISpec_IsWellFormed(t *testing.T) {
 	doc := loadSpec(t)
 	root := doc.root
@@ -579,6 +594,14 @@ func TestOpenAPISpec_IsWellFormed(t *testing.T) {
 			if _, ok := x["nullable"].(bool); ok {
 				fail("%s: nullable is OpenAPI 3.0; in 3.1 write type: [<type>, 'null']", at)
 			}
+			// C-11: an error is the envelope, as application/json. A
+			// text/plain content key is for the few answers that are plain
+			// text (plainTextOps), and those are not the Error schema.
+			if tp, ok := x["text/plain"].(map[string]any); ok {
+				if sc, _ := tp["schema"].(map[string]any); sc["$ref"] == "#/components/schemas/Error" {
+					fail("%s: text/plain with the Error schema: the envelope is application/json", at)
+				}
+			}
 			for k, c := range x {
 				walk(c, at+"/"+k)
 			}
@@ -608,6 +631,39 @@ func TestOpenAPISpec_IsWellFormed(t *testing.T) {
 			} else {
 				walk(c, p+" "+k)
 			}
+		}
+	}
+
+	// "text/plain" in prose only where an operation really answers in plain
+	// text. Everywhere else it is a stale sentence about the old middleware.
+	var mentions func(v any, at string)
+	mentions = func(v any, at string) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, c := range x {
+				if str, ok := c.(string); ok && (k == "description" || k == "summary") && strings.Contains(str, "text/plain") {
+					fail("%s: %s says text/plain; every error is the JSON envelope (only %s answer in plain text)", at, k, "the operations in plainTextOps")
+				}
+				mentions(c, at+"/"+k)
+			}
+		case map[any]any:
+			for k, c := range x {
+				mentions(c, fmt.Sprintf("%s/%v", at, k))
+			}
+		case []any:
+			for i, c := range x {
+				mentions(c, fmt.Sprintf("%s/%d", at, i))
+			}
+		}
+	}
+	for k, v := range root {
+		if k != "paths" {
+			mentions(v, "#/"+k)
+		}
+	}
+	for key, o := range doc.ops {
+		if !plainTextOps[key] {
+			mentions(o.op, o.String())
 		}
 	}
 
@@ -910,13 +966,23 @@ type routeAuth struct {
 	apiKey, oauth                                    bool
 	keyScopes, oauthScopes                           []string // a smallest set that is admitted
 	anonStatus                                       int      // what a caller with no credential got
-	refusals                                         map[int]bool
+	// stepUp: a fresh session is admitted and one whose proof is stale is not
+	// (RequireRecentAuth). Measured from the router, for x-ghd-step-up.
+	stepUp   bool
+	refusals map[int]bool
+	// stepUpAnswer is what the stale session was answered with: its status and
+	// the envelope's code. Empty when nothing was refused.
+	stepUpAnswer string
 }
 
 // Middleware the probe does not need to run: not authentication.
 var probeIgnored = []string{
 	"chi/v5/middleware.RequestID", "server.jsonRecoverer",
 	"server.requestLogger", "server.securityHeaders", "server.reputationDeadline",
+	// The request policy (H1): none of these decides who may call a route. The
+	// guard refuses another origin, ClientAddress records an address, and
+	// ActorLimit counts a write once the credential layers have run.
+	"server.(*originGuard).wrap", "internal/middleware.ClientAddress", "internal/middleware.ActorLimit",
 	// Answers 503 when the instance has no passkey service (#494); says
 	// nothing about who may call the route.
 	"Server).requirePasskeys",
@@ -952,6 +1018,10 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 			ra.ticketAccess = true
 		case strings.Contains(name, ".requireSignedInOrGuestsEnabled"):
 			ra.anonymousWhenGuests = true
+		// Runs: it asks a key for tickets:read and nobody else for anything
+		// (C-06), and uses nothing of the server it is a method of.
+		case strings.Contains(name, ".catalogueScope"):
+			chain = append(chain, m)
 		case strings.Contains(name, "internal/middleware.GuestAuth"):
 			ra.guest = true
 		case strings.Contains(name, "internal/middleware."):
@@ -965,6 +1035,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 	}
 	// reach runs the chain and reports whether the sentinel was reached and,
 	// when it was not, the status the router answered with instead.
+	var lastAnswer string
 	reach := func(header, value string) (bool, int) {
 		reached := false
 		var h http.Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
@@ -977,6 +1048,19 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
+		// C-11: a refusal from the authentication chain is the envelope,
+		// whatever the route and whatever the credential.
+		if !reached && (rec.Code == http.StatusUnauthorized || rec.Code == http.StatusForbidden) {
+			var env struct {
+				Error struct{ Code, Message string } `json:"error"`
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+				t.Errorf("%s %s: a %d from the middleware is served as %q, not application/json: %q", r.method, r.path, rec.Code, ct, rec.Body.String())
+			} else if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.Error.Code == "" {
+				t.Errorf("%s %s: a %d from the middleware is not the envelope: %q", r.method, r.path, rec.Code, rec.Body.String())
+			}
+		}
+		lastAnswer = fmt.Sprintf("%d %s", rec.Code, envelopeCode(rec.Body.Bytes()))
 		return reached, rec.Code
 	}
 	admits := func(header, value string) bool {
@@ -994,7 +1078,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 		return apiKeyPrefix + raw
 	}
 	bearer := func(scopes []string) string {
-		tok, err := auth.IssueAccessToken(auth.OAuthClient{ID: uuid.New(), ClientID: "probe", Scopes: scopes}, probeJWTSecret)
+		tok, err := auth.IssueAccessToken(auth.OAuthClient{ID: uuid.New(), ClientID: "probe", Scopes: scopes}, scopes, probeJWTSecret)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1021,6 +1105,13 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 			}
 			if !admits("X-Probe-Session", string(role)+":nomfa") {
 				ra.mfa = true
+			}
+			// Admitted fresh, refused stale: only a recency rule can tell them apart.
+			// Not through admits, which would file the refusal as a status the
+			// spec has to document before R says which routes ask.
+			if ok, _ := reach("X-Probe-Session", string(role)+":mfa:stale"); !ok {
+				ra.stepUp = true
+				ra.stepUpAnswer = lastAnswer
 			}
 		}
 	}
@@ -1112,6 +1203,28 @@ func TestOpenAPISpec_AuthMatchesRouter(t *testing.T) {
 		refIs := func(code, name string) bool {
 			m, _ := resps[code].(map[string]any)
 			return m["$ref"] == responsesPrefix+name
+		}
+		// x-ghd-step-up (C-02): "always" where the router asks every session
+		// whose proof is stale (measured), "conditional" where the handler asks
+		// for some bodies (the table's mark; nothing in a middleware chain can
+		// see it), absent everywhere else. Both kinds say, in the 403, what the
+		// refusal is called.
+		gotStep, _ := o.op["x-ghd-step-up"].(string)
+		wantStep := ""
+		if rule, listed := routePolicy[key]; listed && rule.stepUp != stepUpNone {
+			wantStep = rule.stepUp.String()
+		}
+		if ra.stepUp {
+			wantStep = "always"
+		}
+		if gotStep != wantStep {
+			bad("x-ghd-step-up is %q; the router asks for a fresh proof: %q (always where a stale session is refused, conditional where the handler asks for some bodies, absent otherwise)", gotStep, wantStep)
+		}
+		if wantStep != "" {
+			r403, _ := resps["403"].(map[string]any)
+			if d, _ := r403["description"].(string); !strings.Contains(d, "reauth_required") {
+				bad("an operation that asks for a fresh proof must say in its 403 that the answer is reauth_required")
+			}
 		}
 		gated := !ra.public && !ra.guest
 		if gated && !has("401") {
@@ -1491,11 +1604,154 @@ func TestOpenAPISpec_TicketListViews(t *testing.T) {
 		if want := map[string]bool{"admin": true, "staff": true}; !reflect.DeepEqual(specEnum(items), want) {
 			fail("available_queue_roles items enum is %v, want admin and staff", specEnum(items))
 		}
-		if d, _ := p["description"].(string); !strings.Contains(d, "Session only.") {
-			fail("available_queue_roles description does not say Session only: %q", d)
+		// No "Session only" marker on a key: since 1.3.0 every setting is session only,
+		// said once on updateSettings and in SettingsValues, and a marker per key
+		// would claim a difference there is not.
+		if d, _ := p["description"].(string); strings.Contains(d, "Session only") {
+			fail("available_queue_roles description carries a per-key Session only marker, which is true of every key: %q", d)
 		}
 		if op := doc.ops["PATCH /api/v1/admin/settings"]; !strings.Contains(fmt.Sprint(op.op["description"]), "available_queue_roles") {
-			fail("%s does not list available_queue_roles among the session-only keys", op)
+			fail("%s does not describe available_queue_roles", op)
 		}
 	})
+}
+
+// Every JSON request body goes through decodeJSON, which answers 413 over
+// 1 MiB and 415 unless the body is application/json (C-12), so every operation
+// with one lists both, by reference to the shared responses. A route added
+// without them fails here and not in a client's surprise.
+func TestOpenAPISpec_JSONBodiesListTheDecodersRefusals(t *testing.T) {
+	doc := loadSpec(t)
+	want := map[string]string{
+		"413": "#/components/responses/PayloadTooLarge",
+		"415": "#/components/responses/UnsupportedMediaType",
+	}
+	// The WebAuthn library reads these two itself: 64 KiB, answered 413 too_large
+	// (documented on the operation), and no media type is checked.
+	ownReader := map[string]bool{
+		"POST /api/v1/me/passkeys/register/finish": true,
+		"POST /api/v1/auth/local/passkey/finish":   true,
+		// The token endpoint reads a form as well as JSON: 64 KiB for a form, 415
+		// for neither, so the shared responses (which name the JSON cap and
+		// application/json alone) would be wrong here. Its 413 and 415 are
+		// written inline and say so (H, review; R).
+		"POST /api/v1/auth/oauth/token": true,
+	}
+	checked := 0
+	for key, o := range doc.ops {
+		if ownReader[key] {
+			continue
+		}
+		body, _ := o.op["requestBody"].(map[string]any)
+		content, _ := body["content"].(map[string]any)
+		if _, ok := content["application/json"]; !ok {
+			continue
+		}
+		checked++
+		resp, _ := o.op["responses"].(map[string]any)
+		for code, ref := range want {
+			r, _ := resp[code].(map[string]any)
+			if r["$ref"] != ref {
+				t.Errorf("%s: responses %s must be {$ref: %s}, got %v", o, code, ref, resp[code])
+			}
+		}
+	}
+	if checked < 50 {
+		t.Fatalf("only %d operations with a JSON request body; the spec did not load as expected", checked)
+	}
+}
+
+// A request body is required on every operation but the three that read an
+// empty body as {} (decodeOptionalJSON): there, and only there, it is optional.
+func TestOpenAPISpec_RequestBodyIsRequiredExceptOnThreeRoutes(t *testing.T) {
+	doc := loadSpec(t)
+	optional := map[string]bool{
+		"PATCH /api/v1/tickets/{id}":        true,
+		"POST /api/v1/tickets/{id}/resolve": true,
+		"POST /api/v1/guest/resend":         true,
+	}
+	for key, o := range doc.ops {
+		body, ok := o.op["requestBody"].(map[string]any)
+		if !ok {
+			continue
+		}
+		content, _ := body["content"].(map[string]any)
+		if _, isJSON := content["application/json"]; !isJSON {
+			continue
+		}
+		required, _ := body["required"].(bool)
+		if optional[key] && required {
+			t.Errorf("%s: its body is optional (an empty body is {})", o)
+		}
+		if !optional[key] && !required {
+			t.Errorf("%s: its body is required (an empty body is 400)", o)
+		}
+		delete(optional, key)
+	}
+	for key := range optional {
+		t.Errorf("%s is not an operation with a JSON body", key)
+	}
+}
+
+// envelopeCode is the code of an API error envelope, or "" for anything else.
+func envelopeCode(body []byte) string {
+	var env struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	if json.Unmarshal(body, &env) != nil {
+		return ""
+	}
+	return env.Error.Code
+}
+
+// The frame says what x-ghd-step-up means and what the refusals are called, so
+// a client author does not have to read the operations to learn the rule.
+func TestOpenAPISpec_StepUpAndOriginAreInTheFrame(t *testing.T) {
+	doc := loadSpec(t)
+	info, _ := doc.root["info"].(map[string]any)
+	d, _ := info["description"].(string)
+	for _, want := range []string{
+		"x-ghd-step-up", "reauth_required", "session_required", "POST /me/reauth",
+		"origin_not_allowed", "Retry-After", "user:<id>",
+	} {
+		if !strings.Contains(d, want) {
+			t.Errorf("%s: info.description does not mention %q", specFile, want)
+		}
+	}
+	// x-ghd-step-up takes two values and an operation carries it only on a route in the table.
+	for key, o := range doc.ops {
+		v, present := o.op["x-ghd-step-up"]
+		if !present {
+			continue
+		}
+		if s, _ := v.(string); s != "always" && s != "conditional" {
+			t.Errorf("%s: x-ghd-step-up is %v, not always or conditional", o, v)
+		}
+		if rule, ok := routePolicy[key]; ok && rule.stepUp == stepUpNone {
+			t.Errorf("%s: x-ghd-step-up is set but routePolicy has no step-up for it", o)
+		}
+	}
+}
+
+// B-01: the administrator's view of an account carries no appearance choice
+// (TestAdminUserView_HasNoTheme holds the handler); the spec must not promise
+// one either, as a required field or a property.
+func TestOpenAPISpec_AdminUserSummaryHasNoTheme(t *testing.T) {
+	doc := loadSpec(t)
+	comps, _ := doc.root["components"].(map[string]any)
+	schemas, _ := comps["schemas"].(map[string]any)
+	sum, _ := schemas["AdminUserSummary"].(map[string]any)
+	if sum == nil {
+		t.Fatal("components.schemas.AdminUserSummary is missing")
+	}
+	props, _ := sum["properties"].(map[string]any)
+	if _, ok := props["theme"]; ok {
+		t.Error("AdminUserSummary declares theme: the handler does not return it")
+	}
+	req, _ := sum["required"].([]any)
+	for _, r := range req {
+		if r == "theme" {
+			t.Error("AdminUserSummary requires theme: the handler does not return it")
+		}
+	}
 }

@@ -120,7 +120,8 @@ func TestAdminIssueKey_ScopesFollowTheOwnersRole(t *testing.T) {
 		{"staff, a staff scope", h.staffID, []string{"tickets:write", "groups:read"}, http.StatusCreated},
 		{"staff, the audit log", h.staffID, []string{"audit:read"}, http.StatusBadRequest},
 		{"staff, an admin-only scope", h.staffID, []string{"settings:read"}, http.StatusBadRequest},
-		{"administrator, anything", h.adminID, []string{"settings:write"}, http.StatusCreated},
+		{"administrator, anything offered", h.adminID, []string{"settings:read", "plugins:write"}, http.StatusCreated},
+		{"administrator, settings:write, which is no longer offered", h.adminID, []string{"settings:write"}, http.StatusBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

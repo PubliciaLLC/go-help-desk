@@ -5,6 +5,7 @@ import {
   saveSAMLConfig, uploadLogo, addGroupScope, createSLAPolicy, updateSLAPolicy,
   deleteGroup, deleteOAuthClient, deleteAPIKey, deleteCategory, deleteType, deleteItem,
   deleteCategoryAssignment, deleteTypeAssignment, deleteItemAssignment, removeGroupScope, updateSettings,
+  listUsers, listUsersPage, listAllUsers,
   emailTemplateProblems, getEmailTemplate, previewEmailTemplate, revertEmailTemplate, saveEmailTemplate, testEmailTemplate,
 } from './admin'
 
@@ -122,7 +123,7 @@ describe('payloads where absent and empty differ', () => {
 
 // Deleting something that is already gone answers 404 not_found (#418). That
 // is the outcome the caller asked for, so these resolve; every other failure,
-// including the router's plain-text 404 for a route that does not exist, still
+// including the router's no_such_route 404 for a route that does not exist, still
 // rejects so the page can say what went wrong.
 describe('deletes treat a not_found 404 as already gone', () => {
   function failure(status: number, data: unknown) {
@@ -154,8 +155,9 @@ describe('deletes treat a not_found 404 as already gone', () => {
       await expect(call()).resolves.toBeUndefined()
       expect(del.mock.calls[0][0]).toBe(url)
 
-      // The router's answer for a path that is not a route: plain text, no envelope.
-      del.mockRejectedValueOnce(failure(404, '404 page not found\n'))
+      // The router's answer for a path that is not a route: the envelope with
+      // its own code, which must not read as "already gone".
+      del.mockRejectedValueOnce(failure(404, { error: { code: 'no_such_route', message: 'no such route' } }))
       await expect(call()).rejects.toMatchObject({ response: { status: 404 } })
 
       // A 404 that is not the not_found code is not "already gone" either.
@@ -210,5 +212,44 @@ describe('emailTemplateProblems', () => {
     expect(emailTemplateProblems(new Error('network'))).toEqual([])
     expect(emailTemplateProblems(refusal({ error: { code: 'invalid_template' } }))).toEqual([])
     expect(emailTemplateProblems(undefined)).toEqual([])
+  })
+})
+
+// GET /admin/users without `page` is page 1 of 50 (C-14). Every caller that
+// wants more says so, or pages.
+describe('the admin user list', () => {
+  it('listUsers asks for the first 200 by name, not by the old limit and offset', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
+    await listUsers()
+    expect(get).toHaveBeenCalledWith('/admin/users', { params: { page: 1, per_page: 200 } })
+  })
+
+  it('listUsersPage sends the filters it was given and the page size it was given', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ data: [], headers: { 'x-total-count': '0' } })
+    await listUsersPage(3, { q: 'ann', role: 'staff', serviceAccount: false, perPage: 200 })
+    expect(get).toHaveBeenCalledWith('/admin/users', {
+      params: { page: 3, per_page: 200, q: 'ann', role: 'staff', service_account: false },
+    })
+  })
+
+  // A list that has to be complete (the add-member picker) must not stop at the
+  // first page: it reads pages until it has the total.
+  it('listAllUsers reads every page until it has the total', async () => {
+    const row = (id: string) => ({ id })
+    const get = vi.spyOn(api, 'get').mockImplementation(((_url: string, cfg: { params: { page: number } }) =>
+      Promise.resolve(
+        cfg.params.page === 1
+          ? { data: [row('a'), row('b')], headers: { 'x-total-count': '3' } }
+          : { data: [row('c')], headers: { 'x-total-count': '3' } },
+      )) as never)
+    const all = await listAllUsers({ role: 'staff' })
+    expect(all.map((u) => u.id)).toEqual(['a', 'b', 'c'])
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('listAllUsers stops on an empty page even if the total was wrong', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ data: [], headers: { 'x-total-count': '9' } })
+    expect(await listAllUsers()).toEqual([])
+    expect(get).toHaveBeenCalledTimes(1)
   })
 })

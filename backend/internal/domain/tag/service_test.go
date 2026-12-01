@@ -35,3 +35,12 @@ func TestDeleteAndRestore_UnknownTagIsErrNotFound(t *testing.T) {
 		}
 	}
 }
+
+func TestResolve_EmptyNameIsErrValidation(t *testing.T) {
+	for _, name := range []string{"", "   ", "\t\n"} {
+		_, err := NewService(nil).Resolve(context.Background(), name)
+		if !errors.Is(err, ErrValidation) {
+			t.Errorf("Resolve(%q): got %v, want ErrValidation", name, err)
+		}
+	}
+}

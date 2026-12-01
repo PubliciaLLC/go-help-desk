@@ -85,8 +85,20 @@ func writeEntry(ctx context.Context, q *dbgen.Queries, e audit.Entry) error {
 
 // ── APIKeyStore ──────────────────────────────────────────────────────────────
 
-func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey) error {
-	return s.q.CreateAPIKey(ctx, dbgen.CreateAPIKeyParams{
+// CreateAPIKey stores k, unless its owner may not hold one, is not the role the
+// caller checked the key's scopes against (ownerRole), or already holds the most
+// an account may (queries/auth.sql, CreateAPIKey: the insert reads the owner
+// FOR SHARE, so a create that meets a concurrent disable, delete or role change
+// waits for it and then sees the result).
+//
+// A refused insert writes no row and is not an error to Postgres, so the owner
+// is read again to say why, with the errors the handlers answer:
+// user.ErrNotFound (deleted, or no such account), user.ErrUserDisabled,
+// user.ErrServiceAccount, auth.ErrRequesterCannotOwnKey, user.ErrRoleChanged
+// and auth.ErrTooManyKeys. The re-read is a choice of message on the failure
+// path, not a decision: the insert has already been refused. See refusal.
+func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role) error {
+	n, err := s.q.CreateAPIKey(ctx, dbgen.CreateAPIKeyParams{
 		ID:          k.ID,
 		Name:        k.Name,
 		HashedToken: k.HashedToken,
@@ -95,7 +107,51 @@ func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey) error {
 		ExpiresAt:   database.NullTime(k.ExpiresAt),
 		CreatedAt:   k.CreatedAt,
 		CreatedBy:   database.NullUUID(k.CreatedBy),
+		Role:        string(ownerRole),
 	})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	owner, err := s.q.GetUserByIDAdmin(ctx, k.UserID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("creating API key for %s: %w", k.UserID, user.ErrNotFound)
+	case err != nil:
+		return fmt.Errorf("creating API key: reading its owner: %w", err)
+	}
+	held, err := s.q.CountAPIKeysByUser(ctx, k.UserID)
+	if err != nil {
+		return fmt.Errorf("creating API key: counting the owner's keys: %w", err)
+	}
+	return fmt.Errorf("creating API key for %s: %w", k.UserID, refusal(owner, held, ownerRole))
+}
+
+// refusal says why an insert that wrote no row was refused, from the owner as
+// the re-read found it and how many keys the account holds. The owner is judged
+// before the count, in the order of the statement's own conditions; a refusal
+// whose cause has gone by the time of the re-read (the owner was disabled for
+// the insert and enabled again before the read) is NOT "too many keys" unless
+// the count says so: it is the account having changed under the request, and the
+// caller is told to ask again.
+func refusal(owner dbgen.User, held int64, checkedAgainst user.Role) error {
+	switch {
+	case owner.DeletedAt.Valid:
+		return user.ErrNotFound
+	case owner.Disabled:
+		return user.ErrUserDisabled
+	case owner.ServiceAccount:
+		return user.ErrServiceAccount
+	case owner.Role == string(user.RoleUser):
+		return auth.ErrRequesterCannotOwnKey
+	case owner.Role != string(checkedAgainst):
+		return user.ErrRoleChanged
+	case held >= auth.MaxKeysPerAccount:
+		return auth.ErrTooManyKeys
+	}
+	return user.ErrRoleChanged
 }
 
 func (s *Store) GetByHash(ctx context.Context, hashed string) (auth.APIKey, error) {
@@ -218,20 +274,12 @@ func (s *Store) CreateOAuthClient(ctx context.Context, c auth.OAuthClient) error
 	})
 }
 
-func (s *Store) GetByClientID(ctx context.Context, clientID string) (auth.OAuthClient, error) {
-	r, err := s.q.GetOAuthClientByClientID(ctx, clientID)
-	if err != nil {
-		return auth.OAuthClient{}, fmt.Errorf("getting OAuth client %q: %w", clientID, err)
+// TouchOAuthClient stamps the client's last use: a token was issued to it.
+func (s *Store) TouchOAuthClient(ctx context.Context, id uuid.UUID) error {
+	if err := s.q.TouchOAuthClient(ctx, id); err != nil {
+		return fmt.Errorf("recording OAuth client use: %w", err)
 	}
-	return auth.OAuthClient{
-		ID:           r.ID,
-		ClientID:     r.ClientID,
-		HashedSecret: r.HashedSecret,
-		Name:         r.Name,
-		Scopes:       r.Scopes,
-		CreatedAt:    r.CreatedAt,
-		UserID:       r.UserID,
-	}, nil
+	return nil
 }
 
 // OAuthClientNameForUser returns the name of the client a service user belongs
@@ -277,6 +325,9 @@ func (s *Store) ListOAuthClientsWithoutGroups(ctx context.Context) ([]string, er
 // is returned for the caller to judge.
 func (s *Store) GetWithUser(ctx context.Context, clientID string) (auth.OAuthClient, user.User, error) {
 	r, err := s.q.GetOAuthClientWithUser(ctx, clientID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.OAuthClient{}, user.User{}, fmt.Errorf("OAuth client %q: %w", clientID, auth.ErrNotFound)
+	}
 	if err != nil {
 		return auth.OAuthClient{}, user.User{}, fmt.Errorf("getting OAuth client %q: %w", clientID, err)
 	}
@@ -289,6 +340,7 @@ func (s *Store) GetWithUser(ctx context.Context, clientID string) (auth.OAuthCli
 		Scopes:       c.Scopes,
 		CreatedAt:    c.CreatedAt,
 		UserID:       c.UserID,
+		LastUsedAt:   database.TimePtr(c.LastUsedAt),
 	}, userstore.FromRow(r.User), nil
 }
 
@@ -377,6 +429,7 @@ func (s *Store) ListOAuthClients(ctx context.Context) ([]auth.OAuthClient, error
 			Scopes:       r.Scopes,
 			CreatedAt:    r.CreatedAt,
 			UserID:       r.UserID,
+			LastUsedAt:   database.TimePtr(r.LastUsedAt),
 		}
 	}
 	return out, nil
@@ -601,22 +654,34 @@ func (s *Store) CreateWebhookAudited(ctx context.Context, wh WebhookConfig, entr
 	})
 }
 
-// UpdateWebhookAudited is UpdateWebhook with its audit entry, in one
-// transaction, so an edit that clears the delivery history writes its entry in
-// the same breath. entry gets the hook as it is when the change is written
-// (locked, so it is the real before) and answers nil when nothing worth
-// recording changed. A hook that is not there is auth.ErrNotFound.
-func (s *Store) UpdateWebhookAudited(ctx context.Context, wh WebhookConfig, entry func(before WebhookConfig) *audit.Entry) error {
+// UpdateWebhookAudited changes one hook and writes its audit entry in one
+// transaction, deciding what to write on the hook as it is at that moment.
+//
+// The row is locked first and mutate is handed it, so an edit is made on the
+// real before, never on a copy read earlier: an edit that raced with another
+// runs after it and sees what it wrote. mutate returns the hook to store (its
+// ID is kept) and the entry, nil when nothing worth recording changed. An
+// error from mutate rolls the transaction back and is returned as it is, so a
+// caller can refuse on what it finds in the locked row. mutate runs inside the
+// transaction and may run again if the transaction is retried: it must not
+// write anywhere, and must not wait on anything slow. A hook that is not there
+// is auth.ErrNotFound, and mutate is not called.
+func (s *Store) UpdateWebhookAudited(ctx context.Context, id uuid.UUID, mutate func(before WebhookConfig) (WebhookConfig, *audit.Entry, error)) error {
 	return s.inTx(ctx, "webhook change", func(q *dbgen.Queries) error {
-		before, err := s.with(q).lockWebhook(ctx, wh.ID)
+		before, err := s.with(q).lockWebhook(ctx, id)
 		if err != nil {
 			return err
 		}
-		if err := s.with(q).UpdateWebhook(ctx, wh); err != nil {
+		after, entry, err := mutate(before)
+		if err != nil {
 			return err
 		}
-		if e := entry(before); e != nil {
-			return writeEntry(ctx, q, *e)
+		after.ID = id
+		if err := s.with(q).UpdateWebhook(ctx, after); err != nil {
+			return err
+		}
+		if entry != nil {
+			return writeEntry(ctx, q, *entry)
 		}
 		return nil
 	})

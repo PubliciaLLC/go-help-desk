@@ -248,7 +248,7 @@ func TestReporter_EveryWriteIsRefusedOnTheirClosedTicket(t *testing.T) {
 	}
 
 	t.Run("upload", func(t *testing.T) {
-		res := uploadAttachmentAs(t, h, h.userKey, tk.ID.String(), "shot.txt", []byte("log"))
+		res := uploadAttachmentAs(t, h, h.asRequester, tk.ID.String(), "shot.txt", []byte("log"))
 		res.Body.Close()
 		require.Equal(t, http.StatusConflict, res.StatusCode)
 	})

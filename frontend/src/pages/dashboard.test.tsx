@@ -264,3 +264,36 @@ describe('the dashboard when the summary fails', () => {
     expect(await screen.findByRole('link', { name: /^New \d/ })).toBeTruthy()
   })
 })
+
+// GET /admin/users is page 1 of 50 without a page (C-14). By Client asks for
+// people with the role "user", a page at a time, and says when there are more.
+describe('By Client reads past the first page', () => {
+  it('asks for role=user, shows how many there are, and loads the next page on request', async () => {
+    serve({ data: STAFF_DASHBOARD })
+    const dashboardGet = get.getMockImplementation()!
+    const calls: Array<Record<string, unknown>> = []
+    get.mockImplementation(((url: string, cfg?: { params?: Record<string, unknown> }) => {
+      if (url !== '/admin/users') return dashboardGet(url, cfg)
+      const params = cfg?.params ?? {}
+      calls.push(params)
+      return Promise.resolve(
+        params.page === 1
+          ? { data: [USERS[0]], headers: { 'x-total-count': '2' } }
+          : { data: [{ id: 'u-c2', email: 'two@example.com', display_name: 'Client Two', role: 'user', disabled: false }], headers: { 'x-total-count': '2' } },
+      )
+    }) as never)
+    const user = userEvent.setup()
+    render('admin')
+
+    expect(await screen.findByText('Client One')).toBeTruthy()
+    expect(screen.queryByText('Client Two')).toBeNull()
+    expect(screen.getByText('Showing 1 of 2')).toBeTruthy()
+    expect(calls[0]).toMatchObject({ page: 1, role: 'user' })
+
+    await user.click(screen.getByRole('button', { name: 'Show more clients' }))
+    expect(await screen.findByText('Client Two')).toBeTruthy()
+    expect(screen.getByText('Client One')).toBeTruthy()
+    expect(calls.some((p) => p.page === 2 && p.role === 'user')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Show more clients' })).toBeNull()
+  })
+})

@@ -63,7 +63,7 @@ func TestResetMFA_RecordsWhoDidIt(t *testing.T) {
 	target := seedActiveUser(store)
 	actorID := uuid.New()
 
-	svc := user.NewService(store, user.WithAuditStore(au))
+	svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 	require.NoError(t, svc.ResetMFA(context.Background(), target.ID, &actorID))
 
 	require.Len(t, au.entries, 1)
@@ -84,7 +84,7 @@ func TestResetMFA_ClearsPasskeysToo(t *testing.T) {
 	target := seedActiveUser(store)
 	store.passkeys[target.ID] = 2
 
-	svc := user.NewService(store, user.WithAuditStore(au))
+	svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 	require.NoError(t, svc.ResetMFA(context.Background(), target.ID, nil))
 
 	require.Zero(t, store.passkeys[target.ID], "a passkey survived the reset")
@@ -101,7 +101,7 @@ func TestAdminRemovePasskey_RecordsOnlyARemovalThatHappened(t *testing.T) {
 	target := seedActiveUser(store)
 	store.passkeys[target.ID] = 2
 	actorID, keyID := uuid.New(), uuid.New()
-	svc := user.NewService(store, user.WithAuditStore(au))
+	svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 
 	require.NoError(t, svc.AdminRemovePasskey(context.Background(), target.ID, keyID, &actorID))
 	require.Equal(t, 1, store.passkeys[target.ID], "exactly one key goes")
@@ -123,7 +123,7 @@ func TestResetMFA_NilActorIsRecordedAsNoActor(t *testing.T) {
 	au := &fakeAuditStore{}
 	target := seedActiveUser(store)
 
-	svc := user.NewService(store, user.WithAuditStore(au))
+	svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 	require.NoError(t, svc.ResetMFA(context.Background(), target.ID, nil))
 
 	require.Len(t, au.entries, 1)
@@ -134,7 +134,7 @@ func TestResetMFA_WithoutAnAuditStoreStillWorks(t *testing.T) {
 	store := newFakeUserStore()
 	target := seedActiveUser(store)
 
-	svc := user.NewService(store) // no WithAuditStore, exactly how most tests build it
+	svc := user.NewService(store, testCeiling) // no WithAuditStore, exactly how most tests build it
 	require.NoError(t, svc.ResetMFA(context.Background(), target.ID, nil))
 
 	got, err := store.GetByID(context.Background(), target.ID)
@@ -147,7 +147,7 @@ func TestResetMFA_AuditWriteFailureDoesNotFailTheReset(t *testing.T) {
 	au := &fakeAuditStore{err: errors.New("audit table is down")}
 	target := seedActiveUser(store)
 
-	svc := user.NewService(store, user.WithAuditStore(au))
+	svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 	err := svc.ResetMFA(context.Background(), target.ID, nil)
 
 	require.NoError(t, err, "the factor was actually cleared; a logging failure must not be reported as if it were not")
@@ -168,7 +168,7 @@ func TestResetMFA_AuditWriteFailureIsLoggedToTheConfiguredLogger(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 
-	svc := user.NewService(store, user.WithAuditStore(au), user.WithLogger(log))
+	svc := user.NewService(store, testCeiling, user.WithAuditStore(au), user.WithLogger(log))
 	require.NoError(t, svc.ResetMFA(context.Background(), target.ID, nil))
 
 	require.Contains(t, buf.String(), "audit table is down")
@@ -190,7 +190,7 @@ func TestWithLogger_NilIsANoOpAndKeepsTheDefault(t *testing.T) {
 	au := &fakeAuditStore{err: errors.New("audit table is down")}
 	target := seedActiveUser(store)
 
-	svc := user.NewService(store, user.WithAuditStore(au), user.WithLogger(nil))
+	svc := user.NewService(store, testCeiling, user.WithAuditStore(au), user.WithLogger(nil))
 	require.NoError(t, svc.ResetMFA(context.Background(), target.ID, nil),
 		"WithLogger(nil) must not panic or otherwise disturb the call")
 
@@ -209,7 +209,7 @@ func TestResetMFA_StoreFailureWritesNoAuditEntry(t *testing.T) {
 	store := newFakeUserStore()
 	au := &fakeAuditStore{}
 
-	svc := user.NewService(store, user.WithAuditStore(au))
+	svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 	err := svc.ResetMFA(context.Background(), uuid.New(), nil)
 
 	require.Error(t, err, "clearing MFA on an account that does not exist must fail")
@@ -222,7 +222,7 @@ func TestAdminSetPassword_RecordsWhoDidIt(t *testing.T) {
 	target := seedActiveUser(store)
 	actorID := uuid.New()
 
-	svc := user.NewService(store, user.WithAuditStore(au))
+	svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 	require.NoError(t, svc.AdminSetPassword(context.Background(), target.ID, "a-new-passphrase", &actorID))
 
 	require.Len(t, au.entries, 1)
@@ -250,7 +250,7 @@ func TestAdminSetPassword_RefusalWritesNoAuditEntry(t *testing.T) {
 			target := seedActiveUser(store)
 			actorID := uuid.New()
 
-			svc := user.NewService(store, user.WithAuditStore(au))
+			svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 			err := svc.AdminSetPassword(context.Background(), target.ID, tc.password, &actorID)
 
 			require.Error(t, err, "an invalid password must still be refused")
@@ -267,7 +267,7 @@ func TestAdminSetPassword_StoreFailureWritesNoAuditEntry(t *testing.T) {
 	au := &fakeAuditStore{}
 	actorID := uuid.New()
 
-	svc := user.NewService(store, user.WithAuditStore(au))
+	svc := user.NewService(store, testCeiling, user.WithAuditStore(au))
 	err := svc.AdminSetPassword(context.Background(), uuid.New(), "a-new-passphrase", &actorID)
 
 	require.Error(t, err, "resetting the password of an account that does not exist must fail")

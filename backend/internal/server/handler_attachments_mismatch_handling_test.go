@@ -209,12 +209,12 @@ func TestSettings_RefuseAnInvalidMismatchHandling(t *testing.T) {
 	}
 }
 
-// It decides what this instance will hold, so it is session-gated, exactly as
-// the infected-handling setting and the allowlist are. A leaked API key must
-// not be able to switch an instance into storing files it has decided to turn
-// away.
+// It decides what this instance will hold, so it is step-up, exactly as the
+// infected-handling setting and the allowlist are: neither a leaked API key nor
+// a stale session may switch an instance into storing files it has decided to
+// turn away.
 func TestSettings_MismatchHandlingIsSessionGated(t *testing.T) {
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyAttachmentMismatchHandling)
+	requireWriter(t, admin.WriterStepUp, admin.KeyAttachmentMismatchHandling)
 }
 
 // storedFilenameOf reads the filename out of an already-read 201 body.

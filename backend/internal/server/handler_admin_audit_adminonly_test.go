@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // The admin-wide audit view is administrators only (Erik, 2026-11-03: "they
@@ -31,7 +32,7 @@ func seedStaffKey(t *testing.T, h *harness, scopes ...string) string {
 	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), auth.APIKey{
 		ID: uuid.New(), Name: "older staff key", HashedToken: auth.HashToken(raw), UserID: h.staffID,
 		Scopes: scopes, CreatedAt: time.Now(),
-	}))
+	}, user.RoleStaff))
 	return raw
 }
 

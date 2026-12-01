@@ -1622,7 +1622,7 @@ func TestAuthStore_APIKeys(t *testing.T) {
 		Scopes:      scopeStringsForTest(),
 		CreatedAt:   time.Now().UTC().Truncate(time.Millisecond),
 	}
-	require.NoError(t, as.CreateAPIKey(ctx, k))
+	require.NoError(t, as.CreateAPIKey(ctx, k, u.Role))
 
 	got, err := as.GetByHash(ctx, hashed)
 	require.NoError(t, err)
@@ -1676,7 +1676,7 @@ func TestAuthStore_APIKeys_CreatedByAndOwnerScopedDelete(t *testing.T) {
 			CreatedBy: createdBy, Scopes: []string{"tickets:read"},
 			CreatedAt: time.Now().UTC().Truncate(time.Millisecond),
 		}
-		require.NoError(t, as.CreateAPIKey(ctx, k))
+		require.NoError(t, as.CreateAPIKey(ctx, k, user.RoleStaff))
 		return k
 	}
 
@@ -1737,10 +1737,6 @@ func TestAuthStore_OAuthClients(t *testing.T) {
 	}
 	require.NoError(t, as.CreateOAuthClient(ctx, c))
 
-	got, err := as.GetByClientID(ctx, c.ClientID)
-	require.NoError(t, err)
-	require.Equal(t, c.ID, got.ID)
-
 	list, err := as.ListOAuthClients(ctx)
 	require.NoError(t, err)
 	var found bool
@@ -1752,8 +1748,11 @@ func TestAuthStore_OAuthClients(t *testing.T) {
 	require.True(t, found)
 
 	require.NoError(t, as.DeleteOAuthClient(ctx, c.ID))
-	_, err = as.GetByClientID(ctx, c.ClientID)
-	require.Error(t, err)
+	list, err = as.ListOAuthClients(ctx)
+	require.NoError(t, err)
+	for _, cl := range list {
+		require.NotEqual(t, c.ID, cl.ID, "the client was not deleted")
+	}
 }
 
 func TestAuthStore_Webhooks(t *testing.T) {

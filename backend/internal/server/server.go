@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -87,8 +89,7 @@ import (
 // bearer token) as the REST API", which is presumably why nobody checked.
 //
 // On every MCP route (/mcp, /mcp/, /mcp/sse, /mcp/message) it first refuses any
-// request whose Origin header is present and is not this instance's: see
-// requireMCPOrigin.
+// request that came from another origin: see originGuard.
 //
 // It authenticates; it does not authorise. Every signed-in role is admitted,
 // including RoleUser, and what a caller may then DO is decided per tool in
@@ -114,8 +115,11 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	// own writes on requireStaff and filters its own reads through the
 	// Authorizer. Widening here without those checks would re-open
 	// GHSA-2x4f-j4jv-m2cm to a lesser degree.
+	//
+	// ActorLimit is innermost: after RequireMFA, so a session that has passed
+	// the password and owes a second factor never spends the account's budget.
 	chain := authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser)(
-		authmw.RequireMFA(next),
+		authmw.RequireMFA(authmw.ActorLimit(s.actorLimiter)(next)),
 	)
 	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser)(chain)
 	chain = authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook())(chain)
@@ -140,21 +144,24 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	//
 	// The Origin check goes outside the auth chain and inside the logger, so a
 	// refusal is logged and carries the security headers, and says the same
-	// thing whatever credential came with it. See requireMCPOrigin.
-	return securityHeaders(chimw.RequestID(jsonRecoverer(requestLogger(
-		requireMCPOrigin(s.cfg.BaseURL, chain)))))
+	// thing whatever credential came with it. See originGuard.
+	//
+	// ClientAddress is outermost, as in buildRouter: the address is decided
+	// once, before anything that might key on it.
+	return authmw.ClientAddress(s.cfg.TrustedProxies)(securityHeaders(s.cfg.BaseURL)(
+		chimw.RequestID(jsonRecoverer(requestLogger(s.origin.wrap(chain))))))
 }
 
-// OAuthClientLookup fetches an OAuth client by client ID. GetWithUser also
-// returns the service user it acts as, in one query, for BearerAuth.
+// OAuthClientLookup fetches an OAuth client by client ID, with the service user
+// it acts as, in one query: BearerAuth and the token endpoint both call it. A
+// client that is not there is auth.ErrNotFound; any other error is a fault.
 type OAuthClientLookup interface {
-	GetByClientID(ctx context.Context, clientID string) (auth.OAuthClient, error)
 	GetWithUser(ctx context.Context, clientID string) (auth.OAuthClient, user.User, error)
 }
 
 // AuthStoreIface is the server-facing interface for auth key management.
 type AuthStoreIface interface {
-	CreateAPIKey(ctx context.Context, k auth.APIKey) error
+	CreateAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role) error
 	// UpdateLastUsed records a key's use; APIKeyAuth calls it, throttled.
 	UpdateLastUsed(ctx context.Context, id uuid.UUID, at time.Time) error
 	Delete(ctx context.Context, id uuid.UUID) error
@@ -173,6 +180,8 @@ type AuthStoreIface interface {
 	DeleteOAuthClientAudited(ctx context.Context, id uuid.UUID, entry func(before auth.OAuthClient) audit.Entry) error
 	RotateOAuthClientSecretAudited(ctx context.Context, id uuid.UUID, newHash string, entry func(before auth.OAuthClient) audit.Entry) error
 	ListOAuthClients(ctx context.Context) ([]auth.OAuthClient, error)
+	// TouchOAuthClient stamps a client's last use; the token endpoint calls it.
+	TouchOAuthClient(ctx context.Context, id uuid.UUID) error
 	// OAuthClientNameForUser is the client a service user belongs to.
 	OAuthClientNameForUser(ctx context.Context, userID uuid.UUID) (string, error)
 	// ListOAuthClientGroups is every client's groups (its service user's), keyed
@@ -186,7 +195,7 @@ type AuthStoreIface interface {
 	UpdateWebhook(ctx context.Context, wh authstore.WebhookConfig) error
 	DeleteWebhook(ctx context.Context, id uuid.UUID) error
 	CreateWebhookAudited(ctx context.Context, wh authstore.WebhookConfig, entry audit.Entry) error
-	UpdateWebhookAudited(ctx context.Context, wh authstore.WebhookConfig, entry func(before authstore.WebhookConfig) *audit.Entry) error
+	UpdateWebhookAudited(ctx context.Context, id uuid.UUID, mutate func(before authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error)) error
 	DeleteWebhookAudited(ctx context.Context, id uuid.UUID, entry func(before authstore.WebhookConfig) audit.Entry) error
 	ReapproveWebhookAudited(ctx context.Context, id uuid.UUID, entry func(before authstore.WebhookConfig) audit.Entry) error
 	// ReapproveWebhook clears the hook's link to the API key that made it.
@@ -276,6 +285,14 @@ type Server struct {
 	// rateStore is where every limiter above counts. See WithRateLimitStore.
 	rateStore ratelimit.Store
 
+	// actorLimiter is the per-account write budget (ACTOR_RATE_LIMIT_PER_MINUTE,
+	// 0 off), spent by authmw.ActorLimit in buildRouter and ProtectMCP.
+	actorLimiter *ratelimit.Limiter
+
+	// origin refuses requests from another origin on /api/ and /mcp, and
+	// remembers who it refused. A value of this server, not package state.
+	origin *originGuard
+
 	cfg      *config.Config
 	router   *chi.Mux
 	sessions SessionStore
@@ -291,7 +308,10 @@ type Server struct {
 	// passwordReset is nil unless WithPasswordReset gave one; see
 	// passwordResetAvailable.
 	passwordReset *passwordreset.Service
-	categories    *category.Service
+	// setup is first-run setup's one transaction. cmd/server and every harness
+	// give one (WithSetupStore); POST /setup does not run without it.
+	setup      *setupstore.Store
+	categories *category.Service
 	// passkeys runs the two WebAuthn ceremonies; passkeyStore persists what
 	// they produce. Two fields because the ceremony service owns no storage —
 	// it is handed an account and returns a credential, and the caller decides
@@ -305,6 +325,7 @@ type Server struct {
 	passkeyStore    webauthn.Store
 	groups          *group.Service
 	tags            *tag.Service
+	allowProbe      *chi.Mux // every route flat, for the Allow header of a 405 (see buildAllowProbe)
 	adminSvc        *admin.Service
 	customFields    *customfield.Service
 	slaPolicies     *sla.Service
@@ -426,6 +447,15 @@ func WithAuditStore(store audit.Store) Option {
 func WithPasswordReset(svc *passwordreset.Service) Option {
 	return func(s *Server) {
 		s.passwordReset = svc
+	}
+}
+
+// WithSetupStore is where POST /setup writes the first administrator, the first
+// category and the settings it makes, in one locked transaction (C-16).
+// cmd/server always passes it.
+func WithSetupStore(st *setupstore.Store) Option {
+	return func(s *Server) {
+		s.setup = st
 	}
 }
 
@@ -578,9 +608,18 @@ func New(
 	// The same shape and the same reasoning (#451).
 	s.passwordResetLimiter = ratelimit.New(s.rateStore, "password-reset", 1, 5*time.Minute)
 	s.templateTestLimiter = ratelimit.New(s.rateStore, "template-test", templateTestsPerWindow, templateTestWindow)
+	// One budget per account: key "user:<id>", so the store key is
+	// "actor:user:<id>". A limit of 0 allows everything without a store call.
+	s.actorLimiter = ratelimit.New(s.rateStore, "actor", cfg.ActorRateLimitPerMinute, time.Minute)
+	s.origin = newOriginGuard(cfg.BaseURL)
 	s.router = s.buildRouter()
 	return s
 }
+
+// AcceptedOrigin is the one origin browser requests are accepted from (that of
+// BASE_URL), or "" when BASE_URL has no usable origin and every request that
+// carries an Origin header is refused. For the startup log line.
+func (s *Server) AcceptedOrigin() string { return s.origin.accepted() }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
@@ -617,7 +656,9 @@ func (sr *statusRecorder) WriteHeader(code int) {
 // requestLogger logs each request at INFO level once it completes.
 // It includes whether the session cookie was present on the request and
 // whether a Set-Cookie header was written on the response, to make
-// session/auth issues diagnosable without needing debug mode.
+// session/auth issues diagnosable without needing debug mode. Only whether: a
+// Set-Cookie value is a live session, and a log is read by more people and for
+// longer than the session lasts (DE-8).
 func requestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, cookieErr := r.Cookie(auth.SessionName)
@@ -633,9 +674,6 @@ func requestLogger(next http.Handler) http.Handler {
 			"session_cookie_in", cookieErr == nil,
 			"session_cookie_out", setCookie != "",
 		)
-		if setCookie != "" {
-			slog.Debug("set-cookie header", "value", setCookie)
-		}
 	})
 }
 
@@ -665,19 +703,100 @@ type SessionStore interface {
 	SpendSAMLHandover(ctx context.Context, signedInput string) (bool, error)
 }
 
+// apiNotFound is the router's 404. Its code is no_such_route, not not_found:
+// not_found says a thing the caller named does not exist, and a client may act
+// on that (the SPA treats not_found on a DELETE as "already gone"). A path that
+// is not a route is a bug in the caller, and must not read as a row that is
+// gone.
+func apiNotFound(w http.ResponseWriter, _ *http.Request) {
+	Error(w, http.StatusNotFound, "no_such_route", "no such route")
+}
+
+// allowedMethods are the methods methodNotAllowed looks for, in the order it
+// lists them.
+var allowedMethods = []string{
+	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+	http.MethodPatch, http.MethodDelete, http.MethodOptions,
+}
+
+// buildAllowProbe lays every route of root flat in one router, so "which
+// methods does this path answer" is one lookup per method. chi's own Find
+// cannot be asked that of the real router: at a mount point itself (/tickets,
+// /tickets/{id}) chi's exact and trailing-slash mount nodes carry no
+// sub-routes, so Routes.Match reports every method there.
+//
+// The probe is a snapshot: a route added to root after this returns is not in
+// it, so buildRouter calls it last.
+func buildAllowProbe(root chi.Routes) *chi.Mux {
+	probe := chi.NewRouter()
+	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	add := func(method, route string) { probe.Method(method, route, noop) }
+	// A sub-router's root route is "/", which a mount also answers without the
+	// slash (/api/v1/tickets and /api/v1/tickets/), so both are laid down.
+	_ = chi.Walk(root, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		add(method, route)
+		if len(route) > 1 && strings.HasSuffix(route, "/") {
+			add(method, strings.TrimSuffix(route, "/"))
+		}
+		return nil
+	})
+	return probe
+}
+
+// routingPath is the path chi routes on: RawPath when the request has one
+// (an encoded %2F stays one segment), else Path.
+func routingPath(r *http.Request) string {
+	if r.URL.RawPath != "" {
+		return r.URL.RawPath
+	}
+	return r.URL.Path
+}
+
+// allowedFor lists, in allowedMethods order, the methods allowProbe answers
+// for r's path.
+func (s *Server) allowedFor(r *http.Request) []string {
+	var out []string
+	path := routingPath(r)
+	for _, m := range allowedMethods {
+		if s.allowProbe.Match(chi.NewRouteContext(), m, path) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// methodNotAllowed is the router's 405. chi's own handler writes an Allow
+// header and an empty body; a custom handler is given neither the allowed
+// methods nor a way to ask, so they are found by trying each method against
+// allowProbe. One Allow line per method, as chi writes it, so a client reading
+// every line sees what it saw before.
+//
+// allowProbe is set by buildRouter before the router is returned, and this
+// handler is reachable only through that router.
+func (s *Server) methodNotAllowed(w http.ResponseWriter, r *http.Request) {
+	for _, m := range s.allowedFor(r) {
+		w.Header().Add("Allow", m)
+	}
+	Error(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+}
+
 func (s *Server) buildRouter() *chi.Mux {
 	r := chi.NewRouter()
 	// chimw.RealIP is deliberately NOT installed. It overwrites RemoteAddr
-	// from X-Forwarded-For, which is attacker controlled; its only consumer
-	// here was the rate limiter, and it made that limiter bypassable with a
-	// header. Nothing else reads RemoteAddr. If real client addresses are
-	// wanted later — a login audit trail is the plausible reason — they come
-	// back with a trusted-proxy setting attached, so that getting it wrong
-	// costs a log field rather than a security control.
+	// from X-Forwarded-For, which is attacker controlled. ClientAddress is what
+	// replaces it: it never touches RemoteAddr, reads X-Forwarded-For only from
+	// a connecting address listed in TRUSTED_PROXIES, and hands the result to
+	// authmw.ClientAddr, so getting the list wrong costs a rate-limit key
+	// rather than anything that decides who a caller is.
+	r.Use(authmw.ClientAddress(s.cfg.TrustedProxies))
 	r.Use(chimw.RequestID)
 	r.Use(jsonRecoverer)
 	r.Use(requestLogger)
-	r.Use(securityHeaders)
+	r.Use(securityHeaders(s.cfg.BaseURL))
+	// Before authentication and the same for every caller: a request from
+	// another origin is refused whatever credential it carries, so the answer
+	// does not say whether the credential was good.
+	r.Use(s.origin.wrap)
 	// Stamps the request with the instant after which no attachment
 	// reputation lookup may start. Outermost of the handler-facing layers,
 	// because the budget it carries is measured from the start of the
@@ -688,6 +807,20 @@ func (s *Server) buildRouter() *chi.Mux {
 	r.Use(authmw.SessionAuth(s.sessions))
 	r.Use(authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook()))
 	r.Use(authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser))
+	// After the credentials, so it knows who is asking. This chain has no
+	// RequireMFA (the groups below choose their own), so ActorLimit itself skips
+	// a session that has not finished signing in.
+	r.Use(authmw.ActorLimit(s.actorLimiter))
+
+	// An unknown path and a wrong method answer in the API's JSON envelope,
+	// not chi's plain-text "404 page not found" and empty 405. Set here, on the
+	// root and before any Route or Mount, so a sub-router mounted below
+	// inherits them. (chi also pushes a handler set later into sub-routers
+	// already mounted, but only this order needs no reasoning about what was
+	// mounted when.) main.go sends only /api/ and /health to this router, so
+	// the SPA's own 404 handling is not affected.
+	r.NotFound(apiNotFound)
+	r.MethodNotAllowed(s.methodNotAllowed)
 
 	// Health check — no auth required.
 	r.Get("/health", s.handleHealth)
@@ -731,7 +864,7 @@ func (s *Server) buildRouter() *chi.Mux {
 		// The guest form needs it, which is why it cannot simply require a
 		// session; when guests are enabled, the operator has chosen to make
 		// this list public, and that is the same choice.
-		r.With(s.requireSignedInOrGuestsEnabled).Group(func(r chi.Router) {
+		r.With(s.requireSignedInOrGuestsEnabled, s.catalogueScope).Group(func(r chi.Router) {
 			r.Get("/categories", s.handleListPublicCategories)
 			r.Get("/categories/{id}/types", s.handleListPublicTypes)
 			r.Get("/categories/{id}/types/{typeId}/items", s.handleListPublicItems)
@@ -778,6 +911,7 @@ func (s *Server) buildRouter() *chi.Mux {
 		r.Mount("/me", s.meRouter())
 	})
 
+	s.allowProbe = buildAllowProbe(r)
 	return r
 }
 
@@ -1393,6 +1527,25 @@ func (s *Server) requireSignedInOrGuestsEnabled(next http.Handler) http.Handler 
 			return
 		}
 		Error(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+	})
+}
+
+// catalogueScope asks a key or OAuth client for tickets:read, and asks nobody
+// else for anything (C-06). The catalogue is the list a ticket is filed
+// against, so what narrows a credential to tickets narrows this too; until
+// 1.3.0 the group asked for no scope, and a key issued for webhooks read the
+// operator's whole category tree. A session is the person and a guest is
+// anonymous, so neither has a scope to hold: with no actor the request passes
+// on, and requireSignedInOrGuestsEnabled, which runs first, has already
+// decided whether an anonymous caller may be here.
+func (s *Server) catalogueScope(next http.Handler) http.Handler {
+	scoped := authmw.RequireResource(auth.ResourceTickets)(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if authmw.GetActor(r) == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		scoped.ServeHTTP(w, r)
 	})
 }
 

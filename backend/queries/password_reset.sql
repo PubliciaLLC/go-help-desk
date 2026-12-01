@@ -23,7 +23,9 @@ SET token_hash = EXCLUDED.token_hash,
 --
 -- The link is deleted whether or not the account can take the change, so a
 -- link for an account that was disabled or deleted after the mail went out is
--- spent and does nothing. No row back means the link did not work for any
+-- spent and does nothing. That holds through Reset too: its IsLive check
+-- (PasswordResetTokenIsLive) looks at the link alone, so such a link reaches
+-- this statement and is spent here. No row back means the link did not work for any
 -- reason: unknown, used, replaced, expired, or an account that cannot have its
 -- password set. The caller does not tell those apart.
 --
@@ -53,3 +55,23 @@ WITH spent AS (
     DELETE FROM sessions WHERE sessions.user_id IN (SELECT id FROM changed) RETURNING sessions.id
 )
 SELECT id FROM changed;
+
+-- name: PasswordResetTokenIsLive :one
+-- Whether there is an unexpired link for this hash, without spending it: the
+-- check Reset makes before it pays for a bcrypt hash, so an anonymous caller
+-- with a made-up link costs one indexed read (C-05).
+--
+-- It speaks for the LINK and only the link: the hash and the deadline, the two
+-- conditions RedeemPasswordResetToken's first CTE puts on it. Not the account.
+-- A link for an account that was disabled, deleted or left without a password
+-- must still reach Redeem, which spends it whether or not the account can take
+-- the change; judging the account here would leave that link in the table, to
+-- work again if the account came back inside its 30 minutes. Redeem still
+-- decides, atomically; this only lets a link that cannot work at all stop
+-- early.
+SELECT EXISTS (
+    SELECT 1
+    FROM password_reset_tokens
+    WHERE token_hash = $1
+      AND expires_at > clock_timestamp()
+) AS live;

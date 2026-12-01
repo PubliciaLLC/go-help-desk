@@ -15,9 +15,28 @@ import (
 	"github.com/lib/pq"
 )
 
-const createAPIKey = `-- name: CreateAPIKey :exec
+const countAPIKeysByUser = `-- name: CountAPIKeysByUser :one
+SELECT count(*) FROM api_keys WHERE user_id = $1
+`
+
+// Every key the account holds, expired ones included: what the cap counts.
+func (q *Queries) CountAPIKeysByUser(ctx context.Context, userID uuid.UUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAPIKeysByUser, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const createAPIKey = `-- name: CreateAPIKey :execrows
+WITH owner AS (
+    SELECT u.id FROM users u
+    WHERE u.id = $4 AND NOT u.disabled AND u.deleted_at IS NULL AND NOT u.service_account
+      AND u.role <> 'user' AND u.role = $9
+    FOR SHARE
+)
 INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, expires_at, created_at, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+SELECT $1, $2, $3, owner.id, $5, $6, $7, $8 FROM owner
+WHERE (SELECT count(*) FROM api_keys held WHERE held.user_id = $4) < 25
 `
 
 type CreateAPIKeyParams struct {
@@ -29,10 +48,33 @@ type CreateAPIKeyParams struct {
 	ExpiresAt   sql.NullTime  `json:"expires_at"`
 	CreatedAt   time.Time     `json:"created_at"`
 	CreatedBy   uuid.NullUUID `json:"created_by"`
+	Role        string        `json:"role"`
 }
 
-func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) error {
-	_, err := q.db.ExecContext(ctx, createAPIKey,
+// The owner must still be able to hold a key, and still be who the caller
+// checked the scopes against, when the key is written: the owner's row is read
+// FOR SHARE, which waits for a concurrent disable, delete or role change (each
+// an UPDATE of that row) and then sees its result, so a key cannot slip in
+// beside the statement that deleted the others.
+//
+//   - role = $9 is the role the scopes were checked against (WithinRole). A
+//     demotion that lands between that check and this insert leaves a key the
+//     new role could not have been issued; the caller is told the role changed
+//     and asks again.
+//   - NOT service_account: a service user (an OAuth client's identity) has its
+//     own credential and never holds a key.
+//   - At most 25 keys per account (C-13), expired ones included; the count can
+//     be passed by creates at the same instant, accepted as a tidiness cap.
+//
+// 0 rows: refused (the caller re-reads the owner to say why).
+//
+// The other order, a disable, delete or role change that STARTS while this
+// statement is mid-flight, is not covered by this lock: that statement took its
+// snapshot before this key committed, so its own DELETE does not see it. It is
+// covered by the lifecycle statements (users.sql), which delete again, in a
+// second statement of the same transaction, once they hold the owner's row.
+func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createAPIKey,
 		arg.ID,
 		arg.Name,
 		arg.HashedToken,
@@ -41,8 +83,12 @@ func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) erro
 		arg.ExpiresAt,
 		arg.CreatedAt,
 		arg.CreatedBy,
+		arg.Role,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const createOAuthClient = `-- name: CreateOAuthClient :exec
@@ -219,27 +265,8 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, hashedToken string) (ApiK
 	return i, err
 }
 
-const getOAuthClientByClientID = `-- name: GetOAuthClientByClientID :one
-SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id FROM oauth_clients WHERE client_id = $1
-`
-
-func (q *Queries) GetOAuthClientByClientID(ctx context.Context, clientID string) (OauthClient, error) {
-	row := q.db.QueryRowContext(ctx, getOAuthClientByClientID, clientID)
-	var i OauthClient
-	err := row.Scan(
-		&i.ID,
-		&i.ClientID,
-		&i.HashedSecret,
-		&i.Name,
-		pq.Array(&i.Scopes),
-		&i.CreatedAt,
-		&i.UserID,
-	)
-	return i, err
-}
-
 const getOAuthClientForUpdate = `-- name: GetOAuthClientForUpdate :one
-SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id FROM oauth_clients WHERE id = $1 FOR UPDATE
+SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id, last_used_at FROM oauth_clients WHERE id = $1 FOR UPDATE
 `
 
 // The client as it is while its delete is written, for the audit entry that
@@ -256,6 +283,7 @@ func (q *Queries) GetOAuthClientForUpdate(ctx context.Context, id uuid.UUID) (Oa
 		pq.Array(&i.Scopes),
 		&i.CreatedAt,
 		&i.UserID,
+		&i.LastUsedAt,
 	)
 	return i, err
 }
@@ -274,7 +302,7 @@ func (q *Queries) GetOAuthClientNameByUser(ctx context.Context, userID uuid.UUID
 }
 
 const getOAuthClientWithUser = `-- name: GetOAuthClientWithUser :one
-SELECT oauth_clients.id, oauth_clients.client_id, oauth_clients.hashed_secret, oauth_clients.name, oauth_clients.scopes, oauth_clients.created_at, oauth_clients.user_id, users.id, users.email, users.display_name, users.role, users.password_hash, users.mfa_secret, users.mfa_enabled, users.saml_subject, users.created_at, users.updated_at, users.deleted_at, users.disabled, users.oidc_subject, users.mfa_failed_attempts, users.mfa_locked_until, users.service_account, users.email_notify_assigned, users.email_notify_activity, users.email_notify_group, users.must_change_password, users.email_notify_sla, users.theme
+SELECT oauth_clients.id, oauth_clients.client_id, oauth_clients.hashed_secret, oauth_clients.name, oauth_clients.scopes, oauth_clients.created_at, oauth_clients.user_id, oauth_clients.last_used_at, users.id, users.email, users.display_name, users.role, users.password_hash, users.mfa_secret, users.mfa_enabled, users.saml_subject, users.created_at, users.updated_at, users.deleted_at, users.disabled, users.oidc_subject, users.mfa_failed_attempts, users.mfa_locked_until, users.service_account, users.email_notify_assigned, users.email_notify_activity, users.email_notify_group, users.must_change_password, users.email_notify_sla, users.theme
 FROM oauth_clients
 JOIN users ON users.id = oauth_clients.user_id
 WHERE oauth_clients.client_id = $1
@@ -300,6 +328,7 @@ func (q *Queries) GetOAuthClientWithUser(ctx context.Context, clientID string) (
 		pq.Array(&i.OauthClient.Scopes),
 		&i.OauthClient.CreatedAt,
 		&i.OauthClient.UserID,
+		&i.OauthClient.LastUsedAt,
 		&i.User.ID,
 		&i.User.Email,
 		&i.User.DisplayName,
@@ -552,7 +581,7 @@ func (q *Queries) ListOAuthClientGroups(ctx context.Context) ([]ListOAuthClientG
 }
 
 const listOAuthClients = `-- name: ListOAuthClients :many
-SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id FROM oauth_clients ORDER BY name
+SELECT id, client_id, hashed_secret, name, scopes, created_at, user_id, last_used_at FROM oauth_clients ORDER BY name
 `
 
 func (q *Queries) ListOAuthClients(ctx context.Context) ([]OauthClient, error) {
@@ -572,6 +601,7 @@ func (q *Queries) ListOAuthClients(ctx context.Context) ([]OauthClient, error) {
 			pq.Array(&i.Scopes),
 			&i.CreatedAt,
 			&i.UserID,
+			&i.LastUsedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -775,6 +805,25 @@ func (q *Queries) SetOAuthClientSecret(ctx context.Context, arg SetOAuthClientSe
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const touchOAuthClient = `-- name: TouchOAuthClient :exec
+UPDATE oauth_clients
+SET last_used_at = clock_timestamp()
+WHERE id = $1
+  AND (last_used_at IS NULL OR last_used_at < clock_timestamp() - interval '1 minute')
+`
+
+// Stamps a client's use: a token was issued to it. Best effort at the caller; the
+// column is only there so an administrator can find an integration nobody uses.
+//
+// clock_timestamp(), not now(): now() is the start of the transaction, and one
+// clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a
+// client that polls for tokens is not a row lock a second; a minute is far
+// finer than anyone reading "last used" needs. The first use always writes.
+func (q *Queries) TouchOAuthClient(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.ExecContext(ctx, touchOAuthClient, id)
+	return err
 }
 
 const updateAPIKeyLastUsed = `-- name: UpdateAPIKeyLastUsed :exec

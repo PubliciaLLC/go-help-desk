@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"sort"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -54,11 +57,13 @@ func (failingUserBatchLookup) GetByIDs(context.Context, []uuid.UUID) ([]user.Use
 // FailUserBatchLookupForTest makes the one-query lookup of many accounts fail as
 // a database outage would, in front of the store the harness built.
 func (s *Server) FailUserBatchLookupForTest(real user.Store) {
-	s.users = user.NewService(failingUserBatchLookup{real})
+	s.users = user.NewService(failingUserBatchLookup{real}, auth.KeyCeiling)
 }
 
 // FailUserLookupForTest makes user lookups fail as a database outage would.
-func (s *Server) FailUserLookupForTest() { s.users = user.NewService(failingUserLookup{}) }
+func (s *Server) FailUserLookupForTest() {
+	s.users = user.NewService(failingUserLookup{}, auth.KeyCeiling)
+}
 
 // FailGroupLookupForTest makes group lookups fail as a database outage would,
 // injected for the reason given on FailSAMLSpendForTest.
@@ -200,4 +205,40 @@ func (s *Server) SaveAuditMaskForTest(ctx context.Context, actor uuid.UUID, raw 
 // point through the router.
 func (s *Server) RefuseSuspectedCloneForTest(w http.ResponseWriter, r *http.Request, userID, passkeyID uuid.UUID) {
 	s.refuseSuspectedClone(w, r, userID, passkeyID)
+}
+
+// RouterForTest is the router buildRouter made, for a test that walks it.
+func (s *Server) RouterForTest() chi.Routes { return s.router }
+
+// MethodNotAllowedForTest runs the router's 405 handler directly, past the
+// authentication layers that would answer first on some sub-routers.
+func (s *Server) MethodNotAllowedForTest(w http.ResponseWriter, r *http.Request) {
+	s.methodNotAllowed(w, r)
+}
+
+// RoutePolicyRow is one row of routePolicy for package server_test (the
+// H3-H5 parity matrix, which needs the database harness and so cannot live in
+// package server). Class is "public", "guest", "session" or "machine"; StepUp
+// is "none", "always" or "conditional". OAuthScopes is nil where an OAuth
+// client's role is refused and the empty non-nil slice where it needs no scope.
+type RoutePolicyRow struct {
+	Key         string // "METHOD /api/v1/path"
+	Class       string
+	KeyScopes   []string
+	OAuthScopes []string
+	StepUp      string
+}
+
+// RoutePolicyForTest returns every row of routePolicy, sorted by Key, with the
+// slices copied so a caller cannot edit the table.
+func RoutePolicyForTest() []RoutePolicyRow {
+	out := make([]RoutePolicyRow, 0, len(routePolicy))
+	for key, r := range routePolicy {
+		out = append(out, RoutePolicyRow{
+			Key: key, Class: r.class.String(), StepUp: r.stepUp.String(),
+			KeyScopes: slices.Clone(r.keyScopes), OAuthScopes: slices.Clone(r.oauthScopes),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
 }

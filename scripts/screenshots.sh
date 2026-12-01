@@ -270,7 +270,7 @@ preflight() {
   if [ -n "$(git -C "$root" status --porcelain -- backend/internal/ui/dist/index.html)" ]; then
     die "backend/internal/ui/dist/index.html has uncommitted changes. The run restores that file with git checkout, which would discard them. Commit or stash them first."
   fi
-  for f in fake-clamd.mjs fake-smtp.mjs seed.mjs capture.mjs backdate.sql; do
+  for f in fake-clamd.mjs fake-smtp.mjs mail.mjs seed.mjs capture.mjs backdate.sql; do
     [ -f "$shots/$f" ] || die "missing $shots/$f"
   done
   if [ -z "$chromium" ]; then
@@ -513,7 +513,8 @@ start_clamd() {
 
 # Plain SMTP with no password on a loopback address is the one thing the server
 # sends without TLS, so this needs no certificate. It writes each message to
-# $work/mail, which seed.mjs --extras reads.
+# $work/mail, which seed.mjs reads: the signup token from the verification mail,
+# and with --extras the guest link.
 start_smtp() {
   require_free_port "$smtp_port" "FAKE_SMTP_PORT"
   step "starting the mail stand-in on 127.0.0.1:$smtp_port"
@@ -553,6 +554,7 @@ start_server() {
     export SMTP_PORT="$smtp_port"
     export SMTP_FROM=helpdesk@example.com
     export AUTH_RATE_LIMIT_PER_MINUTE=0
+    export ACTOR_RATE_LIMIT_PER_MINUTE=0
     export GHD_ALLOW_ZERO_AUTH_THROTTLE=1
     export AUTH_THROTTLE_DELAY=0
     export LOG_LEVEL=info

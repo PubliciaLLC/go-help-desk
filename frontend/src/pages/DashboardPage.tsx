@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useInfiniteQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useAuthStore } from '@/store/auth'
-import { listStatuses, listUsers } from '@/api/admin'
+import { listStatuses, listUsersPage } from '@/api/admin'
 import { getDashboard } from '@/api/dashboard'
 import { Layout } from '@/components/Layout'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -46,9 +46,15 @@ export function DashboardPage() {
     queryFn: listStatuses,
   })
 
-  const { data: allUsers = [] } = useQuery({
-    queryKey: ['users'],
-    queryFn: () => listUsers(),
+  // GET /admin/users is paged (C-14): ask for the people who report tickets,
+  // a page at a time, and say how many there are rather than showing the first
+  // page as if it were all of them.
+  const clientPages = useInfiniteQuery({
+    queryKey: ['users', 'clients'],
+    queryFn: ({ pageParam }) => listUsersPage(pageParam, { role: 'user' }),
+    initialPageParam: 1,
+    getNextPageParam: (last, all) =>
+      all.reduce((n, p) => n + p.users.length, 0) < last.total && last.users.length > 0 ? all.length + 1 : undefined,
     enabled: isAdmin,
   })
 
@@ -62,7 +68,9 @@ export function DashboardPage() {
     refetchOnWindowFocus: true,
   })
 
-  const clients = allUsers.filter(u => u.role === 'user' && !u.disabled)
+  const clientTotal = clientPages.data?.pages[0]?.total ?? 0
+  const clientsLoaded = clientPages.data?.pages.reduce((n, p) => n + p.users.length, 0) ?? 0
+  const clients = (clientPages.data?.pages ?? []).flatMap((p) => p.users).filter(u => u.role === 'user' && !u.disabled)
 
   return (
     <Layout>
@@ -164,6 +172,16 @@ export function DashboardPage() {
                 </Link>
               ))}
             </div>
+            {clientTotal > 0 && (
+              <div className="flex items-center gap-3 text-sm text-fg-muted">
+                <span>Showing {clientsLoaded} of {clientTotal}</span>
+                {clientPages.hasNextPage && (
+                  <Button variant="outline" size="sm" onClick={() => void clientPages.fetchNextPage()} disabled={clientPages.isFetchingNextPage}>
+                    Show more clients
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

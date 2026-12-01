@@ -117,7 +117,7 @@ func TestResolveJWTSecret_AgainstRealStore_SurvivesRestart(t *testing.T) {
 	require.Equal(t, "database", source)
 
 	client := auth.OAuthClient{ID: uuid.New(), ClientID: "ci", Scopes: []string{"tickets:read"}}
-	token, err := auth.IssueAccessToken(client, first)
+	token, err := auth.IssueAccessToken(client, client.Scopes, first)
 	require.NoError(t, err)
 
 	// "Restart": a short env value is ignored and the stored key comes back.

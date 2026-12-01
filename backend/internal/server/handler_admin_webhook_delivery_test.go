@@ -122,11 +122,11 @@ func TestWebhookCreate_ResponseHasNullLastDelivery(t *testing.T) {
 	defer cleanup()
 
 	body := map[string]any{
-		"url":    "https://example.com/webhook",
+		"url":    "https://8.8.8.8/webhook",
 		"events": []string{"ticket.created"},
 	}
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", body)
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", body)
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 

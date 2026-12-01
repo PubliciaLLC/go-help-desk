@@ -26,9 +26,9 @@ func TestMCP_ListCategoriesIncludeInactiveIsForStaff(t *testing.T) {
 		key  string
 		want bool
 	}{
-		"a reporting user": {h.userKey, false},
-		"staff":            {h.apiKey, true},
-		"an admin":         {h.adminKey, true},
+		"a reporting user (session)": {h.asRequester, false},
+		"staff":                      {h.apiKey, true},
+		"an admin":                   {h.adminKey, true},
 	} {
 		t.Run(who, func(t *testing.T) {
 			c := openMCP(t, h, tc.key)

@@ -170,7 +170,7 @@ func TestMCP_ListTickets_RequesterHasNoQueues(t *testing.T) {
 	defer cleanup()
 	fx := newListFixture(t, h)
 	setAvailableRoles(t, h, `["admin","staff"]`)
-	c := mcpTransports[0].open(t, h, h.userKey)
+	c := mcpTransports[0].open(t, h, h.asRequester)
 
 	for _, scope := range []string{"mine", "assigned_to_me", "my_groups", "visible"} {
 		ids, refusal := mcpList(t, c, map[string]any{"scope": scope})

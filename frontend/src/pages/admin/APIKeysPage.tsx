@@ -13,6 +13,7 @@ import { expiryToISO, maxExpiryDate, pastLimit, DEFAULT_MAX_YEARS } from '@/lib/
 import { useAuthStore } from '@/store/auth'
 import { ExpiryCell } from '@/components/admin/ExpiryCell'
 import { TokenBanner } from '@/components/admin/TokenBanner'
+import { KeyLimits } from '@/components/admin/KeyLimits'
 import { PlusIcon, KeyIcon } from 'lucide-react'
 import type { AdminUser, APIKey } from '@/api/types'
 
@@ -170,10 +171,14 @@ export function APIKeysPage() {
               placeholder="Key name (e.g. Hermes, email-bridge)"
               value={newName}
               onChange={(e) => { setNewName(e.target.value); setCreateError('') }}
+              maxLength={100}
               className="max-w-xs"
             />
 
             <OwnerPicker value={issueFor} onChange={setIssueFor} disabled={createMutation.isPending} />
+
+            {/* Before the scopes (DESIGN, UXP-11): no scope lifts these. */}
+            <KeyLimits />
 
             <ScopePicker
               catalogue={catalogue}
@@ -194,6 +199,7 @@ export function APIKeysPage() {
               <PlusIcon className="mr-2 h-4 w-4" />
               {createMutation.isPending ? 'Creating…' : 'Create'}
             </Button>
+
           </div>
           {createError && <p role="alert" className="mt-2 text-sm text-danger-fg">{createError}</p>}
         </div>

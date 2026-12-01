@@ -97,7 +97,7 @@ func TestMeAPIKeys_AdministratorsDoNotNeedTheSetting(t *testing.T) {
 	defer cleanup()
 	cookie := h.session(t, asAdmin)
 
-	k := h.mintMine(t, cookie, "users:read", "settings:write", "tickets:read")
+	k := h.mintMine(t, cookie, "users:read", "settings:read", "tickets:read")
 
 	// It is the administrator's own key, and it works as one.
 	res := requestWithKey(t, h, k.Token, "/api/v1/admin/users")
@@ -105,20 +105,29 @@ func TestMeAPIKeys_AdministratorsDoNotNeedTheSetting(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode)
 }
 
-func TestMeAPIKeys_RequestersNeverGetKeys(t *testing.T) {
+// A requester never gets a key: they cannot make one, and the scope list is
+// not theirs. Listing and revoking are open to them since 1.3.0 so that a key
+// left from before their role changed can be seen and removed (R's route
+// split; see TestMeAPIKeys_RequesterMayListAndRevokeButNotCreate).
+func TestMeAPIKeys_RequestersNeverGetNewKeys(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	h.allowStaffKeys(t) // on, and still not for a requester
 	cookie := h.session(t, asReporter)
 
-	for _, tc := range []struct{ method, path string }{
-		{http.MethodGet, meKeys},
-		{http.MethodPost, meKeys},
-		{http.MethodDelete, meKeys + "/" + uuid.NewString()},
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodPost, meKeys, http.StatusForbidden},
+		{http.MethodGet, meKeys + "/scopes", http.StatusForbidden},
+		// Open to them, and a key that is not theirs is not found.
+		{http.MethodGet, meKeys, http.StatusOK},
+		{http.MethodDelete, meKeys + "/" + uuid.NewString(), http.StatusNotFound},
 	} {
 		res := h.doSession(t, cookie, tc.method, tc.path, map[string]any{"name": "x", "scopes": []string{"tickets:read"}})
 		b := readAll(t, res)
-		require.Equal(t, http.StatusForbidden, res.StatusCode, "%s %s: %s", tc.method, tc.path, b)
+		require.Equal(t, tc.want, res.StatusCode, "%s %s: %s", tc.method, tc.path, b)
 	}
 }
 
@@ -212,7 +221,9 @@ func TestMeAPIKeys_ScopeListIsTheCallersRole(t *testing.T) {
 		return out
 	}
 	require.ElementsMatch(t, []string{"tickets:read", "tickets:write", "groups:read", "requester_search:read"}, scopesOf(h.session(t, asStaff)))
-	require.Contains(t, scopesOf(h.session(t, asAdmin)), "settings:write")
+	admin := scopesOf(h.session(t, asAdmin))
+	require.Contains(t, admin, "settings:read")
+	require.NotContains(t, admin, "settings:write", "no route a key can reach asks for it")
 }
 
 func TestMeAPIKeys_Expiry(t *testing.T) {
@@ -480,7 +491,14 @@ func TestMe_ReportsWhetherTheCallerMayCreateKeys(t *testing.T) {
 			Can *bool `json:"can_create_api_keys"`
 		}
 		require.NoError(t, json.Unmarshal(b, &me))
-		require.NotNil(t, me.Can, "the field is always present: %s", b)
+		if w == asReporter {
+			// A requester can never have a key, so is told nothing about them
+			// (REST-AUTHZ F13).
+			require.Nil(t, me.Can, "absent for a requester: %s", b)
+			require.NotContains(t, string(b), "api_key_max_lifetime_years")
+			return false
+		}
+		require.NotNil(t, me.Can, "present for staff and administrators: %s", b)
 		return *me.Can
 	}
 	require.True(t, can(asAdmin))

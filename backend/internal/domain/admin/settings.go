@@ -26,14 +26,14 @@ const (
 	KeyGuestSubmissionEnabled = "guest_submission_enabled"
 	// Whether a guest may attach files from the web page, and how big each may
 	// be in MB (#445). Both widen what anonymous people can do, so both are
-	// session-only (AuthCriticalKeys). The first only takes effect while
+	// session-only (see settingPolicy). The first only takes effect while
 	// guest submission is on; see Service.GuestAttachmentsEnabled.
 	KeyGuestAttachmentsEnabled = "guest_attachments_enabled" // bool, default off
 	KeyGuestAttachmentMaxMB    = "guest_attachment_max_mb"   // int, 1 to 100, default 5
 	// The largest file any uploader may attach, in MB (#673): the instance-wide
 	// per-file limit that used to be a constant. 1 to 100, default 25. Unset,
 	// unreadable or out of range reads as the default; see
-	// Service.AttachmentMaxMB. It is session-only (AuthCriticalKeys) for the
+	// Service.AttachmentMaxMB. It is session-only (see settingPolicy) for the
 	// reason attachment_allowed_types is: a leaked API key must not be able to
 	// raise the limit and then upload with it. No migration: an install that
 	// never sets it reads 25, which is what it always was.
@@ -189,12 +189,11 @@ const (
 	// disposes of the old "enabled but silently doing nothing" state by making
 	// it unreachable.
 	//
-	// The keys are write-only over the API: see secretSettingKeys in
-	// handler_admin_settings.go. They are never logged, never wrapped into an
+	// The keys are write-only over the API: see SecretKeys and settingPolicy below. They are never logged, never wrapped into an
 	// error and never returned to a client. There are three of them now, which
 	// is three times the number of places that rule can be broken.
 	//
-	// All seven are session-gated: see AuthCriticalKeys. The toggles decide
+	// All seven are session-gated: see settingPolicy. The toggles decide
 	// where customers' file hashes go and the keys decide whether they go
 	// anywhere, and neither is a decision a leaked API key may make.
 	KeyAttachmentReputationVirusTotalEnabled   = "attachment_reputation_virustotal_enabled"   // bool
@@ -249,7 +248,7 @@ const (
 	// Which levels of the Category > Type > Item tree a caller who is not staff
 	// may see (#711). All three are off by default, upgraded installs included,
 	// and an absent row reads false, so no migration seeds them. Session-only
-	// (AuthCriticalKeys): turning one on publishes names to every registered
+	// (see settingPolicy): turning one on publishes names to every registered
 	// user or to the anonymous internet.
 	//
 	// The three are stored as written; what a caller actually sees is decided
@@ -346,13 +345,6 @@ const (
 	// the key being absent is exactly "this install has not been asked".
 	KeyPostUpgrade130Seen = "post_upgrade_130_seen" // bool
 )
-
-// IsServerKeptKey reports whether the server writes key itself: it is a known
-// setting row that PATCH /admin/settings refuses and the settings dump omits,
-// because the page sends the dump back on save.
-func IsServerKeptKey(key string) bool {
-	return key == KeyPasswordRehashStartedAt || key == KeyUpdateCheckResult
-}
 
 // Values of api_key_max_lifetime_years.
 const (
@@ -519,181 +511,173 @@ type SPPairStore interface {
 	SetSAMLSPPair(ctx context.Context, certPEM, keyPEM string, ifAbsent bool, e audit.Entry) (written bool, err error)
 }
 
-// KnownKeys is every setting PATCH /admin/settings accepts: each Key constant
-// above. A key outside it is refused rather than stored (#421), because a typo
-// such as "mfa_enabld" used to answer 204 and leave a row nothing reads while
-// the real setting stayed as it was. A test requires this list and the
-// constants to agree, so adding a constant without listing it fails the build.
-func KnownKeys() []string {
-	return []string{
-		KeySAMLEnabled, KeySAMLMetadataURL, KeySAMLMetadataXML, KeySAMLCertPEM, KeySAMLKeyPEM,
-		KeyOIDCEnabled, KeyOIDCIssuerURL, KeyOIDCClientID, KeyOIDCClientSecret, KeyOIDCRedirectURL,
-		KeyGuestSubmissionEnabled, KeyGuestAttachmentsEnabled, KeyGuestAttachmentMaxMB,
-		KeyGuestAttachmentMaxPerTicket, KeyGuestAttachmentUploadsPerHour,
-		KeyAttachmentMaxMB,
-		KeySLAEnabled, KeySLAAlertsEnabled, KeyMFAEnabled, KeyMFAEnforcedRoles, KeyPasskeyRequiredRoles,
-		KeyReopenWindowDays, KeyReopenTargetStatusName,
-		KeyAttachmentScanPolicy, KeyAttachmentScanAddress,
-		KeySiteName, KeySiteLogoURL, KeySiteShortName,
-		KeyClosedReopenPolicy, KeyAuditMaskRequesterNames,
-		KeyAttachmentAllowedTypes, KeyAttachmentInfectedHandling, KeyAttachmentMismatchHandling,
-		KeyAttachmentVTLookup, KeyAttachmentVTAPIKey,
-		KeyAttachmentReputationProvider, KeyAttachmentReputationAPIKey,
-		KeyAttachmentReputationVirusTotalEnabled, KeyAttachmentReputationVirusTotalKey,
-		KeyAttachmentReputationMetaDefenderEnabled, KeyAttachmentReputationMetaDefenderKey,
-		KeyAttachmentReputationPolySwarmEnabled, KeyAttachmentReputationPolySwarmKey,
-		KeyAttachmentReputationCIRCLEnabled, KeyAttachmentReputationRefresh,
-		KeyAllowedEmailDomains, KeySelfSignupEnabled, KeyOpenRegistrationEnabled,
-		KeyTicketPrefix, KeyTicketScopeEnforced, KeyAvailableQueueRoles,
-		KeyUsersShowItems, KeyGuestsShowTypes, KeyGuestsShowItems,
-		KeyAutoAssignGroupID, KeyAutoAssignUserIDs,
-		KeyStaffCanViewTicketChangeHistory, KeyAuditRetentionDays, KeyStaffCanViewFollowAudit,
-		KeyStaffCanCreateAPIKeys, KeyAPIKeyMaxLifetimeYears,
-		KeyStaffEmailAssignedOverride, KeyStaffEmailActivityOverride, KeyStaffEmailGroupOverride,
-		KeyStaffEmailSLAOverride,
-		KeyPasswordRehashGraceDays, KeyPasswordRehashStartedAt,
-		KeyUpdateCheckEnabled, KeyUpdateCheckResult, KeyPostUpgrade130Seen,
+// Writer says who may change a setting through PATCH /admin/settings.
+type Writer int
+
+const (
+	WriterSession Writer = iota + 1 // a signed-in session
+	WriterStepUp                    // a session that proved itself in the last 15 minutes
+	WriterServer                    // nobody: the server writes it (readonly_setting)
+)
+
+// Dump says what GET /admin/settings shows of a setting.
+type Dump int
+
+const (
+	DumpShown  Dump = iota + 1 // the value (choice settings: the value in force)
+	DumpFlag                   // a write-only secret: <key>_set true|false
+	DumpHidden                 // not shown
+)
+
+// SettingPolicy is the two decisions every setting needs: who may write it and
+// what the dump shows of it.
+type SettingPolicy struct {
+	Writer Writer
+	Dump   Dump
+}
+
+// settingPolicy is every setting there is (docs/DESIGN.md, API hardening ->
+// Settings). KnownKeys, IsKnownKey, IsServerKeptKey, StepUpKeys, SecretKeys and
+// the deprecated AuthCriticalKeys are read from it, and a test fails for a Key
+// constant that is not a row, so a setting cannot be added without both
+// decisions. A new setting is one line here.
+//
+// No setting is writable by a machine credential: the review of 1.3.0 found
+// nine keys a key could still change that decide who may reopen, what mail
+// staff get, what the sign-in page says and how tickets are numbered, and none
+// of them was ordinary configuration. A fourth Writer would be added the day
+// one is.
+func settingPolicy() map[string]SettingPolicy {
+	session := SettingPolicy{WriterSession, DumpShown}
+	// Changing these decides who may sign in or how, what the instance will
+	// accept and keep, or sends data to a place of the caller's choosing: a
+	// session is not enough, it must have proved itself lately.
+	stepUp := SettingPolicy{WriterStepUp, DumpShown}
+	// A secret nobody may read back: the dump says only whether one is stored.
+	secret := func(w Writer) SettingPolicy { return SettingPolicy{w, DumpFlag} }
+	// Written by the server alone, and never shown (the settings page sends the
+	// dump back on save).
+	server := SettingPolicy{WriterServer, DumpHidden}
+
+	return map[string]SettingPolicy{
+		KeySAMLEnabled: stepUp, KeySAMLMetadataURL: stepUp, KeySAMLMetadataXML: stepUp,
+		KeySAMLCertPEM: stepUp, KeySAMLKeyPEM: secret(WriterStepUp),
+		KeyOIDCEnabled: stepUp, KeyOIDCIssuerURL: stepUp, KeyOIDCClientID: stepUp,
+		KeyOIDCClientSecret: secret(WriterStepUp), KeyOIDCRedirectURL: stepUp,
+		KeyMFAEnabled: stepUp, KeyMFAEnforcedRoles: stepUp, KeyPasskeyRequiredRoles: stepUp,
+		KeyAllowedEmailDomains: stepUp, KeySelfSignupEnabled: stepUp, KeyOpenRegistrationEnabled: stepUp,
+		KeyStaffCanCreateAPIKeys: stepUp, KeyAPIKeyMaxLifetimeYears: stepUp, KeyPasswordRehashGraceDays: stepUp,
+		// Pointed at a daemon of the caller's choosing, the scanner receives
+		// every upload and answers "clean": a standing channel.
+		KeyAttachmentScanAddress: stepUp,
+		// The one setting that destroys evidence.
+		KeyAuditRetentionDays: stepUp,
+		// What the instance will accept and keep. The scanner's address is
+		// step-up because a hostile daemon answers "clean"; the policy and the
+		// two handling choices reach the same result without the daemon
+		// ("off", "wrap"), and the allowed types let an executable in. The
+		// size limit only costs disk, so it stays a session write.
+		KeyAttachmentScanPolicy: stepUp, KeyAttachmentInfectedHandling: stepUp,
+		KeyAttachmentMismatchHandling: stepUp, KeyAttachmentAllowedTypes: stepUp,
+
+		KeyPasswordRehashStartedAt: server, KeyUpdateCheckResult: server,
+		// Written by the logo upload and delete alone. It once took any https
+		// URL, which the content security policy then blocked.
+		KeySiteLogoURL: server,
+
+		KeyGuestSubmissionEnabled: session, KeyGuestAttachmentsEnabled: session, KeyGuestAttachmentMaxMB: session,
+		KeyGuestAttachmentMaxPerTicket: session, KeyGuestAttachmentUploadsPerHour: session,
+		KeyAttachmentMaxMB: session,
+		KeySLAEnabled:      session, KeySLAAlertsEnabled: session,
+		KeyReopenWindowDays: session, KeyReopenTargetStatusName: session,
+		KeySiteName: session, KeySiteShortName: session,
+		KeyClosedReopenPolicy: session, KeyAuditMaskRequesterNames: session,
+		// The two deprecated reputation settings read by nothing, still
+		// writable and (the keys) still never shown.
+		KeyAttachmentVTLookup: session, KeyAttachmentVTAPIKey: secret(WriterSession),
+		KeyAttachmentReputationProvider: session, KeyAttachmentReputationAPIKey: secret(WriterSession),
+		KeyAttachmentReputationVirusTotalEnabled: session, KeyAttachmentReputationVirusTotalKey: secret(WriterSession),
+		KeyAttachmentReputationMetaDefenderEnabled: session, KeyAttachmentReputationMetaDefenderKey: secret(WriterSession),
+		KeyAttachmentReputationPolySwarmEnabled: session, KeyAttachmentReputationPolySwarmKey: secret(WriterSession),
+		KeyAttachmentReputationCIRCLEnabled: session, KeyAttachmentReputationRefresh: session,
+		KeyTicketPrefix: session, KeyTicketScopeEnforced: session, KeyAvailableQueueRoles: session,
+		KeyUsersShowItems: session, KeyGuestsShowTypes: session, KeyGuestsShowItems: session,
+		KeyAutoAssignGroupID: session, KeyAutoAssignUserIDs: session,
+		KeyStaffCanViewTicketChangeHistory: session, KeyStaffCanViewFollowAudit: session,
+		KeyStaffEmailAssignedOverride: session, KeyStaffEmailActivityOverride: session,
+		KeyStaffEmailGroupOverride: session, KeyStaffEmailSLAOverride: session,
+		KeyUpdateCheckEnabled: session, KeyPostUpgrade130Seen: session,
 	}
+}
+
+// Policy is the row for key, and false for a key that is not a setting.
+func Policy(key string) (SettingPolicy, bool) {
+	p, ok := settingPolicy()[key]
+	return p, ok
+}
+
+// keysWhere lists, sorted, the keys whose row satisfies keep.
+func keysWhere(keep func(SettingPolicy) bool) []string {
+	var out []string
+	for k, p := range settingPolicy() {
+		if keep(p) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// KnownKeys is every setting PATCH /admin/settings accepts, sorted: the rows of
+// settingPolicy. A key outside it is refused rather than stored (#421), because
+// a typo such as "mfa_enabld" used to answer 204 and leave a row nothing reads
+// while the real setting stayed as it was.
+func KnownKeys() []string {
+	return keysWhere(func(SettingPolicy) bool { return true })
 }
 
 // IsKnownKey reports whether key is one KnownKeys lists.
 func IsKnownKey(key string) bool {
-	return slices.Contains(KnownKeys(), key)
+	_, ok := Policy(key)
+	return ok
 }
 
-// AuthCriticalKeys are the settings that decide who may authenticate and how.
+// IsServerKeptKey reports whether the server writes key itself: it is a known
+// setting row that PATCH /admin/settings refuses and the settings dump omits,
+// because the page sends the dump back on save.
+func IsServerKeptKey(key string) bool {
+	p, ok := Policy(key)
+	return ok && p.Writer == WriterServer
+}
+
+// ServerKeptKeys lists, sorted, the settings only the server writes.
+func ServerKeptKeys() []string {
+	return keysWhere(func(p SettingPolicy) bool { return p.Writer == WriterServer })
+}
+
+// StepUpKeys lists, sorted, the settings a session may change only after
+// proving itself in the last 15 minutes.
+func StepUpKeys() []string {
+	return keysWhere(func(p SettingPolicy) bool { return p.Writer == WriterStepUp })
+}
+
+// SecretKeys lists, sorted, the write-only settings: accepted on PATCH, never
+// returned, reported by the dump as "<key>_set".
+func SecretKeys() []string {
+	return keysWhere(func(p SettingPolicy) bool { return p.Dump == DumpFlag })
+}
+
+// AuthCriticalKeys lists every setting the server does not keep.
 //
-// They are grouped here rather than checked ad hoc at the handler so that a
-// setting added to this list is enforced everywhere it is read, and so the list
-// itself is reviewable. Changing any of them is a route to a session the caller
-// should not have: turning MFA off instance-wide, repointing SAML or OIDC at an
-// identity provider the caller controls, or opening registration.
+// Deprecated: before 1.3.0 this was the deny-list of settings a machine
+// credential could not change, and everything off it was writable by a key.
+// Every key that is not server-kept is session-only or step-up now, so the
+// list is derived from settingPolicy and means nothing more than that: a test
+// that asks whether a key is on it asks nothing, so assert Policy(k).Writer
+// instead. It is removed after H3-H5 merges; it stays until then so callers on
+// branches that have not merged compile.
 func AuthCriticalKeys() []string {
-	return []string{
-		KeySAMLEnabled, KeySAMLMetadataURL, KeySAMLMetadataXML, KeySAMLCertPEM, KeySAMLKeyPEM,
-		KeyOIDCEnabled, KeyOIDCIssuerURL, KeyOIDCClientID, KeyOIDCClientSecret,
-		KeyOIDCRedirectURL,
-		KeyMFAEnabled, KeyMFAEnforcedRoles, KeyPasskeyRequiredRoles,
-		KeyAllowedEmailDomains, KeySelfSignupEnabled, KeyOpenRegistrationEnabled,
-		// Who may force-reopen a closed ticket (#349). Widening it is a
-		// permission change, not configuration: a leaked API key must not be
-		// able to switch reopening on and then use it.
-		KeyClosedReopenPolicy,
-		// Loosening it shows requester names in the audit views (#362).
-		KeyAuditMaskRequesterNames,
-		// Whether anonymous people on the internet may file tickets — and,
-		// since the category catalogue stopped being anonymous, whether that
-		// catalogue is readable without a session at all (see
-		// requireSignedInOrGuestsEnabled in server.go). Every other setting
-		// of comparable weight is on this list; a leaked API key should not
-		// be able to open either exposure. See #177.
-		KeyGuestSubmissionEnabled,
-		// What those anonymous people may upload, and how much (#445). Opening
-		// it is the same kind of exposure as opening submission itself, so a
-		// leaked API key must not be able to do it and then use it.
-		KeyGuestAttachmentsEnabled, KeyGuestAttachmentMaxMB,
-		KeyGuestAttachmentMaxPerTicket, KeyGuestAttachmentUploadsPerHour,
-		// Which levels of the tree guests and registered users are shown
-		// (#711). The guest switches publish every active type and item name to
-		// anonymous visitors, and the user one widens what a requester may read
-		// and file under; a leaked API key must not be able to open any.
-		KeyUsersShowItems, KeyGuestsShowTypes, KeyGuestsShowItems,
-		// Where the virus scanner lives is a route to disabling scanning
-		// entirely: point it at a daemon that answers OK to everything and
-		// every upload passes. A leaked API key should not be able to do that,
-		// for the same reason it cannot repoint the identity provider.
-		KeyAttachmentScanAddress,
-		// And the policy, since "off" reaches the same outcome by a shorter
-		// path.
-		KeyAttachmentScanPolicy,
-		// What the instance accepts at all. A leaked API key must not be able
-		// to widen the type list and then upload what it has just allowed.
-		KeyAttachmentAllowedTypes,
-		// The per-file limit (#673). Raising it lets through files the
-		// instance used to refuse, so it is the same kind of widening as the
-		// type list, and a leaked API key must not be able to do it and then
-		// upload with it.
-		KeyAttachmentMaxMB,
-		// Whether an infected upload is refused or stored. Same reasoning as
-		// the scan policy: it decides what this instance will hold.
-		KeyAttachmentInfectedHandling,
-		// How long the audit log is kept, and who may read the field-level
-		// diff inside it.
-		//
-		// Retention is on this list because shortening it is the one setting
-		// that destroys evidence rather than merely widening access. Set it
-		// to 1 and tomorrow's sweep removes everything older than a day,
-		// including every mfa_reset and password_reset_by_admin entry — so a
-		// leaked API key that performed a credential reset could erase the
-		// record of having done it. That is the same reasoning #306 used
-		// about ResetMFA itself ("the exact action an attacker would want
-		// unrecorded"), applied to the record instead of the act.
-		//
-		// The diff toggle is a disclosure-widening setting of the same family
-		// as the attachment type list: lower stakes, same rule.
-		KeyAuditRetentionDays,
-		KeyStaffCanViewTicketChangeHistory,
-		// And the same for the follow entries (#441): a disclosure-widening
-		// toggle of the same family.
-		KeyStaffCanViewFollowAudit,
-		// Who sees tickets and who is handed them (#450, Erik 2026-10-16).
-		// Switching scope enforcement off, or pointing auto-assign at an
-		// account a key controls, widens what that account sees or is given,
-		// so a leaked key must not do it.
-		KeyTicketScopeEnforced, KeyAvailableQueueRoles, KeyAutoAssignGroupID, KeyAutoAssignUserIDs,
-		// Who may mint an API key (#450). A key is a long-lived bearer
-		// credential that acts as its owner, so widening the set of people who
-		// can hold one is a permission change, not configuration: a leaked
-		// administrator key must not be able to switch this on and then use
-		// it. Same reasoning as closed_reopen_policy above.
-		KeyStaffCanCreateAPIKeys,
-		// How long a new API key may live (#450). Raising it, or choosing
-		// Never, widens how long a stolen key stays useful, so a leaked key
-		// must not be able to do it and then mint one.
-		KeyAPIKeyMaxLifetimeYears,
-		// How long an old password hash keeps working. Pushing it out is a
-		// way to keep a weak hash alive, so it is not a call for a leaked key.
-		KeyPasswordRehashGraceDays,
-		KeyPasswordRehashStartedAt,
-		// And whether a file whose content contradicts its name is refused or
-		// stored wrapped. Same reasoning again: it decides what this instance
-		// will hold, and a leaked API key must not be able to switch an
-		// instance into accepting files it had decided to turn away.
-		KeyAttachmentMismatchHandling,
-		// The deprecated VirusTotal pair. Nothing reads them, so gating them
-		// protects nothing — they stay listed because they are still
-		// writable, and a key that used to require a session should not
-		// quietly stop requiring one on the way to being deleted.
-		KeyAttachmentVTLookup,
-		KeyAttachmentVTAPIKey,
-		// The deprecated single-provider pair, for the same reason as the
-		// attachment_vt_* one: nothing reads them, they are still writable,
-		// and a key that used to require a session should not quietly stop
-		// requiring one on the way out.
-		KeyAttachmentReputationProvider,
-		KeyAttachmentReputationAPIKey,
-		// And all seven of the per-provider settings that replaced them. A
-		// toggle decides where customers' file hashes go; a key decides
-		// whether they go anywhere. Neither is a decision a leaked API key may
-		// make, and leaving one of the seven off this list is a way to turn a
-		// provider on without a session.
-		KeyAttachmentReputationVirusTotalEnabled,
-		KeyAttachmentReputationVirusTotalKey,
-		KeyAttachmentReputationMetaDefenderEnabled,
-		KeyAttachmentReputationMetaDefenderKey,
-		KeyAttachmentReputationPolySwarmEnabled,
-		KeyAttachmentReputationPolySwarmKey,
-		KeyAttachmentReputationCIRCLEnabled,
-		// And how often they go. Stretching the interval to "never" from a
-		// leaked API key is a quiet way to freeze every verdict on the
-		// instance at whatever it said the day the key was stolen.
-		KeyAttachmentReputationRefresh,
-		// Whether this instance contacts GitHub weekly (#170). Same family as
-		// the reputation toggles: a decision about what leaves the server, so a
-		// leaked API key must not be able to make it. The wizard and the
-		// Settings page are sessions, so nothing legitimate is blocked.
-		KeyUpdateCheckEnabled,
-	}
+	return keysWhere(func(p SettingPolicy) bool { return p.Writer != WriterServer })
 }
 
 // The five values KeyAttachmentReputationRefresh takes.

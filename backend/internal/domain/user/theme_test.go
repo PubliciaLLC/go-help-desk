@@ -37,7 +37,7 @@ func TestTheme_Valid(t *testing.T) {
 func TestService_SetTheme(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeUserStore()
-	svc := user.NewService(store, user.WithBcryptCost(4))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(4))
 	id := uuid.New()
 	store.seed(user.User{ID: id, Email: "s@example.com", DisplayName: "S", Role: user.RoleStaff, Theme: user.ThemeDevice})
 
@@ -62,7 +62,7 @@ func TestService_SetTheme(t *testing.T) {
 // it, and not as "": the create answers (setup, the admin's New user form) hand
 // back the user as built, before any read of the row.
 func TestUserService_Create_StartsOnDevice(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	in := user.CreateUserInput{Email: "theme@example.com", DisplayName: "Theme", Role: user.RoleUser, Password: "secret123"}
 
 	u, err := svc.Create(context.Background(), in)

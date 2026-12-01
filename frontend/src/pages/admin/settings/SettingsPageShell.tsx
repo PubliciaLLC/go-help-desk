@@ -27,6 +27,9 @@ export function SettingsPageShell({ title, description, tabs, draft, wide, child
         <div>
           <h1 className="text-2xl font-bold text-fg">{title}</h1>
           <p className="mt-1 text-sm text-fg-faint">{description}</p>
+          <p className="mt-1 text-xs text-fg-faint">
+            Changes here need a signed-in browser session; an API key or OAuth client cannot make them.
+          </p>
         </div>
 
         {tabs && <SettingsTabs page={title} tabs={tabs} />}

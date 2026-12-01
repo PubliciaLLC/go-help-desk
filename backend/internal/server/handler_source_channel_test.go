@@ -83,9 +83,11 @@ func TestSourceChannel_EachEntryPointRecordsItsOwn(t *testing.T) {
 		{"staff API key", func() *http.Response {
 			return h.do(t, http.MethodPost, "/api/v1/tickets", h.createBody(nil))
 		}, ticket.ChannelAPI},
-		{"requester API key", func() *http.Response {
+		// A requester no longer owns a key (C-03); the requester files from the
+		// browser, which is the web channel.
+		{"requester browser session", func() *http.Response {
 			return h.doAsUser(t, http.MethodPost, "/api/v1/tickets", h.createBody(nil))
-		}, ticket.ChannelAPI},
+		}, ticket.ChannelWeb},
 		{"OAuth client", func() *http.Response {
 			return h.postBearer(t, client.Token, "/api/v1/tickets", h.createBody(nil))
 		}, ticket.ChannelAPI},
@@ -138,9 +140,6 @@ func TestSourceChannel_FollowUpRecordsItsOwnEntryPoint(t *testing.T) {
 		{"requester browser session", func(id uuid.UUID) *http.Response {
 			return h.doSession(t, h.session(t, asReporter), http.MethodPost, followUp(id), nil)
 		}, ticket.ChannelWeb},
-		{"requester API key", func(id uuid.UUID) *http.Response {
-			return h.doAsUser(t, http.MethodPost, followUp(id), nil)
-		}, ticket.ChannelAPI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			orig := raisedClosedTicket(t, h)
@@ -241,7 +240,7 @@ func TestSourceChannel_APIKeyAndOAuthClientCannotSetIt(t *testing.T) {
 			for name, do := range map[string]func() *http.Response{
 				"staff API key": func() *http.Response { return h.do(t, http.MethodPost, "/api/v1/tickets", h.createBody(extra)) },
 				"admin API key": func() *http.Response { return h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", h.createBody(extra)) },
-				"requester API key": func() *http.Response {
+				"requester session": func() *http.Response {
 					return h.doAsUser(t, http.MethodPost, "/api/v1/tickets", h.createBody(extra))
 				},
 				"OAuth client": func() *http.Response { return h.postBearer(t, client.Token, "/api/v1/tickets", h.createBody(extra)) },
@@ -252,7 +251,7 @@ func TestSourceChannel_APIKeyAndOAuthClientCannotSetIt(t *testing.T) {
 				// A requester's key that also files on behalf is refused first, as
 				// 403; either way nothing is written.
 				require.Contains(t, []int{http.StatusBadRequest, http.StatusForbidden}, res.StatusCode, "%s %q: %s", name, v, body)
-				if name != "requester API key" || !onBehalf {
+				if name != "requester session" || !onBehalf {
 					require.Equal(t, http.StatusBadRequest, res.StatusCode, "%s %q: %s", name, v, body)
 				}
 				require.Equal(t, before, ticketCount(t, h), "%s %q: a refused request writes nothing", name, v)

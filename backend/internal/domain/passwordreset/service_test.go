@@ -30,6 +30,17 @@ type fakeStore struct {
 	redeems          int
 	redeemUser       uuid.UUID
 	redeemErr        error
+
+	// dead makes IsLive say the link does not work; liveAsked counts the asks.
+	dead      bool
+	liveAsked int
+	liveHash  string
+}
+
+func (f *fakeStore) IsLive(_ context.Context, tokenHash string) (bool, error) {
+	f.liveAsked++
+	f.liveHash = tokenHash
+	return !f.dead, nil
 }
 
 func (f *fakeStore) Issue(_ context.Context, id uuid.UUID, tokenHash string, ttl time.Duration) error {
@@ -49,6 +60,8 @@ func (f *fakeStore) Redeem(_ context.Context, tokenHash, passwordHash string) (u
 type fakeUsers struct {
 	byEmail map[string]user.User
 	lookups int
+	// hashes counts the password hashes made: the bcrypt work.
+	hashes int
 }
 
 func (f *fakeUsers) GetByEmail(_ context.Context, email string) (user.User, error) {
@@ -60,7 +73,10 @@ func (f *fakeUsers) GetByEmail(_ context.Context, email string) (user.User, erro
 	return u, nil
 }
 
-func (f *fakeUsers) HashPassword(plain string) (string, error) { return "hashed:" + plain, nil }
+func (f *fakeUsers) HashPassword(plain string) (string, error) {
+	f.hashes++
+	return "hashed:" + plain, nil
+}
 
 type fakeMailer struct {
 	to, token, base string
@@ -357,4 +373,52 @@ func TestReset_TheAuditEntryIsWrittenEvenIfTheCallerHungUp(t *testing.T) {
 
 	require.NoError(t, r.svc.Reset(ctx, "tok", "a-new-long-password"))
 	require.Len(t, r.audit.entries, 1)
+}
+
+// C-05: a link that cannot work costs an anonymous caller one indexed read, not
+// a bcrypt. The password is still held to the rules first, so a refused
+// password is refused whatever the link is.
+func TestReset_UnknownTokenDoesNoBcrypt(t *testing.T) {
+	r := newRig()
+	r.store.dead = true
+
+	err := r.svc.Reset(context.Background(), "made-up", "a-fine-new-password")
+
+	require.ErrorIs(t, err, ErrTokenInvalid)
+	require.Zero(t, r.users.hashes, "an unknown link cost a password hash")
+	require.Zero(t, r.store.redeems, "an unknown link reached the redeem")
+	require.Equal(t, auth.HashToken("made-up"), r.store.liveHash)
+	require.Empty(t, r.audit.entries)
+
+	t.Run("a refused password is refused before the link is looked at", func(t *testing.T) {
+		r := newRig()
+		r.store.dead = true
+		err := r.svc.Reset(context.Background(), "made-up", "short")
+		require.ErrorIs(t, err, user.ErrPasswordTooShort)
+		require.Zero(t, r.store.liveAsked)
+	})
+}
+
+// The check ahead of the hash is an optimisation, never the decision: a live
+// link is still spent by the one statement that decides.
+func TestReset_LiveTokenStillRedeemedAtomically(t *testing.T) {
+	r := newRig()
+	id := uuid.New()
+	r.store.redeemUser = id
+
+	require.NoError(t, r.svc.Reset(context.Background(), "good-token", "a-fine-new-password"))
+
+	require.Equal(t, 1, r.users.hashes)
+	require.Equal(t, 1, r.store.redeems)
+	require.Equal(t, auth.HashToken("good-token"), r.store.redeemedHash)
+	require.Equal(t, "hashed:a-fine-new-password", r.store.redeemedPassword)
+	require.Len(t, r.audit.entries, 1)
+
+	t.Run("a link that died between the check and the redeem is still refused", func(t *testing.T) {
+		r := newRig()
+		r.store.redeemErr = ErrTokenInvalid
+		err := r.svc.Reset(context.Background(), "tok", "a-fine-new-password")
+		require.ErrorIs(t, err, ErrTokenInvalid)
+		require.Empty(t, r.audit.entries)
+	})
 }

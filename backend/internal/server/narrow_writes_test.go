@@ -33,7 +33,7 @@ func TestSetPassword_DoesNotWriteBackAnOldRole(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser))
+	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser, nil))
 	require.NoError(t, h.userSvc.SetPassword(ctx, target.ID, "a-newer-passphrase"))
 
 	stored, err := h.userSvc.GetByIDAdmin(ctx, target.ID)
@@ -58,7 +58,7 @@ func TestConfirmMFAEnrollment_DoesNotWriteBackAnOldRole(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser))
+	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser, nil))
 	enrollMFA(t, ctx, h.userSvc, target.ID)
 
 	stored, err := h.userSvc.GetByIDAdmin(ctx, target.ID)
@@ -89,7 +89,7 @@ func TestFederatedSignIn_DoesNotWriteBackAnOldRoleOrPassword(t *testing.T) {
 
 	// An administrator deals with the account: demote, then reset the
 	// password.
-	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser))
+	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser, nil))
 	require.NoError(t, h.userSvc.AdminSetPassword(ctx, target.ID, "the-reset-passphrase", nil))
 
 	// And then they sign in again through the identity provider.

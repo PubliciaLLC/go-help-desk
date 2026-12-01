@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -116,8 +117,7 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 		SortOrder   int    `json:"sort_order"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	c, err := s.categories.CreateCategoryWithDescription(r.Context(), body.Name, body.Description, body.SortOrder)
@@ -159,8 +159,7 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 		SortOrder   *int    `json:"sort_order"`
 		Active      *bool   `json:"active"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.Name != nil {
@@ -226,8 +225,7 @@ func (s *Server) handleCreateType(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 		SortOrder   int    `json:"sort_order"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	tp, err := s.categories.CreateTypeWithDescription(r.Context(), catID, body.Name, body.Description, body.SortOrder)
@@ -253,9 +251,12 @@ func (s *Server) handleUpdateType(w http.ResponseWriter, r *http.Request) {
 		Description *string `json:"description"`
 		SortOrder   *int    `json:"sort_order"`
 		Active      *bool   `json:"active"`
+		// accepted and ignored since 1.3.0: the documentation promised a
+		// category_id here is ignored (a type does not move between
+		// categories), and a client that sends the whole row back sends one.
+		CategoryID json.RawMessage `json:"category_id"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.Name != nil {
@@ -318,8 +319,7 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 		SortOrder   int    `json:"sort_order"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	it, err := s.categories.CreateItemWithDescription(r.Context(), *p.typ, body.Name, body.Description, body.SortOrder)
@@ -345,9 +345,12 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 		Description *string `json:"description"`
 		SortOrder   *int    `json:"sort_order"`
 		Active      *bool   `json:"active"`
+		// accepted and ignored since 1.3.0: the documentation promised a
+		// type_id here is ignored (an item does not move between types), and a
+		// client that sends the whole row back sends one.
+		TypeID json.RawMessage `json:"type_id"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.Name != nil {

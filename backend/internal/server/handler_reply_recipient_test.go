@@ -111,7 +111,7 @@ func TestReplyRecipient_MCPQueuesWhatRESTQueues(t *testing.T) {
 				return newTicket(t, h, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, ReporterUserID: &h.userID})
 			},
 			after: func(t *testing.T, h *harness) {
-				require.NoError(t, h.userSvc.SoftDelete(ctx, h.userID))
+				require.NoError(t, h.userSvc.SoftDelete(ctx, h.userID, nil))
 			},
 			wantTo: "",
 		},

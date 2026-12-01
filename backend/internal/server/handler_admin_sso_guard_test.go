@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,10 @@ func createOIDCAdmin(t *testing.T, oh *oidcHarness, email, subject string) []*ht
 		Email:         email,
 		EmailVerified: true,
 		Name:          "OIDC Admin",
+		// The provider says the person just authenticated, as a real one does:
+		// the SSO keys now ask for a fresh proof (C-02), and a session with none
+		// would be told to confirm it is them before the guard under test runs.
+		AuthTime: time.Now(),
 	})
 	require.Equal(t, http.StatusSeeOther, resp.StatusCode, "OIDC login for the seeded admin must succeed")
 	return resp.Cookies()
@@ -52,7 +57,7 @@ func TestSaveOIDCConfig_RefusesWhenItWouldOrphanTheInstance(t *testing.T) {
 	// Demote the seeded local admin so the OIDC-only admin above becomes the
 	// LAST active administrator — otherwise this is #300's recoverable case
 	// (see the warning test below), not its orphaning one.
-	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff))
+	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 
 	sess := &session{h: oh.harness, jar: cookies}
 	res, body := sess.send(t, http.MethodPut, "/api/v1/admin/oidc", map[string]any{
@@ -141,7 +146,7 @@ func TestSaveOIDCConfig_RefusesEnabledButIncompleteConfig(t *testing.T) {
 	ctx := context.Background()
 
 	cookies := createOIDCAdmin(t, oh, "sole-oidc-admin-incomplete@test.local", "sole-oidc-admin-incomplete-sub")
-	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff))
+	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 
 	sess := &session{h: oh.harness, jar: cookies}
 	res, body := sess.send(t, http.MethodPut, "/api/v1/admin/oidc", map[string]any{
@@ -194,7 +199,7 @@ func TestSaveOIDCConfig_RefusesWhenCandidateFailsToBuildEvenIfOldProviderIsLive(
 	ctx := context.Background()
 
 	cookies := createOIDCAdmin(t, oh, "sole-oidc-admin-stale-live@test.local", "sole-oidc-admin-stale-live-sub")
-	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff))
+	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 
 	// oh's own working fake IdP (from newOIDCHarness's setup) is still loaded
 	// live in this process. This candidate points somewhere that will not
@@ -330,7 +335,7 @@ func TestUpdateSettings_RefusesNullOIDCEnabled(t *testing.T) {
 	ctx := context.Background()
 
 	cookies := createOIDCAdmin(t, oh, "sole-oidc-admin-null@test.local", "sole-oidc-admin-null-sub")
-	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff))
+	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 
 	sess := &session{h: oh.harness, jar: cookies}
 	res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings",
@@ -660,9 +665,10 @@ func TestSaveOIDCConfig_WarnsEvenWhenFieldsLookComplete(t *testing.T) {
 //
 // PATCH /admin/settings reaches every one of these same keys through
 // handleUpdateSettings/ssoSettingsWarning rather than the two dedicated PUT
-// endpoints above, and AuthCriticalKeys() only blocks MACHINE credentials
-// from touching them (see TestMachineCredential_CannotRepointTheIdentityProvider
-// in handler_me_machine_test.go) — a signed-in human session reaches this
+// endpoints above, and the settings table only refuses a MACHINE credential
+// these keys, and asks a session for a fresh proof (see
+// TestMachineCredential_CannotRepointTheIdentityProvider in
+// handler_me_machine_test.go) — a signed-in human session reaches this
 // route exactly as freely as the dedicated ones. Before #300's own review
 // found this, that made it a complete, unconditional bypass of the guard
 // above: a caller could set oidc_enabled to false, or blank any SAML field,
@@ -677,7 +683,7 @@ func TestUpdateSettings_RefusesWhenItWouldOrphanTheInstance(t *testing.T) {
 	ctx := context.Background()
 
 	cookies := createOIDCAdmin(t, oh, "sole-oidc-admin-settings@test.local", "sole-oidc-admin-settings-sub")
-	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff))
+	require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 
 	sess := &session{h: oh.harness, jar: cookies}
 	res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings",

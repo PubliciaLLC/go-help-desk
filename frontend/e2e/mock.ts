@@ -17,6 +17,12 @@ export const ME_STAFF = {
   updated_at: '2026-01-01T00:00:00Z',
   // #676: the setting is off by default (admins only), so Available is not listed.
   can_use_available_queue: false,
+  // 1.3.0 step-up: what GET /me tells a session. A staff member's keys are
+  // creatable only while an administrator allows it; this install does not.
+  reauth_methods: ['password'],
+  needs_backup_factor: false,
+  can_create_api_keys: false,
+  api_key_max_lifetime_years: 2,
 }
 
 export const ME_REPORTER = {
@@ -28,6 +34,10 @@ export const ME_REPORTER = {
   theme: 'device',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+  // A requester's /me carries the ways to confirm it is them, and neither key
+  // field (REST-AUTHZ F13): requesters never create keys.
+  reauth_methods: ['password'],
+  needs_backup_factor: false,
 }
 
 export const ME_ADMIN = {
@@ -40,6 +50,10 @@ export const ME_ADMIN = {
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
   can_use_available_queue: true,
+  reauth_methods: ['password'],
+  needs_backup_factor: false,
+  can_create_api_keys: true,
+  api_key_max_lifetime_years: 2,
 }
 
 export const STATUSES = [
@@ -477,6 +491,8 @@ export async function mockApi(
     '/api/v1/staff': ASSIGNABLE_STAFF,
     '/api/v1/groups': [],
     '/api/v1/admin/users': [],
+    // Which settings ask for a fresh proof when saved (1.3.0); the lock icon.
+    '/api/v1/admin/settings/policy': { step_up: ['mfa_enabled', 'audit_retention_days'], server_kept: ['site_logo_url'] },
     ...(opts.warnings ? { '/api/v1/admin/security-warnings': opts.warnings } : {}),
     // An install the post-upgrade wizard has already been through. Without it
     // an administrator opening the dashboard is sent to /after-upgrade, which
@@ -684,11 +700,11 @@ export async function mockAdminApi(
       },
     ],
     '/api/v1/admin/oauth-clients': [
-      { id: 'oc-1', client_id: d, name: n, scopes: ['tickets:read'], created_at: '2026-09-20T10:05:00Z', groups: [{ id: 'grp-1', name: n }] },
+      { id: 'oc-1', client_id: d, name: n, scopes: ['tickets:read'], created_at: '2026-09-20T10:05:00Z', last_used_at: '2026-10-01T09:00:00Z', groups: [{ id: 'grp-1', name: n }] },
     ],
     '/api/v1/admin/webhooks': [
       {
-        id: 'wh-1', url: u, events: ['ticket.created'], enabled: true, created_at: '2026-09-20T10:05:00Z',
+        id: 'wh-1', url: u, url_masked: 'https://x.example.com/…', events: ['ticket.created'], enabled: true, created_at: '2026-09-20T10:05:00Z',
         payload_format: 'raw', filter: { category_ids: ['cat-1'], priorities: ['high'], group_ids: ['grp-1'], invert: false },
         last_delivery: { at: '2026-09-20T10:05:00Z', status: 500, error: 'http_status' },
       },
@@ -715,7 +731,17 @@ export async function mockAdminApi(
     '/api/v1/groups': [group],
   }
   await page.route('**/api/v1/**', async (route) => {
-    const path = new URL(route.request().url()).pathname
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    if (route.request().method() === 'GET' && path === '/api/v1/admin/users') {
+      // The list is paged (C-14): the server answers one kind of account when
+      // asked for a role, with the number of matches in X-Total-Count, which
+      // the add-member picker, the Roles page and By Client read.
+      const role = url.searchParams.get('role')
+      const rows = (byPath[path] as { role: string }[]).filter((u) => !role || u.role === role)
+      await route.fulfill({ json: rows, headers: { 'X-Total-Count': String(rows.length) } })
+      return
+    }
     if (route.request().method() === 'GET' && path in byPath) {
       await route.fulfill({ json: byPath[path] })
       return

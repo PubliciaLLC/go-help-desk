@@ -74,5 +74,6 @@ func TestPasskeyRequiredRoles_UnsetReadsEmpty(t *testing.T) {
 
 func TestPasskeyRequiredRoles_IsAuthCriticalAndKnown(t *testing.T) {
 	require.True(t, admin.IsKnownKey(admin.KeyPasskeyRequiredRoles))
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyPasskeyRequiredRoles)
+	p, _ := admin.Policy(admin.KeyPasskeyRequiredRoles)
+	require.Equal(t, admin.WriterStepUp, p.Writer)
 }

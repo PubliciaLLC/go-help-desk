@@ -32,8 +32,9 @@ import (
 // and after this change there is no sanitiser to call.
 
 // uploadLogo posts a file to the logo endpoint as the administrator.
-// The logo route is not session-gated — it is not in AuthCriticalKeys — so the
-// admin API key reaches it, which is what an existing integration would use.
+// The logo route is session only since 1.3.0 (C-04: the upload writes
+// site_logo_url, which the server keeps), so this uploads as the
+// administrator's session; TestIconRoutes_RefuseKeys pins the key's refusal.
 func uploadLogo(t *testing.T, h *harness, filename string, content []byte) *http.Response {
 	t.Helper()
 	body := &bytes.Buffer{}
@@ -46,7 +47,7 @@ func uploadLogo(t *testing.T, h *harness, filename string, content []byte) *http
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/settings/logo", body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("Authorization", "ApiKey "+h.adminKey)
+	req.Header.Set("Cookie", h.session(t, asAdmin))
 	rec := httptest.NewRecorder()
 	h.srv.ServeHTTP(rec, req)
 	return rec.Result()

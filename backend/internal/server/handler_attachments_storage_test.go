@@ -104,7 +104,7 @@ func TestAttachmentStorage_UnwritableRefusesRequesterUploads(t *testing.T) {
 
 	// The reporter's own key on their own ticket: authorised, so only the
 	// storage can be what refuses it.
-	requireUnavailable(t, uploadAttachmentAs(t, h, h.userKey, tk.ID.String(), "shot.txt", []byte("log")))
+	requireUnavailable(t, uploadAttachmentAs(t, h, h.asRequester, tk.ID.String(), "shot.txt", []byte("log")))
 }
 
 func TestAttachmentStorage_UnwritableRefusesGuestUploads(t *testing.T) {

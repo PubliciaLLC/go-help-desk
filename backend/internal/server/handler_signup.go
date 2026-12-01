@@ -1,13 +1,14 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 
-	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/registration"
 )
@@ -49,12 +50,14 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 
 	var body struct {
 		Email string `json:"email"`
-		// No password (#360) and no display name (#374): both are chosen on
-		// the verification page. Either sent here by an older client is
-		// ignored.
+		// accepted and ignored since 1.3.0: no password (#360) and no display
+		// name (#374) are taken here, both are chosen on the verification
+		// page. An older client still sends them, and the documentation
+		// promises they are ignored, so they are declared rather than refused.
+		Password    json.RawMessage `json:"password"`
+		DisplayName json.RawMessage `json:"display_name"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -103,12 +106,17 @@ func signupAccepted(w http.ResponseWriter) {
 // password is typed. The token is the only key, and whoever holds it was
 // mailed exactly this address.
 func (s *Server) handleLookupVerification(w http.ResponseWriter, r *http.Request) {
-	tokenID, err := uuid.Parse(r.URL.Query().Get("token"))
-	if err != nil {
+	// The same budget as the POST and the other anonymous routes, per address:
+	// the token is the only key, so a guess is worth counting.
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+authmw.ClientAddr(r)) {
+		return
+	}
+	token := r.URL.Query().Get("token")
+	if !validLinkToken(token) {
 		Error(w, http.StatusUnprocessableEntity, "token_invalid", "invalid verification token")
 		return
 	}
-	pr, err := s.registration.Lookup(r.Context(), tokenID)
+	pr, err := s.registration.Lookup(r.Context(), token)
 	if isVerificationVerdict(err) {
 		verificationRefused(w, err)
 		return
@@ -118,6 +126,25 @@ func (s *Server) handleLookupVerification(w http.ResponseWriter, r *http.Request
 		return
 	}
 	JSON(w, http.StatusOK, map[string]string{"email": pr.Email})
+}
+
+// validLinkToken is the shape of a link's token: 64 hex characters (a link
+// mailed since 1.3.0) or a UUID (one mailed before). Anything else cannot be a
+// link, and is refused before a lookup.
+func validLinkToken(t string) bool {
+	if _, err := uuid.Parse(t); err == nil {
+		return true
+	}
+	if len(t) != 64 {
+		return false
+	}
+	for i := 0; i < len(t); i++ {
+		c := t[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 // isVerificationVerdict reports whether err is a verdict on the link: unknown,
@@ -143,23 +170,24 @@ func verificationRefused(w http.ResponseWriter, err error) {
 // POST /api/v1/auth/verify-email — exchange a token, and the display name and
 // password the account will have, for an active session.
 func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+authmw.ClientAddr(r)) {
+		return
+	}
 	var body struct {
 		Token       string `json:"token"`
 		DisplayName string `json:"display_name"`
 		Password    string `json:"password"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
-	tokenID, err := uuid.Parse(body.Token)
-	if err != nil {
+	if !validLinkToken(body.Token) {
 		Error(w, http.StatusUnprocessableEntity, "token_invalid", "invalid verification token")
 		return
 	}
 
-	u, err := s.registration.Verify(r.Context(), tokenID, body.DisplayName, body.Password)
+	u, err := s.registration.Verify(r.Context(), body.Token, body.DisplayName, body.Password)
 	if err != nil {
 		if errors.Is(err, registration.ErrDisplayNameRequired) {
 			Error(w, http.StatusBadRequest, "display_name_required", err.Error())
@@ -191,15 +219,18 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		PasskeysUsable:  s.passkeysAvailable(),
 	})
 
+	now := time.Now()
 	sd := auth.SessionData{
 		UserID:      u.ID,
 		Role:        u.Role,
 		MFAPassed:   owed.Passed(),
 		PasskeyOwed: owed.PasskeyOwed(),
 		PasskeyHeld: owed.PasskeyHeld(),
+		// The person has just chosen the password, so this is a proof (C-02).
+		ProvedAt: now,
 	}
 	if !sd.MFAPassed {
-		sd.PendingUntil = auth.PendingDeadline(time.Now(), true)
+		sd.PendingUntil = auth.PendingDeadline(now, true)
 	}
 
 	if err := s.writeSession(w, r, sd); err != nil {

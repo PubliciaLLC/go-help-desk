@@ -32,7 +32,7 @@ func storedCost(t *testing.T, store *fakeUserStore, id uuid.UUID) int {
 func TestVerifyPassword_RehashesLowCostHashOnSuccess(t *testing.T) {
 	store := newFakeUserStore()
 	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
-	svc := user.NewService(store, user.WithBcryptCost(6))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6))
 
 	_, err := svc.VerifyPassword(context.Background(), u.Email, "correct horse")
 	require.NoError(t, err)
@@ -48,7 +48,7 @@ func TestVerifyPassword_NoRehashOnWrongPasswordOrCurrentCost(t *testing.T) {
 	store := newFakeUserStore()
 	low := seedWithCost(t, store, "low@example.com", "correct horse", 4)
 	cur := seedWithCost(t, store, "cur@example.com", "correct horse", 6)
-	svc := user.NewService(store, user.WithBcryptCost(6))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6))
 
 	_, err := svc.VerifyPassword(context.Background(), low.Email, "wrong")
 	require.Error(t, err)
@@ -67,7 +67,7 @@ func TestVerifyPassword_RehashDoesNotClobberConcurrentPasswordChange(t *testing.
 	newHash, err := bcrypt.GenerateFromPassword([]byte("changed meanwhile"), 4)
 	require.NoError(t, err)
 
-	svc := user.NewService(store, user.WithBcryptCost(6))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6))
 	// The compare hook runs after the sign-in's read and before its write:
 	// change the password in that gap.
 	user.SetCompareHook(svc, func(hash, plain []byte) error {
@@ -87,7 +87,7 @@ func TestVerifyPassword_RehashFailureDoesNotFailSignIn(t *testing.T) {
 	store := newFakeUserStore()
 	store.errRehash = errors.New("database down")
 	u := seedWithCost(t, store, "fail@example.com", "correct horse", 4)
-	svc := user.NewService(store, user.WithBcryptCost(6))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6))
 
 	got, err := svc.VerifyPassword(context.Background(), u.Email, "correct horse")
 	require.NoError(t, err)
@@ -101,7 +101,7 @@ func TestVerifyPassword_RehashFailureDoesNotFailSignIn(t *testing.T) {
 func TestVerifyPassword_RehashContextIsDetached(t *testing.T) {
 	store := newFakeUserStore()
 	u := seedWithCost(t, store, "cancel@example.com", "correct horse", 4)
-	svc := user.NewService(store, user.WithBcryptCost(6))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -130,7 +130,7 @@ func TestVerifyPassword_EveryFailurePathSpendsTheSameWork(t *testing.T) {
 	store.seed(user.User{ID: uuid.New(), Email: "sso@example.com", DisplayName: "SSO", Role: user.RoleUser, OIDCSubject: "sub-1"})
 	store.seed(user.User{ID: uuid.New(), Email: "bad@example.com", DisplayName: "Bad", Role: user.RoleUser, PasswordHash: "not-a-bcrypt-hash"})
 
-	svc := user.NewService(store, user.WithBcryptCost(target))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(target))
 	var work int
 	user.SetCompareHook(svc, func(hash, plain []byte) error {
 		// A hash bcrypt cannot read is refused before any key expansion, so
@@ -165,7 +165,7 @@ func TestVerifyPassword_EveryFailurePathSpendsTheSameWork(t *testing.T) {
 func TestVerifyPassword_NoPasswordAccountRefusesTheDummyPassword(t *testing.T) {
 	store := newFakeUserStore()
 	store.seed(user.User{ID: uuid.New(), Email: "sso@example.com", DisplayName: "SSO", Role: user.RoleUser, OIDCSubject: "sub-1"})
-	svc := user.NewService(store, user.WithBcryptCost(4))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(4))
 
 	got, err := svc.VerifyPassword(context.Background(), "sso@example.com", user.DummyPassword)
 	require.Error(t, err)

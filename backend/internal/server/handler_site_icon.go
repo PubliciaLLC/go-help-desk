@@ -546,8 +546,7 @@ func (s *Server) handleUpdateSiteIcon(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Background json.RawMessage `json:"background"`
 	}
-	if err := DecodeJSON(r, &in); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid request body")
+	if !decodeJSON(w, r, &in) {
 		return
 	}
 	var sent string

@@ -16,7 +16,7 @@ func TestAccessToken_CarriesTheSecretVersion(t *testing.T) {
 	require.NoError(t, err)
 	c := auth.OAuthClient{ID: uuid.New(), ClientID: "c1", HashedSecret: hashed, Scopes: []string{"tickets:read"}}
 
-	tok, err := auth.IssueAccessToken(c, "jwt-secret")
+	tok, err := auth.IssueAccessToken(c, c.Scopes, "jwt-secret")
 	require.NoError(t, err)
 	claims, err := auth.VerifyAccessToken(tok, "jwt-secret")
 	require.NoError(t, err)

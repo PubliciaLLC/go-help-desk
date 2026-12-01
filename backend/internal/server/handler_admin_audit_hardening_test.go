@@ -126,7 +126,8 @@ func plantAuditEntryBefore(t *testing.T, h *harness, entityType string, entityID
 }
 
 // The settings this PR adds are refused to a machine credential, which is the
-// whole point of putting them on AuthCriticalKeys: shortening retention
+// whole point of keeping them off the machine-writable side of the settings
+// table: shortening retention
 // destroys evidence, and a leaked API key that performed a credential reset
 // must not be able to erase the record of it.
 func TestAuditSettings_RefusedToAMachineCredential(t *testing.T) {

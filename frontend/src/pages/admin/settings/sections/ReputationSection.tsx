@@ -22,7 +22,7 @@ import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
  * obliged to fill and then goes looking for a fault when the feature works
  * without it.
  *
- * Every key here is write-only over the API — they are in secretSettingKeys
+ * Every key here is write-only over the API — they are in `admin.SecretKeys`
  * beside the OIDC client secret — so the dump returns `<setting>_set`, a
  * boolean saying only whether something is stored, and never the key itself.
  */

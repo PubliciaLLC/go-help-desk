@@ -184,12 +184,14 @@ func TestRecheckReputation_ACustomerCannotSpendTheAllowance(t *testing.T) {
 	})
 	rig.setKey(t, "vt-key")
 
-	// Their own ticket, so nothing but the role is in the way.
+	// Their own ticket, so nothing but the role is in the way. h.asRequester
+	// is the requester's session (authorize), not a key: a key is refused by
+	// the route's DenyMachineCredentials before the role is asked.
 	tk := rig.ticketFor(t, h.userID)
 	attID := rig.attach(t, tk, "sample.exe.zip")
 	rig.seed(t, cleanRecheckVerdict(), 30*recheckDay)
 
-	res, body := rig.recheck(t, h.userKey, tk, attID)
+	res, body := rig.recheck(t, h.asRequester, tk, attID)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "%s", body)
 	require.Equal(t, int64(0), rig.hits.Load())
 }
@@ -391,21 +393,33 @@ func (r *recheckRig) quarantined(t *testing.T, name string) (uuid.UUID, uuid.UUI
 	return tk, r.attach(t, tk, name)
 }
 
-func (r *recheckRig) recheck(t *testing.T, apiKey string, ticketID, attID uuid.UUID) (*http.Response, []byte) {
+func (r *recheckRig) recheck(t *testing.T, credential string, ticketID, attID uuid.UUID) (*http.Response, []byte) {
 	t.Helper()
-	return r.recheckProvider(t, apiKey, ticketID, attID, "")
+	return r.recheckProvider(t, credential, ticketID, attID, "")
 }
 
 // recheckProvider names one provider's Check again control, or every enabled
 // one when provider is empty.
-func (r *recheckRig) recheckProvider(t *testing.T, apiKey string, ticketID, attID uuid.UUID, provider string) (*http.Response, []byte) {
+//
+// credential is a name for harness.authorize, not always a key: h.asRequester
+// is the requester's session, and h.apiKey, the staff key, is sent as the staff
+// member's session instead, because a key is refused here since 1.3.0.
+func (r *recheckRig) recheckProvider(t *testing.T, credential string, ticketID, attID uuid.UUID, provider string) (*http.Response, []byte) {
 	t.Helper()
 	url := "/api/v1/tickets/" + ticketID.String() + "/attachments/" + attID.String() + "/reputation"
 	if provider != "" {
 		url += "?provider=" + provider
 	}
 	req := httptest.NewRequest(http.MethodPost, url, nil)
-	req.Header.Set("Authorization", "ApiKey "+apiKey)
+	if credential == r.h.apiKey {
+		// A re-check spends the operator's provider allowance, so since 1.3.0
+		// it is a person's act and a key is refused (C-18, route_rules_test.go
+		// pins that). The tests that mean "staff asks" ask as the staff
+		// member's session.
+		req.Header.Set("Cookie", r.h.session(t, asStaff))
+	} else {
+		r.h.authorize(t, req, credential)
+	}
 	rr := httptest.NewRecorder()
 	r.srv.ServeHTTP(rr, req)
 
@@ -418,7 +432,7 @@ func (r *recheckRig) list(t *testing.T, apiKey string, ticketID uuid.UUID) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/v1/tickets/"+ticketID.String()+"/attachments", nil)
-	req.Header.Set("Authorization", "ApiKey "+apiKey)
+	r.h.authorize(t, req, apiKey)
 	rr := httptest.NewRecorder()
 	r.srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code)

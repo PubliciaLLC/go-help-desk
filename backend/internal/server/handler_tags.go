@@ -18,8 +18,7 @@ func (s *Server) handleAdminCreateTag(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if strings.TrimSpace(body.Name) == "" {
@@ -117,8 +116,7 @@ func (s *Server) handleAddTicketTag(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "invalid_body", err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -128,7 +126,7 @@ func (s *Server) handleAddTicketTag(w http.ResponseWriter, r *http.Request) {
 			Error(w, http.StatusForbidden, "tag_deleted", err.Error())
 			return
 		}
-		Error(w, http.StatusInternalServerError, "add_failed", err.Error())
+		handleError(w, err)
 		return
 	}
 	JSON(w, http.StatusCreated, t)

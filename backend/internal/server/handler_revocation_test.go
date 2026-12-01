@@ -53,7 +53,7 @@ func TestDeletedOAuthClient_TokenStopsWorking(t *testing.T) {
 	}
 	require.NotEmpty(t, id, "created client should be listed")
 
-	resp = h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+id, nil)
+	resp = h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+id, nil)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 	// The token is still cryptographically valid and unexpired. It must not work.
@@ -91,7 +91,7 @@ func TestDisabledUser_SessionWrittenBeforeDisable_DoesNotAuthenticate(t *testing
 
 	// Disable the user WITHOUT going through the handler, so no DeleteForUser
 	// runs — exactly what the race leaves behind.
-	require.NoError(t, h.userSvc.Disable(context.Background(), h.staffID))
+	require.NoError(t, h.userSvc.Disable(context.Background(), h.staffID, nil))
 
 	require.Equal(t, http.StatusUnauthorized,
 		h.doWithCookie(t, cookie, "/api/v1/tickets").StatusCode,

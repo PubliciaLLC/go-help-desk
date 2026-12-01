@@ -50,7 +50,7 @@ func splitShell(index []byte) *shellIndex {
 }
 
 // NewSPAHandler serves the built frontend, with the same security headers
-// every other response carries.
+// every other response carries (HSTS, when baseURL is https, included).
 //
 // The headers are applied here rather than left to the caller because this
 // handler is mounted on the bare ServeMux, outside the chi chain that sets
@@ -66,12 +66,12 @@ func splitShell(index []byte) *shellIndex {
 // request (Server.ShellHead); it begins and ends with the markers. The page is
 // then served as no-cache HTML: the icon can change at any moment, and a shell
 // that came from a cache would name the old one.
-func NewSPAHandler(fsys fs.FS, head func(context.Context) string) http.Handler {
+func NewSPAHandler(fsys fs.FS, head func(context.Context) string, baseURL string) http.Handler {
 	s := &SPAHandler{fs: fsys, root: http.FileServer(http.FS(fsys)), head: head}
 	if b, err := fs.ReadFile(fsys, "index.html"); err == nil && head != nil {
 		s.index = splitShell(b)
 	}
-	return securityHeaders(s)
+	return securityHeaders(baseURL)(s)
 }
 
 func (s *SPAHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -191,7 +191,7 @@ func TestGuestAttachmentsSetting_AreSessionOnly(t *testing.T) {
 		b := readAll(t, res)
 		require.Equal(t, http.StatusForbidden, res.StatusCode, c.key)
 		require.Equal(t, "session_required", errCode(t, b), c.key)
-		require.True(t, slices.Contains(admin.AuthCriticalKeys(), c.key), c.key)
+		requireWriter(t, admin.WriterSession, c.key)
 		require.True(t, slices.Contains(admin.KnownKeys(), c.key), c.key)
 	}
 }

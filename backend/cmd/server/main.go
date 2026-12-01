@@ -33,6 +33,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/replyindex"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/reputationstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/siteiconstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/slastore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/tagstore"
@@ -259,7 +260,7 @@ func run() error {
 	// adminSvc supplies the deadline after which an old password hash is
 	// refused at sign-in (#453).
 	adminSvc := admin.NewService(aStore)
-	userSvc := user.NewService(uStore, user.WithAuditStore(auStore), user.WithPasswordExpiry(adminSvc))
+	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithAuditStore(auStore), user.WithPasswordExpiry(adminSvc))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
 	tagSvc := tag.NewService(tagStore)
@@ -493,6 +494,7 @@ func run() error {
 		server.WithSiteIcons(siteiconstore.NewWithDB(sqlDB)),
 		server.WithWebhookRedeliverer(webhookDisp),
 		server.WithPasswordReset(passwordResetSvc),
+		server.WithSetupStore(setupstore.New(q, sqlDB)),
 	)
 
 	srv.InitSAML(ctx)
@@ -523,7 +525,7 @@ func run() error {
 	mux.Handle("/mcp/", mcpHandler) // /mcp/ (Streamable HTTP alias), /mcp/sse, /mcp/message
 	mux.Handle("/api/", srv)
 	mux.Handle("/health", srv)
-	mux.Handle("/", server.NewSPAHandler(ui.FS(), srv.ShellHead))
+	mux.Handle("/", server.NewSPAHandler(ui.FS(), srv.ShellHead, cfg.BaseURL))
 
 	// Expired rows stop authenticating the moment they expire — GetSession
 	// filters on expires_at — so this is housekeeping, not a security control.
@@ -697,10 +699,8 @@ func run() error {
 		adminSvc.AuditRetentionDays, auStore.DeleteOlderThan)
 
 	httpSrv := &http.Server{
-		Addr: fmt.Sprintf(":%d", cfg.HTTPPort),
-		// Wraps everything, including the SPA: the orphaned pre-rename cookie
-		// should be cleared on whatever request the browser makes first.
-		Handler:      authmw.ExpireLegacySession(auth.SecureCookies(cfg.BaseURL), mux),
+		Addr:         fmt.Sprintf(":%d", cfg.HTTPPort),
+		Handler:      mux,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  120 * time.Second,
@@ -715,12 +715,28 @@ func run() error {
 		shutdownDone <- httpSrv.Shutdown(shutdownCtx)
 	}()
 
+	// The origin guard locks out an install whose BASE_URL is not the address
+	// people type, and nothing in the application can fix that, so the log says
+	// what it accepts (DESIGN: API hardening -> One request policy).
+	emitOriginLine(slog.Default(), srv.AcceptedOrigin(), cfg.BaseURL)
+
 	slog.Info("go-help-desk listening", "port", cfg.HTTPPort)
 	if err := httpSrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}
 
 	return <-shutdownDone
+}
+
+// emitOriginLine says at startup which origin browser requests are accepted
+// from, or that BASE_URL has none. Separated from run() so the text can be
+// tested without a config or a database.
+func emitOriginLine(log *slog.Logger, accepted, baseURL string) {
+	if accepted != "" {
+		log.Info("browser requests are accepted only from " + accepted + " (BASE_URL); requests from any other origin are refused")
+		return
+	}
+	log.Warn("BASE_URL has no usable origin: every request that carries an Origin header is refused", "base_url", baseURL)
 }
 
 // emitScanWarning says whether this instance is scanning attachments, and on

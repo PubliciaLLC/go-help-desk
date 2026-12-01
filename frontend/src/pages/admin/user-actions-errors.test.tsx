@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
@@ -90,6 +90,11 @@ describe('when the server refuses an account action', () => {
 
     const button = await screen.findByRole('button', { name: 'Disable' })
     await userEvent.click(button)
+    // Disabling a person asks first (1.3.0: it deletes their API keys).
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Disable' })
+    await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false))
+    await userEvent.click(confirm)
 
     await waitFor(() => {
       const alerts = Array.from(document.querySelectorAll('[role="alert"]')).map(

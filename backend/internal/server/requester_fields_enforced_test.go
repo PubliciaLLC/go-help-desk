@@ -297,7 +297,7 @@ func TestRequesterResponses_MCP(t *testing.T) {
 	require.Len(t, args, len(calls), "this test has arguments for a tool mcp.TicketTools no longer lists")
 	for _, tr := range mcpTransports {
 		t.Run(tr.name, func(t *testing.T) {
-			c := tr.open(t, h, h.userKey)
+			c := tr.open(t, h, h.asRequester)
 			sawTicket := false
 			for _, tc := range calls {
 				raw := c.call(t, tc.tool, tc.args)

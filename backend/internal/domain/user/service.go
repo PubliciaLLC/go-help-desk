@@ -29,6 +29,9 @@ const ProductionBcryptCost = 12
 type Service struct {
 	store Store
 
+	// ceiling is the scopes a role's keys may hold; see KeyCeiling.
+	ceiling KeyCeiling
+
 	// hashCost is the bcrypt cost for password hashing. Always
 	// ProductionBcryptCost in production; see WithBcryptCost.
 	hashCost int
@@ -58,9 +61,24 @@ type Service struct {
 	log *slog.Logger
 }
 
-// NewService returns a Service backed by the given Store.
-func NewService(store Store, opts ...Option) *Service {
-	s := &Service{store: store, hashCost: ProductionBcryptCost, compare: bcrypt.CompareHashAndPassword, log: slog.Default()}
+// KeyCeiling is the scopes an API key owned by a role may hold: what the role
+// could have been issued, as the strings an api_keys row stores. nil or empty
+// means the role holds no key at all (a requester).
+//
+// It is a function handed to NewService because this package cannot import
+// auth, which owns the table (auth.KeyCeiling) and imports this one.
+type KeyCeiling func(Role) []string
+
+// NewService returns a Service backed by the given Store. ceiling is required:
+// SetRole deletes every key of the account that holds a scope outside it, so a
+// service without one would either delete every key at every role change or
+// delete none and call itself safe, and neither is a thing to discover in
+// production.
+func NewService(store Store, ceiling KeyCeiling, opts ...Option) *Service {
+	if ceiling == nil {
+		panic("user.NewService: a key ceiling is required")
+	}
+	s := &Service{store: store, ceiling: ceiling, hashCost: ProductionBcryptCost, compare: bcrypt.CompareHashAndPassword, log: slog.Default()}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -373,11 +391,19 @@ func (s *Service) refusalFor(ctx context.Context, id uuid.UUID) error {
 	return ErrLastAdmin
 }
 
-func (s *Service) SetRole(ctx context.Context, id uuid.UUID, role Role) error {
+// SetRole changes an account's role, and in the same statement deletes every
+// key of the account that holds a scope the new role may not (all of them for a
+// requester), so a demotion cannot leave a credential the person could no
+// longer have been given. actorID is who asked, nil for no signed-in person; the
+// store writes the api_keys_revoked audit entry in the same transaction.
+func (s *Service) SetRole(ctx context.Context, id uuid.UUID, role Role, actorID *uuid.UUID) error {
 	if !role.Valid() {
 		return fmt.Errorf("%w: invalid role", ErrValidation)
 	}
-	applied, err := s.store.SetRoleUnlessLastAdmin(ctx, id, string(role))
+	// Never nil, whatever the ceiling returns: an empty array in the statement
+	// means "no key survives", and a NULL one is not an array at all.
+	keep := append([]string{}, s.ceiling(role)...)
+	applied, _, err := s.store.SetRoleUnlessLastAdmin(ctx, id, string(role), keep, actorID)
 	if err != nil {
 		return err
 	}
@@ -787,6 +813,15 @@ var (
 	// ErrUserDisabled is returned when the matched account may not authenticate.
 	ErrUserDisabled = errors.New("user account is disabled")
 
+	// ErrRoleChanged is returned by the API key insert when the owner's role is
+	// no longer the one the key's scopes were checked against: a role change
+	// landed between the check and the insert. It is also what a refused insert
+	// is told when nothing it can see explains the refusal any more (the owner
+	// was disabled for the insert and enabled again before the owner was read
+	// back): the account changed under the request. The caller asks again and is
+	// judged against the account as it is now.
+	ErrRoleChanged = errors.New("the account changed while the key was being created")
+
 	// ErrAccountLinkRefused is returned when an external identity asks to adopt
 	// an existing local account that must not be handed over.
 	ErrAccountLinkRefused = errors.New("refusing to link external identity to an existing account")
@@ -898,6 +933,13 @@ func (s *Service) UpsertFederatedUser(
 		displayName,
 		allowedDomains,
 	)
+}
+
+// GetBySAMLSubject returns the live account bound to a SAML NameID, or
+// ErrNotFound. Like GetByOIDCSubject it reads nothing else, so a caller can ask
+// who a sign-in would be before UpsertSAMLUser provisions or updates anything.
+func (s *Service) GetBySAMLSubject(ctx context.Context, subject string) (User, error) {
+	return s.store.GetBySAMLSubject(ctx, strings.TrimSpace(subject))
 }
 
 // GetByOIDCSubject returns the live account bound to an OIDC subject, or
@@ -1280,9 +1322,11 @@ func (s *Service) List(ctx context.Context, limit, offset int) ([]User, error) {
 	return s.store.List(ctx, limit, offset)
 }
 
-// SoftDelete marks a user as deleted without removing their data.
-func (s *Service) SoftDelete(ctx context.Context, id uuid.UUID) error {
-	applied, err := s.store.SoftDeleteUnlessLastAdmin(ctx, id)
+// SoftDelete marks a user as deleted without removing their data, and deletes
+// their API keys in the same statement. actorID is who asked, nil for no
+// signed-in person.
+func (s *Service) SoftDelete(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
+	applied, _, err := s.store.SoftDeleteUnlessLastAdmin(ctx, id, actorID)
 	if err != nil {
 		return err
 	}
@@ -1343,11 +1387,6 @@ func (s *Service) LookupRequesterByID(ctx context.Context, id uuid.UUID) (User, 
 	return s.store.LookupRequesterByID(ctx, id)
 }
 
-// ListAdmin returns all users including disabled ones.
-func (s *Service) ListAdmin(ctx context.Context, limit, offset int) ([]User, error) {
-	return s.store.ListAdmin(ctx, limit, offset)
-}
-
 // ListActiveAdmins returns every administrator who is neither disabled nor
 // soft-deleted. See StrandedAdmins.
 func (s *Service) ListActiveAdmins(ctx context.Context) ([]User, error) {
@@ -1355,10 +1394,12 @@ func (s *Service) ListActiveAdmins(ctx context.Context) ([]User, error) {
 }
 
 // Disable marks a user account as disabled without deleting it, unless it is
-// the last active administrator. See SetRole for why the guard is in the
-// statement rather than in front of it.
-func (s *Service) Disable(ctx context.Context, id uuid.UUID) error {
-	applied, err := s.store.DisableUnlessLastAdmin(ctx, id)
+// the last active administrator, and deletes its API keys in the same
+// statement: Enable restores the account, never the keys. See the comment above
+// refusalFor for why the guard is in the statement rather than in front of it.
+// actorID is who asked, nil for no signed-in person.
+func (s *Service) Disable(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
+	applied, _, err := s.store.DisableUnlessLastAdmin(ctx, id, actorID)
 	if err != nil {
 		return err
 	}

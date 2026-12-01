@@ -42,8 +42,12 @@ type Querier interface {
 	// WHICH rule refused them. This one is what binds.
 	AdoptUserByOIDCSubject(ctx context.Context, arg AdoptUserByOIDCSubjectParams) (uuid.UUID, error)
 	AnyAttachmentExists(ctx context.Context) (bool, error)
+	AnyCategoryExists(ctx context.Context) (bool, error)
 	// ── Usage ─────────────────────────────────────────────────────────────────────
 	AnyCustomFieldValue(ctx context.Context, fieldDefID uuid.UUID) (bool, error)
+	// Every row, disabled and deleted accounts included: setup never reopens (see
+	// CountAllUsers).
+	AnyUserExists(ctx context.Context) (bool, error)
 	// Which level of a classification being NEWLY picked is archived: 'category',
 	// 'type', 'item', or '' when none is. Highest level first, so a ticket aimed at
 	// an archived category is told about the category, not the type under it.
@@ -143,6 +147,8 @@ type Querier interface {
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
 	// prior failed attempts once the user authenticates successfully.
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
+	// Every key the account holds, expired ones included: what the cap counts.
+	CountAPIKeysByUser(ctx context.Context, userID uuid.UUID) (int64, error)
 	// Every row, including disabled and soft-deleted accounts.
 	//
 	// This is what gates /setup, and the filtered count above is why it had to
@@ -242,7 +248,29 @@ type Querier interface {
 	// by TOTP, and it is a count rather than an EXISTS because the same question
 	// is asked when deciding whether removing one leaves the account with none.
 	CountWebAuthnCredentialsForUser(ctx context.Context, userID uuid.UUID) (int64, error)
-	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) error
+	// The owner must still be able to hold a key, and still be who the caller
+	// checked the scopes against, when the key is written: the owner's row is read
+	// FOR SHARE, which waits for a concurrent disable, delete or role change (each
+	// an UPDATE of that row) and then sees its result, so a key cannot slip in
+	// beside the statement that deleted the others.
+	//
+	//   * role = $9 is the role the scopes were checked against (WithinRole). A
+	//     demotion that lands between that check and this insert leaves a key the
+	//     new role could not have been issued; the caller is told the role changed
+	//     and asks again.
+	//   * NOT service_account: a service user (an OAuth client's identity) has its
+	//     own credential and never holds a key.
+	//   * At most 25 keys per account (C-13), expired ones included; the count can
+	//     be passed by creates at the same instant, accepted as a tidiness cap.
+	//
+	// 0 rows: refused (the caller re-reads the owner to say why).
+	//
+	// The other order, a disable, delete or role change that STARTS while this
+	// statement is mid-flight, is not covered by this lock: that statement took its
+	// snapshot before this key committed, so its own DELETE does not see it. It is
+	// covered by the lifecycle statements (users.sql), which delete again, in a
+	// second statement of the same transaction, once they hold the owner's row.
+	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error)
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
 	CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error
 	CreateCannedResponse(ctx context.Context, arg CreateCannedResponseParams) (CannedResponse, error)
@@ -398,7 +426,32 @@ type Querier interface {
 	DeleteWebhookDeliveries(ctx context.Context, webhookID uuid.UUID) error
 	DisableUser(ctx context.Context, id uuid.UUID) error
 	// Disables a user, refusing if that would leave the instance with no active
-	// administrator. Returns the id when it applied, nothing when it did not.
+	// administrator. Returns the id and how many keys went when it applied,
+	// nothing when it did not.
+	//
+	// Keys (1.3.0 hardening, C-03): every key of the account is deleted with it.
+	// Re-enabling an account is "this person may sign in again", not "and every
+	// credential they had is good again": keys are cheap to re-issue and dangerous
+	// to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin below, and for
+	// SetUserRoleUnlessLastAdmin where the new role may not hold the key.
+	//
+	// In two steps, which the store (userstore.guardedWrite) runs in ONE
+	// transaction:
+	//   1. This statement. The data-modifying CTE shares the statement's snapshot
+	//      and runs whether or not it is referenced, so the account cannot change
+	//      without the keys it can see going too, and a refusal (no row from upd)
+	//      deletes nothing. It also holds the account's row until commit.
+	//   2. A DELETE of the same keys, run only when step 1 applied (DeleteAllAPIKeysForUser,
+	//      RevokeAPIKeysOutsideScopes), in a statement of its own. A key whose
+	//      create was mid-flight when this statement began is not in step 1's
+	//      snapshot; step 2 starts after step 1 has the row, so after that create
+	//      has committed (it held the row FOR SHARE, which step 1's UPDATE waited
+	//      for), and sees it. Without step 2 that key would outlive the account's
+	//      disable and be revived by the next enable.
+	// The counts of both go to the audit entry, written in the same transaction.
+	// Later changes that must go with a disable, a delete or a role change (a
+	// user's OAuth connections, once they exist) are added to these three
+	// statements as CTEs beside revoked, each adding its count to the final SELECT.
 	//
 	// Count and write in one statement, locking every active administrator row
 	// first. Counting in Go and then writing was two statements with nothing
@@ -443,7 +496,7 @@ type Querier interface {
 	// deadlock. When the second one unblocks, Postgres re-checks the locked rows
 	// against the WHERE, so a row the first request just demoted is no longer
 	// counted.
-	DisableUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	DisableUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (DisableUserUnlessLastAdminRow, error)
 	// Whether any row holds this address, INCLUDING a deleted one.
 	//
 	// GetUserByEmail hides deleted rows, which is right for logging in and wrong
@@ -529,7 +582,6 @@ type Querier interface {
 	// record gets one back, so the new clock resumes where the last one ran.
 	GetLatestSupersededSLARecord(ctx context.Context, ticketID uuid.UUID) (SlaRecord, error)
 	GetMFALock(ctx context.Context, id uuid.UUID) (GetMFALockRow, error)
-	GetOAuthClientByClientID(ctx context.Context, clientID string) (OauthClient, error)
 	// The client as it is while its delete is written, for the audit entry that
 	// says what was removed. FOR UPDATE so a concurrent delete waits, and the entry
 	// cannot describe a client the other delete already took.
@@ -543,10 +595,14 @@ type Querier interface {
 	// comes back for the caller to judge.
 	GetOAuthClientWithUser(ctx context.Context, clientID string) (GetOAuthClientWithUserRow, error)
 	// The send-time read for a queued verification email (#348): the row is read
-	// when the mail goes out, so the token and address are the current ones and
-	// the token is never copied into the outbox.
+	// when the mail goes out, so the address is the current one and no token is
+	// ever copied into the outbox.
 	GetPendingRegistrationByID(ctx context.Context, id uuid.UUID) (PendingRegistration, error)
-	GetPendingRegistrationByToken(ctx context.Context, token uuid.UUID) (PendingRegistration, error)
+	// The legacy lookup, for a link mailed before 1.3.0 (its UUID). Only a row with
+	// no hash: a hashed row's link is the hash.
+	// DELETE AFTER 2027-01-31 with the token column.
+	GetPendingRegistrationByToken(ctx context.Context, token uuid.NullUUID) (PendingRegistration, error)
+	GetPendingRegistrationByTokenHash(ctx context.Context, tokenHash sql.NullString) (PendingRegistration, error)
 	// The names behind a ticket's classification and holder, for a Slack or Teams
 	// ticket.created message: one statement, one round trip, whatever is set. A
 	// NULL id, a row that is gone and a deleted account all read as '' and the
@@ -1009,7 +1065,6 @@ type Querier interface {
 	ListTicketsFiltered(ctx context.Context, arg ListTicketsFilteredParams) ([]ListTicketsFilteredRow, error)
 	ListTypes(ctx context.Context, arg ListTypesParams) ([]Type, error)
 	ListUsers(ctx context.Context, arg ListUsersParams) ([]User, error)
-	ListUsersAdmin(ctx context.Context, arg ListUsersAdminParams) ([]User, error)
 	// Everything this person has registered, newest last so the list reads in the
 	// order they added them.
 	ListWebAuthnCredentialsByUser(ctx context.Context, userID uuid.UUID) ([]WebauthnCredential, error)
@@ -1050,6 +1105,10 @@ type Querier interface {
 	// Locks the row (if any) so the audit entry's "before" is the row this
 	// transaction then replaces. Taken after LockEmailTemplateName.
 	LockEmailTemplateOverride(ctx context.Context, name string) (EmailTemplateOverride, error)
+	// Serialises first-run setup (C-16). A transaction-scoped advisory lock: the
+	// second of two requests at the same moment waits here until the first commits,
+	// then finds a user and answers 409. Released at commit or rollback.
+	LockFirstRunSetup(ctx context.Context) error
 	// Locks the group row so nothing can be assigned to it until the transaction
 	// ends. A ticket's assignee_group_id takes a share lock on the group it names,
 	// and this conflicts with that. Without it a ticket assigned between
@@ -1089,6 +1148,19 @@ type Querier interface {
 	// earlier entry marks nothing. attempts is left alone: a drop is not an attempt.
 	MarkWebhookDeliveryDropped(ctx context.Context, arg MarkWebhookDeliveryDroppedParams) error
 	NextTicketSeq(ctx context.Context) (int64, error)
+	// Whether there is an unexpired link for this hash, without spending it: the
+	// check Reset makes before it pays for a bcrypt hash, so an anonymous caller
+	// with a made-up link costs one indexed read (C-05).
+	//
+	// It speaks for the LINK and only the link: the hash and the deadline, the two
+	// conditions RedeemPasswordResetToken's first CTE puts on it. Not the account.
+	// A link for an account that was disabled, deleted or left without a password
+	// must still reach Redeem, which spends it whether or not the account can take
+	// the change; judging the account here would leave that link in the table, to
+	// work again if the account came back inside its 30 minutes. Redeem still
+	// decides, atomically; this only lets a link that cannot work at all stop
+	// early.
+	PasswordResetTokenIsLive(ctx context.Context, tokenHash string) (bool, error)
 	// Keeps the newest keep_n deliveries of one hook (#448).
 	PruneWebhookDeliveries(ctx context.Context, arg PruneWebhookDeliveriesParams) error
 	// A signed-in administrator vouching for a hook a key made: clears the link.
@@ -1115,7 +1187,9 @@ type Querier interface {
 	//
 	// The link is deleted whether or not the account can take the change, so a
 	// link for an account that was disabled or deleted after the mail went out is
-	// spent and does nothing. No row back means the link did not work for any
+	// spent and does nothing. That holds through Reset too: its IsLive check
+	// (PasswordResetTokenIsLive) looks at the link alone, so such a link reaches
+	// this statement and is spent here. No row back means the link did not work for any
 	// reason: unknown, used, replaced, expired, or an account that cannot have its
 	// password set. The caller does not tell those apart.
 	//
@@ -1219,6 +1293,11 @@ type Querier interface {
 	RestoreTag(ctx context.Context, id uuid.UUID) (int64, error)
 	RestoreUser(ctx context.Context, id uuid.UUID) error
 	RetryNotification(ctx context.Context, arg RetryNotificationParams) error
+	// Step 2 of SetUserRoleUnlessLastAdmin: the keys of the account that hold a
+	// scope outside keep_scopes (all of them when it is empty), as that statement's
+	// own CTE deletes them, but with the snapshot of a statement that starts after
+	// the account's row is held. See DisableUserUnlessLastAdmin. Returns how many.
+	RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIKeysOutsideScopesParams) (int64, error)
 	// Replaces a row's event. The webhook dispatcher clears the content of a row
 	// whose delivery has finally failed, so it does not sit for the 30 days failed
 	// rows are kept (#448).
@@ -1251,8 +1330,7 @@ type Querier interface {
 	// The paged admin list (#449). role = '' means any role; q is already
 	// LIKE-escaped by the caller (backslash is the escape character), and an empty
 	// q matches everyone. id breaks created_at ties so a page boundary never
-	// repeats or drops an account. ListUsersAdmin, above, is the unpaged list and
-	// is left alone.
+	// repeats or drops an account.
 	SearchUsersAdmin(ctx context.Context, arg SearchUsersAdminParams) ([]User, error)
 	// First enrolment only: adopts the secret if, and only if, the account still
 	// has no TOTP when the row is written (#338). The handler's "no factor yet"
@@ -1266,6 +1344,10 @@ type Querier interface {
 	// Replaces the client's secret hash (#622). The caller holds the row's lock
 	// (GetOAuthClientForUpdate), so the entry it writes describes this write.
 	SetOAuthClientSecret(ctx context.Context, arg SetOAuthClientSecretParams) (int64, error)
+	// Makes the hash the registration's one live link, at the moment the mail is
+	// about to be sent. No row back: the registration is gone or expired, and
+	// nothing is mailed.
+	SetPendingRegistrationTokenHash(ctx context.Context, arg SetPendingRegistrationTokenHashParams) (int64, error)
 	// Addressed by the RECORD's id, not the ticket's (#623). The caller read that
 	// record, computed its elapsed time from its clock and its targets from its
 	// policy, and the reading means nothing on any other record. A re-match
@@ -1379,7 +1461,20 @@ type Querier interface {
 	// operation from renaming somebody: it revokes sessions, it is refused to
 	// machine credentials, and it is the one that can leave an instance with no
 	// administrator.
-	SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (uuid.UUID, error)
+	//
+	// Keys (1.3.0 hardening, C-03): every key of the account whose scopes are not
+	// all in keep_scopes is deleted in this statement, and every key when
+	// keep_scopes is empty (the requester role). keep_scopes is what the NEW role
+	// may hold (auth.KeyCeiling), so a promotion deletes nothing of a key whose
+	// scopes are all in the vocabulary. A key holding a scope string the ceiling
+	// does not list at all (a retired or unknown one, such as a legacy `*`) goes on
+	// ANY role change, a promotion included: it is outside every ceiling. A key
+	// with no scopes holds nothing outside any list and stays: it is refused on
+	// every route already, and the creation form never makes one.
+	//
+	// Step 2 of the pair described at DisableUserUnlessLastAdmin is
+	// RevokeAPIKeysOutsideScopes, with the same keep_scopes.
+	SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error)
 	// The person's own appearance choice (#709): light, dark or device.
 	// Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
 	// row from an earlier read. updated_at is left alone; the account did not change.
@@ -1392,7 +1487,7 @@ type Querier interface {
 	//
 	// Never a service user (#420): it goes when its OAuth client does, in
 	// DeleteOAuthClient. Deleting it alone would leave the client listed and dead.
-	SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (SoftDeleteUserUnlessLastAdminRow, error)
 	// One row affected: this is the cookie's first use. Zero: it was spent before.
 	// ON CONFLICT rather than SELECT-then-INSERT, so that two concurrent requests
 	// carrying the same cookie cannot both see "not spent" (#337).
@@ -1481,6 +1576,14 @@ type Querier interface {
 	// First use stamps the row. Separate from the lookup so a read of the ticket
 	// is not also a write on the hot path when the column is already set.
 	TouchGuestAccessToken(ctx context.Context, tokenHash string) error
+	// Stamps a client's use: a token was issued to it. Best effort at the caller; the
+	// column is only there so an administrator can find an integration nobody uses.
+	//
+	// clock_timestamp(), not now(): now() is the start of the transaction, and one
+	// clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a
+	// client that polls for tokens is not a row lock a second; a minute is far
+	// finer than anyone reading "last used" needs. The first use always writes.
+	TouchOAuthClient(ctx context.Context, id uuid.UUID) error
 	// Records a successful assertion: the counter the authenticator reported, and
 	// when it was last used.
 	//
@@ -1532,6 +1635,9 @@ type Querier interface {
 	UpdateTicket(ctx context.Context, arg UpdateTicketParams) error
 	UpdateTicketCTI(ctx context.Context, arg UpdateTicketCTIParams) error
 	UpdateType(ctx context.Context, arg UpdateTypeParams) error
+	// Writes role among the rest and deletes no API key (C-03): a role change goes
+	// through SetUserRoleUnlessLastAdmin, which does. The same holds for
+	// SoftDeleteUser and DisableUser below.
 	UpdateUser(ctx context.Context, arg UpdateUserParams) error
 	// The parts of a user an administrator edits: the address and the name.
 	//
@@ -1587,6 +1693,10 @@ type Querier interface {
 	// No password (#360) and no display name (#374): both are chosen at
 	// verification, so a second signup for the same address can only re-issue
 	// the link, never choose anything the account will get.
+	//
+	// No token either (C-17): the link's token is made when the mail is sent
+	// (SetPendingRegistrationTokenHash). A repeat signup clears both columns, so
+	// the older link, legacy or hashed, stops working at once.
 	UpsertPendingRegistration(ctx context.Context, arg UpsertPendingRegistrationParams) (PendingRegistration, error)
 	// The lifetime is a duration in seconds, not a timestamp, so that expires_at is
 	// computed by the database — from clock_timestamp(), not now().

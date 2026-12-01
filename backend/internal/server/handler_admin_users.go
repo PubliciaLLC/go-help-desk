@@ -39,13 +39,14 @@ type adminUserSummary struct {
 	// ServiceAccount: the identity an OAuth client acts as. Listed here so an
 	// administrator can rename it, give it groups and switch it off, and
 	// badged "Service" because it can never sign in.
+	//
+	// No appearance choice (#709) is shown here: it is the person's own, no
+	// administrator route writes it, and an administrator has no use for it
+	// (B-01, TestAdminUserView_HasNoTheme). GET /me carries it.
 	ServiceAccount bool      `json:"service_account"`
 	MFAEnabled     bool      `json:"mfa_enabled"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
-	// Theme is the person's own appearance choice (#709), shown read-only: no
-	// administrator route writes it.
-	Theme user.Theme `json:"theme"`
 }
 
 // adminUserDetail extends the summary with group memberships.
@@ -102,41 +103,34 @@ func toAdminSummary(u user.User) adminUserSummary {
 		MFAEnabled:     u.MFAEnabled,
 		CreatedAt:      u.CreatedAt,
 		UpdatedAt:      u.UpdatedAt,
-		Theme:          u.Theme,
 	}
 }
 
-// Paged mode of GET /admin/users (#449), switched on by ?page= and by nothing
-// else. The list used to ignore every query parameter and answer with the
-// newest 200 accounts, and the frontend sent limit and offset anyway, so
-// honouring those (or q, or role) for a client that never asked for a page
-// would change what it gets. A new parameter name cannot have been sent by an
-// old client.
+// GET /admin/users is always paged (#449, C-14).
+//
+// It began as the newest 200 accounts in one call, ignoring every query
+// parameter, and paging came in behind ?page= so that a client that never asked
+// for it saw what it always saw. A key holding users:read could then read 200
+// addresses in one request, so since 1.3.0 a request without page is page 1 at
+// the default per_page, with X-Total-Count, and reads nothing else from the
+// query: limit, offset, q and role did nothing before and still do nothing. A
+// client that wants more asks for later pages, or for per_page up to 200.
 const (
 	usersDefaultPerPage = 50
 	usersMaxPerPage     = 200
 )
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Has("page") {
-		s.handleListUsersPaged(w, r)
-		return
+	if !r.URL.Query().Has("page") {
+		r = r.Clone(r.Context())
+		r.URL.RawQuery = "page=1"
 	}
-	users, err := s.users.ListAdmin(r.Context(), 200, 0)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	out := make([]adminUserSummary, len(users))
-	for i, u := range users {
-		out[i] = toAdminSummary(u)
-	}
-	JSON(w, http.StatusOK, out)
+	s.handleListUsersPaged(w, r)
 }
 
-// handleListUsersPaged answers a bare array, like the unpaged list, with the
-// number of matches in X-Total-Count so a client can show "n of N". A page past
-// the end is an empty array, not an error.
+// handleListUsersPaged answers a bare array with the number of matches in
+// X-Total-Count so a client can show "n of N". A page past the end is an empty
+// array, not an error.
 func (s *Server) handleListUsersPaged(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
@@ -201,8 +195,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Role        string `json:"role"`
 		Password    string `json:"password"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	var actorID *uuid.UUID
@@ -281,8 +274,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		Disabled    *bool   `json:"disabled"`
 		ResetMFA    bool    `json:"reset_mfa"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -324,7 +316,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	emailUnchanged := body.Email != nil && strings.TrimSpace(*body.Email) == target.Email
+	emailUnchanged := body.Email != nil && strings.EqualFold(strings.TrimSpace(*body.Email), target.Email)
 	if emailErr != nil && !emailUnchanged {
 		handleError(w, emailErr)
 		return
@@ -415,13 +407,27 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A fresh proof for what changes who can sign in as this account or how
+	// (C-02): a new role or address, an MFA reset, re-enabling. Not for a
+	// rename and not for disabling, which only ever removes access. Asked last
+	// of the refusals and before the first write, so a body that mixes a rename
+	// with a role change does neither, and the request is never half done and
+	// answered twice. The route has already refused a machine credential;
+	// RecentAuthOrRefuse refuses one too, so this does not rest on it.
+	roleChanges := body.Role != nil && user.Role(*body.Role) != target.Role
+	reEnables := body.Disabled != nil && !*body.Disabled && target.Disabled
+	if (roleChanges || (body.Email != nil && !emailUnchanged) || body.ResetMFA || reEnables) &&
+		!authmw.RecentAuthOrRefuse(w, r, time.Now) {
+		return
+	}
+
 	// Disable/enable toggle (processed before any profile update).
 	if body.Disabled != nil {
 		if *body.Disabled {
 			// Disable refuses the last active administrator itself — the
 			// check and the write are one statement, because asking first
 			// and writing second lost the race to two parallel requests.
-			if err := s.users.Disable(r.Context(), id); err != nil {
+			if err := s.users.Disable(r.Context(), id, actorIDOf(r)); err != nil {
 				handleError(w, err)
 				return
 			}
@@ -431,7 +437,11 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 				handleError(w, err)
 				return
 			}
-		} else {
+		} else if reEnables {
+			// Only what the proof check above was made for. Enable ran for any
+			// disabled:false before, so a body that asked for nothing (the
+			// account read as enabled) could still undo a disable that landed
+			// between that read and this write, with no proof.
 			if err := s.users.Enable(r.Context(), id); err != nil {
 				handleError(w, err)
 				return
@@ -499,9 +509,14 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		// goes through the statement that checks and writes together. Folding
 		// it into the general update would put the guard back in front of the
 		// write, which is where it lost.
-		roleChanged := body.Role != nil && user.Role(*body.Role) != originalRole
+		//
+		// And only when the row the proof check was made on said the role
+		// changes too (roleChanges): the second read can differ from the
+		// first when another request lands between them, and a role written
+		// because THIS read differed is a role nobody was asked to prove.
+		roleChanged := roleChanges && user.Role(*body.Role) != originalRole
 		if roleChanged {
-			if err := s.users.SetRole(r.Context(), id, user.Role(*body.Role)); err != nil {
+			if err := s.users.SetRole(r.Context(), id, user.Role(*body.Role), actorIDOf(r)); err != nil {
 				handleError(w, err)
 				return
 			}
@@ -580,8 +595,7 @@ func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request
 		// being fixed. Someone resetting because a credential leaked ticks it.
 		RevokeAPIKeys bool `json:"revoke_api_keys"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// The body is decoded and checked before the account is looked at (#419).
@@ -701,7 +715,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	// SoftDelete refuses the last active administrator itself: setup does not
 	// reopen, so the instance would be left with no way in at all.
-	if err := s.users.SoftDelete(r.Context(), id); err != nil {
+	if err := s.users.SoftDelete(r.Context(), id, actorIDOf(r)); err != nil {
 		handleError(w, err)
 		return
 	}

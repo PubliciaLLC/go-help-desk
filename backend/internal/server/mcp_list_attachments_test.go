@@ -118,7 +118,7 @@ func TestMCPListAttachments_FollowsTicketVisibility(t *testing.T) {
 	theirs := ticketFor(t, h, "Staff's own", h.staffID)
 	addAttachmentRow(t, h, theirs.ID, "secret.zip", &virus, nil)
 
-	c := mcpTransports[0].open(t, h, h.userKey)
+	c := mcpTransports[0].open(t, h, h.asRequester)
 
 	text, isErr := mcpToolText(t, c.call(t, "list_attachments", map[string]any{"ticket_id": mine.ID.String()}))
 	require.False(t, isErr, text)

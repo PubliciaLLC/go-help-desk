@@ -29,6 +29,7 @@ export function AuditLogSettingsSection({ draft }: { draft: SettingsDraft }) {
       </SettingRow>
       <SettingRow
         label="Retention"
+        settingKey="audit_retention_days"
         description="How many days an audit entry is kept before it is permanently deleted. Zero keeps everything forever, which is the default and what every release before 1.3.0 did. Applies to every entry system-wide — ticket changes, account changes, everything the audit log records."
       >
         <div className="flex items-center gap-2">

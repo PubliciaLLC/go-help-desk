@@ -13,7 +13,7 @@ import (
 // statement that spends the link can write it. It must hash the way every other
 // path does: at the service's cost.
 func TestHashPassword_HashesAtTheServicesCost(t *testing.T) {
-	svc := user.NewService(newFakeUserStore(), user.WithBcryptCost(7))
+	svc := user.NewService(newFakeUserStore(), testCeiling, user.WithBcryptCost(7))
 
 	hash, err := svc.HashPassword("a-long-enough-password")
 
@@ -26,7 +26,7 @@ func TestHashPassword_HashesAtTheServicesCost(t *testing.T) {
 
 // A password bcrypt cannot take is an error, not a truncated hash.
 func TestHashPassword_RefusesWhatBcryptRefuses(t *testing.T) {
-	svc := user.NewService(newFakeUserStore(), user.WithBcryptCost(6))
+	svc := user.NewService(newFakeUserStore(), testCeiling, user.WithBcryptCost(6))
 	_, err := svc.HashPassword(string(make([]byte, user.MaxPasswordLength+1)))
 	require.Error(t, err)
 }

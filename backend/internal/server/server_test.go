@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
+	"github.com/lib/pq"
 	"github.com/pquerna/otp/totp"
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
@@ -30,6 +31,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ratelimitstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/registrationstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/siteiconstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/slastore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/tagstore"
@@ -73,18 +75,32 @@ func allScopes() []string {
 	for i, s := range all {
 		out[i] = s.String()
 	}
-	// users:write is no longer offered (keys can't write users), but a key
-	// stored before that still holds it, and the harness key stands for the
-	// most privileged one there is. The routes it would have opened refuse it.
-	return append(out, "users:write")
+	// users:write and settings:write are no longer offered (keys can't write
+	// users, and no route a key reaches asks for settings:write), but a key
+	// stored before that still holds them, and the harness key stands for the
+	// most privileged one there is. The routes they would have opened refuse it.
+	return append(out, "users:write", "settings:write")
 }
 
 // harness is a test server wired against a real (rolled-back) DB transaction.
 type harness struct {
-	srv             *server.Server
-	apiKey          string // raw token for the seeded staff user
-	adminKey        string // raw token for the seeded admin user
-	userKey         string // raw token for the seeded reporting (RoleUser) user
+	cfg      *config.Config
+	srv      *server.Server
+	apiKey   string // raw token for the seeded staff user
+	adminKey string // raw token for the seeded admin user
+	// userKeyRow is the raw token of an API key row for the seeded reporting
+	// (RoleUser) user. It opens nothing (C-03: a requester owns no working key)
+	// and is sent as a key by exactly one test,
+	// TestAPIKeyAuth_RequesterKeyIsRefusedByTheServer. A test that wants "the
+	// requester" uses asRequester, which is a session, not this.
+	userKeyRow string
+	// asRequester is the credential name for "the seeded requester, signed in
+	// by session": pass it wherever a helper takes a key (authorize, openMCP,
+	// uploadAttachmentAs, ...) and the request carries a cookie session for the
+	// requester instead of an Authorization header. Not a secret and not a key;
+	// a requester's machine credential is an OAuth client whose service user has
+	// role user (TestRequesterOAuthClient_IsStillScopeLimited).
+	asRequester     string
 	staffID         uuid.UUID
 	adminID         uuid.UUID
 	catID           uuid.UUID
@@ -244,7 +260,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	// Services
 	// bcrypt at the production cost dominates this suite's runtime — ~140s of
 	// 152s under -race, hashing passwords no assertion depends on.
-	userSvc := user.NewService(uStore, user.WithBcryptCost(bcrypt.MinCost), user.WithAuditStore(auStore))
+	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithBcryptCost(bcrypt.MinCost), user.WithAuditStore(auStore))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
 	adminSvc := admin.NewService(aStore)
@@ -298,7 +314,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, apiKey))
+	require.NoError(t, authSt.CreateAPIKey(ctx, apiKey, user.RoleStaff))
 
 	// Seed an admin API key.
 	adminRawToken, adminHashedToken, err := auth.GenerateToken()
@@ -311,7 +327,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, adminAPIKey))
+	require.NoError(t, authSt.CreateAPIKey(ctx, adminAPIKey, user.RoleAdmin))
 
 	// Seed a reporting (RoleUser) user + API key.
 	reportingUser, err := userSvc.Create(ctx, user.CreateUserInput{
@@ -332,7 +348,21 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, userAPIKey))
+	// Written with SQL of its own: authstore.CreateAPIKey refuses a requester as
+	// an owner (C-03), and this key is the fixture of the tests that prove what
+	// a requester's key can and cannot reach (the keys that predate the rule and
+	// migration 000072 are why that is still asked).
+	{
+		var exec func(ctx context.Context, q string, args ...any) (sql.Result, error)
+		if tx != nil {
+			exec = tx.ExecContext
+		} else {
+			exec = adminDB.ExecContext
+		}
+		_, err := exec(ctx, `INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6)`, userAPIKey.ID, userAPIKey.Name, userAPIKey.HashedToken, userAPIKey.UserID, pq.Array(userAPIKey.Scopes), userAPIKey.CreatedAt)
+		require.NoError(t, err)
+	}
 
 	// Seed a category.
 	cat, err := categorySvc.CreateCategory(ctx, "General", 1)
@@ -437,6 +467,8 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	srvOpts = append(srvOpts, server.WithEmailTemplates(tmplStore, emailDisp))
 	// The site icon (#708), over the harness transaction as well.
 	srvOpts = append(srvOpts, server.WithSiteIcons(siteiconstore.New(q)))
+	// First-run setup, in the harness transaction like everything else.
+	srvOpts = append(srvOpts, server.WithSetupStore(setupstore.New(q, adminDB)))
 	srv := server.New(
 		cfg,
 		sessionStore,
@@ -464,6 +496,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	resetNow.Dispatcher = notify.NewVerificationDispatcher(registrationSvc.SendVerification).
 		WithPasswordReset(srv.SendPasswordReset)
 	h := &harness{
+		cfg:             cfg,
 		verifyMail:      verifyMail,
 		resetMail:       resetMail,
 		resetQueue:      resetNow,
@@ -474,7 +507,8 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		slaSvc:          slaPolicySvc,
 		apiKey:          rawToken,
 		adminKey:        adminRawToken,
-		userKey:         userRawToken,
+		userKeyRow:      userRawToken,
+		asRequester:     "session:requester",
 		staffID:         staffUser.ID,
 		adminID:         adminUser.ID,
 		catID:           cat.ID,
@@ -577,6 +611,30 @@ func (h *harness) oauthToken(t *testing.T, clientID, clientSecret string) string
 	return out.AccessToken
 }
 
+// authorize makes req carry the credential a test names by key.
+//
+// A requester can no longer own a working API key (C-03: APIKeyAuth refuses a
+// key whose owner's role may hold none), but the suite is full of requesters
+// calling the API and MCP. Those tests name h.asRequester, which signs the
+// request in as the requester's session. Every other value is sent as a key.
+func (h *harness) authorize(t *testing.T, req *http.Request, key string) {
+	t.Helper()
+	h.authorizeHeader(t, req.Header, key)
+}
+
+// authorizeHeader is authorize for a client that builds its headers apart from
+// the request.
+func (h *harness) authorizeHeader(t *testing.T, hdr http.Header, key string) {
+	t.Helper()
+	if key != h.asRequester {
+		hdr.Set("Authorization", "ApiKey "+key)
+		return
+	}
+	// A session of its own for every request: some routes end the session they
+	// were called with and issue another, which a key never did.
+	hdr.Set("Cookie", h.sessionCookieFor(t, auth.SessionData{UserID: h.userID, Role: user.RoleUser, MFAPassed: true}))
+}
+
 // doAsUser sends a request authenticated as the seeded reporting (RoleUser) user.
 func (h *harness) doAsUser(t *testing.T, method, path string, body any) *http.Response {
 	t.Helper()
@@ -585,7 +643,7 @@ func (h *harness) doAsUser(t *testing.T, method, path string, body any) *http.Re
 		require.NoError(t, json.NewEncoder(&buf).Encode(body))
 	}
 	req := httptest.NewRequest(method, path, &buf)
-	req.Header.Set("Authorization", "ApiKey "+h.userKey)
+	h.authorize(t, req, h.asRequester)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -1156,7 +1214,7 @@ func TestCreateStatus_AsAdmin(t *testing.T) {
 
 	// "In Progress" collides with a seeded default status of that name
 	// (migration 000001) — use a name no default status has.
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Escalated",
 		"sort_order": 10,
 		"color":      "#ff9900",
@@ -1178,7 +1236,7 @@ func TestCreateStatus_TrimsNameInResponse(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Parts  ",
 		"sort_order": 10,
 		"color":      "#ff9900",
@@ -1216,7 +1274,7 @@ func TestCreateStatus_ReportsActiveInResponse(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Reports Active",
 		"sort_order": 12,
 		"color":      "#33cc33",
@@ -1247,7 +1305,7 @@ func TestUpdateStatus_TrimsNameInResponse(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Vendor",
 		"sort_order": 11,
 		"color":      "#aabbcc",
@@ -1256,7 +1314,7 @@ func TestUpdateStatus_TrimsNameInResponse(t *testing.T) {
 	var created map[string]any
 	decodeJSON(t, createResp, &created)
 
-	resp := h.doAsAdmin(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
+	resp := h.doAsAdminSession(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
 		map[string]any{"name": "Awaiting Vendor Parts  "})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -1277,7 +1335,7 @@ func TestCreateStatus_DuplicateName_ReturnsConflict(t *testing.T) {
 
 	// "In Progress" collides with a seeded default status of that name
 	// (migration 000001).
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "In Progress",
 		"sort_order": 14,
 		"color":      "#ff9900",
@@ -1300,7 +1358,7 @@ func TestCreateStatus_EmptyName_ReturnsBadRequest(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "   ",
 		"sort_order": 15,
 		"color":      "#ff9900",
@@ -1314,7 +1372,7 @@ func TestDeleteStatus_Custom_AsAdmin(t *testing.T) {
 
 	// "Pending" collides with a seeded default status of that name
 	// (migration 000001) — use a name no default status has.
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Vendor",
 		"sort_order": 11,
 		"color":      "#aabbcc",
@@ -1323,7 +1381,7 @@ func TestDeleteStatus_Custom_AsAdmin(t *testing.T) {
 	var st map[string]any
 	decodeJSON(t, createResp, &st)
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", st["id"]), nil)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 }
@@ -1353,7 +1411,7 @@ func TestDeleteStatus_System_AsAdmin(t *testing.T) {
 			}
 			require.NotEmpty(t, id, "seeded system status %q must exist", name)
 
-			resp := h.doAsAdmin(t, http.MethodDelete,
+			resp := h.doAsAdminSession(t, http.MethodDelete,
 				fmt.Sprintf("/api/v1/admin/statuses/%s", id), nil)
 			require.Equal(t, http.StatusForbidden, resp.StatusCode)
 			var errBody struct {
@@ -1378,7 +1436,7 @@ func TestDeleteStatus_UnknownID_Returns404(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", uuid.New()), nil)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 	var errBody struct {
@@ -1401,7 +1459,7 @@ func TestDeleteStatus_InUse_ReturnsConflict(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Parts In Use",
 		"sort_order": 12,
 		"color":      "#112233",
@@ -1424,7 +1482,7 @@ func TestDeleteStatus_InUse_ReturnsConflict(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, patchResp.StatusCode)
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", st["id"]), nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	var errBody struct {
@@ -1449,7 +1507,7 @@ func TestDeleteStatus_HistoryReferenced_ReturnsConflict(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Parts History",
 		"sort_order": 13,
 		"color":      "#334455",
@@ -1479,7 +1537,7 @@ func TestDeleteStatus_HistoryReferenced_ReturnsConflict(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, patchOut.StatusCode)
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", st["id"]), nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	var errBody struct {
@@ -1521,7 +1579,7 @@ func TestUpdateStatus_SystemStatusCannotBeRenamed(t *testing.T) {
 			}
 			require.NotEmpty(t, id, "seeded system status %q must exist", name)
 
-			resp := h.doAsAdmin(t, http.MethodPatch,
+			resp := h.doAsAdminSession(t, http.MethodPatch,
 				fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{"name": "Done"})
 			require.Equal(t, http.StatusForbidden, resp.StatusCode)
 			var errBody struct {
@@ -1573,7 +1631,7 @@ func TestUpdateStatus_SystemStatusOtherFieldsStillEditable(t *testing.T) {
 	}
 	require.NotEmpty(t, id)
 
-	resp := h.doAsAdmin(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{
 		"name":       ticket.StatusNameResolved,
 		"color":      "#123456",
 		"sort_order": 97,
@@ -1611,7 +1669,7 @@ func TestUpdateStatus_CombinedRenameAndDeactivate_RefusesDeactivateFirst(t *test
 	}
 	require.NotEmpty(t, id)
 
-	resp := h.doAsAdmin(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id),
+	resp := h.doAsAdminSession(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id),
 		map[string]any{"name": "Done", "active": false})
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	var errBody struct {
@@ -1644,7 +1702,7 @@ func TestUpdateStatus_CustomStatusCanBeRenamed(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Vendor",
 		"sort_order": 12,
 		"color":      "#aabbcc",
@@ -1653,7 +1711,7 @@ func TestUpdateStatus_CustomStatusCanBeRenamed(t *testing.T) {
 	var created map[string]any
 	decodeJSON(t, createResp, &created)
 
-	resp := h.doAsAdmin(t, http.MethodPatch,
+	resp := h.doAsAdminSession(t, http.MethodPatch,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
 		map[string]any{"name": "Awaiting Supplier"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -1671,7 +1729,7 @@ func TestUpdateStatus_RenameToDuplicateName_ReturnsConflict(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Approval",
 		"sort_order": 16,
 		"color":      "#aabbcc",
@@ -1682,7 +1740,7 @@ func TestUpdateStatus_RenameToDuplicateName_ReturnsConflict(t *testing.T) {
 
 	// "Pending" collides with a seeded default status of that name
 	// (migration 000001).
-	resp := h.doAsAdmin(t, http.MethodPatch,
+	resp := h.doAsAdminSession(t, http.MethodPatch,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
 		map[string]any{"name": "Pending"})
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -1719,7 +1777,7 @@ func TestUpdateStatus_PendingIsRenamable_ByDesign(t *testing.T) {
 	}
 	require.NotEmpty(t, id, "seeded Pending status must exist")
 
-	resp := h.doAsAdmin(t, http.MethodPatch,
+	resp := h.doAsAdminSession(t, http.MethodPatch,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{"name": "Waiting on customer"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var st map[string]any
@@ -1745,7 +1803,7 @@ func TestUpdateSettings_AsAdmin(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{
 		"reopen_window_days": 14,
 	})
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
@@ -1909,8 +1967,43 @@ func TestLogout(t *testing.T) {
 // that is rolled back says nothing about rows other connections committed.
 func newBareHarness(t *testing.T) (*harness, func()) {
 	t.Helper()
+	h, _, cleanup := newBareHarnessMode(t, false, nil)
+	return h, cleanup
+}
+
+// newBareHarnessCfg is newBareHarness with a hook to adjust the config, for the
+// setup token.
+func newBareHarnessCfg(t *testing.T, mutate func(*config.Config)) (*harness, func()) {
+	t.Helper()
+	h, _, cleanup := newBareHarnessMode(t, false, mutate)
+	return h, cleanup
+}
+
+// newCommittedBareHarness is newBareHarness without the rolled-back
+// transaction: every write commits and requests may overlap on connections of
+// their own, as setup's race needs. The database is the test's own and is
+// dropped at cleanup. The *sql.DB is returned so a test can count what
+// was committed.
+func newCommittedBareHarness(t *testing.T) (*harness, *sql.DB, func()) {
+	t.Helper()
+	return newBareHarnessMode(t, true, nil)
+}
+
+func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config)) (*harness, *sql.DB, func()) {
+	t.Helper()
 	db, closeDB := testutil.NewIsolatedDB(t)
-	q, rollback := testutil.TxQueries(t, db)
+	var (
+		q        *dbgen.Queries
+		rollback = func() {}
+		// setupDB is what the setup store opens its transaction on: nil in the
+		// rolled-back harness, where the one transaction is the transaction.
+		setupDB *sql.DB
+	)
+	if committed {
+		q, setupDB = db.Queries, db.SQL
+	} else {
+		q, rollback = testutil.TxQueries(t, db)
+	}
 
 	ctx := context.Background()
 
@@ -1927,7 +2020,7 @@ func newBareHarness(t *testing.T) (*harness, func()) {
 
 	// bcrypt at the production cost dominates this suite's runtime — ~140s of
 	// 152s under -race, hashing passwords no assertion depends on.
-	userSvc := user.NewService(uStore, user.WithBcryptCost(bcrypt.MinCost))
+	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithBcryptCost(bcrypt.MinCost))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
 	adminSvc := admin.NewService(aStore)
@@ -1955,6 +2048,9 @@ func newBareHarness(t *testing.T) (*harness, func()) {
 	cfg := &config.Config{
 		SessionSecret: "test-session-secret-32-bytes-long!",
 		JWTSecret:     "test-jwt-secret",
+	}
+	if mutate != nil {
+		mutate(cfg)
 	}
 	// Derived exactly as main.go does, so tests exercise the real store rather
 	// than a shape production never uses.
@@ -1989,6 +2085,7 @@ func newBareHarness(t *testing.T) (*harness, func()) {
 		cannedResponseSvc,
 		report.NewService(tStore),
 		server.WithAuditStore(auStore),
+		server.WithSetupStore(setupstore.New(q, setupDB)),
 	)
 
 	h := &harness{srv: srv}
@@ -1996,7 +2093,7 @@ func newBareHarness(t *testing.T) (*harness, func()) {
 		rollback()
 		closeDB()
 	}
-	return h, cleanup
+	return h, db.SQL, cleanup
 }
 
 func TestSetupStatus_Needed(t *testing.T) {

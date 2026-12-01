@@ -77,8 +77,8 @@ func TestWebhookFilter_TypeAndItemAreAccepted(t *testing.T) {
 			notification.WebhookFilter{TypeIDs: []uuid.UUID{c.typ}, Invert: true}},
 	} {
 		t.Run("create: "+tc.name, func(t *testing.T) {
-			res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
-				"url": "https://example.com/hook", "events": []string{"*"}, "filter": tc.filter,
+			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
+				"url": "https://8.8.8.8/hook", "events": []string{"*"}, "filter": tc.filter,
 			})
 			b := readAll(t, res)
 			require.Equal(t, http.StatusCreated, res.StatusCode, "body: %s", b)
@@ -98,7 +98,7 @@ func TestWebhookFilter_TypeAndItemAreAccepted(t *testing.T) {
 
 	t.Run("update", func(t *testing.T) {
 		id := seedWebhook(t, h)
-		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+		res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 			map[string]any{"filter": map[string]any{"type_ids": ids(c.typ), "item_ids": ids(c.item)}})
 		b := readAll(t, res)
 		require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", b)
@@ -149,8 +149,8 @@ func TestWebhookFilter_TypeAndItemRefusals(t *testing.T) {
 
 			before, err := h.authStore.ListWebhooks(ctx)
 			require.NoError(t, err)
-			res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
-				"url": "https://example.com/hook", "events": []string{"*"}, "filter": filter,
+			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
+				"url": "https://8.8.8.8/hook", "events": []string{"*"}, "filter": filter,
 			})
 			require.Equal(t, http.StatusBadRequest, res.StatusCode)
 			require.Equal(t, tc.code, filterRefusalCode(t, res))
@@ -160,7 +160,7 @@ func TestWebhookFilter_TypeAndItemRefusals(t *testing.T) {
 			require.Equal(t, len(before), len(after), "a refused create stores nothing")
 
 			id := seedWebhook(t, h)
-			res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(), map[string]any{"filter": filter})
+			res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(), map[string]any{"filter": filter})
 			require.Equal(t, http.StatusBadRequest, res.StatusCode)
 			require.Equal(t, tc.code, filterRefusalCode(t, res))
 			res.Body.Close()
@@ -178,7 +178,7 @@ func TestWebhookAudit_TypeAndItemEditsAreRecorded(t *testing.T) {
 	defer cleanup()
 	do := h.asSession(t)
 	c := h.makeCTITree(t)
-	id := h.createHook(t, do, map[string]any{"url": "https://example.com/hook", "events": []string{"*"}})
+	id := h.createHook(t, do, map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}})
 	require.Len(t, h.entriesFor(t, "webhook", id), 1)
 
 	patch := func(filter map[string]any) {

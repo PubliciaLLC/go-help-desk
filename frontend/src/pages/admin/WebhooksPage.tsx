@@ -88,6 +88,10 @@ function LastDelivery({ d }: { d: WebhookDelivery | null | undefined }) {
 // does not cover them. With "All events" ticked, events holds only those.
 interface FormState {
   url: string
+  // Set when the server sent the hook without its address (only a signed-in
+  // session is sent it, and this page is one, so this is defensive): the masked
+  // form is shown, read-only, and no `url` is sent on save, which leaves it as it is.
+  urlMasked?: string
   secret: string
   format: WebhookPayloadFormat
   all: boolean
@@ -116,7 +120,8 @@ function fromHook(h: WebhookConfig): FormState {
   const all = h.events.length === 0 || h.events.includes('*')
   const filter = h.filter ?? NO_FILTER
   return {
-    url: h.url,
+    url: h.url ?? '',
+    ...(h.url === undefined ? { urlMasked: h.url_masked ?? '' } : {}),
     secret: '',
     format: h.payload_format ?? 'raw',
     all,
@@ -200,7 +205,7 @@ function eventsOf(f: FormState): string[] {
   return f.all ? ['*', ...named] : [...EVENTS.filter((e) => f.events.includes(e)), ...named]
 }
 
-const canSubmit = (f: FormState) => f.url.trim() !== '' && eventsOf(f).length > 0
+const canSubmit = (f: FormState) => (f.urlMasked !== undefined || f.url.trim() !== '') && eventsOf(f).length > 0
 
 // A blank secret means "none given" on create and "leave it alone" on edit —
 // the API never sends the stored one back, so there is nothing to prefill and
@@ -208,7 +213,7 @@ const canSubmit = (f: FormState) => f.url.trim() !== '' && eventsOf(f).length > 
 // when an edit has cleared one; an unfiltered hook sends no filter key at all.
 function toInput(f: FormState) {
   return {
-    url: f.url.trim(),
+    ...(f.urlMasked === undefined ? { url: f.url.trim() } : {}),
     payload_format: f.format,
     events: eventsOf(f),
     ...(f.secret !== '' ? { secret: f.secret } : {}),
@@ -355,14 +360,24 @@ function WebhookFields({
   return (
     <div className="space-y-4">
       <div className="space-y-1">
-        <Label htmlFor={`${id}-url`} className="text-xs">Webhook URL</Label>
-        <Input
-          id={`${id}-url`}
-          type="url"
-          placeholder="https://hooks.example.com/services/…"
-          value={form.url}
-          onChange={(e) => onChange({ ...form, url: e.target.value })}
-        />
+        {form.urlMasked !== undefined ? (
+          <>
+            <p className="text-xs font-medium text-fg-soft">Webhook URL</p>
+            <p className="break-all font-mono text-xs text-fg">{form.urlMasked}</p>
+            <p className="text-xs text-fg-faint">The address is not shown to this sign-in, so it cannot be changed here.</p>
+          </>
+        ) : (
+          <>
+            <Label htmlFor={`${id}-url`} className="text-xs">Webhook URL</Label>
+            <Input
+              id={`${id}-url`}
+              type="url"
+              placeholder="https://hooks.example.com/services/…"
+              value={form.url}
+              onChange={(e) => onChange({ ...form, url: e.target.value })}
+            />
+          </>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -537,7 +552,7 @@ function EditRow({
               setForm(f)
               setError('')
             }}
-            secretHint="Leave empty to keep the current secret. Typing here replaces it."
+            secretHint="At least 16 characters. Leave empty to keep the current secret. Typing here replaces it."
             categories={categories}
             groups={groups}
           />
@@ -670,7 +685,7 @@ export function WebhooksPage() {
   const refresh = () => qc.invalidateQueries({ queryKey: ['admin', 'webhooks'] })
 
   const createMutation = useMutation({
-    mutationFn: () => createWebhook({ ...toInput(form), ...(createEnabled ? {} : { enabled: false }) }),
+    mutationFn: () => createWebhook({ ...toInput(form), url: form.url.trim(), ...(createEnabled ? {} : { enabled: false }) }),
     onSuccess: () => {
       // Everything but the secret stays so a second, similar hook is quick to
       // add; the secret is not left sitting in a field after it has been sent.
@@ -745,7 +760,7 @@ export function WebhooksPage() {
                   setForm(f)
                   setCreateError('')
                 }}
-                secretHint="Optional. Used to sign deliveries; it cannot be read back afterwards."
+                secretHint="Optional. At least 16 characters. Used to sign deliveries; leave it empty to send deliveries unsigned. It cannot be read back afterwards."
                 categories={categories}
                 groups={groups}
               />
@@ -806,7 +821,7 @@ export function WebhooksPage() {
                   ) : (
                     <Fragment key={h.id}>
                     <tr>
-                      <td className="px-4 py-3 font-mono text-xs text-fg break-all">{h.url}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-fg break-all">{h.url ?? h.url_masked}</td>
                       <td className="px-4 py-3 text-fg-soft">{formatLabel(h.payload_format)}</td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
@@ -934,7 +949,7 @@ export function WebhooksPage() {
         title="Delete this webhook?"
         description={
           <>
-            Deliveries to <span className="break-all font-mono text-xs">{pendingDelete?.url}</span>{' '}
+            Deliveries to <span className="break-all font-mono text-xs">{pendingDelete?.url ?? pendingDelete?.url_masked}</span>{' '}
             stop immediately. This cannot be undone.
           </>
         }

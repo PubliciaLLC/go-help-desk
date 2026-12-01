@@ -214,7 +214,7 @@ func TestUpdateTicket_Priority_APIKeyScopes_HTTP(t *testing.T) {
 		require.NoError(t, h.authStore.CreateAPIKey(ctx, auth.APIKey{
 			ID: uuid.New(), Name: "priority", HashedToken: hashed, UserID: h.staffID,
 			Scopes: names, CreatedAt: time.Now(),
-		}))
+		}, user.RoleStaff))
 		return raw
 	}
 	patch := func(k string) *http.Response {
