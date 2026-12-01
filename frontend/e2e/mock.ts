@@ -6,6 +6,13 @@ import type { Page } from '@playwright/test'
 // data, so the fixtures are the minimum each page needs to reach its
 // authenticated, populated state.
 
+// H6 (MCP connections): what GET /me adds for a session. On, with the address an
+// app is given. Spread into every signed-in fixture below.
+export const ME_CONNECTIONS = {
+  connections_enabled: true,
+  mcp_url: 'http://127.0.0.1:5183/mcp',
+}
+
 export const ME_STAFF = {
   id: 'u-staff',
   email: 'sam.staff@example.com',
@@ -15,6 +22,7 @@ export const ME_STAFF = {
   theme: 'device',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+  ...ME_CONNECTIONS,
   // #676: the setting is off by default (admins only), so Available is not listed.
   can_use_available_queue: false,
   // 1.3.0 step-up: what GET /me tells a session. A staff member's keys are
@@ -38,6 +46,7 @@ export const ME_REPORTER = {
   // field (REST-AUTHZ F13): requesters never create keys.
   reauth_methods: ['password'],
   needs_backup_factor: false,
+  ...ME_CONNECTIONS,
 }
 
 export const ME_ADMIN = {
@@ -49,6 +58,7 @@ export const ME_ADMIN = {
   theme: 'device',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+  ...ME_CONNECTIONS,
   can_use_available_queue: true,
   reauth_methods: ['password'],
   needs_backup_factor: false,
@@ -748,4 +758,58 @@ export async function mockAdminApi(
     }
     await route.fallback()
   })
+}
+
+// ── The consent page (H6) ────────────────────────────────────────────────────
+
+export const CONNECT_HANDLE = 'aGFuZGxlLWhhbmRsZS1oYW5kbGUtaGFuZGxlLWhhbmRsZS0x'
+/** Where "the app" is: the address Allow and Cancel send the browser to. Answered with 204 so the page stays put. */
+export const CONNECT_APP_CALLBACK = 'https://app.example.test/callback'
+
+/** POST /connect/request for a pending request, as the contract (section 4.7) shapes it. */
+export function connectDetails(role: 'user' | 'staff' | 'admin', over: Record<string, unknown> = {}) {
+  const me = role === 'user' ? ME_REPORTER : role === 'staff' ? ME_STAFF : ME_ADMIN
+  return {
+    client_name: 'Claude',
+    redirect: {
+      kind: 'web',
+      // The page follows only the origin it showed, so the mocked answers
+      // (mockConnect) go to the same address the request names.
+      host: 'app.example.test',
+      registrable_domain: 'example.test',
+      uri: CONNECT_APP_CALLBACK,
+    },
+    scopes_requested: ['tickets:read', 'tickets:write'],
+    default_scopes: role === 'user' ? ['tickets:read', 'tickets:write'] : ['tickets:read'],
+    first_seen: true,
+    existing_connections: 0,
+    expires_at: '2026-11-27T12:10:00Z',
+    you: { display_name: me.display_name, email: me.email, role },
+    site_name: 'Go Help Desk',
+    ...over,
+  }
+}
+
+/**
+ * Mock the consent page's three calls. `request` is what POST /connect/request
+ * answers (an object, or a status and body for a refusal); the other two answer
+ * with the app's callback. The bodies the page sent are pushed to `sent`.
+ */
+export async function mockConnect(
+  page: Page,
+  request: object | { status: number; json: object },
+  sent: { path: string; body: unknown }[] = [],
+) {
+  await page.route('**/api/v1/connect/*', async (route) => {
+    const path = new URL(route.request().url()).pathname.replace('/api/v1', '')
+    sent.push({ path, body: route.request().postDataJSON() })
+    if (path === '/connect/request') {
+      if ('status' in request) return route.fulfill({ status: request.status, json: request.json })
+      return route.fulfill({ json: request })
+    }
+    const query = path === '/connect/deny' ? 'error=access_denied' : 'code=abc'
+    return route.fulfill({ json: { redirect_to: `${CONNECT_APP_CALLBACK}?${query}&state=s&iss=http%3A%2F%2F127.0.0.1` } })
+  })
+  await page.route(`${CONNECT_APP_CALLBACK}**`, (route) => route.fulfill({ status: 204 }))
+  return sent
 }

@@ -19,6 +19,7 @@ declare module 'axios' {
     _rotates?: boolean
   }
 }
+import { rememberReturnTo } from '@/lib/returnTo'
 
 export const api = axios.create({
   baseURL: '/api/v1',
@@ -161,6 +162,9 @@ api.interceptors.response.use(
       // every session the account holds: the sign-in page says why, by code, and
       // never from text the server sent.
       if (!window.location.pathname.startsWith('/login')) {
+        // Where they were going, query included: the consent page (H6) is its
+        // query. Read and cleared by the next sign-in (lib/returnTo.ts).
+        rememberReturnTo(window.location.pathname + window.location.search)
         window.location.href = extractErrorCode(err) === 'passkey_suspect' ? '/login?error=passkey_suspect' : '/login'
       }
     }
@@ -175,7 +179,7 @@ api.interceptors.response.use(
 // never needed this because it is already where they would be sent.
 const REFUSED_PROOF = ['invalid_mfa_code', 'assertion_refused']
 
-function isRefusedProof(err: unknown): boolean {
+export function isRefusedProof(err: unknown): boolean {
   return REFUSED_PROOF.includes(extractErrorCode(err))
 }
 

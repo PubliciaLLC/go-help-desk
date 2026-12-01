@@ -59,12 +59,13 @@ describe('401 response interceptor', () => {
     Object.defineProperty(window, 'location', { value: original, writable: true, configurable: true })
   })
 
-  function stubLocation(pathname: string) {
+  function stubLocation(pathname: string, search = '') {
     Object.defineProperty(window, 'location', {
       configurable: true,
       writable: true,
       value: {
         pathname,
+        search,
         get href() {
           return 'http://localhost' + pathname
         },

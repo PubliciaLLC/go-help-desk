@@ -23,7 +23,7 @@ async function renderAt(path: string) {
 describe('the root shell', () => {
   it('lists the pages that have no sidebar', () => {
     expect([...PUBLIC_PATHS].sort()).toEqual(
-      ['/forgot-password', '/g', '/login', '/reset-password', '/setup', '/signup', '/submit', '/track', '/verify-email'].sort(),
+      ['/connect', '/forgot-password', '/g', '/login', '/reset-password', '/setup', '/signup', '/submit', '/track', '/verify-email'].sort(),
     )
   })
 

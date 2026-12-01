@@ -139,6 +139,7 @@ describe('attachments are never rendered inline', () => {
     // return path to check that it stays on this origin (lib/returnTo.ts),
     // which the regex above reads as a CSS url(). Same entry as H6's.
     'src/lib/returnTo.ts': 1,
+    'src/pages/ConnectPage.tsx': 1,
   }
 
   it('renders nothing that is not on the list', () => {
