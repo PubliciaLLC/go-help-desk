@@ -4794,7 +4794,8 @@ paths:
       summary: Sign out everywhere.
       description: |
         Ends every session this account holds, the one that made the request included, and expires
-        the cookie it sent. API keys and OAuth clients are separate credentials and are not touched: a
+        the cookie it sent. With or without the box below, a session a request already in flight mints
+        afterwards (a sign-in step, a step-up) is ended too. API keys and OAuth clients are separate credentials and are not touched: a
         person who signs out of every browser has not asked for their scripts to stop (revoke a key
         with DELETE /me/api-keys/{id}). Session only, any role, the second factor must have passed. It
         takes an optional body (below) and asks for no fresh proof: a session that cannot prove itself
@@ -11157,9 +11158,10 @@ paths:
         account itself. An unknown or soft-deleted id answers 404; a soft-deleted account's password is not
         set. The reset is recorded in the audit log on a best-effort basis.
         revoke_api_keys, when true, also deletes every API key the account owns,
-        after the password is set and the sessions ended, and records
-        api_keys_revoked on the account's audit entries with keys_revoked, the
-        number removed. It is false when omitted: a routine reset leaves keys alone.
+        in the same transaction as the password and the sessions (all or nothing),
+        and records api_keys_revoked on the account's audit entries with
+        keys_revoked, the number removed. A key a request from one of the ended
+        sessions tries to create afterwards is refused (401 session_ended). It is false when omitted: a routine reset leaves keys alone.
         A person changing their own password (PATCH /me/password) never revokes keys,
         and neither does the server unlock or reset-factors console command.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
@@ -11238,12 +11240,9 @@ paths:
         '500':
           description: >-
             The reset ends the account's sessions in the same statement as the password, so a failure to
-            end them fails the whole reset (internal_error, nothing changed). keys_not_revoked, only when
-            revoke_api_keys was true: the password was
-            reset and the sessions ended, but the API keys could not be deleted. The
-            message is "The password was reset, but the API keys were NOT revoked.
-            Revoke them from Admin → API Keys." Any other 500 is internal_error and
-            means the password may not have been set.
+            end them fails the whole reset (internal_error, nothing changed). With revoke_api_keys the
+            keys are deleted in the same transaction, so a failure to delete them fails the whole reset
+            too (internal_error, nothing changed).
           content:
             application/json:
               schema:

@@ -6369,14 +6369,15 @@ one is a permission decision with one switch and no per-user exceptions.
   `POST /admin/users/{id}/password`. The password, the end of every session
   (with the account's security epoch) and of its MCP connections are one
   statement: when the sessions cannot be ended nothing changes and the answer is
-  `500 internal_error`. When true the server deletes every key the
-  account owns after the password is set and the sessions are ended, and records
+  `500 internal_error`. When true the server deletes every key the account owns
+  in the same transaction, after that statement holds the account's row (so a
+  key whose insert was waiting on the row goes too), and records
   `api_keys_revoked` on the account's audit entries with `keys_revoked`, the
-  count. It is a separate step from the reset, not one transaction, and it is
-  detached from the request (`context.WithoutCancel`) like the audit write. If
-  the revoke fails after the reset succeeded, the answer is `500 keys_not_revoked`
-  with "The password was reset, but the API keys were NOT revoked.", which the
-  page shows as it is. A person
+  count, and `key_revocation_reason` `password_reset`, in that transaction. All
+  or nothing: a revoke that fails undoes the reset (`500 internal_error`). It is
+  detached from the request (`context.WithoutCancel`). A key a request in flight
+  from the account's old session tries to create afterwards is refused by its own
+  insert (`401 session_ended`; see *Sessions and the security epoch*). A person
   changing or resetting their own password never touches keys, and neither
   `server unlock` nor `server reset-factors` does.
 - Both screens take the expiry as a date. `GET /me` reports `can_create_api_keys`
@@ -8372,15 +8373,26 @@ request that was authenticated before it (a step-up, an enrolment step or a
 sign-in that read the password hash before a reset). So each account has a
 **security epoch**, a number every change in the lists above adds one to **in
 the same statement** (a role change only when the role really changes), and so
-do sign out everywhere with the box, a suspected cloned key and the first second
-factor. A session carries the epoch it was minted under: a sign-in reads it in
+do the person's own password change (with or without its box), sign out
+everywhere (with or without its box: it ends every session anyway, so moving
+the epoch costs nothing and a session a request in flight re-mints after it is
+dead too), a suspected cloned key and the first second factor. The owner's later
+factor changes (a second authenticator or passkey, removing one of their own
+passkeys) do not: they keep the session they were made from. A session carries the epoch it was minted under: a sign-in reads it in
 the same row read as the credential it checks (the password hash, the account an
 identity provider's assertion matched); every rewrite of a session (step-up,
 TOTP verification, enrolment, a passkey ceremony) copies it from the session it
 replaces and never reads the account again. A session whose epoch is not the
 account's does not load, on any route, and approves nothing. The property: **a
-session that predates a recovery can never act or approve a connection after
-it, even one minted by a request that was in flight across it.** The epoch is
+session that predates a recovery is never loaded again (every request with it
+is `401`) and never approves a connection after it, even one minted by a request
+that was in flight across it.** A request that was already past its
+authentication when the recovery committed still runs its handler; the writes in
+such a handler that matter are checked against the epoch at the write, one by
+one, and those are the ones listed in the next two paragraphs (the own password
+change, the first second factor's end of sessions, the factor writes and API key
+creation). Any other write such a request makes lands, as it would have a
+moment earlier. The epoch is
 internal: no response, cookie or entry shows it. It costs one column compared
 in the join the session read already makes.
 
@@ -8388,7 +8400,9 @@ Two writes hand their caller a new session and so must not succeed from a stale
 one: the own password change writes only while the account still holds the hash
 the current password was checked against and the epoch of the caller's session
 (a reset that landed meanwhile wins: `400 invalid_current_password`, nothing
-changed; a stale session: `401 session_ended`), and the first second factor ends
+changed; a stale session: `401 session_ended`; that the two answers tell a
+stale request which kind of recovery happened is accepted: it learns nothing it
+can use, and its session is dead either way), and the first second factor ends
 the sessions and connections only from the account's current epoch (else
 `401 session_ended`, and nothing is ended a second time).
 
@@ -8404,9 +8418,7 @@ account's row `FOR UPDATE`; the key insert reads the creator's row
 `401 session_ended`, and nothing is written. Without it the session died with
 the recovery and the factor or key it wrote stayed: after an administrator's
 MFA reset, a request in flight could put its sender's own factor on the account
-the owner just recovered. Sign out everywhere **without** the box deletes the session
-rows and keeps the epoch: a session minted by a request in flight across a plain
-sign-out can survive it, as before; the box is what promises everything ends.
+the owner just recovered.
 
 **What is written.** The entry `connections_revoked` (entity `user`, with
 `connections_revoked` and `connection_reason`) is written by the store in the
