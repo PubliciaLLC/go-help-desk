@@ -159,6 +159,28 @@ describe('the first call', () => {
     expect(assign).not.toHaveBeenCalled()
   })
 
+  // Half signed in (a password accepted, the second factor or a new password
+  // still owed): the server answers 403, not 401, so nothing has sent the
+  // browser anywhere. The page keeps the address and sends the person to finish.
+  it.each(['mfa_required', 'password_change_required'])('a 403 %s keeps the address and sends the person to finish signing in', async (code) => {
+    vi.mocked(requestConsent).mockRejectedValue(refusal(403, code))
+    at(`?request=${HANDLE}`)
+    render(<ConnectPage />)
+    expect(await screen.findByText('Taking you to sign in…')).toBeTruthy()
+    expect(sessionStorage.getItem(RETURN_TO_KEY)).toBe(`/connect?request=${HANDLE}`)
+    expect(assign).toHaveBeenCalledWith('/login')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('a 403 that is not about signing in is said, and does not send anyone to sign in', async () => {
+    vi.mocked(requestConsent).mockRejectedValue(refusal(403, 'forbidden'))
+    at(`?request=${HANDLE}`)
+    render(<ConnectPage />)
+    expect((await screen.findByRole('alert')).textContent).toBe('server says forbidden')
+    expect(assign).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull()
+  })
+
   it('never puts the handle on the page', async () => {
     const { container } = await open(details())
     expect(container.textContent).not.toContain(HANDLE)
@@ -168,9 +190,11 @@ describe('the first call', () => {
   it.each([
     ['request_not_found', /expired|replaced|already used/],
     ['request_other_browser', /on this device/],
+    ['request_replaced', /replaced by a newer one in this browser/],
+    ['redirect_not_allowed', /not one this help desk allows/],
     ['unavailable', /turned off/],
   ])('a refusal %s is said in words and offers nothing', async (code, text) => {
-    vi.mocked(requestConsent).mockRejectedValue(refusal(code === 'request_other_browser' ? 403 : 404, code))
+    vi.mocked(requestConsent).mockRejectedValue(refusal(code === 'request_not_found' || code === 'unavailable' ? 404 : 403, code))
     at(`?request=${HANDLE}`)
     render(<ConnectPage />)
     expect((await screen.findByRole('alert')).textContent).toMatch(text)
@@ -404,6 +428,15 @@ describe('Allow', () => {
     expect(vi.mocked(approveConsent).mock.calls[1][0]).toEqual(vi.mocked(approveConsent).mock.calls[0][0])
   })
 
+  it.each(['mfa_required', 'password_change_required'])('Allow meeting a 403 %s sends the person to finish signing in, address kept', async (code) => {
+    vi.mocked(approveConsent).mockRejectedValue(refusal(403, code))
+    await open(details())
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(await screen.findByText('Taking you to sign in…')).toBeTruthy()
+    expect(sessionStorage.getItem(RETURN_TO_KEY)).toBe(`/connect?request=${HANDLE}`)
+    expect(assign).toHaveBeenCalledWith('/login')
+  })
+
   it('a 401 sends the person to sign in', async () => {
     vi.mocked(approveConsent).mockRejectedValue(refusal(401, 'unauthorized'))
     await open(details())
@@ -411,6 +444,30 @@ describe('Allow', () => {
     expect(await screen.findByText('Taking you to sign in…')).toBeTruthy()
     expect(sessionStorage.getItem(RETURN_TO_KEY)).toBe(`/connect?request=${HANDLE}`)
     expect(assign).not.toHaveBeenCalled()
+  })
+
+  // The three refusals that end the request for good: Allow and Cancel are
+  // replaced by what to do, not left on a question nobody can answer.
+  it.each([
+    ['request_other_browser', /again from the app on this device/],
+    ['request_replaced', /replaced by a newer one in this browser/],
+    ['redirect_not_allowed', /not one this help desk allows/],
+  ])('%s replaces the question with the instruction, and nothing can be sent again', async (code, text) => {
+    vi.mocked(approveConsent).mockRejectedValue(refusal(403, code))
+    await open(details())
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(text)
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(approveConsent).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['request_replaced', 'redirect_not_allowed'])('Cancel meeting %s replaces the question too', async (code) => {
+    vi.mocked(denyConsent).mockRejectedValue(refusal(403, code))
+    await open(details())
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
   })
 
   it('request_other_browser replaces the question with the instruction', async () => {

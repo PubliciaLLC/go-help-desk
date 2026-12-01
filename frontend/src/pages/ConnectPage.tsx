@@ -48,8 +48,19 @@ const UNAVAILABLE = PAGE_ERRORS.get('unavailable') as string
 const REFUSALS = new Map<string, string>([
   ['request_not_found', 'This request has expired, was replaced by a newer one, or was already used. Start again from the app.'],
   ['request_other_browser', 'Start the connection again from the app on this device.'],
+  // Another request was started from this browser after this one: it is the
+  // one that counts now, and this one cannot be answered.
+  ['request_replaced', 'This request was replaced by a newer one in this browser. Start again from the app, and answer that one.'],
+  // An administrator changed the list of places apps may return to while this
+  // page was open (or the app's address never was on it).
+  ['redirect_not_allowed', 'The address this app returns to is not one this help desk allows. Nothing was connected. Ask an administrator, or start again from the app.'],
   ['unavailable', UNAVAILABLE],
 ])
+
+// The server answers a half signed-in person (a password accepted, a second
+// factor or a new password still owed) with 403, not 401, so the API client has
+// not sent them anywhere: this page does, as it does for a lost session.
+const FINISH_SIGNING_IN = new Set(['mfa_required', 'password_change_required'])
 
 const UNSHOWABLE =
   'This help desk cannot describe this request safely, so nothing was connected. Start again from the app.'
@@ -226,12 +237,16 @@ export function ConnectPage() {
           waitForSignIn()
           return
         }
+        if (FINISH_SIGNING_IN.has(extractErrorCode(err))) {
+          goToSignIn()
+          return
+        }
         forgetReturnTo()
         const code = extractErrorCode(err)
         setView({ kind: 'refused', message: REFUSALS.get(code) ?? extractError(err) })
       }
     },
-    [handle, waitForSignIn],
+    [handle, waitForSignIn, goToSignIn],
   )
 
   useEffect(() => {
@@ -278,6 +293,8 @@ export function ConnectPage() {
       const code = extractErrorCode(err)
       if (apiRefusal(err).status === 401) {
         waitForSignIn()
+      } else if (FINISH_SIGNING_IN.has(code)) {
+        goToSignIn()
       } else if (code === 'reauth_required') {
         // The API client has already asked: its dialog (H1/H2) proves who the
         // person is and sends this same call again. What reaches here is the
