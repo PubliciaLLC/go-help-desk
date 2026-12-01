@@ -60,6 +60,8 @@ describe('connectionAuditLine', () => {
     ['owner_password', 'its owner changed their password'],
     ['owner_sign_out', 'its owner signed out everywhere'],
     ['passkey_removed_by_admin', 'an administrator removed a passkey'],
+    ['passkey_suspect', 'a passkey may have been copied'],
+    ['factor_enrolled', 'its owner added a first second factor'],
     ['admin', 'an administrator ended them'],
     ['owner', 'its owner ended them'],
   ])('a person’s connections ended because: %s', (reason, words) => {

@@ -200,6 +200,16 @@ describe('the first call', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(text)
     expect(screen.queryByRole('button')).toBeNull()
   })
+
+  it('too many requests from this network ends the page with what to do', async () => {
+    vi.mocked(requestConsent).mockRejectedValue(refusal(429, 'rate_limited'))
+    at(`?request=${HANDLE}`)
+    render(<ConnectPage />)
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Too many requests came from this network. Wait a minute, then reload this page.',
+    )
+    expect(screen.queryByRole('button')).toBeNull()
+  })
 })
 
 describe('an error request', () => {
@@ -468,6 +478,16 @@ describe('Allow', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await screen.findByRole('alert')
     expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
+  })
+
+  it('Cancel meeting rate_limited says what to do and leaves Cancel to press again', async () => {
+    vi.mocked(denyConsent).mockRejectedValueOnce(refusal(429, 'rate_limited'))
+    await open(details())
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      'Too many requests came from this network. Wait a minute, then reload this page.',
+    )
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
   })
 
   it('request_other_browser replaces the question with the instruction', async () => {

@@ -44,6 +44,11 @@ const REQUEST_ERROR_FALLBACK = 'The request from the app could not be completed.
 
 const UNAVAILABLE = PAGE_ERRORS.get('unavailable') as string
 
+// The page's own requests (load, Cancel) are limited per network address. Not
+// a refusal of the request: on Cancel the button stays, and a reload later
+// shows the question again.
+const RATE_LIMITED = 'Too many requests came from this network. Wait a minute, then reload this page.'
+
 // What the server refuses a request, approve or deny with, by code.
 const REFUSALS = new Map<string, string>([
   ['request_not_found', 'This request has expired, was replaced by a newer one, or was already used. Start again from the app.'],
@@ -243,6 +248,10 @@ export function ConnectPage() {
         }
         forgetReturnTo()
         const code = extractErrorCode(err)
+        if (code === 'rate_limited') {
+          setView({ kind: 'refused', message: RATE_LIMITED })
+          return
+        }
         setView({ kind: 'refused', message: REFUSALS.get(code) ?? extractError(err) })
       }
     },
@@ -336,6 +345,7 @@ export function ConnectPage() {
     } catch (err) {
       const code = extractErrorCode(err)
       if (REFUSALS.has(code)) setView({ kind: 'refused', message: REFUSALS.get(code) as string })
+      else if (code === 'rate_limited') setProblem(RATE_LIMITED)
       else setProblem(extractError(err))
     } finally {
       inflight.current = false

@@ -18,7 +18,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('@/api/passkeys', async (orig) => {
   const actual = await orig<typeof import('@/api/passkeys')>()
-  return { ...actual, listPasskeys: vi.fn().mockResolvedValue([]), browserSupportsPasskeys: vi.fn(() => true) }
+  return { ...actual, listPasskeys: vi.fn().mockResolvedValue([]), addPasskey: vi.fn().mockResolvedValue(undefined), browserSupportsPasskeys: vi.fn(() => true) }
 })
 vi.mock('@/hooks/useSiteBranding', () => ({ useSiteBranding: () => ({ name: 'Help Desk', logoURL: null }) }))
 
@@ -251,5 +251,77 @@ describe('switched off, or never on', () => {
     renderWithQuery(<AccountPage />)
     const s = await section()
     expect((await within(s).findByRole('alert')).textContent).toMatch(/Could not list/)
+  })
+})
+
+// The account's first second factor ends its connections on the server (the
+// apps were approved from sessions that had proved only the password). The
+// list is read again, and the person is told, in the words the password
+// change uses. A later factor ends nothing, and says nothing.
+describe('the first second factor', () => {
+  const ENDED = 'Your connected apps were disconnected.'
+  function factorEndsTheList() {
+    vi.spyOn(api, 'post').mockImplementation(((url: string) => {
+      if (url === '/me/mfa/enroll') return Promise.resolve({ data: { secret: 'ABCD', qr_url: '', qr_data_url: '' } })
+      list = []
+      return Promise.resolve({ data: undefined })
+    }) as never)
+  }
+  const listReads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === '/me/connections').length
+
+  it('an authenticator app: the list is read again and the person is told', async () => {
+    list = [conn()]
+    factorEndsTheList()
+    renderWithQuery(<AccountPage />)
+    await within(await section()).findByText('Claude')
+    const before = listReads()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Set up an authenticator app' }))
+    await userEvent.type(await screen.findByLabelText('Enter the six-digit code to finish'), '123456')
+    await userEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+
+    expect(await screen.findByText(ENDED)).toBeTruthy()
+    await waitFor(() => expect(listReads()).toBeGreaterThan(before))
+    await waitFor(async () => expect(within(await section()).queryByText('Claude')).toBeNull())
+  })
+
+  it('a passkey: the list is read again and the person is told', async () => {
+    const { addPasskey } = await import('@/api/passkeys')
+    vi.mocked(addPasskey).mockImplementation(async () => {
+      list = []
+    })
+    list = [conn()]
+    renderWithQuery(<AccountPage />)
+    await within(await section()).findByText('Claude')
+    const before = listReads()
+
+    await userEvent.type(await screen.findByLabelText('Name this key'), 'Laptop')
+    await userEvent.click(screen.getByRole('button', { name: 'Add a passkey' }))
+
+    expect(await screen.findByText(ENDED)).toBeTruthy()
+    await waitFor(() => expect(listReads()).toBeGreaterThan(before))
+  })
+
+  it('with no apps, nothing is said', async () => {
+    factorEndsTheList()
+    renderWithQuery(<AccountPage />)
+    await section()
+    await userEvent.click(screen.getByRole('button', { name: 'Set up an authenticator app' }))
+    await userEvent.type(await screen.findByLabelText('Enter the six-digit code to finish'), '123456')
+    await userEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/me/mfa/enroll/confirm', { code: '123456' }))
+    expect(screen.queryByText(ENDED)).toBeNull()
+  })
+
+  it('a later factor (a passkey beside an authenticator app) says nothing', async () => {
+    useAuthStore.setState({ user: { ...person, mfa_enabled: true, connections_enabled: true, mcp_url: 'https://help.example/mcp' } })
+    list = [conn()]
+    renderWithQuery(<AccountPage />)
+    await within(await section()).findByText('Claude')
+    await userEvent.type(await screen.findByLabelText('Name this key'), 'Laptop')
+    await userEvent.click(screen.getByRole('button', { name: 'Add a passkey' }))
+    const { addPasskey } = await import('@/api/passkeys')
+    await waitFor(() => expect(addPasskey).toHaveBeenCalled())
+    expect(screen.queryByText(ENDED)).toBeNull()
   })
 })

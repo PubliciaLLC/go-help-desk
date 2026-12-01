@@ -42,7 +42,7 @@ const SSO_ERRORS = new Map<string, string>([
   // A re-authentication asked for by the "Confirm it's you" dialog that the provider
   // did not give. The person still holds a valid session (see REAUTH_ERRORS).
   // A passkey whose counter went backwards ends every session (see api/client.ts).
-  ['passkey_suspect', "A passkey's signature counter did not advance, which can mean it has been copied. You have been signed out everywhere. Sign in another way, or ask an administrator to remove the key."],
+  ['passkey_suspect', "A passkey's signature counter did not advance, which can mean it has been copied. You have been signed out everywhere, and your connected apps were disconnected. Sign in another way, or ask an administrator to remove the key."],
   ['reauth_not_proved', 'Your identity provider did not confirm a fresh sign-in.'],
   ['reauth_wrong_account', 'That is a different account from the one you are signed in with.'],
 ])

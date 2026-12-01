@@ -388,8 +388,29 @@ function PasskeyRow({ p, onRemove }: { p: Passkey; onRemove: (p: Passkey) => voi
   )
 }
 
+// The account's first second factor ends its connected apps on the server: they
+// were approved from sessions that had proved only the password. The list is
+// read again, and when it had apps the person is told, in the password
+// section's words. A later factor ends none.
+const APPS_ENDED = 'Your connected apps were disconnected.'
+
+function useFirstFactorEndsApps() {
+  const qc = useQueryClient()
+  const apps = useMyConnections()
+  const [ended, setEnded] = useState(false)
+  return {
+    ended,
+    /** After a factor was added; first: the account held none before it. */
+    added(first: boolean) {
+      setEnded(first && apps.list.length > 0)
+      void qc.invalidateQueries({ queryKey: MY_CONNECTIONS_KEY })
+    },
+  }
+}
+
 function PasskeySection() {
   const qc = useQueryClient()
+  const firstFactor = useFirstFactorEndsApps()
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [pending, setPending] = useState<Passkey | null>(null)
@@ -403,6 +424,9 @@ function PasskeySection() {
   const add = useMutation({
     mutationFn: () => addPasskey(name.trim()),
     onSuccess: () => {
+      // The list as it was before this key: the account's first factor if it
+      // held no key and no authenticator.
+      firstFactor.added(!user?.mfa_enabled && (passkeys.data ?? []).length === 0)
       setName('')
       // A passkey is a way to confirm it is you: the notice has done its job.
       if (user?.needs_backup_factor) setUser({ ...user, needs_backup_factor: false })
@@ -503,6 +527,7 @@ function PasskeySection() {
         </Button>
       </form>
       <Notice kind="error">{error}</Notice>
+      {firstFactor.ended && <Notice kind="ok">{APPS_ENDED}</Notice>}
       {stepUp.panel}
 
       <ConfirmDialog
@@ -536,10 +561,15 @@ function AuthenticatorSection() {
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
   const stepUp = useStepUp()
+  const qc = useQueryClient()
+  const firstFactor = useFirstFactorEndsApps()
 
   const confirm = useMutation({
     mutationFn: () => enrollMFAConfirm(code),
     onSuccess: () => {
+      // This form is offered only to an account with no authenticator: it was
+      // the first factor unless the account holds a passkey.
+      firstFactor.added((qc.getQueryData<Passkey[]>(['passkeys']) ?? []).length === 0)
       setSecret('')
       setQR('')
       setCode('')
@@ -578,6 +608,7 @@ function AuthenticatorSection() {
           <p className="text-xs text-fg-faint">
             To replace it, ask an administrator to reset your second factor.
           </p>
+          {firstFactor.ended && <Notice kind="ok">{APPS_ENDED}</Notice>}
         </div>
       ) : secret ? (
         <form
@@ -623,8 +654,9 @@ function AuthenticatorSection() {
 
 // ── Sign out everywhere ───────────────────────────────────────────────────────
 
-// The server ends the apps first and, when it cannot, ends no session at all.
-// Say so: the person must not walk away believing they were signed out.
+// The server ends the apps and the sessions in one transaction: when it cannot,
+// nothing ends. Say so: the person must not walk away believing they were
+// signed out.
 function signOutError(err: unknown): string {
   if (extractErrorCode(err) === 'apps_not_disconnected') {
     return 'Your connected apps could not be disconnected. Nobody was signed out: every session, and every app, still works. Try again, or disconnect the apps one by one under Connected apps.'
