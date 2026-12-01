@@ -7684,7 +7684,9 @@ There is no `client_secret` and no `registration_access_token`.
 - IPv6 addresses are counted per /64. One allocation is one address.
 - Every OAuth limit and every pending-request cap is keyed on the address
   `ClientAddress` decides: the connecting address, or the visitor behind a
-  proxy listed in `TRUSTED_PROXIES`. Startup logs one line saying which.
+  proxy listed in `TRUSTED_PROXIES`. When connections are on at start (MCP and
+  connections both switched on), startup logs one line saying which; an install
+  that turns them on later logs it at its next start.
 - With `TRUSTED_PROXIES` unset behind a proxy, every address is the proxy's,
   and every limit becomes instance-wide. The security warning
   `trusted_proxies_unset` appears when OAuth requests arrive from a private or
