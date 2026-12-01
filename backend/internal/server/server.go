@@ -94,8 +94,11 @@ import (
 //
 // Next comes the mcp_enabled switch (mcpEnabled): while it is off every route
 // answers 404 whatever the credential, before authentication is tried. The order is
-// Origin, mcp_enabled, the authentication chain, RequireRole, RequireMFA,
-// ActorLimit, Provenance, BuildViewer.
+// Origin, mcp_enabled, the authentication chain (session, API key, OAuth client,
+// then ConnectionAuth: an MCP connection token), mcpChallenge, RequireRole,
+// RequireMFA, ActorLimit, Provenance, BuildViewer. ConnectionAuth and the
+// challenge are inside the switch, so a connection token meets the same plain 404
+// as every credential while MCP is off.
 //
 // It authenticates; it does not authorise. Every signed-in role is admitted,
 // including RoleUser, and what a caller may then DO is decided by the viewer the
@@ -127,6 +130,12 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	chain := authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser)(
 		authmw.RequireMFA(authmw.ActorLimit(s.actorLimiter)(authmw.Provenance()(authmw.BuildViewer(s.buildViewer)(next)))),
 	)
+	// The 401 a caller with no actor gets carries the challenge (mcpChallenge),
+	// then the connection token is tried: it is the last authenticator, only
+	// here and never on the /api chain (a connection token is an MCP-only
+	// credential), and it is inside the mcp_enabled gate below like the rest.
+	chain = s.mcpChallenge(chain)
+	chain = authmw.ConnectionAuth(s.connectionLookup, s.connectionsEffective, s.mcpAudience(), s.connectionUsed)(chain)
 	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser)(chain)
 	chain = authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook())(chain)
 	chain = authmw.SessionAuth(s.sessions)(chain)
