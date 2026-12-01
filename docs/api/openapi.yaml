@@ -3736,6 +3736,14 @@ paths:
                   type: string
                   deprecated: true
                   description: The original name of new_password. Read only when new_password is absent.
+                disconnect_apps:
+                  type: boolean
+                  description: >-
+                    The "Also disconnect connected apps" box. true deletes every MCP connection the
+                    account holds, and the approvals not yet redeemed, in the same statement as the new
+                    password, and audits it (connections_revoked, connection_reason owner_password).
+                    Absent or false leaves them, so a script written before connections existed keeps
+                    its behaviour.
       responses:
         '204':
           description: The password is changed. A new session cookie is set and the other sessions have ended.
@@ -3837,14 +3845,29 @@ paths:
         the cookie it sent. API keys and OAuth clients are separate credentials and are not touched: a
         person who signs out of every browser has not asked for their scripts to stop (revoke a key
         with DELETE /me/api-keys/{id}). Session only, any role, the second factor must have passed. It
-        takes no body and reads none, and it asks for no fresh proof: a session that cannot prove itself
+        takes an optional body (below) and asks for no fresh proof: a session that cannot prove itself
         any more can still leave. Audited (entity_type user, action sessions_revoked_by_owner).
+        The body is optional: {"disconnect_apps": true} is the "Also disconnect connected apps" box. With
+        it the account's MCP connections are deleted first, audited with the revocation (connections_revoked,
+        connection_reason owner_sign_out), and the sessions after; if the connections cannot be deleted no
+        session ends and the answer is 500 apps_not_disconnected, so nobody is told "signed out everywhere"
+        while an assistant still works as them. Absent, an empty body or false leaves the connections.
       tags: ['Account']
       x-ghd-handler: handleRevokeMySessions
       security:
         - sessionCookie: []
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                disconnect_apps:
+                  type: boolean
+                  description: Also delete the account's MCP connections, first. Default false.
       responses:
         '204':
           description: Every session of the account is gone. The response expires the caller's session cookie.
@@ -3852,6 +3875,17 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          description: >-
+            disconnect_apps was true and the connections could not be deleted (apps_not_disconnected).
+            No session was ended.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/reports/kpi:
     get:
       operationId: getKpiReport
@@ -6484,8 +6518,21 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret]
+                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret, mcp_connections_need_https, trusted_proxies_unset]
                 properties:
+                  mcp_connections_need_https:
+                    type: boolean
+                    description: >-
+                      True when mcp_connections_enabled is on and BASE_URL is no longer usable (not https,
+                      or it gained a path): the OAuth endpoints answer as if connections were off. See
+                      connections_base_url in GET /admin/settings/policy for why.
+                  trusted_proxies_unset:
+                    type: boolean
+                    description: >-
+                      True when OAuth requests have arrived from a private or loopback address while
+                      TRUSTED_PROXIES is empty and BASE_URL is not a loopback host: the shape of a reverse
+                      proxy the server was not told about, so every OAuth limit and pending-request cap
+                      counts the proxy and not the visitor. A per-process flag that stays set until restart.
                   oauth_clients_without_groups:
                     type: array
                     items: {type: string}
@@ -7147,13 +7194,26 @@ paths:
       x-ghd-mfa: true
       responses:
         '200':
-          description: The two lists.
+          description: The two lists, and whether BASE_URL can serve MCP connections.
           content:
             application/json:
               schema:
                 type: object
-                required: [step_up, server_kept]
+                required: [step_up, server_kept, connections_base_url]
                 properties:
+                  connections_base_url:
+                    type: object
+                    required: [usable, reason]
+                    description: >-
+                      Whether BASE_URL can be the address of the MCP connections OAuth server: https (or
+                      http on localhost) and no path. When it cannot, turning mcp_connections_enabled on is
+                      refused 400 https_required and the page disables the switch with reason.
+                    properties:
+                      usable:
+                        type: boolean
+                      reason:
+                        type: string
+                        description: Why not, in a sentence for the administrator. Empty when usable.
                   step_up:
                     type: array
                     items: {type: string}
@@ -9793,7 +9853,11 @@ paths:
         false): 403 reauth_required, after the body and the account have been checked and
         before the first write, so a body that mixes one of these with a rename or a
         disable does none of it and writes no audit entry. A rename, and disabling, never
-        ask.
+        ask. A role change, a disable, and reset_mfa each end every MCP connection the
+        account holds, and the approvals not yet redeemed, in the same statement as the change,
+        audited on the account (connections_revoked, with connection_reason role_change, disabled
+        or mfa_reset): the person approved an assistant for the access they had, and re-enabling the
+        account restores nothing.
         Applies the fields that are sent, in this order: disabled (disabling also
         ends the account's sessions), reset_mfa (clears the authenticator and every
         passkey, and ends sessions), role (ends sessions), then display_name and
@@ -9916,8 +9980,9 @@ paths:
         announced to webhooks as ticket.assigned (cleared) with no staff email, and as
         ticket.unfollowed too when the user followed it. A failure to
         return the tickets is logged and does not change the answer. The row is kept,
-        so the email address stays taken. The last active administrator cannot be
-        deleted, and that answers 400.
+        so the email address stays taken. The account's MCP connections are deleted in the
+        same statement (audited, connections_revoked, connection_reason deleted). The last
+        active administrator cannot be deleted, and that answers 400.
       tags: ['Admin: Users']
       x-ghd-handler: handleDeleteUser
       security:
@@ -10125,7 +10190,9 @@ paths:
         (an OAuth client by the role check, 403 forbidden), whatever the account and
         whatever the body. Sets a new local password without asking for the old one,
         and ends all of the account's sessions, since a reset usually answers a
-        compromise. The body and the password are checked first (400), then the
+        compromise. It also deletes every MCP connection the account holds, in the same
+        statement as the new password (audited, connections_revoked, connection_reason
+        password_reset). The body and the password are checked first (400), then the
         account itself. An unknown or soft-deleted id answers 404; a soft-deleted account's password is not
         set. The reset is recorded in the audit log on a best-effort basis.
         revoke_api_keys, when true, also deletes every API key the account owns,
@@ -14637,6 +14704,24 @@ components:
             before authentication, whatever credential came with it. Turning it
             off revokes nothing: sessions, API keys and OAuth clients stay valid
             for the rest of the API.
+        mcp_connections_enabled:
+          type: boolean
+          description: |
+            Whether people may connect AI assistants with their own account (MCP connections, OAuth).
+            A fresh install turns it on at setup when BASE_URL allows it; absent (an upgrade) reads as
+            off. A step-up write (403 reauth_required without a recent proof). Turning it on while BASE_URL
+            is not https (or http on localhost) or has a path is refused 400 https_required, naming why;
+            a save that leaves it on is not refused. Turning it off keeps existing connections.
+        mcp_connection_redirect_hosts:
+          type: array
+          maxItems: 50
+          items: {type: string}
+          description: |
+            Where an AI assistant may be sent back to after the person approves it. Absent or [] means
+            anywhere. Each entry is an exact callback address (https://claude.ai/api/mcp/auth_callback),
+            an address ending in / (everything under it), a bare host (claude.ai: every page on it, on any
+            port) or localhost. An entry that is none of these is refused 400 bad_request, naming it. A
+            step-up write.
         guest_attachment_max_per_ticket:
           type: integer
           minimum: 1
