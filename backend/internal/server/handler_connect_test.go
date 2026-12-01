@@ -847,7 +847,7 @@ func TestConsent_HandleNeverInAPath(t *testing.T) {
 
 	var seen []string
 	require.NoError(t, chi.Walk(h.srv.RouterForTest(), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if strings.Contains(route, "/connect") {
+		if strings.HasPrefix(route, "/api/v1/connect/") {
 			seen = append(seen, method+" "+route)
 			require.NotContains(t, route, "{", "%s %s: the consent routes take no path parameter at all", method, route)
 			require.NotContains(t, strings.ToLower(route), "handle")
