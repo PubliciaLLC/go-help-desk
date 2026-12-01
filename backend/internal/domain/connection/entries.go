@@ -73,9 +73,10 @@ func revokedEntry(at time.Time, actor, grantID uuid.UUID, state map[string]any, 
 }
 
 // The three entries below have no actor: the root mux has no session, and the
-// caller is the app (revoke) or nobody (reuse, replay). They are separate
-// literals because each is given explicit provenance by the MCP-side package
-// (via "api", credential kind "oauth_token", credential id the connection).
+// caller is the app (revoke) or nobody (reuse, replay). The request's context
+// carries no provenance either, so each names its own: the API door, the
+// connection's credential (kind oauth_token, id the connection). They are
+// separate literals so that one helper cannot give a person's action the same.
 
 // clientRevokedEntry: the app revoked its own connection at /oauth/revoke.
 func clientRevokedEntry(at time.Time, g Grant) audit.Entry {
@@ -84,6 +85,7 @@ func clientRevokedEntry(at time.Time, g Grant) audit.Entry {
 	return audit.Entry{
 		ID: uuid.New(), EntityType: EntityGrant, EntityID: g.ID,
 		Action: ActionRevoked, Before: state, CreatedAt: at,
+		Via: audit.ViaAPI, CredentialKind: audit.CredentialOAuthToken, CredentialID: &g.ID,
 	}
 }
 
@@ -94,6 +96,7 @@ func refreshReusedEntry(at time.Time, g Grant) audit.Entry {
 	return audit.Entry{
 		ID: uuid.New(), EntityType: EntityGrant, EntityID: g.ID,
 		Action: ActionRevoked, Before: state, CreatedAt: at,
+		Via: audit.ViaAPI, CredentialKind: audit.CredentialOAuthToken, CredentialID: &g.ID,
 	}
 }
 
@@ -104,6 +107,7 @@ func codeReplayedEntry(at time.Time, g Grant) audit.Entry {
 	return audit.Entry{
 		ID: uuid.New(), EntityType: EntityGrant, EntityID: g.ID,
 		Action: ActionRevoked, Before: state, CreatedAt: at,
+		Via: audit.ViaAPI, CredentialKind: audit.CredentialOAuthToken, CredentialID: &g.ID,
 	}
 }
 

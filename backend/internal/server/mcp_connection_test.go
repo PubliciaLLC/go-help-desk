@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
@@ -712,4 +714,110 @@ func TestActorLimit_ConnectionSharesTheAccountBucket(t *testing.T) {
 	require.NotEqual(t, http.StatusTooManyRequests, write(withBearer(other.Access)))
 	// A refused token never spends anybody's.
 	require.Equal(t, http.StatusUnauthorized, write(withBearer("ghd_at_"+strings.Repeat("A", 43))))
+}
+
+// ---- the viewer ------------------------------------------------------------
+
+// The viewer a connection token builds: the owner's kind, the door MCP, the
+// credential an oauth_token that is the connection, a machine with the token's
+// scopes. The tool hands it to the doors as it is.
+func TestBuildViewer_ConnectionToken(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mine := ticketFor(t, h, "Mine", h.userID)
+
+	cases := []struct {
+		name   string
+		owner  uuid.UUID
+		role   user.Role
+		scopes []string
+		kind   viewer.Kind
+	}{
+		{"a requester", h.userID, user.RoleUser, ro, viewer.Requester},
+		{"staff", h.staffID, user.RoleStaff, rw, viewer.Staff},
+		{"an administrator", h.adminID, user.RoleAdmin, ro, viewer.Admin},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tok := mintConnection(t, h, tc.owner, tc.role, tc.scopes...)
+			spy := &viewerDoors{Server: h.srv}
+			m := mcp.New(h.ticketSvc, spy, h.categorySvc).WithCustomFields(h.customFieldSvc)
+			ts := httptest.NewServer(h.srv.ProtectMCP(m.Handler()))
+			t.Cleanup(ts.Close)
+			c := &streamConn{base: ts.URL, url: ts.URL + "/mcp", header: http.Header{}}
+			c.header.Set("Authorization", "Bearer "+tok.Access)
+
+			text, isErr := mcpToolText(t, c.call(t, "get_ticket", map[string]any{"id": mine.ID.String()}))
+			require.False(t, isErr, text)
+			require.Len(t, spy.seen, 1)
+			v := spy.seen[0]
+			require.Equal(t, tc.kind, v.Kind)
+			require.Equal(t, tc.owner, v.UserID)
+			require.Equal(t, viewer.ViaMCP, v.Via)
+			require.True(t, v.Machine)
+			require.Equal(t, tc.scopes, v.Scopes)
+			require.Equal(t, viewer.CredentialOAuthToken, v.Credential)
+			require.Equal(t, tok.GrantID, v.CredentialID, "the connection, not the token")
+		})
+	}
+}
+
+// The three revocations the root mux makes (the app's own revoke, a replayed
+// code, a reused refresh token) have no session, so each entry carries its own
+// provenance, and the database accepts it (the CHECKs of 000075 admit
+// oauth_token): through the API door, by the connection's own credential.
+func TestAuditProvenance_RootMuxEntriesAreExplicit(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	connectionsOn(t, h)
+	ctx := context.Background()
+
+	type entry struct {
+		Via, Kind, Reason string
+		ID                uuid.UUID
+		Actor             *uuid.UUID
+	}
+	entryFor := func(t *testing.T, grant uuid.UUID) entry {
+		t.Helper()
+		var e entry
+		var id uuid.NullUUID
+		require.NoError(t, h.tx.QueryRowContext(ctx, `
+			SELECT via, credential_kind, credential_id, actor_id, before ->> 'connection_reason'
+			FROM audit_log WHERE entity_type = 'oauth_grant' AND entity_id = $1 AND action = 'connection_revoked'`, grant).
+			Scan(&e.Via, &e.Kind, &e.ID, &id, &e.Reason))
+		if id.Valid {
+			e.Actor = &id.UUID
+		}
+		return e
+	}
+
+	t.Run("the app revokes", func(t *testing.T) {
+		tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+		requireRevoked200(t, h.revoke(t, url.Values{"token": {tok.Refresh}, "client_id": {tok.App.ClientID}}))
+		require.Equal(t, entry{Via: "api", Kind: "oauth_token", ID: tok.GrantID, Reason: "client"}, entryFor(t, tok.GrantID))
+	})
+
+	t.Run("a code is replayed", func(t *testing.T) {
+		app := h.newApp(t, "Replay")
+		code := h.codeFor(t, app, rw...)
+		require.Equal(t, http.StatusOK, h.exchange(t, app, code).Code)
+		gs := h.grants(t)
+		var grant uuid.UUID
+		for _, g := range gs {
+			if g.Client.ID == app.ID {
+				grant = g.ID
+			}
+		}
+		require.NotEqual(t, uuid.Nil, grant)
+		requireInvalidGrant(t, h.exchange(t, app, code))
+		require.Equal(t, entry{Via: "api", Kind: "oauth_token", ID: grant, Reason: "code_replayed"}, entryFor(t, grant))
+	})
+
+	t.Run("a refresh token is reused", func(t *testing.T) {
+		tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+		require.Equal(t, http.StatusOK, h.refresh(t, tok.App, tok.Refresh).Code)
+		execSQL(t, h, `UPDATE oauth_tokens SET used_at = clock_timestamp() - interval '1 minute' WHERE kind = 'refresh' AND used_at IS NOT NULL AND grant_id = $1`, tok.GrantID)
+		requireInvalidGrant(t, h.refresh(t, tok.App, tok.Refresh))
+		require.Equal(t, entry{Via: "api", Kind: "oauth_token", ID: tok.GrantID, Reason: "refresh_reused"}, entryFor(t, tok.GrantID))
+	})
 }
