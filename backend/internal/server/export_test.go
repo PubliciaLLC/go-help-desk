@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/sessions"
@@ -202,6 +203,9 @@ func (a *afterLoad) Get(r *http.Request, name string) (*sessions.Session, error)
 func (s *Server) WrapAuthStoreForTest(f func(AuthStoreIface) AuthStoreIface) {
 	s.authStore = f(s.authStore)
 }
+
+// SetReputationClockForTest gives the lookup budget a clock of the test's.
+func (s *Server) SetReputationClockForTest(now func() time.Time) { s.repBudget.Now = now }
 
 // AfterSessionLoadForTest runs fn inside the next request that reads the
 // signed-in session from its handler: between the authentication

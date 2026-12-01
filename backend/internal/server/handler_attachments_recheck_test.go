@@ -336,6 +336,12 @@ func newRecheckRig(t *testing.T, h *harness, respond http.HandlerFunc) *recheckR
 		server.WithAuditStore(h.auditStore),
 	)
 
+	// One instant for the budget: its per-minute bucket is keyed on the clock's
+	// minute, so a test that spends it at :59 and asks again at :00 would find
+	// a fresh allowance on the real clock.
+	at := time.Now()
+	srv.SetReputationClockForTest(func() time.Time { return at })
+
 	return &recheckRig{srv: srv, store: store, hits: &hits, h: h}
 }
 
