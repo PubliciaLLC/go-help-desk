@@ -248,7 +248,29 @@ func TestMigration076_MCPConnections(t *testing.T) {
 	})
 
 	t.Run("down, and up again", func(t *testing.T) {
+		// A session a recovery ended but could not delete (minted by a request
+		// in flight: its epoch is behind its account's) must not come back to
+		// life when the columns go: 1.2.0 would load it, and so would 1.3.0
+		// after down and up, both sides 0 again. A live session stays, and so
+		// does one not yet signed in (no user).
+		owner := uuid.New()
+		must(`INSERT INTO users (id, email, display_name, role, session_epoch) VALUES ($1, 'rollback@example.com', 'R', 'user', 3)`, owner)
+		must(`INSERT INTO sessions (id, user_id, data, expires_at, account_epoch) VALUES ('stale', $1, '\x00', now() + interval '1 hour', 2)`, owner)
+		must(`INSERT INTO sessions (id, user_id, data, expires_at, account_epoch) VALUES ('live', $1, '\x00', now() + interval '1 hour', 3)`, owner)
+		must(`INSERT INTO sessions (id, user_id, data, expires_at) VALUES ('anonymous', NULL, '\x00', now() + interval '1 hour')`)
+
 		execMigrationFile(t, ctx, tx, migration076Down, nil)
+		var left []string
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE id IN ('stale', 'live', 'anonymous') ORDER BY id`)
+		require.NoError(t, err)
+		for rows.Next() {
+			var id string
+			require.NoError(t, rows.Scan(&id))
+			left = append(left, id)
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+		require.Equal(t, []string{"anonymous", "live"}, left, "the ended session is gone before the epoch is")
 		for _, table := range tables {
 			require.False(t, exists(table), "%s is gone", table)
 		}

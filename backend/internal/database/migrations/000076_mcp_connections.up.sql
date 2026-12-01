@@ -105,7 +105,7 @@ CREATE INDEX oauth_tokens_expires_idx ON oauth_tokens (expires_at);
 -- The account's security epoch. Every change that ends an account's sessions
 -- for a recovery or a lifecycle reason (role, disable, delete, a password set
 -- by anyone, the second factors cleared, unlock, an administrator removing a
--- passkey, sign out everywhere with the box, a suspected cloned key, the first
+-- passkey, sign out everywhere, a suspected cloned key, the first
 -- second factor) adds one to it in the same statement. A session carries the
 -- epoch of the credential check that minted it, and loads, or approves a
 -- connection, only while the two are equal. So a session the change could not
