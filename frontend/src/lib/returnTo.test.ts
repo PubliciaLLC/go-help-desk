@@ -152,7 +152,7 @@ describe('the lifetime of a remembered path', () => {
     expect(peekReturnTo()).toBeNull()
   })
 
-  it('follows a path that has no time at all (written by the H6 flow before a time was kept)', () => {
+  it('follows a path that has no time at all (written by the consent flow before a time was kept)', () => {
     sessionStorage.setItem(RETURN_TO_KEY, '/connect?request=abc')
     expect(takeReturnTo()).toBe('/connect?request=abc')
   })

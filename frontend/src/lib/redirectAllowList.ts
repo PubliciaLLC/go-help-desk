@@ -1,4 +1,4 @@
-// The allow-list of places an app may return to (H6, setting
+// The allow-list of places an app may return to (setting
 // mcp_connection_redirect_hosts). An entry is one of four forms, and the server
 // (connection.ParseAllowList) is the judge of what it accepts; this says the
 // same thing at once, and names the form, so that an administrator can see what

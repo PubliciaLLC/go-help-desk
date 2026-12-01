@@ -3,7 +3,7 @@ import { accessWords, lastUsedWords, returnsWords } from '@/lib/connections'
 import type { ConnectionView } from '@/api/types'
 
 /**
- * One connection in a list (H6): the app's name, where it returns, what it may
+ * One connection in a list: the app's name, where it returns, what it may
  * do, and its dates, with a Disconnect button. Shared by the person's own list
  * and the administrator's card.
  *

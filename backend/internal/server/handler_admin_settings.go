@@ -231,7 +231,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 // keeps. Sorted, and arrays even when empty. Also whether BASE_URL is usable for
 // MCP connections, which is not in the table: it is a fact about this process.
 func (s *Server) handleGetSettingsPolicy(w http.ResponseWriter, r *http.Request) {
-	// connections_base_url (H6): whether BASE_URL can be the address of the OAuth
+	// connections_base_url: whether BASE_URL can be the address of the OAuth
 	// server, and if not, why, so the page can disable the switch with the reason.
 	usable, reason := usableBaseURL(s.cfg.BaseURL)
 	JSON(w, http.StatusOK, struct {
@@ -550,7 +550,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// MCP connections (H6): the switch and where an assistant may be sent back to.
+	// MCP connections: the switch and where an assistant may be sent back to.
 	if s.refuseConnectionSettings(w, r, body) {
 		return
 	}

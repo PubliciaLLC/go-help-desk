@@ -9,7 +9,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Section } from '@/pages/admin/settings/primitives'
 import { ORG_CONNECTIONS_KEY, accessWords, groupByApp, lastUsedWords, returnsWords, type AppGroup } from '@/lib/connections'
 
-// Authentication -> Connected apps across the help desk (H6): every connection,
+// Authentication -> Connected apps across the help desk: every connection,
 // grouped by app, with "Disconnect everyone from this app".
 //
 // This is how an administrator stops a malicious app that calls itself "Claude":

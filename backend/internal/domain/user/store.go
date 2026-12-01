@@ -46,7 +46,7 @@ type Store interface {
 	// while it was thinking — and for a password change, the thinking is a
 	// bcrypt hash the account holder chose the moment of.
 	//
-	// disconnectApps (H6) ends the account's MCP connections in the same
+	// disconnectApps ends the account's MCP connections in the same
 	// statement, and writes the connections_revoked entry (the owner is the
 	// actor) in the same transaction; false touches none of them.
 	SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, disconnectApps bool) error
@@ -85,7 +85,7 @@ type Store interface {
 	// one administrator sending "remove Bob" and "remove me" together left
 	// the instance with no administrator every time.
 	//
-	// Each also ends the account's MCP connections (H6), in the same statement
+	// Each also ends the account's MCP connections, in the same statement
 	// and transaction, and writes a connections_revoked entry when any went.
 	//
 	// Each also deletes, in the same transaction, the API keys the change takes
@@ -171,7 +171,7 @@ type Store interface {
 	// nothing, and ErrNotFound for an id that matches no user.
 	//
 	// ClearFactors and AdminSetPassword also end the account's MCP connections
-	// (H6), in that statement, and write the connections_revoked entry with
+	//, in that statement, and write the connections_revoked entry with
 	// actorID (nil: no signed-in person) in the same transaction. reason is the
 	// entry's connection_reason (ConnReasonMFAReset, ConnReasonUnlocked).
 	ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string) (passkeysRemoved int, err error)
@@ -181,7 +181,7 @@ type Store interface {
 	// ("" keeps none). The credential is matched on its owner in the statement;
 	// one that is not this user's is webauthn.ErrNotFound, and no session ends.
 	//
-	// endConnections (H6) is true when an administrator removes another person's
+	// endConnections is true when an administrator removes another person's
 	// key, a recovery: the person's MCP connections and unspent approvals go in
 	// the same statement, with a connections_revoked entry naming actorID, in one
 	// transaction. The owner removing their own key passes false (and nil).

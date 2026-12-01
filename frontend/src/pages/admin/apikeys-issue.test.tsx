@@ -132,7 +132,7 @@ describe('issuing for someone', () => {
   })
 })
 
-// UXP-11: the key-creation screens say what no scope can lift.
+// The key-creation screens say what no scope can lift.
 describe('what a key cannot do', () => {
   it('is on the administrator create form too', async () => {
     renderWithQuery(<APIKeysPage />)

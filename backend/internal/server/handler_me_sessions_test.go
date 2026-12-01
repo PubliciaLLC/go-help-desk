@@ -69,7 +69,7 @@ func TestRevokeMySessions_KeysAreUntouched(t *testing.T) {
 	require.Equal(t, 1, n)
 }
 
-// The body is optional since H6 (the "Also disconnect connected apps" box): the
+// The body is optional (the "Also disconnect connected apps" box): the
 // SPA sends none, and axios drops the Content-Type with it, so an empty body is
 // as it always was. A body is held to the rules of every other JSON route.
 func TestRevokeMySessions_TakesAnOptionalBody(t *testing.T) {

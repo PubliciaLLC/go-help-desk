@@ -590,8 +590,8 @@ func (r *rpRun) sessionRows(t *testing.T) {
 	// Twenty-two today (7 under users:write, 15 under settings:write): covered by the
 	// check's own rp:users_write and rp:settings_write callers. The number is pinned,
 	// because a twenty-third row is a route somebody put behind a scope no key can
-	// hold, and a Logf on a passing test is read by nobody. H6's two (the delete of
-	// a person's connections and of one of them) are the same case as the delete of
+	// hold, and a Logf on a passing test is read by nobody. The two administrator deletes of
+	// connections (a person's, and one of them) are the same case as the delete of
 	// a person's passkey: under /admin/users, whose write scope no key is offered.
 	require.Len(t, unreachable, 22, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
 	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
@@ -772,7 +772,7 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 
 // The step-up classes, spelt out. They are written here from DESIGN ("Fresh proof for
 // actions that make credentials" and "Settings": twenty-one routes always ask (the seventeen of
-// H1/H2 and H6's four: approving a connection and the administrator's three deletes of them), three
+// request policy and four more: approving a connection and the administrator's three deletes of them), three
 // ask for some bodies, twenty-seven settings need a fresh proof) and not read from
 // routePolicy or admin.StepUpKeys(): a list read from the table it holds the table
 // to agrees with it whatever the table says (R.21, M31: a setting demoted to a
@@ -807,7 +807,7 @@ var (
 		"PATCH /api/v1/admin/webhooks/{id}",
 	}
 	// parityStepUpSettings is the twenty-seven settings DESIGN lists as step-up writes:
-	// the twenty-five of H3-H5 and H6's two (mcp_connections_enabled, which lets
+	// the twenty-five of the request policy and two more (mcp_connections_enabled, which lets
 	// people hand a credential for their account to a program, and
 	// mcp_connection_redirect_hosts, which decides where an app is sent back to).
 	parityStepUpSettings = []string{

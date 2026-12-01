@@ -21,7 +21,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
-// The tests the H6 review of the HTTP layer asked for. They are grouped here,
+// The tests a review of the HTTP layer asked for. They are grouped here,
 // not scattered, so the reasoning for each rule is in one place.
 
 // rowsCharged is the highest count in any rate_limit_counters row under prefix:

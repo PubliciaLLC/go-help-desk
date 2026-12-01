@@ -1,11 +1,11 @@
 // Where a person was going when a sign-in interrupted them. Two flows write
 // it and one place reads it:
 //
-//   - H6 (OAuth consent): the consent page is reached from another app, with a
+//   - the OAuth consent page: it is reached from another app, with a
 //     one-time handle in its address, and the address has to survive a trip
 //     through /login: password, passkey, SAML, OIDC, the MFA step and a forced
 //     password change all end at "read and clear this".
-//   - H1/H2 ("Confirm it's you", ReauthDialog): "Sign in again with <provider>"
+//   - the re-authentication dialog ("Confirm it's you", ReauthDialog): "Sign in again with <provider>"
 //     leaves the SPA, and the dashboard route takes the person back.
 //
 // Per tab (sessionStorage), like every other piece of sign-in state. The newest

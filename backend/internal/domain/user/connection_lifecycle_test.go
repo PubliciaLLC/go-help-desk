@@ -11,7 +11,7 @@ import (
 )
 
 // The Service decides what the store is told about an account's MCP
-// connections (H6): who asked, why they end, and whether the person's own
+// connections: who asked, why they end, and whether the person's own
 // password change ends them at all. The store does the deleting, in the same
 // statement and transaction as the change, against a real database in
 // userstore's tests; here the fake records what it was asked.

@@ -158,7 +158,7 @@ function ApiKeysStep({ settings, get, set }: StepProps) {
   )
 }
 
-// ── Step 4: AI assistant connections (H6) ────────────────────────────────────
+// ── Step 4: AI assistant connections ────────────────────────────────────
 // Off after an upgrade: an absent setting reads as off, and nothing here turns
 // it on unless the box is ticked and Next is pressed. It cannot be ticked while
 // AI assistants (MCP) is off or BASE_URL is not an address an assistant can be

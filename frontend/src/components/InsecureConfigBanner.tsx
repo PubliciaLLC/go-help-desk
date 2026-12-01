@@ -119,7 +119,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
   // users cannot sign in. Present only while that is true.
   const samlRequired = data?.saml_required_not_loaded
 
-  // H6. Plain booleans, always sent by a server that has them; an older one sends
+  // MCP connections. Plain booleans, always sent by a server that has them; an older one sends
   // neither, which reads as fine.
   const connectionsNeedHTTPS = data?.mcp_connections_need_https === true
   const proxiesUnset = data?.trusted_proxies_unset === true

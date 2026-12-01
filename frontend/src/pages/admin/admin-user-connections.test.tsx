@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import type { AdminConnectionView } from '@/api/types'
 
-// Admin -> Users -> a person -> Connected apps (H6): the person's connections,
+// Admin -> Users -> a person -> Connected apps: the person's connections,
 // with each app's software id and version, a way to see what one did, and
 // Disconnect one / all. Every delete is step-up: the API client's interceptor
 // asks for the proof (reauth_required) and sends the call again; a proof that

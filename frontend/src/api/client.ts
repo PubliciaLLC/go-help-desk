@@ -162,7 +162,7 @@ api.interceptors.response.use(
       // every session the account holds: the sign-in page says why, by code, and
       // never from text the server sent.
       if (!window.location.pathname.startsWith('/login')) {
-        // Where they were going, query included: the consent page (H6) is its
+        // Where they were going, query included: the consent page is its
         // query. Read and cleared by the next sign-in (lib/returnTo.ts).
         rememberReturnTo(window.location.pathname + window.location.search)
         window.location.href = extractErrorCode(err) === 'passkey_suspect' ? '/login?error=passkey_suspect' : '/login'

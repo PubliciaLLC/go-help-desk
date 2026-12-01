@@ -85,7 +85,7 @@ const loginRoute = createRoute({
   component: LoginPage,
 })
 
-// The consent page an app sends a person to (H6). Public: it reads its own
+// The consent page an app sends a person to. Public: it reads its own
 // handle, asks the server what it is, and sends the person to /login itself when
 // the answer needs a session. No guard here, or the sign-in would lose the query.
 const connectRoute = createRoute({

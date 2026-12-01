@@ -862,7 +862,7 @@ func TestParityMatrix_NoCanaryInForbiddenBody(t *testing.T) {
 // leakListClass is which rules a caller's bodies are held to: the guest's (a
 // guest and a caller with no credential, who meet the guest form and the guest's
 // ticket) or the requester's (a session of a requester, an OAuth client whose
-// service user has the user role, and H6's req_oauth). The staff and
+// service user has the user role, and the requester connection tokens, req_oauth/read and req_oauth/write). The staff and
 // administrators' bodies have no allow-list: they are held by the cells and the
 // canaries.
 func leakListClass(c parityCaller) string {
@@ -889,7 +889,7 @@ var leakFieldValueKeys = map[string]bool{"field_def_id": true, "field_name": tru
 // stripped for a machine credential at :56-58), and the two settings every
 // signed-in caller reads. Not the staff's: what their email switches amount to,
 // whether they may make a key, SLA tracking. And the two a session is told of MCP
-// connections (H6): whether they are on and the address to give an assistant.
+// connections: whether they are on and the address to give an assistant.
 var leakMeRequesterKeys = map[string]bool{
 	"attachment_max_bytes": true, "can_choose_item": true, "connections_enabled": true, "mcp_url": true, "can_use_available_queue": true, "created_at": true,
 	"disabled": true, "display_name": true, "email": true, "email_notify_activity": true, "email_notify_assigned": true,
@@ -1007,7 +1007,7 @@ func leakIsJSON(r leakResult) bool {
 
 // TestParityMatrix_KeyAllowLists holds every 2xx body of a guest, a caller with no
 // credential and a requester (a session, an OAuth client of the user role, and
-// H6's req_oauth when it joins the callers) to the lists of what they may be
+// the requester connection tokens) to the lists of what they may be
 // shown: scanBody's (a ticket, a reply, an attachment: requesterRules and
 // guestRules, requester_fields_enforced_test.go) and the field-value and /me
 // lists above.

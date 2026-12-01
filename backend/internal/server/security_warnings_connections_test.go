@@ -14,7 +14,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 )
 
-// Two standing warnings for MCP connections (H6), in GET /admin/security-warnings:
+// Two standing warnings for MCP connections, in GET /admin/security-warnings:
 //
 //	mcp_connections_need_https  the switch is on and BASE_URL is no longer usable
 //	trusted_proxies_unset       OAuth requests come from a private or loopback

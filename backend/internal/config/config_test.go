@@ -104,7 +104,7 @@ func TestLoad_Defaults(t *testing.T) {
 	require.Equal(t, "/data/attachments", cfg.AttachmentDir)
 	require.Equal(t, "production", cfg.AppEnv)
 	require.False(t, cfg.SLAEnabled)
-	// The token endpoint's budget (H6): a connected app refreshes in the
+	// The token endpoint's budget: a connected app refreshes in the
 	// background, so it is far looser than the password throttle.
 	require.Equal(t, 600, cfg.OAuthRateLimitPerMinute)
 }

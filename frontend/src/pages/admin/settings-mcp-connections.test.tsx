@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import type { AdminConnectionView } from '@/api/types'
 
-// Authentication -> AI assistant connections (H6): the switch, the list of
+// Authentication -> AI assistant connections: the switch, the list of
 // places an app may return to, the view of every connection grouped by app with
 // "Disconnect everyone from this app", and the question asked when the switch
 // is turned off. Two of the writes here are step-up (the settings, and the

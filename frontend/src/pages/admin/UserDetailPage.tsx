@@ -497,7 +497,7 @@ export function UserDetailPage() {
           </SectionCard>
         </div>
 
-        {/* ── Connected apps (H6). A service account is an OAuth client's user and cannot approve one. */}
+        {/* ── Connected apps. A service account is an OAuth client's user and cannot approve one. */}
         {!isService && <UserConnectionsCard userId={id} name={user.display_name} />}
 
         {/* ── Groups ─────────────────────────────────────────────────────── */}

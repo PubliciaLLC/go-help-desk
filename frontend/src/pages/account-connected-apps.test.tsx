@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import type { ConnectionView } from '@/api/types'
 
-// Account -> Connected apps (H6). Every person sees the apps they have allowed,
+// Account -> Connected apps. Every person sees the apps they have allowed,
 // and can end them, whether or not connecting is switched on: ending access is
 // never switched off.
 

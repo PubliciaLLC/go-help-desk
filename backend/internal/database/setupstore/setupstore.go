@@ -37,7 +37,7 @@ type FirstAdmin struct {
 	// UpdateCheck is the answer to "Check weekly for new releases" (#170).
 	UpdateCheck bool
 	// MCPConnections is whether a fresh install starts with MCP connections on
-	// (H6): the caller sets it when BASE_URL is one an assistant can be sent to.
+	//: the caller sets it when BASE_URL is one an assistant can be sent to.
 	// False leaves the switch off, which is also what no row means.
 	MCPConnections bool
 }

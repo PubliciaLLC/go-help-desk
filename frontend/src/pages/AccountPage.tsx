@@ -215,7 +215,7 @@ function useStepUp() {
 
 // ── The box: also end the connected apps ─────────────────────────────────────
 
-// Ticked to begin with (H6): somebody who changes a password, or ends every
+// Ticked to begin with: somebody who changes a password, or ends every
 // session, is usually doing it because something may be wrong, and an app that
 // keeps working through that is the thing they would least expect.
 function DisconnectAppsBox({ id, checked, onChange }: { id: string; checked: boolean; onChange: (v: boolean) => void }) {

@@ -64,7 +64,7 @@ function Form({ onCreated }: { onCreated: (token: string) => void }) {
         maxLength={100}
         className="max-w-xs"
       />
-      {/* Before the scopes (DESIGN, UXP-11): no scope lifts these. */}
+      {/* Before the scopes (DESIGN, the key-creation screens): no scope lifts these. */}
       <KeyLimits />
       <ScopePicker catalogue={catalogue} selected={scopes} onChange={setScopes} disabled={create.isPending} />
       <ExpiryField value={expires} onChange={setExpires} maxYears={maxYears} disabled={create.isPending} />

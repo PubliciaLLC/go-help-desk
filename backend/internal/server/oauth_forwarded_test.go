@@ -14,7 +14,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 )
 
-// H6 contract 7a items 1, 2 and 5: the OAuth endpoints count a visitor by the
+// The OAuth endpoints count a visitor by the
 // address ClientAddress decides (TRUSTED_PROXIES), like /api and /mcp do. A
 // request from a listed proxy is counted as the address its X-Forwarded-For
 // names; a header from anyone else is ignored, so it cannot be used to start a

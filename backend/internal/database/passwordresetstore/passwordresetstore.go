@@ -48,7 +48,7 @@ func (s *Store) Issue(ctx context.Context, userID uuid.UUID, tokenHash string, t
 }
 
 // Redeem spends the link and applies it, and, when the account took the new
-// password, ends its MCP connections (H6): a reset by emailed link is a recovery.
+// password, ends its MCP connections: a reset by emailed link is a recovery.
 //
 // One transaction, retried on a deadlock or serialization failure: the
 // statement (which already deletes the connections and pending approvals in the

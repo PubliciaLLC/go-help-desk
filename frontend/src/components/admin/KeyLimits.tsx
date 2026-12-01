@@ -1,4 +1,4 @@
-// What a key cannot do, whatever scopes it is given (UXP-11).
+// What a key cannot do, whatever scopes it is given.
 //
 // These are narrowings by credential type, so no scope lifts them, and the
 // person minting a key should read them before choosing scopes. The list is

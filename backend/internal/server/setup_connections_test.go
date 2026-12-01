@@ -13,7 +13,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 )
 
-// A fresh install has MCP connections on (H6): the setup transaction writes
+// A fresh install has MCP connections on: the setup transaction writes
 // mcp_connections_enabled beside post_upgrade_130_seen, when BASE_URL is one an
 // assistant can be sent to. An unusable one leaves it off, and the wizard's
 // switch (and the settings page) say why. An upgraded install has no row, which

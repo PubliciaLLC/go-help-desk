@@ -14,7 +14,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// H6: the two settings that decide whether people may connect AI assistants and
+// The two settings that decide whether people may connect AI assistants and
 // where an assistant may be sent back to. Both are step-up writes (the table
 // holds that; this holds the route asking), and both are validated here, before
 // anything is written.

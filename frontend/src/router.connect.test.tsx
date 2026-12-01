@@ -6,7 +6,7 @@ import { isPublicPath } from '@/lib/publicPaths'
 import { ConnectPage } from '@/pages/ConnectPage'
 import { RETURN_TO_KEY } from '@/lib/returnTo'
 
-// H6: /connect is where an app sends a person. It is public (the page decides
+// /connect is where an app sends a person. It is public (the page decides
 // for itself whether it needs a session, and must theme before one exists), and
 // a sign-in that was interrupted on the way there comes back to it.
 

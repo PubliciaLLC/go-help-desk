@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 import { ORG_CONNECTIONS_KEY } from '@/lib/connections'
 
-// Turning "Let people connect AI assistants" off (H6): the save that does it
+// Turning "Let people connect AI assistants" off: the save that does it
 // asks "Also disconnect all N connections?". Connections are kept while the
 // switch is off (tokens are refused, and switching back on restores them), so
 // this is the moment to end them for good.

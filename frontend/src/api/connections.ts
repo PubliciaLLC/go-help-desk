@@ -9,7 +9,7 @@ import type {
   RevokedCount,
 } from './types'
 
-// The consent page's three calls (H6). The handle is a one-time secret that
+// The consent page's three calls. The handle is a one-time secret that
 // names a pending request, so it travels in the body and never in a path: a
 // path lands in the request log (src/api/pathSegments.test.ts checks that no
 // path here is built from a variable at all).

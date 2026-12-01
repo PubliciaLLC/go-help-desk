@@ -44,7 +44,7 @@ export async function getMe(): Promise<User> {
   return res.data
 }
 
-// disconnectApps is the "Also disconnect connected apps" box (H6): sent only when
+// disconnectApps is the "Also disconnect connected apps" box: sent only when
 // the page asked, so a caller that never heard of it sends what it always did.
 export async function changePassword(current: string, next: string, disconnectApps?: boolean): Promise<void> {
   await api.patch('/me/password', {

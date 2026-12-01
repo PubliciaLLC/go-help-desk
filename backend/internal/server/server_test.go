@@ -522,7 +522,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	// Through rateFault, which is transparent until a test sets its err.
 	rateFault := &rateFault{Store: ratelimitstore.New(q)}
 	srvOpts = append(srvOpts, server.WithRateLimitStore(rateFault))
-	// The MCP connection service (H6) over the real store. In the ordinary
+	// The MCP connection service over the real store. In the ordinary
 	// harness its changes join the harness transaction in savepoints; in the
 	// committed one they use the production runner on the pool. The issuer is
 	// the one main builds (server.Issuer), not a trimmed BASE_URL: they differ

@@ -31,8 +31,8 @@ import (
 //     SPA shell included. No includeSubDomains, no preload: sibling hosts are
 //     the operator's business.
 //
-// A plain constructor, not a Server method, so the SPA handler and H6's
-// root-mux endpoints use it without a Server.
+// A plain constructor, not a Server method, so the SPA handler and the
+// root-mux OAuth endpoints use it without a Server.
 func securityHeaders(baseURL string) func(http.Handler) http.Handler {
 	hsts := auth.SecureCookies(baseURL)
 	return func(next http.Handler) http.Handler {

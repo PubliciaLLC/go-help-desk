@@ -10,7 +10,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { MY_CONNECTIONS_KEY, useMyConnections } from '@/lib/useMyConnections'
 
-// Account -> Connected apps (H6): the AI assistants this person has allowed to
+// Account -> Connected apps: the AI assistants this person has allowed to
 // act as them.
 //
 // It is shown while connecting is switched on, and also while the person still

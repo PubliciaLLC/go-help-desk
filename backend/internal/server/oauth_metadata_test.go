@@ -18,7 +18,7 @@ var prmPaths = []struct{ path, resource string }{
 }
 
 // Claude requires the resource to equal the URL the person entered, so each path
-// names its own (E17).
+// names its own.
 func TestMetadata_ResourceFollowsPath(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()

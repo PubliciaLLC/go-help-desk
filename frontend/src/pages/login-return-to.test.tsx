@@ -5,7 +5,7 @@ import { renderWithQuery } from '@/test/render'
 import type { LoginResponse } from '@/api/auth'
 import { RETURN_TO_KEY } from '@/lib/returnTo'
 
-// H6: the consent page is reached from another app, and a person who is not
+// The consent page is reached from another app, and a person who is not
 // signed in is sent here first. After any sign-in the page reads and clears
 // ghd:return-to and goes there, if (and only if) it is a path on this origin.
 

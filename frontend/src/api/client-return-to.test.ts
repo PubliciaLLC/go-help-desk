@@ -4,7 +4,7 @@ import { api } from './client'
 import { RETURN_TO_KEY } from '@/lib/returnTo'
 
 // A 401 sends the person to /login. Where they were, query included, is kept
-// for the sign-in to read: the consent page (H6) is nothing without its
+// for the sign-in to read: the consent page is nothing without its
 // ?request= handle, and an interceptor that stored only the path would bring
 // them back to an empty page.
 
