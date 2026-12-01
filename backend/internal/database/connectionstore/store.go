@@ -229,7 +229,7 @@ func (s *Store) DeleteGrantsForUserClient(ctx context.Context, userID, clientRow
 	}
 	out := make([]connection.DeletedGrant, len(rows))
 	for i, r := range rows {
-		out[i] = connection.DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: clientRowID, Scopes: r.Scopes}
+		out[i] = connection.DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: clientRowID, Scopes: r.Scopes, RedirectURI: r.RedirectUri}
 	}
 	return out, nil
 }
@@ -239,7 +239,7 @@ func (s *Store) DeleteGrantsForUserClient(ctx context.Context, userID, clientRow
 func (s *Store) InsertGrant(ctx context.Context, g connection.NewGrant, maxGrants int) (bool, error) {
 	n, err := s.q.InsertGrantUnderCap(ctx, dbgen.InsertGrantUnderCapParams{
 		ID: g.ID, UserID: g.UserID, ClientID: g.ClientRowID, Scopes: g.Scopes, Resource: g.Resource,
-		TtlSeconds: g.TTL.Seconds(), MaxGrants: i32(maxGrants),
+		RedirectUri: g.RedirectURI, TtlSeconds: g.TTL.Seconds(), MaxGrants: i32(maxGrants),
 	})
 	if err != nil {
 		return false, fmt.Errorf("inserting connection: %w", err)
@@ -361,7 +361,7 @@ func (s *Store) GrantWithClient(ctx context.Context, grantID uuid.UUID) (connect
 		return connection.GrantRow{}, false, err
 	}
 	return connection.GrantRow{
-		ID: r.ID, UserID: r.UserID, ClientRowID: r.ClientID, Scopes: r.Scopes, Resource: r.Resource,
+		ID: r.ID, UserID: r.UserID, ClientRowID: r.ClientID, Scopes: r.Scopes, Resource: r.Resource, RedirectURI: r.RedirectUri,
 		CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, LastUsedAt: database.TimePtr(r.LastUsedAt),
 		ClientName: database.StringPtr(r.ClientName), RedirectURIs: r.RedirectUris,
 		SoftwareID: database.StringPtr(r.SoftwareID), SoftwareVersion: database.StringPtr(r.SoftwareVersion),
@@ -377,7 +377,7 @@ func (s *Store) ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]conn
 	out := make([]connection.GrantRow, len(rows))
 	for i, r := range rows {
 		out[i] = connection.GrantRow{
-			ID: r.ID, UserID: userID, ClientRowID: r.ClientRowID, Scopes: r.Scopes, CreatedAt: r.CreatedAt,
+			ID: r.ID, UserID: userID, ClientRowID: r.ClientRowID, Scopes: r.Scopes, RedirectURI: r.RedirectUri, CreatedAt: r.CreatedAt,
 			ExpiresAt: r.ExpiresAt, LastUsedAt: database.TimePtr(r.LastUsedAt), ClientName: database.StringPtr(r.ClientName),
 			RedirectURIs: r.RedirectUris, SoftwareID: database.StringPtr(r.SoftwareID),
 			SoftwareVersion: database.StringPtr(r.SoftwareVersion),
@@ -401,7 +401,7 @@ func (s *Store) ListGrants(ctx context.Context, clientRowID *uuid.UUID, limit, o
 	for i, r := range rows {
 		total = int(r.Total)
 		out[i] = connection.GrantRow{
-			ID: r.ID, UserID: r.OwnerUserID, ClientRowID: r.ClientRowID, Scopes: r.Scopes, CreatedAt: r.CreatedAt,
+			ID: r.ID, UserID: r.OwnerUserID, ClientRowID: r.ClientRowID, Scopes: r.Scopes, RedirectURI: r.RedirectUri, CreatedAt: r.CreatedAt,
 			ExpiresAt: r.ExpiresAt, LastUsedAt: database.TimePtr(r.LastUsedAt), ClientName: database.StringPtr(r.ClientName),
 			RedirectURIs: r.RedirectUris, SoftwareID: database.StringPtr(r.SoftwareID),
 			SoftwareVersion:  database.StringPtr(r.SoftwareVersion),
@@ -418,7 +418,7 @@ func (s *Store) DeleteGrant(ctx context.Context, grantID uuid.UUID) (connection.
 	if !ok || err != nil {
 		return connection.DeletedGrant{}, false, err
 	}
-	return connection.DeletedGrant{ID: r.ID, UserID: r.UserID, ClientRowID: r.ClientID, Scopes: r.Scopes}, true, nil
+	return connection.DeletedGrant{ID: r.ID, UserID: r.UserID, ClientRowID: r.ClientID, Scopes: r.Scopes, RedirectURI: r.RedirectUri}, true, nil
 }
 
 // DeleteGrantForUser removes one of this person's connections; false for
@@ -429,7 +429,7 @@ func (s *Store) DeleteGrantForUser(ctx context.Context, grantID, userID uuid.UUI
 	if !ok || err != nil {
 		return connection.DeletedGrant{}, false, err
 	}
-	return connection.DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: r.ClientID, Scopes: r.Scopes}, true, nil
+	return connection.DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: r.ClientID, Scopes: r.Scopes, RedirectURI: r.RedirectUri}, true, nil
 }
 
 // DeleteGrantsForUser takes the account's row (LockUserForConnectionEnd, the
@@ -447,7 +447,7 @@ func (s *Store) DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]co
 	}
 	out := make([]connection.DeletedGrant, len(rows))
 	for i, r := range rows {
-		out[i] = connection.DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: r.ClientID, Scopes: r.Scopes}
+		out[i] = connection.DeletedGrant{ID: r.ID, UserID: userID, ClientRowID: r.ClientID, Scopes: r.Scopes, RedirectURI: r.RedirectUri}
 	}
 	return out, nil
 }
@@ -465,7 +465,7 @@ func (s *Store) DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID
 	}
 	out := make([]connection.DeletedGrant, len(rows))
 	for i, r := range rows {
-		out[i] = connection.DeletedGrant{ID: r.ID, UserID: r.UserID, ClientRowID: clientRowID, Scopes: r.Scopes}
+		out[i] = connection.DeletedGrant{ID: r.ID, UserID: r.UserID, ClientRowID: clientRowID, Scopes: r.Scopes, RedirectURI: r.RedirectUri}
 	}
 	return out, nil
 }

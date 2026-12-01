@@ -316,3 +316,75 @@ func TestGetMe_ConnectionsFields(t *testing.T) {
 		require.NotContains(t, m, "mcp_url")
 	})
 }
+
+// A Server built without the connection service (production always wires it)
+// answers the connection routes with a plain 500, not a panic for the recoverer
+// to catch: the person's three and the administrator's five.
+func TestConnectionRoutes_WithoutTheServiceFailClosed(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	h.srv.WithoutConnectionsForTest()
+	logs := captureLogs(t)
+	someone := uuid.New().String()
+	for _, c := range []struct {
+		who          who
+		method, path string
+	}{
+		{asStaff, http.MethodGet, "/api/v1/me/connections"},
+		{asStaff, http.MethodDelete, "/api/v1/me/connections"},
+		{asStaff, http.MethodDelete, "/api/v1/me/connections/" + someone},
+		{asAdmin, http.MethodGet, "/api/v1/admin/connections"},
+		{asAdmin, http.MethodDelete, "/api/v1/admin/connections"},
+		{asAdmin, http.MethodGet, "/api/v1/admin/users/" + h.staffID.String() + "/connections"},
+		{asAdmin, http.MethodDelete, "/api/v1/admin/users/" + h.staffID.String() + "/connections"},
+		{asAdmin, http.MethodDelete, "/api/v1/admin/users/" + h.staffID.String() + "/connections/" + someone},
+	} {
+		res := h.doSession(t, h.session(t, c.who), c.method, c.path, nil)
+		b := readAll(t, res)
+		require.Equal(t, http.StatusInternalServerError, res.StatusCode, "%s %s: %s", c.method, c.path, b)
+		require.Equal(t, "internal_error", errCode(t, b), "%s %s", c.method, c.path)
+	}
+	require.NotContains(t, logs.String(), "panic in handler", "an answer, not a recovered panic")
+}
+
+// The lists and the revocation entries say where THIS connection returns: the
+// address it was approved for, not the first one the app registered. An app
+// may register a familiar address first and send the person's code to another;
+// a list that showed the first would make that connection look like the
+// familiar app's.
+func TestConnections_ShowWhereThisConnectionReturns(t *testing.T) {
+	for name, uris := range map[string][]string{
+		"a web address first":      {"https://claude.ai/api/mcp/auth_callback", "https://evil.example/cb"},
+		"a loopback address first": {"http://localhost/cb", "https://evil.example/cb"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			connectionsOn(t, h)
+			app := h.newApp(t, "Claude", uris...)
+			reporter := h.session(t, asReporter)
+			handle, binding := h.startRequest(t, app, "redirect_uri", uris[1])
+			rr := h.browserCall(t, connectApprovePath, approveBody(handle, user.RoleUser), reporter, binding)
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+			var mine []meGrant
+			res := h.doSession(t, reporter, http.MethodGet, "/api/v1/me/connections", nil)
+			require.NoError(t, json.Unmarshal(readAll(t, res), &mine))
+			require.Len(t, mine, 1)
+			require.Equal(t, "web", mine[0].Redirect.Kind)
+			require.Equal(t, "evil.example", mine[0].Redirect.Host, "the person's own list")
+			for _, path := range []string{adminConnections, "/api/v1/admin/users/" + h.userID.String() + "/connections"} {
+				all, _ := h.adminList(t, path)
+				require.Len(t, all, 1)
+				require.Equal(t, "evil.example", all[0].Redirect.Host, path)
+			}
+
+			res = h.doSession(t, reporter, http.MethodDelete, "/api/v1/me/connections/"+mine[0].ID.String(), nil)
+			require.Equal(t, http.StatusNoContent, res.StatusCode)
+			var host string
+			require.NoError(t, h.tx.QueryRow(`SELECT before->>'redirect_host' FROM audit_log
+				WHERE action = 'connection_revoked' AND entity_id = $1`, mine[0].ID).Scan(&host))
+			require.Equal(t, "evil.example", host, "and the revocation's entry")
+		})
+	}
+}

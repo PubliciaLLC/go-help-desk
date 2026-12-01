@@ -93,13 +93,13 @@ SELECT EXISTS (SELECT 1 FROM sessions
 
 -- name: DeleteGrantsForUserClient :many
 -- "Also disconnect my older connections to this app".
-DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id, scopes;
+DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id, scopes, redirect_uri;
 
 -- name: InsertGrantUnderCap :execrows
 -- After LockUserForGrant (and any DeleteGrantsForUserClient) in the same
 -- transaction. 0 rows: the person holds max_grants connections.
-INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, expires_at)
-SELECT $1, $2, $3, $4, $5, now() + make_interval(secs => sqlc.arg(ttl_seconds)::float8)
+INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, redirect_uri, expires_at)
+SELECT $1, $2, $3, $4, $5, sqlc.arg(redirect_uri), now() + make_interval(secs => sqlc.arg(ttl_seconds)::float8)
 WHERE (SELECT count(*) FROM oauth_grants g WHERE g.user_id = $2) < sqlc.arg(max_grants)::int;
 
 -- name: ApproveAuthorizationRequest :execrows
@@ -201,10 +201,10 @@ SELECT g.*, c.client_name, c.redirect_uris, c.software_id, c.software_version
 FROM oauth_grants g JOIN oauth_public_clients c ON c.id = g.client_id WHERE g.id = $1;
 
 -- name: DeleteGrant :one
-DELETE FROM oauth_grants WHERE id = $1 RETURNING id, user_id, client_id, scopes;
+DELETE FROM oauth_grants WHERE id = $1 RETURNING id, user_id, client_id, scopes, redirect_uri;
 
 -- name: DeleteGrantForUser :one
-DELETE FROM oauth_grants WHERE id = $1 AND user_id = $2 RETURNING id, client_id, scopes;
+DELETE FROM oauth_grants WHERE id = $1 AND user_id = $2 RETURNING id, client_id, scopes, redirect_uri;
 
 -- name: DeleteGrantsForUser :many
 -- Every connection of one person and their approvals whose code is unspent.
@@ -214,7 +214,7 @@ DELETE FROM oauth_grants WHERE id = $1 AND user_id = $2 RETURNING id, client_id,
 WITH pending AS (
     DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1 RETURNING r.id
 )
-DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id, g.client_id, g.scopes;
+DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id, g.client_id, g.scopes, g.redirect_uri;
 
 -- name: DeleteSessionsOfUser :execrows
 -- Every session of one person, in the transaction that ends their connections
@@ -223,20 +223,20 @@ DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id, g.client_id, g.s
 DELETE FROM sessions WHERE user_id = $1;
 
 -- name: DeleteGrantsForClient :many
-DELETE FROM oauth_grants WHERE client_id = $1 RETURNING id, user_id, scopes;
+DELETE FROM oauth_grants WHERE client_id = $1 RETURNING id, user_id, scopes, redirect_uri;
 
 -- name: DeleteAllGrants :execrows
 DELETE FROM oauth_grants;
 
 -- name: ListGrantsForUser :many
-SELECT g.id, g.scopes, g.created_at, g.expires_at, g.last_used_at,
+SELECT g.id, g.scopes, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at,
        c.id AS client_row_id, c.client_name, c.redirect_uris, c.software_id, c.software_version
 FROM oauth_grants g JOIN oauth_public_clients c ON c.id = g.client_id
 WHERE g.user_id = $1 ORDER BY g.created_at DESC, g.id;
 
 -- name: ListGrants :many
 -- Admin org view; client NULL lists all.
-SELECT g.id, g.scopes, g.created_at, g.expires_at, g.last_used_at,
+SELECT g.id, g.scopes, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at,
        c.id AS client_row_id, c.client_name, c.redirect_uris, c.software_id, c.software_version,
        u.id AS owner_user_id, u.display_name, u.email, u.role,
        count(*) OVER () AS total

@@ -528,7 +528,7 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (string, error) 
 				return fmt.Errorf("replacing older connections: %w", err)
 			}
 			for _, d := range old {
-				state := grantState(r.Client, r.Client.Redirect(), d.Scopes, in.UserID)
+				state := grantState(r.Client, redirectOf(d.RedirectURI), d.Scopes, in.UserID)
 				if err := au.Create(ctx, revokedEntry(now, in.UserID, d.ID, state, ReasonReplaced)); err != nil {
 					return fmt.Errorf("auditing replaced connection: %w", err)
 				}
@@ -536,7 +536,7 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (string, error) 
 		}
 		g := NewGrant{
 			ID: uuid.New(), UserID: in.UserID, ClientRowID: r.Client.ID, Scopes: chosen,
-			Resource: r.Resource, TTL: GrantTTL,
+			Resource: r.Resource, RedirectURI: r.RedirectURI, TTL: GrantTTL,
 		}
 		ok, err := st.InsertGrant(ctx, g, MaxGrantsPerUser)
 		if err != nil {

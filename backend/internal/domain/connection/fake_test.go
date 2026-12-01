@@ -61,6 +61,7 @@ type fakeGrant struct {
 	id, userID, clientID uuid.UUID
 	scopes               []string
 	resource             string
+	redirectURI          string
 	createdAt, expiresAt time.Time
 	lastUsedAt           *time.Time
 }
@@ -378,7 +379,7 @@ func (f *fake) deleteWhere(match func(*fakeGrant) bool) []DeletedGrant {
 	var out []DeletedGrant
 	for id, g := range f.s.grants {
 		if match(g) {
-			out = append(out, DeletedGrant{ID: g.id, UserID: g.userID, ClientRowID: g.clientID, Scopes: g.scopes})
+			out = append(out, DeletedGrant{ID: g.id, UserID: g.userID, ClientRowID: g.clientID, Scopes: g.scopes, RedirectURI: g.redirectURI})
 			delete(f.s.grants, id)
 			for h, t := range f.s.tokens {
 				if t.grantID == id {
@@ -418,7 +419,7 @@ func (f *fake) InsertGrant(_ context.Context, g NewGrant, maxGrants int) (bool, 
 	}
 	f.s.grants[g.ID] = &fakeGrant{
 		id: g.ID, userID: g.UserID, clientID: g.ClientRowID, scopes: g.Scopes,
-		resource: g.Resource, createdAt: f.now, expiresAt: f.now.Add(g.TTL),
+		resource: g.Resource, redirectURI: g.RedirectURI, createdAt: f.now, expiresAt: f.now.Add(g.TTL),
 	}
 	return true, nil
 }
@@ -588,7 +589,7 @@ func (f *fake) GrantByTokenAndClient(_ context.Context, tokenHash, publicClientI
 func (f *fake) grantRow(g *fakeGrant) GrantRow {
 	c := f.s.clients[g.clientID].Client
 	return GrantRow{
-		ID: g.id, UserID: g.userID, ClientRowID: c.ID, Scopes: g.scopes, Resource: g.resource, CreatedAt: g.createdAt,
+		ID: g.id, UserID: g.userID, ClientRowID: c.ID, Scopes: g.scopes, Resource: g.resource, RedirectURI: g.redirectURI, CreatedAt: g.createdAt,
 		ExpiresAt: g.expiresAt, LastUsedAt: g.lastUsedAt,
 		ClientName: c.Name, RedirectURIs: c.RedirectURIs, SoftwareID: c.SoftwareID, SoftwareVersion: c.SoftwareVersion,
 	}

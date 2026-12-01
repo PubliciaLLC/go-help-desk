@@ -49,11 +49,10 @@ func grantState(c Client, red Redirect, scopes []string, owner uuid.UUID) map[st
 	return m
 }
 
-// stateOf is grantState for a stored connection: the redirect is the client's
-// first registered one, since a connection does not keep the address of the
-// request that made it.
+// stateOf is grantState for a stored connection: the redirect is the one it
+// was approved for.
 func stateOf(g Grant) map[string]any {
-	return grantState(g.Client, g.Client.Redirect(), g.Scopes, g.UserID)
+	return grantState(g.Client, g.Redirect(), g.Scopes, g.UserID)
 }
 
 func approvedEntry(at time.Time, actor, grantID uuid.UUID, state map[string]any) audit.Entry {

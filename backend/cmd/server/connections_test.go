@@ -34,8 +34,8 @@ func connectionOf(t *testing.T, db *sql.DB, owner uuid.UUID) {
 		{`INSERT INTO oauth_public_clients (id, client_id, metadata_hash, client_name, redirect_uris)
 			VALUES ($1::uuid, 'ghd_pc_' || replace($1::text, '-', ''), $2, 'App', ARRAY['https://app.example/cb'])`,
 			[]any{app.String(), connection.HashSecret(app.String())}},
-		{`INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, expires_at)
-			VALUES ($1, $2, $3, ARRAY['tickets:read'], 'https://help.example/mcp', now() + interval '90 days')`, []any{grant, owner, app}},
+		{`INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, redirect_uri, expires_at)
+			VALUES ($1, $2, $3, ARRAY['tickets:read'], 'https://help.example/mcp', 'https://app.example/cb', now() + interval '90 days')`, []any{grant, owner, app}},
 		{`INSERT INTO oauth_tokens (token_hash, grant_id, kind, scopes, expires_at)
 			VALUES ($1, $2, 'access', ARRAY['tickets:read'], now() + interval '1 hour')`, []any{hash, grant}},
 	} {

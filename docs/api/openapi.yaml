@@ -3584,7 +3584,8 @@ paths:
         (name, email, role) and its app, newest first, paged by limit and offset, with the count of what
         matches in X-Total-Count. With client, the connections of one app: the page groups them by app. An
         API key or OAuth client is refused with 403 session_required (a key that could list them would map who
-        has connected what). A client that is not an id is 400 bad_request.
+        has connected what). A client parameter that is present must be one app id, given once: an empty,
+        repeated or malformed one is 400 bad_request.
       tags: ['Admin: MCP connections']
       x-ghd-handler: handleListAllConnections
       security:
@@ -3629,7 +3630,8 @@ paths:
         connection, with the administrator as the actor and connection_reason admin_app, in the same
         transaction. Without it, every connection of every person, with one audit entry for the lot
         (action all_connections_revoked): what the settings page offers when connections are switched off. A
-        client that is not an id is 400 bad_request and nothing is deleted. Session only: an API key or OAuth
+        client parameter that is present must be one app id, given once: an empty one (?client=), a
+        repeated one or one that is not an id is 400 bad_request and nothing is deleted. Session only: an API key or OAuth
         client is refused with 403 session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a
         session whose last proof is more than 15 minutes old is refused with 403 reauth_required before anything is
         changed. POST /me/reauth, or signing in again, gives it a new one.
@@ -13975,7 +13977,7 @@ components:
             kind: {type: string, enum: [web, loopback]}
             host:
               type: string
-              description: Where the app returns, from its first registered address ("localhost" for an app on this computer).
+              description: Where this connection returns, the address it was approved for, which need not be the app's first registered one ("localhost" for an app on this computer).
         scopes:
           type: array
           items: {type: string, enum: ['tickets:read', 'tickets:write']}

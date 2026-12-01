@@ -84,8 +84,8 @@ func seedConnection(t *testing.T, ctx context.Context, ex execer, owner, app uui
 		_, err := ex.ExecContext(ctx, q, args...)
 		require.NoError(t, err)
 	}
-	exec(`INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, expires_at)
-		VALUES ($1, $2, $3, ARRAY['tickets:read'], 'https://help.example/mcp', now() + interval '90 days')`, c.grant, owner, app)
+	exec(`INSERT INTO oauth_grants (id, user_id, client_id, scopes, resource, redirect_uri, expires_at)
+		VALUES ($1, $2, $3, ARRAY['tickets:read'], 'https://help.example/mcp', 'https://app.example/cb', now() + interval '90 days')`, c.grant, owner, app)
 	for _, kind := range []string{connection.AccessPrefix, connection.RefreshPrefix} {
 		raw, hash, err := connection.NewSecret(kind)
 		require.NoError(t, err)

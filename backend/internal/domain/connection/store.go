@@ -44,21 +44,6 @@ type Client struct {
 	LastUsedAt      *time.Time
 }
 
-// Redirect is where this client sends the browser, from its first registered
-// URI. It is what an audit entry or a list shows; the address a particular
-// request used is on the Request. A URI that no longer parses gives the zero
-// Redirect.
-func (c Client) Redirect() Redirect {
-	if len(c.RedirectURIs) == 0 {
-		return Redirect{}
-	}
-	r, err := ParseRedirect(c.RedirectURIs[0], "")
-	if err != nil {
-		return Redirect{}
-	}
-	return r
-}
-
 // Request is a pending or an error authorization request (an
 // oauth_authorization_requests row with no user yet).
 type Request struct {
@@ -76,14 +61,17 @@ type Request struct {
 
 // Grant is one connection: one person's approval of one app on one occasion.
 type Grant struct {
-	ID         uuid.UUID
-	UserID     uuid.UUID
-	Client     Client
-	Scopes     []string
-	Resource   string
-	CreatedAt  time.Time
-	ExpiresAt  time.Time
-	LastUsedAt *time.Time
+	ID       uuid.UUID
+	UserID   uuid.UUID
+	Client   Client
+	Scopes   []string
+	Resource string
+	// RedirectURI is where this connection's code was sent: the address it
+	// was approved for, which need not be the app's first registered one.
+	RedirectURI string
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+	LastUsedAt  *time.Time
 }
 
 // Owner is who a connection belongs to, for the administrator's list.
@@ -201,11 +189,13 @@ type LockedUser struct {
 	Role string
 }
 
-// NewGrant is a connection to insert.
+// NewGrant is a connection to insert. RedirectURI is the request's, the one
+// the code is sent to.
 type NewGrant struct {
 	ID, UserID, ClientRowID uuid.UUID
 	Scopes                  []string
 	Resource                string
+	RedirectURI             string
 	TTL                     time.Duration
 }
 
@@ -214,6 +204,7 @@ type NewGrant struct {
 type DeletedGrant struct {
 	ID, UserID, ClientRowID uuid.UUID
 	Scopes                  []string
+	RedirectURI             string
 }
 
 // SpentCode is what spending an authorization code returns: the connection it
@@ -286,6 +277,7 @@ type GrantRow struct {
 	ID, UserID, ClientRowID     uuid.UUID
 	Scopes                      []string
 	Resource                    string
+	RedirectURI                 string
 	CreatedAt, ExpiresAt        time.Time
 	LastUsedAt                  *time.Time
 	ClientName                  *string
@@ -409,6 +401,20 @@ type Atomic interface {
 // view drops arrays.
 func scopeText(scopes []string) string { return strings.Join(scopes, ",") }
 
+// redirectOf is a stored redirect URI as the lists and the audit entries show
+// it. A URI that no longer parses gives the zero Redirect.
+func redirectOf(raw string) Redirect {
+	r, err := ParseRedirect(raw, "")
+	if err != nil {
+		return Redirect{}
+	}
+	return r
+}
+
+// Redirect is where this connection returns: its own address, the one it was
+// approved for.
+func (g Grant) Redirect() Redirect { return redirectOf(g.RedirectURI) }
+
 func clientOf(row GrantRow) Client {
 	return Client{ID: row.ClientRowID, Name: row.ClientName, RedirectURIs: row.RedirectURIs, SoftwareID: row.SoftwareID, SoftwareVersion: row.SoftwareVersion}
 }
@@ -416,7 +422,7 @@ func clientOf(row GrantRow) Client {
 func grantOf(r GrantRow) Grant {
 	return Grant{
 		ID: r.ID, UserID: r.UserID, Client: clientOf(r), Scopes: r.Scopes, Resource: r.Resource,
-		CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, LastUsedAt: r.LastUsedAt,
+		RedirectURI: r.RedirectURI, CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, LastUsedAt: r.LastUsedAt,
 	}
 }
 

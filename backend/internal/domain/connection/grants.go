@@ -154,7 +154,8 @@ func (s *Service) revokeAllForUser(ctx context.Context, actorID *uuid.UUID, owne
 func (s *Service) RevokeAllForClient(ctx context.Context, actorID, clientRowID uuid.UUID) (int64, error) {
 	var n int64
 	err := s.atomic.InTx(ctx, func(st Store, au audit.Store) error {
-		// One row is enough to know the app's name and where it returns.
+		// One row is enough to know the app's name; where each connection
+		// returns is its own.
 		first, _, err := st.ListGrants(ctx, &clientRowID, 1, 0)
 		if err != nil {
 			return fmt.Errorf("reading app: %w", err)
@@ -170,7 +171,7 @@ func (s *Service) RevokeAllForClient(ctx context.Context, actorID, clientRowID u
 		n = int64(len(gone))
 		now := s.now()
 		for _, d := range gone {
-			state := grantState(client, client.Redirect(), d.Scopes, d.UserID)
+			state := grantState(client, redirectOf(d.RedirectURI), d.Scopes, d.UserID)
 			if err := au.Create(ctx, revokedEntry(now, actorID, d.ID, state, ReasonAdminApp)); err != nil {
 				return fmt.Errorf("auditing revocation: %w", err)
 			}
