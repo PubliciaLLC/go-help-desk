@@ -110,7 +110,7 @@ func TestLifecycle_AnApprovalQueuedBehindTheChangeMakesNothing(t *testing.T) {
 
 			require.NoError(t, gate.Commit())
 			require.NoError(t, <-changed)
-			require.Error(t, <-approved, "the approval came after the change, from a session the change ended")
+			require.ErrorIs(t, <-approved, refusal(op), "the approval came after the change, from a session the change ended")
 
 			require.Equal(t, none, e.held(t, target.ID), "no connection, token or code")
 			var entries int
@@ -227,4 +227,31 @@ func connectionEntryCount(t *testing.T, e *lifecycleEnv, owner uuid.UUID) int {
 	require.NoError(t, e.db.SQL.QueryRow(`SELECT count(*) FROM audit_log
 		WHERE entity_type = 'user' AND entity_id = $1 AND action = 'connections_revoked'`, owner).Scan(&n))
 	return n
+}
+
+// The approving session is the approver's own, unexpired, and named: an empty
+// id, another person's session and an expired one each approve nothing.
+func TestApprove_TheSessionMustBeTheApproversOwnAndUnexpired(t *testing.T) {
+	e := newLifecycleEnv(t)
+	ctx := context.Background()
+	target := e.person(t)
+	other := e.person(t)
+	expired := "sess-" + uuid.NewString()
+	_, err := e.db.SQL.ExecContext(ctx, `INSERT INTO sessions (id, user_id, data, expires_at)
+		VALUES ($1, $2, '\x00', now() - interval '1 second')`, expired, target.ID)
+	require.NoError(t, err)
+
+	for name, session := range map[string]string{
+		"no session id":            "",
+		"another person's session": seedSession(t, ctx, e.db.SQL, other.ID),
+		"an expired session":       expired,
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, e.approveFrom(t, lifecycleOp{}, target.ID, session), connection.ErrSessionEnded)
+			require.Equal(t, none, e.held(t, target.ID))
+		})
+	}
+	t.Run("the approver's own, live: approved", func(t *testing.T) {
+		require.NoError(t, e.approveFrom(t, lifecycleOp{}, target.ID, seedSession(t, ctx, e.db.SQL, target.ID)))
+	})
 }
