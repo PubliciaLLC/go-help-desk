@@ -53,11 +53,29 @@ func (s *session) send(t *testing.T, method, path string, body any) (*http.Respo
 	s.h.srv.ServeHTTP(rr, req)
 	res := rr.Result()
 	if cs := res.Cookies(); len(cs) > 0 {
-		s.jar = cs
+		s.jar = lastOfEachName(cs)
 	}
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()
 	return res, b
+}
+
+// lastOfEachName keeps, of the cookies a response set, the last one of each
+// name, as a browser does: a handler that rewrites the session twice in one
+// request (a passkey ceremony's finish) sends two, and only the second names a
+// session that still exists.
+func lastOfEachName(cs []*http.Cookie) []*http.Cookie {
+	var out []*http.Cookie
+	at := map[string]int{}
+	for _, c := range cs {
+		if i, ok := at[c.Name]; ok {
+			out[i] = c
+			continue
+		}
+		at[c.Name] = len(out)
+		out = append(out, c)
+	}
+	return out
 }
 
 // sendWithHeaders is send with extra request headers.
@@ -81,7 +99,7 @@ func (s *session) sendWithHeaders(t *testing.T, method, path string, body any, h
 	s.h.srv.ServeHTTP(rr, req)
 	res := rr.Result()
 	if cs := res.Cookies(); len(cs) > 0 {
-		s.jar = cs
+		s.jar = lastOfEachName(cs)
 	}
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()

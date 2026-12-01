@@ -256,3 +256,28 @@ func TestFirstSecondFactor_EndsConnections_LaterOnesDoNot(t *testing.T) {
 	require.Equal(t, 1, connectionCount(t, h, h.staffID), "a later factor change is the owner's, not a recovery")
 	require.Len(t, connectionEntriesOf(t, h, h.staffID), 1)
 }
+
+// The same for a passkey: the first key, registered from a session that has
+// proved no factor, ends the person's connections (factor_enrolled, the owner
+// as the actor); a second key, from the session that proved the first, keeps
+// them.
+func TestFirstPasskey_EndsConnections_LaterOnesDoNot(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
+
+	owner := staffPasswordLogin(t, h)
+	res, body := registerKey(t, owner)
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+
+	require.Zero(t, connectionCount(t, h, h.staffID), "a connection outlived the first passkey")
+	require.Equal(t, []string{"factor_enrolled (actor)"}, connectionEntriesOf(t, h, h.staffID))
+
+	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
+	res, body = registerKey(t, owner) // a second key, from the session that proved the first
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+
+	require.Equal(t, 1, connectionCount(t, h, h.staffID), "a later key is the owner's, not a recovery")
+	require.Len(t, connectionEntriesOf(t, h, h.staffID), 1)
+}
