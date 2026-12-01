@@ -47,6 +47,31 @@ func (q *Queries) ApproveAuthorizationRequest(ctx context.Context, arg ApproveAu
 	return result.RowsAffected()
 }
 
+const approvingSessionLive = `-- name: ApprovingSessionLive :one
+SELECT EXISTS (SELECT 1 FROM sessions
+               WHERE id = $1 AND user_id = $2 AND expires_at > clock_timestamp())
+`
+
+type ApprovingSessionLiveParams struct {
+	SessionID string        `json:"session_id"`
+	UserID    uuid.NullUUID `json:"user_id"`
+}
+
+// Second statement of the approval transaction, after LockUserForGrant: the
+// session the approval was made from still exists and is this person's. The
+// middleware checked it before the handler ran, but a change that ends the
+// account's connections may have committed while the approval waited for the
+// row: every such change ends the account's sessions in its own transaction,
+// so a session gone here is a recovery or a sign-out that came first, and the
+// approval must make nothing. A plain read: the row lock above orders this
+// against every such change.
+func (q *Queries) ApprovingSessionLive(ctx context.Context, arg ApprovingSessionLiveParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, approvingSessionLive, arg.SessionID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const cleanupAuthorizationRequests = `-- name: CleanupAuthorizationRequests :execrows
 DELETE FROM oauth_authorization_requests
 WHERE created_at < now() - interval '1 day'
@@ -251,7 +276,10 @@ func (q *Queries) DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID)
 }
 
 const deleteGrantsForUser = `-- name: DeleteGrantsForUser :many
-DELETE FROM oauth_grants WHERE user_id = $1 RETURNING id, client_id, scopes
+WITH pending AS (
+    DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1 RETURNING r.id
+)
+DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id, g.client_id, g.scopes
 `
 
 type DeleteGrantsForUserRow struct {
@@ -260,6 +288,10 @@ type DeleteGrantsForUserRow struct {
 	Scopes   []string  `json:"scopes"`
 }
 
+// Every connection of one person and their approvals whose code is unspent.
+// Only after LockUserForConnectionEnd in the same transaction (the store runs
+// both): an approval holding the account's row has an insert this statement
+// cannot see, so it waits for the row first, and its snapshot then has it.
 func (q *Queries) DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeleteGrantsForUserRow, error) {
 	rows, err := q.db.QueryContext(ctx, deleteGrantsForUser, userID)
 	if err != nil {
@@ -319,6 +351,21 @@ func (q *Queries) DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrant
 		return nil, err
 	}
 	return items, nil
+}
+
+const deleteSessionsOfUser = `-- name: DeleteSessionsOfUser :execrows
+DELETE FROM sessions WHERE user_id = $1
+`
+
+// Every session of one person, in the transaction that ends their connections
+// (sign out everywhere with the box ticked; a suspected cloned key; the first
+// second factor).
+func (q *Queries) DeleteSessionsOfUser(ctx context.Context, userID uuid.NullUUID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSessionsOfUser, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const evictUnusedClients = `-- name: EvictUnusedClients :execrows

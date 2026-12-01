@@ -63,7 +63,7 @@ func parityAddConnections(e *parityEnv) {
 		require.NoError(t, err)
 		require.Equal(t, connection.ResultPending, started.Kind, "the fixture's request is stored: %v", started.PageError)
 		_, err = h.connections.Approve(ctx, connection.ApproveInput{
-			Handle: started.Handle, Binding: started.Binding, UserID: acct.id, ShownRole: acct.role,
+			Handle: started.Handle, Binding: started.Binding, UserID: acct.id, SessionID: h.liveSession(t, acct.id), ShownRole: acct.role,
 			Scopes: []string{"tickets:read"},
 		})
 		require.NoError(t, err)

@@ -395,7 +395,8 @@ func (s *Service) refusalFor(ctx context.Context, id uuid.UUID) error {
 	return ErrLastAdmin
 }
 
-// SetRole changes an account's role, and in the same statement deletes every
+// SetRole changes an account's role (a role it already holds is a no-op that
+// ends nothing), and in the same statement deletes every
 // key of the account that holds a scope the new role may not (all of them for a
 // requester), so a demotion cannot leave a credential the person could no
 // longer have been given. actorID is who asked, nil for no signed-in person; the
@@ -412,6 +413,12 @@ func (s *Service) SetRole(ctx context.Context, id uuid.UUID, role Role, actorID 
 		return err
 	}
 	if !applied {
+		// The statement changes only a role that differs. No row for an account
+		// that already holds this one (another request may have just set it) is
+		// not a refusal: there is nothing to do, and nothing was ended.
+		if u, err := s.store.GetByIDAdmin(ctx, id); err == nil && u.DeletedAt == nil && u.Role == role {
+			return nil
+		}
 		return s.refusalFor(ctx, id)
 	}
 	return nil

@@ -174,6 +174,8 @@ func connectError(w http.ResponseWriter, err error, cookieSent bool) {
 	case errors.Is(err, connection.ErrRedirectNotAllowed):
 		Error(w, http.StatusForbidden, "redirect_not_allowed",
 			"An administrator does not allow apps to return to the address this app asked for.")
+	case errors.Is(err, connection.ErrSessionEnded):
+		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again, then start again from the app.")
 	case errors.Is(err, connection.ErrUserNotEligible):
 		Error(w, http.StatusForbidden, "forbidden", "This account cannot connect apps.")
 	default:
@@ -359,7 +361,7 @@ func (s *Server) handleConnectApprove(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
 
 	to, err := s.connections.Approve(r.Context(), connection.ApproveInput{
-		Handle: handle, Binding: binding, UserID: a.UserID, ShownRole: role,
+		Handle: handle, Binding: binding, UserID: a.UserID, SessionID: a.SessionID, ShownRole: role,
 		Scopes: body.Scopes, DisconnectOlder: body.DisconnectOlder, Allow: allow,
 	})
 	if err != nil {

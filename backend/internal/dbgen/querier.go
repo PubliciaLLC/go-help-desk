@@ -50,6 +50,15 @@ type Querier interface {
 	// CountAllUsers).
 	AnyUserExists(ctx context.Context) (bool, error)
 	ApproveAuthorizationRequest(ctx context.Context, arg ApproveAuthorizationRequestParams) (int64, error)
+	// Second statement of the approval transaction, after LockUserForGrant: the
+	// session the approval was made from still exists and is this person's. The
+	// middleware checked it before the handler ran, but a change that ends the
+	// account's connections may have committed while the approval waited for the
+	// row: every such change ends the account's sessions in its own transaction,
+	// so a session gone here is a recovery or a sign-out that came first, and the
+	// approval must make nothing. A plain read: the row lock above orders this
+	// against every such change.
+	ApprovingSessionLive(ctx context.Context, arg ApprovingSessionLiveParams) (bool, error)
 	// Which level of a classification being NEWLY picked is archived: 'category',
 	// 'type', 'item', or '' when none is. Highest level first, so a ticket aimed at
 	// an archived category is told about the category, not the type under it.
@@ -417,6 +426,10 @@ type Querier interface {
 	DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow, error)
 	DeleteGrantForUser(ctx context.Context, arg DeleteGrantForUserParams) (DeleteGrantForUserRow, error)
 	DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID) ([]DeleteGrantsForClientRow, error)
+	// Every connection of one person and their approvals whose code is unspent.
+	// Only after LockUserForConnectionEnd in the same transaction (the store runs
+	// both): an approval holding the account's row has an insert this statement
+	// cannot see, so it waits for the row first, and its snapshot then has it.
 	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeleteGrantsForUserRow, error)
 	// "Also disconnect my older connections to this app".
 	DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrantsForUserClientParams) ([]DeleteGrantsForUserClientRow, error)
@@ -440,6 +453,10 @@ type Querier interface {
 	// and MFA reset — the events after which a cookie minted under the old state
 	// must stop working.
 	DeleteSessionsForUser(ctx context.Context, userID uuid.NullUUID) error
+	// Every session of one person, in the transaction that ends their connections
+	// (sign out everywhere with the box ticked; a suspected cloned key; the first
+	// second factor).
+	DeleteSessionsOfUser(ctx context.Context, userID uuid.NullUUID) (int64, error)
 	DeleteSiteIcon(ctx context.Context) (int64, error)
 	// A row only has to outlive the cookie it records. The cookie lives 5 minutes
 	// (auth.SAMLHandoverMaxAge). A day leaves a wide margin for clock differences
@@ -1614,6 +1631,13 @@ type Querier interface {
 	//
 	// Step 2 of the pair described at DisableUserUnlessLastAdmin is
 	// RevokeAPIKeysOutsideScopes, with the same keep_scopes.
+	//
+	// The role it already holds is not a change: no row from upd, so no session,
+	// connection or pending approval ends (role_changed false, and the store skips
+	// its connection sweep), and the keys outside the role's ceiling still go. No
+	// row at all when the role was set by another request while this one waited
+	// (this statement's snapshot is older): the Service reads the account again and
+	// answers that as the no-op it is, not as a refusal.
 	SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error)
 	// The person's own appearance choice (#709): light, dark or device.
 	// Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole

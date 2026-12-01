@@ -29,7 +29,7 @@ func (h *harness) connectFor(t *testing.T, who uuid.UUID, role user.Role) string
 	rr := h.oauthAuthorize(t, authQuery(c))
 	handle, binding := handleAndBinding(t, rr)
 	to, err := h.connections.Approve(context.Background(), connection.ApproveInput{
-		Handle: handle, Binding: binding, UserID: who, ShownRole: role, Scopes: []string{"tickets:read"},
+		Handle: handle, Binding: binding, UserID: who, SessionID: h.liveSession(t, who), ShownRole: role, Scopes: []string{"tickets:read"},
 	})
 	require.NoError(t, err)
 	code := strings.TrimPrefix(to[strings.Index(to, "code=")+5:], "")

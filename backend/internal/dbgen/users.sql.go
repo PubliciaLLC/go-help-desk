@@ -18,8 +18,11 @@ const adminSetPassword = `-- name: AdminSetPassword :one
 WITH upd AS (
     UPDATE users SET password_hash = $2, updated_at = now() WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
+), ended AS (
+    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    -- MCP connections: see DisableUserUnlessLastAdmin.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
     DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
@@ -215,8 +218,11 @@ const clearMFA = `-- name: ClearMFA :one
 WITH upd AS (
     UPDATE users SET mfa_secret = '', mfa_enabled = false, updated_at = now() WHERE users.id = $1
     RETURNING users.id
+), ended AS (
+    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    -- MCP connections: see DisableUserUnlessLastAdmin.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
     DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
@@ -450,8 +456,13 @@ WITH admins AS (
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
+), ended AS (
+    -- Every session of the account, in this statement: an approval queued
+    -- behind it on the account's row finds the session it came from gone (the
+    -- approval checks), so no connection can be made after this change.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- MCP connections: the person approved "exactly your access"; this
     -- change (role, state, or how the account proves itself) ends them.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
@@ -1660,6 +1671,11 @@ WITH upd AS (
     SET password_hash = $1, must_change_password = false, updated_at = now()
     WHERE users.id = $2 AND users.deleted_at IS NULL
     RETURNING users.id
+), ended AS (
+    -- Every session of the account, the box ticked or not (the caller is given
+    -- a new one): in this statement, so an approval queued behind it finds the
+    -- session it came from gone.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
     DELETE FROM oauth_grants g USING upd
     WHERE g.user_id = upd.id AND $3::bool
@@ -1723,26 +1739,43 @@ WITH admins AS (
     SET role = $1, updated_at = now()
     WHERE t.id = $2
       AND t.deleted_at IS NULL
+      -- Only a change. Here and not only in the handler's earlier read: a
+      -- second identical request that waited for this row re-checks it after
+      -- the first commits, finds the role already set, and changes nothing.
+      AND t.role IS DISTINCT FROM $1
       AND ($1 = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> $2) > 0)
     RETURNING t.id
+), held AS (
+    -- The account already holds the role (as this statement sees it): nothing
+    -- changes and nothing ends, but a key outside the role's ceiling still goes.
+    SELECT u.id FROM users u
+    WHERE u.id = $2 AND u.deleted_at IS NULL AND u.role = $1
+), target AS (
+    SELECT upd.id FROM upd UNION ALL SELECT held.id FROM held
 ), revoked AS (
     DELETE FROM api_keys k
-    USING upd
-    WHERE k.user_id = upd.id
+    USING target
+    WHERE k.user_id = target.id
       AND (cardinality($3::text[]) = 0
            OR NOT (k.scopes <@ $3::text[]))
     RETURNING k.id
+), ended AS (
+    -- Every session of the account, in this statement: an approval queued
+    -- behind it on the account's row finds the session it came from gone (the
+    -- approval checks), so no connection can be made after this change.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- MCP connections: the person approved "exactly your access"; this
     -- change (role, state, or how the account proves itself) ends them.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
     -- An approval whose code has not been spent must not become a token later.
     DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
 )
-SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
-       (SELECT count(*) FROM connections)::bigint AS connections_revoked
-FROM upd
+SELECT target.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked,
+       EXISTS (SELECT 1 FROM upd) AS role_changed
+FROM target
 `
 
 type SetUserRoleUnlessLastAdminParams struct {
@@ -1755,6 +1788,7 @@ type SetUserRoleUnlessLastAdminRow struct {
 	ID                 uuid.UUID `json:"id"`
 	KeysRevoked        int64     `json:"keys_revoked"`
 	ConnectionsRevoked int64     `json:"connections_revoked"`
+	RoleChanged        bool      `json:"role_changed"`
 }
 
 // The same guard for a role change. See DisableUserUnlessLastAdmin.
@@ -1776,10 +1810,22 @@ type SetUserRoleUnlessLastAdminRow struct {
 //
 // Step 2 of the pair described at DisableUserUnlessLastAdmin is
 // RevokeAPIKeysOutsideScopes, with the same keep_scopes.
+//
+// The role it already holds is not a change: no row from upd, so no session,
+// connection or pending approval ends (role_changed false, and the store skips
+// its connection sweep), and the keys outside the role's ceiling still go. No
+// row at all when the role was set by another request while this one waited
+// (this statement's snapshot is older): the Service reads the account again and
+// answers that as the no-op it is, not as a refusal.
 func (q *Queries) SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error) {
 	row := q.db.QueryRowContext(ctx, setUserRoleUnlessLastAdmin, arg.Role, arg.ID, pq.Array(arg.KeepScopes))
 	var i SetUserRoleUnlessLastAdminRow
-	err := row.Scan(&i.ID, &i.KeysRevoked, &i.ConnectionsRevoked)
+	err := row.Scan(
+		&i.ID,
+		&i.KeysRevoked,
+		&i.ConnectionsRevoked,
+		&i.RoleChanged,
+	)
 	return i, err
 }
 
@@ -1829,8 +1875,13 @@ WITH admins AS (
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
+), ended AS (
+    -- Every session of the account, in this statement: an approval queued
+    -- behind it on the account's row finds the session it came from gone (the
+    -- approval checks), so no connection can be made after this change.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- MCP connections: the person approved "exactly your access"; this
     -- change (role, state, or how the account proves itself) ends them.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
@@ -1895,8 +1946,11 @@ WITH upd AS (
         updated_at = now()
     WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
+), ended AS (
+    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
 ), connections AS (
-    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    -- MCP connections: see DisableUserUnlessLastAdmin.
     DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
 ), pending AS (
     DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id

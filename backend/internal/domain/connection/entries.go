@@ -23,14 +23,16 @@ const (
 	ActionAllRevoked  = "all_connections_revoked"
 
 	// Reasons on a revocation.
-	ReasonOwner         = "owner"
-	ReasonOwnerSignOut  = "owner_sign_out" // the person signed out everywhere
-	ReasonAdmin         = "admin"
-	ReasonAdminApp      = "admin_app"
-	ReasonClient        = "client"
-	ReasonRefreshReused = "refresh_reused"
-	ReasonCodeReplayed  = "code_replayed"
-	ReasonReplaced      = "replaced"
+	ReasonOwner          = "owner"
+	ReasonOwnerSignOut   = "owner_sign_out"  // the person signed out everywhere
+	ReasonPasskeySuspect = "passkey_suspect" // a key's counter did not advance: it may have been copied
+	ReasonFactorEnrolled = "factor_enrolled" // the account's first second factor
+	ReasonAdmin          = "admin"
+	ReasonAdminApp       = "admin_app"
+	ReasonClient         = "client"
+	ReasonRefreshReused  = "refresh_reused"
+	ReasonCodeReplayed   = "code_replayed"
+	ReasonReplaced       = "replaced"
 )
 
 // grantState is what a connection's entries say about it.
@@ -112,10 +114,11 @@ func codeReplayedEntry(at time.Time, g Grant) audit.Entry {
 }
 
 // userRevokedEntry: all of one person's connections went at once (Disconnect
-// all on the Account page, or an administrator's on a person's page).
-func userRevokedEntry(at time.Time, actor, owner uuid.UUID, n int64, reason string) audit.Entry {
+// all on the Account page, or an administrator's on a person's page, or with
+// the person's sessions). actor is nil when the server decided it alone.
+func userRevokedEntry(at time.Time, actor *uuid.UUID, owner uuid.UUID, n int64, reason string) audit.Entry {
 	return audit.Entry{
-		ID: uuid.New(), ActorID: &actor, EntityType: EntityUser, EntityID: owner,
+		ID: uuid.New(), ActorID: actor, EntityType: EntityUser, EntityID: owner,
 		Action: ActionUserRevoked, After: map[string]any{"connections_revoked": n, "connection_reason": reason},
 		CreatedAt: at,
 	}

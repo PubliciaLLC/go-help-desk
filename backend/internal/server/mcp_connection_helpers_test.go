@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -32,6 +33,18 @@ type connTok struct {
 	App             connection.Client
 }
 
+// liveSession is a session row of owner's, the one an approval made directly
+// through the Service says it came from (the route passes the session the
+// middleware authenticated; the Service checks it still exists).
+func (h *harness) liveSession(t *testing.T, owner uuid.UUID) string {
+	t.Helper()
+	id := "test-session-" + uuid.NewString()
+	require.NoError(t, h.q.UpsertSession(context.Background(), dbgen.UpsertSessionParams{
+		ID: id, UserID: uuid.NullUUID{UUID: owner, Valid: true}, Data: []byte{0}, LifetimeSeconds: 3600,
+	}))
+	return id
+}
+
 // mintConnection approves a connection of owner (who holds role now) for the
 // scopes, and exchanges the code. connections are switched on.
 func mintConnection(t *testing.T, h *harness, owner uuid.UUID, role user.Role, scopes ...string) connTok {
@@ -49,7 +62,7 @@ func mintConnectionFor(t *testing.T, h *harness, app connection.Client, owner uu
 	rr := h.oauthAuthorize(t, authQuery(app))
 	handle, binding := handleAndBinding(t, rr)
 	to, err := h.connections.Approve(ctx, connection.ApproveInput{
-		Handle: handle, Binding: binding, UserID: owner, ShownRole: role, Scopes: scopes,
+		Handle: handle, Binding: binding, UserID: owner, SessionID: h.liveSession(t, owner), ShownRole: role, Scopes: scopes,
 	})
 	require.NoError(t, err)
 	u, err := url.Parse(to)

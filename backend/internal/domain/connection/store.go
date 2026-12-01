@@ -338,6 +338,8 @@ type Store interface {
 	// LockUser is its first statement. False: no such person, or disabled,
 	// deleted or a service account.
 	LockUser(ctx context.Context, userID uuid.UUID) (LockedUser, bool, error)
+	// SessionLive: the session sessionID exists, is unexpired and is userID's.
+	SessionLive(ctx context.Context, sessionID string, userID uuid.UUID) (bool, error)
 	CountGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) (int, error)
 	DeleteGrantsForUserClient(ctx context.Context, userID, clientRowID uuid.UUID) ([]DeletedGrant, error)
 	// InsertGrant reports false when the person holds maxGrants connections.
@@ -376,7 +378,13 @@ type Store interface {
 	DeleteGrant(ctx context.Context, grantID uuid.UUID) (DeletedGrant, bool, error)
 	// DeleteGrantForUser is false for somebody else's connection.
 	DeleteGrantForUser(ctx context.Context, grantID, userID uuid.UUID) (DeletedGrant, bool, error)
+	// DeleteGrantsForUser deletes every connection of the person and their
+	// unspent approvals. It takes the account's row first (the lock an approval
+	// takes), so it must run inside Atomic.InTx: an approval in flight is then
+	// either waited for and deleted, or comes after and is the person's own.
 	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeletedGrant, error)
+	// DeleteSessionsForUser ends every session of the person.
+	DeleteSessionsForUser(ctx context.Context, userID uuid.UUID) (int64, error)
 	DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID) ([]DeletedGrant, error)
 	DeleteAllGrants(ctx context.Context) (int64, error)
 

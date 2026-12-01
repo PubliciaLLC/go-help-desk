@@ -39,7 +39,10 @@ const actorKey contextKey = "actor"
 
 // Actor is attached to request context by the auth middleware.
 type Actor struct {
-	UserID    uuid.UUID
+	UserID uuid.UUID
+	// SessionID is the session row that authenticated this request. Set by
+	// SessionAuth only; empty for a machine credential.
+	SessionID string
 	Role      user.Role
 	MFAPassed bool
 	// FactorVerified: see auth.SessionData. Never set for machine
@@ -155,6 +158,7 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 
 			next.ServeHTTP(w, setActor(r, &Actor{
 				UserID:         sd.UserID,
+				SessionID:      session.ID,
 				Role:           sd.Role,
 				MFAPassed:      sd.MFAPassed,
 				FactorVerified: sd.FactorVerified,

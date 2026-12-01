@@ -79,6 +79,18 @@ SELECT id, role FROM users
 WHERE id = $1 AND deleted_at IS NULL AND NOT disabled AND NOT service_account
 FOR NO KEY UPDATE;
 
+-- name: ApprovingSessionLive :one
+-- Second statement of the approval transaction, after LockUserForGrant: the
+-- session the approval was made from still exists and is this person's. The
+-- middleware checked it before the handler ran, but a change that ends the
+-- account's connections may have committed while the approval waited for the
+-- row: every such change ends the account's sessions in its own transaction,
+-- so a session gone here is a recovery or a sign-out that came first, and the
+-- approval must make nothing. A plain read: the row lock above orders this
+-- against every such change.
+SELECT EXISTS (SELECT 1 FROM sessions
+               WHERE id = sqlc.arg(session_id) AND user_id = sqlc.arg(user_id) AND expires_at > clock_timestamp());
+
 -- name: DeleteGrantsForUserClient :many
 -- "Also disconnect my older connections to this app".
 DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id, scopes;
@@ -195,7 +207,20 @@ DELETE FROM oauth_grants WHERE id = $1 RETURNING id, user_id, client_id, scopes;
 DELETE FROM oauth_grants WHERE id = $1 AND user_id = $2 RETURNING id, client_id, scopes;
 
 -- name: DeleteGrantsForUser :many
-DELETE FROM oauth_grants WHERE user_id = $1 RETURNING id, client_id, scopes;
+-- Every connection of one person and their approvals whose code is unspent.
+-- Only after LockUserForConnectionEnd in the same transaction (the store runs
+-- both): an approval holding the account's row has an insert this statement
+-- cannot see, so it waits for the row first, and its snapshot then has it.
+WITH pending AS (
+    DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1 RETURNING r.id
+)
+DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id, g.client_id, g.scopes;
+
+-- name: DeleteSessionsOfUser :execrows
+-- Every session of one person, in the transaction that ends their connections
+-- (sign out everywhere with the box ticked; a suspected cloned key; the first
+-- second factor).
+DELETE FROM sessions WHERE user_id = $1;
 
 -- name: DeleteGrantsForClient :many
 DELETE FROM oauth_grants WHERE client_id = $1 RETURNING id, user_id, scopes;

@@ -28,12 +28,14 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
-// H6 (MCP connections): what a person approved to an AI assistant was "exactly
+// MCP connections: what a person approved to an AI assistant was "exactly
 // your access", so the changes that alter that access, or how the account
 // proves itself, end every connection of the account in the SAME statement
-// as the change. The seven statements are role change, disable, delete, the
-// administrator's password reset and MFA reset (ClearFactors), the console's
-// unlock, and the owner's own password change (when they ask for it).
+// as the change, and every session it holds with them. The statements are role
+// change, disable, delete, the administrator's password reset and MFA reset
+// (ClearFactors; ClearMFA, deprecated), the console's unlock, the owner's own
+// password change (connections when they ask for it), the emailed-link reset,
+// and an administrator removing a passkey.
 //
 // These run the real statements over a rolled-back transaction. Rows are
 // written with SQL of the tests' own: the connection domain's Service is not
@@ -143,6 +145,12 @@ func (f *keyFixture) app() (uuid.UUID, string) {
 func (f *keyFixture) connection(owner user.User, app uuid.UUID, clientID string) seeded {
 	f.t.Helper()
 	return seedConnection(f.t, f.ctx, f.tx, owner.ID, app, clientID)
+}
+
+func (f *keyFixture) sessionsOf(owner user.User) (n int) {
+	f.t.Helper()
+	require.NoError(f.t, f.tx.QueryRowContext(f.ctx, `SELECT count(*) FROM sessions WHERE user_id = $1`, owner.ID).Scan(&n))
+	return n
 }
 
 // held is what the account still has: connections, tokens and approved requests.
@@ -409,12 +417,20 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 			app, clientID := f.app()
 			f.connection(target, app, clientID)
 			f.connection(target, app, clientID)
+			seedSession(t, ctx, f.tx, target.ID)
+			seedSession(t, ctx, f.tx, target.ID)
+			bystander := f.person(user.RoleStaff)
+			seedSession(t, ctx, f.tx, bystander.ID)
 
 			n, err := tc.do(dbgen.New(f.tx), target.ID)
 
 			require.NoError(t, err)
 			require.EqualValues(t, 2, n, "the statement says how many connections it ended")
 			require.Equal(t, none, f.heldBy(target))
+			// And every session of the account, in the same statement: an
+			// approval queued behind it finds the session it came from gone.
+			require.Zero(t, f.sessionsOf(target), "a session outlived the change that ended the connections")
+			require.Equal(t, 1, f.sessionsOf(bystander))
 		})
 	}
 	t.Run("SetUserPasswordHash with the box unticked", func(t *testing.T) {

@@ -79,27 +79,67 @@ func (s *Service) RevokeOne(ctx context.Context, actorID, ownerID, grantID uuid.
 	})
 }
 
-// RevokeAllForUser deletes every connection ownerID holds and, when there were
-// any, writes one entry for the lot with reason ("owner", "owner_sign_out" or
-// "admin"). It
-// returns how many went.
+// RevokeAllForUser deletes every connection ownerID holds and their unspent
+// approvals and, when there were any, writes one entry for the lot with reason
+// ("owner", "owner_sign_out" or "admin"). It returns how many went.
+//
+// The store takes the account's row first, the lock an approval holds, so an
+// approval in flight is waited for and deleted with the rest: without it, an
+// approval whose insert had not committed was invisible to the delete and
+// survived it.
 func (s *Service) RevokeAllForUser(ctx context.Context, actorID, ownerID uuid.UUID, reason string) (int64, error) {
 	if err := personReason(reason); err != nil {
 		return 0, err
 	}
+	return s.revokeAllForUser(ctx, &actorID, ownerID, reason, false)
+}
+
+// endReason checks the reason of EndSessionsAndConnections: the person signing
+// out everywhere, a key that may have been copied, the first second factor.
+func endReason(reason string) error {
+	switch reason {
+	case ReasonOwnerSignOut, ReasonPasskeySuspect, ReasonFactorEnrolled:
+		return nil
+	}
+	return ErrInvalidReason
+}
+
+// EndSessionsAndConnections ends every session and every connection ownerID
+// holds, and their unspent approvals, in ONE transaction under the account's
+// row, with the connections_revoked entry (when any went) in it. actorID is
+// who asked; nil when the server decided alone (a suspected cloned key).
+//
+// One transaction so that nothing comes between them: the sessions end with
+// the connections, so an approval that queued behind this one finds its
+// session gone (Approve checks), and one that came first is waited for and
+// deleted. If any step fails nothing is ended, sessions included.
+func (s *Service) EndSessionsAndConnections(ctx context.Context, actorID *uuid.UUID, ownerID uuid.UUID, reason string) (int64, error) {
+	if err := endReason(reason); err != nil {
+		return 0, err
+	}
+	return s.revokeAllForUser(ctx, actorID, ownerID, reason, true)
+}
+
+func (s *Service) revokeAllForUser(ctx context.Context, actorID *uuid.UUID, ownerID uuid.UUID, reason string, endSessions bool) (int64, error) {
 	var n int64
 	err := s.atomic.InTx(ctx, func(st Store, au audit.Store) error {
+		n = 0
 		gone, err := st.DeleteGrantsForUser(ctx, ownerID)
 		if err != nil {
 			return fmt.Errorf("deleting connections: %w", err)
 		}
-		n = int64(len(gone))
-		if n == 0 {
+		if endSessions {
+			if _, err := st.DeleteSessionsForUser(ctx, ownerID); err != nil {
+				return fmt.Errorf("ending sessions: %w", err)
+			}
+		}
+		if len(gone) == 0 {
 			return nil
 		}
-		if err := au.Create(ctx, userRevokedEntry(s.now(), actorID, ownerID, n, reason)); err != nil {
+		if err := au.Create(ctx, userRevokedEntry(s.now(), actorID, ownerID, int64(len(gone)), reason)); err != nil {
 			return fmt.Errorf("auditing revocation: %w", err)
 		}
+		n = int64(len(gone))
 		return nil
 	})
 	if err != nil {

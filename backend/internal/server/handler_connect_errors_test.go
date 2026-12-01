@@ -32,6 +32,7 @@ func TestConnectError_MapsEveryRefusalOfTheService(t *testing.T) {
 		{"scope", fmt.Errorf("%w: more than the app asked for", connection.ErrInvalidScope), true, http.StatusBadRequest, "invalid_scope"},
 		{"redirect", connection.ErrRedirectNotAllowed, true, http.StatusForbidden, "redirect_not_allowed"},
 		{"person not eligible", connection.ErrUserNotEligible, true, http.StatusForbidden, "forbidden"},
+		{"the approving session ended", connection.ErrSessionEnded, true, http.StatusUnauthorized, "session_ended"},
 		{"a fault says nothing of its cause", errors.New("connection refused to 10.0.0.5:5432"), true, http.StatusInternalServerError, "internal_error"},
 	}
 	for _, tc := range cases {

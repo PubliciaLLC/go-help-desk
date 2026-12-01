@@ -3,7 +3,6 @@ package connection
 import (
 	"context"
 	"errors"
-	"maps"
 	"sort"
 	"time"
 
@@ -83,6 +82,9 @@ type fakeUser struct {
 	service  bool
 	name     string
 	email    string
+	// sessionsEnded: every session of the person was ended
+	// (DeleteSessionsForUser, or a test standing in for a recovery).
+	sessionsEnded bool
 }
 
 func newFake(now time.Time) *fake {
@@ -114,7 +116,10 @@ func (s *fakeState) clone() *fakeState {
 		x := *v
 		c.tokens[k] = &x
 	}
-	maps.Copy(c.users, s.users)
+	for k, v := range s.users {
+		x := *v
+		c.users[k] = &x
+	}
 	return c
 }
 
@@ -348,6 +353,25 @@ func (f *fake) LockUser(_ context.Context, id uuid.UUID) (LockedUser, bool, erro
 		return LockedUser{}, false, nil
 	}
 	return LockedUser{ID: u.id, Role: string(u.role)}, true, nil
+}
+
+// SessionLive: a person's sessions are live until they are ended.
+func (f *fake) SessionLive(_ context.Context, _ string, userID uuid.UUID) (bool, error) {
+	if err := f.enter("SessionLive"); err != nil {
+		return false, err
+	}
+	u := f.s.users[userID]
+	return u != nil && !u.sessionsEnded, nil
+}
+
+func (f *fake) DeleteSessionsForUser(_ context.Context, userID uuid.UUID) (int64, error) {
+	if err := f.enter("DeleteSessionsForUser"); err != nil {
+		return 0, err
+	}
+	if u := f.s.users[userID]; u != nil {
+		u.sessionsEnded = true
+	}
+	return 1, nil
 }
 
 func (f *fake) deleteWhere(match func(*fakeGrant) bool) []DeletedGrant {
@@ -607,7 +631,13 @@ func (f *fake) DeleteGrantsForUser(_ context.Context, userID uuid.UUID) ([]Delet
 	if err := f.enter("DeleteGrantsForUser"); err != nil {
 		return nil, err
 	}
-	return f.deleteWhere(func(g *fakeGrant) bool { return g.userID == userID }), nil
+	out := f.deleteWhere(func(g *fakeGrant) bool { return g.userID == userID })
+	for id, r := range f.s.requests {
+		if r.userID != nil && *r.userID == userID {
+			delete(f.s.requests, id)
+		}
+	}
+	return out, nil
 }
 
 func (f *fake) DeleteGrantsForClient(_ context.Context, clientRowID uuid.UUID) ([]DeletedGrant, error) {

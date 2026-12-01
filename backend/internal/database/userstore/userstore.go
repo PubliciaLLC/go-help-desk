@@ -504,11 +504,15 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 		// "not empty": the statement would delete nothing for a requester.
 		keepScopes = []string{}
 	}
+	// The role the account already holds changes nothing: the statement says so
+	// (role_changed), and then nothing of the connections is swept either.
+	var changed bool
 	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonRoleChange,
 		func(q *dbgen.Queries) (int64, int64, error) {
 			row, err := q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{
 				ID: id, Role: role, KeepScopes: keepScopes,
 			})
+			changed = row.RoleChanged
 			return row.KeysRevoked, row.ConnectionsRevoked, err
 		},
 		func(q *dbgen.Queries) (int64, error) {
@@ -516,7 +520,12 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 				UserID: id, KeepScopes: keepScopes,
 			})
 		},
-		s.sweepConnections(ctx, id))
+		func(q *dbgen.Queries) (int64, error) {
+			if !changed {
+				return 0, nil
+			}
+			return q.DeleteUserConnections(ctx, id)
+		})
 }
 
 // sweepConnections is lifecycleWrite's step 3 for id's account.

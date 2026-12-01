@@ -158,7 +158,7 @@ func (h *harness) seedGrant(t *testing.T, app connection.Client, userID uuid.UUI
 		scopes = connection.Grantable()
 	}
 	_, err := h.connections.Approve(context.Background(), connection.ApproveInput{
-		Handle: handle, Binding: binding, UserID: userID, ShownRole: role, Scopes: scopes,
+		Handle: handle, Binding: binding, UserID: userID, SessionID: h.liveSession(t, userID), ShownRole: role, Scopes: scopes,
 	})
 	require.NoError(t, err)
 }

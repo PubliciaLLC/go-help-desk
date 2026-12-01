@@ -28,6 +28,10 @@ var (
 	ErrRoleChanged        = errors.New("role changed since the page was shown")
 	ErrTooManyConnections = errors.New("too many connections")
 	ErrUserNotEligible    = errors.New("person cannot approve connections")
+	// ErrSessionEnded: the session the approval was made from was ended (a
+	// recovery, a sign-out everywhere) before the approval could take the
+	// account's row.
+	ErrSessionEnded = errors.New("the approving session has ended")
 
 	// The token endpoint.
 	ErrUnknownClient = errors.New("unknown client")
@@ -446,6 +450,9 @@ func (s *Service) Lookup(ctx context.Context, handle, binding string, userID uui
 type ApproveInput struct {
 	Handle, Binding string
 	UserID          uuid.UUID
+	// SessionID is the session the person approved from, as the middleware
+	// authenticated it. The approval re-reads it under the account's row.
+	SessionID string
 	// ShownRole is the role the page showed. The person approved the wording
 	// for that role.
 	ShownRole user.Role
@@ -460,8 +467,14 @@ type ApproveInput struct {
 // checks the request, the role, the scopes and the allow-list, makes the
 // connection and the single-use code, marks the app used and audits it. It
 // returns where to send the browser. Errors: ErrRequestNotFound,
-// ErrOtherBrowser, ErrUserNotEligible, ErrRoleChanged, ErrInvalidScope,
-// ErrRedirectNotAllowed, ErrTooManyConnections.
+// ErrOtherBrowser, ErrUserNotEligible, ErrSessionEnded, ErrRoleChanged,
+// ErrInvalidScope, ErrRedirectNotAllowed, ErrTooManyConnections.
+//
+// The session is checked again after the row is locked: every change that ends
+// a person's connections ends their sessions in the same transaction, under the
+// same row, so an approval that queued behind one finds its session gone and
+// makes nothing. Without that check it would make a connection right after the
+// recovery that was meant to end it.
 func (s *Service) Approve(ctx context.Context, in ApproveInput) (string, error) {
 	chosen, err := chosenScopes(in.Scopes)
 	if err != nil {
@@ -479,6 +492,13 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (string, error) 
 		}
 		if !found {
 			return ErrUserNotEligible
+		}
+		live, err := st.SessionLive(ctx, in.SessionID, in.UserID)
+		if err != nil {
+			return fmt.Errorf("checking the approving session: %w", err)
+		}
+		if !live {
+			return ErrSessionEnded
 		}
 		role := user.Role(locked.Role)
 		r, err := findRequest(ctx, st, in.Handle, in.Binding)

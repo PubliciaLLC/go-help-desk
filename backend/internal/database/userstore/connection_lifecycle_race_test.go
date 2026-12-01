@@ -28,37 +28,54 @@ import (
 type lifecycleOp struct {
 	name string
 	do   func(e *lifecycleEnv, u user.User, actor uuid.UUID) error
+	// roleAfter is the account's role once the change is made, when it
+	// changes one.
+	roleAfter user.Role
 }
 
 // every change that must end an account's connections, as the server runs it.
 var lifecycleOps = []lifecycleOp{
 	{"role change", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
 		return e.svc.SetRole(context.Background(), u.ID, user.RoleUser, &a)
-	}},
+	}, user.RoleUser},
 	{"disable", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
 		return e.svc.Disable(context.Background(), u.ID, &a)
-	}},
+	}, ""},
 	{"delete", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
 		return e.svc.SoftDelete(context.Background(), u.ID, &a)
-	}},
+	}, ""},
 	{"password reset", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
 		return e.svc.AdminSetPassword(context.Background(), u.ID, "a-new-long-passphrase", &a)
-	}},
+	}, ""},
 	{"MFA reset", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
 		return e.svc.ResetMFA(context.Background(), u.ID, &a)
-	}},
+	}, ""},
 	{"unlock", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
 		return e.store.Unlock(context.Background(), u.ID, "$2a$04$unlockedpasswordhashunlockedpasswordhashunlockedpassw")
-	}},
+	}, ""},
 	{"own password change", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
 		return e.svc.SetPassword(context.Background(), u.ID, "an-owner-chosen-passphrase", true)
-	}},
+	}, ""},
 	{"emailed-link password reset", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
 		return e.emailedReset(u)
-	}},
+	}, ""},
 	{"administrator removes a passkey", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
 		return e.svc.AdminRemovePasskey(context.Background(), u.ID, e.passkey(u.ID), &a)
-	}},
+	}, ""},
+	// The three that end sessions and connections together through the
+	// connection service rather than an account statement.
+	{"sign out everywhere with the box", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
+		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), &u.ID, u.ID, connection.ReasonOwnerSignOut)
+		return err
+	}, ""},
+	{"suspected cloned passkey", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
+		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), nil, u.ID, connection.ReasonPasskeySuspect)
+		return err
+	}, ""},
+	{"first second factor", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
+		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), &u.ID, u.ID, connection.ReasonFactorEnrolled)
+		return err
+	}, ""},
 }
 
 type lifecycleEnv struct {

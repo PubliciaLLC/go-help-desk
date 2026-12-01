@@ -90,9 +90,20 @@ func (e *e2e) authorize() (handle, binding string) {
 	return res.Handle, res.Binding
 }
 
+// session is a signed-in session of the owner's, the one an approval says it
+// came from.
+func (e *e2e) session() string {
+	e.t.Helper()
+	id := "session-" + uuid.NewString()
+	_, err := e.db.ExecContext(e.ctx, `INSERT INTO sessions (id, user_id, data, expires_at)
+		VALUES ($1, $2, '\x00', now() + interval '1 hour')`, id, e.owner)
+	require.NoError(e.t, err)
+	return id
+}
+
 func (e *e2e) approve(svc *connection.Service, handle, binding string, replaceOlder bool) (string, error) {
 	return svc.Approve(e.ctx, connection.ApproveInput{
-		Handle: handle, Binding: binding, UserID: e.owner, ShownRole: user.RoleStaff,
+		Handle: handle, Binding: binding, UserID: e.owner, SessionID: e.session(), ShownRole: user.RoleStaff,
 		Scopes: []string{"tickets:read", "tickets:write"}, DisconnectOlder: replaceOlder,
 	})
 }

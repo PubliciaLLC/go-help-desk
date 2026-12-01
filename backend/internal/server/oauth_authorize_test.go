@@ -137,7 +137,7 @@ func (h *harness) approve(t *testing.T, rr *httptest.ResponseRecorder, scopes ..
 		scopes = connection.Grantable()
 	}
 	to, err := h.connections.Approve(context.Background(), connection.ApproveInput{
-		Handle: handle, Binding: binding, UserID: h.userID, ShownRole: user.RoleUser, Scopes: scopes,
+		Handle: handle, Binding: binding, UserID: h.userID, SessionID: h.liveSession(t, h.userID), ShownRole: user.RoleUser, Scopes: scopes,
 	})
 	require.NoError(t, err)
 	u, err := url.Parse(to)

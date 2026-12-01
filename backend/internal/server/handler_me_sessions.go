@@ -22,12 +22,15 @@ import (
 // are credentials of their own and are not touched: a person who signs out of
 // every browser has not asked for their scripts to stop.
 //
-// MCP connections (H6) are the box on the page, "Also disconnect connected
-// apps": {"disconnect_apps": true}. An empty body, or false, leaves them. With
-// it they are deleted FIRST and the sessions after, so a person is never told
-// "signed out everywhere" while an assistant still works as them: if the
-// connections cannot be deleted no session ends and the answer is
-// 500 apps_not_disconnected.
+// MCP connections are the box on the page, "Also disconnect connected apps":
+// {"disconnect_apps": true}. An empty body, or false, leaves them. With it the
+// connections, their unspent approvals and the sessions end in ONE transaction
+// under the account's row (connection.Service.EndSessionsAndConnections), so an
+// approval in flight is either waited for and deleted or finds its session
+// gone: nothing can be connected from a session this ends. If that transaction
+// fails nothing ends, sessions included, and the answer is
+// 500 apps_not_disconnected: a person is never told "signed out everywhere"
+// while an assistant still works as them.
 //
 // It asks for no fresh proof: a session that cannot prove itself any more
 // must still be able to leave, and the worst this does is sign its own owner
@@ -49,24 +52,13 @@ func (s *Server) handleRevokeMySessions(w http.ResponseWriter, r *http.Request) 
 	if body.DisconnectApps {
 		// Whether or not connections are switched on: switching them off keeps
 		// the ones that exist, and this is how a person ends them.
-		//
-		// A Server built without the connection service (production always wires
-		// it) cannot delete them: it answers the same as a failed delete, and
-		// signs nobody out, rather than saying "signed out" over an unknown.
-		var err error
-		if s.connections == nil {
-			err = errors.New("the server has no connection service")
-		} else {
-			_, err = s.connections.RevokeAllForUser(ctx, a.UserID, a.UserID, connection.ReasonOwnerSignOut)
-		}
-		if err != nil {
-			slog.ErrorContext(r.Context(), "deleting the connections before signing out everywhere failed", "error", err)
+		if err := s.endSessionsAndConnections(ctx, &a.UserID, a.UserID, connection.ReasonOwnerSignOut); err != nil {
+			slog.ErrorContext(r.Context(), "disconnecting apps and signing out everywhere failed", "error", err)
 			Error(w, http.StatusInternalServerError, "apps_not_disconnected",
 				"Your connected apps could not be disconnected, so nothing was signed out. Try again.")
 			return
 		}
-	}
-	if err := s.sessions.DeleteForUser(ctx, a.UserID); err != nil {
+	} else if err := s.sessions.DeleteForUser(ctx, a.UserID); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -92,4 +84,17 @@ func (s *Server) handleRevokeMySessions(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// endSessionsAndConnections ends every session and every MCP connection of the
+// account in one transaction (connection.Service.EndSessionsAndConnections).
+// A Server built without the connection service (production always wires it)
+// cannot, and says so: the caller answers as for a failed transaction rather
+// than over an unknown.
+func (s *Server) endSessionsAndConnections(ctx context.Context, actorID *uuid.UUID, userID uuid.UUID, reason string) error {
+	if s.connections == nil {
+		return errors.New("the server has no connection service")
+	}
+	_, err := s.connections.EndSessionsAndConnections(ctx, actorID, userID, reason)
+	return err
 }

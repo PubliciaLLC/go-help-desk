@@ -333,7 +333,9 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	// the other sessions must die — but signing yourself out of the tab you
 	// just used to do it is a bug, not security.
 	// Detached: the new password is already written, so a client that hangs
-	// up here must not leave the sessions it was evicting alive.
+	// up here must not leave the sessions it was evicting alive. The password
+	// statement already ended every session in its own transaction (so nothing
+	// can be connected from one of them afterwards); this is belt and braces.
 	if err := s.sessions.DeleteForUser(context.WithoutCancel(r.Context()), a.UserID); err != nil {
 		handleError(w, err)
 		return
@@ -505,7 +507,7 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 	//
 	// Unless the sign-in owes a passkey (#616c): an authenticator proves a
 	// factor there, which lets a key be registered, but only the key passes.
-	if err := s.writeSessionAfterNewFactor(w, r, afterTOTPEnrol(sd, a)); err != nil {
+	if err := s.writeSessionAfterNewFactor(w, r, afterTOTPEnrol(sd, a), !a.FactorVerified); err != nil {
 		handleError(w, err)
 		return
 	}
