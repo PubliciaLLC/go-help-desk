@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -48,7 +49,17 @@ func (s *Server) handleRevokeMySessions(w http.ResponseWriter, r *http.Request) 
 	if body.DisconnectApps {
 		// Whether or not connections are switched on: switching them off keeps
 		// the ones that exist, and this is how a person ends them.
-		if _, err := s.connections.RevokeAllForUser(ctx, a.UserID, a.UserID, connection.ReasonOwnerSignOut); err != nil {
+		//
+		// A Server built without the connection service (production always wires
+		// it) cannot delete them: it answers the same as a failed delete, and
+		// signs nobody out, rather than saying "signed out" over an unknown.
+		var err error
+		if s.connections == nil {
+			err = errors.New("the server has no connection service")
+		} else {
+			_, err = s.connections.RevokeAllForUser(ctx, a.UserID, a.UserID, connection.ReasonOwnerSignOut)
+		}
+		if err != nil {
 			slog.ErrorContext(r.Context(), "deleting the connections before signing out everywhere failed", "error", err)
 			Error(w, http.StatusInternalServerError, "apps_not_disconnected",
 				"Your connected apps could not be disconnected, so nothing was signed out. Try again.")

@@ -9,3 +9,7 @@ func (s *Server) OAuthLimitersForTest() []*ratelimit.Limiter {
 		s.oauthRegisterLimiter, s.oauthRegisterAddrLimiter, s.oauthAuthorizeLimiter, s.oauthTokenLimiter, s.oauthRevokeLimiter,
 	}
 }
+
+// WithoutConnectionsForTest drops the connection service, which production
+// always wires, to show what a Server built without one does.
+func (s *Server) WithoutConnectionsForTest() { s.connections = nil }

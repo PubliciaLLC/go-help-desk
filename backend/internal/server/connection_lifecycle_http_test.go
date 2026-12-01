@@ -210,6 +210,22 @@ func TestSignOutEverywhere_DisconnectAppsBox(t *testing.T) {
 			require.Empty(t, h.connectionsRevokedEntries(t, h.staffID))
 		})
 	}
+	t.Run("a Server without a connection service fails closed", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		elsewhere := cookiesFrom(h.sessionCookieFor(t, sd(h)))
+		h.srv.WithoutConnectionsForTest()
+
+		rr := post(t, h, `{"disconnect_apps": true}`)
+
+		require.Equal(t, http.StatusInternalServerError, rr.Code, "an answer, not a panic")
+		require.Equal(t, "apps_not_disconnected", errCodeOf(t, rr.Body.Bytes()))
+		require.Equal(t, http.StatusOK, meStatus(t, h, elsewhere), "nothing was signed out")
+
+		// And without the box it still signs out: nothing needs the service.
+		rr = post(t, h, ``)
+		require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+	})
 	t.Run("a connection that cannot be deleted ends no session", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
