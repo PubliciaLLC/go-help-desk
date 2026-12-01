@@ -8309,7 +8309,8 @@ unchanged.
 - On REST every `req_oauth*` row is `401` with the body a caller with no
   credential gets, except on the public routes. No REST authenticator accepts a
   connection token, so no profile can change the answer, and these callers have
-  rows in the base profile only.
+  rows in the base profile (1,235) and, for the six single sign-on routes that
+  run only there, in `sso_on` (30).
 - On MCP they are served only in the `connections_on` profile (the switch on).
   There a requester's read-only token lists six tools and one with write nine,
   staff and administrators eleven. A demoted owner's token is `401` in every
@@ -9382,8 +9383,8 @@ changed, which deleted the connection). It runs in **eighteen profiles** on REST
 `audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on) and `sso_on`, a
 server state with an identity provider wired, run on its own environment. MCP
 runs the seventeen profiles other than `sso_on`, and `mcp_off`, which only it has. A connection token is
-served only in `connections_on`: the REST rows of the five connection callers are the base's alone, because no REST
-route accepts the token.
+served only in `connections_on`: the REST rows of the five connection callers are the base's (1,235) and `sso_on`'s
+for the six single sign-on routes that run only there (30), because no REST route accepts the token.
 `audit_mask_requester_names` has two profiles, one for each view the mask leaves
 unmasked. `mfa_enforced_roles` and `passkey_required_roles` have none: they act at
 sign-in, which the matrix does not do (its sessions are minted), and
