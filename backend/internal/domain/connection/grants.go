@@ -151,7 +151,7 @@ func (s *Service) EndSessionsAndConnections(ctx context.Context, actorID *uuid.U
 		if len(gone) == 0 {
 			return nil
 		}
-		if err := au.Create(ctx, userRevokedEntry(s.now(), actorID, ownerID, int64(len(gone)), reason)); err != nil {
+		if err := au.Create(ctx, UserRevokedEntry(s.now(), actorID, ownerID, int64(len(gone)), reason)); err != nil {
 			return fmt.Errorf("auditing revocation: %w", err)
 		}
 		out.Connections = int64(len(gone))
@@ -174,7 +174,7 @@ func (s *Service) revokeAllForUser(ctx context.Context, actorID *uuid.UUID, owne
 		if len(gone) == 0 {
 			return nil
 		}
-		if err := au.Create(ctx, userRevokedEntry(s.now(), actorID, ownerID, int64(len(gone)), reason)); err != nil {
+		if err := au.Create(ctx, UserRevokedEntry(s.now(), actorID, ownerID, int64(len(gone)), reason)); err != nil {
 			return fmt.Errorf("auditing revocation: %w", err)
 		}
 		n = int64(len(gone))

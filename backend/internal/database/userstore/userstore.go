@@ -620,11 +620,7 @@ func (s *Store) lifecycleWrite(ctx context.Context, id uuid.UUID, actorID *uuid.
 				}
 			}
 			if conns > 0 {
-				if err := auditstore.New(q).Create(ctx, audit.Entry{
-					ID: uuid.New(), ActorID: actorID, EntityType: connection.EntityUser, EntityID: id,
-					Action: connection.ActionUserRevoked,
-					After:  map[string]any{"connections_revoked": conns, "connection_reason": reason},
-				}); err != nil {
+				if err := auditstore.New(q).Create(ctx, connection.UserRevokedEntry(time.Now(), actorID, id, conns, reason)); err != nil {
 					return fmt.Errorf("writing the connection revocation entry: %w", err)
 				}
 			}

@@ -40,7 +40,7 @@ import (
 //   - a key under /tickets/{id} answers 404:not_found to a caller who cannot open
 //     the ticket (staff out of scope, in the run that enforces scope);
 //   - an Exception that holds in the run adds its class to what is allowed
-//     (never replaces it), and a 5xx or a class the contract does not know is a
+//     (never replaces it), and a 5xx or a class the judge does not know is a
 //     failure whatever the cell says.
 //
 // A persona's cells are read where the route reads a credential: a route of class
@@ -111,7 +111,7 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 	say := func(format string, args ...any) { bad = append(bad, fmt.Sprintf(format, args...)) }
 
 	if strings.HasSuffix(class, "?") {
-		return []string{"the class " + class + " is not one the contract has"}, nil
+		return []string{"the class " + class + " is not one the judge knows"}, nil
 	}
 	if class == "5xx" {
 		return []string{"the answer is a 5xx"}, nil

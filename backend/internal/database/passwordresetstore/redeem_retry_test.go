@@ -41,11 +41,16 @@ func TestRedeem_SurvivesADeadlock(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.Issue(ctx, id, hash, time.Hour))
 
+	var superuser bool
+	require.NoError(t, db.SQL.QueryRowContext(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&superuser))
+	if !superuser {
+		t.Skip("staging the deadlock sets deadlock_timeout, which needs a superuser role; this one is not")
+	}
 	partner, err := db.SQL.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = partner.Rollback() })
 	_, err = partner.ExecContext(ctx, `SET LOCAL deadlock_timeout = '1h'`)
-	require.NoError(t, err, "setting deadlock_timeout needs a superuser role")
+	require.NoError(t, err)
 	_, err = partner.ExecContext(ctx, `SELECT id FROM users WHERE id = $1 FOR SHARE`, id)
 	require.NoError(t, err)
 

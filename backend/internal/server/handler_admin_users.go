@@ -547,9 +547,9 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			//
 			// The order that survives a failure is: change the authority,
 			// then revoke what was granted under the old one, then do the
-			// cosmetic part. The role statement itself now ends the sessions,
-			// in the transaction that ends the connections; this delete is
-			// belt and braces.
+			// cosmetic part. The role statement ends the sessions, and moves
+			// the account's security epoch, in the transaction that ends the
+			// connections; this delete repeats it and finds nothing.
 			if err := s.sessions.DeleteForUser(r.Context(), id); err != nil {
 				handleError(w, err)
 				return

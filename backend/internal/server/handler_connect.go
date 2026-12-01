@@ -195,7 +195,7 @@ func connectError(w http.ResponseWriter, err error, cookieSent bool) {
 		Error(w, http.StatusForbidden, "redirect_not_allowed",
 			"An administrator does not allow apps to return to the address this app asked for.")
 	case errors.Is(err, connection.ErrSessionEnded):
-		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again, then start again from the app.")
+		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again.")
 	case errors.Is(err, connection.ErrUserNotEligible):
 		Error(w, http.StatusForbidden, "forbidden", "This account cannot connect apps.")
 	default:

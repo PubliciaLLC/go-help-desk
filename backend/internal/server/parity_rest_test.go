@@ -19,7 +19,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// The REST matrix (DESIGN H5.3, H5.4; contract R.16): every caller sends every
+// The REST matrix (DESIGN, the route parity matrix): every caller sends every
 // key of RouteCaps in the base profile, and in each profile the keys that profile
 // has something to say about; the class of each answer and the keys of its body
 // are the rows of testdata/parity/rest.golden.

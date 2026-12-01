@@ -30,7 +30,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
-// The parity matrix's harness (DESIGN H5.3, H5.4; contract R.15). The matrix
+// The parity matrix's harness (DESIGN, the route parity matrix). The matrix
 // sends every caller every route the capability table names, in the profile that
 // flips the settings the route is gated on, and records the class of the answer
 // and the keys of the body in a golden; a leak guard then holds the golden to the

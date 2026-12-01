@@ -890,7 +890,8 @@ func TestGrants_ListAndDelete(t *testing.T) {
 }
 
 // The cleanup statements, one test each, with rows on both sides of every
-// boundary the contract names (section 3.2, 4.9).
+// boundary they apply: expiry, a spent code, a used refresh token, an unused
+// app's age.
 func TestCleanup_Requests(t *testing.T) {
 	f := newFx(t)
 	c := f.client("A")

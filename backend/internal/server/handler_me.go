@@ -114,8 +114,8 @@ type meUser struct {
 	// whether Items is visible to them (users_show_items). Always present, so a client can tell
 	// false from an old server. Not on the public /site, which anyone can read.
 	CanChooseItem bool `json:"can_choose_item"`
-	// ConnectionsEnabled is whether people may connect AI assistants right now
-	//: the switch is on, BASE_URL can be an issuer and MCP is on. Sessions
+	// ConnectionsEnabled is whether people may connect AI assistants right now:
+	// the switch is on, BASE_URL can be an issuer and MCP is on. Sessions
 	// only, so a client can tell false from an old server (absent). The Account
 	// page shows Connected apps while it is true, or while the list is not empty.
 	ConnectionsEnabled *bool `json:"connections_enabled,omitempty"`

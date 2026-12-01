@@ -21,7 +21,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
-// The test values the contract leaves to the caller: the issuer is the origin
+// The values the Service is configured with here: the issuer is the origin
 // of BASE_URL, the allow-list is the zero value (no restriction, which is what
 // an absent setting means), and the redirect is a plain https address that is
 // not the issuer's own host.

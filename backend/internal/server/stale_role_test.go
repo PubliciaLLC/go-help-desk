@@ -48,8 +48,8 @@ func TestSession_TakesTheRoleFromTheDatabase(t *testing.T) {
 	// Demote them in the database WITHOUT revoking, which is what an
 	// in-flight request effectively reproduces: the revocation has happened
 	// and a cookie minted from the old role is in play. With SQL: the role
-	// statement ends the account's sessions itself now, so SetRole cannot
-	// leave one behind to test with.
+	// statement ends the account's sessions, so SetRole cannot leave one
+	// behind to test with.
 	_, err = h.tx.ExecContext(ctx, `UPDATE users SET role = 'user' WHERE id = $1`, victim.ID)
 	require.NoError(t, err)
 

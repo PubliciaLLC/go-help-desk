@@ -3786,8 +3786,10 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '401':
           description: >-
-            unauthorized (no session), or session_ended (the session was ended by a recovery or a
-            sign-out while the approval waited; sign in again and start again from the app).
+            unauthorized (no session), or session_ended: the session was ended by a recovery of the
+            account or a sign-out, whether before the approval or while it waited, or it predates such a
+            change ("Your session has ended. Sign in again."). The request is untouched: after signing in
+            again it can still be answered.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}

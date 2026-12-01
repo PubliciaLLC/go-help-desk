@@ -112,10 +112,12 @@ func codeReplayedEntry(at time.Time, g Grant) audit.Entry {
 	}
 }
 
-// userRevokedEntry: all of one person's connections went at once (Disconnect
-// all on the Account page, or an administrator's on a person's page, or with
-// the person's sessions). actor is nil when the server decided it alone.
-func userRevokedEntry(at time.Time, actor *uuid.UUID, owner uuid.UUID, n int64, reason string) audit.Entry {
+// UserRevokedEntry: all of one person's connections went at once (Disconnect
+// all on the Account page, or an administrator's on a person's page, with the
+// person's sessions, or with a change to the account). actor is nil when the
+// server decided it alone. The one builder of this entry: the account changes
+// in userstore write it too.
+func UserRevokedEntry(at time.Time, actor *uuid.UUID, owner uuid.UUID, n int64, reason string) audit.Entry {
 	return audit.Entry{
 		ID: uuid.New(), ActorID: actor, EntityType: EntityUser, EntityID: owner,
 		Action: ActionUserRevoked, After: map[string]any{"connections_revoked": n, "connection_reason": reason},
