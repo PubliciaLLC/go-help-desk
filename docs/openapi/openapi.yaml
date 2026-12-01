@@ -125,8 +125,14 @@ info:
     with no Origin header is not affected. A POST body on any MCP route is
     capped at 1 MiB (413, code request_too_large), and a POST to
     /mcp/message is processed only for the user and credential that opened
-    the stream for its sessionId (403, code forbidden, otherwise). See
-    docs/DESIGN.md, "MCP Interface". It is not described here.
+    the stream for its sessionId (403, code forbidden, otherwise). While the
+    administrator setting mcp_enabled is off, every MCP route answers 404 (code
+    not_found) to every caller, after the Origin check and before the
+    credential is looked at; REST is not affected. A caller may hold at most
+    five open streams on GET /mcp/sse (per user and credential, so a person's
+    session and each of their keys are counted apart); the sixth answers 429
+    (code too_many_streams). See docs/DESIGN.md, "MCP Interface" and "MCP
+    hardening". It is not described here.
   license:
     name: GNU Affero General Public License v3.0
     url: https://github.com/PubliciaLLC/go-help-desk/blob/main/LICENSE
@@ -2705,7 +2711,7 @@ paths:
                     a guest's reply is never an internal note.
       responses:
         '201':
-          description: The reply as stored.
+          description: The reply as a guest sees it (five keys, no author named), not the stored row.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AccountGuestReply'}
@@ -3963,10 +3969,13 @@ paths:
       summary: List accounts for the assignee picker.
       description: |
         Staff and administrators only (second factor required).
-        Returns every account that is not deleted, with its id, display name and an assignable flag, ordered
-        by display name. The list is deliberately not limited to staff: reporting users appear too, with assignable set to false,
-        so a ticket already assigned to a colleague who has since been disabled or moved to the reporting role
-        can still show their name. Email, role and login state are not included. Not paged.
+        The staff directory: every staff member and administrator that is not deleted (disabled ones too, with
+        assignable set to false, so a suspended colleague keeps their name), and any account that currently holds a
+        ticket (a former colleague moved to the reporting role, assignable false, so the ticket can still show their
+        name). It names no other reporting user: in the 1.3.0 betas it listed every account, a directory a credential with
+        `tickets:read` could read. A requester's name reaches staff on the ticket that is about them. Service accounts
+        are not listed. Each entry has an id, a display name and an assignable flag, ordered by display name. Email,
+        role and login state are not included. Not paged.
       tags: ['Reference data']
       x-ghd-handler: handleListAssignableStaff
       security:
@@ -3977,7 +3986,7 @@ paths:
       x-ghd-mfa: true
       responses:
         '200':
-          description: Every account that is not deleted.
+          description: The staff directory.
           content:
             application/json:
               schema:
@@ -4134,6 +4143,19 @@ paths:
           description: Only entries by this actor.
           schema:
             $ref: '#/components/schemas/Uuid'
+        - name: via
+          in: query
+          required: false
+          description: Only entries written through this door, one of web, api, mcp, guest, system or cli (the closed set of the via key of an entry). Any other value is refused with 400 bad_request. Entries written before 1.3.0, and entries with no provenance, have no door and match no value. Trimmed.
+          schema:
+            type: string
+            enum: [web, api, mcp, guest, system, cli]
+        - name: credential_id
+          in: query
+          required: false
+          description: Only entries written with this credential, the row id of an API key or of an OAuth client (as the key lists show it, not an OAuth client's public client_id). A session has no credential. Anything but a UUID is refused with 400 bad_request. Trimmed.
+          schema:
+            $ref: '#/components/schemas/Uuid'
         - name: from
           in: query
           required: false
@@ -4158,7 +4180,8 @@ paths:
         '400':
           description: |
             `bad_request`. The message names the problem: actor_id must be a UUID,
-            from or to must be an RFC 3339 timestamp, or entity_type, action or q
+            from or to must be an RFC 3339 timestamp, credential_id must be a UUID,
+            via must be one of the six doors, or entity_type, action, via or q
             is not valid UTF-8 or contains a NUL byte.
             `date_range_too_long` when q is sent with a from and to more than 90
             days (and an hour, for a clock change) apart; the message names the
@@ -4204,7 +4227,8 @@ paths:
         scope picks the queue and is ANDed with the filters; see the scope
         parameter for the six values and who may use each (mine is the default;
         all is administrators only; unassigned is administrators, and staff while
-        available_queue_roles lists staff). Any other value is mine. When
+        available_queue_roles lists staff). Any other value is 400 bad_request
+        "unknown scope" (the value is case-sensitive; absent or empty is the default). When
         reporter_id, requester or assignee_group_id is present, mine, unassigned,
         all and visible are not consulted and the queue is "any", so those
         parameters combine with each other and with every other filter
@@ -4246,12 +4270,12 @@ paths:
             visible (the Search view): every ticket the caller can see. Staff and administrators.
             A reporting user has no queues: for mine, assigned_to_me, my_groups and visible they get only their own tickets, and for unassigned and all they are refused as above.
             Yield rule: when reporter_id, requester or assignee_group_id is present, mine, unassigned, all and visible do not apply and do not refuse; the queue is "any". assigned_to_me and my_groups are always applied and narrowed by those filters like any other.
-            Any other value is read as mine; that tolerance is not part of the contract, so send one of these six.
+            Any other value is 400 bad_request "unknown scope" (before 1.3.0 it was read as mine). The value is case-sensitive: Mine is refused. Absent or empty is the default.
           schema:
             type: string
-            # No enum: the server answers an unknown value as mine, and a client
-            # generated from a closed enum would refuse values the server accepts.
-            # The six values are listed in the description above.
+            # No enum: a client generated from a closed enum would fail before it
+            # asks, and the server's 400 names the problem. The six values are
+            # listed in the description above.
         - name: reporter_id
           in: query
           required: false
@@ -4473,7 +4497,7 @@ paths:
                   $ref: '#/components/schemas/TicketView'
         '400':
           description: |
-            `bad_request`: `invalid <param>` for a value that is not a UUID, an unknown
+            `bad_request`: `unknown scope`; `invalid <param>` for a value that is not a UUID, an unknown
             enum value, an unparseable instant or a bad boolean; `created_after must be
             before created_before` (and the same for updated); `too many <param> values
             (max 20)`; `requester must be 2 to 254 characters`; `invalid sort` or `invalid
@@ -4491,8 +4515,8 @@ paths:
           description: |
             Refused by the middleware: the role or MFA or scope check
             failed. Or refused by the handler (application/json, `forbidden`):
-            users cannot list group tickets; `<param> is not available to requesters`
-            for a staff-only filter; `item_id is not available to this account` (or `type_id ...`)
+            `<param> is not available to requesters`
+            for a staff-only filter (`assignee_group_id` among them); `item_id is not available to this account` (or `type_id ...`)
             for a level of the classification the caller is not shown (#711);
             `sort by <column> is not available to requesters`;
             you are not a member of that group (staff, scope enforcement on);
@@ -4508,31 +4532,46 @@ paths:
       summary: Open a new ticket.
       description: |
         Creates a ticket and answers 201 with the new Ticket (the bare ticket,
-        not the TicketView). The tracking number uses the instance's ticket
-        prefix. The ticket is then routed like any new ticket: a group whose
-        category and type rules match takes it first, then the global group, then
-        the round-robin users if they are configured. The response body is the
-        ticket as created, before that routing and before custom fields are
-        written, so assignee_user_id and assignee_group_id are absent from it
-        even when routing assigned the ticket. Read the ticket again to see the
-        assignee. When a custom field value was not written, the body also has a
-        `warnings` array (see below); otherwise that key is absent.
+        not the TicketView), as the caller may read it. The tracking number uses
+        the instance's ticket prefix. The ticket is then routed like any new
+        ticket: a group whose category and type rules match takes it first, then
+        the global group, then the round-robin users if they are configured. The
+        response body is the ticket after that routing, so for staff and
+        administrators it carries assignee_user_id and assignee_group_id when
+        routing assigned the ticket. A reporting user's body carries neither key
+        (a requester is not shown who a ticket is assigned to). When anything the
+        caller sent was not applied, the body also has a `warnings` array (see
+        below); otherwise that key is absent.
         What the caller may set depends on the role.
         - Staff and administrators may set every field, including item_id and
           priority.
-        - A reporting user has priority ignored (priority becomes medium), must
-          file into an active category, and must use an active type when type_id
-          is sent. Their item_id is ignored too, unless an administrator has
-          turned on users_show_items (#711, off by default, upgrades
-          included): then it is validated like staff's (400 bad_request unless
-          it belongs to type_id, which must be sent, and is active). The answer
-          carries item_id for a requester only in that state.
+        - A reporting user must file into an active category, and must use an
+          active type when type_id is sent. A `priority` other than medium is not
+          applied (the ticket is filed at medium) and is listed in `warnings`
+          with the reason `not_offered`; so is a `type_id` while an administrator
+          has Types hidden from requesters, and an `item_id` unless an
+          administrator has turned on users_show_items (#711, off by default,
+          upgrades included). A priority of medium is not a warning. With
+          users_show_items on, item_id is validated like staff's (400 bad_request
+          unless it belongs to type_id, which must be sent, and is active). The
+          answer carries item_id for a requester only in that state.
         - Nobody, staff and administrators included, may file into an archived
           category, type or item (400 bad_request, for example "item_id is not
           an active item"). Staff could before; that exception is gone. A
-          reporting user's item_id is dropped before this check while
-          users_show_items is off, so the item refusal is then only ever seen
-          by staff and administrators.
+          reporting user's item_id is dropped (and reported) before this check
+          while users_show_items is off, so the item refusal is then only ever
+          seen by staff and administrators.
+        The checks run in this order, so the first thing wrong is the one named:
+        whether the caller may make this request at all (a reporting user
+        naming a reporter is 403 even with no subject); the channel
+        (source_channel); what is missing (subject, then category_id); a
+        credential with no user behind it (403 user_identity_required); the
+        classification, for every caller ("type_id does not belong to
+        category_id" when a type is not the category's; for a reporting user a
+        category that does not exist or is archived is "category_id is not an
+        active category"); then the custom fields. Text that is not valid (a NUL
+        byte, invalid UTF-8) is refused before a reporting user's
+        classification words.
         subject is required after trimming. description is optional. subject is
         limited to 500 bytes and description to 50,000 bytes. type_id must belong
         to category_id, and an item_id (staff, administrators, and a reporting user
@@ -4541,7 +4580,15 @@ paths:
         ticket exists, in one transaction, and never fail the request. An empty
         value means "no value" and is skipped without a word. Any other entry that
         is not written is listed in `warnings` in the 201 response, one entry per
-        key as it was sent, sorted by field_id, each with a reason:
+        key as it was sent, sorted by field_id, each with a reason. Every entry
+        has `field`, the member of the request it is about: `priority`,
+        `type_id` or `item_id` for a reporting user's value that was not applied
+        (always with the reason `not_offered` and no `field_id`; these come
+        first, in that order), and `custom_fields` for the custom field entries,
+        which also have `field_id`. A client that reads `field_id` on every
+        entry must allow for its absence. The custom field reasons are
+        `not_offered` (a reporting user sent a value for a field that is on the
+        ticket but is not one the new-ticket form offers them),
         `invalid_field_id` (the key is not a UUID), `duplicate_field_id` (two keys spell the
         same field id, for example in upper and lower case; neither is written and
         each is listed), `not_on_ticket` (the field is
@@ -4562,7 +4609,8 @@ paths:
         value must be one the field accepts, so a retired option, an option that does
         not exist or text in a number field is refused, not dropped; an empty value or
         spaces is no value. The message names each missing field. A reporting user's
-        item_id is dropped before the check. One window remains: a field made required
+        item_id is dropped before the check, and a reporting user is judged only
+        over the fields the form offers them. One window remains: a field made required
         between the check and the create lets that one ticket through without it.
         Follow-ups (POST /tickets/{id}/follow-up) are exempt from the required rule: they take no
         custom_fields. They carry their original's values (see that route), which usually satisfies it.
@@ -4578,11 +4626,19 @@ paths:
 
         Filing for someone else (staff and administrators only). The caller is
         the requester unless reporter_user_id or reporter_email is sent; send at
-        most one. reporter_user_id picks an existing account. reporter_email
-        types an address, which must be ASCII (400 otherwise): if it belongs to an account the ticket is filed for
-        that account, otherwise it is filed exactly like a guest ticket, so the
-        person is sent the guest link at that address. That needs guest
-        submission to be on (400 otherwise, because the link would not open).
+        most one. reporter_user_id picks an account the requester picker would
+        offer (not deleted, not disabled, not a service account); any other id
+        is 400 bad_request "reporter_user_id is not an account a ticket can be
+        filed for", one sentence whatever the reason. The caller's own id is
+        accepted: naming yourself is not filing for someone else. reporter_email
+        types an address, which must be ASCII (400 otherwise) and is matched
+        without regard to case: if it belongs to an active account the ticket is
+        filed for that account; otherwise (no account, a deleted or service
+        account, or a disabled account) it is filed exactly like a guest ticket,
+        so the person is sent the guest link at that address. That needs guest
+        submission to be on (400 otherwise, because the link would not open; the
+        answer is the same for a disabled account's address as for a stranger's).
+        Your own address files as yourself.
         guest_name is required with every reporter_email (400 without a
         non-blank one), whether or not the address has an account, so its
         absence says nothing about the address; it is ignored for an account.
@@ -4591,8 +4647,9 @@ paths:
         your ticket" email with a link to the ticket, through the notification
         outbox, unless it is the caller. Either way the caller, not the requester, is the
         actor in the ticket's history, its created audit entry and the created
-        event. A reporting user who sends either field gets 403 forbidden; the
-        field is never ignored. GET /users/lookup finds an account to pick, in a
+        event. A reporting user who sends either field gets 403 forbidden ("only
+        staff can file a ticket for someone else"), before anything else about
+        the request is judged; the field is never ignored. GET /users/lookup finds an account to pick, in a
         signed-in session only; a key sends reporter_email instead.
 
         Address limit (#290): every reporter_email that passes validation uses
@@ -4639,13 +4696,13 @@ paths:
                 category_id:
                   $ref: '#/components/schemas/Uuid'
                 type_id:
-                  description: Must belong to category_id. A reporting user may only use an active type.
+                  description: Must belong to category_id. A reporting user may only use an active type, and only while Types is shown to requesters (otherwise it is not applied and is listed in `warnings`).
                   $ref: '#/components/schemas/Uuid'
                 item_id:
-                  description: Ignored for a reporting user. Must belong to type_id.
+                  description: Must belong to type_id. A reporting user's is not applied, and is listed in `warnings`, unless users_show_items is on.
                   $ref: '#/components/schemas/Uuid'
                 priority:
-                  description: Ignored for a reporting user, who always gets medium. Defaults to medium when absent.
+                  description: A reporting user's is not applied unless it is medium (the ticket is filed at medium and a `warnings` entry says so). Defaults to medium when absent.
                   $ref: '#/components/schemas/Priority'
                 custom_fields:
                   description: Field id to value. Values are strings. Empty entries are skipped; other entries that are not written are listed in `warnings`.
@@ -4658,12 +4715,13 @@ paths:
                     reporter_user_id or reporter_email: the web app's "Phone call" choice. The channel is
                     otherwise recorded from how the request arrived (web for a session, api for an API key
                     or OAuth client) and cannot be set. Any other use is 400 and nothing is written: any
-                    value from an API key or OAuth client, any value other than "phone", and "phone" without
-                    reporter_user_id or reporter_email.
+                    value from an API key or OAuth client, any value other than "phone", "phone" without
+                    reporter_user_id or reporter_email, and "phone" naming yourself ("phone is for staff
+                    filing on someone's behalf").
                   type: string
                   enum: [phone]
                 reporter_user_id:
-                  description: Staff and administrators only. The existing account the ticket is for. Not with reporter_email. An id that is not a live account is 400.
+                  description: Staff and administrators only. The account the ticket is for. Not with reporter_email. An id the requester picker would not offer (nobody, deleted, disabled, a service account) is 400; your own id is accepted.
                   $ref: '#/components/schemas/Uuid'
                 reporter_email:
                   type: string
@@ -4676,7 +4734,7 @@ paths:
                   description: With reporter_email and no account behind it, the guest's phone. Optional.
       responses:
         '201':
-          description: The ticket as created, before routing assigned it, with `warnings` when a custom field value was dropped.
+          description: The ticket as created and routed, as the caller may read it (a requester's has no assignee keys), with `warnings` when anything the caller sent was not applied.
           content:
             application/json:
               schema:
@@ -4686,7 +4744,7 @@ paths:
                     properties:
                       warnings:
                         type: array
-                        description: Custom field values that were not written. Absent when nothing was dropped.
+                        description: Request members and custom field values that were not applied. Absent when nothing was dropped.
                         items:
                           $ref: '#/components/schemas/CustomFieldWarning'
         '400':
@@ -4702,7 +4760,8 @@ paths:
             category_id, and the domain's own checks (for example priority must
             be one of critical, high, medium, low, or subject is too long). For
             staff and administrators also: both reporter_user_id and
-            reporter_email were sent, reporter_user_id is not a live account,
+            reporter_email were sent, reporter_user_id is not an account a ticket
+            can be filed for,
             reporter_email is not a plain address (reporter_email: ...), or
             reporter_email has no account and guest submission is off, or
             guest_name is missing or blank with reporter_email. source_channel
@@ -4738,8 +4797,15 @@ paths:
       summary: List the custom fields for a category, type and item.
       description: |
         The custom field assignments that apply to a classification, used by the
-        new-ticket form. Every signed-in role may call it. category_id is
-        required. type_id and item_id are optional, and each must be a UUID when
+        new-ticket form. Every signed-in role may call it. Staff and administrators
+        get every assignment that applies, including the ones hidden from the form
+        and the deactivated ones, because they edit tickets that carry them. A
+        reporting user gets only what the form offers them: assignments marked
+        visible on the new-ticket form, on an active field, at the levels of the
+        catalogue they are shown (types and items are subject to the #711
+        switches), and nothing when the category, type or item is archived; each
+        row has the same shape as staff's less visible_to_guests and sort_order.
+        category_id is required. type_id and item_id are optional, and each must be a UUID when
         it is sent. Answers an empty array when no field applies.
         One entry per field: a field attached at more than one of the three levels
         is listed once, at its most specific level, with that attachment's settings.
@@ -4841,26 +4907,23 @@ paths:
         Ticket. An empty body is the same as {}: no change, and the response is
         the Ticket. Malformed JSON answers 400 bad_request. The path id is a UUID or a tracking number.
         The changes run in this order: status, then assignment, then
-        classification, then priority. Each is saved on its own, with no
-        transaction around the four, but every refusal the request can meet is
-        decided before the first of them is saved, so a refused request changes
-        nothing and writes no audit entry. Decided first: an invalid priority
-        value (400), a priority from a caller who may not change priorities
-        (403, a reporting user), a classification the caller may not make or
-        that is not valid (403, 400), a priority on a request that would leave
-        the ticket Resolved or Closed (409 ticket_closed, see below), an
-        assignment from a caller who may not assign (403), an assignee that
-        cannot be given a ticket (400) and a group that does not exist (400).
-        The status change is the first write, so its own refusals (403, 404,
-        409) also come before anything is saved. When several apply, the order
-        is the invalid value, then the priority role, then the classification,
-        then the closed state, then the assignment, then the status.
-        What this does not cover: a refusal that can only be known at the
-        moment of writing. A concurrent change between the check and the write
-        (an assignee account disabled, or the ticket closed, in those few
-        milliseconds) is refused by the write's own check, and so is a database
-        failure (500), after the changes ahead of it in the order above were
-        saved.
+        classification, then priority, in one transaction: they are saved
+        together or not at all, and announce one event. Every refusal the
+        request can meet is decided before the first of them is written, so a
+        refused request changes nothing and writes no audit entry. The order of
+        the refusals is: who may (a reporting user is refused 403 for a
+        priority, a reclassification or an assignment before any value is
+        judged, so an invalid priority from a reporting user is 403, not 400);
+        then the values (an invalid priority, 400); then the classification (a
+        classification that does not hold together or is archived, 400); then
+        the closed state (a reclassification or a priority on a request that
+        would leave the ticket Resolved or Closed, 409 ticket_closed, see
+        below); then the assignment (an assignee that cannot be given a ticket,
+        400, and a group that does not exist, 400); then the status (403, 404,
+        409). A concurrent change between the check and the write (an assignee
+        account disabled, or the ticket closed, in those few milliseconds) is
+        refused by the write's own check, and the whole request is rolled back,
+        as is a database failure (500).
         Who may do what:
         - A reporting user cannot change the status (403 forbidden), cannot
           assign (403 forbidden), cannot reclassify (403, "only staff can
@@ -4895,8 +4958,11 @@ paths:
           written with the status change or not at all. A priority sent in the
           same request is applied after the reopen and wins.
         - An assignee must be an account that exists, is not deleted or disabled,
-          and is staff or an administrator (400 bad_request otherwise). A group
-          must exist (400 bad_request).
+          and is staff or an administrator. Whatever the reason it is not, the
+          answer is one 400 bad_request sentence (it begins "validation failed:
+          that account cannot be given a ticket"), so an id does not tell the caller
+          whether the account is deleted, disabled or a requester. A group must
+          exist (400 bad_request).
         - An unknown status_id answers 404 not_found, "status not found". This is
           not the ticket 404 documented here.
         - A status_id that names an inactive status answers 409 status_inactive,
@@ -4989,8 +5055,8 @@ paths:
                 $ref: '#/components/schemas/Ticket'
         '400':
           description: |
-            `bad_request`: invalid JSON; an assignee that is not a user on this
-            help desk, deleted, disabled or a reporting user; a classification
+            `bad_request`: invalid JSON; an assignee that cannot be given a ticket (one
+            sentence for every reason: unknown, deleted, disabled or a reporting user); a classification
             the domain refuses (category_id is not a category on this help desk,
             type_id and item_id do not belong to the category and to each
             other, or a newly chosen category_id, type_id or item_id is archived:
@@ -5045,6 +5111,9 @@ paths:
         see the ticket's current state and its conversation, not its history or
         audit trail. Guests have no such route.
         Who sees what:
+        - via and credential_kind say which door the entry came through and
+          what kind of credential opened it. The credential's id is not sent
+          here: it is on the admin-wide view.
         - before and after (the field-level diff, redacted) go only to
           administrators, and to staff when the staff change-history setting is
           on. Everyone else gets neither.
@@ -5425,7 +5494,16 @@ paths:
       summary: List the custom field values on a ticket.
       description: |
         The custom field values stored on the ticket, as a bare array (empty when
-        none are set). The id is a UUID or a tracking number.
+        none are set). The id is a UUID or a tracking number. Staff and
+        administrators get every stored value, with the field's options and
+        limits. A reporting user (the ticket's reporter) gets the values the
+        ticket holds that are not empty, in the order the page shows them, each
+        with four keys only: field_def_id, field_name, field_type and value. A
+        field kept off the new-ticket form is still shown to the requester when
+        it holds a value (not being on the form has never meant "internal"), and
+        a value on a field only a level the requester is not shown supplies is
+        left out. A reporting user never gets ticket_id, options, retired_options,
+        effective_max_length or updated_at.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -5484,8 +5562,14 @@ paths:
         the limits) is left as it is, and a value that does not change is not checked again: it
         may be sent back unchanged, and is not rewritten. A different value is held to the limit.
         The limit is enforced here, in the API; the store and the database know only the type's.
-        A reporting user cannot change a Closed ticket (409 ticket_closed). Staff
-        and administrators can.
+        Only staff and administrators may write a value. A reporting user gets
+        403 forbidden ("only staff can edit custom fields") whatever they send,
+        before the body is looked at, so the answer says nothing about which ids
+        are fields; that includes a Closed ticket (before 1.3.0 the API let a
+        reporting user edit their own ticket's values until it closed, which the
+        web never offered). Every change of a value is audited
+        (custom_field_changed, the field's id and name and whether it holds a
+        value, never the value).
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -5530,12 +5614,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/TicketNotFound'
-        '409':
-          description: "`ticket_closed`: a reporting user tried to change a field on a Closed ticket."
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -5570,7 +5648,11 @@ paths:
         custom_fields the route does not take.
         The ticket must be Closed (409 ticket_not_closed otherwise). The path id is a UUID
         or a tracking number. An OAuth client opens the follow-up as its service user,
-        and needs the tickets:write scope.
+        and needs the tickets:write scope. A reporting user's category and type are
+        checked as active before the follow-up is filed; if the catalogue cannot be
+        read to check, the answer is 500 internal_error, not a 400 validation failure.
+        The 201 body is the new ticket as the caller may read it (a reporting user
+        gets no assignee keys).
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -5677,9 +5759,13 @@ paths:
       operationId: listLinks
       summary: List this ticket's links to other tickets.
       description: |
+        Staff and administrators only (second factor required). Links are staff
+        data (1.3.0): a reporting user gets 403 forbidden on a ticket they can see.
         Every link in which this ticket is the source or the target, in no
         guaranteed order. A link is directional: source_id is the ticket it starts
         from and target_id the ticket it points to. The id is a UUID or a tracking number.
+        With ticket scope enforcement on, a staff member is sent only the links
+        whose other end they may also see (the same rule as opening that ticket).
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -5692,7 +5778,7 @@ paths:
         - sessionCookie: []
         - apiKey: ['tickets:read']
         - oauthClient: ['tickets:read']
-      x-ghd-roles: [admin, staff, user]
+      x-ghd-roles: [admin, staff]
       x-ghd-mfa: true
       responses:
         '200':
@@ -5713,6 +5799,9 @@ paths:
       operationId: addLink
       summary: Link this ticket to another ticket.
       description: |
+        Staff and administrators only (second factor required). Links are staff
+        data (1.3.0): a reporting user gets 403 forbidden on a ticket they can see,
+        whatever they send (the refusal comes before the request is checked).
         Creates a directed link from this ticket (the source) to target_id. The
         link type is one of related_to, parent_child (the source is the parent),
         caused_by (the source was caused by the target) or duplicate_of. A new
@@ -5721,15 +5810,13 @@ paths:
         source is also resolved in the same transaction as a duplicate of the
         target. resolution_notes is used as the resolution note, and a blank one
         becomes "Duplicate of" followed by the target's tracking number. That
-        answers 200 with the source Ticket. Resolving needs staff or an
-        administrator, so a reporting user gets 403 forbidden.
+        answers 200 with the source Ticket.
         The target must be a ticket the caller can see. A target they cannot see,
         or one that does not exist, answers 404 not_found with the target's id in
         the message, the same as a missing ticket. A ticket cannot link to
         itself (400 cannot_link_self). The same source, target and type a second
-        time is 409 link_already_exists. A reporting user cannot link a Closed
-        ticket in either direction (409 ticket_closed). An OAuth client links as its
-        service user, and needs the tickets:write scope.
+        time is 409 link_already_exists. Staff may link a Closed ticket. An OAuth
+        client links as its service user, and needs the tickets:write scope.
         The path id is a UUID or a tracking number. target_id is required. Absent, it is the nil
         UUID, which answers 404 not_found.
         A ticket the caller may not see answers 404 not_found, the same answer as a
@@ -5744,7 +5831,7 @@ paths:
         - sessionCookie: []
         - apiKey: ['tickets:write']
         - oauthClient: ['tickets:write']
-      x-ghd-roles: [admin, staff, user]
+      x-ghd-roles: [admin, staff]
       x-ghd-mfa: true
       requestBody:
         required: true
@@ -5789,10 +5876,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware. Or, from the handler
+            Refused by the middleware, which includes `forbidden` ("insufficient
+            permissions") for a reporting user. Or, from the handler
             (application/json): `user_identity_required` for a credential with no
-            user behind it, or `forbidden` for a reporting user using
-            resolve_as_duplicate.
+            user behind it.
           content:
             application/json:
               schema:
@@ -5801,10 +5888,9 @@ paths:
           $ref: '#/components/responses/TicketNotFound'
         '409':
           description: |
-            `link_already_exists`: that link is already there. `ticket_closed`: a
-            reporting user is linking a Closed ticket, or resolve_as_duplicate is
-            applied to a Closed ticket and closed_reopen_policy does not allow the
-            caller's role to reopen it.
+            `link_already_exists`: that link is already there. `ticket_closed`:
+            resolve_as_duplicate is applied to a Closed ticket and
+            closed_reopen_policy does not allow the caller's role to reopen it.
           content:
             application/json:
               schema:
@@ -5830,11 +5916,12 @@ paths:
       operationId: removeLink
       summary: Remove a link from this ticket to another.
       description: |
+        Staff and administrators only (second factor required). Links are staff
+        data (1.3.0): a reporting user gets 403 forbidden on a ticket they can see.
         Deletes the link of type linkType that runs from this ticket to targetId.
         Direction matters: a link stored the other way round is not touched.
         Answers 204 with no body.
-        Staff and administrators only. A reporting user gets 403 forbidden on a
-        ticket they can see. The target must also be visible to the caller,
+        The target must also be visible to the caller,
         otherwise the answer is 404 not_found with the target's id in the message.
         A link that does not exist still answers 204 and announces nothing. A link
         that is removed raises ticket.unlinked on this ticket, in the same transaction,
@@ -5854,7 +5941,7 @@ paths:
         - sessionCookie: []
         - apiKey: ['tickets:write']
         - oauthClient: ['tickets:write']
-      x-ghd-roles: [admin, staff, user]
+      x-ghd-roles: [admin, staff]
       x-ghd-mfa: true
       responses:
         '204':
@@ -5871,8 +5958,9 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Refused by the middleware. Or, from the handler
-            (application/json), `forbidden`: only staff can remove a ticket link.
+            Refused by the middleware: a reporting user is refused `forbidden`
+            ("insufficient permissions"), as on the other two link operations
+            (links are staff data).
           content:
             application/json:
               schema:
@@ -5959,6 +6047,10 @@ paths:
         The reply thread, oldest first. Internal notes are left out for a
         reporting user, and staff and administrators see them. A reply written by
         a guest has no author_id. The id is a UUID or a tracking number.
+        A reporting user gets five keys on each reply: id, body, body_format,
+        created_at and author_name (never empty: "Unknown user" when the author has
+        no name to show). They never get author_id, ticket_id, internal or
+        notify_customer. Staff and administrators get every key of Reply.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -5992,10 +6084,22 @@ paths:
       operationId: addReply
       summary: Post a reply to a ticket.
       description: |
-        Adds a reply and answers 201 with the Reply, including author_name
-        as listReplies sends it. body is required after
-        trimming. notify_customer defaults to true, and is forced to false for an
-        internal note. Internal notes are for staff and administrators only.
+        Adds a reply and answers 201 with the reply as the caller may read it
+        (the same keys listReplies sends that caller, author_name included),
+        plus a `warnings` array only when something the caller sent was not
+        applied. body is required after trimming. notify_customer defaults to
+        true, and is forced to false for an internal note. Internal notes are for
+        staff and administrators only. A reporting user's `notify_customer: false`
+        is not honoured: the reply is stored with notify_customer true, the
+        receipt is sent, and the answer carries
+        `warnings: [{"field": "notify_customer", "reason": "not_offered"}]`
+        (the web client always sends true, so only API callers see it).
+        The checks run in this order: whether the caller may post this kind of
+        reply (a reporting user posting an internal note is 403 even when the
+        body is blank), whether they may post it silently (the warning above),
+        then that the body is not blank (400), then a credential with no user
+        behind it (403 user_identity_required; a blank body with no user is still
+        400 body is required, ahead of it).
         When notify_customer is true and the reporter has an address, the reporter
         is sent the update, except when the author is a staff member or
         administrator replying on a ticket they filed themselves: they are not
@@ -6039,21 +6143,29 @@ paths:
                   description: The reply text. Required after trimming. At most 50,000 bytes of text, the same limit as a description; more is refused with 400 body_too_long and nothing is written.
                   type: string
                 internal:
-                  description: Internal note, seen by staff only. Defaults to false. Staff and administrators only.
+                  description: Internal note, seen by staff only. Defaults to false. Staff and administrators only; from anyone else 403 forbidden, "only staff can post internal notes".
                   type: boolean
                 notify_customer:
-                  description: Whether the reporter is emailed. Defaults to true. Forced to false for an internal note.
+                  description: Whether the reporter is emailed. Defaults to true. Forced to false for an internal note. A reporting user's false is not applied (the reply is mailed as usual) and is listed in `warnings` with the reason not_offered.
                   type: boolean
                 format:
                   description: How body is shown. See TextFormatRequest.
                   $ref: '#/components/schemas/TextFormatRequest'
       responses:
         '201':
-          description: The reply that was posted.
+          description: The reply that was posted, as the caller may read it, with `warnings` when something was not applied.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Reply'
+                allOf:
+                  - $ref: '#/components/schemas/Reply'
+                  - type: object
+                    properties:
+                      warnings:
+                        type: array
+                        description: Parts of the request that were not applied. Absent when there are none.
+                        items:
+                          $ref: '#/components/schemas/CustomFieldWarning'
         '400':
           description: |
             `bad_request`: invalid JSON; body is required; or no valid reopen target status is configured
@@ -6070,8 +6182,10 @@ paths:
           description: |
             Refused by the middleware. Or, from the handler
             (application/json): `forbidden`, "only staff can post internal notes",
-            for a reporting user; `user_identity_required` for a credential with
-            no user behind it.
+            for a reporting user (decided before the body is judged, so a blank
+            internal note from a reporting user is this 403, not a 400);
+            `user_identity_required` for a credential with no user behind it and
+            a body that is not blank.
           content:
             application/json:
               schema:
@@ -7411,8 +7525,8 @@ paths:
         the setting is enabled again. A Closed ticket answers 404 not_found, the same as a bad link, where
         uploadAttachment answers 409. As there, a Resolved ticket past its reopen
         window answers 409 reopen_window_closed.
-        The response is the stored attachment. Its reputation block is null, since
-        only staff and admin reads fill that in.
+        The response is the attachment as the guest may read it: the eleven keys a
+        reporting user gets, so no ticket_id and no reputation.
       tags: ['Guest']
       x-ghd-handler: handleGuestUploadAttachment
       security:
@@ -7516,6 +7630,11 @@ paths:
         scanner's result. reputation_url is set on the attachments the instance
         found worth a second opinion: the scanner named the file, or its content
         contradicts its name.
+        A reporting user is sent eleven keys per file: id, filename, mime_type,
+        size_bytes, created_at, detected_mime, sha256, virus_name, mismatch,
+        reputation_url and quarantined. They never get ticket_id or reputation.
+        quarantined (1.3.0, every role) is true when the scanner named the file:
+        the file is stored only inside an archive.
         reputation is filled in for staff and admin only, and only for a
         quarantined file (one the scanner named). For each enabled provider, a
         verdict already cached is used. Otherwise the file's hash is sent to that
@@ -7584,8 +7703,10 @@ paths:
         A reporting user may upload only to their own ticket. A Closed ticket answers
         409 ticket_closed. A Resolved ticket past its reopen window answers 409
         reopen_window_closed. Staff and admin are not limited by the ticket's state.
-        The response is the stored attachment. Its reputation block is null, since
-        only listAttachments and the re-check fill it in.
+        The response is the stored attachment as listAttachments would show it to
+        the caller: a reporting user's 201 has the same keys as their list row, so
+        no ticket_id and no reputation, and staff's reputation block is null,
+        since only listAttachments and the re-check fill it in.
         A stored file raises ticket.attachment_added (attachment_id) in the transaction
         that writes it. No email is sent for an upload.
         The ticket checks run before the body is read, so a 409 is answered before
@@ -7711,10 +7832,11 @@ paths:
         Range and conditional requests are supported. The Last-Modified time is the
         upload time. A request for several ranges gets multipart/byteranges, with
         the same blob type on each part.
-        Answers 404 not_found ("attachment not found on this ticket") when the
-        attachment belongs to another ticket, 404 not_found when the attachId names
-        no attachment at all, and 404 not_found ("file not found on disk") when its
-        file is missing. A reporting user asking for a ticket that is not theirs gets
+        Answers 404 not_found when the attachId names no attachment on this ticket:
+        an attachment that belongs to another ticket gets exactly the answer, in
+        the same words, as one that does not exist, so a caller who may open one
+        ticket learns nothing about an attachment id that is not theirs. A missing
+        file on disk is 404 not_found ("file not found on disk"). A reporting user asking for a ticket that is not theirs gets
         the ticket 404 instead.
         The filename in Content-Disposition is the stored name made safe for a
         header: control characters and path separators are removed, it is cut to
@@ -7880,8 +8002,8 @@ paths:
         The file need not be quarantined, but only a quarantined file is looked up
         automatically, so any other file normally answers 409 no_verdict.
         The path id is a UUID or a tracking number. An attachment that belongs to another
-        ticket is 404 not_found ("attachment not found on this ticket"). An
-        attachId that names no attachment at all is 404 not_found.
+        ticket is the same 404 not_found, in the same words, as an attachId that names no
+        attachment at all.
         Session only: an API key or OAuth client is refused with 403 session_required,
         whatever its scopes. A re-check spends the operator's provider allowance, which is
         a person's decision.
@@ -13406,12 +13528,13 @@ components:
         keys are absent when unset, never null.
         A reporting user (any role other than staff or administrator) receives
         only these keys: id, tracking_number, subject, description, description_format, status_id,
-        priority, category_id, type_id, item_id, created_at, resolved_at,
-        assignee_user_id and resolution_notes, except that item_id is sent only
+        priority, category_id, type_id, item_id, created_at, resolved_at
+        and resolution_notes, except that item_id is sent only
         while users_show_items is on (#711; off by default, so by default a
         reporting user receives no item_id, in a ticket, a list, the dashboard,
         the answer to creating or following up, or over MCP). Everything else here
-        (assignee_group_id, reporter_user_id, guest_email, guest_name,
+        (assignee_user_id and assignee_group_id, which say who holds the ticket and which a
+        reporting user has no route to turn into a name (1.3.0); reporter_user_id, guest_email, guest_name,
         guest_phone, closed_at, updated_at, pending_since, sla_paused_seconds,
         reopen_count, source_channel, has_quarantined_attachment) is for staff and administrators only. The same list applies to every
         response that carries a ticket, MCP included.
@@ -13913,28 +14036,29 @@ components:
       description: |
         One message on a ticket thread.
       type: object
-      required: [id, ticket_id, body, body_format, internal, notify_customer, created_at]
+      required: [id, body, body_format, created_at]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
         ticket_id:
+          description: Staff and administrators only; a reporting user is not sent it.
           $ref: '#/components/schemas/Uuid'
         author_id:
-          description: Absent for a reply written by a guest, who has no account.
+          description: Staff and administrators only. Absent for a reply written by a guest, who has no account.
           $ref: '#/components/schemas/Uuid'
         author_name:
           type: string
-          description: The author's display name, as listReplies sends it. Absent for a guest reply.
+          description: The author's display name, as listReplies sends it. A reporting user always gets it ("Unknown user" when there is no name). Absent for a guest reply to staff.
         body:
           type: string
         body_format:
           $ref: '#/components/schemas/TextFormat'
         internal:
           type: boolean
-          description: An internal note. Only staff and administrators are sent these.
+          description: An internal note. Only staff and administrators are sent these, and only they are sent this key.
         notify_customer:
           type: boolean
-          description: Whether the reporter was emailed about this reply. Always false for an internal note.
+          description: Staff and administrators only. Whether the reporter was emailed about this reply. Always false for an internal note.
         created_at:
           type: string
           format: date-time
@@ -14043,6 +14167,15 @@ components:
           description: The redacted field values after the change. Absent unless the caller may see the diff.
         names:
           $ref: '#/components/schemas/AuditNames'
+        via:
+          type: string
+          enum: [web, api, mcp, guest, system, cli]
+          description: The door the entry came through (web a person's session, api a key or an OAuth client, mcp the MCP surface, guest, system the server's scheduled work, cli a command run on the server). Absent for an entry written before 1.3.0 or with no provenance.
+        credential_kind:
+          type: string
+          enum: [api_key, oauth_client, oauth_token]
+          description: What kind of credential opened it. Absent for a session, a guest and the server's own work, and for an entry written before 1.3.0.
+        # There is no credential_id here: which key it was is the admin-wide view's to say.
     AuditNames:
       description: |
         What the ids in an entry's before and after name now, keyed by the id
@@ -14109,6 +14242,17 @@ components:
           description: The redacted field values after the change. Absent unless the caller may see the diff.
         names:
           $ref: '#/components/schemas/AuditNames'
+        via:
+          type: string
+          enum: [web, api, mcp, guest, system, cli]
+          description: The door the entry came through (web a person's session, api a key or an OAuth client, mcp the MCP surface, guest, system the server's scheduled work, cli a command run on the server). Absent for an entry written before 1.3.0 or with no provenance.
+        credential_kind:
+          type: string
+          enum: [api_key, oauth_client, oauth_token]
+          description: What kind of credential opened it. Absent for a session, a guest and the server's own work, and for an entry written before 1.3.0.
+        credential_id:
+          $ref: '#/components/schemas/Uuid'
+          description: The row id of the API key or OAuth client that opened it (the key lists show the same id), so it can be found again with the credential_id filter. Present with credential_kind.
     AdminAuditPage:
       description: |
         One page of the admin-wide audit view.
@@ -14174,14 +14318,19 @@ components:
         One file attached to a ticket. Where the file is stored on the server is
         never sent.
         The nullable fields are null when the file predates inspection, and reputation
-        is null unless the caller is staff or admin and the file is quarantined.
+        is null unless the caller is staff or admin and the file is quarantined. A
+        reporting user is never sent ticket_id or reputation.
       type: object
-      required: [id, ticket_id, filename, mime_type, size_bytes, created_at, detected_mime, sha256, virus_name, mismatch, reputation_url, reputation]
+      required: [id, filename, mime_type, size_bytes, created_at, detected_mime, sha256, virus_name, mismatch, reputation_url, quarantined]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
         ticket_id:
+          description: Staff and administrators only; a reporting user is not sent it.
           $ref: '#/components/schemas/Uuid'
+        quarantined:
+          type: boolean
+          description: True when the scanner named the file (virus_name is set), so the stored file is the uploaded name plus .zip. Every role is sent it.
         filename:
           type: string
           description: The stored name. For a quarantined file it is the uploaded name plus .zip. For a file wrapped for a mismatch it is suspicious-<crc32>.zip. Otherwise it is the uploaded name.
@@ -14211,7 +14360,7 @@ components:
           type: [string, 'null']
           description: A VirusTotal page for the hash, on attachments the scanner named or whose content contradicts the name. null otherwise, and null when there is no hash.
         reputation:
-          description: The reputation block. Present for staff and admin on quarantined files whenever at least one provider is enabled, with an unavailable entry for each provider that could not be asked. null otherwise.
+          description: Staff and administrators only. The reputation block. Present for staff and admin on quarantined files whenever at least one provider is enabled, with an unavailable entry for each provider that could not be asked. null otherwise.
           anyOf:
             - $ref: '#/components/schemas/AttachmentsReputation'
             - type: 'null'
@@ -14479,6 +14628,15 @@ components:
             and after an upgrade (an absent row reads off). Only takes effect while
             guest_submission_enabled and guests_show_types are on. Turning it on
             makes every active item name and description public.
+        mcp_enabled:
+          type: boolean
+          description: |
+            Whether the MCP endpoint (/mcp) answers. On when absent, so an upgrade
+            changes nothing. Off, every MCP request is answered 404 not_found
+            ("MCP is turned off on this help desk") after the Origin check and
+            before authentication, whatever credential came with it. Turning it
+            off revokes nothing: sessions, API keys and OAuth clients stay valid
+            for the rest of the API.
         guest_attachment_max_per_ticket:
           type: integer
           minimum: 1
@@ -15215,16 +15373,27 @@ components:
           description: False once the definition is deactivated.
         created_at: {type: string, format: date-time}
     CustomFieldWarning:
-      description: A custom field value that was sent with a new ticket and not written.
+      description: |
+        A part of a request that was not applied, said so rather than dropped. Used by the
+        create-ticket and reply answers (the name predates request members).
       type: object
-      required: [field_id, reason]
+      required: [field, reason]
       properties:
+        field:
+          type: string
+          description: |
+            The member of the request: priority, type_id, item_id, notify_customer or
+            custom_fields. The last is a custom field entry, which also has field_id.
+          enum: [priority, type_id, item_id, notify_customer, custom_fields]
         field_id:
           type: string
-          description: The key exactly as sent. A string because for invalid_field_id it is not a UUID.
+          description: |
+            A custom field entry only: the key exactly as sent. A string because for
+            invalid_field_id it is not a UUID. Absent from the entries for priority, type_id,
+            item_id and notify_customer.
         reason:
           type: string
-          enum: [invalid_field_id, duplicate_field_id, not_on_ticket, inactive, retired_option, not_an_option, not_a_number, too_long, not_saved]
+          enum: [not_offered, invalid_field_id, duplicate_field_id, not_on_ticket, inactive, retired_option, not_an_option, not_a_number, too_long, not_saved]
     CustomFieldPlaceNode:
       type: object
       required: [id, name, active]
