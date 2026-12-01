@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/sessions"
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
@@ -179,6 +180,30 @@ func (failingDelete) Delete(context.Context, string) error {
 // fail. The authentication middleware keeps the store it was built with, so
 // the request still authenticates and only the handler's own write breaks.
 func (s *Server) FailSessionWritesForTest() { s.sessions = failingDelete{s.sessions} }
+
+// afterLoad runs fn once, at the handler's first read of the signed-in
+// session: after the authentication middleware loaded it (with the store it
+// was built with) and before the handler rewrites it.
+type afterLoad struct {
+	SessionStore
+	fn func()
+}
+
+func (a *afterLoad) Get(r *http.Request, name string) (*sessions.Session, error) {
+	if fn := a.fn; fn != nil {
+		a.fn = nil
+		fn()
+	}
+	return a.SessionStore.Get(r, name)
+}
+
+// AfterSessionLoadForTest runs fn inside the next request that reads the
+// signed-in session from its handler: between the authentication
+// middleware's load and the handler's rewrite of the session, the gap a
+// change to the account can land in while that request is in flight.
+func (s *Server) AfterSessionLoadForTest(fn func()) {
+	s.sessions = &afterLoad{SessionStore: s.sessions, fn: fn}
+}
 
 // FailSAMLSpendForTest makes the single-use ledger write fail. It is injected
 // here rather than by breaking the table: a SQL error aborts the harness's one

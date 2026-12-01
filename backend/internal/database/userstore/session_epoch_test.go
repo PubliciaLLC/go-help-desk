@@ -186,3 +186,79 @@ func TestEpoch_ASessionFromBeforeADisableOrDeleteStaysDeadAfterwards(t *testing.
 		})
 	}
 }
+
+// The own password change writes only over what its caller proved: the hash
+// the current password was checked against, from a session of the account's
+// current epoch. Either one moved, and nothing changes: not the password, not
+// the epoch, no session and no connection (the box was ticked).
+func TestEpoch_AnOwnPasswordChangeWritesOnlyOverWhatItProved(t *testing.T) {
+	e := newLifecycleEnv(t)
+	ctx := context.Background()
+	cases := []struct {
+		name  string
+		proof func(u user.User) user.PasswordProof
+		want  error
+	}{
+		{"the hash moved", func(u user.User) user.PasswordProof {
+			return user.PasswordProof{VerifiedHash: "$2a$04$thehashthecallercheckedthehashthecallercheckedthehash", SessionEpoch: u.SessionEpoch}
+		}, user.ErrCurrentPasswordChanged},
+		{"the epoch moved", func(u user.User) user.PasswordProof {
+			return user.PasswordProof{VerifiedHash: u.PasswordHash, SessionEpoch: u.SessionEpoch - 1}
+		}, user.ErrSessionStale},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			target := e.person(t)
+			_, err := e.db.SQL.ExecContext(ctx, `UPDATE users SET session_epoch = 5 WHERE id = $1`, target.ID)
+			require.NoError(t, err)
+			app, clientID := seedApp(t, ctx, e.db.SQL)
+			seedConnection(t, ctx, e.db.SQL, target.ID, app, clientID)
+			session := seedSession(t, ctx, e.db.SQL, target.ID)
+			current, err := e.store.GetByID(ctx, target.ID)
+			require.NoError(t, err)
+
+			_, err = e.store.SetPasswordHash(ctx, target.ID, "$2a$04$theattackersnewhashtheattackersnewhashtheattackersne", tc.proof(current), true)
+			require.ErrorIs(t, err, tc.want)
+
+			after, err := e.store.GetByID(ctx, target.ID)
+			require.NoError(t, err)
+			require.Equal(t, current.PasswordHash, after.PasswordHash, "the password is as it was")
+			require.Equal(t, int64(5), after.SessionEpoch, "and the epoch")
+			require.True(t, e.loads(t, session), "and the sessions")
+			require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, e.held(t, target.ID), "and the connections")
+		})
+	}
+	t.Run("both as proved: the change, and the new epoch", func(t *testing.T) {
+		target := e.person(t)
+		current, err := e.store.GetByID(ctx, target.ID)
+		require.NoError(t, err)
+		epoch, err := e.store.SetPasswordHash(ctx, target.ID, "$2a$04$theownersnewhashtheownersnewhashtheownersnewhashthe", proofOf(current), false)
+		require.NoError(t, err)
+		require.Equal(t, current.SessionEpoch+1, epoch)
+	})
+}
+
+// The first second factor ends the sessions only while the account still has
+// the epoch of the session asking; from an older one nothing changes.
+func TestEpoch_TheFirstSecondFactorFromAStaleSessionChangesNothing(t *testing.T) {
+	e := newLifecycleEnv(t)
+	ctx := context.Background()
+	target := e.person(t)
+	app, clientID := seedApp(t, ctx, e.db.SQL)
+	seedConnection(t, ctx, e.db.SQL, target.ID, app, clientID)
+	session := seedSession(t, ctx, e.db.SQL, target.ID)
+	_, err := e.db.SQL.ExecContext(ctx, `UPDATE users SET session_epoch = 2 WHERE id = $1`, target.ID)
+	require.NoError(t, err)
+	_, err = e.db.SQL.ExecContext(ctx, `UPDATE sessions SET account_epoch = 2 WHERE id = $1`, session)
+	require.NoError(t, err)
+	stale := int64(1)
+
+	_, err = connectionService(e.db).EndSessionsAndConnections(ctx, &target.ID, target.ID, connection.ReasonFactorEnrolled, &stale)
+	require.ErrorIs(t, err, connection.ErrSessionEnded)
+
+	require.True(t, e.loads(t, session), "no session ended")
+	require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, e.held(t, target.ID), "no connection ended")
+	var epoch int64
+	require.NoError(t, e.db.SQL.QueryRow(`SELECT session_epoch FROM users WHERE id = $1`, target.ID).Scan(&epoch))
+	require.Equal(t, int64(2), epoch)
+}

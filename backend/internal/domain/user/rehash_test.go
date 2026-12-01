@@ -172,3 +172,21 @@ func TestVerifyPassword_NoPasswordAccountRefusesTheDummyPassword(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, user.User{}, got)
 }
+
+// A sign-in check that upgrades the hash returns the hash it stored: the own
+// password change writes only while the row holds the hash the current
+// password was checked against, and must not be refused by the upgrade the
+// check itself made.
+func TestVerifyPassword_ReturnsTheHashItStored(t *testing.T) {
+	store := newFakeUserStore()
+	u := seedWithCost(t, store, "upgrade@example.com", "old password", 4)
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6))
+
+	got, err := svc.VerifyPassword(context.Background(), u.Email, "old password")
+	require.NoError(t, err)
+	require.NotEqual(t, u.PasswordHash, got.PasswordHash, "precondition: the hash was upgraded")
+	require.Equal(t, store.byID[u.ID].PasswordHash, got.PasswordHash)
+
+	_, err = svc.SetPassword(context.Background(), u.ID, "a-new-long-passphrase", proofOf(got), false)
+	require.NoError(t, err, "the change from that check goes through")
+}
