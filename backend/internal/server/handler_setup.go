@@ -118,10 +118,15 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	// make one administrator; the other waits for the lock, finds a user and is
 	// told 409. A failure leaves nothing behind that cannot simply be retried,
 	// because it leaves nothing.
+	//
+	// A fresh install starts with MCP connections on (H6) when BASE_URL is one
+	// an assistant can be sent to. The page says why when it is not.
+	usable, _ := usableBaseURL(s.cfg.BaseURL)
 	err = s.setup.Run(r.Context(), setupstore.FirstAdmin{
-		User:         u,
-		CategoryName: strings.TrimSpace(body.Category),
-		UpdateCheck:  body.UpdateCheck,
+		User:           u,
+		CategoryName:   strings.TrimSpace(body.Category),
+		UpdateCheck:    body.UpdateCheck,
+		MCPConnections: usable,
 	})
 	if errors.Is(err, setupstore.ErrAlreadyConfigured) {
 		Error(w, http.StatusConflict, "already_configured", "setup has already been completed")

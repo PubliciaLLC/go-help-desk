@@ -27,3 +27,7 @@ func (s *Server) ConnectionsStateForTest(ctx context.Context) (bool, error) {
 func (s *Server) ConnectionsEffectiveForTest(ctx context.Context) bool {
 	return s.connectionsEffective(ctx)
 }
+
+// WithoutConnectionsForTest drops the connection service, which production
+// always wires, to show what a Server built without one does.
+func (s *Server) WithoutConnectionsForTest() { s.connections = nil }

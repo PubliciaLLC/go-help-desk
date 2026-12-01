@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,11 @@ func TestOAuthLimiters_TokenFollowsConfig(t *testing.T) {
 	}
 }
 
+// keyServer is a Server with just what oauthLimitKey reads.
+func keyServer() *Server {
+	return &Server{cfg: &config.Config{BaseURL: "https://help.example.com"}}
+}
+
 func TestOAuthLimitKey(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -148,7 +154,7 @@ func TestOAuthLimitKey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			r.RemoteAddr = tc.remoteAddr
-			require.Equal(t, tc.want, oauthLimitKey(r))
+			require.Equal(t, tc.want, keyServer().oauthLimitKey(r))
 		})
 	}
 
@@ -157,7 +163,7 @@ func TestOAuthLimitKey(t *testing.T) {
 		r.RemoteAddr = "192.0.2.17:1"
 		r.Header.Set("X-Forwarded-For", "198.51.100.1")
 		r.Header.Set("X-Real-IP", "198.51.100.2")
-		require.Equal(t, "192.0.2.17", oauthLimitKey(r))
+		require.Equal(t, "192.0.2.17", keyServer().oauthLimitKey(r))
 	})
 
 	// The key is stored in oauth_authorization_requests.origin_key (TEXT, at
@@ -166,8 +172,8 @@ func TestOAuthLimitKey(t *testing.T) {
 	t.Run("an absurd address cannot overflow or break the column", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.RemoteAddr = string(make([]byte, 500)) + "\xff\xfe"
-		require.LessOrEqual(t, len(oauthLimitKey(r)), 100)
-		require.True(t, utf8.ValidString(oauthLimitKey(r)))
+		require.LessOrEqual(t, len(keyServer().oauthLimitKey(r)), 100)
+		require.True(t, utf8.ValidString(keyServer().oauthLimitKey(r)))
 	})
 }
 
@@ -343,5 +349,62 @@ func TestOAuthAllow(t *testing.T) {
 		require.JSONEq(t, `{"error":"server_error"}`, rr.Body.String())
 		require.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
 		require.Empty(t, rr.Header().Get("Retry-After"))
+	})
+}
+
+// oauthLimitKey is also where the server notices it is probably behind a proxy
+// it was not told about (H6, R-12): OAuth requests arriving from a private or
+// loopback address while TRUSTED_PROXIES is empty and BASE_URL names a real
+// host. Every limit and pending-request cap is then keyed on the proxy's
+// address, so the security warning trusted_proxies_unset says so. A field on the
+// Server, per process, never global state.
+func TestOAuthLimitKey_NoticesAnUnlistedProxy(t *testing.T) {
+	cases := []struct {
+		name    string
+		remote  string
+		baseURL string
+		proxies []string
+		want    bool
+	}{
+		{"private v4", "10.1.2.3:5000", "https://help.example.com", nil, true},
+		{"another private v4", "192.168.0.7:5000", "https://help.example.com", nil, true},
+		{"172.16 private", "172.20.0.2:5000", "https://help.example.com", nil, true},
+		{"loopback v4", "127.0.0.1:5000", "https://help.example.com", nil, true},
+		{"loopback v6", "[::1]:5000", "https://help.example.com", nil, true},
+		{"unique local v6", "[fd12:3456::1]:5000", "https://help.example.com", nil, true},
+		{"mapped private", "[::ffff:10.0.0.9]:5000", "https://help.example.com", nil, true},
+		{"a public address", "203.0.113.9:5000", "https://help.example.com", nil, false},
+		{"a public v6 address", "[2001:db8::1]:5000", "https://help.example.com", nil, false},
+		{"proxies are listed", "10.1.2.3:5000", "https://help.example.com", []string{"10.0.0.0/8"}, false},
+		{"BASE_URL is loopback (a developer's machine)", "127.0.0.1:5000", "http://localhost:8080", nil, false},
+		{"BASE_URL is a loopback address", "10.1.2.3:5000", "http://127.0.0.1:8080", nil, false},
+		{"not an address", "not-an-address", "https://help.example.com", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{BaseURL: tc.baseURL}
+			for _, p := range tc.proxies {
+				cfg.TrustedProxies = append(cfg.TrustedProxies, netip.MustParsePrefix(p))
+			}
+			s := &Server{cfg: cfg}
+			require.False(t, s.trustedProxiesUnset.Load(), "precondition: nothing noticed yet")
+
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = tc.remote
+			_ = s.oauthLimitKey(r)
+
+			require.Equal(t, tc.want, s.trustedProxiesUnset.Load())
+		})
+	}
+
+	t.Run("once noticed it stays, and one Server's flag is not another's", func(t *testing.T) {
+		a, b := keyServer(), keyServer()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "10.0.0.1:1"
+		_ = a.oauthLimitKey(r)
+		r.RemoteAddr = "203.0.113.9:1"
+		_ = a.oauthLimitKey(r)
+		require.True(t, a.trustedProxiesUnset.Load())
+		require.False(t, b.trustedProxiesUnset.Load())
 	})
 }

@@ -96,8 +96,9 @@ func decodeJSONOr(w http.ResponseWriter, r *http.Request, dst any, typeMsg strin
 }
 
 // decodeOptionalJSON is decodeJSON for the routes where no body means {}:
-// PATCH /tickets/{id}, POST /tickets/{id}/resolve and POST /guest/resend, and
-// only those three. An empty body (or white space alone, whatever its
+// PATCH /tickets/{id}, POST /tickets/{id}/resolve, POST /guest/resend and
+// POST /me/sessions/revoke (its "Also disconnect connected apps" box), and
+// only those four. An empty body (or white space alone, whatever its
 // Content-Type) returns true and leaves dst untouched; a body is held to every
 // rule above.
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {

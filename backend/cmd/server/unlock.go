@@ -128,7 +128,7 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 	// Factors, and every session with them, exactly as reset-factors does it.
 	// Sessions go for the reason reset-factors spells out: a live one carries
 	// MFAPassed from the factor just cleared and could register its own.
-	removed, err := users.ClearFactors(ctx, u.ID)
+	removed, err := users.ClearFactors(ctx, u.ID, nil, user.ConnReasonUnlocked)
 	if err != nil {
 		return fmt.Errorf("clearing their factors and ending their sessions: %w", err)
 	}

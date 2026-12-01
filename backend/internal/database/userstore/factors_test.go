@@ -89,7 +89,7 @@ func TestClearFactors(t *testing.T) {
 		addSession(t, q, victim.ID)
 		addSession(t, q, bystander.ID)
 
-		removed, err := store.ClearFactors(ctx, victim.ID)
+		removed, err := store.ClearFactors(ctx, victim.ID, nil, user.ConnReasonMFAReset)
 		require.NoError(t, err)
 		require.Equal(t, 2, removed, "the count of passkeys removed is what the audit entry records")
 
@@ -115,7 +115,7 @@ func TestClearFactors(t *testing.T) {
 		u := seedFactorUser(t, db, store, "", false)
 		addPasskey(t, passkeys, u.ID)
 
-		removed, err := store.ClearFactors(ctx, u.ID)
+		removed, err := store.ClearFactors(ctx, u.ID, nil, user.ConnReasonMFAReset)
 		require.NoError(t, err)
 		require.Equal(t, 1, removed)
 		n, err := passkeys.CountForUser(ctx, u.ID)
@@ -125,7 +125,7 @@ func TestClearFactors(t *testing.T) {
 
 	t.Run("an account with nothing to clear is not an error", func(t *testing.T) {
 		u := seedFactorUser(t, db, store, "", false)
-		removed, err := store.ClearFactors(ctx, u.ID)
+		removed, err := store.ClearFactors(ctx, u.ID, nil, user.ConnReasonMFAReset)
 		require.NoError(t, err)
 		require.Zero(t, removed)
 	})
@@ -133,7 +133,7 @@ func TestClearFactors(t *testing.T) {
 	// The same promise ClearMFA made after #306's review: a nonexistent id must
 	// not look like a successful clear, because an audit entry follows one.
 	t.Run("a nonexistent user is ErrNotFound", func(t *testing.T) {
-		_, err := store.ClearFactors(ctx, uuid.New())
+		_, err := store.ClearFactors(ctx, uuid.New(), nil, user.ConnReasonMFAReset)
 		require.Error(t, err)
 		require.True(t, errors.Is(err, user.ErrNotFound), "got %v", err)
 	})

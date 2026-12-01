@@ -155,9 +155,15 @@ type harness struct {
 type joiningConnectionTx struct {
 	tx  *sql.Tx
 	seq atomic.Int64
+	// fail, when set, is what every change answers instead of running: a test
+	// uses it to show what the server does when connections cannot be deleted.
+	fail error
 }
 
 func (j *joiningConnectionTx) InTx(ctx context.Context, fn func(connection.Store, audit.Store) error) error {
+	if j.fail != nil {
+		return j.fail
+	}
 	name := fmt.Sprintf("conn_tx_%d", j.seq.Add(1))
 	if _, err := j.tx.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
 		return fmt.Errorf("opening savepoint: %w", err)

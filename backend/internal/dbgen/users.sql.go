@@ -14,8 +14,17 @@ import (
 	"github.com/lib/pq"
 )
 
-const adminSetPassword = `-- name: AdminSetPassword :execrows
-UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL
+const adminSetPassword = `-- name: AdminSetPassword :one
+WITH upd AS (
+    UPDATE users SET password_hash = $2, updated_at = now() WHERE users.id = $1 AND users.deleted_at IS NULL
+    RETURNING users.id
+), connections AS (
+    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd
 `
 
 type AdminSetPasswordParams struct {
@@ -23,14 +32,19 @@ type AdminSetPasswordParams struct {
 	PasswordHash string    `json:"password_hash"`
 }
 
-// :execrows, for the same reason as ClearMFA above: a nonexistent id
-// reported success (204, no error) and still wrote an audit entry.
-func (q *Queries) AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, adminSetPassword, arg.ID, arg.PasswordHash)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+type AdminSetPasswordRow struct {
+	ID                 uuid.UUID `json:"id"`
+	ConnectionsRevoked int64     `json:"connections_revoked"`
+}
+
+// Returns a row only when an account matched, for the same reason as ClearMFA
+// above: a nonexistent id reported success (204, no error) and still wrote an
+// audit entry. Ends the account's MCP connections (H6) in the same statement.
+func (q *Queries) AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (AdminSetPasswordRow, error) {
+	row := q.db.QueryRowContext(ctx, adminSetPassword, arg.ID, arg.PasswordHash)
+	var i AdminSetPasswordRow
+	err := row.Scan(&i.ID, &i.ConnectionsRevoked)
+	return i, err
 }
 
 const adoptUserByOIDCSubject = `-- name: AdoptUserByOIDCSubject :one
@@ -148,15 +162,24 @@ WITH gone AS (
     SET mfa_secret = '', mfa_enabled = false, updated_at = now()
     WHERE id = $1
     RETURNING id
+), connections AS (
+    -- MCP connections (H6): see DisableUserUnlessLastAdmin. Recovery ends
+    -- them, so an attacker who held the account briefly cannot keep a
+    -- 90-day connection through the owner's reset.
+    DELETE FROM oauth_grants g USING cleared WHERE g.user_id = cleared.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING cleared WHERE r.user_id = cleared.id RETURNING r.id
 )
 SELECT
     (SELECT count(*) FROM cleared)::int AS users_cleared,
-    (SELECT count(*) FROM gone)::int    AS passkeys_removed
+    (SELECT count(*) FROM gone)::int    AS passkeys_removed,
+    (SELECT count(*) FROM connections)::bigint AS connections_revoked
 `
 
 type ClearFactorsRow struct {
-	UsersCleared    int32 `json:"users_cleared"`
-	PasskeysRemoved int32 `json:"passkeys_removed"`
+	UsersCleared       int32 `json:"users_cleared"`
+	PasskeysRemoved    int32 `json:"passkeys_removed"`
+	ConnectionsRevoked int64 `json:"connections_revoked"`
 }
 
 // Clears EVERY second factor an account holds and ends every session it has
@@ -184,13 +207,27 @@ type ClearFactorsRow struct {
 func (q *Queries) ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFactorsRow, error) {
 	row := q.db.QueryRowContext(ctx, clearFactors, userID)
 	var i ClearFactorsRow
-	err := row.Scan(&i.UsersCleared, &i.PasskeysRemoved)
+	err := row.Scan(&i.UsersCleared, &i.PasskeysRemoved, &i.ConnectionsRevoked)
 	return i, err
 }
 
-const clearMFA = `-- name: ClearMFA :execrows
-UPDATE users SET mfa_secret = '', mfa_enabled = false, updated_at = now() WHERE id = $1
+const clearMFA = `-- name: ClearMFA :one
+WITH upd AS (
+    UPDATE users SET mfa_secret = '', mfa_enabled = false, updated_at = now() WHERE users.id = $1
+    RETURNING users.id
+), connections AS (
+    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd
 `
+
+type ClearMFARow struct {
+	ID                 uuid.UUID `json:"id"`
+	ConnectionsRevoked int64     `json:"connections_revoked"`
+}
 
 // :execrows, not :exec: an UPDATE matching zero rows still reports no error,
 // so a nonexistent id looked like a successful clear. Service.ResetMFA writes
@@ -198,12 +235,14 @@ UPDATE users SET mfa_secret = '', mfa_enabled = false, updated_at = now() WHERE 
 // review caught that: a nonexistent target got a permanent, falsely-attributed
 // audit row for an account that never existed. The caller checks rows
 // affected and reports ErrNotFound when it is zero.
-func (q *Queries) ClearMFA(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.ExecContext(ctx, clearMFA, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+//
+// Ends the account's MCP connections (H6) like the other recovery statements,
+// and returns how many, with no row when nothing matched.
+func (q *Queries) ClearMFA(ctx context.Context, id uuid.UUID) (ClearMFARow, error) {
+	row := q.db.QueryRowContext(ctx, clearMFA, id)
+	var i ClearMFARow
+	err := row.Scan(&i.ID, &i.ConnectionsRevoked)
+	return i, err
 }
 
 const clearMFAFailures = `-- name: ClearMFAFailures :exec
@@ -366,6 +405,27 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 	return err
 }
 
+const deleteUserConnections = `-- name: DeleteUserConnections :one
+WITH connections AS (
+    DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1 RETURNING r.id
+)
+SELECT (SELECT count(*) FROM connections)::bigint AS connections_revoked
+`
+
+// Step 2 for every statement above that ends an account's MCP connections (H6),
+// run in the same transaction after it. The statement's own CTEs share its
+// snapshot, so a connection approved while it waited for the account's row
+// (LockUserForGrant holds that row) is not in it; this one starts after the
+// row is held, so after that approval has committed, and sees it.
+func (q *Queries) DeleteUserConnections(ctx context.Context, userID uuid.UUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, deleteUserConnections, userID)
+	var connections_revoked int64
+	err := row.Scan(&connections_revoked)
+	return connections_revoked, err
+}
+
 const disableUser = `-- name: DisableUser :exec
 UPDATE users SET disabled = TRUE, updated_at = now() WHERE id = $1
 `
@@ -390,13 +450,23 @@ WITH admins AS (
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
+), connections AS (
+    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- change (role, state, or how the account proves itself) ends them.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    -- An approval whose code has not been spent must not become a token later.
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
 )
-SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM upd
 `
 
 type DisableUserUnlessLastAdminRow struct {
-	ID          uuid.UUID `json:"id"`
-	KeysRevoked int64     `json:"keys_revoked"`
+	ID                 uuid.UUID `json:"id"`
+	KeysRevoked        int64     `json:"keys_revoked"`
+	ConnectionsRevoked int64     `json:"connections_revoked"`
 }
 
 // Disables a user, refusing if that would leave the instance with no active
@@ -424,9 +494,10 @@ type DisableUserUnlessLastAdminRow struct {
 //     disable and be revived by the next enable.
 //
 // The counts of both go to the audit entry, written in the same transaction.
-// Later changes that must go with a disable, a delete or a role change (a
-// user's OAuth connections, once they exist) are added to these three
-// statements as CTEs beside revoked, each adding its count to the final SELECT.
+// A user's MCP connections (H6) go the same way: CTEs beside revoked, each
+// adding its count to the final SELECT, and a sweep of their own as step 2
+// (DeleteUserConnections), for the key's reason: an approval that was waiting
+// for the account's row when this statement began is not in its snapshot.
 //
 // Count and write in one statement, locking every active administrator row
 // first. Counting in Go and then writing was two statements with nothing
@@ -474,7 +545,7 @@ type DisableUserUnlessLastAdminRow struct {
 func (q *Queries) DisableUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (DisableUserUnlessLastAdminRow, error) {
 	row := q.db.QueryRowContext(ctx, disableUserUnlessLastAdmin, id)
 	var i DisableUserUnlessLastAdminRow
-	err := row.Scan(&i.ID, &i.KeysRevoked)
+	err := row.Scan(&i.ID, &i.KeysRevoked, &i.ConnectionsRevoked)
 	return i, err
 }
 
@@ -1034,6 +1105,20 @@ func (q *Queries) LiveUserHoldsEmail(ctx context.Context, lower string) (bool, e
 	return exists, err
 }
 
+const lockUserForConnectionEnd = `-- name: LockUserForConnectionEnd :exec
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// First statement of a change that ends an account's MCP connections without
+// updating the account's row (RemoveUserPasskey): the same lock as an approval
+// (LockUserForGrant, FOR NO KEY UPDATE), so the two are ordered, and the
+// statement that follows sees every approval committed before it. Matches no row
+// for an unknown id, which is not an error.
+func (q *Queries) LockUserForConnectionEnd(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.ExecContext(ctx, lockUserForConnectionEnd, id)
+	return err
+}
+
 const lockUserForFactorWrite = `-- name: LockUserForFactorWrite :one
 SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
 `
@@ -1569,15 +1654,33 @@ func (q *Queries) SetUserMFA(ctx context.Context, arg SetUserMFAParams) error {
 	return err
 }
 
-const setUserPasswordHash = `-- name: SetUserPasswordHash :exec
-UPDATE users
-SET password_hash = $2, must_change_password = false, updated_at = now()
-WHERE id = $1 AND deleted_at IS NULL
+const setUserPasswordHash = `-- name: SetUserPasswordHash :one
+WITH upd AS (
+    UPDATE users
+    SET password_hash = $1, must_change_password = false, updated_at = now()
+    WHERE users.id = $2 AND users.deleted_at IS NULL
+    RETURNING users.id
+), connections AS (
+    DELETE FROM oauth_grants g USING upd
+    WHERE g.user_id = upd.id AND $3::bool
+    RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd
+    WHERE r.user_id = upd.id AND $3::bool
+    RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd
 `
 
 type SetUserPasswordHashParams struct {
-	ID           uuid.UUID `json:"id"`
-	PasswordHash string    `json:"password_hash"`
+	PasswordHash   string    `json:"password_hash"`
+	ID             uuid.UUID `json:"id"`
+	DisconnectApps bool      `json:"disconnect_apps"`
+}
+
+type SetUserPasswordHashRow struct {
+	ID                 uuid.UUID `json:"id"`
+	ConnectionsRevoked int64     `json:"connections_revoked"`
 }
 
 // Writes only the password hash.
@@ -1596,9 +1699,17 @@ type SetUserPasswordHashParams struct {
 //
 // Also clears must_change_password (#497): this is the account holder choosing
 // a password, which is what that flag is waiting for.
-func (q *Queries) SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) error {
-	_, err := q.db.ExecContext(ctx, setUserPasswordHash, arg.ID, arg.PasswordHash)
-	return err
+//
+// disconnect_apps (H6): the person's own "Also disconnect connected apps" box.
+// When true, the account's MCP connections and unspent approvals are deleted in
+// this statement; when false the two CTEs delete nothing. Returns how many
+// connections went (0 when the box was not ticked), and no row for a deleted
+// account.
+func (q *Queries) SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) (SetUserPasswordHashRow, error) {
+	row := q.db.QueryRowContext(ctx, setUserPasswordHash, arg.PasswordHash, arg.ID, arg.DisconnectApps)
+	var i SetUserPasswordHashRow
+	err := row.Scan(&i.ID, &i.ConnectionsRevoked)
+	return i, err
 }
 
 const setUserRoleUnlessLastAdmin = `-- name: SetUserRoleUnlessLastAdmin :one
@@ -1621,8 +1732,17 @@ WITH admins AS (
       AND (cardinality($3::text[]) = 0
            OR NOT (k.scopes <@ $3::text[]))
     RETURNING k.id
+), connections AS (
+    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- change (role, state, or how the account proves itself) ends them.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    -- An approval whose code has not been spent must not become a token later.
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
 )
-SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM upd
 `
 
 type SetUserRoleUnlessLastAdminParams struct {
@@ -1632,8 +1752,9 @@ type SetUserRoleUnlessLastAdminParams struct {
 }
 
 type SetUserRoleUnlessLastAdminRow struct {
-	ID          uuid.UUID `json:"id"`
-	KeysRevoked int64     `json:"keys_revoked"`
+	ID                 uuid.UUID `json:"id"`
+	KeysRevoked        int64     `json:"keys_revoked"`
+	ConnectionsRevoked int64     `json:"connections_revoked"`
 }
 
 // The same guard for a role change. See DisableUserUnlessLastAdmin.
@@ -1658,7 +1779,7 @@ type SetUserRoleUnlessLastAdminRow struct {
 func (q *Queries) SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error) {
 	row := q.db.QueryRowContext(ctx, setUserRoleUnlessLastAdmin, arg.Role, arg.ID, pq.Array(arg.KeepScopes))
 	var i SetUserRoleUnlessLastAdminRow
-	err := row.Scan(&i.ID, &i.KeysRevoked)
+	err := row.Scan(&i.ID, &i.KeysRevoked, &i.ConnectionsRevoked)
 	return i, err
 }
 
@@ -1708,13 +1829,23 @@ WITH admins AS (
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
+), connections AS (
+    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- change (role, state, or how the account proves itself) ends them.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    -- An approval whose code has not been spent must not become a token later.
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
 )
-SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM upd
 `
 
 type SoftDeleteUserUnlessLastAdminRow struct {
-	ID          uuid.UUID `json:"id"`
-	KeysRevoked int64     `json:"keys_revoked"`
+	ID                 uuid.UUID `json:"id"`
+	KeysRevoked        int64     `json:"keys_revoked"`
+	ConnectionsRevoked int64     `json:"connections_revoked"`
 }
 
 // The same guard for deletion. See DisableUserUnlessLastAdmin.
@@ -1724,7 +1855,7 @@ type SoftDeleteUserUnlessLastAdminRow struct {
 func (q *Queries) SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (SoftDeleteUserUnlessLastAdminRow, error) {
 	row := q.db.QueryRowContext(ctx, softDeleteUserUnlessLastAdmin, id)
 	var i SoftDeleteUserUnlessLastAdminRow
-	err := row.Scan(&i.ID, &i.KeysRevoked)
+	err := row.Scan(&i.ID, &i.KeysRevoked, &i.ConnectionsRevoked)
 	return i, err
 }
 
@@ -1753,20 +1884,34 @@ func (q *Queries) SyncFederatedUser(ctx context.Context, arg SyncFederatedUserPa
 	return err
 }
 
-const unlockUser = `-- name: UnlockUser :execrows
-UPDATE users
-SET disabled = false,
-    mfa_failed_attempts = 0,
-    mfa_locked_until = NULL,
-    password_hash = $2,
-    must_change_password = true,
-    updated_at = now()
-WHERE id = $1 AND deleted_at IS NULL
+const unlockUser = `-- name: UnlockUser :one
+WITH upd AS (
+    UPDATE users
+    SET disabled = false,
+        mfa_failed_attempts = 0,
+        mfa_locked_until = NULL,
+        password_hash = $2,
+        must_change_password = true,
+        updated_at = now()
+    WHERE users.id = $1 AND users.deleted_at IS NULL
+    RETURNING users.id
+), connections AS (
+    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd
 `
 
 type UnlockUserParams struct {
 	ID           uuid.UUID `json:"id"`
 	PasswordHash string    `json:"password_hash"`
+}
+
+type UnlockUserRow struct {
+	ID                 uuid.UUID `json:"id"`
+	ConnectionsRevoked int64     `json:"connections_revoked"`
 }
 
 // The account half of /app/server unlock (#497), run in the same transaction
@@ -1775,12 +1920,15 @@ type UnlockUserParams struct {
 // sign-in throttle (rate_limit_counters) only ever delays, never refuses the
 // right password, and ends within a minute, so there is nothing of it to clear
 // here.
-func (q *Queries) UnlockUser(ctx context.Context, arg UnlockUserParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, unlockUser, arg.ID, arg.PasswordHash)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+//
+// Ends the account's MCP connections (H6), as ClearFactors does: whoever held
+// the account must not keep an assistant connected through the recovery. No
+// row for a deleted account, which is what zero rows meant before.
+func (q *Queries) UnlockUser(ctx context.Context, arg UnlockUserParams) (UnlockUserRow, error) {
+	row := q.db.QueryRowContext(ctx, unlockUser, arg.ID, arg.PasswordHash)
+	var i UnlockUserRow
+	err := row.Scan(&i.ID, &i.ConnectionsRevoked)
+	return i, err
 }
 
 const updateUser = `-- name: UpdateUser :exec
@@ -1807,9 +1955,11 @@ type UpdateUserParams struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-// Writes role among the rest and deletes no API key (C-03): a role change goes
-// through SetUserRoleUnlessLastAdmin, which does. The same holds for
-// SoftDeleteUser and DisableUser below.
+// Writes role among the rest and deletes no API key (C-03) and no MCP
+// connection (H6): a role change goes through SetUserRoleUnlessLastAdmin, which
+// does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
+// the server calls them for a person's account, and one that did would leave
+// the connections standing.
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) error {
 	_, err := q.db.ExecContext(ctx, updateUser,
 		arg.ID,

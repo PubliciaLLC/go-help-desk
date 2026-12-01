@@ -338,6 +338,11 @@ type Server struct {
 	oauthTokenLimiter        *ratelimit.Limiter
 	oauthRevokeLimiter       *ratelimit.Limiter
 
+	// trustedProxiesUnset is set by oauthLimitKey when OAuth requests come from a
+	// private or loopback address with TRUSTED_PROXIES empty and BASE_URL a real
+	// host (the security warning trusted_proxies_unset). Per process.
+	trustedProxiesUnset atomic.Bool
+
 	// rateStore is where every limiter above counts. See WithRateLimitStore.
 	rateStore ratelimit.Store
 

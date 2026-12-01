@@ -81,7 +81,7 @@ func (s *Server) handleConnectionToken(w http.ResponseWriter, r *http.Request) {
 		oauthNotFound(w, r)
 		return
 	}
-	if !oauthAllow(ctx, w, s.oauthTokenLimiter, oauthLimitKey(r)) {
+	if !oauthAllow(ctx, w, s.oauthTokenLimiter, s.oauthLimitKey(r)) {
 		return
 	}
 	f, ok := readOAuthForm(w, r)

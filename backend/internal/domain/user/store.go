@@ -45,7 +45,11 @@ type Store interface {
 	// caller that reads, thinks, and then writes puts back whatever changed
 	// while it was thinking — and for a password change, the thinking is a
 	// bcrypt hash the account holder chose the moment of.
-	SetPasswordHash(ctx context.Context, id uuid.UUID, hash string) error
+	//
+	// disconnectApps (H6) ends the account's MCP connections in the same
+	// statement, and writes the connections_revoked entry (the owner is the
+	// actor) in the same transaction; false touches none of them.
+	SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, disconnectApps bool) error
 	// RehashPassword replaces oldHash with newHash only while oldHash is still
 	// the stored hash, and reports whether it did. False means the password
 	// changed meanwhile, which is not an error (#453).
@@ -80,6 +84,9 @@ type Store interface {
 	// it applied. Counting first and writing second lost that race: measured,
 	// one administrator sending "remove Bob" and "remove me" together left
 	// the instance with no administrator every time.
+	//
+	// Each also ends the account's MCP connections (H6), in the same statement
+	// and transaction, and writes a connections_revoked entry when any went.
 	//
 	// Each also deletes, in the same transaction, the API keys the change takes
 	// away, and reports how many (0 when it did not apply): every key for a
@@ -162,11 +169,21 @@ type Store interface {
 	// ClearFactors removes the authenticator AND every passkey, and ends every
 	// session, in one statement; it reports how many passkeys went. All or
 	// nothing, and ErrNotFound for an id that matches no user.
-	ClearFactors(ctx context.Context, id uuid.UUID) (passkeysRemoved int, err error)
-	AdminSetPassword(ctx context.Context, id uuid.UUID, hash string) error
+	//
+	// ClearFactors and AdminSetPassword also end the account's MCP connections
+	// (H6), in that statement, and write the connections_revoked entry with
+	// actorID (nil: no signed-in person) in the same transaction. reason is the
+	// entry's connection_reason (ConnReasonMFAReset, ConnReasonUnlocked).
+	ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string) (passkeysRemoved int, err error)
+	AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID) error
 	// RemovePasskey removes one credential of this user AND ends the user's
 	// sessions, in one statement; keepSessionID is the one session left alone
 	// ("" keeps none). The credential is matched on its owner in the statement;
 	// one that is not this user's is webauthn.ErrNotFound, and no session ends.
-	RemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string) error
+	//
+	// endConnections (H6) is true when an administrator removes another person's
+	// key, a recovery: the person's MCP connections and unspent approvals go in
+	// the same statement, with a connections_revoked entry naming actorID, in one
+	// transaction. The owner removing their own key passes false (and nil).
+	RemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string, endConnections bool, actorID *uuid.UUID) error
 }

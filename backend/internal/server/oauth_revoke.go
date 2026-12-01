@@ -19,7 +19,7 @@ func (s *Server) handleConnectionRevoke(w http.ResponseWriter, r *http.Request) 
 		oauthNotFound(w, r)
 		return
 	}
-	if !oauthAllow(ctx, w, s.oauthRevokeLimiter, oauthLimitKey(r)) {
+	if !oauthAllow(ctx, w, s.oauthRevokeLimiter, s.oauthLimitKey(r)) {
 		return
 	}
 	f, ok := readOAuthForm(w, r)

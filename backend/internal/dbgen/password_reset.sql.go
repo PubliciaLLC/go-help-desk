@@ -83,13 +83,25 @@ WITH spent AS (
     RETURNING users.id
 ), ended AS (
     DELETE FROM sessions WHERE sessions.user_id IN (SELECT id FROM changed) RETURNING sessions.id
+), connections AS (
+    -- MCP connections (H6): a reset by emailed link is a recovery, so whoever
+    -- held the account must not keep an assistant connected through it. See
+    -- DisableUserUnlessLastAdmin in users.sql.
+    DELETE FROM oauth_grants g USING changed WHERE g.user_id = changed.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING changed WHERE r.user_id = changed.id RETURNING r.id
 )
-SELECT id FROM changed
+SELECT changed.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM changed
 `
 
 type RedeemPasswordResetTokenParams struct {
 	TokenHash    string `json:"token_hash"`
 	PasswordHash string `json:"password_hash"`
+}
+
+type RedeemPasswordResetTokenRow struct {
+	ID                 uuid.UUID `json:"id"`
+	ConnectionsRevoked int64     `json:"connections_revoked"`
 }
 
 // Spends a reset link and applies it, as one statement (#451).
@@ -115,9 +127,9 @@ type RedeemPasswordResetTokenParams struct {
 //
 // Also clears must_change_password: this is the account holder choosing a
 // password, which is what that flag is waiting for (#497).
-func (q *Queries) RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (uuid.UUID, error) {
+func (q *Queries) RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (RedeemPasswordResetTokenRow, error) {
 	row := q.db.QueryRowContext(ctx, redeemPasswordResetToken, arg.TokenHash, arg.PasswordHash)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+	var i RedeemPasswordResetTokenRow
+	err := row.Scan(&i.ID, &i.ConnectionsRevoked)
+	return i, err
 }

@@ -53,8 +53,15 @@ WITH spent AS (
     RETURNING users.id
 ), ended AS (
     DELETE FROM sessions WHERE sessions.user_id IN (SELECT id FROM changed) RETURNING sessions.id
+), connections AS (
+    -- MCP connections (H6): a reset by emailed link is a recovery, so whoever
+    -- held the account must not keep an assistant connected through it. See
+    -- DisableUserUnlessLastAdmin in users.sql.
+    DELETE FROM oauth_grants g USING changed WHERE g.user_id = changed.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING changed WHERE r.user_id = changed.id RETURNING r.id
 )
-SELECT id FROM changed;
+SELECT changed.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM changed;
 
 -- name: PasswordResetTokenIsLive :one
 -- Whether there is an unexpired link for this hash, without spending it: the

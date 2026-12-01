@@ -52,7 +52,7 @@ func (s *Server) handleConnectionAuthorize(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	key := oauthLimitKey(r)
+	key := s.oauthLimitKey(r)
 	taken, err := s.oauthAuthorizeLimiter.Take(ctx, key)
 	if err != nil {
 		// A fault refuses: this endpoint stores rows. Logged here, at the

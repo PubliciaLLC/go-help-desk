@@ -18,6 +18,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // resetFactors clears every second factor from one account, so its owner can
@@ -94,7 +95,7 @@ func resetFactors(ctx context.Context, email string) error {
 	// owner out of it. handler_admin_users.go's reset has the same duty.
 	//
 	// Found by the session-B review of #302.
-	removed, err := users.ClearFactors(ctx, u.ID)
+	removed, err := users.ClearFactors(ctx, u.ID, nil, user.ConnReasonMFAReset)
 	if err != nil {
 		return fmt.Errorf("clearing their factors and ending their sessions: %w", err)
 	}
