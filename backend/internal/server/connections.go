@@ -43,9 +43,14 @@ const (
 	oauthRegisterAddrPerHour = 200
 	oauthAuthorizePerMinute  = 60
 	oauthRevokePerMinute     = 600
+	// connectPagePerMinute is per address, for the consent page's two public
+	// routes together (request and deny). The page sends one of each, so a
+	// person never meets it; something trying handles does.
+	connectPagePerMinute = 60
 )
 
-// buildOAuthLimiters makes the five limiters, counting in the shared store.
+// buildOAuthLimiters makes the OAuth endpoints' five limiters and the consent
+// page's one, counting in the shared store.
 // New calls it after the options, because the store is one of them.
 //
 // Each endpoint has a bucket of its own (the limiter name keeps the keys
@@ -58,6 +63,7 @@ func (s *Server) buildOAuthLimiters() {
 	s.oauthAuthorizeLimiter = ratelimit.New(s.rateStore, "oauth-authorize", oauthAuthorizePerMinute, time.Minute)
 	s.oauthTokenLimiter = ratelimit.New(s.rateStore, "oauth-token", s.cfg.OAuthRateLimitPerMinute, time.Minute)
 	s.oauthRevokeLimiter = ratelimit.New(s.rateStore, "oauth-revoke", oauthRevokePerMinute, time.Minute)
+	s.connectPageLimiter = ratelimit.New(s.rateStore, "connect-page", connectPagePerMinute, time.Minute)
 }
 
 // connectionsEffective reports whether connections are on right now: the

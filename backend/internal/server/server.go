@@ -337,6 +337,9 @@ type Server struct {
 	oauthAuthorizeLimiter    *ratelimit.Limiter
 	oauthTokenLimiter        *ratelimit.Limiter
 	oauthRevokeLimiter       *ratelimit.Limiter
+	// connectPageLimiter is the consent page's public routes (request, deny),
+	// per address (oauthLimitKey).
+	connectPageLimiter *ratelimit.Limiter
 
 	// trustedProxiesUnset is set by oauthLimitKey when OAuth requests come from a
 	// private or loopback address with TRUSTED_PROXIES empty and BASE_URL a real

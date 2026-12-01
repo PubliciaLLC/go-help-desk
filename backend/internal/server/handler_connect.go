@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -121,6 +122,22 @@ func (s *Server) connectOpen(w http.ResponseWriter, r *http.Request) (connection
 		return connection.AllowList{}, false
 	}
 	return allow, true
+}
+
+// connectLimit is the per-address budget of the two public consent routes
+// (request and deny), taken after connectOpen and before any row is read. Over
+// it: 429 rate_limited with Retry-After. A counter that cannot be read refuses.
+func (s *Server) connectLimit(w http.ResponseWriter, r *http.Request) bool {
+	t, err := s.connectPageLimiter.Take(r.Context(), s.oauthLimitKey(r))
+	if err != nil {
+		handleError(w, fmt.Errorf("checking the consent page's rate limit: %w", err))
+		return false
+	}
+	if !t.Allowed {
+		tooManyAttempts(w, t.RetryAfter)
+		return false
+	}
+	return true
 }
 
 func connectUnavailable(w http.ResponseWriter) {
@@ -252,7 +269,7 @@ func defaultScopes(role user.Role, requested []string) []string {
 //     asks the question with. Without a session, 401.
 func (s *Server) handleConnectRequest(w http.ResponseWriter, r *http.Request) {
 	allow, ok := s.connectOpen(w, r)
-	if !ok {
+	if !ok || !s.connectLimit(w, r) {
 		return
 	}
 	handle, ok := readHandle(w, r)
@@ -385,7 +402,7 @@ func (s *Server) handleConnectApprove(w http.ResponseWriter, r *http.Request) {
 // address was matched exactly when it was stored.
 func (s *Server) handleConnectDeny(w http.ResponseWriter, r *http.Request) {
 	allow, ok := s.connectOpen(w, r)
-	if !ok {
+	if !ok || !s.connectLimit(w, r) {
 		return
 	}
 	handle, ok := readHandle(w, r)

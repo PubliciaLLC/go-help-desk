@@ -425,6 +425,10 @@ func newParityEnv(t *testing.T) (*parityEnv, func()) {
 	// mcp.golden as [] (and the next full run would fail the diff).
 	testutil.EnsureReplySearchReady(t)
 	h, cleanup := newHarness(t)
+	// Every row comes from one address, and a rate-limit answer is not a row:
+	// the consent page's per-address budget is off here, as ActorLimit is
+	// (TestConsent_RequestAndDenyAreLimitedPerAddress holds it).
+	h.srv.ConnectPageLimitOffForTest()
 	// The request log is a line a row: ten thousand lines say nothing.
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))

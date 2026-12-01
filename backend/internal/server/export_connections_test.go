@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
@@ -31,3 +32,12 @@ func (s *Server) ConnectionsEffectiveForTest(ctx context.Context) bool {
 // WithoutConnectionsForTest drops the connection service, which production
 // always wires, to show what a Server built without one does.
 func (s *Server) WithoutConnectionsForTest() { s.connections = nil }
+
+// ConnectPageLimitOffForTest turns the consent page's per-address budget off,
+// as the harness leaves ActorLimit off: the parity matrix sends every row from
+// one address, and a rate-limit answer is not a row. A limit of zero allows
+// everything (ratelimit.TakeWithLimit). TestConsent_RequestAndDenyAreLimitedPerAddress
+// holds the limit.
+func (s *Server) ConnectPageLimitOffForTest() {
+	s.connectPageLimiter = ratelimit.New(s.rateStore, "connect-page", 0, time.Minute)
+}

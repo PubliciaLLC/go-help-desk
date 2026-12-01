@@ -3280,7 +3280,9 @@ paths:
         signed-in person only, in a session that has passed its second factor and owes no
         password change: the details the page asks the question with; with no session the
         answer is 401, and with a session that has not finished signing in it is 403
-        mfa_required or password_change_required. Nothing is changed by asking. The
+        mfa_required or password_change_required. Nothing is changed by asking. Each client address has
+        a per-minute budget shared with POST /connect/deny (60); over it the answer is 429 rate_limited with
+        Retry-After. The
         route is public in the router's terms (an error request needs no session)
         and refuses a key or an OAuth client with 403 session_required. It answers
         404 unavailable, before anything else, while mcp_connections_enabled is off,
@@ -3344,6 +3346,8 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/connect/approve:
@@ -3454,7 +3458,9 @@ paths:
         error=access_denied, state and iss; the binding cookie is expired. An address the allow-list no longer
         admits is 403 redirect_not_allowed and the request is left to expire. An error request is not denied (it is
         dismissed by following its own link): 404 request_not_found, and it stays. A key or an OAuth client is
-        refused with 403 session_required. Answers 404 unavailable while connections are off.
+        refused with 403 session_required. Answers 404 unavailable while connections are off. Each client
+        address has a per-minute budget shared with POST /connect/request (60); over it the answer is 429
+        rate_limited with Retry-After.
       tags: ['MCP connections']
       x-ghd-handler: handleConnectDeny
       security: []
@@ -3492,6 +3498,8 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/me/connections:
