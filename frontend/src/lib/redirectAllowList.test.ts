@@ -21,6 +21,7 @@ describe('classifyEntry: the four forms', () => {
     ['http://127.0.0.1:8123/cb', 'exact'],
     ['http://[::1]/cb', 'exact'],
     ['http://localhost:3000/', 'prefix'],
+    ['https://claude.ai:8443/cb', 'exact'],
   ])('%s is %s', (entry, kind) => {
     expect(classifyEntry(entry)).toEqual({ ok: true, kind })
   })
@@ -38,6 +39,11 @@ describe('classifyEntry: what is refused, with a reason', () => {
     ['https://claude.ai\\cb', /not a place/i],
     ['https://user@claude.ai/cb', /not a place/i],
     ['https://', /not a place/i],
+    ['https://claude.ai:/cb', /not a place/i],
+    ['https://claude.ai:0/cb', /not a place/i],
+    ['https://claude.ai:99999/cb', /not a place/i],
+    ['https://cla%75de.ai/cb', /not a place/i],
+    ['https://-x.example/cb', /not a place/i],
     ['not a host', /not a place/i],
     ['-bad.example', /not a place/i],
     ['a..b', /not a place/i],

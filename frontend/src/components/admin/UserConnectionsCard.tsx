@@ -41,7 +41,7 @@ export function UserConnectionsCard({ userId, name }: { userId: string; name: st
   }
 
   return (
-    <div className="min-w-0 rounded-lg border bg-card">
+    <div id="user-connected-apps" className="min-w-0 rounded-lg border bg-card">
       <div className="border-b px-5 py-3">
         <h2 className="text-sm font-semibold text-fg-soft">Connected apps</h2>
       </div>

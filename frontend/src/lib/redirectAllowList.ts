@@ -31,16 +31,24 @@ export function classifyEntry(raw: string): Classified {
   if (!/^[\x21-\x7e]+$/.test(e) || /[#\\]/.test(e)) return { ok: false, reason: NOT_A_PLACE }
 
   if (e.includes('://')) {
-    let u: URL
-    try {
-      u = new URL(e)
-    } catch {
-      return { ok: false, reason: NOT_A_PLACE }
-    }
-    if (u.username !== '' || u.password !== '' || u.host === '') return { ok: false, reason: NOT_A_PLACE }
+    // Read by hand rather than with the URL parser: an address here is a string
+    // to compare, not a place to fetch, and a parser would also accept things
+    // (a userinfo, an empty port) that the server refuses.
+    const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?]*)/i.exec(e)
+    if (!m) return { ok: false, reason: NOT_A_PLACE }
+    const scheme = m[1].toLowerCase()
+    const authority = m[2]
+    if (authority === '' || authority.includes('@') || authority.includes('%')) return { ok: false, reason: NOT_A_PLACE }
+    const hp = /^(\[[0-9a-f:.]+\]|[^:[\]]*)(?::([0-9]*))?$/i.exec(authority)
+    if (!hp) return { ok: false, reason: NOT_A_PLACE }
+    const host = hp[1].toLowerCase()
+    const port = hp[2]
+    if (port !== undefined && (port === '' || Number(port) < 1 || Number(port) > 65535)) return { ok: false, reason: NOT_A_PLACE }
     const kind: EntryKind = e.endsWith('/') ? 'prefix' : 'exact'
-    if (u.protocol === 'https:') return { ok: true, kind }
-    if (u.protocol === 'http:' && LOOPBACK.has(u.hostname)) return { ok: true, kind }
+    if (scheme === 'https') {
+      return host.startsWith('[') || validHost(host) ? { ok: true, kind } : { ok: false, reason: NOT_A_PLACE }
+    }
+    if (scheme === 'http' && LOOPBACK.has(host)) return { ok: true, kind }
     return { ok: false, reason: 'Only https addresses are allowed (http only for localhost, 127.0.0.1 and [::1]).' }
   }
 
