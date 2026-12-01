@@ -228,14 +228,26 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 
 // handleGetSettingsPolicy is what the settings pages need from the table: which
 // keys ask for a fresh proof (a lock beside the field) and which the server
-// keeps. Sorted, and arrays even when empty.
+// keeps. Sorted, and arrays even when empty. Also whether BASE_URL is usable for
+// MCP connections, which is not in the table: it is a fact about this process.
 func (s *Server) handleGetSettingsPolicy(w http.ResponseWriter, r *http.Request) {
+	// connections_base_url (H6): whether BASE_URL can be the address of the OAuth
+	// server, and if not, why, so the page can disable the switch with the reason.
+	usable, reason := usableBaseURL(s.cfg.BaseURL)
 	JSON(w, http.StatusOK, struct {
-		StepUp     []string `json:"step_up"`
-		ServerKept []string `json:"server_kept"`
+		StepUp             []string `json:"step_up"`
+		ServerKept         []string `json:"server_kept"`
+		ConnectionsBaseURL struct {
+			Usable bool   `json:"usable"`
+			Reason string `json:"reason"`
+		} `json:"connections_base_url"`
 	}{
 		StepUp:     nonNil(admin.StepUpKeys()),
 		ServerKept: nonNil(admin.ServerKeptKeys()),
+		ConnectionsBaseURL: struct {
+			Usable bool   `json:"usable"`
+			Reason string `json:"reason"`
+		}{usable, reason},
 	})
 }
 
@@ -536,6 +548,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+
+	// MCP connections (H6): the switch and where an assistant may be sent back to.
+	if s.refuseConnectionSettings(w, r, body) {
+		return
 	}
 
 	// The older keys, which took any JSON until now: a string "true" or a null
