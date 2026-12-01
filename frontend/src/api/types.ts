@@ -165,6 +165,24 @@ export interface StatusHistoryEntry {
 // is shown as the id. `masked` is true when name is the "Requester" mask.
 export type AuditNames = Record<string, { name: string; masked?: boolean }>
 
+// Which door an audit entry came through, and what kind of credential opened it
+// (audit.Provenance, migration 000075). Both are absent on an entry written
+// before 1.3.0 or with no provenance, and the kind is absent for a session.
+export type AuditVia = 'web' | 'api' | 'mcp' | 'guest' | 'system' | 'cli'
+export type AuditCredentialKind = 'api_key' | 'oauth_client' | 'oauth_token'
+
+// The doors the admin audit page's Door filter offers: audit.Vias on the server,
+// which refuses any other value with a 400.
+export const AUDIT_VIAS: readonly AuditVia[] = ['web', 'api', 'mcp', 'guest', 'system', 'cli']
+
+// The two filters the admin audit view takes for provenance, on top of
+// AdminAuditFilters (api/admin.ts).
+export interface AdminAuditProvenanceFilters {
+  via?: AuditVia
+  /** An API key's or an OAuth client's row id (not the client's public client_id). */
+  credential_id?: string
+}
+
 // The admin-wide audit view (#129) — see handleListAdminAudit. Same shape as
 // TicketAuditEntry plus the entity a per-ticket feed doesn't need to say.
 export interface AdminAuditEntry {
@@ -181,6 +199,10 @@ export interface AdminAuditEntry {
   before?: Record<string, unknown> | null
   after?: Record<string, unknown> | null
   names?: AuditNames
+  via?: AuditVia
+  credential_kind?: AuditCredentialKind
+  /** The key's or the OAuth client's row id. Only this view sends it. */
+  credential_id?: string
 }
 
 export interface AdminAuditListResponse {
@@ -241,6 +263,9 @@ export interface TicketAuditEntry {
   before?: Record<string, unknown> | null
   after?: Record<string, unknown> | null
   names?: AuditNames
+  via?: AuditVia
+  // No credential id: which key it was is the admin audit view's to say.
+  credential_kind?: AuditCredentialKind
 }
 
 export interface Status {
@@ -536,19 +561,28 @@ export interface AttachmentProviderVerdict {
   inline: boolean
 }
 
+// A reply as the API sends it. A requester is sent only id, body, body_format,
+// created_at and author_name (1.3.0, ticket.RepliesFor): the keys marked
+// "staff" below are absent for them, and author_name is never empty ("Unknown
+// user" when the author has no name to give).
 export interface Reply {
   id: string
-  ticket_id: string
+  // Staff and administrators only.
+  ticket_id?: string
+  // Staff and administrators only. Absent too for a guest's own reply, which has
+  // no account behind it.
   author_id?: string
   // The author's display name, sent with the reply. Absent for a guest's
-  // reply, which has no account behind it — that is the one case where
-  // author_id is genuinely missing too.
+  // reply on the staff view, which has no account behind it.
   author_name?: string
   body: string
   // How body is shown (#443).
   body_format: TextFormat
-  internal: boolean
-  notify_customer: boolean
+  // Staff and administrators only: a requester is never sent an internal note,
+  // so for them the key is absent and the reply is public.
+  internal?: boolean
+  // Staff and administrators only.
+  notify_customer?: boolean
   created_at: string
 }
 
@@ -799,19 +833,22 @@ export interface GuestField {
   max_length?: number
 }
 
+// One value a ticket holds. A requester is sent field_def_id, field_name,
+// field_type and value only (1.3.0, H3); everything else is for staff, so it is
+// optional here and a requester's card reads none of it.
 export interface TicketFieldValue {
-  ticket_id: string
   field_def_id: string
   field_name: string
   field_type: FieldType
+  value: string
+  ticket_id?: string
   options?: string[]
   // Held values no longer offered, so a retired value reads as retired and not
   // as unknown (#626).
   retired_options?: string[]
   // The longest value the server accepts for the field, in characters.
   effective_max_length?: number
-  value: string
-  updated_at: string
+  updated_at?: string
 }
 
 // ── SLA ───────────────────────────────────────────────────────────────────────

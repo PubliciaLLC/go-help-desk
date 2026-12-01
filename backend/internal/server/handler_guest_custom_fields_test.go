@@ -168,6 +168,36 @@ func TestGuestFields_IsThrottled(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, code, "an unauthenticated read has a budget")
 }
 
+// The viewer of this route is built after the two refusals that need none: an
+// instance with guest submission off answers 404, and an address over its budget
+// 429, and neither reads the settings the viewer is built from. It is the one
+// public route that builds a viewer, and an anonymous caller must not be able to
+// make the server do that work for nothing.
+func TestGuestFields_ViewerIsBuiltOnlyForAnAnsweredRequest(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 2)
+	defer cleanup()
+	newGuestFixture(t, h)
+	ctx := context.Background()
+
+	h.rec.reset()
+	code, body := h.guestFields(t, h.catID.String())
+	require.Equal(t, http.StatusOK, code, string(body))
+	require.Equal(t, 1, h.rec.snapshots(), "an answered request builds the viewer once")
+
+	h.rec.reset()
+	code, _ = h.guestFields(t, h.catID.String())
+	require.Equal(t, http.StatusOK, code)
+	code, _ = h.guestFields(t, h.catID.String())
+	require.Equal(t, http.StatusTooManyRequests, code)
+	require.Equal(t, 1, h.rec.snapshots(), "one request answered, one throttled: the throttled one built none")
+
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestSubmissionEnabled, false))
+	h.rec.reset()
+	code, _ = h.guestFields(t, h.catID.String())
+	require.Equal(t, http.StatusNotFound, code)
+	require.Zero(t, h.rec.snapshots(), "guest submission off: the 404 reads no viewer settings")
+}
+
 // The count lives in the database (#621), and a count that cannot be taken
 // refuses: "could not check" is not "go ahead", for an unauthenticated read of the
 // operator's data as for everything else under the limit.
@@ -296,7 +326,7 @@ func TestGuestTicketView_ShowsNoCustomFields(t *testing.T) {
 	defer cleanup()
 	f := newGuestFixture(t, h)
 	tk, token := seedGuestTicket(t, h)
-	require.NoError(t, h.customFieldSvc.SetValues(context.Background(), tk.ID, map[uuid.UUID]string{
+	require.NoError(t, h.customFieldSvc.WriteValues(context.Background(), tk.ID, map[uuid.UUID]string{
 		f.serial.ID: "SN-1", f.staffOnly.ID: "P1-secret",
 	}))
 

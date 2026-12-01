@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -72,7 +73,7 @@ func TestClosedIsTerminal_ResolveDoesNotLeaveIt(t *testing.T) {
 			seeded := h.seedClosed()
 			target := h.seedOpen()
 
-			_, err := h.svc.ResolveAsDuplicate(context.Background(), seeded.ID, target.ID, "dup", actor)
+			_, err := resolveAsDuplicateAs(h.svc, context.Background(), seeded.ID, target.ID, "dup", actor)
 
 			require.ErrorIs(t, err, ticket.ErrClosed)
 			stored, _ := h.store.GetByID(context.Background(), seeded.ID)
@@ -249,52 +250,15 @@ func TestClosedIsTerminal_StaffKeepTheirOtherActions(t *testing.T) {
 		h := newHarness(t)
 		seeded := h.seedClosed()
 		other := h.seedOpen()
-		require.NoError(t, h.svc.AddLink(context.Background(), seeded.ID, other.ID, ticket.LinkRelatedTo, staff))
+		require.NoError(t, addLinkAs(h.svc, context.Background(), seeded.ID, other.ID, ticket.LinkRelatedTo, staff))
 	})
 }
 
-// The requester's side: one rule, asked by every write path that is not a
-// reply. A reporting user may read their closed ticket and change nothing.
-func TestRequesterWrite_ClosedIsReadOnly(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("a reporter is refused on a closed ticket", func(t *testing.T) {
-		h := newHarness(t)
-		seeded := h.seedClosed()
-		err := h.svc.CanRequesterWrite(ctx, seeded.ID,
-			ticket.Actor{UserID: seeded.ReporterUserID, Role: user.RoleUser})
-		require.ErrorIs(t, err, ticket.ErrClosed)
-	})
-
-	t.Run("a reporter is not refused on an open or resolved one", func(t *testing.T) {
-		h := newHarness(t)
-		reporter := uuid.New()
-		open := h.seedOpen()
-		resolved := h.seedResolved(reporter)
-		a := ticket.Actor{UserID: &reporter, Role: user.RoleUser}
-		require.NoError(t, h.svc.CanRequesterWrite(ctx, open.ID, a))
-		require.NoError(t, h.svc.CanRequesterWrite(ctx, resolved.ID, a))
-	})
-
-	t.Run("staff and admin are not refused on a closed one", func(t *testing.T) {
-		h := newHarness(t)
-		seeded := h.seedClosed()
-		for _, role := range []user.Role{user.RoleStaff, user.RoleAdmin} {
-			require.NoError(t, h.svc.CanRequesterWrite(ctx, seeded.ID,
-				ticket.Actor{UserID: ptr(uuid.New()), Role: role}), string(role))
-		}
-	})
-
-	t.Run("a missing ticket is not found", func(t *testing.T) {
-		h := newHarness(t)
-		err := h.svc.CanRequesterWrite(ctx, uuid.New(), ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleUser})
-		require.ErrorIs(t, err, errNotFound)
-	})
-}
-
-// AddLink is a write on BOTH tickets' threads, so a requester is refused when
-// either end is closed.
-func TestAddLink_ARequesterCannotLinkToOrFromAClosedTicket(t *testing.T) {
+// Links are staff data (1.3.0): a requester is refused whatever the tickets'
+// states, so there is no longer a closed-ticket rule for one (#349's check was
+// unreachable and is gone). Staff may link a closed ticket: it is how a
+// follow-up is tied to it.
+func TestAddLink_ARequesterCannotLinkAndStaffMayLinkAClosedTicket(t *testing.T) {
 	ctx := context.Background()
 	reporter := uuid.New()
 	a := ticket.Actor{UserID: &reporter, Role: user.RoleUser}
@@ -302,18 +266,17 @@ func TestAddLink_ARequesterCannotLinkToOrFromAClosedTicket(t *testing.T) {
 	for name, build := range map[string]func(h *harness) (src, dst ticket.Ticket){
 		"closed source": func(h *harness) (ticket.Ticket, ticket.Ticket) { return h.seedClosed(), h.seedOpen() },
 		"closed target": func(h *harness) (ticket.Ticket, ticket.Ticket) { return h.seedOpen(), h.seedClosed() },
+		"both open":     func(h *harness) (ticket.Ticket, ticket.Ticket) { return h.seedOpen(), h.seedOpen() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			src, dst := build(h)
-			err := h.svc.AddLink(ctx, src.ID, dst.ID, ticket.LinkRelatedTo, a)
-			require.ErrorIs(t, err, ticket.ErrClosed)
+			err := addLinkAs(h.svc, ctx, src.ID, dst.ID, ticket.LinkRelatedTo, a)
+			require.ErrorIs(t, err, capability.ErrForbidden)
 			require.Empty(t, h.store.links[src.ID])
+
+			staff := uuid.New()
+			require.NoError(t, addLinkAs(h.svc, ctx, src.ID, dst.ID, ticket.LinkRelatedTo, ticket.Actor{UserID: &staff, Role: user.RoleStaff}))
 		})
 	}
-
-	t.Run("both open is unchanged", func(t *testing.T) {
-		h := newHarness(t)
-		require.NoError(t, h.svc.AddLink(ctx, h.seedOpen().ID, h.seedOpen().ID, ticket.LinkRelatedTo, a))
-	})
 }

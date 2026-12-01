@@ -426,7 +426,7 @@ func TestSecurityHeaders_HSTSOnlyForHTTPS(t *testing.T) {
 func TestMCPSSE_StillFlushes(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	mcpSrv := mcp.New(h.ticketSvc, func(context.Context) string { return "GHD" }, h.srv, h.categorySvc, h.srv, h.srv)
+	mcpSrv := mcp.New(h.ticketSvc, h.srv, h.categorySvc)
 	ts := httptest.NewServer(h.srv.ProtectMCP(mcpSrv.Handler()))
 	defer ts.Close()
 

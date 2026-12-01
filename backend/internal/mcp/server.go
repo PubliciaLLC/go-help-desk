@@ -10,10 +10,11 @@
 // reachable with no credentials.
 //
 // ProtectMCP authenticates but does not authorise: every signed-in role reaches
-// these tools, including RoleUser. Authorisation is each tool's own job — write
-// tools gate on requireStaff, and reads go through the Authorizer supplied by
-// the server, which is the same rule the REST API applies rather than a second
-// copy of it. A nil Authorizer denies rather than permits.
+// these tools, including RoleUser. What the caller may do is decided by the
+// viewer ProtectMCP built for the request (the same one the web interface
+// reads, with the door set to mcp) and by the doors the server supplies: the
+// create, reply, follow-up, list and view doors REST calls too, so one rule has
+// two callers instead of two rules. A nil Doors denies rather than permits.
 //
 // Every tool takes the acting identity from the authenticated request, never
 // from its arguments. An earlier version accepted actor_user_id and
@@ -31,20 +32,28 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
+	"runtime/debug"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/version"
 )
@@ -64,14 +73,9 @@ func actorFrom(ctx context.Context) *authmw.Actor {
 	return a
 }
 
-// staffOnlyMessage is returned to a reporting user attempting a write.
-const staffOnlyMessage = "this tool requires a staff or administrator account"
-
-// requireStaff gates the tools that change something. Reporting users may read
-// through MCP — their own tickets, subject to the same visibility rule the REST
-// API applies — but creating, replying, assigning and moving a ticket through
-// its lifecycle stay with staff.
-// scoped wraps a tool handler in a scope check.
+// scoped wraps a tool handler in the checks every tool makes before its own: an
+// authenticated actor, the scope a machine credential must carry for it, and the
+// arguments the tool declares.
 //
 // ProtectMCP authenticates and checks the role; until 1.2.0 nothing on this
 // surface read scopes at all, so a credential carrying none — or carrying only
@@ -84,35 +88,176 @@ const staffOnlyMessage = "this tool requires a staff or administrator account"
 //
 // Every MCP message is a POST, so the action cannot be derived from the method
 // the way RequireResource does it; each tool declares what it needs.
-func scoped(required auth.Scope, h toolHandler) toolHandler {
-	return func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-		a := actorFrom(ctx)
-		if a == nil {
-			return errResult(noActorMessage)
-		}
-		// Sessions are not scoped: a session is the person, and scopes exist to
-		// give a machine credential less than its owner.
-		if a.Machine && !auth.Allows(a.Scopes, required) {
-			return errResult("this credential does not carry the " + required.String() + " scope")
-		}
-		return h(ctx, req)
+//
+// An argument the tool does not declare is refused, first in sorted order, and
+// the handler never runs: a client need not validate against the schema (which
+// forbids additional properties too), and an argument nobody declared used to be
+// accepted and ignored, which is how a caller's "actor_user_id" read as honoured.
+//
+// It is also the one place a tool's panic is caught. Over Streamable HTTP net/http
+// recovers a panic, but over SSE mcp-go runs the call in a goroutine of its own,
+// outside every recovery, and an uncaught panic there ends the process. The
+// panic is answered "internal error" and nothing else (the caller is told none of
+// its text), logged at ERROR with the tool's name and what the panic was, and
+// counted as a fault in the line every call leaves. mcp-go's WithRecovery is not
+// used: it turns the panic into a Go error, which the protocol answers with the
+// panic's text.
+func scoped(tool mcpgo.Tool, required auth.Scope, h toolHandler) toolHandler {
+	return func(ctx context.Context, req mcpgo.CallToolRequest) (res *mcpgo.CallToolResult, err error) {
+		start := time.Now()
+		fault := &faultMark{}
+		ctx = context.WithValue(ctx, faultKey{}, fault)
+		defer func() {
+			if p := recover(); p != nil {
+				slog.ErrorContext(ctx, "mcp tool panicked", "tool", tool.Name, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+				fault.set()
+				res, err = errResult("internal error")
+			}
+			logCall(ctx, tool, req, res, err, fault.marked(), time.Since(start))
+		}()
+		return checked(ctx, req, tool, required, h)
 	}
 }
 
-type toolHandler = func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error)
+// faultKey carries the faultMark of the call in progress.
+type faultKey struct{}
 
-// The MCP surface is a ticket surface. list_categories and list_statuses are
-// reference data for composing a ticket and are available to every role, unlike
-// the administrative category and status endpoints, so they sit under
-// tickets:read rather than categories:read and settings:read.
-var (
-	mcpRead  = auth.Scope{Resource: auth.ResourceTickets, Action: auth.ActionRead}
-	mcpWrite = auth.Scope{Resource: auth.ResourceTickets, Action: auth.ActionWrite}
-)
+// faultMark records that the call in progress ended in a fault of the server's
+// (not a refusal of what the caller asked): something below failed and the
+// caller was told no more than "<op> failed", or the answer could not be made.
+// scoped plants one per call, and whatever answers with a fault marks it.
+type faultMark struct{ b atomic.Bool }
 
-func requireStaff(a *authmw.Actor) bool {
-	return a != nil && (a.Role == user.RoleAdmin || a.Role == user.RoleStaff)
+func (m *faultMark) set()         { m.b.Store(true) }
+func (m *faultMark) marked() bool { return m.b.Load() }
+
+// markFault says that the call ctx belongs to ended in a fault. A ctx that did
+// not come through scoped has no call to mark, and that is not an error.
+func markFault(ctx context.Context) {
+	if m, ok := ctx.Value(faultKey{}).(*faultMark); ok {
+		m.set()
+	}
 }
+
+// checked is what scoped runs around a tool handler: the checks, then the
+// handler. It is split out so that logCall sees every way a call can end,
+// including the refusals that return before the handler runs.
+func checked(ctx context.Context, req mcpgo.CallToolRequest, tool mcpgo.Tool, required auth.Scope, h toolHandler) (*mcpgo.CallToolResult, error) {
+	a := actorFrom(ctx)
+	if a == nil {
+		return errResult(noActorMessage)
+	}
+	// Sessions are not scoped: a session is the person, and scopes exist to
+	// give a machine credential less than its owner.
+	if a.Machine && !auth.Allows(a.Scopes, required) {
+		return errResult("this credential does not carry the " + required.String() + " scope")
+	}
+	// Arguments that are not an object are not "none": a list tool would run
+	// with its defaults.
+	if raw := req.GetRawArguments(); raw != nil {
+		if _, isObject := raw.(map[string]any); !isObject {
+			return errResult("arguments must be an object")
+		}
+	}
+	if name := unknownArgument(tool, req.GetArguments()); name != "" {
+		return errResult(fmt.Sprintf("unknown argument: %q", cut(name, maxIdentifier)))
+	}
+	return h(ctx, req)
+}
+
+// logCall writes the one line every tool call leaves: the tool, who called (the
+// account, what kind of viewer it is, and the credential it came in on), the
+// ticket the call named, how it ended and how long it took. Before it a refused
+// call left only "POST /mcp 200", the same as one that worked.
+//
+// outcome is "ok", "refused" (an answer that says no: a tool's own refusal and
+// the checks before it) or "error" (the server's own fault: a failure from below
+// that storeErr answered "<op> failed", an answer that could not be serialised, a
+// panic, or a Go error from the handler). A fault also has its own line, from
+// storeErr or scoped, naming the operation or the panic.
+//
+// The only argument logged is the one that names the ticket, and only when it is
+// a string: it is the caller's text, up to the request's 1 MiB and of any JSON
+// type, so it is cut to maxIdentifier and anything else is not logged. The log
+// handler quotes the value, so a newline in it stays inside the one line. No
+// other argument, and none of a result, is logged.
+func logCall(ctx context.Context, tool mcpgo.Tool, req mcpgo.CallToolRequest, res *mcpgo.CallToolResult, err error, fault bool, took time.Duration) {
+	outcome := "ok"
+	switch {
+	case err != nil || fault:
+		outcome = "error"
+	case res == nil || res.IsError:
+		outcome = "refused"
+	}
+	var actorID string
+	if a := actorFrom(ctx); a != nil {
+		actorID = a.UserID.String()
+	}
+	v := viewerOf(ctx)
+	var credentialID string
+	if v.CredentialID != uuid.Nil {
+		credentialID = v.CredentialID.String()
+	}
+	slog.InfoContext(ctx, "mcp tool",
+		"tool", tool.Name,
+		"actor_id", actorID,
+		"kind", v.Kind.String(),
+		"credential", string(v.Credential),
+		"credential_id", credentialID,
+		"ticket", ticketArgument(tool, req),
+		"outcome", outcome,
+		"ms", took.Milliseconds(),
+	)
+}
+
+// ticketArgument is what the caller sent as the ticket this tool takes
+// (ticket_id, or id for get_ticket), when it is a string, cut to maxIdentifier;
+// otherwise "".
+func ticketArgument(tool mcpgo.Tool, req mcpgo.CallToolRequest) string {
+	for _, name := range []string{"ticket_id", "id"} {
+		if _, declared := tool.InputSchema.Properties[name]; !declared {
+			continue
+		}
+		if s, ok := req.GetArguments()[name].(string); ok {
+			return cut(s, maxIdentifier)
+		}
+		return ""
+	}
+	return ""
+}
+
+// cut is s, or its first n characters. It walks at most n of them: s is what a
+// caller sent, up to a megabyte, and counting its characters by converting it
+// to []rune would cost four times its size on every call.
+func cut(s string, n int) string {
+	if len(s) <= n { // n characters take at least n bytes
+		return s
+	}
+	end := 0
+	for i := 0; i < n && end < len(s); i++ {
+		_, w := utf8.DecodeRuneInString(s[end:])
+		end += w
+	}
+	return s[:end]
+}
+
+// unknownArgument is the first, in sorted order, of the arguments that the tool
+// does not declare, or "" when there is none.
+func unknownArgument(tool mcpgo.Tool, args map[string]any) string {
+	var unknown []string
+	for name := range args {
+		if _, ok := tool.InputSchema.Properties[name]; !ok {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) == 0 {
+		return ""
+	}
+	sort.Strings(unknown)
+	return unknown[0]
+}
+
+type toolHandler = func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error)
 
 // assignArgumentProblem reports what is wrong with an assign_ticket argument
 // set, or false when there is nothing wrong.
@@ -143,7 +288,10 @@ func assignArgumentProblem(args map[string]any) (string, bool) {
 		return problem, true
 	}
 
-	clear, _ := args["clear_assignee"].(bool)
+	clear, err := optionalBool(args, "clear_assignee")
+	if err != nil {
+		return err.Error(), true
+	}
 	switch {
 	case clear && (userArg != "" || groupArg != ""):
 		return "clear_assignee cannot be combined with an assignee id", true
@@ -154,37 +302,55 @@ func assignArgumentProblem(args map[string]any) (string, bool) {
 	return "", false
 }
 
-// hasUserIdentity reports whether this caller is somebody, rather than merely
-// something.
-//
-// Every write tool records who acted — a ticket's reporter, a reply's author,
-// an audit entry, a status-history row — and all of those are foreign keys to
-// users, so an actor with a nil id reached the insert and came back as a
-// constraint violation: the caller was told "create ticket failed" and the
-// operator's log filled with table and column names. create_ticket also took a
-// tracking number from the sequence first, so every attempt left a hole in the
-// numbering.
-//
-// An OAuth client used to be that actor. Since #420 it acts as its service
-// user and carries that user's id, so this passes for it; it stays as the
-// refusal for any credential that still arrives without one.
-//
-// The REST API refuses the same thing plainly. This is that rule on the other
-// surface, which is the point of there being one rule — the transport does not
-// decide what a caller may do.
-func hasUserIdentity(a *authmw.Actor) bool {
-	return a != nil && a.UserID != uuid.Nil
-}
-
 // noUserIdentityMessage is what a machine credential is told instead.
 const noUserIdentityMessage = "this credential has no user identity, so it cannot be recorded as having acted on a ticket"
 
-// visible reports whether the caller may see this ticket, and is the check
-// every read path funnels through.
-func (s *Server) visible(ctx context.Context, t ticket.Ticket) bool {
-	ok, err := s.authz.CanViewTicket(ctx, actorFrom(ctx), t)
-	return err == nil && ok
+// viewerOf is the viewer of this call: the one ProtectMCP built for the request
+// and requestActor planted, with the door set to mcp. It is never rebuilt here,
+// so a request builds one viewer however many checks its tool makes, and what
+// the doors record (source channel, audit provenance, page limits) is the door
+// this call came through. A context that carries none, which ProtectMCP never
+// produces, is the zero Viewer, Anonymous, which may do and see the least.
+func viewerOf(ctx context.Context) viewer.Viewer {
+	v, _ := authmw.ViewerFrom(ctx)
+	return v
 }
+
+// resolveTicket is the ticket a tool was told to act on (the argument arg), named by UUID or by
+// tracking number in any case, and one the caller may open: the one rule every
+// tool that takes a ticket asks (ticket.Service.ByIdentifier and ticket.CanView,
+// as REST's requireTicketAccess does). A ticket that is not there and one the
+// caller may not open are the same refusal (notFoundFor), or the tool would be
+// an oracle for which tracking numbers are real; the error returned is the
+// result to give the caller, or a fault for storeErr.
+func (s *Server) resolveTicket(ctx context.Context, v viewer.Viewer, op string, args map[string]any, arg string) (ticket.Ticket, *mcpgo.CallToolResult, error) {
+	raw := str(args, arg)
+	if strings.TrimSpace(raw) == "" {
+		res, rerr := errResult(arg + " is required")
+		return ticket.Ticket{}, res, rerr
+	}
+	// Echoed in "not found: ticket ...", which is plain server text, so what is
+	// echoed is bounded: no tracking number or UUID is longer.
+	if len(strings.TrimSpace(raw)) > maxIdentifier {
+		res, rerr := errResult("invalid " + arg)
+		return ticket.Ticket{}, res, rerr
+	}
+	ident := ticket.CanonicalIdentifier(raw)
+	t, err := s.tickets.ByIdentifier(ctx, ident)
+	if err != nil {
+		res, rerr := ticketLookupErr(ctx, op, ident, err)
+		return ticket.Ticket{}, res, rerr
+	}
+	if !ticket.CanView(t, v) {
+		res, rerr := errResult(notFoundFor(ident))
+		return ticket.Ticket{}, res, rerr
+	}
+	return t, nil, nil
+}
+
+// maxIdentifier is the longest ticket identifier a tool takes (a UUID is 36,
+// a tracking number about 15).
+const maxIdentifier = 64
 
 // notFoundFor produces the refusal used when the caller may not see a ticket.
 //
@@ -195,9 +361,22 @@ func (s *Server) visible(ctx context.Context, t ticket.Ticket) bool {
 //
 // The duplicated format string is the price of internal/mcp not importing a
 // database package. TestNotFoundFor_MatchesStoreWording pins the two together.
+//
+// The identifier is the caller's text in a sentence that is not marked as
+// untrusted, so it is echoed only when it has the shape of one (a UUID or a
+// tracking number, at most maxIdentifier long); any other text is not repeated.
+// A ticket the caller may not see and one that does not exist stay the same
+// words either way.
 func notFoundFor(id string) string {
+	if len(id) > maxIdentifier || !identifierShape.MatchString(id) {
+		return "not found: ticket"
+	}
 	return fmt.Sprintf("not found: ticket %s", id)
 }
+
+// identifierShape is a UUID or a tracking number: runs of letters and digits
+// joined by single hyphens.
+var identifierShape = regexp.MustCompile(`^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$`)
 
 // ticketLookupErr answers a failed ticket lookup. A ticket that does not exist
 // gets the same refusal as one the caller may not see (notFoundFor); anything
@@ -219,16 +398,11 @@ type Server struct {
 	mcp     *mcpserver.MCPServer
 	tickets *ticket.Service
 
-	// prefix returns the instance's tracking-number prefix. A function rather
-	// than the admin service itself: this package needs one string, and taking
-	// the whole service to get it would couple an integration surface to
-	// settings management.
-	prefix func(context.Context) string
-
-	// authz decides what the caller may see. Supplied by the server rather
-	// than reimplemented here — two surfaces deciding ticket visibility
-	// independently is what produced GHSA-2x4f-j4jv-m2cm.
-	authz Authorizer
+	// doors are the doors REST calls too: filing a ticket, replying, following
+	// up, listing and viewing. Supplied by the server rather than reimplemented
+	// here, because two surfaces deciding the same thing independently is what
+	// produced GHSA-2x4f-j4jv-m2cm.
+	doors Doors
 
 	// categories serves the Category/Type/Item catalogue. create_ticket needs a
 	// category UUID and accepts a type and item; without a way to list them an
@@ -236,80 +410,26 @@ type Server struct {
 	// ticket service this server already holds.
 	categories CategoryLister
 
-	// onBehalf resolves reporter_email. An explicit constructor argument, not
-	// something sniffed from the Authorizer; nil means reporter_email is
-	// refused rather than guessed at.
-	onBehalf OnBehalfResolver
-
-	// router decides who a new ticket is routed to, so create_ticket and
-	// create_follow_up route as every other door does. Nil routes nothing.
-	// A required argument of New, so forgetting it is a compile error; nil
-	// (unit tests only) routes nothing.
-	router Router
-
-	// reopenWindowDays is the configured reopen window, read per call like the
-	// REST reply handler does. A function for the same reason as prefix.
-	reopenWindowDays func(context.Context) int
-
-	// customFields serves create_ticket's custom_fields, get_ticket's values and
-	// list_ticket_fields. Set with WithCustomFields; nil (unit tests only) makes
-	// create_ticket refuse custom_fields rather than skip the required check
-	// quietly.
+	// customFields serves list_ticket_fields. Set with WithCustomFields; nil
+	// (unit tests only) makes it refuse. create_ticket's custom_fields and
+	// get_ticket's values are the doors'.
 	customFields CustomFields
-
-	// slaEnabled reads the SLA tracking setting for list_tickets' sla filter and
-	// sort. Set with WithSLAEnabled; nil reads as off.
-	slaEnabled func(context.Context) (bool, error)
 }
 
-// CustomFields is the slice of the custom field service MCP needs: the same
-// rules REST applies when a ticket is created, from the same code.
+// CustomFields is the slice of the custom field service list_ticket_fields needs.
+//
+// Every method takes the caller's viewer, which decides what it is shown
+// (1.3.0, H3): the rules are customfield.Service's, here and on REST.
 type CustomFields interface {
-	ResolveFieldsForCTI(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) ([]customfield.Assignment, error)
-	CheckCreation(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) (hasRequired bool, err error)
-	SetCreationValues(ctx context.Context, ticketID, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) ([]customfield.Warning, error)
-	ListValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]customfield.TicketFieldValue, error)
+	FormFieldsFor(ctx context.Context, v viewer.Viewer, categoryID uuid.UUID, typeID, itemID *uuid.UUID, archived bool) ([]customfield.FormField, error)
 }
 
 // WithCustomFields supplies the custom field service. A method rather than a
-// constructor argument for the reason WithReopenWindowDays is one: most callers
-// of New are tests that never reach it, and New's signature has already changed
-// for other work.
+// constructor argument for the reason it always was: most callers of New are
+// tests that never reach it.
 func (s *Server) WithCustomFields(f CustomFields) *Server {
 	s.customFields = f
 	return s
-}
-
-// defaultReopenWindowDays is what the setting reads as when nothing is stored
-// (admin.Service.ReopenWindowDays). Only a Server built without WithReopenWindowDays
-// uses it, which is a test.
-const defaultReopenWindowDays = 7
-
-// WithReopenWindowDays supplies the reopen window setting. A method rather than
-// a constructor argument because most callers of New are tests that never reach
-// a code path that reads it.
-func (s *Server) WithReopenWindowDays(f func(context.Context) int) *Server {
-	s.reopenWindowDays = f
-	return s
-}
-
-// OnBehalfResolver is the REST handler's rule for filing a ticket for someone
-// else, exposed so create_ticket applies the same one (#290): the address
-// resolves to an account if one exists, otherwise to a guest ticket, under the
-// same hourly budget, which is never refunded. It sets the reporter, guest
-// fields and FiledBy on in. A refusal carries its message in Refusal(); any
-// other error is ours.
-type OnBehalfResolver interface {
-	ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *ticket.CreateInput,
-		id *uuid.UUID, email *string, guestName, guestPhone string) error
-}
-
-// Router is the server's routing rule (the CTI group, else the auto-assign
-// group, else the round-robin users), exposed so a ticket created over MCP is
-// routed by the same rule as one created over REST. It only names candidates;
-// ticket.Service assigns the first acceptable one inside the create.
-type Router interface {
-	Routing(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) []ticket.Assignment
 }
 
 // CategoryLister is the slice of the category service MCP needs. Narrow on
@@ -320,80 +440,91 @@ type CategoryLister interface {
 	ListItems(ctx context.Context, typeID uuid.UUID, activeOnly bool) ([]category.Item, error)
 }
 
+// Doors are the doors the tools that file, answer, follow up, list and show
+// tickets go through: server.Server's methods of the same names, which REST's
+// handlers call too. Each takes the viewer, the one the request carried (see
+// viewerOf), and answers already shaped for it. The door decides what the viewer
+// may do and say; a tool parses its arguments, calls the door and writes the
+// answer.
+//
+// A ticket passed to AddReply, CreateFollowUp or TicketView is one the tool
+// resolved with resolveTicket: the viewer may open it.
+type Doors interface {
+	CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.CreateRequest) (ticket.CreatedTicket, error)
+	AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket, req ticket.ReplyRequest) (ticket.ReplyResult, error)
+	CreateFollowUp(ctx context.Context, v viewer.Viewer, orig ticket.Ticket) (any, error)
+	ListTickets(ctx context.Context, v viewer.Viewer, q url.Values, def ticket.Scope) (ticket.Listing, error)
+	TicketView(ctx context.Context, v viewer.Viewer, t ticket.Ticket, withThread bool) (any, error)
+}
+
+// deniedDoors is the fallback when no Doors is supplied. Closed, not open: a
+// missing door must not mean "everything is allowed" — that is the defect this
+// package already shipped once. Every call is a refusal.
+type deniedDoors struct{}
+
+func (deniedDoors) CreateTicket(context.Context, viewer.Viewer, ticket.CreateRequest) (ticket.CreatedTicket, error) {
+	return ticket.CreatedTicket{}, ticket.ErrForbidden
+}
+
+func (deniedDoors) AddReply(context.Context, viewer.Viewer, ticket.Ticket, ticket.ReplyRequest) (ticket.ReplyResult, error) {
+	return ticket.ReplyResult{}, ticket.ErrForbidden
+}
+
+func (deniedDoors) CreateFollowUp(context.Context, viewer.Viewer, ticket.Ticket) (any, error) {
+	return nil, ticket.ErrForbidden
+}
+
+func (deniedDoors) ListTickets(context.Context, viewer.Viewer, url.Values, ticket.Scope) (ticket.Listing, error) {
+	return ticket.Listing{}, ticket.ErrForbidden
+}
+
+func (deniedDoors) TicketView(context.Context, viewer.Viewer, ticket.Ticket, bool) (any, error) {
+	return nil, ticket.ErrForbidden
+}
+
 // New creates a Server and registers all MCP tools.
-// Authorizer answers both visibility questions this package asks: whether one
-// ticket may be shown, and which tickets a listing may return. One interface
-// because the two answers must agree.
-type Authorizer interface {
-	CanViewTicket(ctx context.Context, a *authmw.Actor, t ticket.Ticket) (bool, error)
-	TicketVisibility(ctx context.Context, a *authmw.Actor) (ticket.Visibility, error)
-	// AvailableQueueAllowed is whether the actor may open the Available queue
-	// (scope=unassigned): the one answer REST and /me give (#676).
-	AvailableQueueAllowed(ctx context.Context, a *authmw.Actor) bool
-	// VisibleLevels is which levels of the Category > Type > Item tree the actor
-	// may see (#711): catalogue.VisibleLevels for the actor's role, the same
-	// answer REST gives the same person. Every tool that returns or accepts a
-	// type or an item asks it and decides nothing itself.
-	VisibleLevels(ctx context.Context, a *authmw.Actor) catalogue.Levels
-}
-
-// deniedAuthorizer is the fallback when no Authorizer is supplied. Closed, not
-// open: a missing authorizer must not mean "everything is visible" — that is
-// the defect this package already shipped once.
-type deniedAuthorizer struct{}
-
-func (deniedAuthorizer) CanViewTicket(context.Context, *authmw.Actor, ticket.Ticket) (bool, error) {
-	return false, nil
-}
-
-func (deniedAuthorizer) TicketVisibility(context.Context, *authmw.Actor) (ticket.Visibility, error) {
-	return ticket.VisibilityReporter, nil
-}
-
-func (deniedAuthorizer) AvailableQueueAllowed(context.Context, *authmw.Actor) bool {
-	return false
-}
-
-// Closed, like the rest: nothing below the category.
-func (deniedAuthorizer) VisibleLevels(context.Context, *authmw.Actor) catalogue.Levels {
-	return catalogue.Levels{}
-}
-
-func New(
-	tickets *ticket.Service,
-	prefix func(context.Context) string,
-	authz Authorizer,
-	categories CategoryLister,
-	onBehalf OnBehalfResolver,
-	router Router,
-) *Server {
-	if prefix == nil {
-		// Tests and any caller that does not care still mint well-formed
-		// numbers rather than an empty prefix.
-		prefix = func(context.Context) string { return ticket.DefaultTrackingPrefix }
-	}
-	if authz == nil {
-		authz = deniedAuthorizer{}
+//
+// The second argument is the doors (a nil one denies everything): they own the
+// tracking prefix, the reporter rule, routing and every decision about what the
+// caller may do. What a tool list shows a caller, and the instructions an
+// initialize answers with, are set here too.
+func New(tickets *ticket.Service, doors Doors, categories CategoryLister) *Server {
+	if doors == nil {
+		doors = deniedDoors{}
 	}
 	s := &Server{
-		mcp:        mcpserver.NewMCPServer("go-help-desk", version.Version),
 		tickets:    tickets,
-		prefix:     prefix,
-		authz:      authz,
+		doors:      doors,
 		categories: categories,
-		onBehalf:   onBehalf,
-		router:     router,
 	}
+	// The tool filter is a method of the server, so the server exists before the
+	// MCP server that holds it.
+	s.mcp = mcpserver.NewMCPServer("go-help-desk", version.Version,
+		mcpserver.WithToolFilter(s.toolFilter),
+		mcpserver.WithInstructions(instructions),
+	)
 	s.registerTools()
 	return s
 }
 
-// requestActor copies the actor ProtectMCP authenticated onto the context the
-// tools read it from. Both transports run it for every POST, so each tool call
+// requestActor copies the actor ProtectMCP authenticated, and the viewer it
+// built, onto the context the tools read them from. Both transports run it for every POST, so each tool call
 // sees the actor of the request that made it.
 func requestActor(ctx context.Context, r *http.Request) context.Context {
 	if a := authmw.GetActor(r); a != nil {
-		return context.WithValue(ctx, actorCtxKey{}, a)
+		ctx = context.WithValue(ctx, actorCtxKey{}, a)
+	}
+	// The viewer ProtectMCP built, arriving through this surface: the same
+	// person with the same credential and scopes, and the door set to mcp.
+	if v, ok := authmw.ViewerFrom(r.Context()); ok {
+		v.Via = viewer.ViaMCP
+		ctx = authmw.WithViewer(ctx, v)
+	}
+	// The audit provenance ProtectMCP stamped: the same credential, and the door
+	// is MCP. A session keeps no credential.
+	if p, ok := audit.ProvenanceFrom(r.Context()); ok {
+		p.Via = audit.ViaMCP
+		ctx = audit.WithProvenance(ctx, p)
 	}
 	return ctx
 }
@@ -434,7 +565,7 @@ func (*noSessions) Terminate(string) (isNotAllowed bool, err error) { return tru
 // WithHeartbeatInterval either: the first starts a goroutine nothing stops,
 // the second applies to the GET stream that is off.
 func (s *Server) Handler() http.Handler {
-	sessionIDs := &sseSessionIDs{owners: map[string]sessionOwner{}}
+	sessionIDs := &sseSessionIDs{owners: map[string]sessionOwner{}, open: map[sessionOwner]int{}}
 	sse := mcpserver.NewSSEServer(s.mcp,
 		mcpserver.WithStaticBasePath("/mcp"),
 		mcpserver.WithSSEContextFunc(requestActor),
@@ -549,9 +680,43 @@ func ownerOf(a *authmw.Actor) sessionOwner {
 // message POST by sessionId alone and authenticates nothing about it, so
 // without this any signed-in caller who learns an id can drive another
 // person's stream.
+//
+// It also counts the streams each owner has open, because a stream holds a
+// connection, a goroutine and a session until the client hangs up: reserve takes a
+// slot and release gives it back.
 type sseSessionIDs struct {
 	mu     sync.Mutex
-	owners map[string]sessionOwner
+	owners map[string]sessionOwner // session id -> who opened it
+	open   map[sessionOwner]int    // streams each owner has open, or is opening
+}
+
+// MaxSSEStreamsPerActor is how many /mcp/sse streams one actor and credential
+// may have open at once, counted per process. A person with an assistant in
+// several windows needs a handful; a client that never hangs up needs refusing.
+const MaxSSEStreamsPerActor = 5
+
+// reserve takes one of the owner's slots, or reports that there is none. The
+// count is read and raised under the same lock, so opens that arrive together
+// cannot all find room.
+func (ids *sseSessionIDs) reserve(o sessionOwner) bool {
+	ids.mu.Lock()
+	defer ids.mu.Unlock()
+	if ids.open[o] >= MaxSSEStreamsPerActor {
+		return false
+	}
+	ids.open[o]++
+	return true
+}
+
+// release gives back a slot reserve took. An owner with none open has no entry.
+func (ids *sseSessionIDs) release(o sessionOwner) {
+	ids.mu.Lock()
+	defer ids.mu.Unlock()
+	if ids.open[o] <= 1 {
+		delete(ids.open, o)
+		return
+	}
+	ids.open[o]--
 }
 
 type pendingSession struct{ id string }
@@ -572,7 +737,19 @@ func (ids *sseSessionIDs) generate(ctx context.Context, r *http.Request) (string
 	return id, nil
 }
 
+// serveStream runs one stream for as long as it lasts. The slot is taken before
+// anything else, so that a refused open costs nothing, and is given back by its
+// own defer: generate may never have run (a client that cannot be streamed to,
+// a registration that failed), and then there is no session id to delete.
 func (ids *sseSessionIDs) serveStream(w http.ResponseWriter, r *http.Request, sse *mcpserver.SSEServer) {
+	owner := ownerOf(authmw.GetActor(r))
+	if !ids.reserve(owner) {
+		apierr.Write(w, http.StatusTooManyRequests, "too_many_streams",
+			fmt.Sprintf("this credential already has %d MCP streams open; close one and try again", MaxSSEStreamsPerActor))
+		return
+	}
+	defer ids.release(owner)
+
 	p := &pendingSession{}
 	defer func() {
 		if p.id != "" {
@@ -597,31 +774,47 @@ func (ids *sseSessionIDs) ownedBy(r *http.Request) bool {
 	return ok && owner == ownerOf(a)
 }
 
-// maxListLimit bounds list_tickets. The documented ceiling is 100; requests
-// above it are clamped rather than rejected so a caller asking for more still
-// gets a full page, and offset still walks the whole result set.
-const maxListLimit = 100
+// newTool is a tool with what every tool carries: its annotations (toolHints) and
+// a schema that forbids an argument it does not declare.
+func newTool(name string, opts ...mcpgo.ToolOption) mcpgo.Tool {
+	if h, ok := toolHints[name]; ok {
+		opts = append(opts,
+			mcpgo.WithReadOnlyHintAnnotation(h.readOnly),
+			mcpgo.WithDestructiveHintAnnotation(h.destructive),
+			mcpgo.WithIdempotentHintAnnotation(h.idempotent),
+			mcpgo.WithOpenWorldHintAnnotation(h.openWorld),
+		)
+	}
+	return mcpgo.NewTool(name, append(opts, mcpgo.WithSchemaAdditionalProperties(false))...)
+}
+
+// addTool registers a tool behind scoped, with the scope the capability package
+// names for it (a tool with none is one no machine credential may call).
+func (s *Server) addTool(tool mcpgo.Tool, h toolHandler) {
+	s.mcp.AddTool(tool, scoped(tool, capability.ToolScopes[tool.Name], h))
+}
 
 func (s *Server) registerTools() {
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"get_ticket",
-		mcpgo.WithDescription("Get a ticket by its UUID or tracking number (e.g. GHD-2026-000001), including its replies and linked tickets"),
+		mcpgo.WithDescription("Get a ticket by its UUID or tracking number (e.g. GHD-2026-000001), including its replies and linked tickets. Who may call it: any signed-in user, for a ticket they may open."),
 		mcpgo.WithString("id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
 		mcpgo.WithBoolean("include_replies", mcpgo.Description("Include the reply thread and linked tickets (default true)")),
-	), scoped(mcpRead, s.handleGetTicket))
+	), s.handleGetTicket)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"list_attachments",
 		mcpgo.WithDescription("List the files attached to a ticket: name, type, size, hash, and the scan result. "+
 			"quarantined is true when the scanner identified the file as malicious (virus_name says what it found); "+
 			"mismatch is true when the content contradicts the file's name, and null when the file was never inspected. "+
-			"Metadata only: file contents are download-only in the web interface, and no reputation lookup is made."),
+			"Metadata only: file contents are download-only in the web interface, and no reputation lookup is made. "+
+			"Who may call it: any signed-in user, for a ticket they may open."),
 		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
-	), scoped(mcpRead, s.handleListAttachments))
+	), s.handleListAttachments)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"create_ticket",
-		mcpgo.WithDescription("Open a new help desk ticket"),
+		mcpgo.WithDescription("Open a new help desk ticket. A requester files for themselves, and anything their form does not offer (a priority other than medium, a type or item they are not shown) is left out and listed under warnings. Who may call it: any signed-in user. Who is mailed: nobody when you file your own ticket; the person you file it for is mailed a receipt (a guest is mailed a link to the ticket)."),
 		mcpgo.WithString("subject", mcpgo.Required(), mcpgo.Description("Short summary")),
 		mcpgo.WithString("description", mcpgo.Description("Full description. Rendered as Markdown (CommonMark plus GitHub tables, strikethrough and autolinks; no images, no raw HTML). Escape characters you mean literally (\\*, \\#, \\_). Pass format: \"plain\" to store plain text instead.")),
 		mcpgo.WithString("format", mcpgo.Description("How description is shown: markdown (default) or plain"), mcpgo.Enum("plain", "markdown")),
@@ -634,32 +827,34 @@ func (s *Server) registerTools() {
 		// reporter_user_id is the SUBJECT of the ticket, not the caller —
 		// staff legitimately open tickets on someone's behalf (the caller is
 		// then the actor, #444). It defaults to the caller when omitted.
-		mcpgo.WithString("reporter_user_id", mcpgo.Description("Reporter user UUID (defaults to the authenticated caller). Not with reporter_email.")),
+		mcpgo.WithString("reporter_user_id", mcpgo.Description("Staff and administrators only: reporter user UUID (defaults to the authenticated caller). Not with reporter_email.")),
 		// reporter_email is how a key files for someone it cannot look up
 		// (#290): there is no user lookup for machine credentials. The server
 		// resolves it, the same way REST's reporter_email does.
-		mcpgo.WithString("reporter_email", mcpgo.Description("Email address of the person the ticket is for. Files for their account if one exists, otherwise as a guest ticket (guest submission must be on, and the guest is emailed a link). guest_name is always required with reporter_email, whether or not the address has an account. Each attempt that passes validation uses one of 40 an hour per staff member. Not with reporter_user_id.")),
+		mcpgo.WithString("reporter_email", mcpgo.Description("Staff and administrators only: email address of the person the ticket is for. Files for their account if one exists, otherwise as a guest ticket (guest submission must be on, and the guest is emailed a link). guest_name is always required with reporter_email, whether or not the address has an account. Each attempt that passes validation uses one of 40 an hour per staff member. Not with reporter_user_id.")),
 		mcpgo.WithString("guest_name", mcpgo.Description("With reporter_email: the name. Required, whether or not the address has an account (ignored for an account).")),
 		mcpgo.WithString("guest_phone", mcpgo.Description("With reporter_email and no account behind it: the guest's phone (optional).")),
 		mcpgo.WithObject("custom_fields", mcpgo.Description("Custom field values: an object of field id to a string value, the ids and the options from list_ticket_fields. A field the category requires must have a value, or the ticket is refused and nothing is created. For any other field, a value that is not accepted is dropped and listed under warnings in the result.")),
-	), scoped(mcpWrite, s.handleCreateTicket))
+	), s.handleCreateTicket)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"add_reply",
-		mcpgo.WithDescription("Add a reply to a ticket. A public reply emails the requester; an internal note does not."),
-		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID")),
+		mcpgo.WithDescription("Add a reply to a ticket the caller can open. A public reply emails the requester (a requester's own reply emails them a receipt); an internal note does not. A requester's reply on a Resolved ticket reopens it. Who may call it: any signed-in user, on a ticket they may open (a requester may post public replies only)."),
+		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
 		mcpgo.WithString("body", mcpgo.Required(), mcpgo.Description("Reply body. Rendered as Markdown (CommonMark plus GitHub tables, strikethrough and autolinks; no images, no raw HTML). Escape characters you mean literally (\\*, \\#, \\_). Pass format: \"plain\" to store plain text instead.")),
 		mcpgo.WithString("format", mcpgo.Description("How body is shown: markdown (default) or plain"), mcpgo.Enum("plain", "markdown")),
-		mcpgo.WithBoolean("internal", mcpgo.Description("Internal note, not visible to the reporter (default false)")),
+		mcpgo.WithBoolean("internal", mcpgo.Description("Internal note, not visible to the reporter (staff and administrators only; default false)")),
 		// No author parameter: the author is the authenticated caller.
-	), scoped(mcpWrite, s.handleAddReply))
+	), s.handleAddReply)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"list_tickets",
 		mcpgo.WithDescription("List tickets the caller may see, with optional filters. Filters combine with AND and can only narrow what the caller may already see; "+
 			"the values of one list-valued filter are ORed. scope picks a queue (default visible, every ticket the caller may see) and held_by who holds the ticket. An argument of the wrong type, an unknown value, or an unknown sort or order is refused, not ignored. "+
 			"A requester may use only the filters marked as open to them, and is refused the others. "+
-			"Without sort, a search with q is ranked by relevance and everything else is newest first."),
+			"Without sort, a search with q is ranked by relevance and everything else is newest first. "+
+			"Each ticket is a summary without its description unless include_description is true. "+
+			"Who may call it: any signed-in user (a requester is listed their own tickets only)."),
 		mcpgo.WithString("assignee_user_id", mcpgo.Description("Only tickets assigned to this user UUID (staff and administrators)")),
 		mcpgo.WithString("assignee_group_id", mcpgo.Description("Only tickets assigned to this group UUID (staff and administrators)")),
 		mcpgo.WithString("status_id", mcpgo.Description("Only tickets in this status UUID (see list_statuses). Kept for existing callers; status_ids takes several")),
@@ -684,14 +879,15 @@ func (s *Server) registerTools() {
 		mcpgo.WithString("order", mcpgo.Description("asc|desc. Without it a sort uses its natural order: created and updated newest first, the rest first to last (priority and sla most urgent first). Has no effect without sort"), mcpgo.Enum("asc", "desc")),
 		mcpgo.WithString("q", mcpgo.Description("Full-text search over subject, description and tracking number")),
 		mcpgo.WithBoolean("search_replies", mcpgo.Description("With q, also match the replies: a ticket matches when one reply holds every word. Staff and administrators search internal notes too; a requester searches public replies only. A ticket found this way carries a reply_match with an excerpt. If the replies could not be searched (still being prepared after an upgrade, or too slow), a second text block says so (default false)")),
+		mcpgo.WithBoolean("include_description", mcpgo.Description("Include each ticket's description, which can be long (default false: a summary without it; get_ticket always has it)")),
 		mcpgo.WithNumber("limit", mcpgo.Description("Max results, 1-100 (default 20)")),
 		mcpgo.WithNumber("offset", mcpgo.Description("Pagination offset")),
-	), scoped(mcpRead, s.handleListTickets))
+	), s.handleListTickets)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"assign_ticket",
-		mcpgo.WithDescription("Assign a ticket to a user or group, or take it off whoever has it"),
-		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID")),
+		mcpgo.WithDescription("Assign a ticket to a user or group, or take it off whoever has it. Who may call it: staff and administrators only; a requester is refused. Who is mailed is decided by the help desk's notification rules, as for the same change in the web interface."),
+		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
 		mcpgo.WithString("assignee_user_id", mcpgo.Description("User UUID to assign to")),
 		mcpgo.WithString("assignee_group_id", mcpgo.Description("Group UUID to assign to")),
 		mcpgo.WithBoolean("clear_assignee", mcpgo.Description(
@@ -699,340 +895,244 @@ func (s *Server) registerTools() {
 				"both ids is refused rather than treated as unassigning, because "+
 				"that silently took tickets off the people working them.")),
 		// No actor parameter: the actor is the authenticated caller.
-	), scoped(mcpWrite, s.handleAssignTicket))
+	), s.handleAssignTicket)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"update_ticket_status",
-		mcpgo.WithDescription("Move a ticket to a different status. Moving a ticket OUT of Closed depends on the instance setting closed_reopen_policy (off by default, so refused; it can allow admins, or staff and admins): the result says whether reopening is disabled or restricted. A requester can never. To continue the work on a closed ticket either way, use create_follow_up"),
-		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID")),
+		mcpgo.WithDescription("Move a ticket to a different status. Moving a ticket OUT of Closed depends on the instance setting closed_reopen_policy (off by default, so refused; it can allow admins, or staff and admins): the result says whether reopening is disabled or restricted. A requester can never. To continue the work on a closed ticket either way, use create_follow_up. Who may call it: staff and administrators only; a requester is refused. Who is mailed is decided by the help desk's notification rules, as for the same change in the web interface."),
+		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
 		mcpgo.WithString("status_id", mcpgo.Required(), mcpgo.Description("Target status UUID (see list_statuses)")),
-	), scoped(mcpWrite, s.handleUpdateTicketStatus))
+	), s.handleUpdateTicketStatus)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"create_follow_up",
 		mcpgo.WithDescription("Open a NEW ticket that continues a closed one, linked back to it. "+
 			"A closed ticket is terminal by default (an instance setting can let admins, or staff and admins, reopen it), so this is the way forward from one in every mode. "+
 			"Copies the subject, description, category/type/item, priority, requester and custom field values (every field that still accepts its value; best-effort, after the ticket is filed); "+
 			"not the replies, attachments or history. The new ticket starts open; "+
-			"the closed one is left as it was. Only works on a closed ticket."),
-		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("UUID of the CLOSED ticket to continue")),
-	), scoped(mcpWrite, s.handleCreateFollowUp))
+			"the closed one is left as it was. Only works on a closed ticket. A requester may continue their own closed ticket, once. "+
+			"Who may call it: any signed-in user (staff and administrators for any closed ticket they may open). Who is mailed is decided by the help desk's notification rules, as for a ticket opened in the web interface."),
+		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("UUID or tracking number of the CLOSED ticket to continue")),
+	), s.handleCreateFollowUp)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"list_categories",
-		mcpgo.WithDescription("List the Category/Type/Item catalogue used when opening a ticket. Each entry has a description (plain text, empty when none) saying what belongs under it."),
+		mcpgo.WithDescription("List the Category/Type/Item catalogue used when opening a ticket. Each entry has a description (plain text, empty when none) saying what belongs under it. Who may call it: any signed-in user."),
 		mcpgo.WithBoolean("include_inactive", mcpgo.Description("Include retired entries (default false)")),
-	), scoped(mcpRead, s.handleListCategories))
+	), s.handleListCategories)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"list_ticket_fields",
-		mcpgo.WithDescription("List the custom fields the new-ticket form shows for a category, and a type and item under it: the fields create_ticket's custom_fields takes. Each has an id, a name, a type (text, textarea, number or select), its options for a select, and whether it is required."),
+		mcpgo.WithDescription("List the custom fields the new-ticket form shows for a category, and a type and item under it: the fields create_ticket's custom_fields takes. Each has an id, a name, a type (text, textarea, number or select), its options for a select, and whether it is required. Who may call it: any signed-in user."),
 		mcpgo.WithString("category_id", mcpgo.Required(), mcpgo.Description("Category UUID (see list_categories)")),
 		mcpgo.WithString("type_id", mcpgo.Description("Type UUID, to include the fields attached to the type")),
 		mcpgo.WithString("item_id", mcpgo.Description("Item UUID, to include the fields attached to the item")),
-	), scoped(mcpRead, s.handleListTicketFields))
+	), s.handleListTicketFields)
 
-	s.mcp.AddTool(mcpgo.NewTool(
+	s.addTool(newTool(
 		"list_statuses",
-		mcpgo.WithDescription("List the ticket statuses this instance defines"),
-	), scoped(mcpRead, s.handleListStatuses))
-}
-
-// ticketWithReplies is get_ticket's response shape. The ticket's own fields are
-// inlined so a caller that ignores replies sees exactly the old response.
-type ticketWithReplies struct {
-	ticket.Ticket
-	Replies []ticket.Reply      `json:"replies,omitempty"`
-	Links   []ticket.TicketLink `json:"links,omitempty"`
-	// CustomFields is the ticket's field values, for staff and administrators
-	// only. A requester's answer is cut to the allowed list (ticketResult), which
-	// does not carry it, so the lookup is not made for one either.
-	CustomFields []customfield.TicketFieldValue `json:"custom_fields,omitempty"`
+		mcpgo.WithDescription("List the ticket statuses this instance defines, each with the number of tickets in it that the caller may see. Who may call it: any signed-in user."),
+	), s.handleListStatuses)
 }
 
 func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	caller := actorFrom(ctx)
-	if caller == nil {
+	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
 	args := req.GetArguments()
-	id, _ := args["id"].(string)
-	if id == "" {
-		return errResult("id is required")
-	}
-	var t ticket.Ticket
-	var err error
-	ident := id
-	if uid, parseErr := uuid.Parse(id); parseErr == nil {
-		ident = uid.String()
-		t, err = s.tickets.GetByID(ctx, uid)
-	} else {
-		t, err = s.tickets.GetByTrackingNumber(ctx, ticket.TrackingNumber(id))
-	}
+	include, err := optionalBool(args, "include_replies")
 	if err != nil {
-		return ticketLookupErr(ctx, "get ticket", ident, err)
+		return errResult(err.Error())
 	}
-	if !s.visible(ctx, t) {
-		return errResult(notFoundFor(ident))
+	v := viewerOf(ctx)
+	t, refused, err := s.resolveTicket(ctx, v, "get ticket", args, "id")
+	if refused != nil || err != nil {
+		return refused, err
 	}
 
-	out := ticketWithReplies{Ticket: t}
-	includeReplies := true
-	if v, ok := args["include_replies"].(bool); ok {
-		includeReplies = v
+	// The view door with its thread, always: the custom field values are the
+	// caller's whether or not the replies are asked for (as they always were for
+	// staff), and the thread is cut afterwards.
+	out, err := s.doors.TicketView(ctx, v, t, true)
+	if err != nil {
+		return storeErr(ctx, "get ticket", err)
 	}
-	if includeReplies {
-		replies, err := s.tickets.ListReplies(ctx, t.ID)
-		if err != nil {
+	if _, given := args["include_replies"].(bool); given && !include {
+		if out, err = without(out, "replies", "links"); err != nil {
 			return storeErr(ctx, "get ticket", err)
 		}
-		out.Replies = ticket.VisibleReplies(replies, caller.Role)
-
-		// Links are ticket-to-ticket relationships (duplicate-of, blocks, …).
-		// They carry no content of their own, so there is nothing to filter:
-		// the linked ticket itself is still fetched through get_ticket, which
-		// applies its own visibility check.
-		links, err := s.tickets.ListLinks(ctx, t.ID)
-		if err != nil {
-			return storeErr(ctx, "get ticket", err)
-		}
-		out.Links = links
 	}
-	if s.customFields != nil && requireStaff(caller) {
-		values, err := s.customFields.ListValuesForTicket(ctx, t.ID)
-		if err != nil {
-			return storeErr(ctx, "get ticket", err)
-		}
-		out.CustomFields = values
-	}
-	return s.ticketResult(ctx, caller, out)
+	return jsonResult(ctx, out)
 }
 
-// attachmentView is list_attachments' row. An explicit struct rather than
-// ticket.Attachment so a field added to the domain type later is not sent to
-// MCP clients by accident; StoragePath in particular must never be.
-type attachmentView struct {
-	ID           uuid.UUID `json:"id"`
-	Filename     string    `json:"filename"`
-	MimeType     string    `json:"mime_type"`
-	SizeBytes    int64     `json:"size_bytes"`
-	CreatedAt    time.Time `json:"created_at"`
-	DetectedMime *string   `json:"detected_mime"`
-	SHA256       *string   `json:"sha256"`
-	VirusName    *string   `json:"virus_name"`
-	Mismatch     *bool     `json:"mismatch"`
-	// Quarantined is virus_name being set, spelled out so a client does not
-	// have to know that is what the column means.
-	Quarantined bool `json:"quarantined"`
+// without is x, which must encode as a JSON object, less the named members.
+func without(x any, members ...string) (any, error) {
+	b, err := json.Marshal(x)
+	if err != nil {
+		return nil, fmt.Errorf("encoding the ticket: %w", err)
+	}
+	var o map[string]json.RawMessage
+	if err := json.Unmarshal(b, &o); err != nil {
+		return nil, fmt.Errorf("decoding the ticket: %w", err)
+	}
+	for _, m := range members {
+		delete(o, m)
+	}
+	return o, nil
 }
 
 func (s *Server) handleListAttachments(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	caller := actorFrom(ctx)
-	if caller == nil {
+	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
-	id, _ := req.GetArguments()["ticket_id"].(string)
-	if id == "" {
-		return errResult("ticket_id is required")
+	v := viewerOf(ctx)
+	// The capability table first, as the REST attachment list asks it.
+	if err := capability.Require(v, capability.TicketAttachmentsRead); err != nil {
+		return storeErr(ctx, "list attachments", err)
 	}
-	var t ticket.Ticket
-	var err error
-	ident := id
-	if uid, parseErr := uuid.Parse(id); parseErr == nil {
-		ident = uid.String()
-		t, err = s.tickets.GetByID(ctx, uid)
-	} else {
-		t, err = s.tickets.GetByTrackingNumber(ctx, ticket.TrackingNumber(id))
+	t, refused, err := s.resolveTicket(ctx, v, "list attachments", req.GetArguments(), "ticket_id")
+	if refused != nil || err != nil {
+		return refused, err
 	}
-	if err != nil {
-		return ticketLookupErr(ctx, "list attachments", ident, err)
-	}
-	if !s.visible(ctx, t) {
-		return errResult(notFoundFor(ident))
-	}
-
 	atts, err := s.tickets.ListAttachments(ctx, t.ID)
 	if err != nil {
 		return storeErr(ctx, "list attachments", err)
 	}
-	out := make([]attachmentView, len(atts))
-	for i, a := range atts {
-		out[i] = attachmentView{
-			ID: a.ID, Filename: a.Filename, MimeType: a.MimeType, SizeBytes: a.SizeBytes,
-			CreatedAt: a.CreatedAt, DetectedMime: a.DetectedMime, SHA256: a.SHA256,
-			VirusName: a.VirusName, Mismatch: a.ContentMismatch, Quarantined: a.VirusName != nil,
-		}
-	}
-	return jsonResult(out)
+	// The same keys as GET /tickets/{id}/attachments, from the one function
+	// (ticket.AttachmentsFor): StoragePath is never on the wire, and a requester
+	// is not sent the paid verdict or the ticket id.
+	return jsonResult(ctx, ticket.AttachmentsFor(v, atts))
 }
 
+// optionalBool reads an argument that is a boolean or is left out (absent and
+// JSON null are the same). A value of any other type is refused: `"internal":
+// "true"` read as absent is a public reply, mailed to the requester.
+func optionalBool(args map[string]any, name string) (bool, error) {
+	switch v := args[name].(type) {
+	case nil:
+		return false, nil
+	case bool:
+		return v, nil
+	}
+	return false, fmt.Errorf("invalid %s", name)
+}
+
+// optionalStrings is optionalString for several arguments, in the order named; it
+// stops at the first one that is not a string.
+func optionalStrings(args map[string]any, names ...string) ([]string, error) {
+	out := make([]string, len(names))
+	for i, name := range names {
+		var err error
+		if out[i], err = optionalString(args, name); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// optionalString reads an argument that is a string or is left out. Any other
+// type is refused rather than read as absent.
+func optionalString(args map[string]any, name string) (string, error) {
+	switch v := args[name].(type) {
+	case nil:
+		return "", nil
+	case string:
+		return v, nil
+	}
+	return "", fmt.Errorf("invalid %s", name)
+}
+
+// optionalID reads an argument that is a UUID or is left out. A value that is
+// not one is refused rather than dropped: quietly filing the ticket in the wrong
+// place is worse than saying so.
+func optionalID(args map[string]any, name string) (*uuid.UUID, error) {
+	raw, present := args[name]
+	if !present || raw == nil {
+		return nil, nil
+	}
+	str, ok := raw.(string)
+	if !ok {
+		return nil, fmt.Errorf("invalid %s", name)
+	}
+	if str == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(str)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s", name)
+	}
+	return &id, nil
+}
+
+// handleCreateTicket parses the arguments into a ticket.CreateRequest and calls
+// the create door. What the caller may set, who the ticket may be for, the
+// custom field rules, the routing and the answer's shape are the door's, the
+// same as REST's.
 func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	actor := actorFrom(ctx)
-	if actor == nil {
+	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
-	if !requireStaff(actor) {
-		return errResult(staffOnlyMessage)
-	}
-	if !hasUserIdentity(actor) {
-		return errResult(noUserIdentityMessage)
-	}
 	args := req.GetArguments()
-	// The channel is recorded from the entry point; this tool has no argument
-	// for it, and one that is sent is refused rather than ignored (#130).
-	if _, sent := args["source_channel"]; sent {
-		return errResult("source_channel cannot be set: it is recorded from how the ticket arrived")
-	}
-	subject, _ := args["subject"].(string)
-	catIDStr, _ := args["category_id"].(string)
-	catID, err := uuid.Parse(catIDStr)
-	if err != nil {
-		return errResult("invalid category_id")
-	}
-	priority := ticket.Priority("")
-	if p, ok := args["priority"].(string); ok {
-		priority = ticket.Priority(p)
-	}
-	if priority == "" {
-		priority = ticket.PriorityMedium
-	}
-
-	desc, _ := args["description"].(string)
 	format, err := mcpTextFormat(args)
 	if err != nil {
 		return errResult(err.Error())
 	}
-	in := ticket.CreateInput{
-		Subject:           subject,
-		Description:       desc,
-		DescriptionFormat: format,
-		SourceChannel:     ticket.ChannelMCP,
-		CategoryID:        catID,
-		Priority:          priority,
-	}
-
-	// Type and Item are the optional lower tiers of CTI. Only Category is
-	// required, matching the REST API. A malformed UUID is an error rather
-	// than a silent drop — quietly filing the ticket in the wrong place is
-	// worse than saying so.
-	if v, ok := args["type_id"].(string); ok && v != "" {
-		id, err := uuid.Parse(v)
-		if err != nil {
-			return errResult("invalid type_id")
-		}
-		in.TypeID = &id
-	}
-	if v, ok := args["item_id"].(string); ok && v != "" {
-		id, err := uuid.Parse(v)
-		if err != nil {
-			return errResult("invalid item_id")
-		}
-		in.ItemID = &id
-	}
-
-	// The same rule REST applies, from the same code (#626): a field the
-	// category requires needs a value, and nothing is created otherwise. Here,
-	// before reporter_email is resolved, because that spends a unit of the
-	// staff member's hourly budget which a refusal would waste.
-	customFields, err := customFieldArgs(args)
+	// A priority that is not a string is refused, not read as the default: the
+	// caller asked for something and would be told nothing.
+	priority, err := optionalString(args, "priority")
 	if err != nil {
 		return errResult(err.Error())
 	}
-	hasRequired := false
-	if s.customFields != nil {
-		var err error
-		hasRequired, err = s.customFields.CheckCreation(ctx, in.CategoryID, in.TypeID, in.ItemID, customFields)
-		if err != nil {
-			if errors.Is(err, customfield.ErrValidation) {
-				return errResult(err.Error())
-			}
-			return storeErr(ctx, "check custom fields", err)
-		}
-	} else if len(customFields) > 0 {
-		return errResult("custom fields are not available on this server")
+	text, err := optionalStrings(args, "subject", "description", "guest_name", "guest_phone")
+	if err != nil {
+		return errResult(err.Error())
 	}
-
-	var reporterID *uuid.UUID
-	if reporterIDStr, ok := args["reporter_user_id"].(string); ok && reporterIDStr != "" {
-		rid, err := uuid.Parse(reporterIDStr)
-		if err != nil {
-			return errResult("invalid reporter_user_id")
-		}
-		reporterID = &rid
+	cr := ticket.CreateRequest{
+		Subject:           text[0],
+		Description:       text[1],
+		DescriptionFormat: format,
+		Priority:          priority,
+		GuestName:         text[2],
+		GuestPhone:        text[3],
 	}
-	var reporterEmail *string
+	// A channel is recorded from how the ticket arrived (#130), never chosen:
+	// source_channel is not a property of this tool, so one that is sent is the
+	// unknown argument scoped refuses before this handler runs.
+	// A missing category is the door's refusal ("category_id is required"); one
+	// that is not an id is this tool's.
+	cat, err := optionalID(args, "category_id")
+	if err != nil {
+		return errResult(err.Error())
+	}
+	if cat != nil {
+		cr.CategoryID = *cat
+	}
+	for _, p := range []struct {
+		name string
+		dst  **uuid.UUID
+	}{{"type_id", &cr.TypeID}, {"item_id", &cr.ItemID}, {"reporter_user_id", &cr.ReporterUserID}} {
+		if *p.dst, err = optionalID(args, p.name); err != nil {
+			return errResult(err.Error())
+		}
+	}
 	if v, present := args["reporter_email"]; present {
-		str, isString := v.(string)
+		email, isString := v.(string)
 		if !isString {
 			return errResult("reporter_email must be a string")
 		}
-		reporterEmail = &str
+		cr.ReporterEmail = &email
+	}
+	if cr.CustomFields, err = customFieldArgs(args); err != nil {
+		return errResult(err.Error())
 	}
 
-	switch {
-	case reporterEmail != nil:
-		// The REST rule, from the REST code (#290): an account if there is one,
-		// otherwise a guest ticket, with the same cap and the same mail.
-		if s.onBehalf == nil {
-			return errResult("reporter_email is not available on this server")
-		}
-		guestName, _ := args["guest_name"].(string)
-		guestPhone, _ := args["guest_phone"].(string)
-		if err := s.onBehalf.ResolveOnBehalf(ctx, actor.UserID, &in, reporterID, reporterEmail, guestName, guestPhone); err != nil {
-			var refusal interface{ Refusal() string }
-			if errors.As(err, &refusal) {
-				return errResult(refusal.Refusal())
-			}
-			return storeErr(ctx, "resolve reporter_email", err)
-		}
-	case reporterID != nil:
-		in.ReporterUserID = reporterID
-		// Filing for somebody else: the caller is the actor, as on REST (#444).
-		// Naming yourself is filing your own ticket.
-		if *reporterID != actor.UserID {
-			filer := actor.UserID
-			in.FiledBy = &filer
-		}
-	default:
-		// Default the subject of the ticket to the caller rather than refusing.
-		reporter := actor.UserID
-		in.ReporterUserID = &reporter
-	}
-
-	in.TrackingPrefix = s.prefix(ctx)
-	in.AutoAssign = s.routing(ctx, in.CategoryID, in.TypeID)
-
-	t, err := s.tickets.Create(ctx, in)
+	created, err := s.doors.CreateTicket(ctx, viewerOf(ctx), cr)
 	if err != nil {
 		// No refund of the reporter_email unit, whatever failed: see
 		// Server.ResolveOnBehalf.
 		return storeErr(ctx, "create ticket", err)
 	}
-
-	// Best-effort once the ticket exists, as on REST: what was dropped comes
-	// back as warnings, and a failure to save is logged and reported the same way.
-	var warnings []customfield.Warning
-	if s.customFields != nil {
-		var err error
-		warnings, err = s.customFields.SetCreationValues(ctx, t.ID, t.CategoryID, t.TypeID, t.ItemID, customFields)
-		if err != nil {
-			slog.ErrorContext(ctx, "saving custom field values on a new ticket failed; the ticket was created without them",
-				"ticket_id", t.ID, "error", err)
-			// As on REST: a ticket that was to hold a required value is not
-			// answered as filed without it.
-			if hasRequired {
-				return errResult("the ticket " + string(t.TrackingNumber) + " was filed but its custom field values could not be saved; check it before filing again")
-			}
-		}
-	}
-	return s.ticketResult(ctx, actor, createdTicket{Ticket: t, Warnings: warnings})
-}
-
-// createdTicket is create_ticket's answer: the ticket, plus the custom field
-// values that were not written. The ticket's own keys are exactly what they were.
-type createdTicket struct {
-	ticket.Ticket
-	Warnings []customfield.Warning `json:"warnings,omitempty"`
+	return jsonResult(ctx, created)
 }
 
 // customFieldArgs reads create_ticket's custom_fields: an object of field id to
@@ -1089,37 +1189,33 @@ func (s *Server) handleListTicketFields(ctx context.Context, req mcpgo.CallToolR
 	if err != nil {
 		return errResult("invalid category_id")
 	}
-	optionalID := func(name string) (*uuid.UUID, error) {
-		v, ok := args[name].(string)
-		if !ok || v == "" {
-			return nil, nil
-		}
-		id, err := uuid.Parse(v)
-		if err != nil {
-			return nil, fmt.Errorf("invalid %s", name)
-		}
-		return &id, nil
-	}
-	typeID, err := optionalID("type_id")
+	typeID, err := optionalID(args, "type_id")
 	if err != nil {
 		return errResult(err.Error())
 	}
-	itemID, err := optionalID("item_id")
+	itemID, err := optionalID(args, "item_id")
 	if err != nil {
 		return errResult(err.Error())
 	}
-	// A level the caller may not see is not resolved (#711).
-	if lv := s.authz.VisibleLevels(ctx, actorFrom(ctx)); !lv.Types {
-		typeID, itemID = nil, nil
-	} else if !lv.Items {
-		itemID = nil
+	// What the new-ticket form offers this caller (customfield.FormFieldsFor: the
+	// levels they see, nothing under an archived node for a requester). The
+	// archived question is the ticket service's, as on REST.
+	v := viewerOf(ctx)
+	typeID, itemID = customfield.CutLevels(v, typeID, itemID)
+	archived, err := s.tickets.ArchivedLevel(ctx, catID, typeID, itemID)
+	if err != nil {
+		return storeErr(ctx, "list ticket fields", err)
 	}
-	fields, err := s.customFields.ResolveFieldsForCTI(ctx, catID, typeID, itemID)
+	fields, err := s.customFields.FormFieldsFor(ctx, v, catID, typeID, itemID, archived != "")
 	if err != nil {
 		return storeErr(ctx, "list ticket fields", err)
 	}
 	out := make([]ticketField, 0, len(fields))
 	for _, a := range fields {
+		// Not redundant: FormFieldsFor already did this for a requester, but staff
+		// are given every resolved assignment (the editor reads the hidden and the
+		// deactivated), and this tool is the new-ticket form's list. This is what
+		// keeps MCP narrower than REST for staff; deleting it changes staff output.
 		if !a.VisibleOnNew || a.FieldDef == nil || !a.FieldDef.Active {
 			continue
 		}
@@ -1128,7 +1224,7 @@ func (s *Server) handleListTicketFields(ctx context.Context, req mcpgo.CallToolR
 			Options: a.FieldDef.Options, Required: a.RequiredOnNew, MaxLength: a.FieldDef.EffectiveMaxLength(), Level: a.ScopeType,
 		})
 	}
-	return jsonResult(out)
+	return jsonResult(ctx, out)
 }
 
 // mcpTextFormat reads the optional "format" argument. Absent means markdown
@@ -1140,70 +1236,49 @@ func mcpTextFormat(args map[string]any) (ticket.TextFormat, error) {
 	if !present {
 		return ticket.TextFormatMarkdown, nil
 	}
-	s, _ := v.(string)
+	// null is refused as it always was; any other type is not a format at all.
+	if v == nil {
+		return ticket.ParseTextFormat("")
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", errors.New("invalid format")
+	}
 	return ticket.ParseTextFormat(s)
 }
 
+// handleAddReply parses a ticket.ReplyRequest and calls the reply door with the
+// ticket the caller resolved. Who may reply, say it as an internal note, whom it
+// mails, the reopen of a Resolved ticket and the answer's shape are the door's.
+// There is no notify_customer argument: a reply over MCP is a public reply, which
+// mails the requester, or an internal note, which mails nobody.
 func (s *Server) handleAddReply(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	caller := actorFrom(ctx)
-	if caller == nil {
+	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
-	if !requireStaff(caller) {
-		return errResult(staffOnlyMessage)
-	}
-	if !hasUserIdentity(caller) {
-		return errResult(noUserIdentityMessage)
-	}
 	args := req.GetArguments()
-	tidStr, _ := args["ticket_id"].(string)
-	tid, err := uuid.Parse(tidStr)
-	if err != nil {
-		return errResult("invalid ticket_id")
-	}
-	body, _ := args["body"].(string)
 	format, err := mcpTextFormat(args)
 	if err != nil {
 		return errResult(err.Error())
 	}
-
-	t, err := s.tickets.GetByID(ctx, tid)
+	internal, err := optionalBool(args, "internal")
 	if err != nil {
-		return ticketLookupErr(ctx, "add reply", tid.String(), err)
+		return errResult(err.Error())
 	}
-	if !s.visible(ctx, t) {
-		return errResult(notFoundFor(tid.String()))
+	body, err := optionalString(args, "body")
+	if err != nil {
+		return errResult(err.Error())
 	}
-
-	// The author is the authenticated caller, at the caller's real role.
-	authorID := caller.UserID
-	actor := ticket.Actor{UserID: &authorID, Role: caller.Role}
-
-	isInternal, _ := args["internal"].(bool)
-
-	reopenWindowDays := defaultReopenWindowDays
-	if s.reopenWindowDays != nil {
-		reopenWindowDays = s.reopenWindowDays(ctx)
+	v := viewerOf(ctx)
+	t, refused, err := s.resolveTicket(ctx, v, "add reply", args, "ticket_id")
+	if refused != nil || err != nil {
+		return refused, err
 	}
-	// An internal note is a note to colleagues, so it never notifies the
-	// reporter; a public reply does, to the same address the REST reply uses.
-	notifyRequester := !isInternal
-	var reporterEmail string
-	if notifyRequester {
-		reporterEmail = s.tickets.ReplyRecipient(ctx, t, actor)
-	}
-
-	// reopenTargetStatusID is only consulted when a RoleUser replies to a
-	// Resolved ticket, and add_reply is staff-and-admin only — so the
-	// auto-reopen branch is unreachable from here. Passing uuid.Nil is safe
-	// today and would become a bug the moment that changes, hence the comment.
-	reopenTargetStatusID := uuid.Nil
-
-	reply, err := s.tickets.AddReply(ctx, tid, body, format, isInternal, notifyRequester, reporterEmail, actor, reopenWindowDays, reopenTargetStatusID)
+	res, err := s.doors.AddReply(ctx, v, t, ticket.ReplyRequest{Body: body, Format: format, Internal: internal})
 	if err != nil {
 		return storeErr(ctx, "add reply", err)
 	}
-	return jsonResult(reply)
+	return jsonResult(ctx, res)
 }
 
 // stringOrStringArray is the schema of an argument that takes one string, as it
@@ -1230,26 +1305,6 @@ var listFilterParams = []string{
 
 func badListArg(key string) error {
 	return fmt.Errorf("%w: invalid %s", ticket.ErrValidation, key)
-}
-
-// listScope reads the `scope` argument. Absent or JSON null is visible, which is
-// what this tool listed before scope existed, so an existing caller's answer is
-// unchanged. REST reads an unknown scope as mine; this tool never skips an
-// argument, so an unknown value, an empty string or any other type is refused.
-func listScope(args map[string]any) (ticket.Scope, error) {
-	v, ok := args["scope"]
-	if !ok || v == nil {
-		return ticket.ScopeVisible, nil
-	}
-	s, ok := v.(string)
-	if !ok {
-		return "", badListArg("scope")
-	}
-	sc, ok := ticket.ParseScope(s)
-	if !ok {
-		return "", badListArg("scope")
-	}
-	return sc, nil
 }
 
 // listArgString reads an argument that must be a string. Absent and JSON null
@@ -1304,8 +1359,14 @@ func listArgBool(args map[string]any, key string) (string, error) {
 }
 
 // listQuery turns list_tickets arguments into the query string GET /tickets
-// takes, so that one parser, ticket.ParseListFilter, reads both and the two
-// cannot disagree about what a filter means.
+// takes, so that the one parser the list door runs (ticket.ParseListFilter, and
+// pageValues for the page) reads both surfaces and the two cannot disagree about
+// what a filter means. Which of them the caller may use, the queue, the SLA
+// setting and the page limits are the door's.
+//
+// The checks made here are of an argument's type, which has no query-string
+// form: a value of the wrong type is refused, never skipped, because skipping a
+// filter the caller meant would return more than they asked to narrow to.
 //
 // status_id (one) is older than status_ids and is kept: both name the same
 // parameter, and their values are ORed.
@@ -1320,6 +1381,16 @@ func listQuery(args map[string]any) (url.Values, error) {
 			q.Set(key, v)
 		}
 	}
+	// A scope that is not a string, or is empty, is refused in this tool's words
+	// (an empty one is the owner's decision: this tool never skips an argument).
+	// An unknown one is the door's.
+	if v, present := args["scope"]; present && v != nil {
+		sc, ok := v.(string)
+		if !ok || strings.TrimSpace(sc) == "" {
+			return nil, badListArg("scope")
+		}
+		q.Set("scope", sc)
+	}
 	for _, key := range []string{"search_replies", "include_closed", "awaiting_reply"} {
 		v, err := listArgBool(args, key)
 		if err != nil {
@@ -1327,6 +1398,17 @@ func listQuery(args map[string]any) (url.Values, error) {
 		}
 		if v != "" {
 			q.Set(key, v)
+		}
+	}
+	// limit and offset are numbers, written as the integer they are so that the
+	// page parser REST uses refuses what it refuses (20.5, 0, -1) in its words.
+	for _, key := range []string{"limit", "offset"} {
+		switch n := args[key].(type) {
+		case nil:
+		case float64:
+			q.Set(key, strconv.FormatFloat(n, 'f', -1, 64))
+		default:
+			return nil, badListArg(key)
 		}
 	}
 	type value struct{ param, v string }
@@ -1340,6 +1422,10 @@ func listQuery(args map[string]any) (url.Values, error) {
 			return nil, err
 		}
 		for _, v := range vals {
+			// The wording this tool has always used for a priority it does not know.
+			if p.arg == "priority" && v != "" && !ticket.Priority(v).Valid() {
+				return nil, fmt.Errorf("%w: priority must be one of: critical, high, medium, low", ticket.ErrValidation)
+			}
 			if _, dup := seen[value{p.param, v}]; !dup {
 				seen[value{p.param, v}] = struct{}{}
 				q[p.param] = append(q[p.param], v)
@@ -1349,193 +1435,41 @@ func listQuery(args map[string]any) (url.Values, error) {
 	return q, nil
 }
 
-// buildListFilter turns list_tickets arguments into a ticket.Filter. Pure and
-// separate from the handler so the clamping and filter-parsing rules can be
-// tested without a database or a ticket service behind them.
-//
-// vis and actorID come from the Authorizer and the request, never from the
-// arguments: a caller cannot widen its own visibility by asking. This parses;
-// it does not check the filter against the caller (see listFilterFor).
-func buildListFilter(args map[string]any, vis ticket.Visibility, actorID uuid.UUID) (ticket.Filter, error) {
-	// The wording this tool has always used for a priority it does not know.
-	priorities, err := listArgStrings(args, "priority")
-	if err != nil {
-		return ticket.Filter{}, err
-	}
-	for _, p := range priorities {
-		if p != "" && !ticket.Priority(p).Valid() {
-			return ticket.Filter{}, fmt.Errorf("%w: priority must be one of: critical, high, medium, low", ticket.ErrValidation)
-		}
-	}
-
-	q, err := listQuery(args)
-	if err != nil {
-		return ticket.Filter{}, err
-	}
-	f, err := ticket.ParseListFilter(q)
-	if err != nil {
-		return ticket.Filter{}, err
-	}
-	f.ActorID, f.Visibility = actorID, vis
-
-	// A single status_id or priority was always held in these fields, and the
-	// parser has put it in StatusIDs and Priorities too; the store reads both
-	// through AllStatusIDs and AllPriorities, which count it once.
-	if v, _ := args["status_id"].(string); v != "" {
-		id, _ := uuid.Parse(v) // checked by the parser above
-		f.StatusID = &id
-	}
-	if v, _ := args["priority"].(string); v != "" {
-		p := ticket.Priority(v)
-		f.Priority = &p
-	}
-
-	// Clamped, not rejected: a caller asking for 500 gets 100 rather than an
-	// error, and offset still walks the whole result set.
-	limit, err := listArgNumber(args, "limit")
-	if err != nil {
-		return ticket.Filter{}, err
-	}
-	offset, err := listArgNumber(args, "offset")
-	if err != nil {
-		return ticket.Filter{}, err
-	}
-	f.Limit = 20
-	if limit != nil {
-		f.Limit = int(*limit)
-	}
-	if f.Limit > maxListLimit {
-		f.Limit = maxListLimit
-	}
-	if f.Limit < 1 {
-		f.Limit = 1
-	}
-	if offset != nil && *offset > 0 {
-		f.Offset = int(*offset)
-	}
-	return f, nil
-}
-
-// listArgNumber reads limit or offset: a JSON number, or absent or null. Any
-// other type is refused like every other argument, not silently replaced by the
-// default.
-func listArgNumber(args map[string]any, key string) (*float64, error) {
-	switch v := args[key].(type) {
-	case nil:
-		return nil, nil
-	case float64:
-		return &v, nil
-	}
-	return nil, badListArg(key)
-}
-
-// canSearchRequesters says whether the caller may send the free-text
-// `requester` filter: a person at a session always, and an API key or OAuth
-// client only if it holds requester_search:read. The same rule as the REST
-// handler's, for the same reason: the scope gates a parameter, and no route
-// check can express that.
-func canSearchRequesters(a *authmw.Actor) bool {
-	return !a.Machine || auth.Allows(a.Scopes, auth.Scope{Resource: auth.ResourceRequesterSearch, Action: auth.ActionRead})
-}
-
-// listFilterFor is everything list_tickets decides before it touches the store:
-// the arguments parsed by the domain, the filter checked against who is asking
-// (the same Filter.AllowedFor REST uses), the queue the scope names, and the one
-// field that comes from the caller's role. availableOK is whether the caller may
-// open the Available queue (Authorizer.AvailableQueueAllowed). Pure so the refusals can be tested without a database.
-func listFilterFor(a *authmw.Actor, vis ticket.Visibility, availableOK bool, args map[string]any) (ticket.Filter, error) {
-	f, err := buildListFilter(args, vis, a.UserID)
-	if err != nil {
-		return ticket.Filter{}, err
-	}
-	if err := f.AllowedFor(a.Role, canSearchRequesters(a)); err != nil {
-		return ticket.Filter{}, err
-	}
-	// The queue, by the rule GET /tickets uses (ticket.ResolveQueue), so the same
-	// callers are refused in the same words. Not checked against the caller's
-	// groups: assignee_group_id is not refused to a staff member outside the
-	// group, because it can only narrow what their scope already admits.
-	scope, err := listScope(args)
-	if err != nil {
-		return ticket.Filter{}, err
-	}
-	if f.Queue, err = ticket.ResolveQueue(scope, f, a.Role, availableOK); err != nil {
-		return ticket.Filter{}, err
-	}
-	// From the role and nothing else, for the match and for the snippet alike. A
-	// requester, or any role this does not recognise, never searches an internal
-	// note: searching one would let them test, a word at a time, what staff wrote
-	// about them. There is no argument for it.
-	f.IncludeInternal = ticket.IncludeInternalFor(a.Role)
-	return f, nil
-}
-
-// WithSLAEnabled supplies the SLA tracking setting. A method for the reason
-// WithCustomFields is one. Without it list_tickets answers as if tracking were
-// off, which refuses the sla filter and sort rather than serving a list whose
-// SLA order means nothing.
-func (s *Server) WithSLAEnabled(read func(context.Context) (bool, error)) *Server {
-	s.slaEnabled = read
-	return s
-}
-
+// handleListTickets turns the arguments into a query and calls the list door,
+// which refuses what the caller may not ask for, resolves the queue and pages by
+// this surface's limits (20 by default, 100 at most: the viewer's door is mcp).
+// An absent scope is visible, which is what this tool has always listed.
 func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	caller := actorFrom(ctx)
-	if caller == nil {
+	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
-
-	vis, err := s.authz.TicketVisibility(ctx, caller)
+	args := req.GetArguments()
+	q, err := listQuery(args)
 	if err != nil {
 		return storeErr(ctx, "list tickets", err)
 	}
-	f, err := listFilterFor(caller, vis, s.authz.AvailableQueueAllowed(ctx, caller), req.GetArguments())
+	// Each ticket is a summary unless the description is asked for: it can run to
+	// 50,000 bytes, a hundred a page. A tool-level cut after the door, not a
+	// filter the door knows.
+	withDescription, err := optionalBool(args, "include_description")
+	if err != nil {
+		return errResult(err.Error())
+	}
+	v := viewerOf(ctx)
+	list, err := s.doors.ListTickets(ctx, v, q, ticket.ScopeVisible)
 	if err != nil {
 		return storeErr(ctx, "list tickets", err)
 	}
-	// A filter on a level of the classification the caller may not see is
-	// refused as REST refuses it (#711).
-	lv := s.authz.VisibleLevels(ctx, caller) // once for this call
-	if err := f.AllowedForLevels(caller.Role, lv, canSearchRequesters(caller)); err != nil {
-		return storeErr(ctx, "list tickets", err)
+	tickets := list.Tickets
+	if !withDescription {
+		tickets = summaries(tickets)
 	}
-
-	// After the role check, so a requester asking for sla is told it is not
-	// theirs to use, and not that the feature is off. An empty list would read as
-	// "nothing is breached".
-	if f.SLA != "" || f.Sort == ticket.SortSLA {
-		on := false
-		if s.slaEnabled != nil {
-			if on, err = s.slaEnabled(ctx); err != nil {
-				return storeErr(ctx, "list tickets", err)
-			}
-		}
-		if !on {
-			return errResult("SLA tracking is off")
-		}
-	}
-
-	res, err := s.tickets.ListFilteredWithMeta(ctx, f)
-	if err != nil {
-		return storeErr(ctx, "list tickets", err)
-	}
-	tickets := res.Tickets
-	if !f.SearchReplies {
-		return ticketResultWith(caller, lv, tickets)
+	if !list.Filter.SearchReplies {
+		return shapedList(ctx, v, tickets, withDescription)
 	}
 
 	// Excerpts only when the replies were searched: a page chosen without them
 	// must not look as if it had been.
-	var matches map[uuid.UUID]ticket.ReplyMatch
-	if res.Replies.ExcerptsApply() {
-		ids := make([]uuid.UUID, len(tickets))
-		for i, tk := range tickets {
-			ids[i] = tk.ID
-		}
-		if matches, err = s.tickets.ReplyMatches(ctx, f, ids); err != nil {
-			return storeErr(ctx, "list tickets", err)
-		}
-	}
 	type listed struct {
 		ticket.Ticket
 		ReplyMatch *ticket.ReplyMatch `json:"reply_match,omitempty"`
@@ -1543,17 +1477,17 @@ func (s *Server) handleListTickets(ctx context.Context, req mcpgo.CallToolReques
 	out := make([]listed, len(tickets))
 	for i, tk := range tickets {
 		out[i].Ticket = tk
-		if m, ok := matches[tk.ID]; ok {
+		if m, ok := list.Matches[tk.ID]; ok {
 			out[i].ReplyMatch = &m
 		}
 	}
-	result, err := ticketResultWith(caller, lv, out)
+	result, err := shapedList(ctx, v, out, withDescription)
 	if err != nil || result.IsError {
 		return result, err
 	}
 	// A second block, not a new shape for the first: the list stays the JSON
 	// array every client already reads.
-	if note := repliesNote(res.Replies); note != "" {
+	if note := repliesNote(list.Replies); note != "" {
 		result.Content = append(result.Content, mcpgo.NewTextContent(note))
 	}
 	return result, nil
@@ -1573,30 +1507,25 @@ func repliesNote(m ticket.ReplySearchMeta) string {
 }
 
 func (s *Server) handleAssignTicket(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	caller := actorFrom(ctx)
-	if caller == nil {
+	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
-	if !requireStaff(caller) {
-		return errResult(staffOnlyMessage)
+	v := viewerOf(ctx)
+	// Whether the caller may assign at all is the capability table's, asked before
+	// anything of the request is read: a requester is refused whatever they send.
+	if err := capability.Require(v, capability.TicketAssign); err != nil {
+		return storeErr(ctx, "assign ticket", err)
 	}
-	if !hasUserIdentity(caller) {
+	actor, ok := ticket.ActorOf(v)
+	if !ok {
 		return errResult(noUserIdentityMessage)
 	}
 	args := req.GetArguments()
-	tidStr, _ := args["ticket_id"].(string)
-	tid, err := uuid.Parse(tidStr)
-	if err != nil {
-		return errResult("invalid ticket_id")
+	existing, refused, err := s.resolveTicket(ctx, v, "assign ticket", args, "ticket_id")
+	if refused != nil || err != nil {
+		return refused, err
 	}
-
-	existing, err := s.tickets.GetByID(ctx, tid)
-	if err != nil {
-		return ticketLookupErr(ctx, "assign ticket", tid.String(), err)
-	}
-	if !s.visible(ctx, existing) {
-		return errResult(notFoundFor(tid.String()))
-	}
+	tid := existing.ID
 
 	// Assigning to nobody has to be asked for explicitly.
 	//
@@ -1622,177 +1551,119 @@ func (s *Server) handleAssignTicket(ctx context.Context, req mcpgo.CallToolReque
 	// gone wrong. The REST API refuses the same input when it decodes the
 	// body; this is that rule, on the other surface.
 	var assigneeUserID, assigneeGroupID *uuid.UUID
-	if v, _ := args["assignee_user_id"].(string); v != "" {
-		id, err := uuid.Parse(v)
+	if raw, _ := args["assignee_user_id"].(string); raw != "" {
+		id, err := uuid.Parse(raw)
 		if err != nil {
 			return errResult("assignee_user_id is not a valid id")
 		}
 		assigneeUserID = &id
 	}
-	if v, _ := args["assignee_group_id"].(string); v != "" {
-		id, err := uuid.Parse(v)
+	if raw, _ := args["assignee_group_id"].(string); raw != "" {
+		id, err := uuid.Parse(raw)
 		if err != nil {
 			return errResult("assignee_group_id is not a valid id")
 		}
 		assigneeGroupID = &id
 	}
 
-	actorID := caller.UserID
-	actor := ticket.Actor{UserID: &actorID, Role: caller.Role}
 	t, err := s.tickets.Assign(ctx, tid, assigneeUserID, assigneeGroupID, actor)
 	if err != nil {
 		return storeErr(ctx, "assign ticket", err)
 	}
-	return s.ticketResult(ctx, caller, t)
+	return shaped(ctx, v, t)
 }
 
 func (s *Server) handleUpdateTicketStatus(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	caller := actorFrom(ctx)
-	if caller == nil {
+	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
-	if !requireStaff(caller) {
-		return errResult(staffOnlyMessage)
+	v := viewerOf(ctx)
+	if err := capability.Require(v, capability.TicketStatus); err != nil {
+		return storeErr(ctx, "update ticket status", err)
 	}
-	if !hasUserIdentity(caller) {
+	actor, ok := ticket.ActorOf(v)
+	if !ok {
 		return errResult(noUserIdentityMessage)
 	}
 	args := req.GetArguments()
-	tid, err := uuid.Parse(str(args, "ticket_id"))
-	if err != nil {
-		return errResult("invalid ticket_id")
-	}
 	statusID, err := uuid.Parse(str(args, "status_id"))
 	if err != nil {
 		return errResult("invalid status_id")
 	}
-
-	existing, err := s.tickets.GetByID(ctx, tid)
-	if err != nil {
-		return ticketLookupErr(ctx, "update ticket status", tid.String(), err)
-	}
-	if !s.visible(ctx, existing) {
-		return errResult(notFoundFor(tid.String()))
+	existing, refused, err := s.resolveTicket(ctx, v, "update ticket status", args, "ticket_id")
+	if refused != nil || err != nil {
+		return refused, err
 	}
 
-	actorID := caller.UserID
 	// UpdateStatus enforces which transitions the role may make; passing the
 	// caller's real role is what makes that check mean anything.
-	t, err := s.tickets.UpdateStatus(ctx, tid, statusID, ticket.Actor{UserID: &actorID, Role: caller.Role})
+	t, err := s.tickets.UpdateStatus(ctx, existing.ID, statusID, actor)
 	if err != nil {
 		return storeErr(ctx, "update ticket status", err)
 	}
-	return s.ticketResult(ctx, caller, t)
+	return shaped(ctx, v, t)
 }
 
-// routing is the candidates for a new ticket, or none when no Router was given.
-func (s *Server) routing(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) []ticket.Assignment {
-	if s.router == nil {
-		return nil
-	}
-	return s.router.Routing(ctx, categoryID, typeID)
-}
-
-// handleCreateFollowUp is create_follow_up (#349). The rule — staff and admin
-// only, closed tickets only, what is copied, the link back — is
-// ticket.Service.CreateFollowUp's, shared with POST /tickets/{id}/follow-up;
-// this handler only identifies the caller and the ticket.
+// handleCreateFollowUp is create_follow_up (#349): the follow-up door, for the
+// closed ticket the caller resolved. Who may (staff and administrators, and a
+// requester for their own ticket), what is copied and the link back are the
+// door's and the ticket service's, shared with POST /tickets/{id}/follow-up.
 func (s *Server) handleCreateFollowUp(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	caller := actorFrom(ctx)
-	if caller == nil {
+	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
-	if !requireStaff(caller) {
-		return errResult(staffOnlyMessage)
+	v := viewerOf(ctx)
+	orig, refused, err := s.resolveTicket(ctx, v, "create follow-up", req.GetArguments(), "ticket_id")
+	if refused != nil || err != nil {
+		return refused, err
 	}
-	if !hasUserIdentity(caller) {
-		return errResult(noUserIdentityMessage)
-	}
-	tid, err := uuid.Parse(str(req.GetArguments(), "ticket_id"))
-	if err != nil {
-		return errResult("invalid ticket_id")
-	}
-	existing, err := s.tickets.GetByID(ctx, tid)
-	if err != nil {
-		return ticketLookupErr(ctx, "create follow-up", tid.String(), err)
-	}
-	if !s.visible(ctx, existing) {
-		return errResult(notFoundFor(tid.String()))
-	}
-	actorID := caller.UserID
-	t, err := s.tickets.CreateFollowUp(ctx, tid, s.prefix(ctx), ticket.ChannelMCP, ticket.Actor{UserID: &actorID, Role: caller.Role},
-		s.routing(ctx, existing.CategoryID, existing.TypeID)...)
+	out, err := s.doors.CreateFollowUp(ctx, v, orig)
 	if err != nil {
 		return storeErr(ctx, "create follow-up", err)
 	}
-	return s.ticketResult(ctx, caller, t)
+	return jsonResult(ctx, out)
 }
 
-// catalogCategory is the Category/Type/Item tree as list_categories returns it.
-// Nested rather than three separate tools because a caller opening a ticket
-// needs all three tiers, and one round trip beats N.
-type catalogCategory struct {
-	category.Category
-	Types []catalogType `json:"types"`
-}
-
-type catalogType struct {
-	category.Type
-	Items []category.Item `json:"items"`
-}
-
+// handleListCategories returns the Category/Type/Item tree as the caller sees
+// it: nested rather than three separate tools because a caller opening a ticket
+// needs all three tiers, and one round trip beats N. The tree is
+// catalogue.TreeFor, the function the REST catalogue calls with the same
+// viewer's levels.
 func (s *Server) handleListCategories(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
+	includeInactive, err := optionalBool(req.GetArguments(), "include_inactive")
+	if err != nil {
+		return errResult(err.Error())
+	}
 	if s.categories == nil {
 		return errResult("category catalogue is not available")
 	}
-	// Retired entries are for staff and admin only, as on REST
-	// (catalogueIsFullyVisible): anyone else gets active entries whatever they
-	// ask for, rather than an error that would say there is something to see.
-	includeInactive, _ := req.GetArguments()["include_inactive"].(bool)
-	activeOnly := !(includeInactive && requireStaff(actorFrom(ctx)))
-	// Only the levels this caller may see (#711): a requester gets categories
-	// and types, and items only while registered users are shown them.
-	lv := s.authz.VisibleLevels(ctx, actorFrom(ctx))
-
-	cats, err := s.categories.ListCategories(ctx, activeOnly)
+	v := viewerOf(ctx)
+	// Retired entries are for staff and admin only, as on REST: anyone else gets
+	// active entries whatever they ask for, rather than an error that would say
+	// there is something to see. Only the levels this caller may see (#711): a
+	// requester gets categories and types, and items only while registered users
+	// are shown them.
+	out, err := catalogue.TreeFor(ctx, s.categories, v.Levels, v.IsStaff(), catalogue.TreeOpts{IncludeInactive: includeInactive})
 	if err != nil {
 		return storeErr(ctx, "list categories", err)
 	}
-	out := make([]catalogCategory, 0, len(cats))
-	for _, c := range cats {
-		var types []category.Type
-		if lv.Types {
-			if types, err = s.categories.ListTypes(ctx, c.ID, activeOnly); err != nil {
-				return storeErr(ctx, "list categories", err)
-			}
-		}
-		node := catalogCategory{Category: c, Types: make([]catalogType, 0, len(types))}
-		for _, ty := range types {
-			items := []category.Item{}
-			if lv.Items {
-				if items, err = s.categories.ListItems(ctx, ty.ID, activeOnly); err != nil {
-					return storeErr(ctx, "list categories", err)
-				}
-			}
-			node.Types = append(node.Types, catalogType{Type: ty, Items: items})
-		}
-		out = append(out, node)
-	}
-	return jsonResult(out)
+	return jsonResult(ctx, out)
 }
 
 func (s *Server) handleListStatuses(ctx context.Context, _ mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if actorFrom(ctx) == nil {
 		return errResult(noActorMessage)
 	}
-	statuses, err := s.tickets.ListStatuses(ctx)
+	// Counted for the caller exactly as GET /statuses counts (it was always 0
+	// here before 1.3.0).
+	statuses, err := s.tickets.StatusesWithCounts(ctx, viewerOf(ctx))
 	if err != nil {
 		return storeErr(ctx, "list statuses", err)
 	}
-	return jsonResult(statuses)
+	return jsonResult(ctx, statuses)
 }
 
 // str reads a string argument, returning "" when absent or the wrong type.
@@ -1801,29 +1672,71 @@ func str(args map[string]any, key string) string {
 	return v
 }
 
-// ticketResult is the exit point for every tool that returns tickets: the same
-// allowed list as the HTTP views (ticket.FilterForViewer), so a requester over
-// MCP is shown what a requester over HTTP is shown.
-func (s *Server) ticketResult(ctx context.Context, a *authmw.Actor, v any) (*mcpgo.CallToolResult, error) {
-	return ticketResultWith(a, s.authz.VisibleLevels(ctx, a), v)
+// summaries is the page without its descriptions, as a copy. A summary is never
+// given the description, so it is not carried through the marshalling just to be
+// dropped (50,000 bytes a row, a hundred rows).
+func summaries(in []ticket.Ticket) []ticket.Ticket {
+	out := make([]ticket.Ticket, len(in))
+	copy(out, in)
+	for i := range out {
+		out[i].Description = ""
+	}
+	return out
 }
 
-// ticketResultWith is ticketResult for a tool that has already worked out the
-// caller's levels, so a request asks the policy once.
-func ticketResultWith(a *authmw.Actor, lv catalogue.Levels, v any) (*mcpgo.CallToolResult, error) {
-	filtered, err := ticket.FilterForViewer(a.Role, lv, v)
+// shaped is the exit point for a tool that returns tickets the doors did not
+// shape: the same allowed list as the HTTP views (ticket.FilterForViewer), so a
+// requester over MCP is shown what a requester over HTTP is shown.
+func shaped(ctx context.Context, v viewer.Viewer, x any) (*mcpgo.CallToolResult, error) {
+	filtered, err := ticket.FilterForViewer(v, x)
 	if err != nil {
+		slog.ErrorContext(ctx, "mcp ticket could not be encoded", "error", err)
+		markFault(ctx)
 		return errResult("could not encode the ticket")
 	}
-	return jsonResult(filtered)
+	return jsonResult(ctx, filtered)
 }
 
-func jsonResult(v any) (*mcpgo.CallToolResult, error) {
-	b, err := json.Marshal(v)
+// shapedList is shaped for a list of tickets, as summaries unless
+// withDescription: the description is left out of each row, after the viewer's
+// keys are applied. The caller has already blanked it (summaries), so none is
+// marshalled to be thrown away; leaving the member out is the safeguard.
+func shapedList(ctx context.Context, v viewer.Viewer, x any, withDescription bool) (*mcpgo.CallToolResult, error) {
+	filtered, err := ticket.FilterForViewer(v, x)
 	if err != nil {
-		return errResult(fmt.Sprintf("serialisation error: %v", err))
+		slog.ErrorContext(ctx, "mcp ticket could not be encoded", "error", err)
+		markFault(ctx)
+		return errResult("could not encode the ticket")
 	}
-	return mcpgo.NewToolResultText(string(b)), nil
+	var drop map[string]bool
+	if !withDescription {
+		drop = map[string]bool{"description": true}
+	}
+	return answer(ctx, filtered, drop)
+}
+
+// jsonResult is an answer: the value as JSON, with the text people wrote marked
+// as untrusted (see untrusted.go). A refusal is not one: errResult is a plain
+// sentence the server wrote.
+func jsonResult(ctx context.Context, v any) (*mcpgo.CallToolResult, error) {
+	return answer(ctx, v, nil)
+}
+
+// answer marshals v, marks the text in it and leaves out the members drop names
+// from each row of a list (see rewrite). A failure here is the server's, and
+// the caller is told no more than that: the detail is logged, as storeErr does.
+func answer(ctx context.Context, v any, drop map[string]bool) (*mcpgo.CallToolResult, error) {
+	b, err := json.Marshal(v)
+	var text string
+	if err == nil {
+		text, err = rewriteText(b, drop)
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "mcp answer could not be serialised", "error", err)
+		markFault(ctx)
+		return errResult("internal error")
+	}
+	return mcpgo.NewToolResultText(text), nil
 }
 
 func errResult(msg string) (*mcpgo.CallToolResult, error) {
@@ -1844,13 +1757,42 @@ func errResult(msg string) (*mcpgo.CallToolResult, error) {
 // about what the caller sent, the caller can act on them, and a tool that
 // answers "something went wrong" to a bad argument is a tool nobody can use.
 func storeErr(ctx context.Context, op string, err error) (*mcpgo.CallToolResult, error) {
-	if errors.Is(err, ticket.ErrValidation) {
+	if errors.Is(err, ticket.ErrValidation) || errors.Is(err, customfield.ErrValidation) {
 		return errResult(err.Error())
 	}
+	// What the capability table refuses (a requester assigning, a viewer the
+	// table does not let through): the cell's own words, ours and written for the
+	// caller, or the sentence REST answers a refusal without words with.
+	if errors.Is(err, capability.ErrSessionRequired) || errors.Is(err, capability.ErrForbidden) {
+		msg := forbiddenMessage
+		if errors.Is(err, capability.ErrSessionRequired) {
+			msg = authmw.SessionRequiredMessage
+		}
+		var r capability.Refusal
+		if errors.As(err, &r) && r.Msg != "" {
+			msg = r.Msg
+		}
+		return errResult(msg)
+	}
+	// What the field rules refuse the caller (customfield.Forbidden): its words
+	// were written for the caller.
+	if errors.Is(err, customfield.ErrForbidden) {
+		return errResult(err.Error())
+	}
+	// A refusal that carries its own words: filing for somebody the picker will
+	// not offer or past the hourly budget (*server.OnBehalfError), a credential
+	// with no account behind it (server.ErrNoUserIdentity), a ticket filed without
+	// a required value (*server.FiledIncompleteError). The package names none of
+	// them, so it does not import server.
+	var refusal interface{ Refusal() string }
+	if errors.As(err, &refusal) {
+		return errResult(refusal.Refusal())
+	}
 	// A listing the caller may not ask for (a filter outside a requester's
-	// view, free-text requester search without the scope). Its text is the
-	// wording REST answers with, and like a validation refusal it is about what
-	// the caller sent.
+	// view, free-text requester search without the scope, a group they are not
+	// in). Its text is the wording REST answers with, and like a validation
+	// refusal it is about what the caller sent. Whether REST says 400, 403 or
+	// insufficient_scope is its Kind; a tool has the words only.
 	var fe *ticket.FilterError
 	if errors.As(err, &fe) {
 		return errResult(fe.Msg)
@@ -1861,6 +1803,16 @@ func storeErr(ctx context.Context, op string, err error) (*mcpgo.CallToolResult,
 	// retrying a move that can never succeed.
 	if errors.Is(err, ticket.ErrClosed) || errors.Is(err, ticket.ErrNotClosed) {
 		return errResult(err.Error())
+	}
+	// A requester's second follow-up of one closed ticket, in REST's words (a
+	// 409 there).
+	if errors.Is(err, ticket.ErrFollowUpExists) {
+		return errResult("this ticket already has a follow-up")
+	}
+	// A requester's reply on a Resolved ticket past the reopen window: the
+	// ticket's state, not the caller's permissions.
+	if errors.Is(err, ticket.ErrReopenWindowClosed) {
+		return errResult(ticket.ErrReopenWindowClosed.Error())
 	}
 	// A follow-up of a ticket whose reporter was deleted (#625): REST answers
 	// 409 reporter_deleted with the same advice.
@@ -1875,8 +1827,12 @@ func storeErr(ctx context.Context, op string, err error) (*mcpgo.CallToolResult,
 	// A role boundary working as designed. The wrapped text names internals
 	// ("status transition not allowed"), so the sentence is REST's own.
 	if errors.Is(err, ticket.ErrForbidden) {
-		return errResult("you do not have permission to perform this action")
+		return errResult(forbiddenMessage)
 	}
 	slog.ErrorContext(ctx, "mcp tool failed", "op", op, "error", err)
+	markFault(ctx)
 	return errResult(op + " failed")
 }
+
+// forbiddenMessage is REST's sentence for a refusal that has no words of its own.
+const forbiddenMessage = "you do not have permission to perform this action"

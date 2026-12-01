@@ -41,7 +41,7 @@ func mcpCreate(t *testing.T, c mcpCaller, extra map[string]any, h *harness) (tk 
 	if rpc.Result.IsError {
 		return tk, text
 	}
-	require.NoError(t, json.Unmarshal([]byte(text), &tk))
+	require.NoError(t, json.Unmarshal([]byte(unwrapUntrusted(t, text)), &tk))
 	return tk, ""
 }
 

@@ -26,8 +26,7 @@ func TestProtectMCP_RealSSETransport_Streams(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	prefix := func(context.Context) string { return "GHD" }
-	mcpSrv := mcp.New(h.ticketSvc, prefix, h.srv, h.categorySvc, h.srv, h.srv)
+	mcpSrv := mcp.New(h.ticketSvc, h.srv, h.categorySvc)
 	handler := h.srv.ProtectMCP(mcpSrv.Handler())
 
 	ts := httptest.NewServer(handler)

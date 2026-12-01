@@ -11,7 +11,9 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
+	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
 // #290, "no enumeration surface": reporter_email must not tell a caller
@@ -252,12 +254,24 @@ func TestOnBehalf_ControlCharacterInGuestFieldsIsRefusedAlike(t *testing.T) {
 // Once a unit is taken it is never given back, not even when Create then
 // fails: a refund after the address is resolved makes a miss free whenever the
 // failure can be provoked for one kind of address only. 39 units, then a
-// create that fails inside Create (the MCP server below has a ticket service
-// whose store is down), then the next attempt is the 41st and gets 429.
-type downStore struct{ ticket.Store }
+// create that fails after the address is resolved (the doors below resolve the
+// reporter as the create door does, then fail where tickets.Create would), then
+// the next attempt is the 41st and gets 429.
+//
+// MCP used to have a ticket service of its own that could be made to fail; its
+// create is the server's door now, so the failure is put where the door's last
+// step is.
+type failingCreate struct{ *server.Server }
 
-func (downStore) CategoryExists(context.Context, uuid.UUID) (bool, error) {
-	return false, fmt.Errorf("database is down")
+func (d failingCreate) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.CreateRequest) (ticket.CreatedTicket, error) {
+	in := ticket.CreateInput{
+		Subject: req.Subject, DescriptionFormat: req.DescriptionFormat, SourceChannel: ticket.ChannelMCP,
+		CategoryID: req.CategoryID, Priority: ticket.PriorityMedium, Door: true,
+	}
+	if err := d.ResolveOnBehalf(ctx, v.UserID, &in, req.ReporterUserID, req.ReporterEmail, req.GuestName, req.GuestPhone); err != nil {
+		return ticket.CreatedTicket{}, err
+	}
+	return ticket.CreatedTicket{}, fmt.Errorf("database is down")
 }
 
 func TestOnBehalf_ACreateThatFailsAfterTheUnitStillCostsIt(t *testing.T) {
@@ -267,8 +281,7 @@ func TestOnBehalf_ACreateThatFailsAfterTheUnitStillCostsIt(t *testing.T) {
 	c := h.newServiceClient(t, "Filer", "tickets:read", "tickets:write")
 
 	good := newMCPSession(t, h, c.Token)
-	broken := newMCPSessionWith(t, h, c.Token, mcp.New(
-		ticket.NewService(downStore{}, nil, nil, nil, nil, nil), nil, h.srv, h.categorySvc, h.srv, h.srv))
+	broken := newMCPSessionWith(t, h, c.Token, mcp.New(h.ticketSvc, failingCreate{h.srv}, h.categorySvc))
 	file := func(s *mcpSession, i int) (string, bool) {
 		return s.tool("create_ticket", map[string]any{
 			"subject": "x", "category_id": h.catID.String(),

@@ -1,33 +1,44 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
+	"net/url"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// list_tickets takes the filters GET /tickets takes, through the same domain
-// parse (ticket.ParseListFilter) and the same check (Filter.AllowedFor). These
-// tests hold the MCP side of that: what an argument becomes, and what each kind
-// of caller is refused. The REST side is in internal/server.
+// list_tickets takes the filters GET /tickets takes, written as the query string
+// the list door reads (listQuery) and parsed by the same function
+// (ticket.ParseListFilter). These tests hold the MCP side of that: what an
+// argument becomes. What each kind of caller is refused is the door's, and is
+// pinned in internal/server (TestMCP_ListTickets_*, mcp_list_*_test.go).
 
-func TestBuildListFilter_NewFiltersMapThrough(t *testing.T) {
+// parseArgs is the filter the list door reads from a tool's arguments.
+func parseArgs(args map[string]any) (ticket.Filter, error) {
+	q, err := listQuery(args)
+	if err != nil {
+		return ticket.Filter{}, err
+	}
+	return ticket.ParseListFilter(q)
+}
+
+func TestListQuery_NewFiltersMapThrough(t *testing.T) {
 	reporter, typeID, itemID, group := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	s1, s2 := uuid.New(), uuid.New()
 	after := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	before := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 
-	f, err := buildListFilter(map[string]any{
+	f, err := parseArgs(map[string]any{
 		"reporter_id":       reporter.String(),
 		"requester":         "  whitfield ",
 		"created_after":     after.Format(time.RFC3339),
@@ -46,7 +57,7 @@ func TestBuildListFilter_NewFiltersMapThrough(t *testing.T) {
 		"order":             "desc",
 		"q":                 "printer",
 		"search_replies":    true,
-	}, ticket.VisibilityAll, uuid.New())
+	})
 	require.NoError(t, err)
 
 	require.Equal(t, &reporter, f.ReporterID)
@@ -69,55 +80,54 @@ func TestBuildListFilter_NewFiltersMapThrough(t *testing.T) {
 	require.True(t, f.SearchReplies)
 }
 
-func TestBuildListFilter_IncludeClosedFalseLeavesOutClosed(t *testing.T) {
-	f, err := buildListFilter(map[string]any{"include_closed": false}, ticket.VisibilityAll, uuid.New())
+func TestListQuery_IncludeClosedFalseLeavesOutClosed(t *testing.T) {
+	f, err := parseArgs(map[string]any{"include_closed": false})
 	require.NoError(t, err)
 	require.True(t, f.ExcludeClosed)
 
-	f, err = buildListFilter(map[string]any{}, ticket.VisibilityAll, uuid.New())
+	f, err = parseArgs(map[string]any{})
 	require.NoError(t, err)
 	require.False(t, f.ExcludeClosed, "closed tickets are listed unless asked otherwise, as before")
 }
 
-func TestBuildListFilter_AwaitingReply(t *testing.T) {
-	f, err := buildListFilter(map[string]any{"awaiting_reply": true}, ticket.VisibilityAll, uuid.New())
+func TestListQuery_AwaitingReply(t *testing.T) {
+	f, err := parseArgs(map[string]any{"awaiting_reply": true})
 	require.NoError(t, err)
 	require.True(t, f.AwaitingReply)
 
 	for _, args := range []map[string]any{{}, {"awaiting_reply": false}, {"awaiting_reply": nil}} {
-		f, err = buildListFilter(args, ticket.VisibilityAll, uuid.New())
+		f, err = parseArgs(args)
 		require.NoError(t, err)
 		require.False(t, f.AwaitingReply, "%v", args)
 	}
 }
 
 // status_id (one) predates status_ids and keeps working, alone and beside it.
-func TestBuildListFilter_StatusIDStillWorksBesideStatusIDs(t *testing.T) {
+func TestListQuery_StatusIDStillWorksBesideStatusIDs(t *testing.T) {
 	one, two := uuid.New(), uuid.New()
 
-	f, err := buildListFilter(map[string]any{"status_id": one.String()}, ticket.VisibilityAll, uuid.New())
+	f, err := parseArgs(map[string]any{"status_id": one.String()})
 	require.NoError(t, err)
-	require.Equal(t, &one, f.StatusID)
 	require.Equal(t, []uuid.UUID{one}, f.AllStatusIDs())
 
-	f, err = buildListFilter(map[string]any{
+	f, err = parseArgs(map[string]any{
 		"status_id": one.String(), "status_ids": []any{two.String(), one.String()},
-	}, ticket.VisibilityAll, uuid.New())
+	})
 	require.NoError(t, err)
 	require.ElementsMatch(t, []uuid.UUID{one, two}, f.AllStatusIDs(), "both forms are ORed, and an id named twice counts once")
 }
 
-func TestBuildListFilter_PriorityIsAStringOrAnArray(t *testing.T) {
-	f, err := buildListFilter(map[string]any{"priority": "low"}, ticket.VisibilityAll, uuid.New())
+func TestListQuery_PriorityIsAStringOrAnArray(t *testing.T) {
+	f, err := parseArgs(map[string]any{"priority": "low"})
 	require.NoError(t, err)
 	require.Equal(t, []ticket.Priority{ticket.PriorityLow}, f.AllPriorities())
 
-	f, err = buildListFilter(map[string]any{"priority": []any{"low", "medium"}}, ticket.VisibilityAll, uuid.New())
+	f, err = parseArgs(map[string]any{"priority": []any{"low", "medium"}})
 	require.NoError(t, err)
 	require.Equal(t, []ticket.Priority{ticket.PriorityLow, ticket.PriorityMedium}, f.AllPriorities())
 }
 
-func TestBuildListFilter_RejectsWhatTheParserRejects(t *testing.T) {
+func TestListQuery_RejectsWhatTheParserRejects(t *testing.T) {
 	many := make([]any, 21)
 	for i := range many {
 		many[i] = uuid.NewString()
@@ -161,7 +171,7 @@ func TestBuildListFilter_RejectsWhatTheParserRejects(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := buildListFilter(tc.args, ticket.VisibilityAll, uuid.New())
+			_, err := parseArgs(tc.args)
 			require.Error(t, err)
 			require.ErrorIs(t, err, ticket.ErrValidation, "a caller's mistake, so MCP answers it and does not log it")
 			require.Contains(t, err.Error(), tc.want)
@@ -173,206 +183,18 @@ func actorWith(role user.Role, machine bool, scopes ...string) *authmw.Actor {
 	return &authmw.Actor{UserID: uuid.New(), Role: role, Machine: machine, Scopes: scopes}
 }
 
-// A requester (and any role the code does not recognise) may use only the
-// filters and sorts on their allowed list. The rest would read a field they are
-// never sent.
-func TestListFilterFor_RequesterCannotUseStaffOnlyFilters(t *testing.T) {
-	staffOnly := map[string]map[string]any{
-		"reporter_id":       {"reporter_id": uuid.NewString()},
-		"requester":         {"requester": "whitfield"},
-		"updated_after":     {"updated_after": "2026-03-01T00:00:00Z"},
-		"updated_before":    {"updated_before": "2026-03-01T00:00:00Z"},
-		"assignee_user_id":  {"assignee_user_id": uuid.NewString()},
-		"assignee_group_id": {"assignee_group_id": uuid.NewString()},
-		"source_channel":    {"source_channel": []any{"web"}},
-		"sla":               {"sla": "breached"},
-		"sort by updated":   {"sort": "updated"},
-		"sort by sla":       {"sort": "sla"},
+// viewerWith is the viewer of the same caller, as the list filter takes it.
+func viewerWith(role user.Role, machine bool, scopes ...string) viewer.Viewer {
+	return viewer.Viewer{
+		Kind: viewer.KindOfRole(role, true), UserID: uuid.New(), Machine: machine, Scopes: scopes,
+		// Every level: the filters are checked against what a caller may see of the
+		// catalogue (#711), which these tests are not about.
+		Levels: catalogue.Levels{Types: true, Items: true},
 	}
-	for _, role := range []user.Role{user.RoleUser, user.Role("somebody-new")} {
-		for name, args := range staffOnly {
-			t.Run(string(role)+"/"+name, func(t *testing.T) {
-				_, err := listFilterFor(actorWith(role, false), ticket.VisibilityReporter, false, args)
-				var fe *ticket.FilterError
-				require.ErrorAs(t, err, &fe)
-				require.Equal(t, ticket.FilterForbidden, fe.Kind)
-				require.Contains(t, fe.Msg, "not available to requesters")
-			})
-		}
-	}
-
-	t.Run("what a requester may use still works", func(t *testing.T) {
-		_, err := listFilterFor(actorWith(user.RoleUser, false), ticket.VisibilityReporter, false, map[string]any{
-			"status_ids": []any{uuid.NewString()}, "priority": []any{"high"}, "category_id": uuid.NewString(),
-			"type_id": uuid.NewString(), "item_id": uuid.NewString(), "include_closed": false,
-			"created_after": "2026-03-01T00:00:00Z", "sort": "number", "order": "asc", "q": "printer",
-		})
-		require.NoError(t, err)
-	})
-}
-
-// Free text over every ticket a credential can see maps names and addresses to
-// tickets in bulk, so an API key or OAuth client needs requester_search:read,
-// as it does over REST. A person at a session does not.
-func TestListFilterFor_RequesterTextNeedsTheScopeOnAMachineCredential(t *testing.T) {
-	args := map[string]any{"requester": "whitfield"}
-	refused := "this credential does not carry the requester_search:read scope"
-
-	for _, role := range []user.Role{user.RoleStaff, user.RoleAdmin} {
-		t.Run(string(role), func(t *testing.T) {
-			_, err := listFilterFor(actorWith(role, true, "tickets:read"), ticket.VisibilityAll, false, args)
-			var fe *ticket.FilterError
-			require.ErrorAs(t, err, &fe)
-			require.Equal(t, ticket.FilterMissingScope, fe.Kind)
-			require.Equal(t, refused, fe.Msg)
-
-			// tickets:write implies tickets:read and users:read exists; neither
-			// is the search scope.
-			for _, other := range []string{"tickets:write", "users:read"} {
-				_, err = listFilterFor(actorWith(role, true, other), ticket.VisibilityAll, false, args)
-				require.ErrorAs(t, err, &fe, other)
-				require.Equal(t, ticket.FilterMissingScope, fe.Kind, other)
-			}
-
-			f, err := listFilterFor(actorWith(role, true, "tickets:read", "requester_search:read"), ticket.VisibilityAll, false, args)
-			require.NoError(t, err)
-			require.Equal(t, "whitfield", f.Requester)
-
-			f, err = listFilterFor(actorWith(role, false), ticket.VisibilityAll, false, args)
-			require.NoError(t, err, "a session is the person, and scopes only narrow a machine credential")
-			require.Equal(t, "whitfield", f.Requester)
-		})
-	}
-
-	t.Run("reporter_id by id needs no search scope", func(t *testing.T) {
-		_, err := listFilterFor(actorWith(user.RoleStaff, true, "tickets:read"), ticket.VisibilityAll, false,
-			map[string]any{"reporter_id": uuid.NewString()})
-		require.NoError(t, err)
-	})
-}
-
-// include_internal decides whether a reply search may match an internal note.
-// It comes from the role and from nothing else.
-func TestListFilterFor_IncludeInternalComesFromTheRole(t *testing.T) {
-	cases := []struct {
-		role user.Role
-		want bool
-	}{
-		{user.RoleAdmin, true},
-		{user.RoleStaff, true},
-		{user.RoleUser, false},
-		{user.Role("somebody-new"), false},
-		{user.Role(""), false},
-	}
-	for _, tc := range cases {
-		t.Run(string(tc.role), func(t *testing.T) {
-			f, err := listFilterFor(actorWith(tc.role, false), ticket.VisibilityAll, false,
-				map[string]any{"q": "printer", "search_replies": true})
-			require.NoError(t, err)
-			require.Equal(t, tc.want, f.IncludeInternal)
-
-			// An argument cannot turn it on.
-			f, err = listFilterFor(actorWith(tc.role, false), ticket.VisibilityAll, false,
-				map[string]any{"q": "printer", "search_replies": true, "include_internal": true})
-			require.NoError(t, err)
-			require.Equal(t, tc.want, f.IncludeInternal)
-		})
-	}
-}
-
-func TestListFilterFor_KeepsServerFieldsAndTheLimit(t *testing.T) {
-	a := actorWith(user.RoleStaff, false)
-	f, err := listFilterFor(a, ticket.VisibilityScoped, false, map[string]any{"limit": 500.0, "offset": 40.0})
-	require.NoError(t, err)
-	require.Equal(t, a.UserID, f.ActorID)
-	require.Equal(t, ticket.VisibilityScoped, f.Visibility)
-	require.Equal(t, ticket.QueueAny, f.Queue)
-	require.Equal(t, maxListLimit, f.Limit)
-	require.Equal(t, 40, f.Offset)
-
-	f, err = listFilterFor(a, ticket.VisibilityAll, false, map[string]any{})
-	require.NoError(t, err)
-	require.Equal(t, 20, f.Limit)
-}
-
-// An unknown sort or order is refused for every role, before anything else.
-func TestListFilterFor_UnknownSortOrOrderIsRefused(t *testing.T) {
-	for _, role := range []user.Role{user.RoleAdmin, user.RoleStaff, user.RoleUser} {
-		for _, args := range []map[string]any{
-			{"sort": "bogus"}, {"sort": "relevance"}, {"sort": "number", "order": "sideways"}, {"order": "sideways"},
-		} {
-			_, err := listFilterFor(actorWith(role, false), ticket.VisibilityAll, false, args)
-			require.ErrorIs(t, err, ticket.ErrValidation, "%s %v", role, args)
-		}
-	}
-}
-
-// The handler's refusals happen before the store is reached (s.tickets is nil,
-// so reaching it would panic), and a caller's mistake is not an error in the log.
-func TestHandleListTickets_RefusalsAreAnsweredAndNotLoggedAsErrors(t *testing.T) {
-	s := &Server{authz: &recordingAuthorizer{visibility: ticket.VisibilityAll}}
-
-	cases := []struct {
-		name  string
-		actor *authmw.Actor
-		args  map[string]any
-		want  string
-	}{
-		{"unknown sort", actorWith(user.RoleStaff, false), map[string]any{"sort": "bogus"}, "invalid sort"},
-		{"unknown order", actorWith(user.RoleStaff, false), map[string]any{"order": "up"}, "invalid order"},
-		{"requester text without the scope", actorWith(user.RoleStaff, true, "tickets:read"),
-			map[string]any{"requester": "whitfield"}, "requester_search:read"},
-		{"a requester using a staff-only filter", actorWith(user.RoleUser, false),
-			map[string]any{"updated_after": "2026-03-01T00:00:00Z"}, "not available to requesters"},
-		{"a requester sorting by a field they are not sent", actorWith(user.RoleUser, false),
-			map[string]any{"sort": "sla"}, "not available to requesters"},
-		{"sla while tracking is not known to be on", actorWith(user.RoleStaff, false),
-			map[string]any{"sla": "breached"}, "SLA tracking is off"},
-		{"sorting by sla while tracking is not known to be on", actorWith(user.RoleStaff, false),
-			map[string]any{"sort": "sla"}, "SLA tracking is off"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var logs bytes.Buffer
-			prev := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			t.Cleanup(func() { slog.SetDefault(prev) })
-
-			ctx := context.WithValue(context.Background(), actorCtxKey{}, tc.actor)
-			res, err := s.handleListTickets(ctx, callToolRequest("list_tickets", tc.args))
-			require.NoError(t, err)
-			require.True(t, res.IsError)
-			require.Contains(t, resultText(t, res), tc.want)
-			require.NotContains(t, resultText(t, res), "list tickets failed")
-			require.NotContains(t, logs.String(), "level=ERROR")
-		})
-	}
-}
-
-// SLA tracking being off is told to the caller, as REST does, so an empty list
-// is never mistaken for "nothing is breached". It is read from the setting on
-// every call, and a setting that cannot be read is a server fault.
-func TestHandleListTickets_SLAFollowsTheSetting(t *testing.T) {
-	ctx := context.WithValue(context.Background(), actorCtxKey{}, actorWith(user.RoleStaff, false))
-	args := map[string]any{"sla": "at_risk"}
-
-	off := (&Server{authz: &recordingAuthorizer{visibility: ticket.VisibilityAll}}).
-		WithSLAEnabled(func(context.Context) (bool, error) { return false, nil })
-	res, err := off.handleListTickets(ctx, callToolRequest("list_tickets", args))
-	require.NoError(t, err)
-	require.True(t, res.IsError)
-	require.Contains(t, resultText(t, res), "SLA tracking is off")
-
-	broken := (&Server{authz: &recordingAuthorizer{visibility: ticket.VisibilityAll}}).
-		WithSLAEnabled(func(context.Context) (bool, error) { return false, errors.New("db down") })
-	res, err = broken.handleListTickets(ctx, callToolRequest("list_tickets", args))
-	require.NoError(t, err)
-	require.True(t, res.IsError)
-	require.Equal(t, "list tickets failed", resultText(t, res), "the database's words are not the caller's")
 }
 
 func TestToolSchema_ListTicketsAdvertisesTheFilters(t *testing.T) {
-	s := New(nil, nil, nil, nil, nil, nil)
+	s := New(nil, nil, nil)
 	tool := s.mcp.GetTool("list_tickets")
 	require.NotNil(t, tool)
 	props := tool.Tool.InputSchema.Properties
@@ -405,3 +227,114 @@ func TestToolSchema_ListTicketsAdvertisesTheFilters(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"string", "array"}, types)
 }
+
+// limit and offset are written as the integer they are, for the page parser REST
+// uses; a number that is not one reaches it as it is, and is refused there in
+// REST's words (internal/server's TestMCP_ListTickets_PageLimitsComeFromTheDoor).
+func TestListQuery_PagingIsWrittenAsAnInteger(t *testing.T) {
+	cases := []struct {
+		args map[string]any
+		want url.Values
+	}{
+		{map[string]any{"limit": float64(50), "offset": float64(900)}, url.Values{"limit": {"50"}, "offset": {"900"}}},
+		{map[string]any{"limit": 20.5}, url.Values{"limit": {"20.5"}}},
+		{map[string]any{"limit": float64(-7)}, url.Values{"limit": {"-7"}}},
+		{map[string]any{"limit": 1e30}, url.Values{"limit": {"1000000000000000000000000000000"}}},
+		{map[string]any{"limit": nil, "offset": nil}, url.Values{}},
+	}
+	for _, tc := range cases {
+		q, err := listQuery(tc.args)
+		require.NoError(t, err, "%v", tc.args)
+		require.Equal(t, tc.want, q, "%v", tc.args)
+	}
+	for _, bad := range []any{"100", true, []any{}} {
+		_, err := listQuery(map[string]any{"limit": bad})
+		require.ErrorIs(t, err, ticket.ErrValidation)
+		require.Contains(t, err.Error(), "invalid limit")
+	}
+}
+
+// A scope that is not a non-empty string is refused in this tool's words (an empty
+// one on the owner's decision: this tool never skips an argument). A string is
+// the door's to read, so an unknown one is not refused here.
+func TestListQuery_ScopeTypeChecksAreThisToolsAndTheRestIsTheDoors(t *testing.T) {
+	for _, bad := range []any{"", "   ", 1.0, true, []any{"mine"}, map[string]any{"scope": "mine"}} {
+		_, err := listQuery(map[string]any{"scope": bad})
+		require.ErrorIs(t, err, ticket.ErrValidation, "%v", bad)
+		require.Contains(t, err.Error(), "invalid scope", "%v", bad)
+	}
+	for _, args := range []map[string]any{{}, {"scope": nil}} {
+		q, err := listQuery(args)
+		require.NoError(t, err)
+		require.False(t, q.Has("scope"), "absent is the door's default, visible: %v", args)
+	}
+	q, err := listQuery(map[string]any{"scope": "everything"})
+	require.NoError(t, err)
+	require.Equal(t, "everything", q.Get("scope"))
+}
+
+// doorSpy is a Doors that records what a tool handed it and answers as told.
+type doorSpy struct {
+	deniedDoors
+	viewer    viewer.Viewer
+	query     url.Values
+	def       ticket.Scope
+	listing   ticket.Listing
+	err       error
+	calls     int
+	created   int
+	createReq ticket.CreateRequest
+}
+
+func (d *doorSpy) ListTickets(_ context.Context, v viewer.Viewer, q url.Values, def ticket.Scope) (ticket.Listing, error) {
+	d.calls++
+	d.viewer, d.query, d.def = v, q, def
+	return d.listing, d.err
+}
+
+// withViewer is a context a tool call carries: the actor, and the viewer
+// requestActor planted.
+func withViewer(role user.Role, machine bool, scopes ...string) (context.Context, viewer.Viewer) {
+	a := actorWith(role, machine, scopes...)
+	v := viewerWith(role, machine, scopes...)
+	v.UserID = a.UserID
+	v.Via = viewer.ViaMCP
+	ctx := context.WithValue(context.Background(), actorCtxKey{}, a)
+	return authmw.WithViewer(ctx, v), v
+}
+
+// list_tickets hands the door the planted viewer (so the door's page limits and
+// provenance are MCP's) and the scope this surface defaults to, and the door's
+// refusals are answered, in the door's words, and are not errors in the log.
+func TestHandleListTickets_CallsTheDoorWithThePlantedViewer(t *testing.T) {
+	ctx, v := withViewer(user.RoleStaff, false)
+	d := &doorSpy{}
+	s := &Server{doors: d}
+
+	res, err := s.handleListTickets(ctx, callToolRequest("list_tickets", map[string]any{"q": "printer", "limit": float64(5)}))
+	require.NoError(t, err)
+	require.False(t, res.IsError, resultText(t, res))
+	require.Equal(t, v, d.viewer)
+	require.Equal(t, viewer.ViaMCP, d.viewer.Via)
+	require.Equal(t, ticket.ScopeVisible, d.def, "an absent scope is visible on this surface")
+	require.Equal(t, url.Values{"q": {"printer"}, "limit": {"5"}}, d.query)
+
+	for name, refusal := range map[string]error{
+		"a refused listing": &ticket.FilterError{Kind: ticket.FilterForbidden, Msg: "you are not a member of that group"},
+		"a missing scope":   &ticket.FilterError{Kind: ticket.FilterMissingScope, Msg: "this credential does not carry the requester_search:read scope"},
+		"an invalid one":    &ticket.FilterError{Kind: ticket.FilterInvalid, Msg: "SLA tracking is off"},
+	} {
+		d.err = refusal
+		res, err := s.handleListTickets(ctx, callToolRequest("list_tickets", map[string]any{}))
+		require.NoError(t, err)
+		require.True(t, res.IsError, name)
+		require.Equal(t, refusal.(*ticket.FilterError).Msg, resultText(t, res), name)
+	}
+
+	d.calls = 0
+	_, err = s.handleListTickets(ctx, callToolRequest("list_tickets", map[string]any{"limit": "ten"}))
+	require.NoError(t, err)
+	require.Zero(t, d.calls, "an argument of the wrong type never reaches the door")
+}
+
+var _ = errors.New

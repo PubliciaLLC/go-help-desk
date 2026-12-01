@@ -41,10 +41,10 @@ func TestRemoveLink_AnnouncesUnlinkedWithTargetAndType(t *testing.T) {
 	source, target := h.seedOpen(), h.seedOpen()
 	agent := uuid.New()
 	actor := ticket.Actor{UserID: &agent, Role: user.RoleStaff}
-	require.NoError(t, h.svc.AddLink(ctx, source.ID, target.ID, ticket.LinkDuplicateOf, actor))
+	require.NoError(t, addLinkAs(h.svc, ctx, source.ID, target.ID, ticket.LinkDuplicateOf, actor))
 	h.dispatcher.events = nil
 
-	require.NoError(t, h.svc.RemoveLink(ctx, source.ID, target.ID, ticket.LinkDuplicateOf, actor))
+	require.NoError(t, removeLinkAs(h.svc, ctx, source.ID, target.ID, ticket.LinkDuplicateOf, actor))
 
 	links, _ := h.store.ListLinks(ctx, source.ID)
 	require.Empty(t, links)
@@ -68,7 +68,7 @@ func TestRemoveLink_NoSuchLinkAnnouncesNothing(t *testing.T) {
 	source, target := h.seedOpen(), h.seedOpen()
 	agent := uuid.New()
 
-	require.NoError(t, h.svc.RemoveLink(context.Background(), source.ID, target.ID, ticket.LinkRelatedTo,
+	require.NoError(t, removeLinkAs(h.svc, context.Background(), source.ID, target.ID, ticket.LinkRelatedTo,
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff}))
 	require.Empty(t, h.dispatcher.events)
 }
@@ -80,10 +80,10 @@ func TestRemoveLink_NoActorPersonIsAllowed(t *testing.T) {
 	ctx := context.Background()
 	source, target := h.seedOpen(), h.seedOpen()
 	agent := uuid.New()
-	require.NoError(t, h.svc.AddLink(ctx, source.ID, target.ID, ticket.LinkRelatedTo, ticket.Actor{UserID: &agent, Role: user.RoleStaff}))
+	require.NoError(t, addLinkAs(h.svc, ctx, source.ID, target.ID, ticket.LinkRelatedTo, ticket.Actor{UserID: &agent, Role: user.RoleStaff}))
 	h.dispatcher.events = nil
 
-	require.NoError(t, h.svc.RemoveLink(ctx, source.ID, target.ID, ticket.LinkRelatedTo, ticket.Actor{Role: user.RoleAdmin}))
+	require.NoError(t, removeLinkAs(h.svc, ctx, source.ID, target.ID, ticket.LinkRelatedTo, ticket.Actor{Role: user.RoleAdmin}))
 	require.Nil(t, only(t, h).ActorID)
 }
 
@@ -104,11 +104,11 @@ func TestRemoveLink_LocksBothTicketsInAddLinksOrder(t *testing.T) {
 		}
 		agent := uuid.New()
 		actor := ticket.Actor{UserID: &agent, Role: user.RoleStaff}
-		require.NoError(t, h.svc.AddLink(ctx, source.ID, target.ID, ticket.LinkRelatedTo, actor))
+		require.NoError(t, addLinkAs(h.svc, ctx, source.ID, target.ID, ticket.LinkRelatedTo, actor))
 		addOrder := append([]uuid.UUID(nil), h.store.lockOrder...)
 		h.store.lockOrder = nil
 
-		require.NoError(t, h.svc.RemoveLink(ctx, source.ID, target.ID, ticket.LinkRelatedTo, actor))
+		require.NoError(t, removeLinkAs(h.svc, ctx, source.ID, target.ID, ticket.LinkRelatedTo, actor))
 		require.Equal(t, []uuid.UUID{a.ID, b.ID}, h.store.lockOrder, "smaller id first")
 		require.Equal(t, addOrder, h.store.lockOrder, "the same order AddLink takes")
 	}
@@ -117,7 +117,7 @@ func TestRemoveLink_LocksBothTicketsInAddLinksOrder(t *testing.T) {
 func TestRemoveLink_FailureAnnouncesNothing(t *testing.T) {
 	h := newHarness(t)
 	agent := uuid.New()
-	err := h.svc.RemoveLink(context.Background(), uuid.New(), uuid.New(), ticket.LinkRelatedTo,
+	err := removeLinkAs(h.svc, context.Background(), uuid.New(), uuid.New(), ticket.LinkRelatedTo,
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 	require.Error(t, err, "a ticket that is not there is not unlinked")
 	require.Empty(t, h.dispatcher.events)

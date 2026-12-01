@@ -35,7 +35,7 @@ func TestFilterForViewer_WithoutItemsTheRequesterGetsNoItem(t *testing.T) {
 
 	for _, role := range []user.Role{user.RoleUser, user.Role(""), user.Role("auditor")} {
 		t.Run("one ticket/"+string(role), func(t *testing.T) {
-			got, err := ticket.FilterForViewer(role, noItems, tk)
+			got, err := ticket.FilterForViewer(viewerFor(role, noItems), tk)
 			require.NoError(t, err)
 			keys := keysOf(t, got)
 			require.NotContains(t, keys, "item_id")
@@ -44,7 +44,7 @@ func TestFilterForViewer_WithoutItemsTheRequesterGetsNoItem(t *testing.T) {
 			require.Len(t, keys, len(ticket.RequesterTicketKeys())-1, "everything else is as it was")
 		})
 		t.Run("list/"+string(role), func(t *testing.T) {
-			got, err := ticket.FilterForViewer(role, noItems, []ticket.Ticket{tk, tk})
+			got, err := ticket.FilterForViewer(viewerFor(role, noItems), []ticket.Ticket{tk, tk})
 			require.NoError(t, err)
 			b, _ := json.Marshal(got)
 			var rows []map[string]json.RawMessage
@@ -60,7 +60,7 @@ func TestFilterForViewer_WithoutItemsTheRequesterGetsNoItem(t *testing.T) {
 				ticket.Ticket
 				CanReopen bool `json:"can_reopen"`
 			}{Ticket: tk}
-			got, err := ticket.FilterForViewer(role, noItems, wrapped)
+			got, err := ticket.FilterForViewer(viewerFor(role, noItems), wrapped)
 			require.NoError(t, err)
 			require.NotContains(t, keysOf(t, got), "item_id")
 		})
@@ -68,7 +68,7 @@ func TestFilterForViewer_WithoutItemsTheRequesterGetsNoItem(t *testing.T) {
 }
 
 func TestFilterForViewer_WithoutTypesTheRequesterGetsNeitherTypeNorItem(t *testing.T) {
-	got, err := ticket.FilterForViewer(user.RoleUser, catalogue.Levels{}, filledTicket(t))
+	got, err := ticket.FilterForViewer(viewerFor(user.RoleUser, catalogue.Levels{}), filledTicket(t))
 	require.NoError(t, err)
 	keys := keysOf(t, got)
 	require.NotContains(t, keys, "type_id")
@@ -77,7 +77,7 @@ func TestFilterForViewer_WithoutTypesTheRequesterGetsNeitherTypeNorItem(t *testi
 }
 
 func TestFilterForViewer_WithItemsTheRequesterKeepsIt(t *testing.T) {
-	got, err := ticket.FilterForViewer(user.RoleUser, allLevels, filledTicket(t))
+	got, err := ticket.FilterForViewer(viewerFor(user.RoleUser, allLevels), filledTicket(t))
 	require.NoError(t, err)
 	require.Contains(t, keysOf(t, got), "item_id")
 }
@@ -87,7 +87,7 @@ func TestFilterForViewer_WithItemsTheRequesterKeepsIt(t *testing.T) {
 func TestFilterForViewer_StaffKeepTheItemWhateverTheLevelsSay(t *testing.T) {
 	tk := filledTicket(t)
 	for _, role := range []user.Role{user.RoleStaff, user.RoleAdmin} {
-		got, err := ticket.FilterForViewer(role, catalogue.Levels{}, tk)
+		got, err := ticket.FilterForViewer(viewerFor(role, catalogue.Levels{}), tk)
 		require.NoError(t, err)
 		require.Equal(t, tk, got)
 	}

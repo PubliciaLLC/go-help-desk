@@ -311,7 +311,7 @@ func TestCataloguePolicy_ItemFieldsAreNotResolvedWithoutItems(t *testing.T) {
 	def := h.mkField(t, "Dock serial", customfield.FieldTypeText, nil, 1)
 	_, err := h.customFieldSvc.Attach(ctx, customfield.Assignment{FieldDefID: def.ID, ScopeType: customfield.ItemScope, ScopeID: tree.item, VisibleOnNew: true}, nil)
 	require.NoError(t, err)
-	mcp := openMCPOn(t, h, h.asRequester, mcpserver.New(h.ticketSvc, nil, h.srv, h.categorySvc, h.srv, h.srv).WithCustomFields(h.customFieldSvc))
+	mcp := openMCPOn(t, h, h.asRequester, mcpserver.New(h.ticketSvc, h.srv, h.categorySvc).WithCustomFields(h.customFieldSvc))
 	defer mcp.closeBody()
 
 	path := "/api/v1/tickets/fields?category_id=" + tree.cat.String() + "&type_id=" + tree.typ.String() + "&item_id=" + tree.item.String()

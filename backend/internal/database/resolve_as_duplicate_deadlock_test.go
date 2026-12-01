@@ -101,7 +101,7 @@ func TestResolveAsDuplicate_OppositeDirectionsDoNotDeadlock(t *testing.T) {
 	results := make(chan result, 2)
 
 	run := func(source, target uuid.UUID, notes string) {
-		_, err := svc.ResolveAsDuplicate(ctx, source, target, notes, staff)
+		_, err := resolveAsDuplicateAs(svc, ctx, source, target, notes, staff)
 		results <- result{err: err}
 	}
 

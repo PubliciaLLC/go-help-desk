@@ -179,7 +179,10 @@ jobs:
         working-directory: backend
         env:
           TEST_DATABASE_URL: postgres://helpdesk:helpdesk@127.0.0.1:5433/helpdesk_test?sslmode=disable
-        run: go test -race ./...
+        # -timeout 20m: go test's own limit is 10 minutes a package, and with the
+        # parity matrix (H-b) internal/server alone ran 555 s under -race on a
+        # loaded 10-core machine; a 4-vCPU runner is slower still.
+        run: go test -race -timeout 20m ./...
 
       - name: Coverage report
         working-directory: backend
@@ -188,7 +191,7 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://helpdesk:helpdesk@127.0.0.1:5433/helpdesk_test?sslmode=disable
         run: |
-          if go test -coverprofile=coverage.out ./... >/dev/null 2>&1 && [ -f coverage.out ]; then
+          if go test -timeout 20m -coverprofile=coverage.out ./... >/dev/null 2>&1 && [ -f coverage.out ]; then
             {
               echo "### Backend coverage (total and least-covered packages)"
               echo ""

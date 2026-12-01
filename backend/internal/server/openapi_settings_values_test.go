@@ -12,9 +12,10 @@ import (
 // PATCH /admin/settings refuses a name the spec does not list, so a setting the
 // server accepts but components.schemas.SettingsValues does not declare is a
 // document that lies about its own API. #711's three settings are declared as
-// booleans and are session writes in the settings table.
+// booleans and are session writes in the settings table, and so is mcp_enabled
+// (H4: on when absent).
 //
-// Only these three: other settings are also missing from SettingsValues (the
+// Only these four: other settings are also missing from SettingsValues (the
 // scope, auto-assign and server-kept keys), which is a gap of its own.
 func TestOpenAPISpec_SettingsValuesDeclareTheChoiceSettings(t *testing.T) {
 	doc := loadSpec(t)
@@ -24,7 +25,7 @@ func TestOpenAPISpec_SettingsValuesDeclareTheChoiceSettings(t *testing.T) {
 	props, _ := values["properties"].(map[string]any)
 	require.NotEmpty(t, props)
 
-	for _, k := range []string{admin.KeyUsersShowItems, admin.KeyGuestsShowTypes, admin.KeyGuestsShowItems} {
+	for _, k := range []string{admin.KeyUsersShowItems, admin.KeyGuestsShowTypes, admin.KeyGuestsShowItems, admin.KeyMCPEnabled} {
 		pol, _ := admin.Policy(k)
 		require.Equal(t, admin.WriterSession, pol.Writer, k)
 		p, ok := props[k].(map[string]any)

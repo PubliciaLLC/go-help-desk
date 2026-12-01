@@ -28,6 +28,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/attachment"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -1086,21 +1087,21 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	}
 
 	s.addReputationURL(r.Context(), &att)
-	JSON(w, http.StatusCreated, att)
+	// The viewer is the request's: the signed-in caller's, or the guest router's
+	// Guest viewer. The 201 is the list's row, not the domain row.
+	JSON(w, http.StatusCreated, ticket.AttachmentFor(authmw.GetViewer(r), att))
 }
 
 // GET /api/v1/tickets/{id}/attachments
+//
+// requireTicketAccess has already decided that the caller may see the ticket (a
+// requester only their own). What is left is which keys of each file they are
+// sent: ticket.AttachmentsFor, the one answer REST and MCP share.
 func (s *Server) handleListAttachments(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
+	v := authmw.GetViewer(r)
 	ticketID := ticketIDFrom(r)
-
-	t, err := s.tickets.GetByID(r.Context(), ticketID)
-	if err != nil {
+	if err := capability.Require(v, capability.TicketAttachmentsRead); err != nil {
 		handleError(w, err)
-		return
-	}
-	if a != nil && a.Role == "user" && (t.ReporterUserID == nil || *t.ReporterUserID != a.UserID) {
-		ticketNotFound(w, ticketID.String())
 		return
 	}
 
@@ -1112,17 +1113,16 @@ func (s *Server) handleListAttachments(w http.ResponseWriter, r *http.Request) {
 	// The verdict is a staff triage tool and it costs an operator's quota, so
 	// a customer refreshing their own ticket does not spend one. The link
 	// beside it is free and everybody gets that.
-	staff := a != nil && a.Role != user.RoleUser
 	for i := range atts {
 		s.addReputationURL(r.Context(), &atts[i])
-		if staff {
+		if v.IsStaff() {
 			// r.Context(), so a reader who closes the tab takes the lookup
 			// with them. Nothing here can fail the response: see
 			// addReputation.
 			s.addReputation(r.Context(), &atts[i])
 		}
 	}
-	JSON(w, http.StatusOK, atts)
+	JSON(w, http.StatusOK, ticket.AttachmentsFor(v, atts))
 }
 
 // POST /api/v1/tickets/{id}/attachments/{attachId}/reputation
@@ -1147,13 +1147,11 @@ func (s *Server) handleRecheckAttachmentReputation(w http.ResponseWriter, r *htt
 		return
 	}
 
-	att, err := s.tickets.GetAttachment(r.Context(), attID)
+	// AttachmentOn: an attachment on another ticket is the answer for one that
+	// does not exist, word for word.
+	att, err := s.tickets.AttachmentOn(r.Context(), ticketID, attID)
 	if err != nil {
 		handleError(w, err)
-		return
-	}
-	if att.TicketID != ticketID {
-		Error(w, http.StatusNotFound, "not_found", "attachment not found on this ticket")
 		return
 	}
 
@@ -1339,7 +1337,6 @@ func reputationUnavailable(w http.ResponseWriter, message string) {
 // GET /api/v1/tickets/{id}/attachments/{attachId}
 // Streams the file with the original filename in Content-Disposition.
 func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
 	ticketID := ticketIDFrom(r)
 	attID, err := uuid.Parse(chi.URLParam(r, "attachId"))
 	if err != nil {
@@ -1347,24 +1344,17 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Verify ticket ownership for regular users.
-	t, err := s.tickets.GetByID(r.Context(), ticketID)
-	if err != nil {
+	// Whether the caller may see the ticket is requireTicketAccess's answer (a
+	// requester only their own); this is whether they may read its files, and
+	// which file. An attachment on another ticket is the answer for one that
+	// does not exist, word for word (AttachmentOn).
+	if err := capability.Require(authmw.GetViewer(r), capability.TicketAttachmentsRead); err != nil {
 		handleError(w, err)
 		return
 	}
-	if a != nil && a.Role == "user" && (t.ReporterUserID == nil || *t.ReporterUserID != a.UserID) {
-		ticketNotFound(w, ticketID.String())
-		return
-	}
-
-	att, err := s.tickets.GetAttachment(r.Context(), attID)
+	att, err := s.tickets.AttachmentOn(r.Context(), ticketID, attID)
 	if err != nil {
 		handleError(w, err)
-		return
-	}
-	if att.TicketID != ticketID {
-		Error(w, http.StatusNotFound, "not_found", "attachment not found on this ticket")
 		return
 	}
 

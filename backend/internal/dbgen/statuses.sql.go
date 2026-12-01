@@ -9,7 +9,6 @@ import (
 	"context"
 
 	uuid "github.com/google/uuid"
-	"github.com/lib/pq"
 )
 
 const countStatusHistoryByStatus = `-- name: CountStatusHistoryByStatus :one
@@ -40,40 +39,112 @@ func (q *Queries) CountTicketsByStatus(ctx context.Context, statusID uuid.UUID) 
 	return count, err
 }
 
-const countTicketsByStatusForAssignee = `-- name: CountTicketsByStatusForAssignee :one
-SELECT COUNT(*) FROM tickets
-WHERE status_id = $1
-  AND (assignee_user_id = $2 OR assignee_group_id = ANY($3::uuid[]))
+const countTicketsPerStatus = `-- name: CountTicketsPerStatus :many
+SELECT status_id, COUNT(*)::bigint AS n FROM tickets GROUP BY status_id
 `
 
-type CountTicketsByStatusForAssigneeParams struct {
-	StatusID       uuid.UUID     `json:"status_id"`
-	AssigneeUserID uuid.NullUUID `json:"assignee_user_id"`
-	GroupIds       []uuid.UUID   `json:"group_ids"`
+type CountTicketsPerStatusRow struct {
+	StatusID uuid.UUID `json:"status_id"`
+	N        int64     `json:"n"`
 }
 
-func (q *Queries) CountTicketsByStatusForAssignee(ctx context.Context, arg CountTicketsByStatusForAssigneeParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countTicketsByStatusForAssignee, arg.StatusID, arg.AssigneeUserID, pq.Array(arg.GroupIds))
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+// The counts a caller's status list is made of, one grouped statement each
+// (ticket.Service.StatusesWithCounts). A status nobody holds has no row.
+func (q *Queries) CountTicketsPerStatus(ctx context.Context) ([]CountTicketsPerStatusRow, error) {
+	rows, err := q.db.QueryContext(ctx, countTicketsPerStatus)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountTicketsPerStatusRow
+	for rows.Next() {
+		var i CountTicketsPerStatusRow
+		if err := rows.Scan(&i.StatusID, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-const countTicketsByStatusForReporter = `-- name: CountTicketsByStatusForReporter :one
-SELECT COUNT(*) FROM tickets
-WHERE status_id = $1 AND reporter_user_id = $2
+const countTicketsPerStatusForAssignee = `-- name: CountTicketsPerStatusForAssignee :many
+SELECT status_id, COUNT(*)::bigint AS n FROM tickets
+WHERE assignee_user_id = $1::uuid
+   OR assignee_group_id IN (SELECT group_id FROM group_members WHERE user_id = $1::uuid)
+GROUP BY status_id
 `
 
-type CountTicketsByStatusForReporterParams struct {
-	StatusID       uuid.UUID     `json:"status_id"`
-	ReporterUserID uuid.NullUUID `json:"reporter_user_id"`
+type CountTicketsPerStatusForAssigneeRow struct {
+	StatusID uuid.UUID `json:"status_id"`
+	N        int64     `json:"n"`
 }
 
-func (q *Queries) CountTicketsByStatusForReporter(ctx context.Context, arg CountTicketsByStatusForReporterParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countTicketsByStatusForReporter, arg.StatusID, arg.ReporterUserID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+// By ASSIGNMENT, not by what the caller may see: a staff member is counted the
+// tickets assigned to them or to a group they belong to, which under scope
+// enforcement can be fewer than they may open. That is the rule (DESIGN,
+// Statuses). The groups are read here, from group_members, so the count is one
+// statement and the service needs no group lookup.
+func (q *Queries) CountTicketsPerStatusForAssignee(ctx context.Context, userID uuid.UUID) ([]CountTicketsPerStatusForAssigneeRow, error) {
+	rows, err := q.db.QueryContext(ctx, countTicketsPerStatusForAssignee, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountTicketsPerStatusForAssigneeRow
+	for rows.Next() {
+		var i CountTicketsPerStatusForAssigneeRow
+		if err := rows.Scan(&i.StatusID, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countTicketsPerStatusForReporter = `-- name: CountTicketsPerStatusForReporter :many
+SELECT status_id, COUNT(*)::bigint AS n FROM tickets
+WHERE reporter_user_id = $1
+GROUP BY status_id
+`
+
+type CountTicketsPerStatusForReporterRow struct {
+	StatusID uuid.UUID `json:"status_id"`
+	N        int64     `json:"n"`
+}
+
+func (q *Queries) CountTicketsPerStatusForReporter(ctx context.Context, reporterUserID uuid.NullUUID) ([]CountTicketsPerStatusForReporterRow, error) {
+	rows, err := q.db.QueryContext(ctx, countTicketsPerStatusForReporter, reporterUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountTicketsPerStatusForReporterRow
+	for rows.Next() {
+		var i CountTicketsPerStatusForReporterRow
+		if err := rows.Scan(&i.StatusID, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const createStatus = `-- name: CreateStatus :exec

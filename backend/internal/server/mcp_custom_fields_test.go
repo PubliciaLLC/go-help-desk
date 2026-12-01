@@ -73,9 +73,9 @@ func TestMCPCreateTicket_ReportsDroppedValuesAsWarnings(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(text), &created))
 	require.ElementsMatch(t, []customfield.Warning{
-		{FieldID: pick.ID.String(), Reason: customfield.ReasonNotAnOption},
-		{FieldID: elsewhere.ID.String(), Reason: customfield.ReasonNotOnTicket},
-	}, created.Warnings)
+		{Field: "custom_fields", FieldID: pick.ID.String(), Reason: customfield.ReasonNotAnOption},
+		{Field: "custom_fields", FieldID: elsewhere.ID.String(), Reason: customfield.ReasonNotOnTicket},
+	}, created.Warnings, "each entry names the request member it came from (F1: through the door)")
 	require.Empty(t, h.storedValues(t, created.ID))
 }
 

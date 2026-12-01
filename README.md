@@ -42,7 +42,8 @@ Go Help Desk is an open-source ticket management system. Staff submit and track 
 - Reopened tickets are flagged, raised one priority level the first time, and get a fresh SLA clock; staff can change a ticket's priority
 - Webhooks (Slack, Teams, Discord and JIRA formats, or raw JSON; Slack and Teams new-ticket messages show the classification and the group or assignee), one delivery per change, retried on failure, with a delivery history and an optional ticket filter
 - Attachments: content detection, optional ClamAV scanning and reputation lookups, download only
-- REST API (OpenAPI 3.1 reference on the website) and an MCP server for AI assistant integration
+- REST API (OpenAPI 3.1 reference on the website) and an MCP server for AI assistant integration: 11 tools for staff and administrators, 9 for a requester, who can open, read and answer their own tickets and nothing more
+- To keep AI assistants out, an administrator turns off **AI assistants (MCP)** under Admin → System → Authentication. Every `/mcp` request then answers `404`; the REST API and everyone's sign-in are untouched
 
 ## Quick start
 
@@ -97,6 +98,7 @@ Read the full notes before upgrading: [1.3.0](https://gohelpdesk.org/docs/upgrad
 - Tickets now record how they arrived. Tickets that exist at upgrade are all marked `web`, even those that came by API or MCP. Sending `source_channel` to the API now fails with `400` (MCP `create_ticket` refuses it too). The one exception is `phone`, from a staff or administrator browser session that is filing for someone else (`reporter_user_id` or `reporter_email`). Stop every 1.2 instance before the upgrade runs. [Details](https://gohelpdesk.org/docs/upgrading-1.3.0#source-channel)
 - A reply or internal note over 50,000 bytes is refused with `400 body_too_long`. Letters outside basic English and emoji take 2 to 4 bytes each. Longer posts already stored are shown collapsed. [Details](https://gohelpdesk.org/docs/upgrading-1.3.0#reply-limit)
 - Email addresses must be ASCII, so that they compare reliably. New signups, administrator-created accounts and guest tickets with other characters are refused, and allowed email domains must be ASCII (use the `xn--` form). Existing accounts keep signing in. [Details](https://gohelpdesk.org/docs/upgrading-1.3.0#ascii-email)
+- The web, the REST API and MCP now apply the same rules: a key, an OAuth client or an assistant never sees or does more than its owner could on the web. Requesters lose some REST fields and calls the web never offered them, and MCP changes in several ways (strings wrapped as untrusted text, unknown arguments refused, a list of tools per caller). [Details](docs/upgrade-notes-1.3.0.md#one-set-of-rules-for-the-web-the-api-and-mcp)
 - Locked out? `docker compose exec app /app/server unlock you@example.com` on the server. [Details](https://gohelpdesk.org/docs/getting-started#locked-out)
 
 **1.2.0**

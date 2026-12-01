@@ -5,6 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { AuditDiff } from '@/components/AuditDiff'
 import { followEntryLabel, isFollowAction } from '@/lib/followAudit'
 import { isReplyAction, replyActionVerb } from '@/lib/replyAudit'
+import { CUSTOM_FIELD_CHANGED, changedFieldName } from '@/lib/customFieldAudit'
+import { AuditProvenance } from '@/components/AuditProvenance'
 import { EyeOffIcon, LockIcon, MessageSquareIcon } from 'lucide-react'
 
 interface AuditFeedProps {
@@ -25,6 +27,7 @@ const ACTION_LABELS: Record<string, string> = {
   reopened: 'Reopened',
   followed: 'Started following',
   unfollowed: 'Stopped following',
+  custom_field_changed: 'Custom field changed',
 }
 
 function labelFor(action: string): string {
@@ -77,6 +80,25 @@ export function AuditFeed({ ticketId }: AuditFeedProps) {
                 : <span className="font-medium">{e.actor_name || (e.actor_id ? 'Someone' : 'A guest')}</span>}
               {' '}
               <span>{replyActionVerb(e.action)}</span>
+              {' '}
+              <AuditProvenance via={e.via} credentialKind={e.credential_kind} />
+              <span className="block text-fg-faint">
+                {new Date(e.created_at).toLocaleString()}
+              </span>
+            </li>
+          ) : e.action === CUSTOM_FIELD_CHANGED ? (
+            // "<who> changed <field>": the sentence is the whole entry, as for a
+            // reply. Its diff is a field id and a flag, which mean nothing to a reader.
+            <li key={e.id} className="text-xs text-fg-soft wrap-anywhere">
+              {e.actor_masked
+                ? <span className="italic"><EyeOffIcon aria-hidden="true" className="mr-0.5 inline h-3 w-3" />Requester (name hidden)</span>
+                : <span className="font-medium">{e.actor_name || (e.actor_id ? 'Someone' : 'The system')}</span>}
+              {' '}
+              {changedFieldName(e)
+                ? <><span>changed</span>{' '}<span className="font-medium">{changedFieldName(e)}</span></>
+                : <span>changed a custom field</span>}
+              {' '}
+              <AuditProvenance via={e.via} credentialKind={e.credential_kind} />
               <span className="block text-fg-faint">
                 {new Date(e.created_at).toLocaleString()}
               </span>
@@ -92,6 +114,8 @@ export function AuditFeed({ ticketId }: AuditFeedProps) {
                     : <span className="font-medium">{e.actor_name}</span>}
                 </>
               )}
+              {' '}
+              <AuditProvenance via={e.via} credentialKind={e.credential_kind} />
               <span className="block text-fg-faint">
                 {new Date(e.created_at).toLocaleString()}
               </span>

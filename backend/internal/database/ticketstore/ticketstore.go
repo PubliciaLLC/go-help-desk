@@ -701,22 +701,43 @@ func (s *Store) CountStatusHistoryByStatus(ctx context.Context, id uuid.UUID) (i
 	return s.q.CountStatusHistoryByStatus(ctx, id)
 }
 
-func (s *Store) CountByStatusForReporter(ctx context.Context, statusID, userID uuid.UUID) (int64, error) {
-	return s.q.CountTicketsByStatusForReporter(ctx, dbgen.CountTicketsByStatusForReporterParams{
-		StatusID:       statusID,
-		ReporterUserID: database.NullUUID(&userID),
-	})
+// CountPerStatus, CountPerStatusForReporter and CountPerStatusForAssignee are
+// the grouped counts behind ticket.Service.StatusesWithCounts: one statement
+// each, keyed by status (a status nobody holds is absent).
+func (s *Store) CountPerStatus(ctx context.Context) (map[uuid.UUID]int64, error) {
+	rows, err := s.q.CountTicketsPerStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]int64, len(rows))
+	for _, r := range rows {
+		out[r.StatusID] = r.N
+	}
+	return out, nil
 }
 
-func (s *Store) CountByStatusForAssignee(ctx context.Context, statusID, userID uuid.UUID, groupIDs []uuid.UUID) (int64, error) {
-	if groupIDs == nil {
-		groupIDs = []uuid.UUID{}
+func (s *Store) CountPerStatusForReporter(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]int64, error) {
+	rows, err := s.q.CountTicketsPerStatusForReporter(ctx, database.NullUUID(&userID))
+	if err != nil {
+		return nil, err
 	}
-	return s.q.CountTicketsByStatusForAssignee(ctx, dbgen.CountTicketsByStatusForAssigneeParams{
-		StatusID:       statusID,
-		AssigneeUserID: database.NullUUID(&userID),
-		GroupIds:       groupIDs,
-	})
+	out := make(map[uuid.UUID]int64, len(rows))
+	for _, r := range rows {
+		out[r.StatusID] = r.N
+	}
+	return out, nil
+}
+
+func (s *Store) CountPerStatusForAssignee(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]int64, error) {
+	rows, err := s.q.CountTicketsPerStatusForAssignee(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]int64, len(rows))
+	for _, r := range rows {
+		out[r.StatusID] = r.N
+	}
+	return out, nil
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────

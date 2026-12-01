@@ -140,7 +140,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 	require.Equal(t, secrets, admin.SecretKeys())
 
 	// The remainder is session. A count, so a key that moves is noticed even if
-	// a list above was edited to match: 25 step-up + 3 server + 42 session. A
+	// a list above was edited to match: 25 step-up + 3 server + 43 session. A
 	// branch that adds a session row (mcp_enabled, the ticket_cc_* keys) bumps
 	// this number in the same commit; a step-up row goes in the list above.
 	sessionKeys := 0
@@ -149,7 +149,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 			sessionKeys++
 		}
 	}
-	require.Equal(t, 42, sessionKeys)
+	require.Equal(t, 43, sessionKeys)
 
 	// The guest switches and ticket_scope_enforced stay session by ruling: the
 	// upload-safety keys above are step-up, these are not.
@@ -172,7 +172,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 	for _, k := range []string{
 		admin.KeySiteName, admin.KeyTicketPrefix, admin.KeySLAEnabled, admin.KeySLAAlertsEnabled,
 		admin.KeyReopenWindowDays, admin.KeyReopenTargetStatusName, admin.KeyStaffEmailAssignedOverride,
-		admin.KeyPostUpgrade130Seen,
+		admin.KeyPostUpgrade130Seen, admin.KeyMCPEnabled,
 	} {
 		p, ok := admin.Policy(k)
 		require.True(t, ok, k)
@@ -198,15 +198,6 @@ func TestKnownKeys_MatchesTable(t *testing.T) {
 	require.Len(t, known, len(declared))
 	for v, name := range declared {
 		require.True(t, seen[v], "%s (%q) is a setting key but KnownKeys does not list it", name, v)
-	}
-}
-
-// Deprecated, derived: every key the server does not keep. Nothing is
-// machine-writable any more, so the old "auth critical" set is all of them.
-func TestAuthCriticalKeys_IsEveryKeyTheServerDoesNotKeep(t *testing.T) {
-	got := admin.AuthCriticalKeys()
-	for _, k := range admin.KnownKeys() {
-		require.Equal(t, !admin.IsServerKeptKey(k), slices.Contains(got, k), k)
 	}
 }
 

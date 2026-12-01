@@ -1,6 +1,7 @@
 package ticket
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"slices"
@@ -10,8 +11,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // Visibility says which tickets a listing may return. It is the actor's
@@ -152,7 +154,7 @@ var sortColumns = []sortColumn{
 // narrow what the caller may already see.
 //
 // Request parameters are parsed by ParseListFilter and checked against the
-// caller by AllowedFor. The fields marked "server" are never parsed from a
+// caller by AllowedForViewer. The fields marked "server" are never parsed from a
 // request.
 type Filter struct {
 	ActorID    uuid.UUID  // server
@@ -160,7 +162,8 @@ type Filter struct {
 	Queue      Queue      // server
 
 	// IncludeInternal says whether a reply search may match internal notes.
-	// server: IncludeInternalFor(role). It is never a request parameter.
+	// server: the list door sets it from the viewer (Viewer.IsStaff), and the
+	// dashboard does the same. It is never a request parameter.
 	IncludeInternal bool
 
 	// Deprecated: use StatusIDs. Read alongside it (AllStatusIDs) until the
@@ -313,7 +316,7 @@ func invalid(format string, args ...any) *FilterError {
 const MaxRepeated = 20
 
 // ParseListFilter reads the filter and sort parameters of GET /tickets. It does
-// no authorisation (see AllowedFor) and sets none of the server fields.
+// no authorisation (see AllowedForViewer) and sets none of the server fields.
 //
 // An empty value is the same as an absent one. A key sent twice where one value
 // is expected uses the first. Unknown parameters, `include_internal` among
@@ -533,54 +536,36 @@ var requesterRules = []struct {
 	{"AwaitingReply", "awaiting_reply", "reply_author_role", false, func(f Filter) bool { return f.AwaitingReply }},
 }
 
-// AllowedForLevels is AllowedFor with the levels of the classification the
-// caller may see (catalogue.VisibleLevels, #711): a requester who cannot see
+// AllowedForViewer checks the filter against who is asking. It is the one check
+// REST's GET /tickets, MCP's list_tickets and the dashboard make, so the three
+// refuse the same filters in the same words.
+//
+// A staff member or an administrator may use every filter, and none is narrowed
+// by what they may see of the catalogue, except that `requester` (free text
+// over every ticket a credential can see maps names and addresses to tickets in
+// bulk) needs a browser session, or an API key or OAuth client that holds
+// requester_search:read: 403 insufficient_scope.
+//
+// Anybody else (a requester, a guest, nobody) may use only the filters and
+// sorts marked requesterOK: 403 forbidden, "<param> is not available to
+// requesters". The levels of the classification they may see
+// (catalogue.VisibleLevels, #711) are the viewer's: a requester who cannot see
 // Items may not filter on an item, nor on a type where Types is not visible,
-// with the 403 every other unavailable filter gets. Staff are never narrowed.
-// Every caller that has levels uses this one.
-func (f Filter) AllowedForLevels(role user.Role, lv catalogue.Levels, requesterSearch bool) error {
-	if err := f.AllowedFor(role, requesterSearch); err != nil {
-		return err
-	}
-	if role == user.RoleStaff || role == user.RoleAdmin {
-		return nil
-	}
-	if f.TypeID != nil && !lv.Types {
-		return &FilterError{Kind: FilterForbidden, Msg: "type_id is not available to this account"}
-	}
-	if f.ItemID != nil && !(lv.Types && lv.Items) {
-		return &FilterError{Kind: FilterForbidden, Msg: "item_id is not available to this account"}
-	}
-	return nil
-}
-
-// AllowedFor checks the filter against who is asking. role is the caller's role
-// (a key or OAuth client has its owner's or service user's role).
-// requesterSearch says whether the caller may send free-text `requester`: true
-// for a browser session, and for an API key or OAuth client only if it holds
-// requester_search:read. The caller works that out, because the scope lives with
-// the credential, not with the ticket.
+// with the same 403.
 //
-// An unknown sort or order is a FilterInvalid for every role.
-//
-// A requester, or any role this does not recognise, may use only the filters
-// and sorts marked requesterOK: 403 forbidden. Staff and administrators may
-// use all of them, except that `requester` without requesterSearch is 403
-// insufficient_scope. The one existing refusal not made here is the
-// assignee_group_id membership check under scope enforcement, which needs the
-// caller's groups.
-func (f Filter) AllowedFor(role user.Role, requesterSearch bool) error {
-	// Fail closed on a sort or order ParseListFilter would have refused: MCP
-	// builds a Filter from a map and may not have gone through it. Before the
-	// role checks, so the answer is the same for everyone.
+// An unknown sort or order is a FilterInvalid for every viewer: MCP builds a
+// Filter from a map and may not have gone through ParseListFilter, so this
+// fails closed on what the parser would have refused. It comes first so the
+// answer is the same for everyone.
+func (f Filter) AllowedForViewer(v viewer.Viewer) error {
 	if f.Sort != "" && !knownSort(f.Sort) {
 		return invalid("invalid sort")
 	}
 	if f.Order != "" && f.Order != OrderAsc && f.Order != OrderDesc {
 		return invalid("invalid order")
 	}
-	if role == user.RoleStaff || role == user.RoleAdmin {
-		if f.Requester != "" && !requesterSearch {
+	if v.IsStaff() {
+		if f.Requester != "" && !canSearchRequesters(v) {
 			return &FilterError{Kind: FilterMissingScope, Msg: "this credential does not carry the requester_search:read scope"}
 		}
 		return nil
@@ -595,5 +580,35 @@ func (f Filter) AllowedFor(role user.Role, requesterSearch bool) error {
 			return &FilterError{Kind: FilterForbidden, Msg: "sort by " + string(c.key) + " is not available to requesters"}
 		}
 	}
+	if f.TypeID != nil && !v.Levels.Types {
+		return &FilterError{Kind: FilterForbidden, Msg: "type_id is not available to this account"}
+	}
+	if f.ItemID != nil && !(v.Levels.Types && v.Levels.Items) {
+		return &FilterError{Kind: FilterForbidden, Msg: "item_id is not available to this account"}
+	}
 	return nil
 }
+
+// canSearchRequesters is whether the viewer may send the free-text `requester`
+// filter: always for a person at their browser, and for an API key or OAuth
+// client only with requester_search:read. The scope is checked here, on the
+// parameter, because the route is the same GET /tickets that tickets:read opens:
+// no router middleware can express it.
+func canSearchRequesters(v viewer.Viewer) bool {
+	return !v.Machine || auth.Allows(v.Scopes, auth.Scope{Resource: auth.ResourceRequesterSearch, Action: auth.ActionRead})
+}
+
+// Listing is what the list door answers: the page, what the reply search could
+// not do, the excerpt of the reply each ticket matched through (only when the
+// reply arm ran and the page is not empty), and the filter the page was chosen
+// by, which a surface reads the reply-search flag from.
+type Listing struct {
+	ListResult
+	Matches map[uuid.UUID]ReplyMatch
+	Filter  Filter
+}
+
+// ListDoor is the list door as a surface takes it: the query string (REST's, or
+// MCP's arguments written as one), the viewer, and the scope the surface reads
+// an absent `scope` as. server.Server.ListTickets is the one implementation.
+type ListDoor func(ctx context.Context, v viewer.Viewer, q url.Values, def Scope) (Listing, error)

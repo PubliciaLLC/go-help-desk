@@ -168,4 +168,29 @@ describe('AuditFeed', () => {
     await waitFor(() => expect(screen.getByText('In Progress')).toBeTruthy())
     expect(screen.getByText('New').getAttribute('title')).toBe('id-new')
   })
+
+  // Migration 000075: the door and the kind of credential, beside the actor, in
+  // every shape of row the feed draws.
+  describe('which door, which credential', () => {
+    const chips = (c: HTMLElement) => Array.from(c.querySelectorAll('[data-provenance]')).map((n) => n.textContent)
+
+    it.each([
+      ['a reply', { action: 'reply_added' }],
+      ['a custom field change', { action: 'custom_field_changed', after: { field_name: 'Asset tag' } }],
+      ['any other entry', { action: 'status_changed' }],
+    ] as const)('shows it on %s', async (_name, over) => {
+      vi.mocked(ticketsApi.listTicketAudit).mockResolvedValue([
+        entry({ ...over, via: 'mcp', credential_kind: 'api_key' }),
+      ])
+      const { container } = renderWithQuery(<AuditFeed ticketId="tkt-1" />)
+      await waitFor(() => expect(chips(container)).toEqual(['via MCP', 'via API key']))
+    })
+
+    it('shows nothing for a session entry', async () => {
+      vi.mocked(ticketsApi.listTicketAudit).mockResolvedValue([entry({ via: 'web' })])
+      const { container } = renderWithQuery(<AuditFeed ticketId="tkt-1" />)
+      await waitFor(() => expect(screen.getByText('Ticket filed')).toBeTruthy())
+      expect(chips(container)).toEqual([])
+    })
+  })
 })

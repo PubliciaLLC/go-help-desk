@@ -16,6 +16,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
@@ -43,6 +44,16 @@ func (s *Server) PasskeyStartHandlersForTest() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
 		"login start":    s.handlePasskeyLoginStart,
 		"register start": s.handlePasskeyRegisterStart,
+	}
+}
+
+// TicketAuditHandlerForTest is the per-ticket audit feed with its route's ticket
+// id planted, so a test can run it as a caller the route's role gate never lets
+// through (a reporting user), which is the case the handler's second safeguard
+// is for.
+func (s *Server) TicketAuditHandlerForTest(id uuid.UUID) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.handleListTicketAudit(w, r.WithContext(context.WithValue(r.Context(), ticketIDKey{}, id)))
 	}
 }
 
@@ -86,6 +97,57 @@ func (failingCategoryLookup) GetType(context.Context, uuid.UUID) (category.Type,
 // outage would, for the public catalogue's check that a parent is active.
 func (s *Server) FailCategoryLookupForTest(real category.Store) {
 	s.categories = category.NewService(failingCategoryLookup{real})
+}
+
+// failingCategoryList makes the list of active categories fail as an outage
+// would, which is what a requester's classification check reads.
+type failingCategoryList struct{ category.Store }
+
+func (failingCategoryList) ListCategories(context.Context, bool) ([]category.Category, error) {
+	return nil, errors.New("injected category list failure: SQLSTATE 57P01")
+}
+
+// FailCategoryListForTest makes the category list fail as a database outage
+// would, for the follow-up's check that the classification is still open.
+func (s *Server) FailCategoryListForTest(real category.Store) {
+	s.categories = category.NewService(failingCategoryList{real})
+}
+
+// failingReadAfterFirst lets the first read of a type and of an item through and
+// fails every later one as an outage would: the follow-up looks at the closed
+// ticket's classification once to decide what to carry (and treats a failure of
+// that look as "carry less"), and asks again, as the requester's creation rule.
+// Only the second look is a fault that must not become a refusal.
+type failingReadAfterFirst struct {
+	category.Store
+	types, items *int
+	failTypes    bool
+	failItems    bool
+}
+
+func (f failingReadAfterFirst) GetType(ctx context.Context, id uuid.UUID) (category.Type, error) {
+	*f.types++
+	if f.failTypes && *f.types > 1 {
+		return category.Type{}, errors.New("injected type read failure: SQLSTATE 57P01")
+	}
+	return f.Store.GetType(ctx, id)
+}
+
+func (f failingReadAfterFirst) GetItem(ctx context.Context, id uuid.UUID) (category.Item, error) {
+	*f.items++
+	if f.failItems && *f.items > 1 {
+		return category.Item{}, errors.New("injected item read failure: SQLSTATE 57P01")
+	}
+	return f.Store.GetItem(ctx, id)
+}
+
+// FailSecondTypeReadForTest and FailSecondItemReadForTest: see failingReadAfterFirst.
+func (s *Server) FailSecondTypeReadForTest(real category.Store) {
+	s.categories = category.NewService(failingReadAfterFirst{Store: real, types: new(int), items: new(int), failTypes: true})
+}
+
+func (s *Server) FailSecondItemReadForTest(real category.Store) {
+	s.categories = category.NewService(failingReadAfterFirst{Store: real, types: new(int), items: new(int), failItems: true})
 }
 
 // failingSpend makes the SAML hand-over ledger write fail and leaves every
@@ -241,4 +303,37 @@ func RoutePolicyForTest() []RoutePolicyRow {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
+}
+
+// ViewerOf is the viewer of an actor, for the tests that need one outside a
+// request: the context's own when it carries one built for this account, else a
+// fresh build. Production code no longer asks (the MCP tools read the viewer
+// ProtectMCP planted; every other caller reads the request's).
+func (s *Server) ViewerOf(ctx context.Context, a *authmw.Actor) (viewer.Viewer, error) {
+	if a == nil {
+		return s.buildViewer(ctx, nil)
+	}
+	if v, ok := authmw.ViewerFrom(ctx); ok && v.UserID == a.UserID &&
+		v.Kind == viewer.KindOfRole(a.Role, a.MFAPassed && !a.MustChangePassword) {
+		return v, nil
+	}
+	return s.buildViewer(ctx, a)
+}
+
+// CanViewTicket and TicketVisibility are the two questions a viewer answers about
+// tickets, asked of an actor's viewer, so a test can hold them to each other.
+func (s *Server) CanViewTicket(ctx context.Context, a *authmw.Actor, t ticket.Ticket) (bool, error) {
+	v, err := s.ViewerOf(ctx, a)
+	if err != nil {
+		return false, err
+	}
+	return ticket.CanView(t, v), nil
+}
+
+func (s *Server) TicketVisibility(ctx context.Context, a *authmw.Actor) (ticket.Visibility, error) {
+	v, err := s.ViewerOf(ctx, a)
+	if err != nil {
+		return ticket.VisibilityReporter, err
+	}
+	return ticket.TicketVisibility(v), nil
 }

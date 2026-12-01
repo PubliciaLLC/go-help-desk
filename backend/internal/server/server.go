@@ -91,16 +91,18 @@ import (
 // On every MCP route (/mcp, /mcp/, /mcp/sse, /mcp/message) it first refuses any
 // request that came from another origin: see originGuard.
 //
-// It authenticates; it does not authorise. Every signed-in role is admitted,
-// including RoleUser, and what a caller may then DO is decided per tool in
-// internal/mcp: write tools require staff, and reads are filtered through the
-// Authorizer this Server implements.
+// Next comes the mcp_enabled switch (mcpEnabled): while it is off every route
+// answers 404 whatever the credential, before authentication is tried. The order is
+// Origin, mcp_enabled, the authentication chain, RequireRole, RequireMFA,
+// ActorLimit, Provenance, BuildViewer.
 //
-// That split is deliberate. This surface was originally narrowed to staff and
-// admin because duplicating the REST API's per-handler scoping here is how the
-// two drifted apart in the first place. Nothing is duplicated now — internal/mcp
-// consumes CanViewTicket and TicketVisibility rather than reimplementing them,
-// so there is one rule with two callers instead of two rules.
+// It authenticates; it does not authorise. Every signed-in role is admitted,
+// including RoleUser, and what a caller may then DO is decided by the viewer the
+// chain builds (ProtectMCP installs BuildViewer innermost) and by the doors
+// internal/mcp calls: Server.CreateTicket, AddReply, CreateFollowUp, ListTickets
+// and TicketView, the functions REST's handlers call too, and ticket.CanView for
+// the tools that name one ticket. Nothing is duplicated, so there is one rule with
+// two callers instead of two rules.
 //
 // RequireMFA is included for parity with ticketRouter — MCP must not be a way
 // to bypass a TOTP challenge. Machine credentials are unaffected: the API-key
@@ -110,16 +112,19 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	// RequireMFA. Reversed, a caller with no credentials at all is told
 	// "MFA verification required" (403) instead of "authentication required"
 	// (401), which is both wrong and a confusing thing to debug.
-	// Reporting users are admitted so they can read their own tickets. The
-	// transport no longer decides what a caller may do — every tool gates its
-	// own writes on requireStaff and filters its own reads through the
-	// Authorizer. Widening here without those checks would re-open
+	// Reporting users are admitted: they file, reply, follow up and read their own
+	// tickets over MCP as they do on the web (1.3.0). The transport does not decide
+	// what a caller may do: the tools ask the capability table and the doors, with
+	// the viewer this chain built. Widening here without those checks would re-open
 	// GHSA-2x4f-j4jv-m2cm to a lesser degree.
 	//
-	// ActorLimit is innermost: after RequireMFA, so a session that has passed
-	// the password and owes a second factor never spends the account's budget.
+	// ActorLimit is next to innermost: after RequireMFA, so a session that has
+	// passed the password and owes a second factor never spends the account's
+	// budget. Provenance and BuildViewer are innermost, once the request is
+	// going to be served: requestActor hands the viewer and the provenance to the
+	// tools (with the door set to mcp).
 	chain := authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser)(
-		authmw.RequireMFA(authmw.ActorLimit(s.actorLimiter)(next)),
+		authmw.RequireMFA(authmw.ActorLimit(s.actorLimiter)(authmw.Provenance()(authmw.BuildViewer(s.buildViewer)(next)))),
 	)
 	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser)(chain)
 	chain = authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook())(chain)
@@ -149,7 +154,34 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	// ClientAddress is outermost, as in buildRouter: the address is decided
 	// once, before anything that might key on it.
 	return authmw.ClientAddress(s.cfg.TrustedProxies)(securityHeaders(s.cfg.BaseURL)(
-		chimw.RequestID(jsonRecoverer(requestLogger(s.origin.wrap(chain))))))
+		chimw.RequestID(jsonRecoverer(requestLogger(s.origin.wrap(s.mcpEnabled(chain)))))))
+}
+
+// mcpEnabled answers 404 to every MCP request while the mcp_enabled setting is
+// off, and runs next otherwise. It sits after the Origin guard and before the
+// authentication chain, so the answer does not depend on the credential: a
+// request that would have been refused (no credential, a half-signed-in
+// session, a key that is not one) is told the same thing as one that would
+// have been served, and learns nothing about whether its credential was good.
+// Turning the setting off revokes nothing; it only stops this surface answering.
+//
+// A setting that cannot be read is a fault (500), neither on nor off: an
+// outage must not switch MCP on for a help desk that turned it off, and must
+// not read as a decision to turn it off.
+func (s *Server) mcpEnabled(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		on, err := s.adminSvc.MCPEnabled(r.Context())
+		if err != nil {
+			slog.ErrorContext(r.Context(), "reading mcp_enabled failed", "error", err)
+			Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+			return
+		}
+		if !on {
+			Error(w, http.StatusNotFound, "not_found", "MCP is turned off on this help desk")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // OAuthClientLookup fetches an OAuth client by client ID, with the service user
@@ -811,6 +843,10 @@ func (s *Server) buildRouter() *chi.Mux {
 	// RequireMFA (the groups below choose their own), so ActorLimit itself skips
 	// a session that has not finished signing in.
 	r.Use(authmw.ActorLimit(s.actorLimiter))
+	// After the credentials too: stamps the context with the door and the
+	// credential, which the audit trail records with every entry the request
+	// writes. A group that is a door of its own (the guest router) re-stamps it.
+	r.Use(authmw.Provenance())
 
 	// An unknown path and a wrong method answer in the API's JSON envelope,
 	// not chi's plain-text "404 page not found" and empty 405. Set here, on the
@@ -851,7 +887,7 @@ func (s *Server) buildRouter() *chi.Mux {
 			Get("/tags", s.handleListActiveTags)
 		// Category/type/item listing. Active only for a guest or a
 		// reporting user; the whole tree for staff and administrators, per
-		// DESIGN.md's role table — see catalogueIsFullyVisible.
+		// DESIGN.md's role table — see the catalogue handlers.
 		//
 		// Open to anyone signed in, and to nobody else unless this instance
 		// takes guest submissions. It used to be open to everyone outright:
@@ -864,26 +900,28 @@ func (s *Server) buildRouter() *chi.Mux {
 		// The guest form needs it, which is why it cannot simply require a
 		// session; when guests are enabled, the operator has chosen to make
 		// this list public, and that is the same choice.
-		r.With(s.requireSignedInOrGuestsEnabled, s.catalogueScope).Group(func(r chi.Router) {
+		// The one group whose caller may have no credential, and there a nil actor
+		// is the guest form (buildCatalogueViewer).
+		r.With(s.requireSignedInOrGuestsEnabled, s.catalogueScope, authmw.BuildViewer(s.buildCatalogueViewer)).Group(func(r chi.Router) {
 			r.Get("/categories", s.handleListPublicCategories)
 			r.Get("/categories/{id}/types", s.handleListPublicTypes)
 			r.Get("/categories/{id}/types/{typeId}/items", s.handleListPublicItems)
 		})
 		// Statuses are needed by all authenticated users for display (ticket list, detail, dashboard).
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser), authmw.RequireMFA).
-			With(authmw.RequireResource(auth.ResourceTickets)).Get("/statuses", s.handleListStatuses)
+			With(authmw.RequireResource(auth.ResourceTickets), authmw.BuildViewer(s.buildViewer)).Get("/statuses", s.handleListStatuses)
 
 		// The dashboard's queue strip, needs-attention list and trend (#675),
 		// behind the same middleware as the ticket router: an API key or OAuth
 		// client needs tickets:read, as for GET /tickets.
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser), authmw.RequireMFA).
-			With(authmw.RequireResource(auth.ResourceTickets)).Get("/dashboard", s.handleGetDashboard)
+			With(authmw.RequireResource(auth.ResourceTickets), authmw.BuildViewer(s.buildViewer)).Get("/dashboard", s.handleGetDashboard)
 
 		// The KPI reports (#131): staff and administrators, numbers counted
 		// over what the caller can see (TicketVisibility), so a key or client
 		// needs tickets:read as for GET /tickets.
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff), authmw.RequireMFA).
-			With(authmw.RequireResource(auth.ResourceTickets)).
+			With(authmw.RequireResource(auth.ResourceTickets), authmw.BuildViewer(s.buildViewer)).
 			Get("/reports/kpi", s.handleGetKPI)
 
 		// Who work can be given to: id and display name, for staff and
@@ -919,127 +957,60 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// catalogueIsFullyVisible reports whether this caller sees the whole
-// category/type/item tree rather than only the active part of it.
+// The catalogue handlers: the Category > Type > Item tree, answered according to
+// who asked. One endpoint, not two for staff and for everyone else, because the
+// form used to ask /admin/categories for staff, staff got 403, the pickers fell
+// back to an empty list and a staff member could not file a ticket at all.
 //
-// DESIGN.md's "Ticket Submission by Role" table: a guest and a reporting user
-// get active categories and types only; staff and administrators get All.
-// Staff need the archived ones to read the classification of tickets already
-// filed under it, and to filter and report on it; the UI shows them greyed out.
-// They are NOT for picking: nobody, staff and administrators included, may newly
-// file or reclassify into an archived node (#421; the ticket service enforces it).
-//
-// The form used to ask a different endpoint for staff — /admin/categories —
-// which is wrapped in RequireRole(admin). Staff got 403, the query failed,
-// the picker fell back to an empty list, and a staff member could not file a
-// ticket at all: the category is required and there was nothing in it to
-// pick. The same 403 emptied the type and item pickers. So this is one
-// endpoint that answers according to who asked, not two endpoints where the
-// caller has to guess which one it may use.
-//
-// MFAPassed as well as the role: a session that has passed the password and
-// not the second factor is not yet staff for this purpose, and the archived
-// half of an operator's structure is not something to hand it.
-func catalogueIsFullyVisible(r *http.Request) bool {
-	a := authmw.GetActor(r)
-	return a != nil && a.MFAPassed && !a.MustChangePassword && (a.Role == user.RoleAdmin || a.Role == user.RoleStaff)
-}
+// Who asked is the request's viewer (buildCatalogueViewer, installed on this
+// group): its Levels are what they see of the tree below the category (#711)
+// and IsStaff whether the archived half is theirs too. DESIGN.md's "Ticket
+// Submission by Role" table: a guest and a reporting user get active categories
+// and types only; staff and administrators get all, because they need the
+// archived ones to read the classification of tickets already filed under it,
+// and to filter and report on it (the UI shows them greyed out). They are NOT
+// for picking: nobody, staff and administrators included, may newly file or
+// reclassify into an archived node (#421; the ticket service enforces it). A
+// session that has not finished MFA or owes a password change is not staff
+// here, and was refused before it got this far. The rules are catalogue.TreeFor,
+// TypesOf and ItemsOf: this file restates none of them.
 
-// handleListPublicCategories returns only active categories.
+// handleListPublicCategories returns the categories the caller may see.
 // Used by the ticket-creation form for regular users and guests.
-// No admin auth required — any authenticated user or guest can call this.
 func (s *Server) handleListPublicCategories(w http.ResponseWriter, r *http.Request) {
-	cats, err := s.categories.ListCategories(r.Context(), !catalogueIsFullyVisible(r))
+	v := authmw.GetViewer(r)
+	tree, err := catalogue.TreeFor(r.Context(), s.categories, v.Levels, v.IsStaff(),
+		catalogue.TreeOpts{IncludeInactive: true, Depth: catalogue.DepthCategories})
 	if err != nil {
 		handleError(w, err)
 		return
 	}
+	cats := make([]category.Category, len(tree))
+	for i, n := range tree {
+		cats[i] = n.Category
+	}
 	JSON(w, http.StatusOK, cats)
 }
 
-// categoryIsActive is false only for a category that exists and is archived. One
-// that does not exist reads as active: its list is empty anyway, and an unknown
-// id is not told apart from an empty one. Any other failure is returned, so the
-// caller answers 500 rather than serving children of a parent it could not check.
-func (s *Server) categoryIsActive(ctx context.Context, id uuid.UUID) (bool, error) {
-	c, err := s.categories.GetCategory(ctx, id)
-	if errors.Is(err, category.ErrNotFound) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return c.Active, nil
-}
-
-// levelsFor is what the caller of this request sees of the tree below the
-// category (#711): the one policy, catalogue.VisibleLevels, applied to who is
-// asking. A request with no actor is a guest. A session that has not finished
-// MFA or owes a password change is not staff here, as for the archived rows
-// (catalogueIsFullyVisible), and is a requester. Every surface that serves a
-// type or an item asks this or levelsOfActor and restates nothing.
-func (s *Server) levelsFor(r *http.Request) catalogue.Levels {
-	a := authmw.GetActor(r)
-	switch {
-	case a == nil:
-		return s.levelsOf(r.Context(), catalogue.Guest)
-	case catalogueIsFullyVisible(r):
-		return s.levelsOf(r.Context(), catalogue.Staff)
-	}
-	return s.levelsOf(r.Context(), catalogue.Requester)
-}
-
-// levelsOfActor is the same for a caller that is already an actor: an API key
-// or OAuth client carries its owner's role, so it sees what that person's
-// session sees. A nil actor is nobody (Unknown, which sees nothing below the
-// category), not a guest: the one place that means a guest is levelsFor, on the
-// public catalogue. Everything else, viewerJSON and MCP included, agrees.
-func (s *Server) levelsOfActor(ctx context.Context, a *authmw.Actor) catalogue.Levels {
-	if a == nil {
-		return s.levelsOf(ctx, catalogue.Unknown)
-	}
-	return s.levelsOf(ctx, catalogue.WhoOfRole(a.Role))
-}
-
+// levelsOf is the one wrapper over the #711 policy for the three places that
+// have no request viewer: GET /site (guest levels), the public guest create and
+// meView, which also answers PATCH /me/appearance and /me/email-preferences from
+// a group where no viewer is built. Everything else reads Viewer.Levels.
 func (s *Server) levelsOf(ctx context.Context, who catalogue.Who) catalogue.Levels {
 	return catalogue.VisibleLevels(ctx, s.adminSvc, who)
 }
 
-// VisibleLevels is which levels of the classification the actor may see: the one
-// policy, for the actor's role (mcp.Authorizer). A machine credential's role is
-// its owner's.
-func (s *Server) VisibleLevels(ctx context.Context, a *authmw.Actor) catalogue.Levels {
-	return s.levelsOfActor(ctx, a)
-}
-
-// handleListPublicTypes returns only active types for a category.
+// handleListPublicTypes returns the types of a category the caller may see.
 func (s *Server) handleListPublicTypes(w http.ResponseWriter, r *http.Request) {
 	catID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		Error(w, http.StatusBadRequest, "invalid_id", "invalid category id")
 		return
 	}
-	staff := catalogueIsFullyVisible(r)
+	v := authmw.GetViewer(r)
 	// A level the caller may not see is the empty answer of a category with no
 	// children (#711), so a refusal is not a different answer to learn from.
-	if !s.levelsFor(r).Types {
-		JSON(w, http.StatusOK, []category.Type{})
-		return
-	}
-	// Archiving does not cascade, so an archived category's types are still
-	// active. Anyone but staff is offered nothing under a retired parent.
-	if !staff {
-		active, err := s.categoryIsActive(r.Context(), catID)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		if !active {
-			JSON(w, http.StatusOK, []category.Type{})
-			return
-		}
-	}
-	types, err := s.categories.ListTypes(r.Context(), catID, !staff)
+	types, err := catalogue.TypesOf(r.Context(), s.categories, v.Levels, v.IsStaff(), catID)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -1047,43 +1018,17 @@ func (s *Server) handleListPublicTypes(w http.ResponseWriter, r *http.Request) {
 	JSON(w, http.StatusOK, types)
 }
 
-// handleListPublicItems returns only active items for a type.
+// handleListPublicItems returns the items of a type the caller may see. The
+// category in the path is not looked up (see the OpenAPI note): the type's own
+// category is the one that counts.
 func (s *Server) handleListPublicItems(w http.ResponseWriter, r *http.Request) {
 	typeID, err := uuid.Parse(chi.URLParam(r, "typeId"))
 	if err != nil {
 		Error(w, http.StatusBadRequest, "invalid_id", "invalid type id")
 		return
 	}
-	staff := catalogueIsFullyVisible(r)
-	if lv := s.levelsFor(r); !lv.Types || !lv.Items { // see handleListPublicTypes
-		JSON(w, http.StatusOK, []category.Item{})
-		return
-	}
-	if !staff {
-		// The category in the path is not looked up (see the OpenAPI note), so the
-		// type's own category is the one that counts.
-		tp, err := s.categories.GetType(r.Context(), typeID)
-		switch {
-		case errors.Is(err, category.ErrNotFound):
-			// No such type: the list below is empty.
-		case err != nil:
-			handleError(w, err)
-			return
-		default:
-			active := tp.Active
-			if active {
-				if active, err = s.categoryIsActive(r.Context(), tp.CategoryID); err != nil {
-					handleError(w, err)
-					return
-				}
-			}
-			if !active {
-				JSON(w, http.StatusOK, []category.Item{})
-				return
-			}
-		}
-	}
-	items, err := s.categories.ListItems(r.Context(), typeID, !staff)
+	v := authmw.GetViewer(r)
+	items, err := catalogue.ItemsOf(r.Context(), s.categories, v.Levels, v.IsStaff(), typeID)
 	if err != nil {
 		handleError(w, err)
 		return

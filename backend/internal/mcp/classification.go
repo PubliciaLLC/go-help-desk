@@ -1,7 +1,8 @@
 package mcp
 
 // Every tool is classified by whether its answer can contain a ticket. A tool
-// that can must send it through ticketResult (the requester allowed list), and
+// that can must send it through a door or shaped (the requester allowed list,
+// ticket.FilterForViewer), and
 // is driven as a requester by TestRequesterResponses_MCP in internal/server,
 // which takes its tool list from TicketTools. A new tool fails
 // TestEveryToolIsClassifiedForRequesterTicketFields until it is listed here.

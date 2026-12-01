@@ -478,8 +478,12 @@ func ValidateDisplayName(displayName string) (string, error) {
 	return name, nil
 }
 
-// ListAssignableStaff returns the people work can be given to.
-func (s *Service) ListAssignableStaff(ctx context.Context) ([]AssignableStaff, error) {
+// ListStaffNames is the staff directory, the one answer behind GET /staff: staff
+// and administrators (disabled ones too, flagged not Assignable, so a suspended
+// colleague keeps their name) and anyone who currently holds a ticket (a former
+// colleague now in the user role, flagged not Assignable). It names no other
+// requester, and no service account.
+func (s *Service) ListStaffNames(ctx context.Context) ([]AssignableStaff, error) {
 	return s.store.ListAssignableStaff(ctx)
 }
 
@@ -1385,6 +1389,15 @@ func (s *Service) LookupRequesters(ctx context.Context, q string) ([]User, error
 // alike, so the answer does not say which ids are real.
 func (s *Service) LookupRequesterByID(ctx context.Context, id uuid.UUID) (User, error) {
 	return s.store.LookupRequesterByID(ctx, id)
+}
+
+// LookupRequesterByEmail is LookupRequesterByID for a typed address: the
+// account a ticket filed for that address belongs to, ErrNotFound when the
+// address has none and when its account is deleted, disabled or a service
+// account, so a caller cannot tell which of those it was. A ticket filed on
+// behalf of such an address is filed as a guest's (H3.12).
+func (s *Service) LookupRequesterByEmail(ctx context.Context, email string) (User, error) {
+	return s.store.LookupRequesterByEmail(ctx, email)
 }
 
 // ListActiveAdmins returns every administrator who is neither disabled nor

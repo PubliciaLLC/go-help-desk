@@ -46,6 +46,7 @@ import { VerifyEmailPage } from '@/pages/VerifyEmailPage'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage'
 import { parseTicketSearch } from '@/lib/ticketSearch'
+import { parseAuditSearch, type AuditSearch } from '@/lib/auditSearch'
 import { kpiSearchFromRecord, kpiSearchToRecord } from '@/lib/kpi'
 
 async function requireAuth() {
@@ -301,6 +302,9 @@ const adminAuditRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin/audit',
   beforeLoad: requireAdmin,
+  // ?credential_id=<an API key's or an OAuth client's row id> opens the log
+  // filtered to what that credential did; the two credential pages link here.
+  validateSearch: (search: Record<string, unknown>): AuditSearch => parseAuditSearch(search),
   component: AdminAuditPage,
 })
 

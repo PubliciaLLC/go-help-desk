@@ -43,6 +43,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/webauthnstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
@@ -151,6 +152,14 @@ func runSLASweepTick(
 	}
 	res, err = sweep(ctx, now)
 	return true, res, err
+}
+
+// schedulerContext is the context every scheduled job runs under: ctx, made
+// cancellable, and stamped once with the door "system" so the audit entries the
+// jobs write say so. ctx itself is not stamped: a write that nobody gave a door
+// to stays NULL in the trail and is never mistaken for the scheduler's.
+func schedulerContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(audit.WithProvenance(ctx, audit.Provenance{Via: audit.ViaSystem}))
 }
 
 // autoCloseBatch is the page size for the auto-close sweep. Resolved tickets
@@ -503,13 +512,12 @@ func run() error {
 	}
 
 	// ── MCP server (mounted under /mcp) ───────────────────────────────────────
-	// srv supplies the visibility rule: MCP applies the same authority model as
-	// the REST API rather than a second copy of it.
-	// The last srv is the routing rule, the same one REST uses (Server.Routing).
-	mcpSrv := mcp.New(ticketSvc, adminSvc.TicketPrefix, srv, categorySvc, srv, srv).
-		WithReopenWindowDays(adminSvc.ReopenWindowDays).
-		WithCustomFields(customFieldSvc).
-		WithSLAEnabled(adminSvc.SLAEnabled)
+	// srv supplies the doors (create, reply, follow-up, list, view): the tools
+	// call the functions REST's handlers call, so MCP applies the same rules as the
+	// REST API rather than a second copy of them. The prefix, on-behalf and
+	// routing arguments are the doors' now and are not passed.
+	mcpSrv := mcp.New(ticketSvc, srv, categorySvc).
+		WithCustomFields(customFieldSvc)
 
 	mux := http.NewServeMux()
 	// Wrapped, never bare: Handler() authenticates nothing on its own, and this
@@ -532,7 +540,7 @@ func run() error {
 	// Without it the table grows by one row per login forever, and the OIDC
 	// login redirect writes a row per cookieless hit before anyone has
 	// authenticated at all.
-	sweepCtx, stopSweep := context.WithCancel(ctx)
+	sweepCtx, stopSweep := schedulerContext(ctx)
 	defer stopSweep()
 
 	// The outbox worker. Only the email channel carries guest links, so only

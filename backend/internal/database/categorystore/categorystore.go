@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 )
@@ -100,7 +101,9 @@ func (s *Store) UpdateCategory(ctx context.Context, c category.Category) error {
 //
 // actorID is who deleted it, for the audit entries the delete writes for each
 // custom field attachment it takes with it (queries/categories.sql); nil when
-// there is none.
+// there is none. Those entries take their provenance from ctx, as auditstore's
+// do: the statement writes them itself, so it is the one audit insert that does
+// not go through auditstore.Store.Create.
 func (s *Store) DeleteCategory(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
 	tickets, err := s.q.CountTicketsByCategory(ctx, id)
 	if err != nil {
@@ -113,7 +116,8 @@ func (s *Store) DeleteCategory(ctx context.Context, id uuid.UUID, actorID *uuid.
 	if tickets > 0 || records > 0 {
 		return fmt.Errorf("%w: it is used by %d ticket(s) and %d SLA record(s)", category.ErrCategoryInUse, tickets, records)
 	}
-	n, err := s.q.DeleteCategory(ctx, dbgen.DeleteCategoryParams{ID: id, ActorID: database.NullUUID(actorID)})
+	via, kind, cid := auditstore.ProvenanceFromContext(ctx)
+	n, err := s.q.DeleteCategory(ctx, dbgen.DeleteCategoryParams{ID: id, ActorID: database.NullUUID(actorID), Via: via, CredentialKind: kind, CredentialID: cid})
 	if err != nil {
 		if isForeignKeyViolation(err) {
 			return fmt.Errorf("%w: %s was attached to it while it was being deleted", category.ErrCategoryInUse, blocker(err))
@@ -185,7 +189,8 @@ func (s *Store) DeleteType(ctx context.Context, id uuid.UUID, actorID *uuid.UUID
 	if tickets > 0 {
 		return fmt.Errorf("%w: it is used by %d ticket(s)", category.ErrTypeInUse, tickets)
 	}
-	n, err := s.q.DeleteType(ctx, dbgen.DeleteTypeParams{ID: id, ActorID: database.NullUUID(actorID)})
+	via, kind, cid := auditstore.ProvenanceFromContext(ctx)
+	n, err := s.q.DeleteType(ctx, dbgen.DeleteTypeParams{ID: id, ActorID: database.NullUUID(actorID), Via: via, CredentialKind: kind, CredentialID: cid})
 	if err != nil {
 		if isForeignKeyViolation(err) {
 			return fmt.Errorf("%w: %s was attached to it while it was being deleted", category.ErrTypeInUse, blocker(err))
@@ -255,7 +260,8 @@ func (s *Store) DeleteItem(ctx context.Context, id uuid.UUID, actorID *uuid.UUID
 	if tickets > 0 {
 		return fmt.Errorf("%w: it is used by %d ticket(s)", category.ErrItemInUse, tickets)
 	}
-	n, err := s.q.DeleteItem(ctx, dbgen.DeleteItemParams{ID: id, ActorID: database.NullUUID(actorID)})
+	via, kind, cid := auditstore.ProvenanceFromContext(ctx)
+	n, err := s.q.DeleteItem(ctx, dbgen.DeleteItemParams{ID: id, ActorID: database.NullUUID(actorID), Via: via, CredentialKind: kind, CredentialID: cid})
 	if err != nil {
 		if isForeignKeyViolation(err) {
 			return fmt.Errorf("%w: %s was attached to it while it was being deleted", category.ErrItemInUse, blocker(err))

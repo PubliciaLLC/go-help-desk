@@ -19,7 +19,7 @@ func TestAddLink_SelfLinkRefused(t *testing.T) {
 	source := h.seedOpen()
 	agent := uuid.New()
 
-	err := h.svc.AddLink(context.Background(), source.ID, source.ID, ticket.LinkRelatedTo,
+	err := addLinkAs(h.svc, context.Background(), source.ID, source.ID, ticket.LinkRelatedTo,
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 
 	require.Error(t, err)
@@ -36,7 +36,7 @@ func TestAddLink_InvalidLinkType(t *testing.T) {
 	agent := uuid.New()
 
 	// Try to create a link with an invalid link type
-	err := h.svc.AddLink(context.Background(), source.ID, target.ID, ticket.LinkType("invalid_type"),
+	err := addLinkAs(h.svc, context.Background(), source.ID, target.ID, ticket.LinkType("invalid_type"),
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 
 	require.Error(t, err)
@@ -54,12 +54,12 @@ func TestAddLink_DuplicateLink(t *testing.T) {
 	agent := uuid.New()
 
 	// Create the link the first time
-	err := h.svc.AddLink(context.Background(), source.ID, target.ID, ticket.LinkRelatedTo,
+	err := addLinkAs(h.svc, context.Background(), source.ID, target.ID, ticket.LinkRelatedTo,
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 	require.NoError(t, err)
 
 	// Try to create the same link again
-	err = h.svc.AddLink(context.Background(), source.ID, target.ID, ticket.LinkRelatedTo,
+	err = addLinkAs(h.svc, context.Background(), source.ID, target.ID, ticket.LinkRelatedTo,
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 
 	require.Error(t, err)
@@ -92,7 +92,7 @@ func TestAddLink_ValidTypes(t *testing.T) {
 			source := h.seedOpen()
 			target := h.seedOpen()
 
-			err := h.svc.AddLink(context.Background(), source.ID, target.ID, tt.linkType,
+			err := addLinkAs(h.svc, context.Background(), source.ID, target.ID, tt.linkType,
 				ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 			require.NoError(t, err)
 

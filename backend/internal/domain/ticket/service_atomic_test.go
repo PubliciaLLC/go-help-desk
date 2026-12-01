@@ -188,7 +188,7 @@ func TestOperations_CommitOnce(t *testing.T) {
 			run: func(h *harness) error {
 				source := h.seedOpen()
 				target := h.seedOpen()
-				_, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, "custom notes",
+				_, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, "custom notes",
 					ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 				return err
 			},
@@ -227,7 +227,7 @@ func TestResolveAsDuplicate_CreatesLinkAndResolvesTicket(t *testing.T) {
 	target := h.seedOpen()
 	agent := uuid.New()
 
-	result, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, "duplicate of this",
+	result, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, "duplicate of this",
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 
 	require.NoError(t, err)
@@ -277,7 +277,7 @@ func TestResolveAsDuplicate_DefaultsTheNotes(t *testing.T) {
 			target := h.seedOpen()
 			agent := uuid.New()
 
-			result, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, tc.notes,
+			result, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, tc.notes,
 				ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 
 			require.NoError(t, err)
@@ -293,7 +293,7 @@ func TestResolveAsDuplicate_UserMayNotResolve(t *testing.T) {
 	target := h.seedOpen()
 	userID := uuid.New()
 
-	_, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, "dup",
+	_, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, "dup",
 		ticket.Actor{UserID: &userID, Role: user.RoleUser})
 
 	require.ErrorIs(t, err, ticket.ErrForbidden)
@@ -311,7 +311,7 @@ func TestResolveAsDuplicate_AuditFailureRollsBackTheLink(t *testing.T) {
 	agent := uuid.New()
 	h.auditStore.err = errStoreDown
 
-	_, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, "dup",
+	_, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, "dup",
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 
 	require.Error(t, err)
@@ -331,7 +331,7 @@ func TestResolveAsDuplicate_SelfLinkRefused(t *testing.T) {
 	source := h.seedOpen()
 	agent := uuid.New()
 
-	_, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, source.ID, "dup",
+	_, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, source.ID, "dup",
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 
 	require.Error(t, err)
@@ -354,9 +354,9 @@ func TestResolveAsDuplicate_AlreadyLinkedIsSatisfiedNotConflict(t *testing.T) {
 	staff := ticket.Actor{UserID: &agent, Role: user.RoleStaff}
 
 	// Staff already linked the two tickets without resolving.
-	require.NoError(t, h.svc.AddLink(context.Background(), source.ID, target.ID, ticket.LinkDuplicateOf, staff))
+	require.NoError(t, addLinkAs(h.svc, context.Background(), source.ID, target.ID, ticket.LinkDuplicateOf, staff))
 
-	result, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, "resolved on second pass", staff)
+	result, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, "resolved on second pass", staff)
 
 	require.NoError(t, err, "an already-existing identical link must not abort the resolve")
 	require.Equal(t, h.resolvedStatus.ID, result.StatusID)
@@ -392,9 +392,9 @@ func TestResolveAsDuplicate_ReResolvePreservesOriginalSLAInstant(t *testing.T) {
 	agent := uuid.New()
 	staff := ticket.Actor{UserID: &agent, Role: user.RoleStaff}
 
-	require.NoError(t, h.svc.AddLink(context.Background(), source.ID, target.ID, ticket.LinkDuplicateOf, staff))
+	require.NoError(t, addLinkAs(h.svc, context.Background(), source.ID, target.ID, ticket.LinkDuplicateOf, staff))
 
-	_, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID,
+	_, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID,
 		"resolved again, different notes", staff)
 	require.NoError(t, err)
 
@@ -414,9 +414,9 @@ func TestResolveAsDuplicate_SamePairDifferentTypeIsUnaffected(t *testing.T) {
 	agent := uuid.New()
 	staff := ticket.Actor{UserID: &agent, Role: user.RoleStaff}
 
-	require.NoError(t, h.svc.AddLink(context.Background(), source.ID, target.ID, ticket.LinkRelatedTo, staff))
+	require.NoError(t, addLinkAs(h.svc, context.Background(), source.ID, target.ID, ticket.LinkRelatedTo, staff))
 
-	result, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, "actually a duplicate", staff)
+	result, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, "actually a duplicate", staff)
 	require.NoError(t, err)
 	require.Equal(t, h.resolvedStatus.ID, result.StatusID)
 

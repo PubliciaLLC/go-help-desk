@@ -121,6 +121,7 @@ type harness struct {
 	authStore       *authstore.Store
 	auditStore      *auditstore.Store
 	tx              *sql.Tx             // the harness transaction, for SQL the generated queries do not offer
+	rec             *recorder           // every statement the stores send, nil for a committed harness
 	q               *dbgen.Queries      // raw queries on the test transaction, for fixtures the stores won't build
 	dispatcher      *sendTimeDispatcher // see newHarnessWith
 	attachDir       string              // where uploads land, so a test can check the disk
@@ -226,11 +227,16 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		// entry in a transaction of its own; the harness transaction is the
 		// transaction otherwise.
 		adminDB *sql.DB
+		rec     *recorder
 	)
 	if committed {
 		q, adminDB = db.Queries, db.SQL
 	} else {
-		q, tx, rollback = testutil.TxQueriesTx(t, db)
+		_, tx, rollback = testutil.TxQueriesTx(t, db)
+		// Every store sits on the recorder, so a test can count what one request
+		// costs across all of them (h.rec). It forwards each statement unchanged.
+		rec = &recorder{DBTX: tx}
+		q = dbgen.New(rec)
 	}
 
 	ctx := context.Background()
@@ -504,6 +510,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		srv:             srv,
 		q:               q,
 		tx:              tx,
+		rec:             rec,
 		slaSvc:          slaPolicySvc,
 		apiKey:          rawToken,
 		adminKey:        adminRawToken,

@@ -230,7 +230,7 @@ func TestDeleteOption_ConcurrentValueWriteIsSerialised(t *testing.T) {
 
 		wrote := make(chan error, 1)
 		go func() {
-			wrote <- f.svc.SetValues(context.Background(), f.ticketID, map[uuid.UUID]string{sel.ID: "HP"})
+			wrote <- f.svc.WriteValues(context.Background(), f.ticketID, map[uuid.UUID]string{sel.ID: "HP"})
 		}()
 		require.True(t, stillWaiting(wrote), "a value write ran while the delete held the definition")
 
@@ -249,7 +249,7 @@ func TestDeleteOption_ConcurrentValueWriteIsSerialised(t *testing.T) {
 			sel := f.field("Raced "+uuid.NewString()[:8], customfield.FieldTypeSelect, "keep", "X")
 			setDone, delDone := make(chan error, 1), make(chan error, 1)
 			go func() {
-				setDone <- f.svc.SetValues(context.Background(), f.ticketID, map[uuid.UUID]string{sel.ID: "X"})
+				setDone <- f.svc.WriteValues(context.Background(), f.ticketID, map[uuid.UUID]string{sel.ID: "X"})
 			}()
 			go func() {
 				_, err := f.svc.PatchFieldDef(context.Background(), sel.ID, customfield.FieldDefPatch{Options: []string{"keep"}}, nil)
@@ -313,7 +313,7 @@ func TestTypeLock_ConcurrentValueWriteIsSerialised(t *testing.T) {
 
 		wrote := make(chan error, 1)
 		go func() {
-			wrote <- f.svc.SetValues(context.Background(), f.ticketID, map[uuid.UUID]string{def.ID: "not a number"})
+			wrote <- f.svc.WriteValues(context.Background(), f.ticketID, map[uuid.UUID]string{def.ID: "not a number"})
 		}()
 		require.True(t, stillWaiting(wrote))
 
@@ -358,7 +358,7 @@ func TestDeactivate_ConcurrentValueWriteIsSerialised(t *testing.T) {
 
 		wrote := make(chan error, 1)
 		go func() {
-			wrote <- f.svc.SetValues(context.Background(), f.ticketID, map[uuid.UUID]string{def.ID: "SN-2"})
+			wrote <- f.svc.WriteValues(context.Background(), f.ticketID, map[uuid.UUID]string{def.ID: "SN-2"})
 		}()
 		require.True(t, stillWaiting(wrote))
 
@@ -463,7 +463,7 @@ func TestSetCreationValues_AFailedWriteStoresNothing(t *testing.T) {
 		FOR EACH ROW EXECUTE FUNCTION refuse_boom();`)
 	require.NoError(t, err)
 
-	warnings, err := f.svc.SetCreationValues(ctx, f.ticketID, catID, nil, nil, map[string]string{
+	warnings, err := f.svc.SetCreationValues(ctx, staffViewer, f.ticketID, catID, nil, nil, map[string]string{
 		first.ID.String(): "7", last.ID.String(): "boom",
 	})
 	require.Error(t, err, "the failure is returned for the caller to log")
@@ -476,7 +476,7 @@ func TestSetCreationValues_AFailedWriteStoresNothing(t *testing.T) {
 	require.Zero(t, n, "the valid entry must not be stored when another failed")
 
 	// And the same entries without the failure are stored together.
-	warnings, err = f.svc.SetCreationValues(ctx, f.ticketID, catID, nil, nil, map[string]string{
+	warnings, err = f.svc.SetCreationValues(ctx, staffViewer, f.ticketID, catID, nil, nil, map[string]string{
 		first.ID.String(): "7", last.ID.String(): "fine",
 	})
 	require.NoError(t, err)

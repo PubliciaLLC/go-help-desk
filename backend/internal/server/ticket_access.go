@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -13,8 +12,23 @@ import (
 )
 
 // ticketIDKey is the request-context key under which requireTicketAccess
-// leaves the UUID of the ticket it resolved.
-type ticketIDKey struct{}
+// leaves the UUID of the ticket it resolved, and ticketKey the ticket itself.
+type (
+	ticketIDKey struct{}
+	ticketKey   struct{}
+)
+
+// ticketFrom is the ticket a /tickets/{id} request is about, as requireTicketAccess
+// resolved and authorised it: the row as read at the start of the request.
+// Like ticketIDFrom it is only valid behind requireTicketAccess and panics
+// anywhere else. A handler that changes the ticket reads it again.
+func ticketFrom(r *http.Request) ticket.Ticket {
+	t, ok := r.Context().Value(ticketKey{}).(ticket.Ticket)
+	if !ok {
+		panic("ticketFrom: route is not behind requireTicketAccess")
+	}
+	return t
+}
 
 // ticketIDFrom is the ticket a /tickets/{id} request is about, as resolved by
 // requireTicketAccess from either spelling of {id}.
@@ -51,21 +65,11 @@ func (s *Server) requireTicketAccess(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := chi.URLParam(r, "id")
 
-		// Both forms, matching what GET /{id} has always accepted. Resolving
-		// here rather than per handler also means the tracking-number path is
-		// access-checked, which it was not everywhere before.
-		var (
-			t          ticket.Ticket
-			err        error
-			identifier string
-		)
-		if uid, parseErr := uuid.Parse(raw); parseErr == nil {
-			identifier = uid.String()
-			t, err = s.tickets.GetByID(r.Context(), uid)
-		} else {
-			identifier = strings.ToUpper(raw)
-			t, err = s.tickets.GetByTrackingNumber(r.Context(), ticket.TrackingNumber(identifier))
-		}
+		// Both forms, in any case: ByIdentifier is the one place that knows how
+		// a ticket is named (the same as MCP's tools). Resolving here rather than
+		// per handler also means the tracking-number path is access-checked,
+		// which it was not everywhere before.
+		t, err := s.tickets.ByIdentifier(r.Context(), raw)
 		if err != nil {
 			handleError(w, err)
 			return
@@ -77,11 +81,12 @@ func (s *Server) requireTicketAccess(next http.Handler) http.Handler {
 			return
 		}
 		if !ok {
-			ticketNotFound(w, identifier)
+			ticketNotFound(w, ticket.CanonicalIdentifier(raw))
 			return
 		}
 
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ticketIDKey{}, t.ID)))
+		ctx := context.WithValue(r.Context(), ticketIDKey{}, t.ID)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, ticketKey{}, t)))
 	})
 }
 

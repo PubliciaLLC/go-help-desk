@@ -22,23 +22,33 @@ func TestMCP_ClosedIsReadOnlyForRequestersAndTerminalForEveryone(t *testing.T) {
 	newStatus := statusIDNamed(t, h, ticket.StatusNameNew).String()
 	id := tk.ID.String()
 
-	t.Run("a reporting user can write nothing, on their own closed ticket", func(t *testing.T) {
-		c := openMCP(t, h, h.asRequester)
-		defer c.closeBody()
-		for tool, args := range map[string]map[string]any{
-			"add_reply":            {"ticket_id": id, "body": "still broken"},
-			"update_ticket_status": {"ticket_id": id, "status_id": newStatus},
-			"assign_ticket":        {"ticket_id": id, "assignee_user_id": h.staffID.String()},
-			"create_follow_up":     {"ticket_id": id},
+	// 1.3.0 (F1): a requester may use add_reply and create_follow_up over MCP, as
+	// they may on the web. On their own closed ticket the reply is still refused,
+	// by the ticket's state; moving or assigning is the capability table's refusal;
+	// the follow-up is the way forward and is allowed (once).
+	t.Run("a reporting user can change nothing on their own closed ticket, and may follow it up", func(t *testing.T) {
+		mcpc := openMCP(t, h, h.asRequester)
+		defer mcpc.closeBody()
+		for tool, c := range map[string]struct {
+			args map[string]any
+			want string
+		}{
+			"add_reply":            {map[string]any{"ticket_id": id, "body": "still broken"}, "ticket is closed"},
+			"update_ticket_status": {map[string]any{"ticket_id": id, "status_id": newStatus}, "permission"},
+			"assign_ticket":        {map[string]any{"ticket_id": id, "assignee_user_id": h.staffID.String()}, "permission"},
 		} {
-			got := c.call(t, tool, args)
+			want := c.want
+			got := mcpc.call(t, tool, c.args)
 			require.Contains(t, got, `"isError":true`, "%s: %s", tool, got)
-			require.Contains(t, got, "staff", "%s must say a staff account is needed: %s", tool, got)
+			require.Contains(t, got, want, "%s: %s", tool, got)
 		}
 		require.Equal(t, ticket.StatusNameClosed, statusOf(t, h, tk.ID))
 		replies, err := h.ticketSvc.ListReplies(context.Background(), tk.ID)
 		require.NoError(t, err)
 		require.Empty(t, replies)
+
+		got := mcpc.call(t, "create_follow_up", map[string]any{"ticket_id": id})
+		require.NotContains(t, got, `"isError":true`, got)
 	})
 
 	for who, key := range map[string]string{"staff": h.apiKey, "admin": h.adminKey} {

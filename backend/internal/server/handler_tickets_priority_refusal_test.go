@@ -45,11 +45,12 @@ func TestUpdateTicket_ReporterPriorityRequestChangesNothing_HTTP(t *testing.T) {
 		{"clear_assignee and priority", map[string]any{"clear_assignee": true, "priority": "critical"}, http.StatusForbidden},
 		{"category and priority", map[string]any{"category_id": otherCat.ID, "priority": "critical"}, http.StatusForbidden},
 		{"priority alone", map[string]any{"priority": "critical"}, http.StatusForbidden},
-		// A value that is not a priority is a malformed request: 400 is
-		// decided before the role check, as the invalid-priority check
-		// sits ahead of every role check in handleUpdateTicket.
-		{"invalid priority alone", map[string]any{"priority": "urgent"}, http.StatusBadRequest},
-		{"status and invalid priority", map[string]any{"status_id": inProgress.ID, "priority": "urgent"}, http.StatusBadRequest},
+		// What a refusal says does not depend on what was sent (H3.10): a
+		// requester is refused as a requester before the value is judged, so a
+		// value that is not a priority is 403 for them, not 400. (Staff are
+		// told it is not a priority: TestPatch_RequesterIsRefusedBeforeAnythingIsValidated.)
+		{"invalid priority alone", map[string]any{"priority": "urgent"}, http.StatusForbidden},
+		{"status and invalid priority", map[string]any{"status_id": inProgress.ID, "priority": "urgent"}, http.StatusForbidden},
 	}
 	for _, tc := range cases {
 		t.Run("reporter: "+tc.name, func(t *testing.T) {

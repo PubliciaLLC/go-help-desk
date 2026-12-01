@@ -35,7 +35,7 @@ type streamConn struct {
 
 func serveMCP(t *testing.T, h *harness) string {
 	t.Helper()
-	mcpSrv := mcp.New(h.ticketSvc, func(context.Context) string { return "GHD" }, h.srv, h.categorySvc, h.srv, h.srv)
+	mcpSrv := mcp.New(h.ticketSvc, h.srv, h.categorySvc)
 	ts := httptest.NewServer(h.srv.ProtectMCP(mcpSrv.Handler()))
 	t.Cleanup(ts.Close)
 	return ts.URL
@@ -134,7 +134,17 @@ func toolText(t *testing.T, payload string) string {
 	}
 	require.NoError(t, json.Unmarshal([]byte(payload), &out), "payload: %s", payload)
 	require.NotEmpty(t, out.Result.Content, "payload: %s", payload)
-	return out.Result.Content[0].Text
+	return unwrapIfJSON(t, out.Result.Content[0].Text)
+}
+
+// unwrapIfJSON is an answer with its untrusted_text markers taken off; a refusal's
+// sentence is not JSON and is returned as it is.
+func unwrapIfJSON(t *testing.T, text string) string {
+	t.Helper()
+	if isJSON(text) {
+		return unwrapUntrusted(t, text)
+	}
+	return text
 }
 
 func TestMCPStreamable_InitializeListAndCall(t *testing.T) {
@@ -262,13 +272,20 @@ func TestMCPStreamable_MFAPendingSessionRefused(t *testing.T) {
 	})
 }
 
-func TestMCPStreamable_ReportingUserCannotWrite(t *testing.T) {
+// A reporting user files their own tickets over MCP (1.3.0: it was refused as
+// "this tool requires a staff or administrator account"), and is still refused
+// the writes that are staff's.
+func TestMCPStreamable_ReportingUserCanFileButNotAssign(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	c := openStream(t, h, h.asRequester)
 
 	reply := c.call(t, "create_ticket", map[string]any{"subject": "x", "category_id": h.catID.String()})
-	require.Equal(t, "this tool requires a staff or administrator account", toolText(t, reply))
+	var filed ticket.Ticket
+	require.NoError(t, json.Unmarshal([]byte(toolText(t, reply)), &filed), reply)
+	require.Equal(t, "x", filed.Subject)
+	reply = c.call(t, "assign_ticket", map[string]any{"ticket_id": filed.ID.String(), "assignee_user_id": h.staffID.String()})
+	require.Equal(t, "you do not have permission to perform this action", toolText(t, reply))
 
 	reply = c.call(t, "list_tickets", map[string]any{})
 	var res struct {
@@ -302,8 +319,12 @@ func TestMCPStreamable_ActorIsTakenFromEachRequest(t *testing.T) {
 	reporting := as(h.asRequester)
 	// A well-formed session id, as a client that was handed one would send.
 	reporting.header.Set("Mcp-Session-Id", "mcp-session-"+uuid.New().String())
-	require.Equal(t, "this tool requires a staff or administrator account",
-		toolText(t, reporting.call(t, "create_ticket", args)))
+	var own ticket.Ticket
+	require.NoError(t, json.Unmarshal([]byte(toolText(t, reporting.call(t, "create_ticket", args))), &own))
+	stored, err := h.ticketSvc.GetByID(context.Background(), own.ID)
+	require.NoError(t, err, "a requester is not sent the reporter, so it is read from the store")
+	require.NotNil(t, stored.ReporterUserID)
+	require.Equal(t, h.userID, *stored.ReporterUserID, "the requester's own ticket, not the admin's who initialized")
 
 	staff := as(h.apiKey)
 	staff.header.Set("Mcp-Session-Id", reporting.header.Get("Mcp-Session-Id"))

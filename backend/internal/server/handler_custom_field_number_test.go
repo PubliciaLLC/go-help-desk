@@ -100,7 +100,7 @@ func TestCreateTicket_NotANumberWarning(t *testing.T) {
 
 	code, got, raw := h.createWith(t, h.do, map[string]string{f.number.ID.String(): "abc", f.other.ID.String(): "SN-1"})
 	require.Equal(t, http.StatusCreated, code, string(raw))
-	require.Equal(t, []customfield.Warning{{FieldID: f.number.ID.String(), Reason: customfield.ReasonNotANumber}}, got.Warnings)
+	require.Equal(t, []customfield.Warning{{Field: customFieldsMember, FieldID: f.number.ID.String(), Reason: customfield.ReasonNotANumber}}, got.Warnings)
 	require.Equal(t, map[string]string{f.other.ID.String(): "SN-1"}, h.storedValues(t, got.ID))
 
 	code, got, raw = h.createWith(t, h.do, map[string]string{f.number.ID.String(): " 2.50 "})

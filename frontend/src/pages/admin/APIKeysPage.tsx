@@ -14,6 +14,8 @@ import { useAuthStore } from '@/store/auth'
 import { ExpiryCell } from '@/components/admin/ExpiryCell'
 import { TokenBanner } from '@/components/admin/TokenBanner'
 import { KeyLimits } from '@/components/admin/KeyLimits'
+import { Link } from '@tanstack/react-router'
+import { useLinkedRow } from '@/hooks/useLinkedRow'
 import { PlusIcon, KeyIcon } from 'lucide-react'
 import type { AdminUser, APIKey } from '@/api/types'
 
@@ -104,6 +106,8 @@ export function APIKeysPage() {
     queryKey: ['admin', 'api-keys'],
     queryFn: listAPIKeys,
   })
+  // An audit entry's chip links here with the key's row in the address.
+  const linked = useLinkedRow(!isLoading)
 
   // Served by the API rather than hard-coded here, so the picker cannot offer a
   // scope the server does not enforce, or omit one it does.
@@ -222,7 +226,13 @@ export function APIKeysPage() {
               </thead>
               <tbody className="divide-y">
                 {keys.map((k) => (
-                  <tr key={k.id} className="hover:bg-subtle">
+                  // id: the anchor an audit entry's credential chip links to; the hook
+                  // finds it once the rows are here and marks it.
+                  <tr
+                    key={k.id} id={`key-${k.id}`}
+                    data-linked={linked === `key-${k.id}` ? 'true' : undefined}
+                    className="hover:bg-subtle data-[linked=true]:bg-info-soft"
+                  >
                     <td className="px-4 py-3 font-medium text-fg">
                       <span className="flex items-center gap-2">
                         <KeyIcon className="h-3.5 w-3.5 text-fg-faint shrink-0" />
@@ -256,7 +266,14 @@ export function APIKeysPage() {
                     <td className="px-4 py-3 text-fg-faint">
                       <ExpiryCell expiresAt={k.expires_at} beyondLimit={k.beyond_limit} />
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <Link
+                        to="/admin/audit"
+                        search={{ credential_id: k.id }}
+                        className="mr-3 text-sm text-link hover:underline"
+                      >
+                        What this key did
+                      </Link>
                       <Button
                         size="sm"
                         variant="outline"

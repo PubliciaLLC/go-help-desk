@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/dashboard"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -45,7 +45,7 @@ type dashboardResponse struct {
 // GET /tickets uses (TicketVisibility, ResolveQueue, the list's own WHERE), so
 // there is no second rule for who may see what.
 func (s *Server) handleGetDashboard(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
+	v := authmw.GetViewer(r)
 	ctx := r.Context()
 
 	tz, err := parseTZ(r)
@@ -58,19 +58,23 @@ func (s *Server) handleGetDashboard(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
 	}
 
-	vis, err := s.TicketVisibility(ctx, a)
-	if err != nil {
-		fail(err)
+	// The viewer says whose dashboard this is. An account kind with no id (the
+	// zero viewer a route that built none would hold) has none: refused, not
+	// answered as somebody with less.
+	act, ok := ticket.ActorOf(v)
+	if !ok {
+		Error(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	staff := a.Role == user.RoleStaff || a.Role == user.RoleAdmin
+	vis := ticket.TicketVisibility(v)
+	staff := v.IsStaff()
 	now := time.Now()
 	var resp dashboardResponse
 
 	// The trend is asked first so a zone Postgres does not know is refused
 	// before any other work is done.
 	if staff {
-		days, err := s.tickets.VolumeByDay(ctx, ticket.Filter{ActorID: a.UserID, Visibility: vis}, tz, now)
+		days, err := s.tickets.VolumeByDay(ctx, ticket.Filter{ActorID: v.UserID, Visibility: vis}, tz, now)
 		if errors.Is(err, ticket.ErrUnknownTimeZone) {
 			Error(w, http.StatusBadRequest, "bad_request", "unknown time zone")
 			return
@@ -89,19 +93,19 @@ func (s *Server) handleGetDashboard(w http.ResponseWriter, r *http.Request) {
 		slog.WarnContext(ctx, "reading SLA enabled setting failed; leaving SLA out of the dashboard", "error", err)
 		slaOn = false
 	}
-	availableOK := s.AvailableQueueAllowed(ctx, a)
+	availableOK := s.availableQueueOpen(ctx, v)
 
 	resp.Queues = []dashboardQueue{}
-	for _, c := range dashboard.Cells(a.Role, slaOn) {
+	for _, c := range dashboard.Cells(act.Role, slaOn) {
 		f := c.Filter
-		f.ActorID = a.UserID
+		f.ActorID = v.UserID
 		f.Visibility = vis
-		f.IncludeInternal = ticket.IncludeInternalFor(a.Role)
-		if err := f.AllowedFor(a.Role, canSearchRequesters(a)); err != nil {
+		f.IncludeInternal = v.IsStaff()
+		if err := f.AllowedForViewer(v); err != nil {
 			fail(err)
 			return
 		}
-		if f.Queue, err = ticket.ResolveQueue(c.Scope, f, a.Role, availableOK); err != nil {
+		if f.Queue, err = ticket.ResolveQueue(c.Scope, f, v, availableOK); err != nil {
 			fail(err)
 			return
 		}
@@ -114,7 +118,7 @@ func (s *Server) handleGetDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if staff {
-		if resp.Attention, err = s.dashboardAttention(r, a, vis, slaOn, availableOK, now); err != nil {
+		if resp.Attention, err = s.dashboardAttention(r, v, slaOn, availableOK, now); err != nil {
 			fail(err)
 			return
 		}
@@ -125,8 +129,12 @@ func (s *Server) handleGetDashboard(w http.ResponseWriter, r *http.Request) {
 // dashboardAttention is the needs-attention list: up to dashboard.AttentionLimit
 // open tickets the caller can see, by reason in the order breached, at risk,
 // unassigned, reopened.
-func (s *Server) dashboardAttention(r *http.Request, a *authmw.Actor, vis ticket.Visibility, slaOn, availableOK bool, now time.Time) ([]dashboardAttention, error) {
+func (s *Server) dashboardAttention(r *http.Request, v viewer.Viewer, slaOn, availableOK bool, now time.Time) ([]dashboardAttention, error) {
 	ctx := r.Context()
+	// The caller is staff or an administrator here, so there is an account.
+	if _, ok := ticket.ActorOf(v); !ok {
+		return nil, errors.New("dashboard attention: viewer has no account")
+	}
 
 	statuses, err := s.tickets.ListStatuses(ctx)
 	if err != nil {
@@ -144,10 +152,10 @@ func (s *Server) dashboardAttention(r *http.Request, a *authmw.Actor, vis ticket
 	}
 
 	base := ticket.Filter{
-		ActorID:         a.UserID,
-		Visibility:      vis,
+		ActorID:         v.UserID,
+		Visibility:      ticket.TicketVisibility(v),
 		StatusIDs:       open,
-		IncludeInternal: ticket.IncludeInternalFor(a.Role),
+		IncludeInternal: v.IsStaff(),
 		Limit:           dashboard.AttentionLimit,
 		Sort:            ticket.SortCreated,
 		Order:           ticket.OrderAsc,
@@ -175,7 +183,7 @@ func (s *Server) dashboardAttention(r *http.Request, a *authmw.Actor, vis ticket
 		}
 		f := base
 		rs.tweak(&f)
-		if f.Queue, err = ticket.ResolveQueue(rs.scope, f, a.Role, availableOK); err != nil {
+		if f.Queue, err = ticket.ResolveQueue(rs.scope, f, v, availableOK); err != nil {
 			return nil, err
 		}
 		ts, err := s.tickets.ListFiltered(ctx, f)
@@ -191,14 +199,13 @@ func (s *Server) dashboardAttention(r *http.Request, a *authmw.Actor, vis ticket
 		picked[i] = it.Ticket
 	}
 	// The same shaping GET /tickets applies, in one batch.
-	views, err := s.ticketViews(ctx, picked, a)
+	views, err := s.ticketViews(ctx, picked, actorOfViewer(v))
 	if err != nil {
 		return nil, err
 	}
 	out := make([]dashboardAttention, len(items))
-	lv := s.levelsOfActor(ctx, a) // once for the page, not once per ticket
 	for i, it := range items {
-		out[i] = dashboardAttention{Reason: it.Reason, Since: it.Since.UTC(), Ticket: viewerJSON(a, lv, views[i])}
+		out[i] = dashboardAttention{Reason: it.Reason, Since: it.Since.UTC(), Ticket: viewerJSON(v, views[i])}
 	}
 	return out, nil
 }

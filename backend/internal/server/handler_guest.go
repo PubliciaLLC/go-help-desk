@@ -295,11 +295,16 @@ type guestField struct {
 // GET /api/v1/guest/fields?category_id=
 //
 // The fields the public form offers under a category: the ones an administrator
-// switched on for guests, and nothing else (customfield.Service.GuestFields).
+// switched on for guests, and nothing else (customfield.Service.FormFieldsFor for
+// the guest form's viewer, which asks GuestFields).
 // 404 when guest submission is off, like every guest route; throttled on the
 // source address, because it is an unauthenticated read of the operator's data.
 // A category that is not open to guests is a 400, the same answer and the same
 // test as POST /guest/tickets gives, so the two cannot disagree about it.
+//
+// The viewer is built last of the refusals that need none: a 404 and a 429 cost
+// the server no settings read, so an anonymous caller cannot make it do that work
+// for nothing.
 func (s *Server) handleGuestFields(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
@@ -310,6 +315,13 @@ func (s *Server) handleGuestFields(w http.ResponseWriter, r *http.Request) {
 	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-fields:"+authmw.ClientAddr(r)) {
 		return
 	}
+	authmw.BuildViewer(s.guestFormViewer)(http.HandlerFunc(s.serveGuestFields)).ServeHTTP(w, r)
+}
+
+// serveGuestFields answers once handleGuestFields has let the request through and
+// the guest form's viewer is in its context.
+func (s *Server) serveGuestFields(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	categoryID, err := uuid.Parse(r.URL.Query().Get("category_id"))
 	if err != nil {
 		Error(w, http.StatusBadRequest, "bad_request", "category_id is required")
@@ -328,7 +340,9 @@ func (s *Server) handleGuestFields(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusBadRequest, "bad_request", "category_id is not a category open to guests")
 		return
 	}
-	offered, err := s.customFields.GuestFields(ctx, categoryID)
+	// The viewer is the guest form's (guestFormViewer), so what a signed-in caller
+	// sees here is the guest form's answer, not their own.
+	offered, err := s.customFields.FormFieldsFor(ctx, authmw.GetViewer(r), categoryID, nil, nil, false)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -395,7 +409,7 @@ func (s *Server) handleGuestGetTicket(w http.ResponseWriter, r *http.Request) {
 		"description_format": t.DescriptionFormat,
 		"status":             statusName,
 		"created_at":         t.CreatedAt,
-		"replies":            guestReplyView(ticket.VisibleReplies(replies, user.RoleUser)),
+		"replies":            ticket.RepliesFor(authmw.GetViewer(r), replies),
 		"has_follow_up":      followUp != nil,
 	}))
 }
@@ -443,26 +457,6 @@ func guestJSON(v any) any {
 	return out
 }
 
-// guestReplyView strips a reply to what a guest may see. RoleUser has already
-// removed internal notes; this removes the author id, which names a member of
-// staff to someone outside the organisation.
-func guestReplyView(replies []ticket.Reply) []map[string]any {
-	out := make([]map[string]any, 0, len(replies))
-	for _, r := range replies {
-		out = append(out, map[string]any{
-			"id":          r.ID,
-			"body":        r.Body,
-			"body_format": r.BodyFormat,
-			"created_at":  r.CreatedAt,
-			// A reply with no author is the guest's own: nothing else writes
-			// one. That is all a guest needs to tell the two apart, and it
-			// names nobody.
-			"from_you": r.AuthorID == nil,
-		})
-	}
-	return out
-}
-
 // guestWriteError answers a failed guest write. A ticket that closed after the
 // middleware let the request through (the lookup and the write are not one
 // transaction) is refused with the same 404 as the middleware's, not the 409
@@ -503,10 +497,6 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	if strings.TrimSpace(body.Body) == "" {
-		Error(w, http.StatusBadRequest, "bad_request", "body is required")
-		return
-	}
 
 	reopenStatusID, err := s.reopenTargetStatusID(ctx)
 	if err != nil {
@@ -519,13 +509,10 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 		guestWriteError(w, err)
 		return
 	}
-	JSON(w, http.StatusCreated, map[string]any{
-		"id":          reply.ID,
-		"body":        reply.Body,
-		"body_format": reply.BodyFormat,
-		"created_at":  reply.CreatedAt,
-		"from_you":    true,
-	})
+	// The reply a guest is answered with is the one they read on the page (the
+	// Guest viewer's ticket.ReplyFor): the service writes it with no author, which
+	// is what from_you says.
+	JSON(w, http.StatusCreated, ticket.ReplyFor(authmw.GetViewer(r), reply))
 }
 
 // POST /api/v1/guest/attachments

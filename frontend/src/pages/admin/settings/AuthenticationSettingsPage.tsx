@@ -8,6 +8,7 @@ import { MFASection } from '@/pages/admin/settings/sections/MFASection'
 import { PasswordsSection } from '@/pages/admin/settings/sections/PasswordsSection'
 import { APIKeysSettingsSection } from '@/pages/admin/settings/sections/APIKeysSettingsSection'
 import { RegistrationSection } from '@/pages/admin/settings/sections/RegistrationSection'
+import { MCPSection } from '@/pages/admin/settings/sections/MCPSection'
 
 // System -> Authentication (#674).
 export function AuthenticationSettingsPage() {
@@ -16,7 +17,7 @@ export function AuthenticationSettingsPage() {
   return (
     <SettingsPageShell
       title="Authentication"
-      description="How people sign in, and who may create API keys."
+      description="How people sign in, who may create API keys, and whether AI assistants may connect."
       draft={draft}
     >
       <div className="space-y-6">
@@ -26,6 +27,7 @@ export function AuthenticationSettingsPage() {
         <PasswordsSection draft={draft} />
         <APIKeysSettingsSection draft={draft} />
         <RegistrationSection draft={draft} />
+        <MCPSection draft={draft} />
         <SaveBar onSave={draft.save} isPending={draft.isPending} error={draft.error} saved={draft.saved} />
       </div>
       {guard}

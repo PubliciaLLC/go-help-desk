@@ -258,6 +258,19 @@ func (s *Service) GuestSubmissionEnabled(ctx context.Context) bool {
 	return v
 }
 
+// MCPEnabled reports whether the MCP endpoint answers. A setting with no row is on,
+// so an install that never saw it is unchanged; only a stored false is off. A read
+// that fails for any other reason (a database fault, a value that is not a
+// boolean) is an error, not an answer: the caller must not read an outage as
+// either "on" or "off".
+func (s *Service) MCPEnabled(ctx context.Context) (bool, error) {
+	v, err := s.GetBool(ctx, KeyMCPEnabled)
+	if errors.Is(err, ErrSettingNotFound) {
+		return true, nil
+	}
+	return v, err
+}
+
 // GuestAttachmentsEnabled reports whether a guest may attach files from the web
 // page (#445). Off by default, upgrades included: before this setting a guest
 // could upload through the API whenever guest submission was on, and that is
@@ -348,6 +361,108 @@ func (s *Service) TicketPrefix(ctx context.Context) string {
 	return v
 }
 
+// ManyGetter is what a Store implements to read several settings in one
+// statement (Service.Snapshot). It is optional, as SPPairStore is: a Store
+// without it is read key by key. The map holds the keys that have a row and
+// only those.
+type ManyGetter interface {
+	GetMany(ctx context.Context, keys []string) (map[string][]byte, error)
+}
+
+// Snapshot is a handful of settings read together, for the caller that asks the
+// same few questions many times in one request (the request viewer). It answers
+// exactly as the Service's own readers do: a key with no row, or one that does
+// not parse, is off. It satisfies catalogue.Settings.
+//
+// A key the snapshot was not asked for is read from the store on demand, so a
+// forgotten key costs a read and is never wrongly answered "off".
+type Snapshot struct {
+	svc  *Service
+	vals map[string][]byte // every key asked for; a key with no row maps to nil
+}
+
+// Snapshot reads keys in one statement when the store can (ManyGetter), else
+// one read per key. A read that fails is an error on either path; it is not
+// "every setting is off". The one exception is a key with no row
+// (ErrSettingNotFound), which is the setting's default, off.
+func (s *Service) Snapshot(ctx context.Context, keys ...string) (Snapshot, error) {
+	vals := make(map[string][]byte, len(keys))
+	if mg, ok := s.store.(ManyGetter); ok {
+		got, err := mg.GetMany(ctx, keys)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("reading settings: %w", err)
+		}
+		for _, k := range keys {
+			vals[k] = got[k]
+		}
+		return Snapshot{svc: s, vals: vals}, nil
+	}
+	for _, k := range keys {
+		raw, err := s.store.Get(ctx, k)
+		if err != nil {
+			if !errors.Is(err, ErrSettingNotFound) {
+				return Snapshot{}, fmt.Errorf("reading setting %q: %w", k, err)
+			}
+			raw = nil
+		}
+		vals[k] = raw
+	}
+	return Snapshot{svc: s, vals: vals}, nil
+}
+
+func (n Snapshot) bool(ctx context.Context, key string) bool {
+	raw, asked := n.vals[key]
+	if !asked {
+		if n.svc == nil {
+			return false // the zero Snapshot: nothing was read, so nothing is on
+		}
+		v, _ := n.svc.GetBool(ctx, key)
+		return v
+	}
+	var v bool
+	if raw == nil || json.Unmarshal(raw, &v) != nil {
+		return false
+	}
+	return v
+}
+
+// GuestSubmissionEnabled, GuestsShowTypes, GuestsShowItems and UsersShowItems
+// are the stored values catalogue.VisibleLevels combines.
+func (n Snapshot) GuestSubmissionEnabled(ctx context.Context) bool {
+	return n.bool(ctx, KeyGuestSubmissionEnabled)
+}
+func (n Snapshot) GuestsShowTypes(ctx context.Context) bool { return n.bool(ctx, KeyGuestsShowTypes) }
+func (n Snapshot) GuestsShowItems(ctx context.Context) bool { return n.bool(ctx, KeyGuestsShowItems) }
+func (n Snapshot) UsersShowItems(ctx context.Context) bool  { return n.bool(ctx, KeyUsersShowItems) }
+
+// TicketScopeEnforced is Service.TicketScopeEnforced from the snapshot: no row
+// is off, and a stored value that does not parse is on.
+func (n Snapshot) TicketScopeEnforced(ctx context.Context) bool {
+	raw, asked := n.vals[KeyTicketScopeEnforced]
+	if !asked {
+		if n.svc == nil {
+			return false
+		}
+		return n.svc.TicketScopeEnforced(ctx)
+	}
+	if raw == nil {
+		return false
+	}
+	return scopeEnforcedFrom(raw)
+}
+
+// scopeEnforcedFrom reads a stored ticket_scope_enforced. Off lifts the
+// boundary that keeps staff to their groups, so a value that is not a boolean
+// (damaged, hand-edited, null) reads as ON: failing closed costs staff some
+// tickets until somebody fixes the row, failing open shows them all.
+func scopeEnforcedFrom(raw []byte) bool {
+	var v *bool
+	if json.Unmarshal(raw, &v) != nil || v == nil {
+		return true
+	}
+	return *v
+}
+
 // TicketScopeEnforced reports whether staff ticket visibility is limited to
 // their group scope.
 //
@@ -356,9 +471,16 @@ func (s *Service) TicketPrefix(ctx context.Context) string {
 // has staff who can see every ticket. Turning that on during an upgrade would
 // hide tickets out from under people mid-conversation; an admin switches it on
 // once groups are configured.
+//
+// No row, or a row that cannot be read, is off. A row that is there and is not a
+// boolean is on (scopeEnforcedFrom): the one setting where a damaged value fails
+// closed.
 func (s *Service) TicketScopeEnforced(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeyTicketScopeEnforced)
-	return v
+	raw, err := s.store.Get(ctx, KeyTicketScopeEnforced)
+	if err != nil {
+		return false
+	}
+	return scopeEnforcedFrom(raw)
 }
 
 // AvailableQueueRoles returns the roles listed in available_queue_roles. A

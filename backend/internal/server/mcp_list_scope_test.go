@@ -148,8 +148,11 @@ func TestMCP_ListTickets_QueuesAreWhatTheDesignSays(t *testing.T) {
 	require.Equal(t, refusedScope, refusal)
 	_, refusal = mcpList(t, staff, map[string]any{"scope": "all"})
 	require.Equal(t, refusedScope, refusal)
+	// An unknown value is the list door's (REST's "unknown scope", 1.3.0: it was
+	// "invalid scope" here); one that is not a string, or is empty, is still this
+	// tool's.
 	_, refusal = mcpList(t, staff, map[string]any{"scope": "bogus"})
-	require.Contains(t, refusal, "invalid scope")
+	require.Equal(t, "unknown scope", refusal)
 	_, refusal = mcpList(t, staff, map[string]any{"scope": ""})
 	require.Contains(t, refusal, "invalid scope")
 

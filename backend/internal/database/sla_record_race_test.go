@@ -302,7 +302,7 @@ func TestSLARecordRace_EveryDoorLeavesARestartedRecordAlone(t *testing.T) {
 		}},
 		{"ResolveAsDuplicate", func(t *testing.T, f *changePriorityFx, svc *ticket.Service) {
 			other := f.raceTicket(t)
-			_, err := svc.ResolveAsDuplicate(f.ctx, f.tk.ID, other.ID, "same", f.staff)
+			_, err := resolveAsDuplicateAs(svc, f.ctx, f.tk.ID, other.ID, "same", f.staff)
 			require.NoError(t, err)
 		}},
 		{"Close", func(t *testing.T, f *changePriorityFx, svc *ticket.Service) {

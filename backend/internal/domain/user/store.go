@@ -149,6 +149,10 @@ type Store interface {
 	// LookupRequesterByID is the same lookup for one id: ErrNotFound for an
 	// account that does not exist and for one LookupRequesters leaves out.
 	LookupRequesterByID(ctx context.Context, id uuid.UUID) (User, error)
+	// LookupRequesterByEmail is the same rule for a typed address, compared
+	// ignoring case: ErrNotFound for an address with no account and for one
+	// whose account LookupRequesters leaves out.
+	LookupRequesterByEmail(ctx context.Context, email string) (User, error)
 	// ListActiveAdmins returns every administrator who is neither disabled nor
 	// soft-deleted, in full — not a count, unlike CountOtherActiveAdmins. The
 	// SSO-settings guard (#300) has to know WHICH administrators would still

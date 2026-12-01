@@ -70,3 +70,12 @@ JOIN group_scopes gs ON g.id = gs.group_id
 WHERE gs.category_id = $1
 AND (gs.type_id = $2 OR (gs.type_id IS NULL AND $2::uuid IS NULL))
 ORDER BY g.name;
+
+-- name: StaffScopeForUser :many
+-- Everything the request viewer needs of a staff member's scope in one
+-- statement: every group they belong to, each joined to the Category/Type pairs
+-- that group covers. A group with no scope is one row whose category_id is NULL,
+-- so membership is not lost.
+SELECT gm.group_id, gs.category_id, gs.type_id
+FROM group_members gm LEFT JOIN group_scopes gs ON gs.group_id = gm.group_id
+WHERE gm.user_id = $1 ORDER BY gm.group_id;

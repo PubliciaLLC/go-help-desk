@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"time"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
+	"github.com/google/uuid"
+
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // What a requester sees of a ticket (Erik, 2026-10-15): the current state and
@@ -26,14 +29,12 @@ import (
 //	status_id, priority                         its current state, both shown on the page
 //	category_id, type_id, item_id               its classification (the page's Classification panel)
 //	created_at, resolved_at                     when it was opened and resolved (the page shows both)
-//	assignee_user_id                            who holds it, as an id only: a requester has no route that turns it into a name
 //	resolution_notes                            sent to requesters before this list existed; their visibility is unchanged
 var requesterTicketKeys = []string{
 	"id", "tracking_number", "subject", "description", "description_format",
 	"status_id", "priority",
 	"category_id", "type_id", "item_id",
 	"created_at", "resolved_at",
-	"assignee_user_id",
 	"resolution_notes",
 }
 
@@ -57,6 +58,7 @@ var (
 // from "nobody has decided yet".
 //
 //	assignee_group_id                     which team holds it: staff routing
+//	assignee_user_id                      who holds it: the page shows a requester no assignee and no route turns the id into a name (owner ruling Q4, 1.3.0: it was on the list approved on 2026-10-15)
 //	reporter_user_id                      the requester's own id; the page never reads it
 //	guest_email, guest_name, guest_phone  a guest's contact details; a requester's own tickets carry none
 //	closed_at, updated_at                 history-like timestamps (Erik): when it was archived, when anything last touched it
@@ -64,7 +66,7 @@ var (
 //	reopen_count                          staff information (the Reopened badge is staff-only)
 //	source_channel                        how the ticket arrived (web, api, mcp, guest, phone): operational, and "phone" says a member of staff filed it for them (#130)
 var requesterNeverTicketKeys = []string{
-	"assignee_group_id", "reporter_user_id",
+	"assignee_group_id", "assignee_user_id", "reporter_user_id",
 	"guest_email", "guest_name", "guest_phone",
 	"closed_at", "updated_at",
 	"pending_since", "sla_paused_seconds",
@@ -76,14 +78,18 @@ var requesterNeverTicketKeys = []string{
 // a requester also receives. The ticket page reads none of them for a requester
 // except through the conversation:
 //
-//	sla         already null for a requester; kept so the key is still there
-//	can_reopen  always false for a requester; kept for the same reason
-//	replies     already filtered by VisibleReplies (no internal notes)
-//	links       ticket-to-ticket ids and a type: no content, and the REST links route sends the same to a requester
+//	sla           already null for a requester; kept so the key is still there
+//	can_reopen    always false for a requester; kept for the same reason
+//	replies       shaped by RepliesFor (no internal notes, each reply cut to its own list)
+//	custom_fields MCP get_ticket's held values, shaped by customfield ValuesFor
 //	warnings    custom field values dropped when the ticket was created (#603): the ids the requester sent themselves and a reason code
-//	follow_up   the id and tracking number of the follow-up already opened from a closed ticket (#625): their own new ticket, so the page links to it instead of offering a second
-//	reply_match where a search found the ticket in its conversation: a requester's matches are their own public conversation, because the search never reads an internal note for them (ReplyMatch, Filter.IncludeInternal)
-var requesterWrapperKeys = []string{"sla", "can_reopen", "replies", "links", "warnings", "follow_up", "reply_match"}
+//	follow_up     the id and tracking number of the follow-up already opened from a closed ticket (#625): their own new ticket, so the page links to it instead of offering a second
+//	reply_match   where a search found the ticket in its conversation: a requester's matches are their own public conversation, because the search never reads an internal note for them (ReplyMatch, Filter.IncludeInternal)
+//
+// links is not one (1.3.0): a requester's page never showed the linked tickets,
+// and the ids of tickets they cannot open said staff had tied theirs to others.
+// Links are staff data on every surface (LinksFor).
+var requesterWrapperKeys = []string{"sla", "can_reopen", "replies", "warnings", "follow_up", "reply_match", "custom_fields"}
 
 // guestTicketKeys are the Ticket keys a guest receives: a subset of the
 // requester's, since a guest has no account and needs only to read their own
@@ -112,29 +118,34 @@ func RequesterItemKeys() []string { return append([]string(nil), requesterItemKe
 func GuestTicketKeys() []string { return append([]string(nil), guestTicketKeys...) }
 
 // FilterForViewer is the exit point for any response that carries tickets. For
-// staff and administrators v is returned as it is. For anyone else (a requester,
-// or a role this does not recognise: fail closed) v is encoded and, inside each
-// top-level object, or each object of a top-level array, only the keys on the
-// allowed list and the wrapper keys are kept. That covers one ticket, a list of
-// tickets, and a ticket wrapped with extra fields. Values are not rewritten, and
-// nested values (replies, links) are not looked into: they are not tickets.
+// staff and administrators x is returned as it is. A guest is cut to the guest's
+// list (FilterForGuest). For anyone else (a requester, or a role this does not
+// recognise, or a viewer nobody built: fail closed) x is encoded and, inside
+// each top-level object, or each object of a top-level array, only the keys on
+// the allowed list and the wrapper keys are kept. That covers one ticket, a list
+// of tickets, and a ticket wrapped with extra fields. Values are not rewritten,
+// and nested values (replies, custom fields) are not looked into: they are not
+// tickets.
 //
-// lv is what the one policy lets this caller see of the classification
+// v.Levels is what the one policy lets this caller see of the classification
 // (catalogue.VisibleLevels): below the category, a level that is not visible is
 // not sent, so a requester whose Items is off receives no item_id, in a ticket,
-// a list or a wrapped ticket alike. It is required, with no default, so that a
-// caller cannot send a requester more than the policy allows by omission.
-func FilterForViewer(role user.Role, lv catalogue.Levels, v any) (any, error) {
-	if role == user.RoleStaff || role == user.RoleAdmin {
-		return v, nil
+// a list or a wrapped ticket alike. The viewer carries it, so a caller cannot
+// send a requester more than the policy allows by omission.
+func FilterForViewer(v viewer.Viewer, x any) (any, error) {
+	if v.IsStaff() {
+		return x, nil
+	}
+	if v.Kind == viewer.Guest {
+		return FilterForGuest(x)
 	}
 	hidden := map[string]bool{}
-	if !lv.Types {
+	if !v.Levels.Types {
 		for _, k := range requesterTypeKeys {
 			hidden[k] = true
 		}
 	}
-	if !lv.Types || !lv.Items { // an item hangs under a type
+	if !v.Levels.Types || !v.Levels.Items { // an item hangs under a type
 		for _, k := range requesterItemKeys {
 			hidden[k] = true
 		}
@@ -145,11 +156,10 @@ func FilterForViewer(role user.Role, lv catalogue.Levels, v any) (any, error) {
 			keep = append(keep, k)
 		}
 	}
-	return keepKeys(v, keep)
+	return keepKeys(x, keep)
 }
 
-// FilterForGuest is FilterForViewer for the guest's view, which is a subset of
-// the requester's.
+// FilterForGuest is the guest's view of a ticket, a subset of the requester's.
 func FilterForGuest(v any) (any, error) {
 	return keepKeys(v, append(append([]string(nil), guestTicketKeys...), guestWrapperKeys...))
 }
@@ -194,4 +204,226 @@ func keepKeys(v any, keep []string) (any, error) {
 		return nil, fmt.Errorf("encoding filtered response: %w", err)
 	}
 	return json.RawMessage(out), nil
+}
+
+// ── replies ──────────────────────────────────────────────────────────────────
+
+// requesterReplyKeys are the Reply keys a requester receives, derived from what
+// the page shows and not from what the API happened to send:
+//
+//	id, body, body_format, created_at   the message
+//	author_name                         who wrote it, never empty (unknownAuthor when there is no name to give)
+var requesterReplyKeys = []string{"id", "body", "body_format", "created_at", "author_name"}
+
+// requesterNeverReplyKeys are the Reply keys a requester never receives.
+//
+//	author_id        names an account: a requester has no route that turns it into more than the name they are given
+//	ticket_id        the ticket they are already looking at
+//	internal         the answer is always false for them (internal notes are dropped)
+//	notify_customer  staff's mail choice
+var requesterNeverReplyKeys = []string{"author_id", "ticket_id", "internal", "notify_customer"}
+
+// unknownAuthor stands in for an author's name a requester cannot be given.
+const unknownAuthor = "Unknown user"
+
+// RequesterReplyKeys and RequesterNeverReplyKeys return copies of the lists.
+func RequesterReplyKeys() []string { return append([]string(nil), requesterReplyKeys...) }
+func RequesterNeverReplyKeys() []string {
+	return append([]string(nil), requesterNeverReplyKeys...)
+}
+
+// requesterReply is a reply as a requester receives it; its tags are
+// requesterReplyKeys (a test holds the two together).
+type requesterReply struct {
+	ID         uuid.UUID  `json:"id"`
+	Body       string     `json:"body"`
+	BodyFormat TextFormat `json:"body_format"`
+	CreatedAt  time.Time  `json:"created_at"`
+	AuthorName string     `json:"author_name"`
+}
+
+// guestReply is a reply as a guest receives it. A reply with no author is the
+// guest's own (nothing else writes one), which is all a guest needs to tell the
+// two apart, and it names nobody.
+type guestReply struct {
+	ID         uuid.UUID  `json:"id"`
+	Body       string     `json:"body"`
+	BodyFormat TextFormat `json:"body_format"`
+	CreatedAt  time.Time  `json:"created_at"`
+	FromYou    bool       `json:"from_you"`
+}
+
+// repliesRole is the role VisibleReplies decides by: staff and administrators
+// see every note, anybody else does not.
+func repliesRole(v viewer.Viewer) user.Role {
+	switch v.Kind {
+	case viewer.Admin:
+		return user.RoleAdmin
+	case viewer.Staff:
+		return user.RoleStaff
+	}
+	return user.RoleUser
+}
+
+// RepliesFor is the one answer to "which replies, which keys of each".
+//
+//   - Staff and administrators get VisibleReplies as built.
+//   - A requester gets no internal notes and requesterReplyKeys of the rest.
+//     A role nobody recognises is a requester (KindOfRole).
+//   - Anybody else gets no internal notes and {id, body, body_format, created_at,
+//     from_you}: a guest, and also a viewer nobody built or a kind nobody
+//     defined, which fail closed to the shape that names no author.
+//
+// The result is always a list, never null.
+func RepliesFor(v viewer.Viewer, replies []Reply) any {
+	visible := VisibleReplies(replies, repliesRole(v))
+	if v.IsStaff() {
+		return visible
+	}
+	out := make([]any, 0, len(visible))
+	for _, r := range visible {
+		out = append(out, replyView(v, r))
+	}
+	return out
+}
+
+// ReplyFor is RepliesFor for one reply, the answer to a write. It is nil for a
+// reply the viewer cannot hold: an internal note, for anybody but staff.
+func ReplyFor(v viewer.Viewer, r Reply) any {
+	if r.Internal && !v.IsStaff() {
+		return nil
+	}
+	if v.IsStaff() {
+		return r
+	}
+	return replyView(v, r)
+}
+
+// replyView is a reply as a viewer who is not staff holds it. Only a Requester is
+// told who answered; everybody else gets the guest's shape, so a caller that
+// forgot to build a viewer cannot be handed a staff member's name.
+func replyView(v viewer.Viewer, r Reply) any {
+	if v.Kind != viewer.Requester {
+		return guestReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, FromYou: r.AuthorID == nil}
+	}
+	name := r.AuthorName
+	if name == "" {
+		name = unknownAuthor
+	}
+	return requesterReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, AuthorName: name}
+}
+
+// ── attachments ──────────────────────────────────────────────────────────────
+
+// requesterAttachmentKeys are the attachment keys a requester receives: what
+// the page shows of a file, including the scanner's finding (a quarantined file
+// is theirs to be told about) and the free link to a public report.
+var requesterAttachmentKeys = []string{
+	"id", "filename", "mime_type", "size_bytes", "created_at",
+	"detected_mime", "sha256", "virus_name", "mismatch", "reputation_url", "quarantined",
+}
+
+// requesterNeverAttachmentKeys are the keys a requester never receives.
+//
+//	ticket_id   the ticket they are already looking at
+//	reputation  the paid verdict, a staff triage tool: a customer refreshing their own ticket must not spend the operator's allowance, and it is not theirs to read
+var requesterNeverAttachmentKeys = []string{"ticket_id", "reputation"}
+
+// RequesterAttachmentKeys and RequesterNeverAttachmentKeys return copies of the lists.
+func RequesterAttachmentKeys() []string {
+	return append([]string(nil), requesterAttachmentKeys...)
+}
+func RequesterNeverAttachmentKeys() []string {
+	return append([]string(nil), requesterNeverAttachmentKeys...)
+}
+
+// AttachmentView is an attachment as staff receive it: the row, plus the one
+// derived key both surfaces carry.
+type AttachmentView struct {
+	Attachment
+	// Quarantined is virus_name being set, spelled out so a client does not
+	// have to know that is what the column means.
+	Quarantined bool `json:"quarantined"`
+}
+
+// AttachmentsFor is the one answer to "which keys of an attachment": staff get
+// the row as built plus quarantined; anybody else gets requesterAttachmentKeys.
+// A list, never null. Nothing here reads the file's bytes or its path
+// (Attachment.StoragePath is never on the wire).
+func AttachmentsFor(v viewer.Viewer, atts []Attachment) any {
+	views := make([]AttachmentView, len(atts))
+	for i, a := range atts {
+		views[i] = AttachmentView{Attachment: a, Quarantined: a.VirusName != nil}
+	}
+	if v.IsStaff() {
+		return views
+	}
+	out, err := keepKeys(views, requesterAttachmentKeys)
+	if err != nil {
+		return []any{} // never the unfiltered rows
+	}
+	return out
+}
+
+// AttachmentFor is AttachmentsFor for one file, the answer to an upload: the
+// same keys, kept by the same list, so the 201 cannot carry one the list does
+// not. It fails closed to an empty object, never the unfiltered row.
+func AttachmentFor(v viewer.Viewer, a Attachment) any {
+	view := AttachmentView{Attachment: a, Quarantined: a.VirusName != nil}
+	if v.IsStaff() {
+		return view
+	}
+	out, err := keepKeys(view, requesterAttachmentKeys)
+	if err != nil {
+		return map[string]any{}
+	}
+	return out
+}
+
+// ── links ────────────────────────────────────────────────────────────────────
+
+// LinksFor is the one answer to "which links": staff data on every surface, so
+// anybody who is not staff or an administrator is given none (the REST route
+// refuses them before it gets here; MCP get_ticket asks and is told none).
+//
+// A staff member in scope (#391) is given only the links whose BOTH ends they
+// may see, by the same rule as every other surface: canView says whether the
+// viewer may open the ticket with one id (ticket.CanView, on the ticket read for
+// it). Each id is asked about once. An administrator, and a staff member with
+// scope enforcement off, see every ticket (CanView), so nobody is asked. A fault in canView is returned, never
+// read as "invisible": an outage must not look like an empty panel.
+func LinksFor(v viewer.Viewer, links []TicketLink, canView func(uuid.UUID) (bool, error)) ([]TicketLink, error) {
+	if !v.IsStaff() {
+		return []TicketLink{}, nil
+	}
+	if v.Kind == viewer.Admin || !v.Scope.Enforced {
+		return links, nil
+	}
+	seen := map[uuid.UUID]bool{}
+	visible := func(id uuid.UUID) (bool, error) {
+		if ok, known := seen[id]; known {
+			return ok, nil
+		}
+		ok, err := canView(id)
+		if err != nil {
+			return false, err
+		}
+		seen[id] = ok
+		return ok, nil
+	}
+	out := make([]TicketLink, 0, len(links))
+	for _, l := range links {
+		src, err := visible(l.SourceTicketID)
+		if err != nil {
+			return nil, err
+		}
+		dst, err := visible(l.TargetTicketID)
+		if err != nil {
+			return nil, err
+		}
+		if src && dst {
+			out = append(out, l)
+		}
+	}
+	return out, nil
 }

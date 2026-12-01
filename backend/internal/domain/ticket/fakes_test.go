@@ -3,6 +3,7 @@ package ticket_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -58,10 +59,12 @@ type fakeStore struct {
 	notPeople map[uuid.UUID]bool
 
 	tickets map[uuid.UUID]ticket.Ticket
-	replies map[uuid.UUID][]ticket.Reply
-	history []ticket.StatusHistoryEntry
-	links   map[uuid.UUID][]ticket.TicketLink
-	seq     int64
+	// attachments are the rows GetAttachmentByID finds.
+	attachments map[uuid.UUID]ticket.Attachment
+	replies     map[uuid.UUID][]ticket.Reply
+	history     []ticket.StatusHistoryEntry
+	links       map[uuid.UUID][]ticket.TicketLink
+	seq         int64
 
 	// Call counters, so a test can assert an operation did not write.
 	creates        int
@@ -500,8 +503,12 @@ func (f *fakeStore) CreateAttachment(context.Context, ticket.Attachment) error {
 	f.attachmentCreates++
 	return nil
 }
-func (f *fakeStore) GetAttachmentByID(context.Context, uuid.UUID) (ticket.Attachment, error) {
-	return ticket.Attachment{}, errNotFound
+func (f *fakeStore) GetAttachmentByID(_ context.Context, id uuid.UUID) (ticket.Attachment, error) {
+	if a, ok := f.attachments[id]; ok {
+		return a, nil
+	}
+	// The words the real store gives a miss (ticketstore.wrapNotFound).
+	return ticket.Attachment{}, fmt.Errorf("%w: attachment %s", ticket.ErrNotFound, id)
 }
 func (f *fakeStore) CountGuestAttachments(context.Context, uuid.UUID) (int, error) { return 0, nil }
 
@@ -523,6 +530,10 @@ type fakeStatusStore struct {
 	// counts[statusID] is how many tickets sit on that status, so a test can
 	// make RemoveStatus see a status that is in use.
 	counts map[uuid.UUID]int64
+
+	// perStatus is what the grouped counts answer; countAsks is how each was asked.
+	perStatus map[uuid.UUID]int64
+	countAsks []string
 
 	deletes int
 	updates int
@@ -562,11 +573,21 @@ func (f *fakeStatusStore) CountStatusHistoryByStatus(_ context.Context, id uuid.
 func (f *fakeStatusStore) CountByStatus(_ context.Context, id uuid.UUID) (int64, error) {
 	return f.counts[id], nil
 }
-func (f *fakeStatusStore) CountByStatusForReporter(context.Context, uuid.UUID, uuid.UUID) (int64, error) {
-	return 0, nil
+
+// The grouped counts a caller's status list is made of. Each records how it was
+// asked, so a test can say which question the service put for which kind of
+// caller; the numbers come from perStatus, whatever the question.
+func (f *fakeStatusStore) CountPerStatus(context.Context) (map[uuid.UUID]int64, error) {
+	f.countAsks = append(f.countAsks, "all")
+	return f.perStatus, nil
 }
-func (f *fakeStatusStore) CountByStatusForAssignee(context.Context, uuid.UUID, uuid.UUID, []uuid.UUID) (int64, error) {
-	return 0, nil
+func (f *fakeStatusStore) CountPerStatusForReporter(_ context.Context, userID uuid.UUID) (map[uuid.UUID]int64, error) {
+	f.countAsks = append(f.countAsks, "reporter:"+userID.String())
+	return f.perStatus, nil
+}
+func (f *fakeStatusStore) CountPerStatusForAssignee(_ context.Context, userID uuid.UUID) (map[uuid.UUID]int64, error) {
+	f.countAsks = append(f.countAsks, "assignee:"+userID.String())
+	return f.perStatus, nil
 }
 
 // ── dispatcher, audit, SLA ───────────────────────────────────────────────────

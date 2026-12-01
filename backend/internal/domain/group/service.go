@@ -63,6 +63,31 @@ func (s *Service) ListGroupsForUser(ctx context.Context, userID uuid.UUID) ([]Gr
 	return s.store.ListGroupsForUser(ctx, userID)
 }
 
+// StaffScope is what a user's group membership grants them: the groups they
+// belong to and the Category/Type pairs those groups cover, in one statement when
+// the store can (ScopeLoader), group by group when it cannot. It is the request
+// viewer's scope (DESIGN.md, "Groups & Scope").
+func (s *Service) StaffScope(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, []GroupScope, error) {
+	if l, ok := s.store.(ScopeLoader); ok {
+		return l.StaffScopeForUser(ctx, userID)
+	}
+	groups, err := s.store.ListGroupsForUser(ctx, userID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing groups for user: %w", err)
+	}
+	ids := make([]uuid.UUID, 0, len(groups))
+	var rules []GroupScope
+	for _, g := range groups {
+		ids = append(ids, g.ID)
+		rs, err := s.store.ListScopes(ctx, g.ID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("listing scopes for group %s: %w", g.ID, err)
+		}
+		rules = append(rules, rs...)
+	}
+	return ids, rules, nil
+}
+
 func (s *Service) AddScope(ctx context.Context, sc GroupScope) error {
 	return s.store.AddScope(ctx, sc)
 }

@@ -35,19 +35,75 @@ func New(q *dbgen.Queries) *Store {
 	return &Store{q: q, purgeBatch: purgeBatchSize}
 }
 
+// Create writes e. An entry that does not say where it came from (an empty Via)
+// takes the provenance the context carries; with none there, the three columns
+// are NULL. Every audit write goes through here (or through
+// ProvenanceFromContext, for the one statement that audits inside another), so
+// provenance is filled in one place and set explicitly at every root.
 func (s *Store) Create(ctx context.Context, e audit.Entry) error {
 	before, _ := marshalMap(e.Before)
 	after, _ := marshalMap(e.After)
+	p := audit.Provenance{Via: e.Via, CredentialKind: e.CredentialKind}
+	if e.CredentialID != nil {
+		p.CredentialID = *e.CredentialID
+	}
+	if e.Via == "" {
+		p, _ = audit.ProvenanceFrom(ctx)
+	}
+	via, kind, cid := provenanceColumns(p)
 	return s.q.CreateAuditEntry(ctx, dbgen.CreateAuditEntryParams{
-		ID:         e.ID,
-		ActorID:    database.NullUUID(e.ActorID),
-		EntityType: e.EntityType,
-		EntityID:   e.EntityID,
-		Action:     e.Action,
-		Before:     before,
-		After:      after,
-		CreatedAt:  time.Now(),
+		ID:             e.ID,
+		ActorID:        database.NullUUID(e.ActorID),
+		EntityType:     e.EntityType,
+		EntityID:       e.EntityID,
+		Action:         e.Action,
+		Before:         before,
+		After:          after,
+		CreatedAt:      time.Now(),
+		Via:            via,
+		CredentialKind: kind,
+		CredentialID:   cid,
 	})
+}
+
+// ProvenanceFromContext is the context's provenance as audit_log stores it, for
+// a statement that writes audit entries itself (the category-node deletes).
+func ProvenanceFromContext(ctx context.Context) (via, kind sql.NullString, credentialID uuid.NullUUID) {
+	p, _ := audit.ProvenanceFrom(ctx)
+	return provenanceColumns(p)
+}
+
+// provenanceColumns is p as the three columns hold it. A session has a door and
+// no credential: its kind is "" and is stored NULL. A value the CHECKs would
+// refuse is stored as NULL instead: audit writes run inside the business
+// transaction, so a refused entry would roll the change it describes back with
+// it. That is a door outside audit.Vias, a kind outside audit.CredentialKinds, a
+// kind without an id, or an id without a kind (the last two would break
+// audit_log_credential_pair_check): the door or the whole credential is dropped,
+// and the entry survives. Nothing is logged here: the store is not the boundary.
+func provenanceColumns(p audit.Provenance) (via, kind sql.NullString, credentialID uuid.NullUUID) {
+	via = sql.NullString{String: p.Via, Valid: audit.ValidVia(p.Via)}
+	if !audit.ValidCredentialKind(p.CredentialKind) || p.CredentialID == uuid.Nil {
+		return via, sql.NullString{}, uuid.NullUUID{}
+	}
+	return via, sql.NullString{String: p.CredentialKind, Valid: true}, uuid.NullUUID{UUID: p.CredentialID, Valid: true}
+}
+
+// entryOf is one stored row as the domain's Entry.
+func entryOf(r dbgen.AuditLog) audit.Entry {
+	return audit.Entry{
+		ID:             r.ID,
+		ActorID:        database.UUIDPtr(r.ActorID),
+		EntityType:     r.EntityType,
+		EntityID:       r.EntityID,
+		Action:         r.Action,
+		Before:         unmarshalMap(r.Before),
+		After:          unmarshalMap(r.After),
+		CreatedAt:      r.CreatedAt,
+		Via:            r.Via.String,
+		CredentialKind: r.CredentialKind.String,
+		CredentialID:   database.UUIDPtr(r.CredentialID),
+	}
 }
 
 // Search reads the page and counts the matches, both from the same predicate.
@@ -79,14 +135,16 @@ func (s *Store) Search(ctx context.Context, f audit.Filter, limit, offset int) (
 
 func (s *Store) search(ctx context.Context, p searchParamValues, limit, offset int) ([]dbgen.AuditLog, int64, error) {
 	params := dbgen.SearchAuditLogParams{
-		EntityType: p.entityType,
-		Action:     p.action,
-		ActorID:    p.actorID,
-		FromTs:     p.from,
-		ToTs:       p.to,
-		QPattern:   p.qPattern,
-		PageLimit:  pageInt32(limit + 1),
-		PageOffset: pageInt32(offset),
+		EntityType:   p.entityType,
+		Action:       p.action,
+		ActorID:      p.actorID,
+		FromTs:       p.from,
+		ToTs:         p.to,
+		QPattern:     p.qPattern,
+		PageLimit:    pageInt32(limit + 1),
+		PageOffset:   pageInt32(offset),
+		Via:          p.via,
+		CredentialID: p.credentialID,
 
 		MaskRequesters: p.maskRequesters,
 		SearchDetails:  p.searchDetails,
@@ -106,13 +164,15 @@ func (s *Store) search(ctx context.Context, p searchParamValues, limit, offset i
 		return nil, 0, fmt.Errorf("searching audit entries: %w", err)
 	}
 	counted, err := s.q.CountAuditLog(ctx, dbgen.CountAuditLogParams{
-		EntityType: p.entityType,
-		Action:     p.action,
-		ActorID:    p.actorID,
-		FromTs:     p.from,
-		ToTs:       p.to,
-		QPattern:   p.qPattern,
-		CountCap:   audit.TotalCap + 1,
+		EntityType:   p.entityType,
+		Action:       p.action,
+		ActorID:      p.actorID,
+		FromTs:       p.from,
+		ToTs:         p.to,
+		QPattern:     p.qPattern,
+		CountCap:     audit.TotalCap + 1,
+		Via:          p.via,
+		CredentialID: p.credentialID,
 
 		MaskRequesters: p.maskRequesters,
 		SearchDetails:  p.searchDetails,
@@ -128,16 +188,7 @@ func (s *Store) search(ctx context.Context, p searchParamValues, limit, offset i
 func toEntries(rows []dbgen.AuditLog) []audit.Entry {
 	out := make([]audit.Entry, len(rows))
 	for i, r := range rows {
-		out[i] = audit.Entry{
-			ID:         r.ID,
-			ActorID:    database.UUIDPtr(r.ActorID),
-			EntityType: r.EntityType,
-			EntityID:   r.EntityID,
-			Action:     r.Action,
-			Before:     unmarshalMap(r.Before),
-			After:      unmarshalMap(r.After),
-			CreatedAt:  r.CreatedAt,
-		}
+		out[i] = entryOf(r)
 	}
 	return out
 }
@@ -172,7 +223,10 @@ type searchParamValues struct {
 	// qPattern is q escaped for ILIKE; see likeLiteral.
 	qPattern sql.NullString
 	actorID  uuid.NullUUID
-	from, to sql.NullTime
+	// via and credentialID are the provenance filters; NULL matches anything.
+	via          sql.NullString
+	credentialID uuid.NullUUID
+	from, to     sql.NullTime
 	// diffPath is the jsonpath that looks for q in the shown keys of a diff, see
 	// diffPath. nil without a q, which is SQL NULL.
 	diffPath       any
@@ -184,11 +238,13 @@ type searchParamValues struct {
 
 func searchParams(f audit.Filter) (searchParamValues, error) {
 	p := searchParamValues{
-		entityType: database.NullString(nonEmpty(f.EntityType)),
-		action:     database.NullString(nonEmpty(f.Action)),
-		actorID:    database.NullUUID(f.ActorID),
-		from:       database.NullTime(f.From),
-		to:         database.NullTime(f.To),
+		entityType:   database.NullString(nonEmpty(f.EntityType)),
+		action:       database.NullString(nonEmpty(f.Action)),
+		actorID:      database.NullUUID(f.ActorID),
+		via:          database.NullString(nonEmpty(f.Via)),
+		credentialID: database.NullUUID(f.CredentialID),
+		from:         database.NullTime(f.From),
+		to:           database.NullTime(f.To),
 
 		maskRequesters: f.MaskRequesterActors,
 	}
@@ -281,16 +337,7 @@ func (s *Store) ListByEntity(ctx context.Context, entityType string, entityID uu
 	}
 	out := make([]audit.Entry, len(rows))
 	for i, r := range rows {
-		out[i] = audit.Entry{
-			ID:         r.ID,
-			ActorID:    database.UUIDPtr(r.ActorID),
-			EntityType: r.EntityType,
-			EntityID:   r.EntityID,
-			Action:     r.Action,
-			Before:     unmarshalMap(r.Before),
-			After:      unmarshalMap(r.After),
-			CreatedAt:  r.CreatedAt,
-		}
+		out[i] = entryOf(r)
 	}
 	return out, nil
 }

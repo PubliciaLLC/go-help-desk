@@ -1,9 +1,10 @@
 package ticket
 
 import (
+	"slices"
 	"strings"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // Scope is the `scope` a listing request names: which queue of tickets the
@@ -47,25 +48,53 @@ var scopeRules = map[Scope]scopeRule{
 	ScopeVisible:      {queue: QueueAny, yieldsToNamedSet: true},
 }
 
-// ParseScope trims s and reports which scope it names. An empty or unknown
-// value is not ok; what that means is the caller's rule (REST: mine, MCP:
-// refused).
-func ParseScope(s string) (Scope, bool) {
-	sc := Scope(strings.TrimSpace(s))
-	_, ok := scopeRules[sc]
-	if !ok {
-		return "", false
+// ParseScope reads the `scope` a request names. It is trimmed; an absent or
+// empty one is def, the surface's own default (REST: mine; MCP: visible), and
+// one that names no scope is refused in words every surface shares: 400
+// "unknown scope". It used to be read as mine, which answered a mistyped scope
+// with a list that looked right.
+func ParseScope(raw string, def Scope) (Scope, error) {
+	sc := Scope(strings.TrimSpace(raw))
+	if sc == "" {
+		return def, nil
 	}
-	return sc, true
+	if _, ok := scopeRules[sc]; !ok {
+		return "", &FilterError{Kind: FilterInvalid, Msg: "unknown scope"}
+	}
+	return sc, nil
 }
 
-// ResolveQueue is the queue a scope names for a caller of this role. Call it
-// after f.Visibility is set. availableOK is whether the Available queue is
-// open to the role (admin.Service.AvailableQueueAllowed).
+// notAMemberWords is the refusal of a group the viewer is not in.
+const notAMemberWords = "you are not a member of that group"
+
+// ResolveQueue is the queue a scope names for a viewer, and whether they may
+// open it. Call it after f.Visibility is set. availableOK is whether the
+// Available queue is open to the viewer (admin.Service.AvailableQueueAllowed).
 //
 // A requester has no queues: their tickets are the ones they reported, which
-// visibility already says. An unknown scope is mine, as it always was.
-func ResolveQueue(scope Scope, f Filter, role user.Role, availableOK bool) (Queue, error) {
+// visibility already says.
+//
+// A staff member held to their groups (scope enforcement on) may not list a
+// group they are not in, by any scope. Naming a group is a filter, not a
+// boundary: group ids are listed to every staff member by GET /groups, and
+// without this the named group handed over tickets the default listing and
+// GET /tickets/{id} refuse. Asked of the viewer's own Scope, loaded once with
+// it, so the answer cannot disagree with the visibility beside it.
+func ResolveQueue(scope Scope, f Filter, v viewer.Viewer, availableOK bool) (Queue, error) {
+	q, err := queueFor(scope, f, v, availableOK)
+	if err != nil {
+		return 0, err
+	}
+	if v.Kind == viewer.Staff && v.Scope.Enforced && f.AssigneeGroupID != nil &&
+		!slices.Contains(v.Scope.GroupIDs, *f.AssigneeGroupID) {
+		return 0, &FilterError{Kind: FilterForbidden, Msg: notAMemberWords}
+	}
+	return q, nil
+}
+
+// queueFor is the queue a scope names, by the scope table. A scope the table
+// does not know is mine (ParseScope refuses one before it gets here).
+func queueFor(scope Scope, f Filter, v viewer.Viewer, availableOK bool) (Queue, error) {
 	r, ok := scopeRules[scope]
 	if !ok {
 		r = scopeRules[ScopeMine]
@@ -76,8 +105,8 @@ func ResolveQueue(scope Scope, f Filter, role user.Role, availableOK bool) (Queu
 		return QueueAny, nil
 	}
 
-	if r.adminOnly && role != user.RoleAdmin ||
-		r.needsAvailable && role != user.RoleAdmin && !availableOK {
+	admin := v.Kind == viewer.Admin
+	if r.adminOnly && !admin || r.needsAvailable && !admin && !availableOK {
 		return 0, &FilterError{Kind: FilterForbidden, Msg: "only admins can use this scope"}
 	}
 

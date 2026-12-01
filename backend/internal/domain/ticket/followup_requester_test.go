@@ -3,6 +3,7 @@ package ticket_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -197,6 +198,24 @@ func TestRequesterFollowUp_TheCreationRulesOfTheRoleApply(t *testing.T) {
 	require.Empty(t, h.store.links[orig.ID])
 }
 
+// A callback that could not look is a fault, not a refusal: it is not wrapped as
+// ErrValidation (which the surfaces answer as the caller's mistake).
+func TestRequesterFollowUp_ALookupFaultIsNotAValidationRefusal(t *testing.T) {
+	h := newHarness(t)
+	orig := closedWithEverything(t, h)
+	creates := h.store.creates
+	cause := errors.New("connection refused")
+
+	_, err := h.svc.CreateRequesterFollowUp(context.Background(), orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig),
+		func(context.Context, uuid.UUID, *uuid.UUID) error {
+			return fmt.Errorf("%w: %w", ticket.ErrLookupFailed, cause)
+		})
+
+	require.ErrorIs(t, err, cause)
+	require.NotErrorIs(t, err, ticket.ErrValidation)
+	require.Equal(t, creates, h.store.creates)
+}
+
 // One follow-up per closed ticket for a requester: staff-controlled follow-ups
 // are unlimited, a requester's is not, so a button cannot be turned into a
 // stream of tickets. The cap is checked before a tracking number is taken.
@@ -234,7 +253,7 @@ func TestRequesterFollowUp_OnePerClosedTicket(t *testing.T) {
 		h := newHarness(t)
 		orig := closedWithEverything(t, h)
 		other := h.seedOpen()
-		require.NoError(t, h.svc.AddLink(ctx, orig.ID, other.ID, ticket.LinkParentChild,
+		require.NoError(t, addLinkAs(h.svc, ctx, orig.ID, other.ID, ticket.LinkParentChild,
 			ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleStaff}))
 
 		_, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
@@ -247,8 +266,8 @@ func TestRequesterFollowUp_OnePerClosedTicket(t *testing.T) {
 		orig := closedWithEverything(t, h)
 		other := h.seedOpen()
 		staff := ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleStaff}
-		require.NoError(t, h.svc.AddLink(ctx, orig.ID, other.ID, ticket.LinkRelatedTo, staff))
-		require.NoError(t, h.svc.AddLink(ctx, other.ID, orig.ID, ticket.LinkParentChild, staff)) // orig is the child
+		require.NoError(t, addLinkAs(h.svc, ctx, orig.ID, other.ID, ticket.LinkRelatedTo, staff))
+		require.NoError(t, addLinkAs(h.svc, ctx, other.ID, orig.ID, ticket.LinkParentChild, staff)) // orig is the child
 
 		_, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
 

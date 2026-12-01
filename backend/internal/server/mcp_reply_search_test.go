@@ -115,9 +115,10 @@ func TestMCP_ReplySearch_RequesterNeverMatchesInternalNotes(t *testing.T) {
 				require.True(t, seen[f.printer.ID])
 			})
 
-			t.Run("include_internal is not an argument", func(t *testing.T) {
-				got := searchMCP(t, requester, mcpWordInternal, map[string]any{"include_internal": true})
-				require.Equal(t, map[uuid.UUID]bool{f.both.ID: true}, idsOf(got))
+			t.Run("include_internal is not an argument, and is refused as one", func(t *testing.T) {
+				text, isErr := mcpToolText(t, requester.call(t, "list_tickets", map[string]any{"q": mcpWordInternal, "search_replies": true, "include_internal": true}))
+				require.True(t, isErr, text)
+				require.Equal(t, `unknown argument: "include_internal"`, text)
 			})
 
 			t.Run("off unless asked for", func(t *testing.T) {
@@ -182,7 +183,7 @@ func toolTexts(t *testing.T, payload string) []string {
 	require.NoError(t, json.Unmarshal([]byte(payload), &out), "payload: %s", payload)
 	var texts []string
 	for _, c := range out.Result.Content {
-		texts = append(texts, c.Text)
+		texts = append(texts, unwrapIfJSON(t, c.Text))
 	}
 	return texts
 }

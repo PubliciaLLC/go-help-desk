@@ -361,3 +361,29 @@ describe('Resolve all children: children that have children of their own', () =>
     await waitFor(() => expect(resolve).toHaveBeenCalledTimes(3))
   })
 })
+
+// 1.3.0 (H3): for a staff member under ticket scope the server sends only the
+// links whose other end they may open (ticket.LinksFor), so a child out of their
+// reach is not in the list at all. The panel counts, names and resolves only the
+// children it was sent: it never reads, counts or touches the hidden one.
+describe('Resolve all children: a child the server did not send', () => {
+  it('hidden child is not counted, read or resolved', async () => {
+    // The ticket 'hidden' exists and is open, and is the parent's child; the
+    // links the server sends for the parent leave it out.
+    const sent = [link(PARENT, 'c1'), link(PARENT, 'c2')]
+    serveByTicket(sent, [ticket('c1', 'st-new'), ticket('c2', 'st-new'), ticket('hidden', 'st-new')])
+    const resolve = vi.spyOn(ticketsApi, 'resolveTicket').mockImplementation(async (id: string) => ticket(id, 'st-resolved'))
+    renderWithQuery(<LinkedTicketsPanel ticketId={PARENT} />)
+
+    await openForm('done')
+    expect(await screen.findByRole('button', { name: 'Resolve 2 children' })).toBeDefined()
+    expect(screen.getByText(/2 open children will be resolved/)).toBeDefined()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Resolve 2 children' }))
+    await waitFor(() => expect(resolve).toHaveBeenCalledTimes(2))
+    expect(resolve.mock.calls.map((c) => c[0]).sort()).toEqual(['c1', 'c2'])
+    expect((await screen.findByRole('status')).textContent).toMatch(/2 of 2 resolved/)
+    const read = (ticketsApi.getTicket as unknown as { mock: { calls: string[][] } }).mock.calls.map((c) => c[0])
+    expect(read).not.toContain('hidden')
+  })
+})

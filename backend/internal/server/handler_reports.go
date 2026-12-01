@@ -151,11 +151,7 @@ func (s *Server) handleGetKPI(w http.ResponseWriter, r *http.Request) {
 	}
 	query.TZ = tz
 
-	vis, err := s.TicketVisibility(ctx, a)
-	if err != nil {
-		fail(err)
-		return
-	}
+	vis := ticket.TicketVisibility(authmw.GetViewer(r))
 
 	// Read once: it is the day's end for Today and the instant of both
 	// snapshots.

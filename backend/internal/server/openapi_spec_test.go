@@ -946,7 +946,7 @@ func TestOpenAPISpec_FrameMatchesCode(t *testing.T) {
 
 	// The guest prefix is the one the auth probe never sends.
 	reached := false
-	h := authmw.GuestAuth(func(context.Context, string) (string, error) { return "ticket", nil })(
+	h := authmw.GuestAuth(func(context.Context, string) (string, error) { return "5b0f3c2e-8d41-4c6a-9f27-0a1b2c3d4e5f", nil }, nil)(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", guestPrefix+"token")
@@ -986,6 +986,10 @@ var probeIgnored = []string{
 	// Answers 503 when the instance has no passkey service (#494); says
 	// nothing about who may call the route.
 	"Server).requirePasskeys",
+	// Builds the request's viewer (H3). It reads settings and groups through a
+	// closure the probe's service-less server cannot run, and decides nobody's
+	// access: the checks it feeds are the handlers' own.
+	"internal/middleware.BuildViewer",
 }
 
 // minimalScopes shrinks all to a smallest set that admits still accepts,

@@ -40,7 +40,7 @@ func TestFollowUpLink_OnlyTheFollowUpActionMarksIt(t *testing.T) {
 		h := newHarness(t)
 		orig := closedWithEverything(t, h)
 		other := h.seedOpen()
-		require.NoError(t, h.svc.AddLink(ctx, orig.ID, other.ID, ticket.LinkParentChild, staff))
+		require.NoError(t, addLinkAs(h.svc, ctx, orig.ID, other.ID, ticket.LinkParentChild, staff))
 		require.False(t, h.store.links[orig.ID][0].FollowUp)
 	})
 }
@@ -52,7 +52,7 @@ func TestRequesterFollowUp_OnlyAFollowUpLinkUsesUpTheOne(t *testing.T) {
 	h := newHarness(t)
 	orig := closedWithEverything(t, h)
 	other := h.seedOpen()
-	require.NoError(t, h.svc.AddLink(ctx, orig.ID, other.ID, ticket.LinkParentChild,
+	require.NoError(t, addLinkAs(h.svc, ctx, orig.ID, other.ID, ticket.LinkParentChild,
 		ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleStaff}))
 
 	_, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
@@ -203,7 +203,7 @@ func TestFollowUpOf(t *testing.T) {
 	t.Run("a hand-made link is not one", func(t *testing.T) {
 		h := newHarness(t)
 		orig := closedWithEverything(t, h)
-		require.NoError(t, h.svc.AddLink(ctx, orig.ID, h.seedOpen().ID, ticket.LinkParentChild, staff))
+		require.NoError(t, addLinkAs(h.svc, ctx, orig.ID, h.seedOpen().ID, ticket.LinkParentChild, staff))
 		got, err := h.svc.FollowUpOf(ctx, orig.ID, seeAll)
 		require.NoError(t, err)
 		require.Nil(t, got)

@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { listAdminAudit, listAssignableStaff, type AdminAuditFilters } from '@/api/admin'
+import { listAdminAudit, listUsersPage, type AdminAuditFilters } from '@/api/admin'
 import { extractError, extractErrorCode } from '@/api/client'
 import { Layout } from '@/components/Layout'
 import { Input } from '@/components/ui/input'
@@ -11,10 +11,15 @@ import { Spinner } from '@/components/ui/spinner'
 import { AuditDiff } from '@/components/AuditDiff'
 import { CustomFieldAuditContext } from '@/components/admin/CustomFieldAuditContext'
 import { CredentialAuditContext } from '@/components/admin/CredentialAuditContext'
+import { AuditProvenance } from '@/components/AuditProvenance'
+import { DOOR_LABELS } from '@/lib/auditDoors'
+import { parseAuditSearch } from '@/lib/auditSearch'
 import { followEntryLabel, isFollowAction } from '@/lib/followAudit'
 import { isReplyAction, replyActionLabel } from '@/lib/replyAudit'
+import { CUSTOM_FIELD_CHANGED, changedFieldName } from '@/lib/customFieldAudit'
 import { EyeOffIcon } from 'lucide-react'
-import type { AdminAuditEntry } from '@/api/types'
+import { AUDIT_VIAS } from '@/api/types'
+import type { AdminAuditEntry, AdminAuditProvenanceFilters, AuditVia } from '@/api/types'
 
 const PAGE_SIZE = 50
 
@@ -49,22 +54,134 @@ interface FilterState {
   entityType: string
   action: string
   actorId: string
+  // The name of the chosen actor, so the filter can say who it is set to without
+  // another request.
+  actorName: string
   from: string
   to: string
   q: string
   hideReplies: boolean
+  // The door ('' for any) and the credential (an API key's or an OAuth client's
+  // row id, '' for any). The credential is set by the link on the API Keys and
+  // OAuth Clients pages, never typed.
+  via: AuditVia | ''
+  credentialId: string
 }
 
-const EMPTY_FILTERS: FilterState = { entityType: '', action: '', actorId: '', from: '', to: '', q: '', hideReplies: false }
+const EMPTY_FILTERS: FilterState = {
+  entityType: '', action: '', actorId: '', actorName: '', from: '', to: '', q: '', hideReplies: false,
+  via: '', credentialId: '',
+}
+
+// "What this credential did" on the API Keys and OAuth Clients pages links here
+// with ?credential_id= (the route's validateSearch reads it the same way). Read
+// once, when the page opens; anything that is not a UUID is ignored rather than
+// sent to be refused.
+function credentialFromAddress(): string {
+  return parseAuditSearch(Object.fromEntries(new URLSearchParams(window.location.search))).credential_id ?? ''
+}
+
+// Clearing the filter takes ?credential_id= out of the address too, or a reload,
+// or Back, would apply it again. replaceState and not a navigation: the page is
+// the same page, and the router has nothing to do.
+function forgetCredentialInAddress() {
+  const { pathname, search, hash } = window.location
+  const params = new URLSearchParams(search)
+  if (!params.has('credential_id')) return
+  params.delete('credential_id')
+  const rest = params.toString()
+  window.history.replaceState(window.history.state, '', `${pathname}${rest ? `?${rest}` : ''}${hash}`)
+}
+
+// The fewest characters worth a search: a single letter names half the instance.
+const ACTOR_MIN_QUERY = 2
+const ACTOR_HITS = 10
+
+// The Actor filter. An entry's actor can be anybody, a requester who replied or a
+// service account as much as a colleague, so the choices come from the account
+// search (GET /admin/users, administrators only, as this page is) and not from
+// the staff list, which names staff and whoever holds a ticket and no other
+// requester. A search rather than a pick list because the accounts are not a
+// short list: type, then choose.
+function ActorFilter({
+  actorId, actorName, onChange,
+}: {
+  actorId: string
+  actorName: string
+  onChange: (id: string, name: string) => void
+}) {
+  const [search, setSearch] = useState('')
+  const [debounced, setDebounced] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(search.trim()), 300)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  const searching = !actorId && debounced.length >= ACTOR_MIN_QUERY
+  const { data: hits = [], isFetching } = useQuery({
+    queryKey: ['adminAuditActors', debounced],
+    queryFn: async () => (await listUsersPage(1, { q: debounced, perPage: ACTOR_HITS })).users,
+    enabled: searching,
+  })
+
+  if (actorId) {
+    return (
+      <div className="space-y-1">
+        <Label>Actor</Label>
+        <div className="flex items-center gap-2 text-sm">
+          <span className="font-medium text-fg wrap-anywhere">{actorName || actorId}</span>
+          <Button
+            type="button" variant="ghost" size="sm"
+            aria-label="Clear actor"
+            onClick={() => { setSearch(''); setDebounced(''); onChange('', '') }}
+          >
+            Clear
+          </Button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="relative space-y-1">
+      <Label htmlFor="audit-actor">Actor</Label>
+      <Input
+        id="audit-actor"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Anyone (type a name or email)"
+        autoComplete="off"
+      />
+      {searching && (
+        <ul className="absolute z-10 mt-1 max-h-56 w-full overflow-auto rounded-md border bg-card shadow-md">
+          {hits.map((u) => (
+            <li key={u.id}>
+              <button
+                type="button"
+                className="block w-full px-3 py-2 text-left text-sm hover:bg-muted"
+                onClick={() => { setSearch(''); setDebounced(''); onChange(u.id, u.display_name) }}
+              >
+                <span className="font-medium text-fg">{u.display_name}</span>{' '}
+                <span className="text-fg-faint wrap-anywhere">{u.email}</span>
+              </button>
+            </li>
+          ))}
+          {hits.length === 0 && (
+            <li className="px-3 py-2 text-sm text-fg-faint">{isFetching ? 'Searching…' : 'Nobody matches.'}</li>
+          )}
+        </ul>
+      )}
+    </div>
+  )
+}
 
 // #129's admin-wide half: searchable across every entity, not just one
 // ticket — see handleListAdminAudit. Administrators only: the route, the nav
 // entry and the API all refuse everyone else.
 export function AdminAuditPage() {
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS)
+  const [filters, setFilters] = useState<FilterState>(() => ({ ...EMPTY_FILTERS, credentialId: credentialFromAddress() }))
   const [offset, setOffset] = useState(0)
 
-  const apiFilters: AdminAuditFilters = {
+  const apiFilters: AdminAuditFilters & AdminAuditProvenanceFilters = {
     entity_type: filters.entityType || undefined,
     action: filters.action.trim() || undefined,
     actor_id: filters.actorId || undefined,
@@ -72,6 +189,8 @@ export function AdminAuditPage() {
     to: toRFC3339(filters.to),
     q: filters.q.trim() || undefined,
     exclude_action: filters.hideReplies ? ['reply_added', 'note_added'] : undefined,
+    via: filters.via || undefined,
+    credential_id: filters.credentialId || undefined,
     limit: PAGE_SIZE,
     offset,
   }
@@ -79,11 +198,6 @@ export function AdminAuditPage() {
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['adminAudit', apiFilters],
     queryFn: () => listAdminAudit(apiFilters),
-  })
-
-  const { data: staff = [] } = useQuery({
-    queryKey: ['assignableStaff'],
-    queryFn: listAssignableStaff,
   })
 
   function updateFilter<K extends keyof FilterState>(key: K, value: FilterState[K]) {
@@ -139,19 +253,14 @@ export function AdminAuditPage() {
               placeholder="resolved"
             />
           </div>
-          <div className="space-y-1">
-            <Label htmlFor="audit-actor">Actor</Label>
-            <Select
-              id="audit-actor"
-              value={filters.actorId}
-              onChange={(e) => updateFilter('actorId', e.target.value)}
-            >
-              <option value="">Anyone</option>
-              {staff.map((s) => (
-                <option key={s.id} value={s.id}>{s.display_name}</option>
-              ))}
-            </Select>
-          </div>
+          <ActorFilter
+            actorId={filters.actorId}
+            actorName={filters.actorName}
+            onChange={(id, name) => {
+              setFilters((f) => ({ ...f, actorId: id, actorName: name }))
+              setOffset(0)
+            }}
+          />
           <div className="space-y-1">
             <Label htmlFor="audit-from">From</Label>
             <Input
@@ -168,6 +277,34 @@ export function AdminAuditPage() {
               onChange={(e) => updateFilter('to', e.target.value)}
             />
           </div>
+          <div className="space-y-1">
+            <Label htmlFor="audit-via">Door</Label>
+            <Select
+              id="audit-via"
+              value={filters.via}
+              onChange={(e) => updateFilter('via', e.target.value as AuditVia | '')}
+            >
+              <option value="">Any</option>
+              {AUDIT_VIAS.map((v) => (
+                <option key={v} value={v}>{DOOR_LABELS[v]}</option>
+              ))}
+            </Select>
+          </div>
+          {filters.credentialId && (
+            <div className="space-y-1">
+              <span id="audit-credential" className="text-sm font-medium leading-none text-fg">Credential</span>
+              <div className="flex items-center gap-2 text-sm" role="group" aria-labelledby="audit-credential">
+                <span className="font-mono text-xs text-fg wrap-anywhere">{filters.credentialId}</span>
+                <Button
+                  type="button" variant="ghost" size="sm"
+                  aria-label="Clear credential"
+                  onClick={() => { updateFilter('credentialId', ''); forgetCredentialInAddress() }}
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+          )}
           <div className="space-y-1">
             <Label htmlFor="audit-q">Search</Label>
             <Input
@@ -232,6 +369,7 @@ export function AdminAuditPage() {
                       <td className="px-4 py-3">
                         <span className="font-medium text-fg">{isReplyAction(e.action) ? replyActionLabel(e.action) : (followEntryLabel(e) ?? labelFor(e.action))}</span>
                         {e.entity_type === 'custom_field' && <CustomFieldAuditContext before={e.before} after={e.after} />}
+                        {e.action === CUSTOM_FIELD_CHANGED && <ChangedFieldName before={e.before} after={e.after} />}
                         {(e.entity_type === 'oauth_client' || e.entity_type === 'webhook') && (
                           <CredentialAuditContext entityType={e.entity_type} before={e.before} after={e.after} />
                         )}
@@ -243,6 +381,8 @@ export function AdminAuditPage() {
                         {e.actor_masked
                           ? <span className="italic text-fg-faint"><EyeOffIcon aria-hidden="true" className="mr-1 inline h-3.5 w-3.5" />Requester (name hidden)</span>
                           : (e.actor_name || (isReplyAction(e.action) ? (e.actor_id ? 'Someone' : 'A guest') : '—'))}
+                        {' '}
+                        <AuditProvenance via={e.via} credentialKind={e.credential_kind} credentialId={e.credential_id} />
                       </td>
                     </tr>
                   ))}
@@ -285,6 +425,13 @@ export function AdminAuditPage() {
       </div>
     </Layout>
   )
+}
+
+// A replaced custom field value writes an entry whose two sides are the same,
+// so the diff shows nothing: this says which field it was.
+function ChangedFieldName({ before, after }: Pick<AdminAuditEntry, 'before' | 'after'>) {
+  const name = changedFieldName({ before, after })
+  return name ? <p className="mt-1 text-fg-faint wrap-anywhere">Changed <span className="font-medium">{name}</span></p> : null
 }
 
 // #158: reverting an email template deletes the edited text, and the revert

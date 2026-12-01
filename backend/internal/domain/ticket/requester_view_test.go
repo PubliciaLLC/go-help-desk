@@ -128,11 +128,11 @@ func TestRequesterKeys_EveryTicketKeyIsClassified(t *testing.T) {
 	}
 	// Spelled out so a change to either list is a visible diff in review.
 	require.Equal(t, []string{
-		"assignee_user_id", "category_id", "created_at", "description", "description_format", "id", "item_id", "priority",
+		"category_id", "created_at", "description", "description_format", "id", "item_id", "priority",
 		"resolution_notes", "resolved_at", "status_id", "subject", "tracking_number", "type_id",
 	}, sorted(allowed))
 	require.Equal(t, []string{
-		"assignee_group_id", "closed_at", "guest_email", "guest_name", "guest_phone",
+		"assignee_group_id", "assignee_user_id", "closed_at", "guest_email", "guest_name", "guest_phone",
 		"pending_since", "reopen_count", "reporter_user_id", "sla_paused_seconds", "source_channel", "updated_at",
 	}, sorted(never))
 }
@@ -149,12 +149,14 @@ func TestFilterForViewer_RequesterGetsOnlyTheAllowedList(t *testing.T) {
 		Replies   []any              `json:"replies,omitempty"`
 		Links     []any              `json:"links,omitempty"`
 		Warnings  []any              `json:"warnings,omitempty"`
+		Fields    []any              `json:"custom_fields,omitempty"`
 		FollowUp  any                `json:"follow_up,omitempty"`
 		Match     *ticket.ReplyMatch `json:"reply_match,omitempty"`
 		Extra     string             `json:"surprise,omitempty"`
 	}
 	wrapped := view{Ticket: tk, Replies: []any{map[string]any{"id": "r", "body": "hi"}}, Links: []any{map[string]any{"source_id": "a"}},
 		Warnings: []any{map[string]any{"field_id": "f", "reason": "inactive"}},
+		Fields:   []any{map[string]any{"field_name": "n"}},
 		FollowUp: ticket.FollowUpRef{ID: uuid.New(), TrackingNumber: "GHD-2026-000043"},
 		Match:    &ticket.ReplyMatch{ReplyID: uuid.New(), CreatedAt: tk.CreatedAt, Snippet: "a \x02hit\x03"}, Extra: "x"}
 
@@ -163,12 +165,12 @@ func TestFilterForViewer_RequesterGetsOnlyTheAllowedList(t *testing.T) {
 
 	for _, role := range []user.Role{user.RoleUser, user.Role("auditor"), user.Role("")} {
 		t.Run("one ticket/"+string(role), func(t *testing.T) {
-			got, err := ticket.FilterForViewer(role, allLevels, tk)
+			got, err := ticket.FilterForViewer(viewerFor(role, allLevels), tk)
 			require.NoError(t, err)
 			require.Equal(t, sorted(ticketAllowed), sorted(keysOf(t, got)), "exactly the allowed keys, none missing")
 		})
 		t.Run("list/"+string(role), func(t *testing.T) {
-			got, err := ticket.FilterForViewer(role, allLevels, []ticket.Ticket{tk, tk})
+			got, err := ticket.FilterForViewer(viewerFor(role, allLevels), []ticket.Ticket{tk, tk})
 			require.NoError(t, err)
 			b, _ := json.Marshal(got)
 			var rows []map[string]json.RawMessage
@@ -182,7 +184,7 @@ func TestFilterForViewer_RequesterGetsOnlyTheAllowedList(t *testing.T) {
 			}
 		})
 		t.Run("wrapped/"+string(role), func(t *testing.T) {
-			got, err := ticket.FilterForViewer(role, allLevels, wrapped)
+			got, err := ticket.FilterForViewer(viewerFor(role, allLevels), wrapped)
 			require.NoError(t, err)
 			keys := keysOf(t, got)
 			for k := range keys {
@@ -203,7 +205,7 @@ func TestFilterForViewer_RequesterGetsOnlyTheAllowedList(t *testing.T) {
 func TestFilterForViewer_StaffAndAdminAreUntouched(t *testing.T) {
 	tk := filledTicket(t)
 	for _, role := range []user.Role{user.RoleStaff, user.RoleAdmin} {
-		got, err := ticket.FilterForViewer(role, allLevels, tk)
+		got, err := ticket.FilterForViewer(viewerFor(role, allLevels), tk)
 		require.NoError(t, err)
 		require.Equal(t, keysOf(t, tk), keysOf(t, got), role)
 		require.Contains(t, keysOf(t, got), "sla_paused_seconds")
@@ -230,14 +232,14 @@ func TestFilterForViewer_DropsTheStaffOnlyRequesterKeyFromARequesterView(t *test
 	require.Contains(t, keysOf(t, v), "requester", "precondition: the view carries the line")
 
 	for _, role := range []user.Role{user.RoleUser, user.Role("auditor"), user.Role("")} {
-		got, err := ticket.FilterForViewer(role, allLevels, v)
+		got, err := ticket.FilterForViewer(viewerFor(role, allLevels), v)
 		require.NoError(t, err)
 		require.NotContains(t, keysOf(t, got), "requester", "role %q", role)
 		b, _ := json.Marshal(got)
 		require.NotContains(t, string(b), "ada@example.test", "role %q", role)
 	}
 	for _, role := range []user.Role{user.RoleStaff, user.RoleAdmin} {
-		got, err := ticket.FilterForViewer(role, allLevels, v)
+		got, err := ticket.FilterForViewer(viewerFor(role, allLevels), v)
 		require.NoError(t, err)
 		require.Contains(t, keysOf(t, got), "requester", "role %q", role)
 	}
@@ -246,7 +248,7 @@ func TestFilterForViewer_DropsTheStaffOnlyRequesterKeyFromARequesterView(t *test
 // Values are not rewritten, only keys dropped; and nothing else is lost.
 func TestFilterForViewer_KeepsValuesAndNonTicketPayloadsAlone(t *testing.T) {
 	id := uuid.New()
-	got, err := ticket.FilterForViewer(user.RoleUser, allLevels, ticket.Ticket{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, ID: id, Subject: "s", Priority: ticket.PriorityHigh, ReopenCount: 3})
+	got, err := ticket.FilterForViewer(viewerFor(user.RoleUser, allLevels), ticket.Ticket{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, ID: id, Subject: "s", Priority: ticket.PriorityHigh, ReopenCount: 3})
 	require.NoError(t, err)
 	b, _ := json.Marshal(got)
 	require.Contains(t, string(b), id.String())
@@ -254,7 +256,7 @@ func TestFilterForViewer_KeepsValuesAndNonTicketPayloadsAlone(t *testing.T) {
 	require.NotContains(t, string(b), "reopen_count")
 
 	// Not an object or array: passed through.
-	got, err = ticket.FilterForViewer(user.RoleUser, allLevels, nil)
+	got, err = ticket.FilterForViewer(viewerFor(user.RoleUser, allLevels), nil)
 	require.NoError(t, err)
 	require.Nil(t, got)
 }
@@ -285,7 +287,7 @@ func TestFilterForGuest_IsASubsetOfTheRequesterList(t *testing.T) {
 // one. Neither is a Ticket field, so each is a wrapper key on its own list.
 func TestFilter_TheFollowUpReachesTheRequesterAndTheGuestIsToldOnlyThatThereIsOne(t *testing.T) {
 	ref := ticket.FollowUpRef{ID: uuid.New(), TrackingNumber: "GHD-2026-000043"}
-	got, err := ticket.FilterForViewer(user.RoleUser, allLevels, map[string]any{"id": "i", "follow_up": ref})
+	got, err := ticket.FilterForViewer(viewerFor(user.RoleUser, allLevels), map[string]any{"id": "i", "follow_up": ref})
 	require.NoError(t, err)
 	require.Contains(t, keysOf(t, got), "follow_up")
 
@@ -304,7 +306,7 @@ func TestFilterForViewer_BigIntegersSurviveUnchanged(t *testing.T) {
 		"replies": []any{map[string]any{"n": big}},
 		"nested":  "dropped",
 	}
-	got, err := ticket.FilterForViewer(user.RoleUser, allLevels, in)
+	got, err := ticket.FilterForViewer(viewerFor(user.RoleUser, allLevels), in)
 	require.NoError(t, err)
 	b, err := json.Marshal(got)
 	require.NoError(t, err)
@@ -329,22 +331,23 @@ func TestFilterForViewer_RequesterSeesExactlyTheseKeys(t *testing.T) {
 		Replies   []any `json:"replies,omitempty"`
 		Links     []any `json:"links,omitempty"`
 		Warnings  []any `json:"warnings,omitempty"`
+		Fields    []any `json:"custom_fields,omitempty"`
 		Extra     any   `json:"surprise,omitempty"`
 	}
 	wrapped := view{
 		Ticket: filledTicket(t), Replies: []any{"r"}, Links: []any{"l"},
-		Warnings: []any{map[string]any{"field_id": "f", "reason": "inactive"}}, Extra: "x",
+		Warnings: []any{map[string]any{"field_id": "f", "reason": "inactive"}}, Fields: []any{"c"}, Extra: "x",
 	}
-	got, err := ticket.FilterForViewer(user.RoleUser, allLevels, wrapped)
+	got, err := ticket.FilterForViewer(viewerFor(user.RoleUser, allLevels), wrapped)
 	require.NoError(t, err)
 
 	want := []string{
 		// the ticket
 		"id", "tracking_number", "subject", "description", "description_format",
 		"status_id", "priority", "category_id", "type_id", "item_id",
-		"created_at", "resolved_at", "assignee_user_id", "resolution_notes",
-		// wrapped around it
-		"sla", "can_reopen", "replies", "links", "warnings",
+		"created_at", "resolved_at", "resolution_notes",
+		// wrapped around it (not links: staff data; not assignee_user_id: Q4)
+		"sla", "can_reopen", "replies", "warnings", "custom_fields",
 	}
 	sort.Strings(want)
 	require.Equal(t, want, sorted(keysOf(t, got)))
@@ -367,7 +370,7 @@ func TestReplyMatch_IsARequesterWrapperKeyAndNotAGuestKey(t *testing.T) {
 	v := view{Ticket: filledTicket(t), Match: &ticket.ReplyMatch{ReplyID: uuid.New(), Snippet: "x"}}
 
 	for _, role := range []user.Role{user.RoleUser, user.Role("auditor"), user.Role("")} {
-		got, err := ticket.FilterForViewer(role, allLevels, []view{v})
+		got, err := ticket.FilterForViewer(viewerFor(role, allLevels), []view{v})
 		require.NoError(t, err)
 		b, _ := json.Marshal(got)
 		require.Contains(t, string(b), `"reply_match"`, role)

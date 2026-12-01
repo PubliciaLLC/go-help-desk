@@ -749,6 +749,22 @@ func (q *Queries) LockCustomFieldDefsForShare(ctx context.Context, ids []uuid.UU
 	return items, nil
 }
 
+const lockTicketForValueEdit = `-- name: LockTicketForValueEdit :one
+SELECT id FROM tickets WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// A person editing a ticket's custom field values reads what it holds in order
+// to say what changed (the audit entry's "before"). Two editors reading it at
+// once would both see the same pre-image, and a value one of them wrote would be
+// recorded as not there. This serialises them; NO KEY UPDATE, so the foreign key
+// checks of the value inserts (FOR KEY SHARE on the ticket) are not held up.
+func (q *Queries) LockTicketForValueEdit(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, lockTicketForValueEdit, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const reorderCustomFieldDefs = `-- name: ReorderCustomFieldDefs :exec
 UPDATE custom_field_defs d SET sort_order = o.ord::int
 FROM unnest($1::uuid[]) WITH ORDINALITY AS o(id, ord)

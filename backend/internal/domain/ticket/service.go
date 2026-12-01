@@ -11,9 +11,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // Actor is the identity performing an operation. Both authenticated users and
@@ -262,6 +264,20 @@ type CreateInput struct {
 	// is the caller's decision: the service cannot see a role here.
 	FiledBy *uuid.UUID
 
+	// Door says the ticket is filed through the create door (REST and, from F1,
+	// MCP), whose classification refusals use the words the REST handler has
+	// always used: "type_id does not belong to category_id" for every caller.
+	// Everything else that files (the guest form, a follow-up, a script) keeps
+	// the service's own words. It is not a permission: who may file is
+	// ShapeCreate's.
+	Door bool
+
+	// Requester says the filer is a requester, who is held to the classification
+	// their form offers: an active category, and a type of it that is active.
+	// Only meaningful with Door; staff are held to the archived check every
+	// create makes, in the service's words.
+	Requester bool
+
 	// TrackingPrefix is the instance's configured tracking-number prefix.
 	// Empty falls back to DefaultTrackingPrefix, so a caller that does not
 	// care — a test, a script — still produces well-formed numbers.
@@ -487,6 +503,11 @@ func (s *Service) CreateRequesterFollowUpKeeping(
 	}
 	if open != nil {
 		if err := open(ctx, in.CategoryID, in.TypeID, in.ItemID); err != nil {
+			// Only a refusal is the caller's: a failure to look is ours, and is
+			// not told to them as "your request is invalid".
+			if errors.Is(err, ErrLookupFailed) {
+				return Ticket{}, err
+			}
 			return Ticket{}, fmt.Errorf("%s: %w", err.Error(), ErrValidation)
 		}
 	}
@@ -653,6 +674,13 @@ func (s *Service) ValidateCreate(ctx context.Context, in CreateInput) error {
 // validateClassification is the category, type and item part of create's
 // checks, shared with ValidateCreate.
 func (s *Service) validateClassification(ctx context.Context, in CreateInput, followUpOf *Ticket) error {
+	// The door's own words first (the ones the REST handler used to write
+	// before anything else was looked at).
+	if in.Door && followUpOf == nil {
+		if err := s.doorPick(ctx, in); err != nil {
+			return err
+		}
+	}
 	// The category, checked for the same reason as everything else here:
 	// after this point a tracking number has been taken, and an id the
 	// foreign key refuses costs a 500 and a permanent gap in the sequence.
@@ -687,6 +715,57 @@ func (s *Service) validateClassification(ctx context.Context, in CreateInput, fo
 	if followUpOf == nil {
 		if err := s.refuseArchivedPick(ctx, in.CategoryID, in.TypeID, in.ItemID, nil); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// ValidateClassification is the part of ValidateCreate that judges what the
+// ticket is about: the text checks, then the category, type and item, in the
+// words the caller's door uses. The create door calls it before it looks at the
+// custom fields, so a refusal of the classification never depends on, or tells
+// of, what fields a node holds (an archived category with a required field is
+// refused as archived, not as "field X is required").
+func (s *Service) ValidateClassification(ctx context.Context, in CreateInput) error {
+	if err := checkCreateText(in); err != nil {
+		return err
+	}
+	return s.validateClassification(ctx, in, nil)
+}
+
+// doorPick is the classification as the create door has always worded it: a type
+// has to belong to its category, for every caller; and a requester is held to
+// what their form offers, an active category and an active type, which staff
+// meet instead as the archived check that follows (in the service's words).
+// The item is judged by the checks every create makes.
+func (s *Service) doorPick(ctx context.Context, in CreateInput) error {
+	cat := in.CategoryID
+	if in.Requester {
+		closedCategory := refusedInput("category_id is not an active category")
+		if ok, err := s.store.CategoryExists(ctx, cat); err != nil {
+			return err
+		} else if !ok {
+			return closedCategory
+		}
+		if level, err := s.store.ArchivedCTINode(ctx, &cat, nil, nil); err != nil {
+			return err
+		} else if level != "" {
+			return closedCategory
+		}
+	}
+	if in.TypeID == nil {
+		return nil
+	}
+	if ok, err := s.store.CTIIsCoherent(ctx, cat, in.TypeID, nil); err != nil {
+		return err
+	} else if !ok {
+		return refusedInput("type_id does not belong to category_id")
+	}
+	if in.Requester {
+		if level, err := s.store.ArchivedCTINode(ctx, nil, in.TypeID, nil); err != nil {
+			return err
+		} else if level != "" {
+			return refusedInput("type_id is not an active type")
 		}
 	}
 	return nil
@@ -1258,6 +1337,72 @@ type Classification struct {
 	ItemID     *uuid.UUID
 }
 
+// ValidatePatch is every refusal a PATCH can give before anything in it is
+// saved, so a refused request leaves the whole request unapplied (#421, #468).
+// It is the early answer: each step checks again on the locked row.
+//
+// Authorisation comes first and covers every part of the request, so what a
+// refusal says depends on who asks and not on what was sent: a requester who
+// sends an invalid priority is refused as a requester, not told the value is
+// wrong. Each part is asked of the capability table (ticket.priority,
+// ticket.reclassify, ticket.assign), in the order the handler asked them. The
+// status part is not asked here: a status change is judged by the status
+// transition rule when it is applied.
+//
+// Then the request is validated, in the order the handler always did:
+//
+//  1. a priority that is not one (400);
+//  2. a classification that does not hold together, or is archived (400), and
+//     one on a ticket that is Resolved or Closed, or that the same request
+//     leaves so (409 ErrClosed);
+//  3. a priority on a ticket that is Resolved or Closed, or that the same
+//     request leaves so (409 ErrClosed);
+//  4. an assignee that a ticket cannot be given to, or a group that is not
+//     there (400). One text for every account that cannot be assigned
+//     (ValidateAssignment), however it came to be unassignable.
+func (s *Service) ValidatePatch(ctx context.Context, v viewer.Viewer, id uuid.UUID, p Patch) error {
+	if p.Priority != nil {
+		if err := capability.Require(v, capability.TicketPriority); err != nil {
+			return err
+		}
+	}
+	if p.CTI != nil {
+		if err := capability.Require(v, capability.TicketReclassify); err != nil {
+			return err
+		}
+	}
+	if p.Assign != nil {
+		if err := capability.Require(v, capability.TicketAssign); err != nil {
+			return err
+		}
+	}
+
+	if p.Priority != nil && !p.Priority.Valid() {
+		return refusedInput("priority must be one of critical, high, medium, low")
+	}
+	if p.CTI != nil {
+		if err := s.ValidateCTI(ctx, id, p.CTI.CategoryID, p.CTI.TypeID, p.CTI.ItemID); err != nil {
+			return err
+		}
+		// Classification only happens to an open ticket, asked here so a status
+		// or assignment in the same request is not saved first.
+		if err := s.ValidateReclassify(ctx, id, p.StatusID); err != nil {
+			return err
+		}
+	}
+	if p.Priority != nil {
+		if err := s.ValidatePriorityChange(ctx, id, p.StatusID); err != nil {
+			return err
+		}
+	}
+	if p.Assign != nil {
+		if err := s.ValidateAssignment(ctx, p.Assign.UserID, p.Assign.GroupID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Update applies a PATCH in ONE transaction (#506): the status, the
 // assignment, the classification and the priority, in that order, each by the
 // same step that changes it alone. They commit together or not at all, and
@@ -1787,26 +1932,6 @@ func (s *Service) CanGuestUploadAttachment(ctx context.Context, ticketID uuid.UU
 	return CanGuestUpdate(t, status, reopenWindowDays)
 }
 
-// CanRequesterWrite is the rule for every write a requester has that is not a
-// reply or an upload: a reporting user may not change a Closed ticket (#349).
-// Staff and admin are not asked. Returns ErrClosed, or ErrNotFound for a
-// ticket that does not exist.
-//
-// A separate question from CanUploadAttachment on purpose. That one is the
-// reply rule, which also refuses a Resolved ticket past its reopen window; an
-// edit to a field or a link has never been held to that, and #349 does not
-// change it. Both ask closedRefusal, so "closed" means one thing.
-func (s *Service) CanRequesterWrite(ctx context.Context, ticketID uuid.UUID, actor Actor) error {
-	if actor.Role != user.RoleUser {
-		return nil
-	}
-	_, status, err := s.ticketAndStatus(ctx, ticketID)
-	if err != nil {
-		return err
-	}
-	return closedRefusal(status)
-}
-
 // ticketAndStatus fetches a ticket and the Status its StatusID names — the
 // pair every authorisation check here needs.
 func (s *Service) ticketAndStatus(ctx context.Context, ticketID uuid.UUID) (Ticket, Status, error) {
@@ -1825,6 +1950,12 @@ func (s *Service) ticketAndStatus(ctx context.Context, ticketID uuid.UUID) (Tick
 // check when non-nil; everything after it — the reopen, the write, the audit,
 // the dispatch — is shared, so a guest reply cannot drift from a user's.
 func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string, format TextFormat, internal bool, notifyCustomer bool, reporterEmail string, actor Actor, reopenWindowDays int, reopenTargetStatusID uuid.UUID, authorize func(Ticket, Status) error) (Reply, error) {
+	// A reply says something, for every door: ShapeReply asks it first for the
+	// ones that come through it, and this is the one for those that do not (the
+	// guest link) and for a door that forgets.
+	if err := checkReplyBody(body); err != nil {
+		return Reply{}, err
+	}
 	if err := CheckFreeText("body", body); err != nil {
 		return Reply{}, err
 	}
@@ -2265,9 +2396,17 @@ func (s *Service) Resolve(ctx context.Context, ticketID uuid.UUID, notes string,
 // ResolveAsDuplicate creates a duplicate_of link and resolves the source ticket
 // in one atomic transaction. It combines the link creation with the resolution,
 // ensuring both succeed or both fail together.
-func (s *Service) ResolveAsDuplicate(ctx context.Context, sourceID, targetID uuid.UUID, notes string, actor Actor) (Ticket, error) {
+//
+// Links are staff data, so it refuses anybody else (ticket.links.write) before
+// it looks at the request. A requester is refused by the status rule first, with
+// the refusal they have always had (ErrForbidden); both are authorisation, and
+// both come before any validation.
+func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourceID, targetID uuid.UUID, notes string, actor Actor) (Ticket, error) {
 	if err := CanTransitionStatus(s.sys.resolved, actor.Role); err != nil {
 		return Ticket{}, fmt.Errorf("cannot resolve ticket: %w", err)
+	}
+	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
+		return Ticket{}, err
 	}
 	if sourceID == targetID {
 		return Ticket{}, fmt.Errorf("cannot resolve as duplicate: %w", ErrSelfLink)
@@ -2678,7 +2817,15 @@ func (s *Service) ListStatusHistory(ctx context.Context, ticketID uuid.UUID) ([]
 const ticketAuditCap = 500
 
 // AddLink creates a directed link between two tickets.
-func (s *Service) AddLink(ctx context.Context, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+//
+// Links are staff data (DESIGN, "Linked Tickets"): the service refuses anybody
+// but staff and administrators itself (ticket.links.write), so no second caller
+// gets round the route, and it does so first, before it validates the request:
+// a requester who sends a bad link type is told no, not what was wrong with it.
+func (s *Service) AddLink(ctx context.Context, v viewer.Viewer, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
+		return err
+	}
 	if sourceID == targetID {
 		return fmt.Errorf("cannot add link: %w", ErrSelfLink)
 	}
@@ -2688,16 +2835,13 @@ func (s *Service) AddLink(ctx context.Context, sourceID, targetID uuid.UUID, lt 
 	}
 
 	if err := s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
-		source, target, err := lockLinkPair(ctx, st, sourceID, targetID)
+		source, _, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
 			return err
 		}
-		// A link is written onto both tickets' threads, so a requester may
-		// not add one to or from a Closed ticket (#349). Staff may: linking a
-		// closed ticket is how a follow-up is tied to it.
-		if actor.Role == user.RoleUser && (source.StatusID == s.sys.closedID || target.StatusID == s.sys.closedID) {
-			return ErrClosed
-		}
+		// Staff may link a Closed ticket: it is how a follow-up is tied to it.
+		// (A requester may not link at all, so there is no closed-ticket rule
+		// for one: #349's check was unreachable once the service refused them.)
 		link := TicketLink{SourceTicketID: sourceID, TargetTicketID: targetID, LinkType: lt}
 		if err := st.CreateLink(ctx, link); err != nil {
 			return fmt.Errorf("creating link: %w", err)
@@ -2748,9 +2892,12 @@ func lockLinkPair(ctx context.Context, st Store, sourceID, targetID uuid.UUID) (
 //
 // actor is who removed it; a credential with no person behind it passes an
 // Actor with a nil UserID and the event names nobody. Removing a link that is
-// not there is a success and announces nothing. The route is staff-only; that
-// check is the handler's.
-func (s *Service) RemoveLink(ctx context.Context, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+// not there is a success and announces nothing. Links are staff data: the
+// service refuses anybody else itself, as AddLink does.
+func (s *Service) RemoveLink(ctx context.Context, v viewer.Viewer, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
+		return err
+	}
 	return s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
 		source, _, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
@@ -2807,6 +2954,20 @@ func (s *Service) refuseArchivedPick(ctx context.Context, categoryID uuid.UUID, 
 		return fmt.Errorf("%w: %s_id is not an active %s", ErrValidation, level, level)
 	}
 	return nil
+}
+
+// ArchivedLevel names the first archived level of a classification, highest
+// first: "category", "type" or "item", or "" when none is archived. Unlike
+// refuseArchivedPick it is a question and not a refusal, for the callers that
+// ask about a form (a new ticket's fields, which an archived node offers a
+// requester none of) rather than pick a classification: every level given is
+// looked at, since the classification is being picked afresh.
+func (s *Service) ArchivedLevel(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) (string, error) {
+	level, err := s.store.ArchivedCTINode(ctx, &categoryID, typeID, itemID)
+	if err != nil {
+		return "", fmt.Errorf("checking the classification for an archived level: %w", err)
+	}
+	return level, nil
 }
 
 func sameID(a, b *uuid.UUID) bool {
@@ -2952,6 +3113,32 @@ func (s *Service) ValidateCTI(ctx context.Context, id, categoryID uuid.UUID, typ
 	return s.refuseArchivedPick(ctx, categoryID, typeID, itemID, &current)
 }
 
+// CanonicalIdentifier is the one spelling of what a caller used to name a
+// ticket: a UUID in its canonical lower-case form, or a tracking number trimmed
+// and upper-cased. It is what a not-found answer says, so the answer for a
+// ticket the caller may not see can be the same words as for one that is not
+// there.
+func CanonicalIdentifier(ident string) string {
+	ident = strings.TrimSpace(ident)
+	if uid, err := uuid.Parse(ident); err == nil {
+		return uid.String()
+	}
+	return strings.ToUpper(ident)
+}
+
+// ByIdentifier is the ticket a caller named, by UUID or by tracking number (in
+// any case, with stray spaces). Every door that takes a ticket resolves it
+// here. A miss is the store's not-found, and a fault is returned as it is.
+//
+// Service.Resolve resolves a ticket's status and is a different thing.
+func (s *Service) ByIdentifier(ctx context.Context, ident string) (Ticket, error) {
+	canon := CanonicalIdentifier(ident)
+	if uid, err := uuid.Parse(canon); err == nil {
+		return s.store.GetByID(ctx, uid)
+	}
+	return s.store.GetByTrackingNumber(ctx, TrackingNumber(canon))
+}
+
 // GetByTrackingNumber returns the ticket with the given tracking number.
 func (s *Service) GetByTrackingNumber(ctx context.Context, tn TrackingNumber) (Ticket, error) {
 	return s.store.GetByTrackingNumber(ctx, tn)
@@ -3039,22 +3226,6 @@ func (s *Service) SaveStatus(ctx context.Context, st Status) (Status, error) {
 		return Status{}, err
 	}
 	return st, nil
-}
-
-// CountByStatus returns the number of tickets currently in the given status.
-func (s *Service) CountByStatus(ctx context.Context, id uuid.UUID) (int64, error) {
-	return s.statuses.CountByStatus(ctx, id)
-}
-
-// CountByStatusForReporter counts tickets in the given status reported by a user.
-func (s *Service) CountByStatusForReporter(ctx context.Context, statusID, userID uuid.UUID) (int64, error) {
-	return s.statuses.CountByStatusForReporter(ctx, statusID, userID)
-}
-
-// CountByStatusForAssignee counts tickets in the given status assigned to a user
-// or to any of the supplied groups.
-func (s *Service) CountByStatusForAssignee(ctx context.Context, statusID, userID uuid.UUID, groupIDs []uuid.UUID) (int64, error) {
-	return s.statuses.CountByStatusForAssignee(ctx, statusID, userID, groupIDs)
 }
 
 // RemoveStatus hard-deletes a custom status. Blocked if the status is a
@@ -3271,6 +3442,12 @@ func (s *Service) DeleteGroup(ctx context.Context, actorID *uuid.UUID, groupID u
 // for an error it does not recognise.
 var ErrValidation = errors.New("validation failed")
 
+// ErrLookupFailed marks an error from the open callback of a requester's
+// follow-up that is a failure to look (the database did not answer), not a
+// refusal of what was asked. Any other error the callback returns is a refusal
+// and is wrapped as ErrValidation.
+var ErrLookupFailed = errors.New("lookup failed")
+
 // ── Attachments ───────────────────────────────────────────────────────────────
 
 // CreateAttachment records attachment metadata after the file has been written to disk.
@@ -3359,9 +3536,22 @@ func (s *Service) refuseRequesterOnClosed(ctx context.Context, st Store, ticketI
 	return locked, nil
 }
 
-// GetAttachment returns a single attachment by ID.
-func (s *Service) GetAttachment(ctx context.Context, id uuid.UUID) (Attachment, error) {
-	return s.store.GetAttachmentByID(ctx, id)
+// AttachmentOn is the attachment attID on ticket ticketID. An attachment that
+// is on another ticket and one that does not exist are the same answer, word
+// for word (ErrNotFound, "not found: attachment <id>"): a caller who may see
+// one ticket learns nothing about an attachment id that is not theirs. The
+// download and the reputation re-check both resolve through it.
+func (s *Service) AttachmentOn(ctx context.Context, ticketID, attID uuid.UUID) (Attachment, error) {
+	att, err := s.store.GetAttachmentByID(ctx, attID)
+	if err != nil {
+		return Attachment{}, err
+	}
+	if att.TicketID != ticketID {
+		// The words the store gives a miss (ticketstore.wrapNotFound): a test in
+		// the server package holds the two together.
+		return Attachment{}, fmt.Errorf("%w: attachment %s", ErrNotFound, attID)
+	}
+	return att, nil
 }
 
 // AnyAttachmentExists reports whether any attachment is stored on the instance.

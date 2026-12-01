@@ -1,0 +1,222 @@
+package capability
+
+// EveryPersona is the Persona of an Exception that holds for all of them.
+const EveryPersona Persona = -1
+
+// GateState is one setting's state in a run: open or closed, as GateOpen says it
+// for the persona the Exception is about.
+type GateState struct {
+	Gate string
+	Open bool
+}
+
+// Condition is when an Exception holds: every GateState true in the run (by
+// GateOpen, for the Exception's persona; for EveryPersona, for any), and State,
+// the part that is not a setting, spelled in words for the fixture to arrange
+// ("the ticket is Closed"). The zero Condition holds always.
+type Condition struct {
+	Gates []GateState
+	State string
+}
+
+// Exception is a place where a door's answer departs from what the capability's
+// cell says, declared with its reason so that the matrix's leak guard reads it
+// as a fact and not as a leak. A cell that refuses and a door that answers 2xx
+// with a warning is one; so is a gated cell whose door says 409, and an input
+// refusal where the cell says yes.
+//
+// Answer is a class the door ADDITIONALLY may answer, in the run and for the
+// caller the Exception names (its persona, Machine, and When): it never replaces
+// what the cell says and is never the one answer a caller must get. A class spelt
+// with no code ("401") is a STATUS: it admits every answer of that status whatever
+// its code (the golden spells a 401 "401:<code>", and the router's unauthorized and a
+// sign-in route's own invalid_credentials are different answers of one status). A caller
+// the cell lets through may still get the cell's own answer, and one the cell
+// refuses may still get the refusal; the guard reads the Exception as one more
+// permitted class and nothing more. Outside When it has no say.
+type Exception struct {
+	Route   string    // a RouteCaps key, variant included
+	Cap     Cap       // the capability whose cell the answer departs from; one the key exercises
+	Persona Persona   // whose cell, or EveryPersona
+	Machine bool      // only when the caller is a machine credential
+	When    Condition // in which run, and in which state of the object, it holds
+	Answer  string    // the class also permitted, in the golden's class spelling ("2xx", "409:ticket_closed")
+	Why     string
+}
+
+// Holds is whether the Exception's gates all read as it says in the run named by
+// profile, for persona p (an Exception about one persona holds for no other).
+func (e Exception) Holds(profile string, p Persona) bool {
+	if e.Persona != EveryPersona && e.Persona != p {
+		return false
+	}
+	for _, g := range e.When.Gates {
+		if GateOpen(profile, g.Gate, p) != g.Open {
+			return false
+		}
+	}
+	return true
+}
+
+// Quirk is a difference in what a route's body says, which is not a departure of
+// class: every caller the cell lets through is let through and every caller it
+// refuses is refused. It is declared so that a golden that differs from what the
+// cell would lead one to expect is read as a fact and not as a leak.
+type Quirk struct {
+	Route string // a RouteCaps key
+	Cap   Cap    // the capability whose cell it is a quirk of
+	Why   string
+}
+
+// Quirks is every one.
+var Quirks = []Quirk{
+	{"GET /api/v1/guest/fields", FieldsForm,
+		"every caller is answered as the guest form's viewer (guestFormViewer), whatever credential it carries: a requester or a staff credential gets the guest's list of fields, not its own. The cells of the other personas are not read on this route; the body is the same for them all"},
+}
+
+// Exceptions is every one, none undeclared. (R.5, R.6, R.8, R.4, R.14.)
+var Exceptions = concat(
+	[]Exception{
+		{Route: "POST /api/v1/tickets#priority", Cap: TicketCreatePriority, Persona: Requester, Answer: "2xx",
+			Why: "a requester may not set a priority: it is not applied and the answer reports it under warnings (reason not_offered). The cell is a refusal; the door is not"},
+		{Route: "POST /api/v1/tickets#item", Cap: TicketCreateItem, Persona: Requester, Answer: "2xx",
+			When: Condition{Gates: []GateState{{"users_show_items", false}}},
+			Why:  "with users_show_items off an item is not applied and the answer reports it under warnings (reason not_offered), where the gated cell would refuse"},
+		{Route: "POST /api/v1/tickets/{id}/replies#silent", Cap: TicketReplySilent, Persona: Requester, Answer: "2xx",
+			Why: "a requester's notify_customer false is not honoured: the reply is stored with notify_customer true and the answer carries warnings (field notify_customer, reason not_offered)"},
+		{Route: "POST /api/v1/guest/tickets#priority", Cap: TicketCreatePriority, Persona: Guest, Answer: "2xx",
+			When: Condition{Gates: []GateState{{"guest_submission_enabled", true}}},
+			Why:  "the guest form's priority is accepted and ignored (D7): the ticket is filed without it"},
+		{Route: "POST /api/v1/guest/tickets#type", Cap: TicketCreateType, Persona: Guest, Answer: "2xx",
+			When: Condition{Gates: []GateState{{"guest_submission_enabled", true}, {"guests_show_types", false}}},
+			Why:  "with guests_show_types off a guest's type_id is accepted and ignored (D7)"},
+		{Route: "POST /api/v1/guest/tickets#item", Cap: TicketCreateItem, Persona: Guest, Answer: "2xx",
+			When: Condition{Gates: []GateState{{"guest_submission_enabled", true}, {"guests_show_items", false}}},
+			Why:  "with guests_show_items off a guest's item_id is accepted and ignored (D7)"},
+		{Route: "POST /api/v1/guest/replies#internal", Cap: TicketReplyInternal, Persona: Guest, Answer: "2xx",
+			When: Condition{Gates: []GateState{{"guest_submission_enabled", true}}},
+			Why:  "a guest's internal flag is accepted and ignored (D7): the reply is public"},
+		{Route: "POST /api/v1/tickets#phone", Cap: TicketCreatePhone, Persona: Staff, Machine: true, Answer: "400:bad_request",
+			Why: "a machine credential may not file by phone: an input refusal with its own words (DC5), not the cell's 403"},
+		{Route: "POST /api/v1/tickets#phone", Cap: TicketCreatePhone, Persona: Admin, Machine: true, Answer: "400:bad_request",
+			Why: "a machine credential may not file by phone: an input refusal with its own words (DC5), not the cell's 403"},
+		{Route: "POST /api/v1/tickets/{id}/reopen", Cap: TicketReopenClosed, Persona: Staff, Answer: "409:ticket_closed",
+			When: Condition{Gates: []GateState{{"closed_reopen_policy", false}}, State: "the ticket is Closed"},
+			Why:  "with closed_reopen_policy not admitting staff the handler asks Require, not RequireWith, so the gate is not read where the matrix reads it: the door answers 409 where the cell says 403"},
+		{Route: "POST /api/v1/tickets/{id}/reopen", Cap: TicketReopenClosed, Persona: Admin, Answer: "409:ticket_closed",
+			When: Condition{Gates: []GateState{{"closed_reopen_policy", false}}, State: "the ticket is Closed"},
+			Why:  "with closed_reopen_policy not admitting administrators the handler asks Require, not RequireWith, so the gate is not read where the matrix reads it: the door answers 409 where the cell says 403"},
+		{Route: "POST /api/v1/tickets/{id}/reopen", Cap: TicketReopenClosed, Persona: Staff, Answer: "409:ticket_not_closed",
+			When: Condition{Gates: []GateState{{"closed_reopen_policy", false}}, State: "the ticket is not Closed"},
+			Why:  "the handler asks Require, not RequireWith, and Service.Reopen answers a ticket that is not Closed with 409 ticket_not_closed before the policy is read"},
+		{Route: "POST /api/v1/tickets/{id}/reopen", Cap: TicketReopenClosed, Persona: Admin, Answer: "409:ticket_not_closed",
+			When: Condition{Gates: []GateState{{"closed_reopen_policy", false}}, State: "the ticket is not Closed"},
+			Why:  "the handler asks Require, not RequireWith, and Service.Reopen answers a ticket that is not Closed with 409 ticket_not_closed before the policy is read"},
+	},
+
+	// ---- GET /tickets: a refusal the cell names and a door that answers 2xx, and
+	// the reverse.
+	each(Exception{Route: "GET /api/v1/tickets#?scope=assigned_to_me", Cap: ListQueues, Answer: "2xx",
+		Why: "a requester has no queues: queueFor returns QueueAny for reporter visibility before it reads the scope, and scope is no requesterRules row, so the scope is ignored and the answer is the requester's own tickets (ticket/scope.go)"},
+		Requester, CC),
+	[]Exception{
+		{Route: "GET /api/v1/tickets#?assignee_group_id=other", Cap: ListGroupNotMember, Persona: Staff, Answer: "403:forbidden",
+			When: Condition{Gates: []GateState{{"ticket_scope_enforced", true}}},
+			Why:  "ResolveQueue refuses a group the staff member is not in only while scope enforcement is on (the viewer's Scope.Enforced), in the words 'you are not a member of that group'; with it off the cell is Yes and the answer 200"},
+	},
+
+	// ---- The guest routes answer 404 for every caller while their gate is
+	// closed, and not the 403 forbidden a closed gate otherwise is: a route that
+	// advertised itself with another answer would say it exists (#424).
+	each404("POST /api/v1/guest/tickets", TicketCreate, "guest_submission_enabled"),
+	each404("GET /api/v1/guest/fields", FieldsForm, "guest_submission_enabled"),
+	// The variants that name a body member are the same route: it answers 404 for
+	// them too, where the cell of their own capability is gated (a type, an item).
+	each404("POST /api/v1/guest/tickets#type", TicketCreateType, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/tickets#item", TicketCreateItem, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/resend", GuestResend, "guest_submission_enabled"),
+	each404("GET /api/v1/guest/ticket", TicketRead, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/replies", TicketReplyPublic, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/follow-up", TicketFollowUp, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/attachments", TicketAttach, "guest_attachments_enabled"),
+	// The variants that send the route in the state a write is refused in (a ticket Closed,
+	// or Resolved past the reopen window, or already followed up) are the same routes.
+	each404("POST /api/v1/guest/replies#closed", TicketReplyPublic, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/replies#expired", TicketReplyPublic, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/follow-up#second", TicketFollowUp, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/attachments#closed", TicketAttach, "guest_attachments_enabled"),
+	each404("POST /api/v1/guest/attachments#expired", TicketAttach, "guest_attachments_enabled"),
+
+	// ---- The catalogue: a caller with no session is refused 401 while guest
+	// submission is off (requireSignedInOrGuestsEnabled), and a level the caller
+	// may not see is the empty answer, 200 (#711), never a refusal.
+	each(Exception{Route: "GET /api/v1/categories", Cap: CatalogueCategories, Answer: "401",
+		When: Condition{Gates: []GateState{{"guest_submission_enabled", false}}},
+		Why:  "requireSignedInOrGuestsEnabled answers a caller with no actor 401 while guest submission is off; a guest has no actor on this route either, so the Guest cell reads the same"},
+		Anonymous, Guest),
+	each(Exception{Route: "GET /api/v1/categories/{id}/types", Cap: CatalogueTypes, Answer: "401",
+		When: Condition{Gates: []GateState{{"guest_submission_enabled", false}}},
+		Why:  "requireSignedInOrGuestsEnabled answers a caller with no actor 401 while guest submission is off"},
+		Anonymous, Guest),
+	each(Exception{Route: "GET /api/v1/categories/{id}/types", Cap: CatalogueTypes, Answer: "2xx",
+		When: Condition{Gates: []GateState{{"guest_submission_enabled", true}, {"guests_show_types", false}}},
+		Why:  "a level the caller may not see is the empty answer of a category with no children (#711), so a refusal is not a different answer to learn from: 200 and []"},
+		Anonymous, Guest),
+	each(Exception{Route: "GET /api/v1/categories/{id}/types/{typeId}/items", Cap: CatalogueItems, Answer: "401",
+		When: Condition{Gates: []GateState{{"guest_submission_enabled", false}}},
+		Why:  "requireSignedInOrGuestsEnabled answers a caller with no actor 401 while guest submission is off"},
+		Anonymous, Guest),
+	each(Exception{Route: "GET /api/v1/categories/{id}/types/{typeId}/items", Cap: CatalogueItems, Answer: "2xx",
+		When: Condition{Gates: []GateState{{"guest_submission_enabled", true}, {"guests_show_items", false}}},
+		Why:  "a level the caller may not see is the empty answer (#711): 200 and []"},
+		Anonymous, Guest),
+	each(Exception{Route: "GET /api/v1/categories/{id}/types/{typeId}/items", Cap: CatalogueItems, Answer: "2xx",
+		When: Condition{Gates: []GateState{{"users_show_items", false}}},
+		Why:  "a level the caller may not see is the empty answer (#711): 200 and [] (the shipped default for a requester)"},
+		Requester, CC),
+
+	// ---- Self-service signup is off by default, and answers with its own code.
+	each(Exception{Route: "POST /api/v1/auth/signup", Cap: AuthSignUp, Answer: "403:signup_disabled",
+		When: Condition{Gates: []GateState{{"self_signup_enabled", false}}},
+		Why:  "handleSignup answers 403 with its own code, signup_disabled, while self_signup_enabled is off: not the forbidden of a closed gate (handler_signup.go)"},
+		Anonymous, Guest, Requester, CC, Staff, Admin),
+
+	// ---- A key revokes itself and nothing else.
+	[]Exception{
+		{Route: "DELETE /api/v1/admin/api-keys/{id}#other_key", Cap: AdminCredentialsSession, Persona: Admin, Machine: true, Answer: "404:not_found",
+			When: Condition{State: "the key is another's"},
+			Why:  "a machine credential may revoke only its own key: for any other id handleDeleteAPIKey answers 404 not_found, so that the answer does not say which ids exist (the cell says session-only: a session may revoke any key)"},
+	},
+
+	// ---- Staff keys.
+	[]Exception{
+		{Route: "POST /api/v1/me/api-keys", Cap: AccountAPIKeysCreate, Persona: Staff, Answer: "403:api_keys_not_allowed",
+			When: Condition{Gates: []GateState{{"staff_can_create_api_keys", false}}},
+			Why:  "handleCreateMyAPIKey refuses a staff member while the setting is off with its own code, api_keys_not_allowed, not forbidden (handler_me_apikeys.go)"},
+	},
+)
+
+// each is e spelt out once for each persona named.
+func each(e Exception, ps ...Persona) []Exception {
+	out := make([]Exception, 0, len(ps))
+	for _, p := range ps {
+		e.Persona = p
+		out = append(out, e)
+	}
+	return out
+}
+
+// each404 is the guest routes' closed gate: 404 not_found for every caller.
+func each404(route string, c Cap, gate string) []Exception {
+	return []Exception{{Route: route, Cap: c, Persona: EveryPersona, Answer: "404:not_found",
+		When: Condition{Gates: []GateState{{gate, false}}},
+		Why:  "every /guest route answers 404 not_found while its gate is closed, whatever the caller and whatever the token, so that a closed instance advertises nothing (#424)"}}
+}
+
+func concat(lists ...[]Exception) []Exception {
+	var out []Exception
+	for _, l := range lists {
+		out = append(out, l...)
+	}
+	return out
+}

@@ -41,6 +41,9 @@ import (
 //
 // See docs/DESIGN.md → Authentication → Passkeys (WebAuthn).
 func resetFactors(ctx context.Context, email string) error {
+	// A command on the server is a door of its own: every entry it writes says
+	// "cli". Set here, at the root, because the caller's context carries none.
+	ctx = audit.WithProvenance(ctx, audit.Provenance{Via: audit.ViaCLI})
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" {
 		return fmt.Errorf("usage: /app/server reset-factors <email>")

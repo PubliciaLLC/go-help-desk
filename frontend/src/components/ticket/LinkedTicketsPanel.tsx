@@ -156,7 +156,10 @@ export function LinkedTicketsPanel({ ticketId }: LinkedTicketsPanelProps) {
   })
 
   // The children are the targets of the parent_child links this ticket is the
-  // SOURCE of; on the other end of the same link type it is the child.
+  // SOURCE of; on the other end of the same link type it is the child. Only the
+  // links the server sent count: for a staff member under ticket scope it leaves
+  // out a link whose other end they may not open (ticket.LinksFor), so a hidden
+  // child is not counted, named, read or resolved here.
   const childIds = links
     .filter(l => l.link_type === 'parent_child' && l.source_id === ticketId)
     .map(l => l.target_id)

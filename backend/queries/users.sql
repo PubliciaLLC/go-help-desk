@@ -195,34 +195,40 @@ SET email_notify_assigned = COALESCE(sqlc.narg('assigned'), email_notify_assigne
 WHERE id = sqlc.arg('id') AND deleted_at IS NULL;
 
 -- name: ListAssignableStaff :many
--- The people work can be given to: active staff and administrators, name and
--- id only.
+-- The staff directory: the names of the people work can be given to, and of the
+-- people it already has been. Name and id only.
 --
--- Staff had no way to read a list of users at all — /admin/users is
--- administrator-only — so the assignee picker on the ticket page was empty
--- for every staff member, and no name could be resolved for anybody. The page
--- had to guess, and guessed wrong.
+-- Staff had no way to read a list of users at all (/admin/users is
+-- administrator-only), so the assignee picker on the ticket page was empty for
+-- every staff member, and no name could be resolved for anybody.
 --
--- Everyone who is not deleted, with a flag for whether work can be given to
--- them. The flag rather than a filter, because the page needs both answers:
--- who can be picked, and whose name to show on a ticket that is already
--- assigned. Filtering to the assignable ones made a suspended colleague, or
--- one moved to a reporting role, render as "Former staff member" — which is a
--- statement about somebody having left, and it was not true. Re-enabling them
--- would have made the name reappear.
+-- Staff and administrators, disabled ones included, with a flag for whether work
+-- can be given to them. The flag rather than a filter, because the page needs
+-- both answers: who can be picked, and whose name to show on a ticket that is
+-- already assigned. Filtering to the assignable ones made a suspended colleague
+-- render as "Former staff member", which is a statement about somebody having
+-- left, and it was not true.
+--
+-- Plus anyone who currently holds a ticket: a former colleague now in the user
+-- role is still the assignee of what they held, and the ticket must be able to
+-- name them. Nobody else in the user role: until 1.3.0 this listed every account
+-- that was not deleted, so any credential that could read tickets could read the
+-- name of every requester, a directory #290 had taken away from keys. A
+-- requester's name reaches staff on the ticket that is about them.
 --
 -- Not the service users (#420): an OAuth client's identity is not a colleague
--- and cannot be given work. Nothing can be assigned to one, so there is no
--- assigned ticket whose name this list would have to resolve.
+-- and cannot be given work.
 --
 -- Deliberately narrow: an id, a display name and that flag. No email, no
--- role, no login state — that is the administrator's view.
-SELECT id, display_name,
-       (disabled = FALSE AND role IN ('staff', 'admin')) AS assignable
-FROM users
-WHERE deleted_at IS NULL
-  AND NOT service_account
-ORDER BY display_name;
+-- role, no login state: that is the administrator's view.
+SELECT u.id, u.display_name,
+       (u.disabled = FALSE AND u.role IN ('staff', 'admin')) AS assignable
+FROM users u
+WHERE u.deleted_at IS NULL
+  AND NOT u.service_account
+  AND (u.role IN ('staff', 'admin')
+       OR u.id IN (SELECT assignee_user_id FROM tickets WHERE assignee_user_id IS NOT NULL))
+ORDER BY u.display_name;
 
 -- name: DisableUserUnlessLastAdmin :one
 -- Disables a user, refusing if that would leave the instance with no active
@@ -481,6 +487,21 @@ WHERE id = $1
   AND deleted_at IS NULL
   AND disabled = FALSE
   AND NOT service_account;
+
+-- name: LookupRequesterByEmail :one
+-- The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
+-- disabled or service account is not an account to file for, so the address is
+-- filed as a guest's.
+--
+-- Compared ignoring case, as GetUserByEmailAnyState is: only legacy data can
+-- hold 'A@x' and 'a@x' side by side, and an older row can be mixed-case, which
+-- an exact match would miss (a guest ticket for a person with an account). So
+-- more than one row can match, and the order says which: the row whose address
+-- is exactly the lower-cased input, then the oldest.
+SELECT * FROM users
+WHERE lower(email) = lower(sqlc.arg(email)) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account
+ORDER BY (email = lower(sqlc.arg(email))) DESC, created_at, id
+LIMIT 1;
 
 -- name: RestoreUser :exec
 UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1;

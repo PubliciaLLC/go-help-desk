@@ -21,6 +21,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
@@ -30,6 +31,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/tag"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 )
 
@@ -308,6 +310,13 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusBadRequest, "invalid_reference", err.Error())
 		return
 	}
+	// A caller the field rules do not let do this (1.3.0, H3): a requester
+	// editing a value, or a caller who may not read fields at all. The words were
+	// written for the caller by customfield.Forbidden.
+	if errors.Is(err, customfield.ErrForbidden) {
+		Error(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	}
 	// 409 Conflict: link already exists
 	if errors.Is(err, ticket.ErrLinkAlreadyExists) {
 		Error(w, http.StatusConflict, "link_already_exists", "this link already exists")
@@ -400,6 +409,29 @@ func handleError(w http.ResponseWriter, err error) {
 	// 400, not 500: a self-link is bad input, not a fault. See #192.
 	if errors.Is(err, ticket.ErrSelfLink) {
 		Error(w, http.StatusBadRequest, "cannot_link_self", ticket.ErrSelfLink.Error())
+		return
+	}
+	// The capability table's refusals (internal/domain/capability). The words
+	// are the table cell's own when it has some (DC2): ours, written for the
+	// caller, and saying nothing about anybody's data. A cell without words gets
+	// the same sentence ticket.ErrForbidden gets below, and a session-only
+	// refusal says what the router's own does (authmw.SessionRequiredMessage).
+	if errors.Is(err, capability.ErrSessionRequired) {
+		msg := authmw.SessionRequiredMessage
+		var r capability.Refusal
+		if errors.As(err, &r) && r.Msg != "" {
+			msg = r.Msg
+		}
+		Error(w, http.StatusForbidden, "session_required", msg)
+		return
+	}
+	if errors.Is(err, capability.ErrForbidden) {
+		msg := "you do not have permission to perform this action"
+		var r capability.Refusal
+		if errors.As(err, &r) && r.Msg != "" {
+			msg = r.Msg
+		}
+		Error(w, http.StatusForbidden, "forbidden", msg)
 		return
 	}
 	// A refused permission is an ordinary, correct outcome. Falling through to

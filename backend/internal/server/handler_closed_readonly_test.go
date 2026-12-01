@@ -224,12 +224,16 @@ func TestReporter_EveryWriteIsRefusedOnTheirClosedTicket(t *testing.T) {
 		// The refusals a reporter is told about their own ticket: 409 and a
 		// clear code. They can already read it, so this says nothing new.
 		{"reply", http.MethodPost, base + "/replies", map[string]any{"body": "still broken"}, http.StatusConflict},
+		// Links are staff data (1.3.0): a requester is refused at the route, open
+		// ticket or closed, so there is no closed-ticket refusal to tell them.
 		{"link from the closed ticket", http.MethodPost, base + "/links",
-			map[string]any{"target_id": other.ID, "link_type": "related_to"}, http.StatusConflict},
+			map[string]any{"target_id": other.ID, "link_type": "related_to"}, http.StatusForbidden},
 		{"link to the closed ticket", http.MethodPost, "/api/v1/tickets/" + other.ID.String() + "/links",
-			map[string]any{"target_id": tk.ID, "link_type": "related_to"}, http.StatusConflict},
-		{"custom fields", http.MethodPut, base + "/custom-fields", map[string]any{}, http.StatusConflict},
+			map[string]any{"target_id": tk.ID, "link_type": "related_to"}, http.StatusForbidden},
 		// Refused for any state, by role, and still refused here.
+		// A requester never edits a custom field (1.3.0): once the ticket closed it
+		// was a 409; it is now the caller that is refused, whatever the ticket.
+		{"custom fields", http.MethodPut, base + "/custom-fields", map[string]any{}, http.StatusForbidden},
 		{"status change", http.MethodPatch, base, map[string]any{"status_id": statusIDNamed(t, h, ticket.StatusNameNew).String()}, http.StatusForbidden},
 		{"reassign", http.MethodPatch, base, map[string]any{"assignee_user_id": h.staffID.String()}, http.StatusForbidden},
 		{"reclassify", http.MethodPatch, base, map[string]any{"category_id": h.catID.String()}, http.StatusForbidden},

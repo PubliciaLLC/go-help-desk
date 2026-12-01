@@ -202,8 +202,6 @@ type Querier interface {
 	CountTicketsByCategory(ctx context.Context, categoryID uuid.UUID) (int64, error)
 	CountTicketsByItem(ctx context.Context, itemID uuid.NullUUID) (int64, error)
 	CountTicketsByStatus(ctx context.Context, statusID uuid.UUID) (int64, error)
-	CountTicketsByStatusForAssignee(ctx context.Context, arg CountTicketsByStatusForAssigneeParams) (int64, error)
-	CountTicketsByStatusForReporter(ctx context.Context, arg CountTicketsByStatusForReporterParams) (int64, error)
 	// A ticket that holds an item also holds that item's type, so this covers
 	// the type's items too.
 	CountTicketsByType(ctx context.Context, typeID uuid.NullUUID) (int64, error)
@@ -235,6 +233,16 @@ type Querier interface {
 	// third copy of the formula, after sla.ElapsedFrom and ListSLABreachCandidates;
 	// TestListFiltered_SLAAgreesWithStatusFor holds it to the first.
 	CountTicketsFiltered(ctx context.Context, arg CountTicketsFilteredParams) (int64, error)
+	// The counts a caller's status list is made of, one grouped statement each
+	// (ticket.Service.StatusesWithCounts). A status nobody holds has no row.
+	CountTicketsPerStatus(ctx context.Context) ([]CountTicketsPerStatusRow, error)
+	// By ASSIGNMENT, not by what the caller may see: a staff member is counted the
+	// tickets assigned to them or to a group they belong to, which under scope
+	// enforcement can be fewer than they may open. That is the rule (DESIGN,
+	// Statuses). The groups are read here, from group_members, so the count is one
+	// statement and the service needs no group lookup.
+	CountTicketsPerStatusForAssignee(ctx context.Context, userID uuid.UUID) ([]CountTicketsPerStatusForAssigneeRow, error)
+	CountTicketsPerStatusForReporter(ctx context.Context, reporterUserID uuid.NullUUID) ([]CountTicketsPerStatusForReporterRow, error)
 	CountUsers(ctx context.Context) (int64, error)
 	// Accounts that would have to reset their password once the grace period
 	// ends (#453): enabled, not an administrator (every administrator is exempt),
@@ -272,6 +280,9 @@ type Querier interface {
 	// second statement of the same transaction, once they hold the owner's row.
 	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error)
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
+	// via, credential_kind and credential_id are where the write came from (see
+	// audit.Provenance). All NULL when the write carried none, and NULL together or
+	// not at all for the credential (audit_log_credential_pair_check).
 	CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error
 	CreateCannedResponse(ctx context.Context, arg CreateCannedResponseParams) (CannedResponse, error)
 	CreateCategory(ctx context.Context, arg CreateCategoryParams) error
@@ -349,8 +360,10 @@ type Querier interface {
 	// (#603), so the entries and the delete also go together or not at all. Names are
 	// read from the statement's snapshot, which is how the entry can say where the
 	// field was attached after the node is gone. sqlc.narg(actor_id) is the
-	// administrator; NULL when there is none. The path text matches
-	// GetAssignmentScopePath.
+	// administrator; NULL when there is none. via, credential_kind and credential_id
+	// are the write's audit.Provenance, filled by categorystore from the context
+	// (this is the one audit insert that is not auditstore's); NULL when there is none.
+	// The path text matches GetAssignmentScopePath.
 	DeleteCategory(ctx context.Context, arg DeleteCategoryParams) (int64, error)
 	DeleteCustomFieldAssignment(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteCustomFieldValue(ctx context.Context, arg DeleteCustomFieldValueParams) error
@@ -662,6 +675,9 @@ type Querier interface {
 	// authority left being carried rather than looked up.
 	GetSession(ctx context.Context, id string) (GetSessionRow, error)
 	GetSetting(ctx context.Context, key string) (json.RawMessage, error)
+	// The request viewer reads the few settings it needs in one statement
+	// (admin.Service.Snapshot). Keys with no row are simply absent from the result.
+	GetSettingsByKeys(ctx context.Context, keys []string) ([]Setting, error)
 	// Site icon (#708): one row of metadata and up to eight files (master.png and
 	// the seven the server generates). See domain/siteicon.
 	GetSiteIcon(ctx context.Context) (GetSiteIconRow, error)
@@ -831,28 +847,32 @@ type Querier interface {
 	ListActiveAdmins(ctx context.Context) ([]User, error)
 	ListActiveTags(ctx context.Context) ([]Tag, error)
 	ListAllTags(ctx context.Context) ([]Tag, error)
-	// The people work can be given to: active staff and administrators, name and
-	// id only.
+	// The staff directory: the names of the people work can be given to, and of the
+	// people it already has been. Name and id only.
 	//
-	// Staff had no way to read a list of users at all — /admin/users is
-	// administrator-only — so the assignee picker on the ticket page was empty
-	// for every staff member, and no name could be resolved for anybody. The page
-	// had to guess, and guessed wrong.
+	// Staff had no way to read a list of users at all (/admin/users is
+	// administrator-only), so the assignee picker on the ticket page was empty for
+	// every staff member, and no name could be resolved for anybody.
 	//
-	// Everyone who is not deleted, with a flag for whether work can be given to
-	// them. The flag rather than a filter, because the page needs both answers:
-	// who can be picked, and whose name to show on a ticket that is already
-	// assigned. Filtering to the assignable ones made a suspended colleague, or
-	// one moved to a reporting role, render as "Former staff member" — which is a
-	// statement about somebody having left, and it was not true. Re-enabling them
-	// would have made the name reappear.
+	// Staff and administrators, disabled ones included, with a flag for whether work
+	// can be given to them. The flag rather than a filter, because the page needs
+	// both answers: who can be picked, and whose name to show on a ticket that is
+	// already assigned. Filtering to the assignable ones made a suspended colleague
+	// render as "Former staff member", which is a statement about somebody having
+	// left, and it was not true.
+	//
+	// Plus anyone who currently holds a ticket: a former colleague now in the user
+	// role is still the assignee of what they held, and the ticket must be able to
+	// name them. Nobody else in the user role: until 1.3.0 this listed every account
+	// that was not deleted, so any credential that could read tickets could read the
+	// name of every requester, a directory #290 had taken away from keys. A
+	// requester's name reaches staff on the ticket that is about them.
 	//
 	// Not the service users (#420): an OAuth client's identity is not a colleague
-	// and cannot be given work. Nothing can be assigned to one, so there is no
-	// assigned ticket whose name this list would have to resolve.
+	// and cannot be given work.
 	//
 	// Deliberately narrow: an id, a display name and that flag. No email, no
-	// role, no login state — that is the administrator's view.
+	// role, no login state: that is the administrator's view.
 	ListAssignableStaff(ctx context.Context) ([]ListAssignableStaffRow, error)
 	// Where a field is attached, in tree order: category by number and name, and
 	// under each the category's own attachment first, then each type's, each followed
@@ -1116,6 +1136,12 @@ type Querier interface {
 	// is the gap this exists to close.
 	LockGroup(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockSiteIcon(ctx context.Context) (LockSiteIconRow, error)
+	// A person editing a ticket's custom field values reads what it holds in order
+	// to say what changed (the audit entry's "before"). Two editors reading it at
+	// once would both see the same pre-image, and a value one of them wrote would be
+	// recorded as not there. This serialises them; NO KEY UPDATE, so the foreign key
+	// checks of the value inserts (FOR KEY SHARE on the ticket) are not held up.
+	LockTicketForValueEdit(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Takes the user row so that two writers of a first factor are ordered (#617).
 	//
 	// A first TOTP confirm and a first passkey registration each ask "does this
@@ -1129,6 +1155,16 @@ type Querier interface {
 	//
 	// No row for a deleted account: there is nothing to write a factor onto.
 	LockUserForFactorWrite(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
+	// disabled or service account is not an account to file for, so the address is
+	// filed as a guest's.
+	//
+	// Compared ignoring case, as GetUserByEmailAnyState is: only legacy data can
+	// hold 'A@x' and 'a@x' side by side, and an older row can be mixed-case, which
+	// an exact match would miss (a guest ticket for a person with an account). So
+	// more than one row can match, and the order says which: the row whose address
+	// is exactly the lower-cased input, then the oldest.
+	LookupRequesterByEmail(ctx context.Context, email string) (User, error)
 	// The same lookup by id (the ticket list's requester chip after a reload).
 	// Carries the same three exclusions as LookupRequesters, in the query, so an
 	// id that names a disabled, deleted or service account is no different from
@@ -1492,6 +1528,11 @@ type Querier interface {
 	// ON CONFLICT rather than SELECT-then-INSERT, so that two concurrent requests
 	// carrying the same cookie cannot both see "not spent" (#337).
 	SpendSAMLHandover(ctx context.Context, tokenHash []byte) (int64, error)
+	// Everything the request viewer needs of a staff member's scope in one
+	// statement: every group they belong to, each joined to the Category/Type pairs
+	// that group covers. A group with no scope is one row whose category_id is NULL,
+	// so membership is not lost.
+	StaffScopeForUser(ctx context.Context, userID uuid.UUID) ([]StaffScopeForUserRow, error)
 	// Deprecated (#670): it reports rows affected, which is 1 whenever the record is
 	// current, even when every column was already set, so a caller cannot tell what
 	// it newly stamped and cannot announce only that. StampSLACrossings below

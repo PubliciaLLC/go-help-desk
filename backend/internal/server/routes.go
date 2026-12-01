@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -60,6 +61,10 @@ func (s *Server) ticketRouter() *chi.Mux {
 	r.Use(authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser))
 	r.Use(authmw.RequireMFA)
 	r.Use(authmw.RequireResource(auth.ResourceTickets))
+	// Who is asking, worked out once: requireTicketAccess and every handler below
+	// read it. After the checks that can refuse the request, so a refusal pays
+	// nothing for it.
+	r.Use(authmw.BuildViewer(s.buildViewer))
 
 	r.Get("/", s.handleListTickets)
 	r.Post("/", s.handleCreateTicket)
@@ -89,9 +94,17 @@ func (s *Server) ticketRouter() *chi.Mux {
 		// rule, not a middleware's here.
 		r.Post("/follow-up", s.handleCreateFollowUp)
 
-		r.Post("/links", s.handleAddLink)
-		r.Delete("/links/{targetId}/{linkType}", s.handleRemoveLink)
-		r.Get("/links", s.handleListLinks)
+		// Links are staff data on every surface (1.3.0, DE-2): the page never
+		// showed a requester the linked tickets, and the ids of tickets they
+		// cannot open said staff had tied theirs to others. Staff and
+		// administrators only; the ticket-access check above still answers
+		// first, so a ticket out of reach is a 404 for a requester too.
+		r.Group(func(r chi.Router) {
+			r.Use(authmw.RequireRole(user.RoleAdmin, user.RoleStaff))
+			r.Post("/links", s.handleAddLink)
+			r.Delete("/links/{targetId}/{linkType}", s.handleRemoveLink)
+			r.Get("/links", s.handleListLinks)
+		})
 
 		// The status timeline and the audit feed are history, which a requester
 		// does not get (Erik, 2026-10-15: requesters see the current state of
@@ -283,6 +296,9 @@ func (s *Server) adminRouter() *chi.Mux {
 
 	r.Route("/statuses", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceSettings))
+		// handleListStatuses and statusWithCount serve this mount and /statuses,
+		// and count by who is asking.
+		r.Use(authmw.BuildViewer(s.buildViewer))
 		r.Get("/", s.handleListStatuses)
 		// The ticket workflow is instance configuration, and no key writes
 		// configuration (C-04, R-4): reading stays at settings:read.
@@ -560,6 +576,9 @@ func (s *Server) meRouter() *chi.Mux {
 	// nothing it could not already infer.
 	r.Group(func(r chi.Router) {
 		r.Use(authmw.RequireMFA)
+		// No BuildViewer: nothing here reads a viewer (meView keeps levelsOf), and
+		// the SPA calls this on every load, so an install would cost a settings
+		// read for nothing.
 		r.Get("/", s.handleGetMe)
 	})
 
@@ -578,10 +597,17 @@ func (s *Server) meRouter() *chi.Mux {
 func (s *Server) guestRouter() *chi.Mux {
 	r := chi.NewRouter()
 
+	// The door is fixed for the whole group, first: whatever credential header a
+	// request carries, nothing here acts as that credential.
+	r.Use(authmw.WithProvenanceVia(audit.ViaGuest))
+
 	// Public, gated on the instance setting inside the handler so that an
 	// instance with guest submission off answers 404 rather than advertising a
 	// route it will not serve.
 	r.Post("/tickets", s.handleGuestCreateTicket)
+	// The one public route that builds a viewer: the guest form's. Whatever
+	// credential the request carries, it is answered as the guest form. The
+	// handler builds it itself, after the 404 and the throttle.
 	r.Get("/fields", s.handleGuestFields)
 	r.Post("/resend", s.handleGuestResend)
 
@@ -589,14 +615,14 @@ func (s *Server) guestRouter() *chi.Mux {
 	// does not revoke it, so the last link sent reads the archive until it
 	// expires (#349).
 	r.Group(func(r chi.Router) {
-		r.Use(authmw.GuestAuth(s.resolveGuestToken))
+		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
 		r.Get("/ticket", s.handleGuestGetTicket)
 	})
 	// The one write that accepts a closed ticket (#349): a guest's follow-up. It
 	// resolves for a READ and requires Closed itself (handleGuestFollowUp), so
 	// it sits apart from the group below, whose rule is the opposite.
 	r.Group(func(r chi.Router) {
-		r.Use(authmw.GuestAuth(s.resolveGuestToken))
+		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
 		r.Post("/follow-up", s.handleGuestFollowUp)
 	})
 	// Every route that changes something resolves through the WRITE lookup,
@@ -605,7 +631,7 @@ func (s *Server) guestRouter() *chi.Mux {
 	// route added here cannot forget it: the rule is "a route in this group
 	// writes", not a check each handler remembers (#349).
 	r.Group(func(r chi.Router) {
-		r.Use(authmw.GuestAuth(s.resolveGuestTokenForWrite))
+		r.Use(authmw.GuestAuth(s.resolveGuestTokenForWrite, s.guestLevels))
 		r.Post("/replies", s.handleGuestAddReply)
 		r.Post("/attachments", s.handleGuestUploadAttachment)
 	})

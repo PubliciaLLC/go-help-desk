@@ -397,6 +397,16 @@ func (s *Store) LookupRequesterByID(ctx context.Context, id uuid.UUID) (user.Use
 	return fromRow(row), nil
 }
 
+// LookupRequesterByEmail is LookupRequesterByID for a typed address, compared
+// ignoring case.
+func (s *Store) LookupRequesterByEmail(ctx context.Context, email string) (user.User, error) {
+	row, err := s.q.LookupRequesterByEmail(ctx, email)
+	if err != nil {
+		return user.User{}, wrapNotFound(err, "requester by email", email)
+	}
+	return fromRow(row), nil
+}
+
 func (s *Store) Count(ctx context.Context) (int64, error) {
 	return s.q.CountUsers(ctx)
 }
@@ -727,8 +737,9 @@ func (s *Store) UpdateProfile(ctx context.Context, id uuid.UUID, email, displayN
 	return nil
 }
 
-// ListAssignableStaff returns active staff and administrators, id and name
-// only.
+// ListAssignableStaff is the staff directory (user.Service.ListStaffNames):
+// staff and administrators, disabled ones flagged not assignable, and anyone
+// who currently holds a ticket. Id and name only.
 func (s *Store) ListAssignableStaff(ctx context.Context) ([]user.AssignableStaff, error) {
 	rows, err := s.q.ListAssignableStaff(ctx)
 	if err != nil {
