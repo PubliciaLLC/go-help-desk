@@ -21,7 +21,7 @@ import (
 
 func TestParityCallers_AreWhoTheTableDeclares(t *testing.T) {
 	cs := parityCallers()
-	require.Len(t, cs, 44, "2 unauthenticated, req, req@other, oauth_user_role, 9 staff, oauth, 25 admin, 4 edge cases (req_oauth is H6's)")
+	require.Len(t, cs, 49, "2 unauthenticated, req, req@other, oauth_user_role, 9 staff, oauth, 25 admin, 4 edge cases, 5 connection tokens (req_oauth/*)")
 
 	seen := map[string]bool{}
 	for _, c := range cs {
@@ -87,7 +87,7 @@ func parityHarnessEveryCallerIsWhoItSaysItIs(t *testing.T, e *parityEnv) {
 			_ = json.Unmarshal(res.Body, &got)
 
 			switch c.Kind {
-			case "none", "guest", "disabled_key", "demoted_key":
+			case "none", "guest", "disabled_key", "demoted_key", "connection", "demoted_connection":
 				require.Equal(t, http.StatusUnauthorized, res.Status, "%s: %s", c.ID, res.Body)
 				return
 			case "half_session":

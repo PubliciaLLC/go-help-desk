@@ -682,7 +682,7 @@ func parityOfRouteClass(c parityCaller, key, profile string) bool {
 		return true
 	}
 	switch {
-	case c.ID == "half", c.Kind == "disabled_key", c.Kind == "demoted_key":
+	case c.ID == "half", parityNoRESTCredential(c):
 		return false
 	case c.Persona == capability.Anonymous || c.Persona == capability.Guest:
 		return parityCatalogue(route) && capability.GateOpen(profile, "guest_submission_enabled", c.Persona)

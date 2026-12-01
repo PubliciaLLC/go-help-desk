@@ -148,10 +148,11 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 	}
 
 	// A credential that was deleted (a disabled or demoted owner's key) is no
-	// credential: 401 on every route that reads one.
-	if (c.Kind == "disabled_key" || c.Kind == "demoted_key") && routeClass != "public" {
+	// credential: 401 on every route that reads one. A connection token is none
+	// either on REST: no authenticator there accepts it, in any profile.
+	if parityNoRESTCredential(c) && routeClass != "public" {
 		if !leak401(class) {
-			say("%s is a dead key and was answered %s, not 401", c.ID, class)
+			say("%s has no credential REST accepts and was answered %s, not 401", c.ID, class)
 		}
 		return bad, nil
 	}

@@ -413,6 +413,17 @@ func mcpCells(profile string) []mcpCell {
 			}
 		}
 	}
+	// Where connections are on, every tool is sent to every connection token: this is
+	// the only profile in which one is served, so it is where its answers are read.
+	if profile == "connections_on" {
+		for _, c := range parityCallers() {
+			if parityOnlyOnMCP(c) {
+				for _, k := range mcpKeys() {
+					out = append(out, mcpCell{c, k})
+				}
+			}
+		}
+	}
 	for _, id := range mcpProfileCallers {
 		if mcpIn(mcpRequesterCallers, id) {
 			continue
@@ -467,6 +478,13 @@ func parityMCPRows(e *parityEnv) (rows []parityRow, faults mcpFaults) {
 			if p.Name == "mcp_off" {
 				for _, c := range parityCallers() {
 					record(c, mcpToolsListKey, p.Name, m.list(c), nil)
+				}
+			}
+			if p.Name == "connections_on" {
+				for _, c := range parityCallers() {
+					if parityOnlyOnMCP(c) {
+						record(c, mcpToolsListKey, p.Name, m.list(c), nil)
+					}
 				}
 			}
 			run(p.Name)
@@ -690,7 +708,7 @@ func mcpGuard(c parityCaller, key, profile string, r mcpReply) []string {
 		return bad
 	}
 	switch {
-	case c.Kind == "none" || c.Kind == "guest" || c.Kind == "disabled_key" || c.Kind == "demoted_key":
+	case parityMCPDead(c, profile):
 		if r.Class != "401:unauthorized" {
 			say("%s holds no credential the chain accepts and was answered %s, not 401:unauthorized", c.ID, r.Class)
 		}
@@ -800,14 +818,19 @@ func mcpExceptionAnswers(k mcpKey, persona capability.Persona, machine bool, pro
 
 // ---- The tests -----------------------------------------------------------------
 
-// mcpExpectedList is what tools/list answers each caller, written out here from
-// the contract (R.9: requester 9, staff and administrator 11, tickets:read 6,
-// tickets:write 11, no tickets scope 0; the chain's own answers for the rest) and
-// not read from the table or the filter.
-func mcpExpectedList(c parityCaller) (class string, tools int) {
-	switch c.Kind {
-	case "none", "guest", "disabled_key", "demoted_key":
+// mcpExpectedList is what tools/list answers each caller in a profile, written out
+// here from the contract (R.9: requester 9, staff and administrator 11, tickets:read
+// 6, tickets:write 11, no tickets scope 0; the chain's own answers for the rest) and
+// not read from the table or the filter. A connection token is served only while
+// connections are on (connections_on) and then by the same rule as any machine
+// credential of its owner's role (a requester's read-only one is six, with write
+// nine, staff and administrators eleven); in every other profile it is 401, and a
+// demoted owner's is 401 in all of them.
+func mcpExpectedList(c parityCaller, profile string) (class string, tools int) {
+	if parityMCPDead(c, profile) {
 		return "401:unauthorized", 0
+	}
+	switch c.Kind {
 	case "half_session":
 		return "403:mfa_required", 0
 	}
@@ -838,21 +861,28 @@ func TestParityMatrix_MCPToolsListPerCaller(t *testing.T) {
 	e, cleanup := newParityEnv(t)
 	defer cleanup()
 	m := newParityMCP(e)
-	for _, c := range parityCallers() {
-		wantClass, wantN := mcpExpectedList(c)
-		r := m.list(c)
-		require.Empty(t, r.Fault, c.ID)
-		require.Equal(t, wantClass, r.Class, c.ID)
-		require.Len(t, r.Tools, wantN, "%s lists %v", c.ID, r.Tools)
-		if wantClass == "ok" {
-			// An empty list is [] on the wire, not null (R.9.2).
-			var res parityResult
-			e.savepointed(func() { res = m.rpc(c, "tools/list", map[string]any{}) })
-			if wantN == 0 {
-				require.Contains(t, string(res.Body), `"tools":[]`, c.ID)
+	check := func(profile string) {
+		for _, c := range parityCallers() {
+			wantClass, wantN := mcpExpectedList(c, profile)
+			r := m.list(c)
+			require.Empty(t, r.Fault, c.ID)
+			require.Equal(t, wantClass, r.Class, "%s in %s", c.ID, profile)
+			require.Len(t, r.Tools, wantN, "%s in %s lists %v", c.ID, profile, r.Tools)
+			if wantClass == "ok" {
+				// An empty list is [] on the wire, not null (R.9.2).
+				var res parityResult
+				e.savepointed(func() { res = m.rpc(c, "tools/list", map[string]any{}) })
+				if wantN == 0 {
+					require.Contains(t, string(res.Body), `"tools":[]`, c.ID)
+				}
 			}
 		}
 	}
+	check(capability.BaseProfile)
+	// A connection token is served where connections are on: a requester's read
+	// token six tools, with write nine, staff and administrators eleven, and a
+	// demoted owner's none (401).
+	e.withProfile("connections_on", func() { check("connections_on") })
 }
 
 func TestParityMatrix_MCPOffIsNotFoundForEveryCaller(t *testing.T) {
@@ -1256,6 +1286,20 @@ func TestParityMatrix_MCPGoldenIsComplete(t *testing.T) {
 	require.Equal(t, full, count["mcp_off"], "mcp_off is every caller x every key")
 	for _, p := range capability.Profiles {
 		require.Positive(t, count[p.Name], "profile %s has no MCP row", p.Name)
+	}
+	// A connection token is served only where connections are on, so that is where
+	// every connection caller has every key, tools/list included.
+	for _, c := range parityCallers() {
+		if !parityOnlyOnMCP(c) {
+			continue
+		}
+		n := 0
+		for _, r := range rows {
+			if r.Caller == c.ID && r.Profile == "connections_on" {
+				n++
+			}
+		}
+		require.Equal(t, len(keys), n, "%s has every key and tools/list in connections_on", c.ID)
 	}
 }
 

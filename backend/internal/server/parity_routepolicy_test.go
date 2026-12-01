@@ -278,8 +278,8 @@ var rpMeDenyFirst = map[string]string{
 // rpSessionWant is the first refusal a machine caller meets on a session row, by
 // the order of DESIGN's "Parity ordering".
 func rpSessionWant(c parityCaller, row server.RoutePolicyRow) rpWant {
-	if c.Kind == "disabled_key" || c.Kind == "demoted_key" {
-		return rpWant{Any401: true, Why: "a dead key is no credential"}
+	if parityNoRESTCredential(c) {
+		return rpWant{Any401: true, Why: "a dead key, or a connection token, is no credential on REST"}
 	}
 	admitted := rpAdmits(c.Persona, row.Key)
 	scope, hasScope := rpGroupScope(row.Key)
@@ -326,8 +326,8 @@ func rpHolds(granted, need []string) bool {
 // (caller, row) pair this check does not hold a want for: the handler's own
 // answers are the matrix's other checks'.
 func rpMachineWant(c parityCaller, row server.RoutePolicyRow) (rpWant, bool) {
-	if c.Kind == "disabled_key" || c.Kind == "demoted_key" {
-		return rpWant{Any401: true, Why: "a dead key is no credential"}, true
+	if parityNoRESTCredential(c) {
+		return rpWant{Any401: true, Why: "a dead key, or a connection token, is no credential on REST"}, true
 	}
 	oauth := c.Kind == "oauth"
 	need := row.KeyScopes
@@ -405,7 +405,7 @@ func parityRoutePolicyDynamic(t *testing.T) {
 			r.callers = append(r.callers, c)
 		}
 	}
-	require.Equal(t, 35, len(r.callers), "the machine callers of the harness")
+	require.Equal(t, 40, len(r.callers), "the machine callers of the harness (the connection tokens are five of them)")
 	r.addExtras(t)
 	before := e.rowCounts()
 
@@ -683,9 +683,9 @@ func (r *rpRun) meReadable(t *testing.T) {
 	for _, c := range r.all() {
 		got := r.ask(c, me.Key, nil)
 		switch {
-		case c.Kind == "disabled_key" || c.Kind == "demoted_key":
+		case parityNoRESTCredential(c):
 			if got.Status != http.StatusUnauthorized {
-				bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 401 (a dead key)", c.ID, got))
+				bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 401 (a dead key, or a connection token)", c.ID, got))
 			}
 		case got.Status != http.StatusOK:
 			bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 200: a live machine credential reads it", c.ID, got))

@@ -41,15 +41,16 @@ type parityPlanned struct {
 func (p parityPlanned) id() string { return p.Key + "\t" + p.Caller.ID + "\t" + p.Profile }
 
 // parityRequesterClass is the callers whose every read is checked in every
-// profile (H5.3: "every read row of anon, guest, req, req_oauth" catches the #711
-// bug class): a profile can change what a caller with no more than a requester's
-// rights is told.
+// profile (H5.3: "every read row of anon, guest, req" on REST, and the requester
+// connection callers on MCP, which mcpCells sends) catches the #711 bug class): a
+// profile can change what a caller with no more than a requester's rights is told.
+// A connection token is not here: REST answers it as it answers no credential.
 func parityRequesterClass(c parityCaller) bool {
 	switch c.ID {
-	case "anon", "guest", "req", "oauth_user_role", "req_oauth":
+	case "anon", "guest", "req", "oauth_user_role":
 		return true
 	}
-	return strings.HasPrefix(c.ID, "req_oauth/")
+	return false
 }
 
 // parityIsRead is whether a key reads (GET), variants included.
@@ -72,6 +73,12 @@ func parityIsRead(key string) bool {
 //   - for req@other (a requester sent another requester's ticket), the keys under a
 //     ticket in every profile.
 func parityProfileSelection(c parityCaller, profile string) []string {
+	if parityOnlyOnMCP(c) {
+		// A connection token is a credential of /mcp: REST answers it as it answers a
+		// caller with no credential in every profile, so its REST rows are the base's
+		// (H5.3: "req_oauth on MCP").
+		return nil
+	}
 	if c.Out {
 		// The base is where every caller sends every key. Elsewhere staff@out is staff
 		// except in scope_on, and req@other is not found for the ticket in any profile, so

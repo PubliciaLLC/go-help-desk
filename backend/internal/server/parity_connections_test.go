@@ -69,7 +69,15 @@ func parityAddConnections(e *parityEnv) {
 		require.NoError(t, err)
 		grants, err := h.connections.ListForUser(ctx, acct.id)
 		require.NoError(t, err)
-		require.Len(t, grants, 1)
-		fx.connGrant[acct.id] = grants[0].ID
+		// The account may hold others already (the req_oauth callers' connections are
+		// of the same three accounts): this app's is the fixture's.
+		var mine []uuid.UUID
+		for _, g := range grants {
+			if g.Client.ID == app.ID {
+				mine = append(mine, g.ID)
+			}
+		}
+		require.Len(t, mine, 1)
+		fx.connGrant[acct.id] = mine[0]
 	}
 }
