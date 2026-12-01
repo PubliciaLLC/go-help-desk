@@ -56,7 +56,7 @@ describe('API helpers keep a variable inside its path segment', () => {
 })
 
 // The consent handle is a one-time secret. It rides in the JSON body, so the
-// request log, which records paths, never holds one (DESIGN, E14).
+// request log, which records paths, never holds one.
 describe('the consent handle never travels in a path', () => {
   const HANDLE = 'hZ4k-_Q9handle0123456789abcdefghijklmnopqrs'
   let bodies: string[]

@@ -1051,7 +1051,8 @@ export interface KpiResponse {
 
 // ── MCP connections: the consent page ───────────────────────────────────
 // The consent handle names one pending authorisation request. It travels in the
-// JSON body of these three calls and never in a path (DESIGN, E14).
+// JSON body of these three calls and never in a path, so the request log,
+// which records paths, never holds one.
 
 /** What an app may be allowed to do. Write implies read. */
 export type ConnectionScope = 'tickets:read' | 'tickets:write'

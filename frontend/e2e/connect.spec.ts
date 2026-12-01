@@ -11,8 +11,8 @@ import {
   ME_ADMIN,
 } from './mock'
 
-// H6: the consent page an app sends a person to. Everything the server says is
-// mocked (the shapes are the contract's section 4.7), so this is about the page:
+// The consent page an app sends a person to. Everything the server says is
+// mocked (the shapes of the /connect calls), so this is about the page:
 // it fits a 320 px phone, the flow works end to end in the browser, and axe finds
 // nothing in either theme. Chromium only for axe, as in axe-theme.spec.ts.
 

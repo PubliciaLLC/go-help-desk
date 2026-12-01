@@ -224,7 +224,7 @@ func TestEpoch_AFirstSecondFactorFromAnEndedSessionIsRefused(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
 }
 
-// Sign out everywhere WITHOUT the box (H6-FIX2 Opus S2): it ends every
+// Sign out everywhere WITHOUT the box: it ends every
 // session, so it moves the epoch too. A session re-minted by a request in
 // flight across it (a passkey sign-in step needs no fresh proof) is dead and
 // approves nothing. With the box it always did.

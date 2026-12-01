@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test'
 // data, so the fixtures are the minimum each page needs to reach its
 // authenticated, populated state.
 
-// H6 (MCP connections): what GET /me adds for a session. On, with the address an
+// MCP connections: what GET /me adds for a session. On, with the address an
 // app is given. Spread into every signed-in fixture below.
 export const ME_CONNECTIONS = {
   connections_enabled: true,
@@ -760,13 +760,13 @@ export async function mockAdminApi(
   })
 }
 
-// ── The consent page (H6) ────────────────────────────────────────────────────
+// ── The consent page ─────────────────────────────────────────────────────────
 
 export const CONNECT_HANDLE = 'aGFuZGxlLWhhbmRsZS1oYW5kbGUtaGFuZGxlLWhhbmRsZS0x'
 /** Where "the app" is: the address Allow and Cancel send the browser to. Answered with 204 so the page stays put. */
 export const CONNECT_APP_CALLBACK = 'https://app.example.test/callback'
 
-/** POST /connect/request for a pending request, as the contract (section 4.7) shapes it. */
+/** POST /connect/request for a pending request, as the server shapes it. */
 export function connectDetails(role: 'user' | 'staff' | 'admin', over: Record<string, unknown> = {}) {
   const me = role === 'user' ? ME_REPORTER : role === 'staff' ? ME_STAFF : ME_ADMIN
   return {

@@ -266,7 +266,7 @@ func (r *racingKeys) CreateAPIKeyFromSession(ctx context.Context, k auth.APIKey,
 	return r.AuthStoreIface.CreateAPIKeyFromSession(ctx, k, role, epoch)
 }
 
-// The reviewers' probe (H6-FIX2 Opus S1): an administrator resets the staff
+// A review's probe: an administrator resets the staff
 // member's password with "also revoke API keys" while the staff member's own
 // key request is in flight, after its handler has read everything and just
 // before the insert. The reset promised the keys were gone; the key must not

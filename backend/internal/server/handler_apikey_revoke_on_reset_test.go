@@ -137,7 +137,7 @@ func TestAdminPasswordReset_KeysGoEvenIfTheRequestWasCancelled(t *testing.T) {
 	require.Zero(t, h.keyCount(t, h.staffID), "the keys went although the request context was cancelled")
 }
 
-// The keys go in the reset's own transaction (H6 fix pass 3), so a revocation
+// The keys go in the reset's own transaction, so a revocation
 // that fails is a reset that failed: a plain 500 that never claims the
 // password was reset. That nothing changed is held on a committed database:
 // userstore's TestAdminPasswordReset_AKeyRevocationThatFailsChangesNothing.

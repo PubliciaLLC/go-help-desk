@@ -6,7 +6,7 @@ import type { ConnectRequestDetails, ConnectRequestError, Role } from '@/api/typ
 import { RETURN_TO_KEY } from '@/lib/returnTo'
 
 // The consent page: what the person is asked, in their role's words, and
-// the ways it can end. The API is mocked; its shapes are the contract's.
+// the ways it can end. The API is mocked; its shapes are the server's.
 
 vi.mock('@/api/connections', () => ({
   requestConsent: vi.fn(),

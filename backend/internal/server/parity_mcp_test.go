@@ -819,8 +819,8 @@ func mcpExceptionAnswers(k mcpKey, persona capability.Persona, machine bool, pro
 // ---- The tests -----------------------------------------------------------------
 
 // mcpExpectedList is what tools/list answers each caller in a profile, written out
-// here from the contract (R.9: requester 9, staff and administrator 11, tickets:read
-// 6, tickets:write 11, no tickets scope 0; the chain's own answers for the rest) and
+// here by hand (requester 9, staff and administrator 11, tickets:read 6,
+// tickets:write 11, no tickets scope 0; the chain's own answers for the rest) and
 // not read from the table or the filter. A connection token is served only while
 // connections are on (connections_on) and then by the same rule as any machine
 // credential of its owner's role (a requester's read-only one is six, with write

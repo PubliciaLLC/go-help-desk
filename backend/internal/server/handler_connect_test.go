@@ -44,7 +44,7 @@ func (h *harness) startRequest(t *testing.T, app connection.Client, kv ...string
 }
 
 // bindingName is the binding cookie's name for this harness's BASE_URL. It is
-// this file's own statement of the contract (TestAuthorize_CookieAttributes pins
+// this file's own statement of the rule (TestAuthorize_CookieAttributes pins
 // the server's side): the __Host- prefix on https, a plain name on loopback http.
 func (h *harness) bindingName() string {
 	if strings.HasPrefix(h.cfg.BaseURL, "https://") {

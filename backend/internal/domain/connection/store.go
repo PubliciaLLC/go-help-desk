@@ -116,7 +116,7 @@ const (
 )
 
 // The row types below are what the Store reads and writes, one set per
-// statement of the contract's 3.2. Every hash is the SHA-256 (hex) of a secret;
+// statement of queries/oauth_connections.sql. Every hash is the SHA-256 (hex) of a secret;
 // no secret is ever passed to the store. Roles are strings, as the column is.
 
 // NewClient is a registration to insert. MetadataHash is the deduplication key.
@@ -289,7 +289,7 @@ type GrantRow struct {
 }
 
 // Store is what the Service needs from storage: one method per statement of
-// queries/oauth_connections.sql (the contract's 3.2). A bool result false means
+// queries/oauth_connections.sql. A bool result false means
 // "no such row" (or, for the Insert methods, "a cap was reached"); it is never
 // an error. "Now" in a statement is the database's: the Service passes
 // lifetimes, never instants, and whether a row is live, or a spent refresh token

@@ -298,7 +298,7 @@ func TestAdminPasswordReset_ASessionEndThatFailsChangesNothing(t *testing.T) {
 	require.Equal(t, 1, keys, "and the key")
 }
 
-// "Also revoke API keys" is part of the reset's transaction (H6 fix pass 3):
+// "Also revoke API keys" is part of the reset's transaction:
 // a key revocation that fails undoes the password, the epoch, the session and
 // the connection with it, and the administrator is told the reset failed.
 // It used to be a step after the committed reset, which a failure skipped.

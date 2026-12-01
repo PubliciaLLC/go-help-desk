@@ -2,8 +2,8 @@ import AxeBuilder from '@axe-core/playwright'
 import { test, expect, type Page } from '@playwright/test'
 import { mockApi, ME_ADMIN, ME_REPORTER } from './mock'
 
-// H6: the connected-apps screens at 320 px, in both themes. Everything the server
-// says is mocked (shapes: contract WP4A.1 and WP-4b). This is about the pages: they
+// The connected-apps screens at 320 px, in both themes. Everything the server
+// says is mocked (shapes: the /me/connections and /admin/connections answers). This is about the pages: they
 // fit a phone with long names and hosts, the calls that matter go out exactly as
 // intended (in particular "Disconnect everyone from this app" carries that app's id
 // and the switch-off question's Yes carries none), and axe finds nothing.

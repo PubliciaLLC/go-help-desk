@@ -94,7 +94,7 @@ test('an upgraded install is walked through the wizard once, at 320px', async ({
   await noHorizontalOverflow(page)
   await page.getByRole('button', { name: 'Skip' }).click()
 
-  // Step 4 (H6): connections are off after an upgrade; tick it by keyboard.
+  // Step 4: connections are off after an upgrade; tick it by keyboard.
   await expect(page.getByRole('heading', { level: 2 })).toHaveText('AI assistant connections')
   const connections = page.getByLabel('Let people connect AI assistants with their own account')
   await expect(connections).not.toBeChecked()
