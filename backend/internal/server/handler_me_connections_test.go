@@ -237,3 +237,82 @@ func TestMeConnections_NoSession(t *testing.T) {
 	res := h.doSession(t, "", http.MethodGet, meConnections, nil)
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
 }
+
+// GET /me tells a session whether connections are on (the Account page shows
+// Connected apps while they are, or while the list is not empty) and the address
+// to give an assistant. A machine credential has no Account page and is told
+// neither.
+func TestGetMe_ConnectionsFields(t *testing.T) {
+	read := func(t *testing.T, h *harness) map[string]any {
+		t.Helper()
+		return meBody(t, h.sessionFor(t, h.userID, user.RoleUser))
+	}
+
+	t.Run("off", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		m := read(t, h)
+		require.Equal(t, false, m["connections_enabled"], "absent setting is off, and the field says so")
+		require.NotContains(t, m, "mcp_url", "no address to give while it is off")
+	})
+	t.Run("on", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		connectionsOn(t, h)
+		m := read(t, h)
+		require.Equal(t, true, m["connections_enabled"])
+		require.Equal(t, "http://localhost:8080/mcp", m["mcp_url"])
+	})
+	t.Run("the address is the issuer's, not BASE_URL as typed", func(t *testing.T) {
+		h, cleanup := harnessWithBaseURL(t, "HTTPS://Help.Example.COM:443")
+		defer cleanup()
+		connectionsOn(t, h)
+		require.Equal(t, "https://help.example.com/mcp", read(t, h)["mcp_url"])
+	})
+	t.Run("on in the settings but BASE_URL cannot be an issuer", func(t *testing.T) {
+		h, cleanup := harnessWithBaseURL(t, "https://help.example.com/some/path")
+		defer cleanup()
+		connectionsOn(t, h)
+		m := read(t, h)
+		require.Equal(t, false, m["connections_enabled"], "effective, not stored")
+		require.NotContains(t, m, "mcp_url")
+	})
+	t.Run("MCP itself off", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		connectionsOn(t, h)
+		require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyMCPEnabled, false))
+		require.Equal(t, false, read(t, h)["connections_enabled"])
+	})
+	t.Run("every role's session", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		connectionsOn(t, h)
+		for role, id := range map[user.Role]uuid.UUID{user.RoleUser: h.userID, user.RoleStaff: h.staffID, user.RoleAdmin: h.adminID} {
+			require.Equal(t, true, meBody(t, h.sessionFor(t, id, role))["connections_enabled"], string(role))
+		}
+	})
+	t.Run("not for a key", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		connectionsOn(t, h)
+		res := h.do(t, http.MethodGet, "/api/v1/me", nil)
+		b := readAll(t, res)
+		require.Equal(t, http.StatusOK, res.StatusCode, string(b))
+		var m map[string]any
+		require.NoError(t, json.Unmarshal(b, &m))
+		require.NotContains(t, m, "connections_enabled")
+		require.NotContains(t, m, "mcp_url")
+	})
+	t.Run("not for an OAuth client", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		connectionsOn(t, h)
+		client := h.newOverScopedServiceClient(t, "assistant", allScopes()...)
+		res := h.doBearer(t, client.Token, http.MethodGet, "/api/v1/me", nil)
+		var m map[string]any
+		require.NoError(t, json.Unmarshal(readAll(t, res), &m))
+		require.NotContains(t, m, "connections_enabled")
+		require.NotContains(t, m, "mcp_url")
+	})
+}
