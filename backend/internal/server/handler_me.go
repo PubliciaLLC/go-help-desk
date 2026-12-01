@@ -266,6 +266,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		// when new_password is absent, and current_password is required
 		// either way.
 		Password string `json:"password"`
+		// DisconnectApps ends the person's MCP connections in the same statement
+		// as the new password (H6). Absent means false, so a script written
+		// before connections existed keeps its behaviour; the page sends true
+		// by default, as a ticked box.
+		DisconnectApps bool `json:"disconnect_apps"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -304,7 +309,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	prev, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
 	owedPasskey, heldPasskey := prev.PasskeyOwed, prev.PasskeyHeld
 
-	if err := s.users.SetPassword(r.Context(), a.UserID, next); err != nil {
+	if err := s.users.SetPassword(r.Context(), a.UserID, next, body.DisconnectApps); err != nil {
 		handleError(w, err)
 		return
 	}

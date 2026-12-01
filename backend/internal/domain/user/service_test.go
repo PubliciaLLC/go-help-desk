@@ -25,16 +25,28 @@ import (
 var errFakeNotFound = user.ErrNotFound
 
 // fakeUserStore is an in-memory implementation of user.Store for unit tests.
+// lifecycleCall is one recovery write the fake was asked for: which, by whom,
+// and with what reason for ending the account's MCP connections.
+type lifecycleCall struct {
+	method string
+	actor  *uuid.UUID
+	reason string
+}
+
 type fakeUserStore struct {
 	mfaFailures map[uuid.UUID]int
 	mfaLocks    map[uuid.UUID]*time.Time
 	// passkeys is how many each user holds; the fake has no passkey table, and
 	// the only question asked of it is whether ClearFactors took them.
 	passkeys map[uuid.UUID]int
-	byID     map[uuid.UUID]user.User
-	byEmail  map[string]user.User
-	bySAML   map[string]user.User
-	byOIDC   map[string]user.User
+	// What the lifecycle writes were told (H6: they end the account's MCP
+	// connections, and say who asked and why). The fake ends no connections.
+	passwordDisconnects []bool
+	lifecycleCalls      []lifecycleCall
+	byID                map[uuid.UUID]user.User
+	byEmail             map[string]user.User
+	bySAML              map[string]user.User
+	byOIDC              map[string]user.User
 
 	// Call counters, so tests can assert that a rejected login neither
 	// created nor mutated a user record.
@@ -344,7 +356,8 @@ func (f *fakeUserStore) RehashPassword(ctx context.Context, id uuid.UUID, oldHas
 
 // The narrow writes. Each touches the one thing it names and leaves the rest
 // of the row alone — which is the property the whole-row Update did not have.
-func (f *fakeUserStore) SetPasswordHash(_ context.Context, id uuid.UUID, hash string) error {
+func (f *fakeUserStore) SetPasswordHash(_ context.Context, id uuid.UUID, hash string, disconnectApps bool) error {
+	f.passwordDisconnects = append(f.passwordDisconnects, disconnectApps)
 	u, ok := f.byID[id]
 	if !ok {
 		return errFakeNotFound
@@ -509,7 +522,8 @@ func (f *fakeUserStore) CountAll(_ context.Context) (int64, error) {
 }
 
 // ClearFactors mirrors the statement: authenticator and passkeys together.
-func (f *fakeUserStore) ClearFactors(_ context.Context, id uuid.UUID) (int, error) {
+func (f *fakeUserStore) ClearFactors(_ context.Context, id uuid.UUID, actorID *uuid.UUID, reason string) (int, error) {
+	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{"ClearFactors", actorID, reason})
 	u, ok := f.byID[id]
 	if !ok {
 		return 0, errFakeNotFound
@@ -545,7 +559,8 @@ func (f *fakeUserStore) ClearMFA(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (f *fakeUserStore) AdminSetPassword(_ context.Context, id uuid.UUID, hash string) error {
+func (f *fakeUserStore) AdminSetPassword(_ context.Context, id uuid.UUID, hash string, actorID *uuid.UUID) error {
+	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{"AdminSetPassword", actorID, ""})
 	u, ok := f.byID[id]
 	if !ok {
 		return errors.New("not found")
@@ -636,7 +651,7 @@ func TestUserService_SetPassword(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, svc.SetPassword(context.Background(), u.ID, "new-passphrase"))
+	require.NoError(t, svc.SetPassword(context.Background(), u.ID, "new-passphrase", false))
 
 	_, err = svc.VerifyPassword(context.Background(), "eve@example.com", "old-passphrase")
 	require.Error(t, err, "old password should no longer work")
@@ -925,7 +940,7 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 					Password:    "a-passphrase",
 				})
 				require.NoError(t, err, "seed account creation must succeed")
-				return u.Email, svc.SetPassword(context.Background(), u.ID, pwd)
+				return u.Email, svc.SetPassword(context.Background(), u.ID, pwd, false)
 			},
 		},
 		{

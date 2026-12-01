@@ -299,7 +299,11 @@ func (s *Service) newUser(in CreateUserInput) (User, error) {
 }
 
 // SetPassword hashes and stores a new password for the given user.
-func (s *Service) SetPassword(ctx context.Context, userID uuid.UUID, plain string) error {
+//
+// disconnectApps (H6) is the person's "Also disconnect connected apps" box:
+// true ends their MCP connections in the same statement as the new password,
+// audited with it; false leaves them.
+func (s *Service) SetPassword(ctx context.Context, userID uuid.UUID, plain string, disconnectApps bool) error {
 	// The fourth path, held to the same minimum as the other three. The
 	// handler checks it too; this is the check that cannot be bypassed by a
 	// future caller that forgets.
@@ -324,7 +328,7 @@ func (s *Service) SetPassword(ctx context.Context, userID uuid.UUID, plain strin
 	// `admin` back over the demotion, and they signed in again with the new
 	// password as an administrator. The same window undid an administrator's
 	// MFA reset and reverted a corrected address.
-	return s.store.SetPasswordHash(ctx, userID, string(hash))
+	return s.store.SetPasswordHash(ctx, userID, string(hash), disconnectApps)
 }
 
 // HashPassword hashes a password at the service's cost, for a caller that has to
@@ -1447,7 +1451,7 @@ func (s *Service) ResetMFA(ctx context.Context, id uuid.UUID, actorID *uuid.UUID
 	if err := s.refuseServiceAccount(ctx, id); err != nil {
 		return err
 	}
-	passkeys, err := s.store.ClearFactors(ctx, id)
+	passkeys, err := s.store.ClearFactors(ctx, id, actorID, ConnReasonMFAReset)
 	if err != nil {
 		return err
 	}
@@ -1573,7 +1577,7 @@ func (s *Service) AdminSetPassword(ctx context.Context, id uuid.UUID, plain stri
 	if err != nil {
 		return fmt.Errorf("hashing password: %w", err)
 	}
-	if err := s.store.AdminSetPassword(ctx, id, string(hash)); err != nil {
+	if err := s.store.AdminSetPassword(ctx, id, string(hash), actorID); err != nil {
 		return err
 	}
 	s.writeAuditEntry(ctx, audit.Entry{

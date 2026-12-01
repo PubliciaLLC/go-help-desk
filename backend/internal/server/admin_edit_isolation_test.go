@@ -104,7 +104,7 @@ func TestUpdateProfile_WritesOnlyTheAddressAndTheName(t *testing.T) {
 
 	// Everything about this account changes AFTER a caller would have read
 	// it: a new password, a promotion.
-	require.NoError(t, h.userSvc.SetPassword(ctx, h.staffID, "a-brand-new-passphrase"))
+	require.NoError(t, h.userSvc.SetPassword(ctx, h.staffID, "a-brand-new-passphrase", false))
 	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleAdmin, nil))
 
 	// And then the rename lands.

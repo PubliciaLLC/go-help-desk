@@ -20,9 +20,10 @@ type Querier interface {
 	// is how the service tells a change worth an audit entry from a repeat.
 	AddTicketFollower(ctx context.Context, arg AddTicketFollowerParams) (int64, error)
 	AddTicketTag(ctx context.Context, arg AddTicketTagParams) error
-	// :execrows, for the same reason as ClearMFA above: a nonexistent id
-	// reported success (204, no error) and still wrote an audit entry.
-	AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (int64, error)
+	// Returns a row only when an account matched, for the same reason as ClearMFA
+	// above: a nonexistent id reported success (204, no error) and still wrote an
+	// audit entry. Ends the account's MCP connections (H6) in the same statement.
+	AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (AdminSetPasswordRow, error)
 	// Binds an OIDC subject to a local account found by email address, and
 	// reports whether it applied.
 	//
@@ -151,7 +152,10 @@ type Querier interface {
 	// review caught that: a nonexistent target got a permanent, falsely-attributed
 	// audit row for an account that never existed. The caller checks rows
 	// affected and reports ErrNotFound when it is zero.
-	ClearMFA(ctx context.Context, id uuid.UUID) (int64, error)
+	//
+	// Ends the account's MCP connections (H6) like the other recovery statements,
+	// and returns how many, with no row when nothing matched.
+	ClearMFA(ctx context.Context, id uuid.UUID) (ClearMFARow, error)
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
 	// prior failed attempts once the user authenticates successfully.
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
@@ -447,6 +451,12 @@ type Querier interface {
 	// As DeleteCategory: the type's own and its items' field assignments go in the
 	// same statement.
 	DeleteType(ctx context.Context, arg DeleteTypeParams) (int64, error)
+	// Step 2 for every statement above that ends an account's MCP connections (H6),
+	// run in the same transaction after it. The statement's own CTEs share its
+	// snapshot, so a connection approved while it waited for the account's row
+	// (LockUserForGrant holds that row) is not in it; this one starts after the
+	// row is held, so after that approval has committed, and sees it.
+	DeleteUserConnections(ctx context.Context, userID uuid.UUID) (int64, error)
 	// Removes one credential, and reports whether it was this user's to remove.
 	//
 	// Scoped by user_id as well as id, in the statement rather than by a check in
@@ -481,9 +491,10 @@ type Querier interface {
 	//      for), and sees it. Without step 2 that key would outlive the account's
 	//      disable and be revived by the next enable.
 	// The counts of both go to the audit entry, written in the same transaction.
-	// Later changes that must go with a disable, a delete or a role change (a
-	// user's OAuth connections, once they exist) are added to these three
-	// statements as CTEs beside revoked, each adding its count to the final SELECT.
+	// A user's MCP connections (H6) go the same way: CTEs beside revoked, each
+	// adding its count to the final SELECT, and a sweep of their own as step 2
+	// (DeleteUserConnections), for the key's reason: an approval that was waiting
+	// for the account's row when this statement began is not in its snapshot.
 	//
 	// Count and write in one statement, locking every active administrator row
 	// first. Counting in Go and then writing was two statements with nothing
@@ -1564,7 +1575,13 @@ type Querier interface {
 	//
 	// Also clears must_change_password (#497): this is the account holder choosing
 	// a password, which is what that flag is waiting for.
-	SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) error
+	//
+	// disconnect_apps (H6): the person's own "Also disconnect connected apps" box.
+	// When true, the account's MCP connections and unspent approvals are deleted in
+	// this statement; when false the two CTEs delete nothing. Returns how many
+	// connections went (0 when the box was not ticked), and no row for a deleted
+	// account.
+	SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) (SetUserPasswordHashRow, error)
 	// The same guard for a role change. See DisableUserUnlessLastAdmin.
 	//
 	// A separate statement from UpdateUser because a role change is a different
@@ -1739,7 +1756,11 @@ type Querier interface {
 	// sign-in throttle (rate_limit_counters) only ever delays, never refuses the
 	// right password, and ends within a minute, so there is nothing of it to clear
 	// here.
-	UnlockUser(ctx context.Context, arg UnlockUserParams) (int64, error)
+	//
+	// Ends the account's MCP connections (H6), as ClearFactors does: whoever held
+	// the account must not keep an assistant connected through the recovery. No
+	// row for a deleted account, which is what zero rows meant before.
+	UnlockUser(ctx context.Context, arg UnlockUserParams) (UnlockUserRow, error)
 	UpdateAPIKeyLastUsed(ctx context.Context, arg UpdateAPIKeyLastUsedParams) error
 	UpdateCannedResponse(ctx context.Context, arg UpdateCannedResponseParams) error
 	UpdateCategory(ctx context.Context, arg UpdateCategoryParams) error

@@ -82,7 +82,7 @@ SELECT * FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT servic
 -- name: CountUsers :one
 SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT service_account;
 
--- name: SetUserPasswordHash :exec
+-- name: SetUserPasswordHash :one
 -- Writes only the password hash.
 --
 -- SetPassword used to read the whole row, spend 45 to 66 milliseconds on
@@ -99,25 +99,56 @@ SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT
 --
 -- Also clears must_change_password (#497): this is the account holder choosing
 -- a password, which is what that flag is waiting for.
-UPDATE users
-SET password_hash = $2, must_change_password = false, updated_at = now()
-WHERE id = $1 AND deleted_at IS NULL;
+--
+-- disconnect_apps (H6): the person's own "Also disconnect connected apps" box.
+-- When true, the account's MCP connections and unspent approvals are deleted in
+-- this statement; when false the two CTEs delete nothing. Returns how many
+-- connections went (0 when the box was not ticked), and no row for a deleted
+-- account.
+WITH upd AS (
+    UPDATE users
+    SET password_hash = sqlc.arg(password_hash), must_change_password = false, updated_at = now()
+    WHERE users.id = sqlc.arg(id) AND users.deleted_at IS NULL
+    RETURNING users.id
+), connections AS (
+    DELETE FROM oauth_grants g USING upd
+    WHERE g.user_id = upd.id AND sqlc.arg(disconnect_apps)::bool
+    RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd
+    WHERE r.user_id = upd.id AND sqlc.arg(disconnect_apps)::bool
+    RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
 
--- name: UnlockUser :execrows
+-- name: UnlockUser :one
 -- The account half of /app/server unlock (#497), run in the same transaction
 -- as ClearFactors: re-enable, clear the TOTP lockout, install the generated
 -- password and require it to be changed. Not for a deleted account. The
 -- sign-in throttle (rate_limit_counters) only ever delays, never refuses the
 -- right password, and ends within a minute, so there is nothing of it to clear
 -- here.
-UPDATE users
-SET disabled = false,
-    mfa_failed_attempts = 0,
-    mfa_locked_until = NULL,
-    password_hash = $2,
-    must_change_password = true,
-    updated_at = now()
-WHERE id = $1 AND deleted_at IS NULL;
+--
+-- Ends the account's MCP connections (H6), as ClearFactors does: whoever held
+-- the account must not keep an assistant connected through the recovery. No
+-- row for a deleted account, which is what zero rows meant before.
+WITH upd AS (
+    UPDATE users
+    SET disabled = false,
+        mfa_failed_attempts = 0,
+        mfa_locked_until = NULL,
+        password_hash = $2,
+        must_change_password = true,
+        updated_at = now()
+    WHERE users.id = $1 AND users.deleted_at IS NULL
+    RETURNING users.id
+), connections AS (
+    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
 
 -- name: RehashUserPassword :execrows
 -- Sign-in upgrade of a hash made at a lower bcrypt cost (#453). The new hash
@@ -255,9 +286,10 @@ ORDER BY u.display_name;
 --      for), and sees it. Without step 2 that key would outlive the account's
 --      disable and be revived by the next enable.
 -- The counts of both go to the audit entry, written in the same transaction.
--- Later changes that must go with a disable, a delete or a role change (a
--- user's OAuth connections, once they exist) are added to these three
--- statements as CTEs beside revoked, each adding its count to the final SELECT.
+-- A user's MCP connections (H6) go the same way: CTEs beside revoked, each
+-- adding its count to the final SELECT, and a sweep of their own as step 2
+-- (DeleteUserConnections), for the key's reason: an approval that was waiting
+-- for the account's row when this statement began is not in its snapshot.
 --
 -- Count and write in one statement, locking every active administrator row
 -- first. Counting in Go and then writing was two statements with nothing
@@ -316,8 +348,17 @@ WITH admins AS (
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
+), connections AS (
+    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- change (role, state, or how the account proves itself) ends them.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    -- An approval whose code has not been spent must not become a token later.
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
 )
-SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd;
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM upd;
 
 -- name: SoftDeleteUserUnlessLastAdmin :one
 -- The same guard for deletion. See DisableUserUnlessLastAdmin.
@@ -339,8 +380,17 @@ WITH admins AS (
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
+), connections AS (
+    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- change (role, state, or how the account proves itself) ends them.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    -- An approval whose code has not been spent must not become a token later.
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
 )
-SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd;
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM upd;
 
 -- name: SetUserRoleUnlessLastAdmin :one
 -- The same guard for a role change. See DisableUserUnlessLastAdmin.
@@ -381,8 +431,17 @@ WITH admins AS (
       AND (cardinality(sqlc.arg(keep_scopes)::text[]) = 0
            OR NOT (k.scopes <@ sqlc.arg(keep_scopes)::text[]))
     RETURNING k.id
+), connections AS (
+    -- MCP connections (H6): the person approved "exactly your access"; this
+    -- change (role, state, or how the account proves itself) ends them.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    -- An approval whose code has not been spent must not become a token later.
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
 )
-SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked FROM upd;
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM upd;
 
 -- name: RevokeAPIKeysOutsideScopes :execrows
 -- Step 2 of SetUserRoleUnlessLastAdmin: the keys of the account that hold a
@@ -534,14 +593,26 @@ WHERE id = $1 AND deleted_at IS NULL AND NOT mfa_enabled;
 -- No row for a deleted account: there is nothing to write a factor onto.
 SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
 
--- name: ClearMFA :execrows
+-- name: ClearMFA :one
 -- :execrows, not :exec: an UPDATE matching zero rows still reports no error,
 -- so a nonexistent id looked like a successful clear. Service.ResetMFA writes
 -- an audit entry once this returns without error, and #306's own adversarial
 -- review caught that: a nonexistent target got a permanent, falsely-attributed
 -- audit row for an account that never existed. The caller checks rows
 -- affected and reports ErrNotFound when it is zero.
-UPDATE users SET mfa_secret = '', mfa_enabled = false, updated_at = now() WHERE id = $1;
+--
+-- Ends the account's MCP connections (H6) like the other recovery statements,
+-- and returns how many, with no row when nothing matched.
+WITH upd AS (
+    UPDATE users SET mfa_secret = '', mfa_enabled = false, updated_at = now() WHERE users.id = $1
+    RETURNING users.id
+), connections AS (
+    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
 
 -- name: ClearFactors :one
 -- Clears EVERY second factor an account holds and ends every session it has
@@ -575,15 +646,46 @@ WITH gone AS (
     SET mfa_secret = '', mfa_enabled = false, updated_at = now()
     WHERE id = $1
     RETURNING id
+), connections AS (
+    -- MCP connections (H6): see DisableUserUnlessLastAdmin. Recovery ends
+    -- them, so an attacker who held the account briefly cannot keep a
+    -- 90-day connection through the owner's reset.
+    DELETE FROM oauth_grants g USING cleared WHERE g.user_id = cleared.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING cleared WHERE r.user_id = cleared.id RETURNING r.id
 )
 SELECT
     (SELECT count(*) FROM cleared)::int AS users_cleared,
-    (SELECT count(*) FROM gone)::int    AS passkeys_removed;
+    (SELECT count(*) FROM gone)::int    AS passkeys_removed,
+    (SELECT count(*) FROM connections)::bigint AS connections_revoked;
 
--- name: AdminSetPassword :execrows
--- :execrows, for the same reason as ClearMFA above: a nonexistent id
--- reported success (204, no error) and still wrote an audit entry.
-UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL;
+-- name: AdminSetPassword :one
+-- Returns a row only when an account matched, for the same reason as ClearMFA
+-- above: a nonexistent id reported success (204, no error) and still wrote an
+-- audit entry. Ends the account's MCP connections (H6) in the same statement.
+WITH upd AS (
+    UPDATE users SET password_hash = $2, updated_at = now() WHERE users.id = $1 AND users.deleted_at IS NULL
+    RETURNING users.id
+), connections AS (
+    -- MCP connections (H6): see DisableUserUnlessLastAdmin.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
+
+-- name: DeleteUserConnections :one
+-- Step 2 for every statement above that ends an account's MCP connections (H6),
+-- run in the same transaction after it. The statement's own CTEs share its
+-- snapshot, so a connection approved while it waited for the account's row
+-- (LockUserForGrant holds that row) is not in it; this one starts after the
+-- row is held, so after that approval has committed, and sees it.
+WITH connections AS (
+    DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1 RETURNING r.id
+)
+SELECT (SELECT count(*) FROM connections)::bigint AS connections_revoked;
 
 -- name: ClaimMFAAttempt :one
 -- Takes one attempt off the account's TOTP budget, and reports what is left.

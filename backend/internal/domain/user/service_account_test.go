@@ -33,7 +33,7 @@ func TestServiceAccount_RefusedEveryWayIn(t *testing.T) {
 	u := seedServiceUser(store)
 
 	t.Run("set password", func(t *testing.T) {
-		require.ErrorIs(t, svc.SetPassword(ctx, u.ID, "a-long-enough-passphrase"), user.ErrServiceAccount)
+		require.ErrorIs(t, svc.SetPassword(ctx, u.ID, "a-long-enough-passphrase", false), user.ErrServiceAccount)
 	})
 	t.Run("generate MFA secret", func(t *testing.T) {
 		_, _, err := svc.GenerateMFASecret(ctx, u.ID, "Help Desk", false)
