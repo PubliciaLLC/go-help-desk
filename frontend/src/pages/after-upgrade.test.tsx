@@ -59,15 +59,16 @@ describe('the post-upgrade wizard', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
 
     const seen: (string | null)[] = []
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       seen.push(heading())
-      await user.click(button(i === 3 ? 'Finish' : 'Next'))
-      if (i < 3) await waitFor(() => expect(heading()).not.toBe(seen[i]))
+      await user.click(button(i === 4 ? 'Finish' : 'Next'))
+      if (i < 4) await waitFor(() => expect(heading()).not.toBe(seen[i]))
     }
     expect(seen).toEqual([
       'Weekly check for new releases',
       'Staff email notifications',
       'Staff API keys',
+      'AI assistant connections',
       'Reset window for old passwords',
     ])
   })
@@ -155,11 +156,11 @@ describe('the post-upgrade wizard', () => {
     })
   })
 
-  it('step 4 shows the count and email status, and saves the window', async () => {
+  it('step 5 shows the count and email status, and saves the window', async () => {
     const patch = serve({ ...UPGRADED, password_rehash_grace_days: 30 }, { old: 7, email: false })
     const user = userEvent.setup()
     await opened()
-    for (let i = 0; i < 3; i++) await user.click(button('Skip'))
+    for (let i = 0; i < 4; i++) await user.click(button('Skip'))
     expect(heading()).toBe('Reset window for old passwords')
     await waitFor(() => expect(screen.getByText(/7 accounts/i)).toBeTruthy())
     expect(screen.getByText(/email is not set up/i)).toBeTruthy()
@@ -177,11 +178,11 @@ describe('the post-upgrade wizard', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/dashboard' }))
   })
 
-  it('step 4 says reset links can be mailed when email is set up', async () => {
+  it('step 5 says reset links can be mailed when email is set up', async () => {
     serve(UPGRADED, { old: 1, email: true })
     const user = userEvent.setup()
     await opened()
-    for (let i = 0; i < 3; i++) await user.click(button('Skip'))
+    for (let i = 0; i < 4; i++) await user.click(button('Skip'))
     await waitFor(() => expect(screen.getByText(/1 account\b/i)).toBeTruthy())
     expect(screen.getByText(/reset links can be emailed/i)).toBeTruthy()
   })
@@ -190,7 +191,7 @@ describe('the post-upgrade wizard', () => {
     const patch = serve(UPGRADED)
     const user = userEvent.setup()
     await opened()
-    for (let i = 0; i < 4; i++) await user.click(button('Skip'))
+    for (let i = 0; i < 5; i++) await user.click(button('Skip'))
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
     expect(patch).toHaveBeenCalledWith('/admin/settings', { post_upgrade_130_seen: true })
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/dashboard' }))
@@ -212,7 +213,7 @@ describe('the post-upgrade wizard', () => {
     await opened()
     await user.click(button('Skip'))
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2 }))
-    expect(screen.getByText(/step 2 of 4/i)).toBeTruthy()
+    expect(screen.getByText(/step 2 of 5/i)).toBeTruthy()
   })
 
   it('keeps the administrator on the step and says why when the server refuses', async () => {
@@ -227,21 +228,21 @@ describe('the post-upgrade wizard', () => {
   })
 })
 
-// Step 5 (#536): guest file uploads. It only makes sense while guest submission
-// is on, so it is part of the wizard only then.
+// The last step (#536): guest file uploads. It only makes sense while guest
+// submission is on, so it is part of the wizard only then.
 describe('the guest file uploads step', () => {
   const GUESTS_ON = { ...UPGRADED, guest_submission_enabled: true }
 
   async function toStep5(user: ReturnType<typeof userEvent.setup>) {
-    for (let i = 0; i < 4; i++) await user.click(button('Skip'))
+    for (let i = 0; i < 5; i++) await user.click(button('Skip'))
     expect(heading()).toBe('Guest file uploads')
   }
 
-  it('comes fifth, says what changed, and shows today\u2019s setting (off)', async () => {
+  it('comes last, says what changed, and shows today\u2019s setting (off)', async () => {
     serve(GUESTS_ON)
     const user = userEvent.setup()
     await opened()
-    expect(screen.getByText(/step 1 of 5/i)).toBeTruthy()
+    expect(screen.getByText(/step 1 of 6/i)).toBeTruthy()
     await toStep5(user)
     expect(screen.getByText(/in 1\.2, a guest could upload files through the api/i)).toBeTruthy()
     expect(screen.getByText(/1\.3\.0 switches that off/i)).toBeTruthy()
@@ -314,8 +315,8 @@ describe('the guest file uploads step', () => {
     serve(settings)
     const user = userEvent.setup()
     await opened()
-    expect(screen.getByText(/step 1 of 4/i)).toBeTruthy()
-    for (let i = 0; i < 3; i++) await user.click(button('Skip'))
+    expect(screen.getByText(/step 1 of 5/i)).toBeTruthy()
+    for (let i = 0; i < 4; i++) await user.click(button('Skip'))
     expect(heading()).toBe('Reset window for old passwords')
     expect(screen.getByText(/guest file uploads stay off/i)).toBeTruthy()
     expect(screen.getByText(/need guest submission/i)).toBeTruthy()
@@ -327,7 +328,100 @@ describe('the guest file uploads step', () => {
     serve(GUESTS_ON)
     const user = userEvent.setup()
     await opened()
-    for (let i = 0; i < 3; i++) await user.click(button('Skip'))
+    for (let i = 0; i < 4; i++) await user.click(button('Skip'))
     expect(screen.queryByText(/guest file uploads stay off/i)).toBeNull()
+  })
+})
+
+
+// H6: the step after Staff API keys. Connections are off after an upgrade, so
+// the box starts unticked and Skip keeps it off.
+describe('the AI assistant connections step', () => {
+  const POLICY_BAD = { connections_base_url: { usable: false, reason: 'BASE_URL must use https: plain http is accepted only for localhost' } }
+
+  function serveWith(settings: Record<string, unknown>, policy: Record<string, unknown> = {}) {
+    const patch = serve(settings)
+    const base = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation(((url: string, ...rest: unknown[]) =>
+      url === '/admin/settings/policy' ? Promise.resolve({ data: { step_up: [], server_kept: [], ...policy } }) : (base as (u: string, ...r: unknown[]) => unknown)(url, ...rest)) as never)
+    return patch
+  }
+
+  async function toStep(user: ReturnType<typeof userEvent.setup>) {
+    for (let i = 0; i < 3; i++) await user.click(button('Skip'))
+    expect(heading()).toBe('AI assistant connections')
+  }
+  const LABEL = 'Let people connect AI assistants with their own account'
+
+  it('says it is off after an upgrade, shows today\u2019s setting and the box unticked', async () => {
+    serveWith(UPGRADED)
+    const user = userEvent.setup()
+    await opened()
+    await toStep(user)
+    const box = screen.getByLabelText(LABEL) as HTMLInputElement
+    expect(box.type).toBe('checkbox')
+    expect(box.checked).toBe(false)
+    expect(screen.getByText(/currently: off/i)).toBeTruthy()
+    expect(screen.getByText('Off by default after an upgrade; people cannot connect assistants until you turn this on.')).toBeTruthy()
+    expect(screen.getByText(/People approve each assistant in the browser/)).toBeTruthy()
+  })
+
+  it('saves a ticked box as a boolean, alone', async () => {
+    const patch = serveWith(UPGRADED)
+    const user = userEvent.setup()
+    await opened()
+    await toStep(user)
+    await user.click(screen.getByLabelText(LABEL))
+    await user.click(button('Next'))
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    expect(patch).toHaveBeenCalledWith('/admin/settings', { mcp_connections_enabled: true })
+    expect(await screen.findByRole('heading', { level: 2, name: 'Reset window for old passwords' })).toBeTruthy()
+  })
+
+  it('Skip leaves it off even after the box was ticked', async () => {
+    const patch = serveWith(UPGRADED)
+    const user = userEvent.setup()
+    await opened()
+    await toStep(user)
+    await user.click(screen.getByLabelText(LABEL))
+    await user.click(button('Skip'))
+    await screen.findByRole('heading', { level: 2, name: 'Reset window for old passwords' })
+    expect(patch).not.toHaveBeenCalled()
+  })
+
+  it('reads on when it is already on', async () => {
+    serveWith({ ...UPGRADED, mcp_connections_enabled: true })
+    const user = userEvent.setup()
+    await opened()
+    await toStep(user)
+    expect((screen.getByLabelText(LABEL) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByText(/currently: on/i)).toBeTruthy()
+  })
+
+  it('is disabled, with the reason, while BASE_URL is not usable', async () => {
+    serveWith(UPGRADED, POLICY_BAD)
+    const user = userEvent.setup()
+    await opened()
+    await toStep(user)
+    await waitFor(() => expect((screen.getByLabelText(LABEL) as HTMLInputElement).disabled).toBe(true))
+    expect(screen.getByText(/BASE_URL must use https: plain http is accepted only for localhost/)).toBeTruthy()
+  })
+
+  it('is disabled, with the reason, while MCP itself is off', async () => {
+    serveWith({ ...UPGRADED, mcp_enabled: false })
+    const user = userEvent.setup()
+    await opened()
+    await toStep(user)
+    expect((screen.getByLabelText(LABEL) as HTMLInputElement).disabled).toBe(true)
+    expect(screen.getByText(/Turn on .AI assistants may use this help desk. under System, Authentication, first/)).toBeTruthy()
+  })
+
+  it('does not disable a box that is on, so it can be turned off', async () => {
+    serveWith({ ...UPGRADED, mcp_connections_enabled: true }, POLICY_BAD)
+    const user = userEvent.setup()
+    await opened()
+    await toStep(user)
+    await waitFor(() => expect(screen.getByText(/BASE_URL must use https/)).toBeTruthy())
+    expect((screen.getByLabelText(LABEL) as HTMLInputElement).disabled).toBe(false)
   })
 })
