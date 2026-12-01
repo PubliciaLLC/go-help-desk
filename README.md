@@ -44,6 +44,7 @@ Go Help Desk is an open-source ticket management system. Staff submit and track 
 - Attachments: content detection, optional ClamAV scanning and reputation lookups, download only
 - REST API (OpenAPI 3.1 reference on the website) and an MCP server for AI assistant integration: 11 tools for staff and administrators, 9 for a requester, who can open, read and answer their own tickets and nothing more
 - To keep AI assistants out, an administrator turns off **AI assistants (MCP)** under Admin → System → Authentication. Every `/mcp` request then answers `404`; the REST API and everyone's sign-in are untouched
+- A person can connect their own AI assistant from the browser (OAuth 2.1 with PKCE, any role): the assistant gets its own one-hour token, which acts as that person on `/mcp` only and can be revoked from Account → Connected apps. It is off after an upgrade and on for a fresh install; an administrator switches it under **AI assistants (MCP)** and can limit which apps are allowed. `OAUTH_RATE_LIMIT_PER_MINUTE` sets the token endpoint's limit (default 600)
 
 ## Quick start
 
@@ -99,6 +100,7 @@ Read the full notes before upgrading: [1.3.0](https://gohelpdesk.org/docs/upgrad
 - A reply or internal note over 50,000 bytes is refused with `400 body_too_long`. Letters outside basic English and emoji take 2 to 4 bytes each. Longer posts already stored are shown collapsed. [Details](https://gohelpdesk.org/docs/upgrading-1.3.0#reply-limit)
 - Email addresses must be ASCII, so that they compare reliably. New signups, administrator-created accounts and guest tickets with other characters are refused, and allowed email domains must be ASCII (use the `xn--` form). Existing accounts keep signing in. [Details](https://gohelpdesk.org/docs/upgrading-1.3.0#ascii-email)
 - The web, the REST API and MCP now apply the same rules: a key, an OAuth client or an assistant never sees or does more than its owner could on the web. Requesters lose some REST fields and calls the web never offered them, and MCP changes in several ways (strings wrapped as untrusted text, unknown arguments refused, a list of tools per caller). [Details](docs/upgrade-notes-1.3.0.md#one-set-of-rules-for-the-web-the-api-and-mcp)
+- People can connect their own AI assistant to `/mcp` (off after an upgrade; an administrator turns it on under AI assistants (MCP)). `/.well-known/` and `/oauth/` now belong to the help desk, so a `security.txt` served from this host must be served by your reverse proxy, and a connection ends when the person's role, password or second factors change. [Details](docs/upgrade-notes-1.3.0.md#mcp-connections-people-connect-their-own-ai-assistant-new-in-130)
 - Locked out? `docker compose exec app /app/server unlock you@example.com` on the server. [Details](https://gohelpdesk.org/docs/getting-started#locked-out)
 
 **1.2.0**

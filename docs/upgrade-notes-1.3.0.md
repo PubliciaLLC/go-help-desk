@@ -78,7 +78,7 @@ Reading with the right scope is unchanged for every route in this list. Where a 
 
 A session lasts seven days, so a borrowed one could mint an API key that outlives it by years. These actions now ask for a proof of identity from the **last 15 minutes**, a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider, otherwise `403 reauth_required` ("Confirm it's you to continue."). The web app shows a "Confirm it's you" dialog and sends the action again by itself (after single sign-on, the person returns to the page and presses the button again). Actions that only take access away from someone else (revoking a key, disabling an account) never ask.
 
-**Seventeen routes always ask:**
+**Twenty-one routes always ask:**
 
 - `POST /me/api-keys`, `POST /admin/api-keys` (create a key);
 - `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`;
@@ -86,13 +86,14 @@ A session lasts seven days, so a borrowed one could mint an API key that outlive
 - `PUT /admin/saml`, `PUT /admin/oidc`, `PUT /admin/email-templates/{name}`;
 - `POST /admin/webhooks`, `POST /admin/webhooks/{id}/reapprove`;
 - `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm` (authenticator app, start and confirm);
-- `POST /me/passkeys/register/start`, `POST /me/passkeys/register/finish`, `DELETE /me/passkeys/{id}`.
+- `POST /me/passkeys/register/start`, `POST /me/passkeys/register/finish`, `DELETE /me/passkeys/{id}`;
+- `POST /connect/approve` (allow an AI assistant to act as you: see *MCP connections*), and the three administrator deletes of connections, `DELETE /admin/connections`, `DELETE /admin/users/{id}/connections` and `DELETE /admin/users/{id}/connections/{grantId}`.
 
 **Three ask for some bodies:**
 
 - `PATCH /admin/users/{id}` when it changes `role` or `email`, sets `reset_mfa: true` or sets `disabled: false` (re-enabling). Renaming and disabling never ask.
 - `PATCH /admin/webhooks/{id}` when it changes `url`, or sends `enabled: true` for a hook that is switched off.
-- `PATCH /admin/settings` when the body names one of the **25 step-up settings**: `saml_enabled`, `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`; `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, `oidc_redirect_url`; `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`; `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`; `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`; `audit_retention_days`; and the settings that decide what the instance accepts and keeps: `attachment_scan_address`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_allowed_types`. (The four upload-safety settings ask because a stale session that cannot move the scanner's address must not be able to switch scanning off, `wrap` a mismatch or allow `.exe`, `.html`, `.svg` and `.js`.) `GET /admin/settings/policy` lists them. The After-upgrade page saves `staff_can_create_api_keys`, so **the first screen an upgraded administrator sees may ask.**
+- `PATCH /admin/settings` when the body names one of the **27 step-up settings**: `saml_enabled`, `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`; `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, `oidc_redirect_url`; `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`; `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`; `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`; `audit_retention_days`; and the settings that decide what the instance accepts and keeps: `attachment_scan_address`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_allowed_types`; and the two that decide whether people may hand their account to an AI assistant, `mcp_connections_enabled` and `mcp_connection_redirect_hosts`. (The four upload-safety settings ask because a stale session that cannot move the scanner's address must not be able to switch scanning off, `wrap` a mismatch or allow `.exe`, `.html`, `.svg` and `.js`.) `GET /admin/settings/policy` lists them. The After-upgrade page saves `staff_can_create_api_keys`, so **the first screen an upgraded administrator sees may ask.**
 
 What else to know:
 
@@ -290,14 +291,16 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH` and no idempotency key on creates.
 
-#### Migrations in this release (000072 to 000075)
+#### Migrations in this release (000072 to 000076)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
 - **000074 `oauth_clients_last_used`**: adds the nullable `oauth_clients.last_used_at`. The down drops it.
 - **000075 `audit_provenance`**: adds three nullable columns to `audit_log` (`via`, `credential_kind`, `credential_id`), three CHECK constraints and one partial index (`audit_log_credential_idx`, on `credential_id` and `created_at`). **It locks `audit_log` while it runs:** validating the constraints reads the table under an exclusive lock and the index build reads it again under a share lock, which is seconds on a large trail, at start-up before the server answers. Entries written before 1.3.0 keep all three columns null; nothing is back-filled, and a null `via` is never shown as "system". **The down discards every entry's provenance for good.**
 
-**The newest migration in 1.3.0 is 000075** (the startup log says `database migrated from 21 to 75`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+- **000076 `mcp_connections`**: four new tables (`oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests`, `oauth_tokens`) for MCP connections (*MCP connections*, below), with their indexes and constraints. Nothing existing is touched and nothing is back-filled. The down drops the four tables, which ends every connection and forgets every registered app; the settings rows (`mcp_connections_enabled`, `mcp_connection_redirect_hosts`) are left, as 000052 and 000067 leave theirs. **It comes after 000072 to 000075 and must never be applied before them** (the runner never applies a version below the one a database is already at). While it was unreleased it was edited in place (the `oauth_grants.redirect_uri` column and its checks were added): **a database that ran an earlier build's 000076 must be recreated or restored**, and the test suite refuses one.
+
+**The newest migration in 1.3.0 is 000076** (the startup log says `database migrated from 21 to 76`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -361,6 +364,56 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 - **New setting `mcp_enabled`** (Beta only; Admin → System → Authentication → **AI assistants (MCP)**, `PATCH /admin/settings`). **On when absent**, so nothing changes on upgrade. Off, every `/mcp` request (`/mcp`, `/mcp/`, `/mcp/sse`, `/mcp/message`) is `404 not_found` "MCP is turned off on this help desk" for every credential, after the Origin check and before authentication. Turning it off revokes nothing: sessions, keys and OAuth clients keep working over REST, and streams already open are not closed (every request on them is refused). A setting that cannot be read is `500`, and `PATCH /admin/settings` refuses a value that is not a boolean (`400`). A key or OAuth client cannot write it.
 - **At most five open `/mcp/sse` streams per user and credential** (Beta only), per server process. A person's browser sessions count together, each key counts apart, and every token of one OAuth client shares one count. The sixth is `429 too_many_streams`. Closing a stream frees its slot at once. `POST /mcp` is not a stream and is not counted.
 - **Every MCP tool call is logged at INFO as `mcp tool`** (Beta only), with `tool`, `actor_id`, `kind`, `credential`, `credential_id`, `ticket`, `outcome` and `ms`. `outcome` is `ok`, `refused` or `error` (the server's own fault, or a recovered panic, which the caller sees as "internal error"). No other argument and no result text is logged, and the ticket identifier is cut to 64 characters.
+
+### MCP connections: people connect their own AI assistant (new in 1.3.0)
+
+Any person, a requester included, can approve an AI assistant (Claude, ChatGPT, Cursor, VS Code, MCP Inspector, a script) in the browser. The assistant gets its **own token**, which lasts an hour, is refreshed by the app and can be revoked, and acts as that person with exactly their access, on `/mcp` only. Nothing is shared: no cookie, no API key. The full specification is *API → MCP connections: OAuth authorization code with PKCE*. **It is off after an upgrade and on for a fresh install**, and the post-upgrade wizard has a step for it.
+
+Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install meets it, **Beta only** means it exists only in 1.3.0 beta builds that never shipped as a release.
+
+#### Turning it on (From 1.2)
+
+- **Admin → System → Authentication → AI assistants (MCP) → "Let people connect AI assistants with their own account"** (`mcp_connections_enabled`; a step-up setting: it asks you to confirm it's you). **Absent means off**, so nothing changes on upgrade, and a fresh install's setup turns it on when `BASE_URL` allows it.
+- **It needs a usable `BASE_URL`**: `https`, or `http` on a loopback host for development, and **no path** (a bare `/` is fine). Otherwise the switch is disabled with the reason (`GET /admin/settings/policy` says it as `connections_base_url`), and a switch that was already on shows the security warning `mcp_connections_need_https`. `mcp_enabled` must be on too.
+- **"Only allow apps that return to"** (`mcp_connection_redirect_hosts`, also step-up): empty means any app. Each entry is an exact callback address, an address prefix ending in `/`, a host (any `https` page on it, on any port: prefer the full callback address), or `localhost`. At most 50. **An unreadable list fails closed**: connecting is unavailable and the server logs the setting's name, never open.
+- **Switching it off** answers the OAuth endpoints `404` (revoking keeps working), refuses every connection token on `/mcp` with a plain `401`, and **keeps the connections**: switching back on restores them. The settings page offers **Disconnect all connections** at the same moment.
+- **Private-use redirect schemes (`cursor://…`) are refused** at registration (`invalid_redirect_uri`). Redirects are `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`, any port.
+- The wizard's step (**AI assistant connections**) is after *Staff API keys*; it makes the counts 5 steps, 6 with guest submission on. An install that finished the wizard in a 1.3.0 beta never sees it: the switch is in Settings.
+
+#### What a 1.2 install sees (From 1.2)
+
+- **`/.well-known/` and `/oauth/` now belong to the help desk**, whatever the setting says. The embedded app refuses those paths, so a wrong one is a `404` and not the HTML shell. **A `security.txt` or any other file you served from `/.well-known/` on this host must be served by your reverse proxy**, in front of the help desk.
+- **With connections on, a `401` from `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="…"`**, and `error="invalid_token"` when a connection token was refused. The URL is built from `BASE_URL`, never from `Host`. **A proxy that strips or rewrites response headers breaks sign-in discovery.** There is no challenge on a `200`, a `403`, while connections are off or while MCP is off (the answer then is the plain `404` for everyone, a connection token included, and nothing is revoked).
+- **A connection token works on `/mcp` only.** Every `/api/v1` route answers it `401`, a session cookie sent beside it is ignored, and `POST /api/v1/auth/oauth/token` (client credentials) is unchanged. API keys stay staff and administrators only. Over MCP a connection is the person's role **now**, read on every request, cut to the scopes they ticked (`tickets:read`, `tickets:write`): a requester's is nine tools, staff and administrators eleven, a read-only one six.
+- **The token's `Authorization` scheme is matched case-sensitively** (`Bearer`), as for the OAuth client tokens.
+- **A connection spends the account's machine budget** (`ACTOR_RATE_LIMIT_PER_MINUTE`), with its API keys: twenty connections are not twenty budgets. A token the server refused spends nothing.
+- **Five open `/mcp/sse` streams per connection.** Two devices of one person are two connections with five each; a rotated token shares its connection's five. A connection that ends does not close a stream it already opened: the stream stays open but inert, because every message sent to it authenticates again.
+- **Audit entries** written by a connection token have `via` `mcp`, `credential_kind` `oauth_token` and `credential_id` the connection's id (stable across refreshes). Approval, revocation and the app-side revocations (the app's revoke, a replayed code, a reused refresh token) are new entries with the entity types `oauth_grant` and `oauth_connections`; the last three are `via` `api` with no actor. The Audit Log words them and shows "via assistant" for the credential. A replayed code names the connection it made as the credential, though the credential presented was the code.
+- **New variable `OAUTH_RATE_LIMIT_PER_MINUTE`** (default 600) and **`TRUSTED_PROXIES` now matters here**: registration (20 an hour per address and name, 200 per address), authorize (60 a minute), token and revoke (600) and the cap on pending approvals (10 per address and app, 100 per address) are all keyed on the client address. **Behind a proxy with `TRUSTED_PROXIES` empty, every visitor shares those buckets**: the security warning `trusted_proxies_unset` appears when OAuth requests arrive from a private or loopback address with it empty, and the server logs one line at start saying what the limits are keyed by.
+- **Limits you may meet:** at most 20 connections per person (`too_many_connections`, with an opt-in box to replace the older ones to the same app); 1,000 apps that registered and were never approved (the oldest is deleted to make room, so registration is never refused for it; an app that still remembers it re-registers); never-used apps expire after 24 hours; a connection lasts 90 days and its refresh token 30 days idle. A cleanup runs every 10 minutes, starting 10 minutes after boot.
+- **Tightening the MFA policy does not end existing connections.** Use **Disconnect all connections** (Settings) when you want them gone.
+- **Behind a development server** (Vite) the metadata is built from `BASE_URL`, so a real client lands on the embedded app and not on the dev server.
+
+#### What ends a person's connections (From 1.2)
+
+Each of these deletes **every** connection of the account, and every approval whose code has not been spent, **in the same statement as the change**, and ends the account's sessions in it too, so an approval that was already on its way when the change commits makes nothing:
+
+- a change of role (promotion or demotion; setting the role the account already has changes nothing), a disable, a delete;
+- an administrator's password reset, MFA reset or passkey removal (`DELETE /admin/users/{id}/passkeys/{credId}`), the console's `unlock` and `reset-factors`, and the password reset by the **emailed "forgot password" link**;
+- the person's own **Change password** and **Sign out everywhere** when their box **Also disconnect connected apps** is ticked, the account's first second factor being enrolled, and a passkey sign-in refused as a suspected clone.
+
+**The box is ticked by default in the web app; the API's default is to keep** (`disconnect_apps` absent or false on `PATCH /me/password`, an empty body on `POST /me/sessions/revoke`), so a script written before this release keeps what it had. The two ship together: a web app without the box ticked by default would leave a stolen connection alive through the person's own recovery. `POST /me/sessions/revoke` now reads an optional JSON body, `{"disconnect_apps": true}` (a form body is `415` and an unknown member `400 unknown_field`; both were `204`, **Beta only**); if the connections cannot be deleted it ends no session and answers `500 apps_not_disconnected`. A failure to write the audit entry (`connections_revoked`, with `connection_reason`) fails the whole change, as it is in the same transaction: a web MFA reset or password reset can now answer `500` for it, where their own entries were best effort (**Beta only**). Re-enabling an account restores nothing.
+
+#### Release order (Beta only)
+
+These must be released together, in this order, and never apart: migration 000076 after 000072 to 000075; the code that ends connections when an account changes (above) **before or with** the code that accepts connection tokens on `/mcp` (a token follows the person's role *now*, so a connection that survived a promotion would turn a requester's write token into a staff member's); and the web app with the box ticked by default.
+
+#### New routes and screens
+
+- **Account → Connected apps** lists each connection (app, where it returns, Read only or Read and write, last used, expiry) with **Disconnect** and **Disconnect all apps**, the MCP address to give an assistant, and the line "Never paste your browser session into a tool".
+- **Admin → Users → a person → Connected apps**, and **Authentication → Connected apps across the help desk** (grouped by app, with **Disconnect everyone from this app**). Deletes are step-up and audited.
+- `GET /me` gains `connections_enabled` and `mcp_url` (sessions only). `GET /admin/security-warnings` gains `mcp_connections_need_https` and `trusted_proxies_unset`. `GET /admin/settings/policy` gains `connections_base_url`.
+- The OAuth endpoints are `GET /.well-known/oauth-protected-resource[/mcp[/ | /sse]]`, `GET /.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`; the consent page is `/connect` and its three routes `POST /api/v1/connect/request`, `/approve` and `/deny` take the request's handle in the JSON body, never in a path. They are in the OpenAPI document under the tag **MCP connections**.
 
 ### Nobody Can Newly File Into an Archived Category, Type or Item (#421)
 
@@ -956,7 +1009,11 @@ The following variables are now honoured when set in `docker/.env`. They are aut
 - **Description**: When set, first-run setup (the `/setup` page and `POST /api/v1/setup`) needs this value (`setup_token`), so whoever reaches an unconfigured instance first cannot become the administrator without it. **At least 16 characters: the server will not start with a shorter one.** Use a long random value (`openssl rand -hex 24`).
 - **Impact**: Unset, setup works as before. `GET /api/v1/setup/status` reports `token_required`.
 
-(`OAUTH_RATE_LIMIT_PER_MINUTE` belongs to the OAuth authorization-code work in a later release and is not part of this one.)
+#### `OAUTH_RATE_LIMIT_PER_MINUTE` (MCP connections)
+
+- **Default**: `600`. `0` turns it off; a negative value stops the server at start.
+- **Description**: The most requests a minute `POST /oauth/token` accepts from one client address (one /64 for an IPv6 address). It is counted before any code or refresh token is spent, so a refused request spends nothing. Registration, authorization and revocation have fixed limits of their own (*MCP connections*).
+- **Impact**: The default is generous because a hosted assistant refreshes every user's token from a few addresses. **Behind a reverse proxy it needs `TRUSTED_PROXIES` as well**: without it every visitor is the proxy's address and shares one bucket. Raise it for a very large organisation.
 
 #### `AUTH_RATE_LIMIT_PER_MINUTE`
 
@@ -1439,8 +1496,8 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 75`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 75, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 76`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 76, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -1462,7 +1519,7 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 
 **Migration 000070** creates the site icon tables (#708; see *Site icon and home screen (#708)*).
 
-**Migrations 000072 to 000074** are the API hardening: 000072 deletes the API keys of deleted, disabled and requester owners and writes an audit entry per account (irreversible; run the query in *Keys follow their owner* first), 000073 stores signup-link tokens hashed (stop every 1.2 replica before migrating; its rollback deletes the pending signups made since), and 000074 adds `oauth_clients.last_used_at`. The migration after them, the audit trail's provenance, is described under *Migrations in this release*. The runner never applies a version below the one a database is already at: a beta database that saw other numbers for the same features must be rebuilt.
+**Migrations 000072 to 000074** are the API hardening: 000072 deletes the API keys of deleted, disabled and requester owners and writes an audit entry per account (irreversible; run the query in *Keys follow their owner* first), 000073 stores signup-link tokens hashed (stop every 1.2 replica before migrating; its rollback deletes the pending signups made since), and 000074 adds `oauth_clients.last_used_at`. The two after them, the audit trail's provenance and the MCP connections' tables, are described under *Migrations in this release*. The runner never applies a version below the one a database is already at: a beta database that saw other numbers for the same features must be rebuilt.
 
 A database that ran a 1.3.0 beta build containing `000046` before `000043` to `000045` were merged would skip them: see *Ticket Followers (#441)*.
 
@@ -1508,6 +1565,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **Pending signups made since the upgrade** (000073): the down migration deletes every pending signup made since the upgrade (the rows with no old-style `token`), because the 1.2.0 column cannot hold them; those people sign up again. Signup links mailed under 1.3.0 stop working. Accounts already verified are not affected. Stop 1.3.0 before you run it, and note that a 1.2 process cannot read a pending signup written by 1.3.0.
 - **OAuth client last-used** (000074): `oauth_clients.last_used_at` is dropped, so the "Last used" column starts again at "Never used" after you upgrade. Nothing else changes.
 - **Audit provenance** (000075): `audit_log.via`, `credential_kind` and `credential_id`, their three constraints and `audit_log_credential_idx` are dropped. **Every entry's door and credential is lost for good**, those written under 1.3.0 included: the Audit Log shows no "via" chip and no Door filter result, and re-upgrading does not bring them back (the entries carry nothing to rebuild them from). The entries themselves, their actors and their diffs stay.
+- **MCP connections** (000076): `oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests` and `oauth_tokens` are dropped. **Every connection ends** (each assistant answers `401` and must be connected again from its app, after you upgrade again), every app that registered itself is forgotten, and every pending approval is lost. The two settings rows stay, and 1.2.0 never reads them. Audit entries about connections stay in `audit_log`.
 - **Used SAML hand-over cookies** (000035): the table `spent_saml_handovers` is dropped. It holds only short-lived replay-protection rows, and 1.2.0 does not make those cookies single-use.
 - **Rate-limit counters** (000063): the table `rate_limit_counters` is dropped, so every limit starts again with a full budget. Nothing else is stored in it, and 1.2.0 counts in memory.
 - **Ticket list indexes** (000060, 000061): the four indexes `tickets_updated_at_idx`, `tickets_guest_name_trgm_idx`, `tickets_guest_email_trgm_idx` and `tickets_type_id_idx` are dropped. Nothing is lost, and 1.2.0 has no query that uses them; upgrading again recreates them.
