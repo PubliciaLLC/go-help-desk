@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
@@ -925,4 +926,38 @@ func TestOAuthE2E_AnApprovalQueuedBehindAChangeMakesNothing(t *testing.T) {
 			require.Zero(t, codes, "and no code to trade for one")
 		})
 	}
+}
+
+// A session minted by a request that was in flight across a recovery connects
+// nothing. The person's step-up (POST /me/reauth) is authenticated before an
+// administrator resets the password and rewrites the session after it: the
+// browser is handed a new cookie, which the consent page then refuses, and no
+// connection is made from it.
+func TestOAuthE2E_ASessionReMintedAcrossARecoveryConnectsNothing(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	r := newFlowRig(t, h)
+	clientID := r.register("Claude")
+
+	h.srv.AfterSessionLoadForTest(recoverStaff(t, h))
+	res, body := r.api(http.MethodPost, "/api/v1/me/reauth", map[string]any{"password": "password"}, h.session(t, asStaff))
+	require.Equal(t, http.StatusNoContent, res.StatusCode, string(body))
+	var reminted string
+	for _, c := range res.Cookies() {
+		if c.Name == auth.SessionName && c.MaxAge >= 0 {
+			reminted = c.Name + "=" + c.Value
+		}
+	}
+	require.NotEmpty(t, reminted, "the step-up handed the browser a new session")
+
+	pk := newPKCE(t)
+	handle, binding := r.authorize(clientID, appCallback, pk)
+	cookie := r.browserCookie(reminted, binding)
+	res, body = r.api(http.MethodPost, "/api/v1/connect/request", map[string]any{"handle": handle}, cookie)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the consent page does not open for it: %s", body)
+	res, body = r.api(http.MethodPost, "/api/v1/connect/approve", map[string]any{
+		"handle": handle, "scopes": []string{"tickets:read"}, "role": "staff", "disconnect_older": false,
+	}, cookie)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "nor approves: %s", body)
+	require.Zero(t, h.connectionCount(t, h.staffID))
 }
