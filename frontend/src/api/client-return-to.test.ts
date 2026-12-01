@@ -26,6 +26,9 @@ describe('401 interceptor and ghd:return-to', () => {
       configurable: true,
       writable: true,
       value: {
+        // The stack's rememberReturnTo resolves a path against the origin before
+        // keeping it, so a stub without one keeps nothing.
+        origin: 'http://localhost',
         pathname,
         search,
         get href() {
