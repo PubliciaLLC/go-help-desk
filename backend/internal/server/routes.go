@@ -168,6 +168,30 @@ func (s *Server) ticketRouter() *chi.Mux {
 	return r
 }
 
+// connectRouter is the consent page's three routes, mounted at /api/v1/connect
+// (H6). The handle is in the body of each, never in a path.
+//
+// Request and deny are public in the router's terms: an error request is read,
+// and a request cancelled, by whoever holds the browser's binding cookie, with
+// no sign-in. Their handlers refuse a key or an OAuth client themselves (a
+// middleware that refused a machine and let an absent actor through would be the
+// only one of its kind), and a pending request is shown to a full session only.
+// Approve makes a credential that outlives the session, so it is session-only
+// and asks for a fresh proof, like every route that does.
+func (s *Server) connectRouter() *chi.Mux {
+	r := chi.NewRouter()
+	r.Post("/request", s.handleConnectRequest)
+	r.Post("/deny", s.handleConnectDeny)
+	r.With(
+		authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser),
+		authmw.DenyMachineCredentials,
+		authmw.RequireMFA,
+		authmw.RequirePasswordCurrent,
+		authmw.RequireRecentAuth(time.Now),
+	).Post("/approve", s.handleConnectApprove)
+	return r
+}
+
 func (s *Server) adminRouter() *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(authmw.RequireRole(user.RoleAdmin))
