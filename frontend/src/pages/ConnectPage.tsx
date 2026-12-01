@@ -279,19 +279,11 @@ export function ConnectPage() {
       if (apiRefusal(err).status === 401) {
         waitForSignIn()
       } else if (code === 'reauth_required') {
-        // TEMPORARY stand-in. The session is too old to approve. DESIGN has
-        // H1/H2's re-authentication dialog handle this (it appears and retries
-        // the same call); it is not in this tree yet, so signing in again is the
-        // proof and brings the person back here. Replace with the dialog when
-        // H1/H2 lands, and test that its retry sends the same body.
-        setProblem(
-          <>
-            Confirm it is you before connecting an app.{' '}
-            <button type="button" className="text-link underline" onClick={goToSignIn}>
-              Sign in again
-            </button>
-          </>,
-        )
+        // The API client has already asked: its dialog (H1/H2) proves who the
+        // person is and sends this same call again. What reaches here is the
+        // refusal after that, because the person closed the dialog or the proof
+        // did not stick. Nothing was connected, and Allow asks again.
+        setProblem('Confirm it is you before connecting an app. Choose Allow to try again.')
       } else if (code === 'role_changed') {
         setProblem('Your access changed while this page was open. Review it again.')
         setView({ kind: 'loading' })

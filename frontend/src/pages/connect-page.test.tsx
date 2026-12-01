@@ -382,14 +382,26 @@ describe('Allow', () => {
     expect((screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('reauth_required offers to sign in again, and keeps the address for the way back', async () => {
-    vi.mocked(approveConsent).mockRejectedValue(refusal(403, 'reauth_required'))
+  // The re-authentication dialog is the API client's (src/api/client.ts): it
+  // opens on this refusal and sends the same call again once the person has
+  // proved who they are (connect-page.reauth.test.tsx runs it through the real
+  // client). A refusal that reaches the page is the one after that.
+  it('reauth_required, when it reaches the page, says so, sends nobody to sign in and lets Allow ask again', async () => {
+    vi.mocked(approveConsent).mockRejectedValueOnce(refusal(403, 'reauth_required'))
+    vi.mocked(approveConsent).mockResolvedValueOnce({ redirect_to: 'https://claude.ai/api/mcp/auth_callback?code=c' })
     await open(details())
     await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
     await screen.findByText(/Confirm it is you/)
-    await userEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
-    expect(assign).toHaveBeenCalledWith('/login')
-    expect(sessionStorage.getItem(RETURN_TO_KEY)).toBe(`/connect?request=${HANDLE}`)
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
+    expect(assign).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull()
+    const allow = screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement
+    expect(allow.disabled).toBe(false)
+
+    await userEvent.click(allow)
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://claude.ai/api/mcp/auth_callback?code=c'))
+    expect(vi.mocked(approveConsent)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(approveConsent).mock.calls[1][0]).toEqual(vi.mocked(approveConsent).mock.calls[0][0])
   })
 
   it('a 401 sends the person to sign in', async () => {
