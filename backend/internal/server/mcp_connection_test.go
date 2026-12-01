@@ -821,3 +821,51 @@ func TestAuditProvenance_RootMuxEntriesAreExplicit(t *testing.T) {
 		require.Equal(t, entry{Via: "api", Kind: "oauth_token", ID: tok.GrantID, Reason: "refresh_reused"}, entryFor(t, tok.GrantID))
 	})
 }
+
+// ---- where the token may come from -----------------------------------------
+
+// The Origin guard is in front of the token: a page on another site that holds
+// a token (a stolen one) is refused before the token is looked at, and no
+// challenge is given to it.
+func TestConnectionAuth_OriginGuardComesFirst(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	execSQL(t, h, `UPDATE oauth_grants SET last_used_at = now() - interval '1 hour' WHERE id = $1`, tok.GrantID)
+
+	for _, bearerToken := range []string{tok.Access, "ghd_at_" + strings.Repeat("A", 43)} {
+		resp := switchRequest(t, serveMCP(t, h), http.MethodPost, "/mcp", func(r *http.Request) {
+			r.Header.Set("Origin", foreignOrigin)
+			r.Header.Set("Authorization", "Bearer "+bearerToken)
+		})
+		requireOriginRefused(t, resp)
+		require.Empty(t, resp.Header.Values("WWW-Authenticate"))
+	}
+	gs, err := h.connections.ListForUser(context.Background(), h.userID)
+	require.NoError(t, err)
+	require.True(t, gs[0].LastUsedAt.Before(time.Now().Add(-30*time.Minute)), "the token was not looked at")
+}
+
+// The token is read from the Authorization header and nowhere else: a URL or a
+// form field ends up in logs, proxies and Referer headers.
+func TestConnectionAuth_OnlyTheHeaderCarriesTheToken(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	tok := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	base := serveMCP(t, h)
+
+	for _, path := range []string{"/mcp?access_token=" + tok.Access, "/mcp?token=" + tok.Access, "/mcp?authorization=Bearer+" + tok.Access} {
+		resp := switchRequest(t, base, http.MethodPost, path, func(*http.Request) {})
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, path)
+	}
+	for _, hdr := range []string{"X-Access-Token", "X-Authorization", "Proxy-Authorization", "Cookie"} {
+		resp := switchRequest(t, base, http.MethodPost, "/mcp", func(r *http.Request) { r.Header.Set(hdr, "Bearer "+tok.Access) })
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, hdr)
+	}
+	// And the header's scheme is exactly "Bearer ", as the other bearer
+	// credential's is: a token under another scheme is nobody.
+	for _, scheme := range []string{"ApiKey", "Basic", "Token", "bearer"} {
+		resp := switchRequest(t, base, http.MethodPost, "/mcp", func(r *http.Request) { r.Header.Set("Authorization", scheme+" "+tok.Access) })
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, scheme)
+	}
+}
