@@ -58,6 +58,19 @@ func parityIsRead(key string) bool {
 	return strings.HasPrefix(route, "GET ")
 }
 
+// parityGateOnlyProfiles are the profiles that do not send every read of the requester
+// class (the #711 class: a profile may change what a caller with a requester's rights is
+// told, and a requester sent another's ticket is not found for it in every profile) but
+// the routes the profile is about, and the reads it names. connections_on
+// switches the consent page's routes from "unavailable" to answering, and is read on
+// REST by nothing else but GET /me, which tells a session whether connections are on
+// (connections_enabled, and the address in mcp_url): no ticket, list or catalogue read
+// can differ. Its MCP rows are not trimmed: they are the accepting path of the
+// connection tokens the callers of WP-6 present.
+var parityGateOnlyProfiles = map[string][]string{
+	"connections_on": {"GET /api/v1/me"},
+}
+
 // parityProfileSelection is the keys caller c sends in a profile other than the
 // base (H5.3):
 //
@@ -73,6 +86,9 @@ func parityIsRead(key string) bool {
 //     ticket in every profile.
 func parityProfileSelection(c parityCaller, profile string) []string {
 	if c.Out {
+		if _, gateOnly := parityGateOnlyProfiles[profile]; gateOnly {
+			return nil // nothing under a ticket reads the switch
+		}
 		// The base is where every caller sends every key. Elsewhere staff@out is staff
 		// except in scope_on, and req@other is not found for the ticket in any profile, so
 		// the keys under a ticket are sent in all of them (R.21, S1).
@@ -96,7 +112,15 @@ func parityProfileSelection(c parityCaller, profile string) []string {
 			set[k] = true
 		}
 	}
-	if parityRequesterClass(c) {
+	if only, gateOnly := parityGateOnlyProfiles[profile]; gateOnly {
+		// A profile that changes what one route answers sends that route, and of the
+		// reads of the requester class only the ones it says it changes.
+		if parityRequesterClass(c) {
+			for _, k := range only {
+				set[k] = true
+			}
+		}
+	} else if parityRequesterClass(c) {
 		for _, k := range parityRouteKeys() {
 			if parityIsRead(k) {
 				set[k] = true
