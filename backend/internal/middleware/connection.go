@@ -41,6 +41,16 @@ type ConnectionMarkUsedFunc func(ctx context.Context, grantID uuid.UUID, at time
 const connectionUsedGranularity = 5 * time.Minute
 
 type tokenRejectedKey struct{}
+type effectiveKey struct{}
+
+// ConnectionsEffectiveFrom reports the answer ConnectionAuth read to "are
+// connections effective right now", and whether it read one (it does so only for
+// a request that carries a connection token). A later layer that needs the same
+// answer (the challenge) uses it instead of asking again.
+func ConnectionsEffectiveFrom(r *http.Request) (effective, read bool) {
+	v, ok := r.Context().Value(effectiveKey{}).(bool)
+	return v, ok
+}
 
 // TokenRejected reports whether ConnectionAuth refused a connection token on
 // this request, so the 401 that follows can say invalid_token. It is false for a
@@ -62,6 +72,10 @@ func TokenRejected(r *http.Request) bool {
 // which an opaque ghd_at_ string is not. Joining this to any other chain is a
 // security change, not a wiring one.
 //
+// effective says whether connections are on right now; it is asked once, for a
+// request that carries a connection token, and its answer goes on the request
+// (ConnectionsEffectiveFrom). A fault in it is a 500, like a fault in the lookup.
+//
 // It accepts the token only when connections are effective, the token's stored
 // audience is exactly audience, and the owner's role is a real one. Every other
 // case is a refusal that sets no actor, marks the request (TokenRejected) and
@@ -70,13 +84,14 @@ func TokenRejected(r *http.Request) bool {
 // token that is not ours (no ghd_ prefix) is left untouched for the other
 // authenticators.
 //
-// A store fault is a 500, never a refusal: "the help desk could not check" must
-// not read as "your token is bad", and must not be a way in.
+// A fault in the store, in the lookup or in reading the connections switch, is a
+// 500, never a refusal: "the help desk could not check" must not read as "your
+// token is bad", and must not be a way in.
 //
 // markUsed, when set, records the use at most every connectionUsedGranularity,
 // detached from the request's cancellation; a failure is logged and the request
 // goes on.
-func ConnectionAuth(lookup ConnectionLookupFunc, effective func(context.Context) bool, audience string, markUsed ConnectionMarkUsedFunc) func(http.Handler) http.Handler {
+func ConnectionAuth(lookup ConnectionLookupFunc, effective func(context.Context) (bool, error), audience string, markUsed ConnectionMarkUsedFunc) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if GetActor(r) != nil {
@@ -93,10 +108,17 @@ func ConnectionAuth(lookup ConnectionLookupFunc, effective func(context.Context)
 				next.ServeHTTP(w, r)
 				return
 			}
+			on, err := effective(r.Context())
+			if err != nil {
+				slog.ErrorContext(r.Context(), "reading whether connections are on failed", "error", err)
+				apierr.Write(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), effectiveKey{}, on))
 			refuse := func() {
 				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenRejectedKey{}, true)))
 			}
-			if lookup == nil || audience == "" || !effective(r.Context()) {
+			if lookup == nil || audience == "" || !on {
 				refuse()
 				return
 			}

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 )
@@ -15,4 +17,13 @@ func (s *Server) OAuthLimitersForTest() []*ratelimit.Limiter {
 	return []*ratelimit.Limiter{
 		s.oauthRegisterLimiter, s.oauthRegisterAddrLimiter, s.oauthAuthorizeLimiter, s.oauthTokenLimiter, s.oauthRevokeLimiter,
 	}
+}
+
+// ConnectionsStateForTest and ConnectionsEffectiveForTest are the two questions
+// "are connections on", the /mcp path's (with a fault) and the OAuth endpoints'.
+func (s *Server) ConnectionsStateForTest(ctx context.Context) (bool, error) {
+	return s.connectionsState(ctx)
+}
+func (s *Server) ConnectionsEffectiveForTest(ctx context.Context) bool {
+	return s.connectionsEffective(ctx)
 }

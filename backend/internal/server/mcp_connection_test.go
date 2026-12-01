@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/connectionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -166,6 +167,8 @@ func TestConnectionAuth_EveryRefusalIsTheSame401(t *testing.T) {
 			resp, body := mcpAs(t, h, presented).rpc(t, "tools/list", nil)
 			require.Equal(t, http.StatusUnauthorized, resp.StatusCode, body)
 			require.Equal(t, anonBody, body, "the body does not say which refusal it was")
+			require.Equal(t, []string{challengeFor("/mcp", true)}, resp.Header.Values("WWW-Authenticate"),
+				"nor does the challenge: every refused token is told the same thing")
 		})
 	}
 }
@@ -183,7 +186,7 @@ func challengeFor(suffix string, rejected bool) string {
 }
 
 // Every 401 from an MCP path says where to sign in, and the document it names
-// follows the path the request came to (E17).
+// follows the path the request came to.
 func TestMCP401_ChallengeFollowsPath(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -476,7 +479,7 @@ func TestConnectionToken_RefusedOnEveryAPIRoute(t *testing.T) {
 }
 
 // The cookie does not rescue it: a Bearer header makes SessionAuth step aside
-// (UXP-13), so a connection token beside a valid session is still nobody.
+// so a connection token beside a valid session is still nobody.
 func TestConnectionToken_WithASessionCookieIsStillRefusedOnREST(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -712,8 +715,16 @@ func TestActorLimit_ConnectionSharesTheAccountBucket(t *testing.T) {
 	// Another account's connection has a budget of its own.
 	other := mintConnectionFor(t, h, app, h.adminID, user.RoleAdmin, rw...)
 	require.NotEqual(t, http.StatusTooManyRequests, write(withBearer(other.Access)))
-	// A refused token never spends anybody's.
-	require.Equal(t, http.StatusUnauthorized, write(withBearer("ghd_at_"+strings.Repeat("A", 43))))
+	// A refused token never spends anybody's: a made-up token is refused before
+	// the budget, so a fresh account's connection still has its whole budget.
+	for i := 0; i < 5; i++ {
+		require.Equal(t, http.StatusUnauthorized, write(withBearer("ghd_at_"+strings.Repeat("A", 43))))
+	}
+	fresh := mintConnectionFor(t, h, app, h.userID, user.RoleUser, rw...)
+	for i := 0; i < 3; i++ {
+		require.NotEqual(t, http.StatusTooManyRequests, write(withBearer(fresh.Access)), "write %d of a fresh account's budget", i+1)
+	}
+	require.Equal(t, http.StatusTooManyRequests, write(withBearer(fresh.Access)), "and its fourth is the one refused")
 }
 
 // ---- the viewer ------------------------------------------------------------
@@ -867,5 +878,143 @@ func TestConnectionAuth_OnlyTheHeaderCarriesTheToken(t *testing.T) {
 	for _, scheme := range []string{"ApiKey", "Basic", "Token", "bearer"} {
 		resp := switchRequest(t, base, http.MethodPost, "/mcp", func(r *http.Request) { r.Header.Set("Authorization", scheme+" "+tok.Access) })
 		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, scheme)
+	}
+}
+
+// ---- what a request costs, and what a fault does ---------------------------
+
+// Whether connections are effective is read once per /mcp request: ConnectionAuth
+// reads it for a connection token and hands the answer on, and mcpChallenge uses
+// that answer (reading it itself only when ConnectionAuth did not run). An
+// unauthenticated request must not cost more than the two setting reads the
+// answer needs beyond the mcp_enabled gate's own, because nothing limits it
+// before authentication.
+func TestMCPRequest_ConnectionsEffectiveIsReadOnce(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	good := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	rec := useRecordingSettings(h)
+	base := serveMCP(t, h)
+
+	// settingReads counts the single-setting statements (the viewer's snapshot
+	// of five settings is a different statement and is not counted).
+	settingReads := func(set func(*http.Request)) (status, reads int) {
+		rec.reset()
+		resp := switchRequest(t, base, http.MethodPost, "/mcp", set)
+		_ = readBody(t, resp)
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		for _, q := range rec.sql {
+			if strings.Contains(q, "SELECT value FROM settings WHERE key = $1") {
+				reads++
+			}
+		}
+		return resp.StatusCode, reads
+	}
+
+	cases := []struct {
+		name   string
+		set    func(*http.Request)
+		status int
+		reads  int
+	}{
+		// The gate reads mcp_enabled (1); the answer takes two more.
+		{"no credential", func(*http.Request) {}, http.StatusUnauthorized, 3},
+		{"a rejected connection token", withBearer("ghd_at_" + strings.Repeat("A", 43)), http.StatusUnauthorized, 3},
+		{"a refresh token as a bearer", withBearer("ghd_rt_" + strings.Repeat("A", 43)), http.StatusUnauthorized, 3},
+		{"an accepted connection token", withBearer(good.Access), http.StatusOK, 3},
+		{"an API key (nothing asks)", func(r *http.Request) { r.Header.Set("Authorization", "ApiKey "+h.apiKey) }, http.StatusOK, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, reads := settingReads(tc.set)
+			require.Equal(t, tc.status, status)
+			require.Equal(t, tc.reads, reads, "setting reads for the request")
+		})
+	}
+}
+
+// failOneSettingStore is the settings store with the read of one key failing, as
+// a database blip that takes one row would.
+type failOneSettingStore struct {
+	admin.Store
+	key string
+}
+
+func (f failOneSettingStore) Get(ctx context.Context, key string) ([]byte, error) {
+	if key == f.key {
+		return nil, errors.New("pq: the database is down at 10.0.0.5")
+	}
+	return f.Store.Get(ctx, key)
+}
+
+// A setting that cannot be read is the server's fault, as the mcp_enabled gate
+// treats it: a request carrying a connection token, and the challenge a
+// request with none would get, answer 500 and not a bare 401. A healthy token
+// must never be told it is bad because the help desk could not look.
+func TestMCPRequest_AnUnreadableConnectionsSwitchIs500(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	good := mintConnection(t, h, h.userID, user.RoleUser, rw...)
+	require.Equal(t, http.StatusOK, mcpStatus(t, h, good.Access))
+	h.srv.SetAdminServiceForTest(admin.NewService(failOneSettingStore{Store: adminstore.New(h.q), key: admin.KeyMCPConnectionsEnabled}))
+	base := serveMCP(t, h)
+
+	for name, set := range map[string]func(*http.Request){
+		"a healthy token":   withBearer(good.Access),
+		"a made-up token":   withBearer("ghd_at_" + strings.Repeat("A", 43)),
+		"a refresh token":   withBearer("ghd_rt_" + strings.Repeat("A", 43)),
+		"no credential":     func(*http.Request) {},
+		"a key that is not": func(r *http.Request) { r.Header.Set("Authorization", "ApiKey nope") },
+		"a bearer not ours": withBearer("nope"),
+	} {
+		resp := switchRequest(t, base, http.MethodPost, "/mcp", set)
+		body := readBody(t, resp)
+		require.Equal(t, http.StatusInternalServerError, resp.StatusCode, "%s: %s", name, body)
+		require.Contains(t, body, "internal_error", name)
+		require.NotContains(t, body, "10.0.0.5", name)
+		require.Empty(t, resp.Header.Values("WWW-Authenticate"), name)
+	}
+
+	// Credentials that never ask are untouched by the fault.
+	for name, set := range map[string]func(*http.Request){
+		"an API key": func(r *http.Request) { r.Header.Set("Authorization", "ApiKey "+h.apiKey) },
+		"a session": func(r *http.Request) {
+			r.Header.Set("Cookie", h.sessionCookieFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true}))
+		},
+	} {
+		resp := switchRequest(t, base, http.MethodPost, "/mcp", set)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", name, readBody(t, resp))
+	}
+}
+
+// The /mcp path's question and the OAuth endpoints' are one question: every
+// combination of the two switches gets the same answer from both (the first
+// only adds a fault, which the tests above hold).
+func TestConnectionsState_AgreesWithConnectionsEffective(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	states := []struct {
+		name string
+		set  func(key string)
+	}{
+		{"absent", func(string) {}},
+		{"false", func(k string) { require.NoError(t, h.adminSvc.SetBool(ctx, k, false)) }},
+		{"true", func(k string) { require.NoError(t, h.adminSvc.SetBool(ctx, k, true)) }},
+	}
+	for _, conn := range states {
+		for _, mcpSwitch := range states {
+			t.Run("connections "+conn.name+", mcp "+mcpSwitch.name, func(t *testing.T) {
+				execSQL(t, h, `SAVEPOINT combo`)
+				defer execSQL(t, h, `ROLLBACK TO SAVEPOINT combo`)
+				execSQL(t, h, `DELETE FROM settings WHERE key IN ($1, $2)`, admin.KeyMCPConnectionsEnabled, admin.KeyMCPEnabled)
+				conn.set(admin.KeyMCPConnectionsEnabled)
+				mcpSwitch.set(admin.KeyMCPEnabled)
+				got, err := h.srv.ConnectionsStateForTest(ctx)
+				require.NoError(t, err)
+				require.Equal(t, h.srv.ConnectionsEffectiveForTest(ctx), got)
+			})
+		}
 	}
 }

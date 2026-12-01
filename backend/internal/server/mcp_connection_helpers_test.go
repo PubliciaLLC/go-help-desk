@@ -19,11 +19,11 @@ import (
 // (authorize, the person's Allow through the Service, the token exchange), so
 // the row, the hashes and the audience are exactly what production writes.
 //
-// WP-6 uses this for its req_oauth callers: mintConnection(t, h, owner, role,
-// scopes...) gives the access and refresh token and the connection's id. The
-// owner's state is then moved with SQL on h.tx (setOwner...), which is how a
-// test makes an owner disabled, demoted or deleted without the lifecycle
-// statements deleting the connection first.
+// mintConnection(t, h, owner, role, scopes...) gives the access and refresh
+// token and the connection's id, and leaves mcp_connections_enabled ON. A test
+// moves the owner's state with SQL on h.tx (execSQL), which makes an owner
+// disabled, demoted or deleted without the lifecycle statements deleting the
+// connection first.
 
 // connTok is one connection and the tokens it holds.
 type connTok struct {

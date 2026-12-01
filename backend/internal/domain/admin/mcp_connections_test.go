@@ -45,6 +45,37 @@ func TestMCPConnectionsEnabled_ReadFaultIsOff(t *testing.T) {
 	require.False(t, svc.MCPConnectionsEnabled(context.Background()))
 }
 
+// ReadMCPConnectionsEnabled is the same answer with the fault kept: absent is
+// off with no error, a stored boolean is itself, and a read fault or a value
+// that is not a boolean is an error, so the /mcp path can answer it as one.
+func TestReadMCPConnectionsEnabled(t *testing.T) {
+	ctx := context.Background()
+	fault := errors.New("database is down")
+	cases := []struct {
+		name    string
+		store   admin.Store
+		want    bool
+		wantErr bool
+	}{
+		{"absent is off, no error", newFakeAdminStore(), false, false},
+		{"stored true", &fakeAdminStore{data: map[string][]byte{admin.KeyMCPConnectionsEnabled: []byte("true")}}, true, false},
+		{"stored false", &fakeAdminStore{data: map[string][]byte{admin.KeyMCPConnectionsEnabled: []byte("false")}}, false, false},
+		{"not a boolean", &fakeAdminStore{data: map[string][]byte{admin.KeyMCPConnectionsEnabled: []byte(`"yes"`)}}, false, true},
+		{"database fault", failingGetStore{newFakeAdminStore(), fault}, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := admin.NewService(tc.store).ReadMCPConnectionsEnabled(ctx)
+			require.Equal(t, tc.want, got)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 // The reader hands the allow-list's raw JSON over untouched: parsing it, and
 // failing closed when it cannot be parsed, belongs to connection.ParseAllowList.
 func TestMCPConnectionRedirectHosts(t *testing.T) {

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// This file is the MCP side of connections (H6): how /mcp tells an assistant
+// This file is the MCP side of connections: how /mcp tells an assistant
 // where to sign in (mcpChallenge), and how a connection token is looked up
 // (connectionLookup). Both sit INSIDE the mcp_enabled gate in ProtectMCP, so
 // while MCP is off a connection token and a challenge are as absent as every
@@ -56,6 +57,27 @@ func (s *Server) connectionUsed(ctx context.Context, grantID uuid.UUID, _ time.T
 	return s.connections.Touch(ctx, grantID)
 }
 
+// connectionsState is connectionsEffective for a request on /mcp: the same
+// answer, but a setting that cannot be read is an error and not "off". Off is a
+// decision an administrator made; a fault is the server's, and a connection
+// token must not be told it is bad because the help desk could not look (the
+// mcp_enabled gate treats its own setting the same way). It must agree with
+// connectionsEffective on every answer that is not a fault, and a test holds the
+// two together.
+func (s *Server) connectionsState(ctx context.Context) (bool, error) {
+	if s.connections == nil {
+		return false, nil
+	}
+	if ok, _ := usableBaseURL(s.cfg.BaseURL); !ok {
+		return false, nil
+	}
+	on, err := s.adminSvc.ReadMCPConnectionsEnabled(ctx)
+	if err != nil || !on {
+		return false, err
+	}
+	return s.adminSvc.MCPEnabled(ctx)
+}
+
 // mcpChallenge adds the RFC 9728 challenge to the 401 that follows: when no
 // actor was attached and connections are effective, a WWW-Authenticate header
 // naming the protected-resource metadata of the path the request came to, and
@@ -70,10 +92,24 @@ func (s *Server) connectionUsed(ctx context.Context, grantID uuid.UUID, _ time.T
 //
 // While connections are not effective there is no challenge at all: there is
 // nowhere to send the assistant, and the answer must not hint that there was.
+//
+// Whether connections are effective is read once per request: ConnectionAuth
+// reads it for a request that carries a connection token and leaves the answer
+// on the request, and this uses it; for any other request this reads it, once.
+// A fault reading it is a 500, as in ConnectionAuth.
 func (s *Server) mcpChallenge(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if authmw.GetActor(r) == nil && s.connectionsEffective(r.Context()) {
-			if issuer, ok := Issuer(s.cfg.BaseURL); ok {
+		if authmw.GetActor(r) == nil {
+			on, read := authmw.ConnectionsEffectiveFrom(r)
+			if !read {
+				var err error
+				if on, err = s.connectionsState(r.Context()); err != nil {
+					slog.ErrorContext(r.Context(), "reading whether connections are on failed", "error", err)
+					Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+					return
+				}
+			}
+			if issuer, ok := Issuer(s.cfg.BaseURL); on && ok {
 				w.Header().Set("WWW-Authenticate", mcpChallengeValue(issuer, r.URL.Path, authmw.TokenRejected(r)))
 			}
 		}
@@ -82,7 +118,7 @@ func (s *Server) mcpChallenge(next http.Handler) http.Handler {
 }
 
 // mcpChallengeValue is the header: resource_metadata follows the request path
-// (E17), so the document an assistant fetches names the URL it connected to.
+// so the document an assistant fetches names the URL it connected to.
 func mcpChallengeValue(issuer, path string, tokenRejected bool) string {
 	var b strings.Builder
 	b.WriteString("Bearer ")

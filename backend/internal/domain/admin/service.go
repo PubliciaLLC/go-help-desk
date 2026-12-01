@@ -537,8 +537,20 @@ func (s *Service) StaffCanCreateAPIKeys(ctx context.Context) bool {
 // cannot be read is off too. This is the setting alone; the server also needs a
 // usable BASE_URL and MCP itself on (Server.connectionsEffective).
 func (s *Service) MCPConnectionsEnabled(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeyMCPConnectionsEnabled)
+	v, _ := s.ReadMCPConnectionsEnabled(ctx)
 	return v
+}
+
+// ReadMCPConnectionsEnabled is MCPConnectionsEnabled that says when it could not
+// read: absent is off with no error, and a read that fails or a value that is not
+// a boolean is off with the error. The /mcp path uses it, because there a
+// fault must be answered as a fault and not as "off".
+func (s *Service) ReadMCPConnectionsEnabled(ctx context.Context) (bool, error) {
+	v, err := s.GetBool(ctx, KeyMCPConnectionsEnabled)
+	if errors.Is(err, ErrSettingNotFound) {
+		return false, nil
+	}
+	return v, err
 }
 
 // MCPConnectionRedirectHosts returns the stored allow-list of places an

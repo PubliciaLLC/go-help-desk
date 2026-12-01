@@ -72,7 +72,9 @@ func bearer(tok string) func(*http.Request) {
 	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }
 }
 
-func always(v bool) func(context.Context) bool { return func(context.Context) bool { return v } }
+func always(v bool) func(context.Context) (bool, error) {
+	return func(context.Context) (bool, error) { return v, nil }
+}
 
 func TestConnectionAuth_AValidTokenIsAMachineActorAtTheOwnersRole(t *testing.T) {
 	for _, role := range []user.Role{user.RoleUser, user.RoleStaff, user.RoleAdmin} {
@@ -289,4 +291,50 @@ func TestConnectionAuth_NotFoundIsARefusalWhateverElseCameBack(t *testing.T) {
 	require.True(t, reached)
 	require.Nil(t, a)
 	require.True(t, rejected)
+}
+
+// Whether connections are effective is asked once, for a request carrying a
+// connection token, and the answer is left on the request for the challenge. A
+// request that carries none never asks.
+func TestConnectionAuth_AsksEffectiveOnceAndLeavesTheAnswer(t *testing.T) {
+	for _, answer := range []bool{true, false} {
+		asked := 0
+		effective := func(context.Context) (bool, error) { asked++; return answer, nil }
+		l := &connLookup{raw: rawAccess, tok: goodToken()}
+		var got, read bool
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.Header.Set("Authorization", "Bearer "+rawAccess)
+		ConnectionAuth(l.lookup, effective, testAudience, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			got, read = ConnectionsEffectiveFrom(r)
+		})).ServeHTTP(httptest.NewRecorder(), req)
+		require.Equal(t, 1, asked)
+		require.True(t, read)
+		require.Equal(t, answer, got)
+	}
+
+	asked := 0
+	effective := func(context.Context) (bool, error) { asked++; return true, nil }
+	for _, set := range []func(*http.Request){func(*http.Request) {}, bearer("not-ours"), func(r *http.Request) { r.Header.Set("Authorization", "ApiKey x") }} {
+		var read bool
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		set(req)
+		ConnectionAuth((&connLookup{}).lookup, effective, testAudience, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			_, read = ConnectionsEffectiveFrom(r)
+		})).ServeHTTP(httptest.NewRecorder(), req)
+		require.False(t, read)
+	}
+	require.Zero(t, asked, "a request with no connection token asks nothing")
+}
+
+// A fault reading the switch is a 500: not a refusal, no actor, no lookup.
+func TestConnectionAuth_AFaultReadingTheSwitchIs500(t *testing.T) {
+	l := &connLookup{raw: rawAccess, tok: goodToken()}
+	effective := func(context.Context) (bool, error) { return false, errors.New("pq: down at 10.0.0.5") }
+	a, _, reached, rr := serveConnectionAuth(t, ConnectionAuth(l.lookup, effective, testAudience, nil), bearer(rawAccess))
+	require.False(t, reached)
+	require.Nil(t, a)
+	require.Zero(t, l.calls)
+	require.Equal(t, http.StatusInternalServerError, rr.Code)
+	require.Contains(t, rr.Body.String(), "internal_error")
+	require.NotContains(t, rr.Body.String(), "10.0.0.5")
 }

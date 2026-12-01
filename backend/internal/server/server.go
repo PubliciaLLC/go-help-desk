@@ -135,7 +135,7 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	// here and never on the /api chain (a connection token is an MCP-only
 	// credential), and it is inside the mcp_enabled gate below like the rest.
 	chain = s.mcpChallenge(chain)
-	chain = authmw.ConnectionAuth(s.connectionLookup, s.connectionsEffective, s.mcpAudience(), s.connectionUsed)(chain)
+	chain = authmw.ConnectionAuth(s.connectionLookup, s.connectionsState, s.mcpAudience(), s.connectionUsed)(chain)
 	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser)(chain)
 	chain = authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook())(chain)
 	chain = authmw.SessionAuth(s.sessions)(chain)
