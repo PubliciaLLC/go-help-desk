@@ -17,6 +17,7 @@ import { Layout } from '@/components/Layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ApiKeysSection } from '@/components/ApiKeysSection'
+import { ConnectedAppsSection } from '@/components/ConnectedAppsSection'
 import { showsApiKeys } from '@/lib/apiKeysSection'
 import { listMyAPIKeys } from '@/api/apikeys'
 import { AppearanceSection } from '@/components/AppearanceSection'
@@ -27,6 +28,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { useAuthStore } from '@/store/auth'
 import { clearDismissedNotices } from '@/lib/noticeDismissal'
 import { forgetReturnTo } from '@/lib/returnTo'
+import { MY_CONNECTIONS_KEY, useMyConnections } from '@/lib/useMyConnections'
 
 // Everything a signed-in person can change about their own sign-in, in one
 // place. Before this existed there was nowhere to do any of it: enrolment
@@ -211,6 +213,33 @@ function useStepUp() {
   }
 }
 
+// ── The box: also end the connected apps ─────────────────────────────────────
+
+// Ticked to begin with (H6): somebody who changes a password, or ends every
+// session, is usually doing it because something may be wrong, and an app that
+// keeps working through that is the thing they would least expect.
+function DisconnectAppsBox({ id, checked, onChange }: { id: string; checked: boolean; onChange: (v: boolean) => void }) {
+  const hint = `${id}-hint`
+  return (
+    <div className="flex items-start gap-2">
+      <input
+        id={id}
+        type="checkbox"
+        aria-describedby={hint}
+        className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <div className="text-sm">
+        <label htmlFor={id} className="font-medium text-fg">Also disconnect connected apps</label>
+        <p id={hint} className="text-xs text-fg-faint">
+          AI assistants you allowed to act as you stop working at once, and ask you again to reconnect.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 // ── Password ──────────────────────────────────────────────────────────────────
 
 function PasswordSection() {
@@ -219,10 +248,20 @@ function PasswordSection() {
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
   const [done, setDone] = useState(false)
+  const qc = useQueryClient()
+  // Offered while connecting is on or an app is still held (see useMyConnections).
+  // Nothing about it is sent otherwise, as before.
+  const apps = useMyConnections()
+  const [disconnectApps, setDisconnectApps] = useState(true)
+  const boxId = useId()
+  // What the last change did, for the sentence after it.
+  const [endedApps, setEndedApps] = useState(false)
 
   const change = useMutation({
-    mutationFn: () => changePassword(current, next),
+    mutationFn: () => (apps.involved ? changePassword(current, next, disconnectApps) : changePassword(current, next)),
     onSuccess: () => {
+      setEndedApps(apps.involved && disconnectApps && apps.list.length > 0)
+      if (apps.involved && disconnectApps) void qc.invalidateQueries({ queryKey: MY_CONNECTIONS_KEY })
       setDone(true)
       setCurrent('')
       setNext('')
@@ -290,11 +329,12 @@ function PasswordSection() {
             required
           />
         </div>
+        {apps.involved && <DisconnectAppsBox id={boxId} checked={disconnectApps} onChange={setDisconnectApps} />}
         <Button type="submit" disabled={change.isPending}>
           {change.isPending ? 'Changing…' : 'Change password'}
         </Button>
         <Notice kind="error">{error}</Notice>
-        {done && <Notice kind="ok">Password changed.</Notice>}
+        {done && <Notice kind="ok">{endedApps ? 'Password changed. Your connected apps were disconnected.' : 'Password changed.'}</Notice>}
       </form>
     </Section>
   )
@@ -583,6 +623,15 @@ function AuthenticatorSection() {
 
 // ── Sign out everywhere ───────────────────────────────────────────────────────
 
+// The server ends the apps first and, when it cannot, ends no session at all.
+// Say so: the person must not walk away believing they were signed out.
+function signOutError(err: unknown): string {
+  if (extractErrorCode(err) === 'apps_not_disconnected') {
+    return 'Your connected apps could not be disconnected. Nobody was signed out: every session, and every app, still works. Try again, or disconnect the apps one by one under Connected apps.'
+  }
+  return extractError(err)
+}
+
 function SignOutEverywhereSection() {
   const clear = useAuthStore((s) => s.clear)
   const [open, setOpen] = useState(false)
@@ -591,9 +640,12 @@ function SignOutEverywhereSection() {
   // offered exactly when that section is on the page.
   const keys = useQuery({ queryKey: ['me', 'api-keys'], queryFn: listMyAPIKeys, enabled: user !== null })
   const hasKeys = showsApiKeys(user, keys)
+  const apps = useMyConnections()
+  const [disconnectApps, setDisconnectApps] = useState(true)
+  const boxId = useId()
 
   const revoke = useMutation({
-    mutationFn: () => revokeAllSessions(),
+    mutationFn: () => (apps.involved ? revokeAllSessions({ disconnectApps }) : revokeAllSessions()),
     onSuccess: () => {
       // Every session is gone, this one too: the same tidy-up as signing out.
       clearDismissedNotices()
@@ -613,6 +665,8 @@ function SignOutEverywhereSection() {
         variant="outline"
         onClick={() => {
           revoke.reset()
+          // Ticked again each time it is asked, whatever it was left at.
+          setDisconnectApps(true)
           setOpen(true)
         }}
       >
@@ -631,12 +685,17 @@ function SignOutEverywhereSection() {
               'API keys'
             )}
             .
+            {apps.involved && (
+              <span className="mt-3 block">
+                <DisconnectAppsBox id={boxId} checked={disconnectApps} onChange={setDisconnectApps} />
+              </span>
+            )}
           </>
         }
         confirmLabel="Sign out everywhere"
         destructive
         isPending={revoke.isPending}
-        error={revoke.isError ? extractError(revoke.error) : undefined}
+        error={revoke.isError ? signOutError(revoke.error) : undefined}
         onConfirm={() => revoke.mutate()}
       />
     </Section>
@@ -665,6 +724,7 @@ export function AccountPage() {
         <AuthenticatorSection />
         <SignOutEverywhereSection />
         <ApiKeysSection />
+        <ConnectedAppsSection />
       </div>
     </Layout>
   )
