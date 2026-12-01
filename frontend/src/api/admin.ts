@@ -917,6 +917,20 @@ export interface SecurityWarnings {
 
   /** Webhooks whose signing secret is under 16 characters. Absent from a server that predates it. */
   webhook_short_secret?: ShortSecretWebhook[]
+
+  /**
+   * "Let people connect AI assistants" is on while BASE_URL is no longer one an
+   * assistant can be sent to (H6). Optional so a server that predates it reads
+   * as healthy.
+   */
+  mcp_connections_need_https?: boolean
+
+  /**
+   * OAuth requests arrive from a private or loopback address while
+   * TRUSTED_PROXIES is empty and BASE_URL is not loopback: behind a proxy, every
+   * rate limit then counts the proxy as one caller (H6). Optional as above.
+   */
+  trusted_proxies_unset?: boolean
 }
 
 export interface EmailWarning {

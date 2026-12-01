@@ -593,7 +593,7 @@ function SignOutEverywhereSection() {
   const hasKeys = showsApiKeys(user, keys)
 
   const revoke = useMutation({
-    mutationFn: revokeAllSessions,
+    mutationFn: () => revokeAllSessions(),
     onSuccess: () => {
       // Every session is gone, this one too: the same tidy-up as signing out.
       clearDismissedNotices()

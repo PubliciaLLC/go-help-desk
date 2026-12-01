@@ -44,8 +44,14 @@ export async function getMe(): Promise<User> {
   return res.data
 }
 
-export async function changePassword(current: string, next: string): Promise<void> {
-  await api.patch('/me/password', { current_password: current, new_password: next })
+// disconnectApps is the "Also disconnect connected apps" box (H6): sent only when
+// the page asked, so a caller that never heard of it sends what it always did.
+export async function changePassword(current: string, next: string, disconnectApps?: boolean): Promise<void> {
+  await api.patch('/me/password', {
+    current_password: current,
+    new_password: next,
+    ...(disconnectApps === undefined ? {} : { disconnect_apps: disconnectApps }),
+  })
 }
 
 export async function enrollMFAStart(): Promise<{ secret: string; qr_url: string; qr_data_url: string }> {

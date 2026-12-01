@@ -6,7 +6,7 @@ import { getUser, deleteGroup, removeGroupMember, updateItem, listAssignments } 
 import { deleteMyAPIKey } from './apikeys'
 import { seg } from './seg'
 import { removePasskey } from './passkeys'
-import { requestConsent, approveConsent, denyConsent } from './connections'
+import { requestConsent, approveConsent, denyConsent, listUserConnections } from './connections'
 
 // Values that come from the address bar or other untrusted text reach these
 // helpers. Whatever they contain must stay inside its own path segment, or a
@@ -39,6 +39,7 @@ describe('API helpers keep a variable inside its path segment', () => {
     ['listAssignments', () => listAssignments('category', EVIL)],
     ['deleteMyAPIKey', () => deleteMyAPIKey(EVIL)],
     ['removePasskey', () => removePasskey(EVIL)],
+    ['listUserConnections', () => listUserConnections(EVIL)],
   ]
 
   it.each(cases)('%s', async (_name, call) => {

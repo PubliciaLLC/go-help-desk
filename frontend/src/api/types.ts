@@ -1103,3 +1103,35 @@ export interface ConnectApproveInput {
 export interface ConnectRedirect {
   redirect_to: string
 }
+
+// ── MCP connections: lists and the administrator's view (H6) ─────────────────
+
+/** One connection as its owner reads it (`GET /me/connections`). Newest first. */
+export interface ConnectionView {
+  id: string
+  /** What the app called itself. Unchecked by anyone: render as text only. */
+  client_name: string
+  /** Where the app returns to, derived from the address the browser is sent to. */
+  redirect: { kind: 'web' | 'loopback'; host: string }
+  scopes: ConnectionScope[]
+  created_at: string
+  expires_at: string
+  last_used_at: string | null
+}
+
+/**
+ * A connection as an administrator reads it. `app_id` is the app's own row id:
+ * the one value "Disconnect everyone from this app" is allowed to be built from.
+ * `owner` is on the organisation-wide list only.
+ */
+export interface AdminConnectionView extends ConnectionView {
+  app_id: string
+  software_id: string | null
+  software_version: string | null
+  owner?: { id: string; display_name: string; email: string; role: Role }
+}
+
+/** What a delete of many answers. */
+export interface RevokedCount {
+  revoked: number
+}
