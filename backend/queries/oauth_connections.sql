@@ -109,9 +109,10 @@ SET user_id = $3, grant_id = $4, scopes = $5, code_hash = $6,
 WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND error_code IS NULL AND expires_at > now();
 
 -- name: DeleteConnectRequest :one
--- Deny, and dismissing an error request. Returns what the redirect needs.
+-- Deny: a pending request only (an error request is dismissed by following its
+-- link, and is left to expire). Returns what the redirect needs.
 DELETE FROM oauth_authorization_requests
-WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND expires_at > now()
+WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND error_code IS NULL AND expires_at > now()
 RETURNING redirect_uri, state;
 
 -- name: LockGrantOfCode :one

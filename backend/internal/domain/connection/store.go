@@ -319,8 +319,8 @@ type Store interface {
 	// RequestHandleExists: a live, unapproved request has this handle hash,
 	// whatever its binding.
 	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
-	// DeleteConnectRequest deletes an unapproved request (deny, dismissing an
-	// error request) and returns what the redirect needs.
+	// DeleteConnectRequest deletes an unapproved pending request (deny; never
+	// an error request) and returns what the redirect needs.
 	DeleteConnectRequest(ctx context.Context, handleHash, bindingHash string) (ReturnTarget, bool, error)
 	// ApproveRequest reports whether the request was live, unapproved, not an
 	// error request and matched handle and binding.

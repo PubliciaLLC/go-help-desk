@@ -359,6 +359,16 @@ func TestDeleteConnectRequest_ReturnsTheRedirectAndOnlyOnce(t *testing.T) {
 
 	_, found, _ = f.s.DeleteConnectRequest(f.ctx, hs("h1"), hs("bind-h1"))
 	require.False(t, found)
+
+	// An error request is not denied: it is dismissed by its own link.
+	e := newReq(c.ID, "h2")
+	e.ErrorCode, e.CodeChallenge, e.Scopes, e.Resource = ptr("invalid_scope"), nil, nil, nil
+	_, err = f.s.InsertRequest(f.ctx, e, roomy)
+	require.NoError(t, err)
+	_, found, err = f.s.DeleteConnectRequest(f.ctx, hs("h2"), hs("bind-h2"))
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Equal(t, 1, f.count("oauth_authorization_requests"))
 }
 
 func TestApprove_Transaction(t *testing.T) {

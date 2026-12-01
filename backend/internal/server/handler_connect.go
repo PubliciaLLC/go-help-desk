@@ -251,7 +251,8 @@ func defaultScopes(role user.Role, requested []string) []string {
 //   - A pending request answers a signed-in person only: the details the page
 //     asks the question with. Without a session, 401.
 func (s *Server) handleConnectRequest(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.connectOpen(w, r); !ok {
+	allow, ok := s.connectOpen(w, r)
+	if !ok {
 		return
 	}
 	handle, ok := readHandle(w, r)
@@ -273,6 +274,12 @@ func (s *Server) handleConnectRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.ErrorCode != nil {
+		// The link is a click to the app's address: not one the allow-list
+		// refuses now, whatever it admitted when the request was made.
+		if red, err := connection.ParseRedirect(req.RedirectURI, s.ownHost()); err != nil || !allow.Admits(red) {
+			connectError(w, connection.ErrRedirectNotAllowed, sent)
+			return
+		}
 		p := url.Values{"error": {*req.ErrorCode}, "iss": {s.connections.Issuer()}}
 		if req.State != nil {
 			p.Set("state", *req.State)
@@ -377,7 +384,8 @@ func (s *Server) handleConnectApprove(w http.ResponseWriter, r *http.Request) {
 // nothing else. The redirect is the person's own action on a request whose
 // address was matched exactly when it was stored.
 func (s *Server) handleConnectDeny(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.connectOpen(w, r); !ok {
+	allow, ok := s.connectOpen(w, r)
+	if !ok {
 		return
 	}
 	handle, ok := readHandle(w, r)
@@ -385,7 +393,7 @@ func (s *Server) handleConnectDeny(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	binding, sent := s.connectBinding(r)
-	to, err := s.connections.Deny(r.Context(), handle, binding)
+	to, err := s.connections.Deny(r.Context(), handle, binding, allow)
 	if err != nil {
 		connectError(w, err, sent)
 		return

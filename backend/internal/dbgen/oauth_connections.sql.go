@@ -175,7 +175,7 @@ func (q *Queries) DeleteAllGrants(ctx context.Context) (int64, error) {
 
 const deleteConnectRequest = `-- name: DeleteConnectRequest :one
 DELETE FROM oauth_authorization_requests
-WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND expires_at > now()
+WHERE handle_hash = $1 AND binding_hash = $2 AND user_id IS NULL AND error_code IS NULL AND expires_at > now()
 RETURNING redirect_uri, state
 `
 
@@ -189,7 +189,8 @@ type DeleteConnectRequestRow struct {
 	State       sql.NullString `json:"state"`
 }
 
-// Deny, and dismissing an error request. Returns what the redirect needs.
+// Deny: a pending request only (an error request is dismissed by following its
+// link, and is left to expire). Returns what the redirect needs.
 func (q *Queries) DeleteConnectRequest(ctx context.Context, arg DeleteConnectRequestParams) (DeleteConnectRequestRow, error) {
 	row := q.db.QueryRowContext(ctx, deleteConnectRequest, arg.HandleHash, arg.BindingHash)
 	var i DeleteConnectRequestRow

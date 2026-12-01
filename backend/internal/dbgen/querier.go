@@ -389,7 +389,8 @@ type Querier interface {
 	// (this is the one audit insert that is not auditstore's); NULL when there is none.
 	// The path text matches GetAssignmentScopePath.
 	DeleteCategory(ctx context.Context, arg DeleteCategoryParams) (int64, error)
-	// Deny, and dismissing an error request. Returns what the redirect needs.
+	// Deny: a pending request only (an error request is dismissed by following its
+	// link, and is left to expire). Returns what the redirect needs.
 	DeleteConnectRequest(ctx context.Context, arg DeleteConnectRequestParams) (DeleteConnectRequestRow, error)
 	DeleteCustomFieldAssignment(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteCustomFieldValue(ctx context.Context, arg DeleteCustomFieldValueParams) error

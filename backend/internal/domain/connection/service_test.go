@@ -1084,7 +1084,7 @@ func TestConsent_DenyRedirectsAccessDenied(t *testing.T) {
 	e := newEnv(t)
 	c := e.register("Claude", webRedirect)
 	r := e.authorize(authParams(c, webRedirect))
-	to, err := e.svc.Deny(ctx, r.Handle, r.Binding)
+	to, err := e.svc.Deny(ctx, r.Handle, r.Binding, AllowList{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1096,7 +1096,7 @@ func TestConsent_DenyRedirectsAccessDenied(t *testing.T) {
 	if len(e.f.s.requests) != 0 {
 		t.Error("the request survived")
 	}
-	if _, err := e.svc.Deny(ctx, r.Handle, r.Binding); !errors.Is(err, ErrRequestNotFound) {
+	if _, err := e.svc.Deny(ctx, r.Handle, r.Binding, AllowList{}); !errors.Is(err, ErrRequestNotFound) {
 		t.Errorf("denying twice: %v", err)
 	}
 }
@@ -1105,26 +1105,51 @@ func TestConsent_DenyRefusals(t *testing.T) {
 	e := newEnv(t)
 	c := e.register("Claude", webRedirect)
 	r := e.authorize(authParams(c, webRedirect))
-	if _, err := e.svc.Deny(ctx, r.Handle, "another browser"); !errors.Is(err, ErrOtherBrowser) {
+	if _, err := e.svc.Deny(ctx, r.Handle, "another browser", AllowList{}); !errors.Is(err, ErrOtherBrowser) {
 		t.Errorf("other browser: %v", err)
 	}
 	if len(e.f.s.requests) != 1 {
 		t.Error("another browser's deny deleted the request")
 	}
-	if _, err := e.svc.Deny(ctx, "nope", r.Binding); !errors.Is(err, ErrRequestNotFound) {
+	if _, err := e.svc.Deny(ctx, "nope", r.Binding, AllowList{}); !errors.Is(err, ErrRequestNotFound) {
 		t.Errorf("unknown: %v", err)
 	}
 }
 
-func TestConsent_DenyDismissesAnErrorRequest(t *testing.T) {
+// An error request is dismissed by following its own link, never denied: deny
+// would tell the app access_denied, which is not its error. It is not found,
+// and stays to be read.
+func TestConsent_DenyRefusesAnErrorRequest(t *testing.T) {
 	e := newEnv(t)
 	c := e.register("Claude", webRedirect)
 	in := authParams(c, webRedirect)
 	in.ResponseType = "token"
 	r := e.authorize(in)
-	to, err := e.svc.Deny(ctx, r.Handle, r.Binding)
-	if err != nil || !strings.Contains(to, "error=access_denied") {
-		t.Errorf("to=%q err=%v", to, err)
+	if _, err := e.svc.Deny(ctx, r.Handle, r.Binding, AllowList{}); !errors.Is(err, ErrRequestNotFound) {
+		t.Errorf("err = %v, want ErrRequestNotFound", err)
+	}
+	if len(e.f.s.requests) != 1 {
+		t.Error("the error request was deleted")
+	}
+}
+
+// The allow-list is read again at deny: a request made before an administrator
+// narrowed it sends no click to an address it now refuses, and is left to
+// expire.
+func TestConsent_DenyReadsTheAllowListAgain(t *testing.T) {
+	e := newEnv(t)
+	c := e.register("Claude", webRedirect)
+	r := e.authorize(authParams(c, webRedirect))
+	narrowed, err := ParseAllowList([]byte(`["other.example"]`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, err := e.svc.Deny(ctx, r.Handle, r.Binding, narrowed)
+	if !errors.Is(err, ErrRedirectNotAllowed) || to != "" {
+		t.Errorf("to=%q err=%v, want ErrRedirectNotAllowed", to, err)
+	}
+	if len(e.f.s.requests) != 1 {
+		t.Error("the request was deleted")
 	}
 }
 

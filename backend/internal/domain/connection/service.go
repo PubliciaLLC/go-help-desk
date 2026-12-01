@@ -609,9 +609,23 @@ func contains(set []string, v string) bool {
 // Deny deletes the request and returns the refusal the app hears: the redirect
 // URI with error=access_denied, state and iss. The person chose it, so it is a
 // redirect for any client, because the request it answers was vetted and the
-// redirect URI matched exactly when it was stored. Errors:
-// ErrRequestNotFound, ErrOtherBrowser.
-func (s *Service) Deny(ctx context.Context, handle, binding string) (string, error) {
+// redirect URI matched exactly when it was stored, and it is still on the
+// allow-list (read again here: a request made before an administrator narrowed
+// the list sends no click to an address it now refuses). Errors:
+// ErrRequestNotFound (an error request too: it is dismissed by following its
+// link, never denied), ErrOtherBrowser, ErrRedirectNotAllowed (the request is
+// left to expire).
+func (s *Service) Deny(ctx context.Context, handle, binding string, allow AllowList) (string, error) {
+	r, err := findRequest(ctx, s.store, handle, binding)
+	if err != nil {
+		return "", err
+	}
+	if r.ErrorCode != nil {
+		return "", ErrRequestNotFound
+	}
+	if red, err := ParseRedirect(r.RedirectURI, s.ownHost); err != nil || !allow.Admits(red) {
+		return "", ErrRedirectNotAllowed
+	}
 	hh := HashSecret(handle)
 	d, found, err := s.store.DeleteConnectRequest(ctx, hh, HashSecret(binding))
 	if err != nil {

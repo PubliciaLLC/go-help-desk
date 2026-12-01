@@ -444,7 +444,7 @@ func (f *fake) DeleteConnectRequest(_ context.Context, handleHash, bindingHash s
 		return ReturnTarget{}, false, err
 	}
 	for id, r := range f.s.requests {
-		if r.handleHash == handleHash && r.bindingHash == bindingHash && r.userID == nil && f.live(r.expiresAt) {
+		if r.handleHash == handleHash && r.bindingHash == bindingHash && r.userID == nil && r.errorCode == nil && f.live(r.expiresAt) {
 			delete(f.s.requests, id)
 			return ReturnTarget{RedirectURI: r.redirectURI, State: r.state}, true, nil
 		}

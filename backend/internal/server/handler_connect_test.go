@@ -328,8 +328,12 @@ func TestConsent_ErrorRequestShowsReturnLinkWithoutSession(t *testing.T) {
 	requireRefusal(t, h.browserCall(t, connectRequestPath, map[string]any{"handle": handle}, "", ""), http.StatusForbidden, "request_other_browser")
 
 	// An error request is never approved, and denying it is not how it ends:
-	// deny answers access_denied, which is not the app's error.
+	// deny would answer access_denied, which is not the app's error, so it
+	// refuses it as it refuses a request it does not know, and leaves it be.
 	requireRefusal(t, h.browserCall(t, connectApprovePath, approveBody(handle, user.RoleUser), h.session(t, asReporter), binding), http.StatusNotFound, "request_not_found")
+	requireRefusal(t, h.browserCall(t, connectDenyPath, map[string]any{"handle": handle}, "", binding), http.StatusNotFound, "request_not_found")
+	rr := h.browserCall(t, connectRequestPath, map[string]any{"handle": handle}, "", binding)
+	require.Equal(t, http.StatusOK, rr.Code, "the error request is still there to be read: %s", rr.Body.String())
 }
 
 func TestConsent_PendingNeedsASession(t *testing.T) {
@@ -770,6 +774,28 @@ func TestConsent_AllowListReadAgainAtApproval(t *testing.T) {
 	require.NoError(t, err)
 	requireRefusal(t, h.browserCall(t, connectApprovePath, approveBody(handle, user.RoleUser), session, binding), http.StatusForbidden, "redirect_not_allowed")
 	require.Zero(t, h.grantCount(t, h.userID))
+}
+
+// A request made before an administrator narrowed the allow-list sends no click
+// to the address the list now refuses: not the error request's return link and
+// not a cancel. Each answers 403 redirect_not_allowed, with no address in it.
+func TestConsent_AllowListReadAgainAtDenyAndAtTheReturnLink(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	connectionsOn(t, h)
+	app := h.newApp(t, "Claude", "https://app.example/cb")
+	pending, pendingBinding := h.startRequest(t, app)
+	failed, failedBinding := h.startRequest(t, app, "response_type", "token")
+
+	_, err := h.tx.Exec(`INSERT INTO settings (key, value) VALUES ($1, '["other.example"]') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, admin.KeyMCPConnectionRedirectHosts)
+	require.NoError(t, err)
+
+	rr := h.browserCall(t, connectRequestPath, map[string]any{"handle": failed}, "", failedBinding)
+	requireRefusal(t, rr, http.StatusForbidden, "redirect_not_allowed")
+	require.NotContains(t, rr.Body.String(), "app.example")
+	rr = h.browserCall(t, connectDenyPath, map[string]any{"handle": pending}, "", pendingBinding)
+	requireRefusal(t, rr, http.StatusForbidden, "redirect_not_allowed")
+	require.NotContains(t, rr.Body.String(), "app.example")
 }
 
 // The binding cookie has done its work once the person has answered: both

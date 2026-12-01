@@ -3274,7 +3274,9 @@ paths:
         the body and never in a path (a path lands in the request log). The
         answer depends on the row. An error request (an error the app made, kept so that the
         person carries it back) is told to anyone holding the binding cookie, with no
-        sign-in: the link to click, never an automatic redirect. A pending request is told to a
+        sign-in: the link to click, never an automatic redirect, and only while the redirect
+        allow-list still admits its address (403 redirect_not_allowed otherwise: an administrator
+        who narrowed the list after the request was made). A pending request is told to a
         signed-in person only, in a session that has passed its second factor and owes no
         password change: the details the page asks the question with; with no session the
         answer is 401, and with a session that has not finished signing in it is 403
@@ -3327,7 +3329,8 @@ paths:
             request_other_browser (no binding cookie came: "Start the connection again from the
             app on this device."), request_replaced (a binding cookie came that is not this
             request's: a newer request replaced it in this browser), mfa_required or
-            password_change_required (a session that has not finished signing in), session_required
+            password_change_required (a session that has not finished signing in), redirect_not_allowed
+            (an error request whose address the allow-list no longer admits), session_required
             (an API key or OAuth client), or origin_not_allowed.
           content:
             application/json:
@@ -3447,8 +3450,11 @@ paths:
         The person says no. It needs no sign-in, only the browser's binding cookie, because cancelling makes no
         credential: the request is deleted and the app is told access_denied and nothing else. The answer is the
         redirect for any app (the person's own act, on a request whose address was matched exactly when it was
-        stored): the app's address with error=access_denied, state and iss; the binding cookie is expired. A key or
-        an OAuth client is refused with 403 session_required. Answers 404 unavailable while connections are off.
+        stored, and is still admitted by the redirect allow-list, read again here): the app's address with
+        error=access_denied, state and iss; the binding cookie is expired. An address the allow-list no longer
+        admits is 403 redirect_not_allowed and the request is left to expire. An error request is not denied (it is
+        dismissed by following its own link): 404 request_not_found, and it stays. A key or an OAuth client is
+        refused with 403 session_required. Answers 404 unavailable while connections are off.
       tags: ['MCP connections']
       x-ghd-handler: handleConnectDeny
       security: []
@@ -3473,8 +3479,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '403':
           description: >-
-            request_other_browser, request_replaced, session_required (an API key or OAuth client), or
-            origin_not_allowed.
+            request_other_browser, request_replaced, redirect_not_allowed (the allow-list no longer admits
+            the app's address), session_required (an API key or OAuth client), or origin_not_allowed.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
