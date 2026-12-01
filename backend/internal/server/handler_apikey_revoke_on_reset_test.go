@@ -157,33 +157,25 @@ func TestAdminPasswordReset_AFailedRevokeIsNotReportedAsAFailedReset(t *testing.
 	require.Contains(t, string(b), "The password was reset, but the API keys were NOT revoked.")
 }
 
-// Everything after the password is set is detached, not just the revoke: the
-// sessions go first, and a client that hangs up there must not stop the keys it
-// asked to have revoked from being revoked.
-func TestAdminPasswordReset_SessionsAndKeysGoEvenIfTheRequestWasCancelled(t *testing.T) {
+// What follows the password is detached: a client that hangs up must not stop
+// the keys it asked to have revoked from being revoked.
+func TestAdminPasswordReset_KeysGoEvenIfTheRequestWasCancelled(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	cookie := h.session(t, asStaff)
-	res := h.doSession(t, cookie, http.MethodGet, "/api/v1/me", nil)
-	res.Body.Close()
-	require.Equal(t, http.StatusOK, res.StatusCode, "precondition: the session works")
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.NoError(t, h.srv.FinishAdminResetForTest(cancelled, h.adminID, h.staffID, true))
 
-	res = h.doSession(t, cookie, http.MethodGet, "/api/v1/me", nil)
-	res.Body.Close()
-	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the session was ended")
-	require.Zero(t, h.keyCount(t, h.staffID), "and the keys revoked, although the request context was cancelled")
+	require.Zero(t, h.keyCount(t, h.staffID), "the keys were revoked, although the request context was cancelled")
 }
 
-// The password and the end of the account's sessions are one statement now
-// (AdminSetPassword ends them with the connections, so nothing can be connected
-// from one of them afterwards). A failure ending the sessions therefore undoes
-// the reset: the answer is a plain failure and never claims the password was
-// reset. It used to be "reset, but sessions NOT ended", from a second statement.
-func TestAdminPasswordReset_AFailedSessionEndFailsTheWholeReset(t *testing.T) {
+// The password and the end of the account's sessions are one statement
+// (AdminSetPassword), so a failure ending the sessions is a failure of the
+// reset, and the answer is a plain 500 that never claims the password was
+// reset. That nothing changed is held where it can be seen, on a committed
+// database: userstore's TestAdminPasswordReset_ASessionEndThatFailsChangesNothing.
+func TestAdminPasswordReset_AFailedSessionEndIsAPlainFailure(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	admin := h.session(t, asAdmin)
@@ -202,9 +194,9 @@ func TestAdminPasswordReset_AFailedSessionEndFailsTheWholeReset(t *testing.T) {
 	require.NotContains(t, string(b), "was reset")
 }
 
-// The same when keys were asked to go too: nothing of it happened, and the
-// answer does not say otherwise.
-func TestAdminPasswordReset_AFailedSessionEndRevokesNoKeysEither(t *testing.T) {
+// The same answer when keys were asked to go too: it never says the password
+// was reset, or that only the keys were left.
+func TestAdminPasswordReset_AFailedSessionEndWithKeysAskedIsAPlainFailure(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	admin := h.session(t, asAdmin)

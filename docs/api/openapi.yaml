@@ -10857,11 +10857,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           description: >-
-            sessions_not_ended: the password was reset but a second, belt-and-braces delete of the
-            account's sessions failed (message "The password was reset, but existing sessions were NOT
-            ended.", and "... and API keys were NOT revoked." when revoke_api_keys was true). The reset
-            itself already ended them, so this is rare; a failure to end them in the reset fails the
-            whole reset (internal_error, nothing changed). Or keys_not_revoked, only when revoke_api_keys was true: the password was
+            The reset ends the account's sessions in the same statement as the password, so a failure to
+            end them fails the whole reset (internal_error, nothing changed). keys_not_revoked, only when
+            revoke_api_keys was true: the password was
             reset and the sessions ended, but the API keys could not be deleted. The
             message is "The password was reset, but the API keys were NOT revoked.
             Revoke them from Admin → API Keys." Any other 500 is internal_error and

@@ -262,3 +262,38 @@ func TestEpoch_TheFirstSecondFactorFromAStaleSessionChangesNothing(t *testing.T)
 	require.NoError(t, e.db.SQL.QueryRow(`SELECT session_epoch FROM users WHERE id = $1`, target.ID).Scan(&epoch))
 	require.Equal(t, int64(2), epoch)
 }
+
+// An administrator's password reset is all or nothing: when the account's
+// sessions cannot be ended, nothing of the reset happens. The password, the
+// epoch, the sessions, the connections and the keys are as they were.
+func TestAdminPasswordReset_ASessionEndThatFailsChangesNothing(t *testing.T) {
+	e := newLifecycleEnv(t)
+	ctx := context.Background()
+	target := e.person(t)
+	app, clientID := seedApp(t, ctx, e.db.SQL)
+	seedConnection(t, ctx, e.db.SQL, target.ID, app, clientID)
+	session := seedSession(t, ctx, e.db.SQL, target.ID)
+	_, err := e.db.SQL.ExecContext(ctx, `INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, created_at)
+		VALUES ($1, 'k', $2, $3, '{tickets:read}', now())`, uuid.New(), "h-"+uuid.NewString(), target.ID)
+	require.NoError(t, err)
+	_, err = e.db.SQL.ExecContext(ctx, `
+		CREATE FUNCTION refuse_session_end() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'session end refused'; END $$;
+		CREATE TRIGGER refuse_session_end BEFORE DELETE ON sessions
+		FOR EACH ROW EXECUTE FUNCTION refuse_session_end();`)
+	require.NoError(t, err)
+	before, err := e.store.GetByID(ctx, target.ID)
+	require.NoError(t, err)
+
+	require.Error(t, e.svc.AdminSetPassword(ctx, target.ID, "the-administrators-choice", &e.admin))
+
+	after, err := e.store.GetByID(ctx, target.ID)
+	require.NoError(t, err)
+	require.Equal(t, before.PasswordHash, after.PasswordHash, "the password is as it was")
+	require.Equal(t, before.SessionEpoch, after.SessionEpoch, "and the epoch")
+	require.True(t, e.loads(t, session), "and the session")
+	require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, e.held(t, target.ID), "and the connection")
+	var keys int
+	require.NoError(t, e.db.SQL.QueryRow(`SELECT count(*) FROM api_keys WHERE user_id = $1`, target.ID).Scan(&keys))
+	require.Equal(t, 1, keys, "and the key")
+}
