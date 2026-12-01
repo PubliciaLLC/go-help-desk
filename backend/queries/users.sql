@@ -55,9 +55,11 @@ SELECT * FROM users WHERE saml_subject = $1 AND saml_subject != '' AND deleted_a
 SELECT * FROM users WHERE oidc_subject = $1 AND oidc_subject != '' AND deleted_at IS NULL AND NOT service_account;
 
 -- name: UpdateUser :exec
--- Writes role among the rest and deletes no API key (C-03): a role change goes
--- through SetUserRoleUnlessLastAdmin, which does. The same holds for
--- SoftDeleteUser and DisableUser below.
+-- Writes role among the rest and deletes no API key (C-03) and no MCP
+-- connection (H6): a role change goes through SetUserRoleUnlessLastAdmin, which
+-- does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
+-- the server calls them for a person's account, and one that did would leave
+-- the connections standing.
 UPDATE users
 SET email = $2, display_name = $3, role = $4, password_hash = $5,
     mfa_secret = $6,

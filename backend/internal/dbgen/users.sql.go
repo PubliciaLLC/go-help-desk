@@ -1941,9 +1941,11 @@ type UpdateUserParams struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-// Writes role among the rest and deletes no API key (C-03): a role change goes
-// through SetUserRoleUnlessLastAdmin, which does. The same holds for
-// SoftDeleteUser and DisableUser below.
+// Writes role among the rest and deletes no API key (C-03) and no MCP
+// connection (H6): a role change goes through SetUserRoleUnlessLastAdmin, which
+// does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
+// the server calls them for a person's account, and one that did would leave
+// the connections standing.
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) error {
 	_, err := q.db.ExecContext(ctx, updateUser,
 		arg.ID,

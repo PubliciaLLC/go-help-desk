@@ -1779,9 +1779,11 @@ type Querier interface {
 	UpdateTicket(ctx context.Context, arg UpdateTicketParams) error
 	UpdateTicketCTI(ctx context.Context, arg UpdateTicketCTIParams) error
 	UpdateType(ctx context.Context, arg UpdateTypeParams) error
-	// Writes role among the rest and deletes no API key (C-03): a role change goes
-	// through SetUserRoleUnlessLastAdmin, which does. The same holds for
-	// SoftDeleteUser and DisableUser below.
+	// Writes role among the rest and deletes no API key (C-03) and no MCP
+	// connection (H6): a role change goes through SetUserRoleUnlessLastAdmin, which
+	// does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
+	// the server calls them for a person's account, and one that did would leave
+	// the connections standing.
 	UpdateUser(ctx context.Context, arg UpdateUserParams) error
 	// The parts of a user an administrator edits: the address and the name.
 	//
