@@ -124,24 +124,25 @@ func TestOwnPasswordChange_NeverTouchesKeys(t *testing.T) {
 	require.Equal(t, 1, h.keyCount(t, h.staffID), "a person's own change never takes their keys")
 }
 
-// The revoke is detached from the request, as the audit write is: a client that
-// hangs up after the password changed must not leave the keys it asked to have
-// revoked (pgx reports "context canceled" even for a write that completed).
-func TestAdminPasswordReset_TheRevokeIsDetachedFromTheRequest(t *testing.T) {
+// The revoke is detached from the request, as the reset is: a client that
+// hangs up must not leave the keys it asked to have revoked (pgx reports
+// "context canceled" even for a write that completed).
+func TestAdminPasswordReset_KeysGoEvenIfTheRequestWasCancelled(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.NoError(t, h.srv.RevokeUserKeysForTest(cancelled, h.adminID, h.staffID))
+	require.NoError(t, h.userSvc.AdminResetPassword(cancelled, h.staffID, "a-brand-new-password", &h.adminID, true))
 	require.Zero(t, h.keyCount(t, h.staffID), "the keys went although the request context was cancelled")
 }
 
-// If the password was reset and the keys could not be revoked, the answer says
-// exactly that. A plain 500 would read as "nothing happened", and the person
-// who asked for the keys to go would believe they were still there to revoke
-// another way, or that the reset itself failed.
-func TestAdminPasswordReset_AFailedRevokeIsNotReportedAsAFailedReset(t *testing.T) {
+// The keys go in the reset's own transaction (H6 fix pass 3), so a revocation
+// that fails is a reset that failed: a plain 500 that never claims the
+// password was reset. That nothing changed is held on a committed database:
+// userstore's TestAdminPasswordReset_AKeyRevocationThatFailsChangesNothing.
+// (It answered 500 keys_not_revoked after a committed reset before.)
+func TestAdminPasswordReset_AFailedRevokeIsAFailedReset(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	admin := h.session(t, asAdmin)
@@ -153,21 +154,8 @@ func TestAdminPasswordReset_AFailedRevokeIsNotReportedAsAFailedReset(t *testing.
 	code, b := h.resetPassword(t, admin, h.staffID,
 		map[string]any{"new_password": "a-brand-new-password", "revoke_api_keys": true})
 	require.Equal(t, http.StatusInternalServerError, code, "body: %s", b)
-	require.Equal(t, "keys_not_revoked", errCode(t, b))
-	require.Contains(t, string(b), "The password was reset, but the API keys were NOT revoked.")
-}
-
-// What follows the password is detached: a client that hangs up must not stop
-// the keys it asked to have revoked from being revoked.
-func TestAdminPasswordReset_KeysGoEvenIfTheRequestWasCancelled(t *testing.T) {
-	h, cleanup := newHarness(t)
-	defer cleanup()
-
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	require.NoError(t, h.srv.FinishAdminResetForTest(cancelled, h.adminID, h.staffID, true))
-
-	require.Zero(t, h.keyCount(t, h.staffID), "the keys were revoked, although the request context was cancelled")
+	require.Equal(t, "internal_error", errCode(t, b))
+	require.NotContains(t, string(b), "was reset")
 }
 
 // The password and the end of the account's sessions are one statement

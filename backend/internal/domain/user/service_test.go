@@ -576,7 +576,7 @@ func (f *fakeUserStore) ClearMFA(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (f *fakeUserStore) AdminSetPassword(_ context.Context, id uuid.UUID, hash string, actorID *uuid.UUID) error {
+func (f *fakeUserStore) AdminSetPassword(_ context.Context, id uuid.UUID, hash string, actorID *uuid.UUID, _ bool) error {
 	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{"AdminSetPassword", actorID, ""})
 	u, ok := f.byID[id]
 	if !ok {

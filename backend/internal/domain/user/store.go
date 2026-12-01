@@ -185,7 +185,13 @@ type Store interface {
 	// actorID (nil: no signed-in person) in the same transaction. reason is the
 	// entry's connection_reason (ConnReasonMFAReset, ConnReasonUnlocked).
 	ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string) (passkeysRemoved int, err error)
-	AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID) error
+	//
+	// AdminSetPassword with revokeKeys also deletes every API key the account
+	// owns, in the same transaction (after the statement holds the account's
+	// row, so a key whose insert was waiting on it is seen and deleted), with
+	// the api_keys_revoked entry: the reset and the revocation are all or
+	// nothing.
+	AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID, revokeKeys bool) error
 	// RemovePasskey removes one credential of this user AND ends the user's
 	// sessions, in one statement; keepSessionID is the one session left alone
 	// ("" keeps none). The credential is matched on its owner in the statement;

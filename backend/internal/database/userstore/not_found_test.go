@@ -52,7 +52,7 @@ func TestAdminSetPassword_ReportsNotFoundForANonexistentUser(t *testing.T) {
 	defer closeDB()
 	store := userstore.New(dbgen.New(db.SQL))
 
-	err := store.AdminSetPassword(context.Background(), uuid.New(), "$2a$10$somehashsomehashsomehashsomehashsomehash", nil)
+	err := store.AdminSetPassword(context.Background(), uuid.New(), "$2a$10$somehashsomehashsomehashsomehashsomehash", nil, false)
 
 	require.Error(t, err, "resetting the password of an id that matches no row must fail, not silently succeed")
 	require.True(t, errors.Is(err, user.ErrNotFound), "got %v, want it to wrap user.ErrNotFound", err)

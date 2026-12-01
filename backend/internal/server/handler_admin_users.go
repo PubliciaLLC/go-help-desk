@@ -14,7 +14,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -614,73 +613,15 @@ func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request
 	if actor != nil {
 		actorID = &actor.UserID
 	}
-	if err := s.users.AdminSetPassword(r.Context(), id, body.NewPassword, actorID); err != nil {
-		handleError(w, err)
-		return
-	}
-	if err := s.finishAdminReset(r.Context(), actorID, id, body.RevokeAPIKeys); err != nil {
-		var notRevoked *keysNotRevokedError
-		if errors.As(err, &notRevoked) {
-			// Said exactly: the reset is done, the keys are not gone. A plain
-			// 500 would read as "nothing happened", and the administrator
-			// asked for the keys to go because they feared a leak.
-			slog.ErrorContext(r.Context(), "revoking API keys after a password reset failed", "user_id", id, "error", notRevoked.err)
-			Error(w, http.StatusInternalServerError, "keys_not_revoked",
-				"The password was reset, but the API keys were NOT revoked. Revoke them from Admin → API Keys.")
-			return
-		}
+	// The keys, when asked, go in the reset's own transaction: all or nothing
+	// with the password, the sessions and the connections. A key minted by a
+	// request in flight from the account's old session is refused by its own
+	// insert (the epoch), so nothing the reset promised to remove outlives it.
+	if err := s.users.AdminResetPassword(r.Context(), id, body.NewPassword, actorID, body.RevokeAPIKeys); err != nil {
 		handleError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// keysNotRevokedError marks the one failure that happens after the password has
-// changed and the sessions are gone.
-type keysNotRevokedError struct{ err error }
-
-func (e *keysNotRevokedError) Error() string { return "revoking API keys: " + e.err.Error() }
-func (e *keysNotRevokedError) Unwrap() error { return e.err }
-
-// finishAdminReset is what follows AdminSetPassword: when asked, the account's
-// API keys go.
-//
-// The sessions are not ended here: AdminSetPassword's statement ends every one,
-// and moves the account's security epoch, with the password and the
-// connections, so a failure to end them is a failure of the whole reset.
-//
-// Detached from the request, from the moment the password has changed: a
-// client that hangs up must not stop the keys it asked to have revoked from
-// being revoked. Not one transaction with the password: that is already
-// changed.
-func (s *Server) finishAdminReset(reqCtx context.Context, actorID *uuid.UUID, id uuid.UUID, revokeKeys bool) error {
-	ctx := context.WithoutCancel(reqCtx)
-	if revokeKeys {
-		if err := s.revokeUserAPIKeys(ctx, actorID, id); err != nil {
-			return &keysNotRevokedError{err}
-		}
-	}
-	return nil
-}
-
-// revokeUserAPIKeys deletes every key the user owns and audits how many.
-//
-// Detached from the request with context.WithoutCancel, as the audit write is:
-// the password has already changed, and a client that hangs up now must not
-// decide whether the keys it asked to have revoked are still there.
-func (s *Server) revokeUserAPIKeys(reqCtx context.Context, actorID *uuid.UUID, id uuid.UUID) error {
-	ctx := context.WithoutCancel(reqCtx)
-	n, err := s.authStore.DeleteAllForUser(ctx, id)
-	if err != nil {
-		return err
-	}
-	if actorID != nil && s.auditStore != nil {
-		s.writeAudit(ctx, audit.Entry{
-			ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
-			Action: "api_keys_revoked", After: map[string]any{"keys_revoked": n}, CreatedAt: time.Now(),
-		})
-	}
-	return nil
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {

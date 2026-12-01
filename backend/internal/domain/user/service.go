@@ -1599,9 +1599,16 @@ func (s *Service) refuseServiceAccount(ctx context.Context, id uuid.UUID) error 
 	return nil
 }
 
-// AdminSetPassword hashes and stores a new password without requiring the
-// old one, and records who did it. See ResetMFA on actorID.
+// AdminSetPassword is AdminResetPassword that leaves the account's API keys.
 func (s *Service) AdminSetPassword(ctx context.Context, id uuid.UUID, plain string, actorID *uuid.UUID) error {
+	return s.AdminResetPassword(ctx, id, plain, actorID, false)
+}
+
+// AdminResetPassword hashes and stores a new password without requiring the
+// old one, and records who did it. See ResetMFA on actorID. revokeKeys also
+// revokes every API key the account owns, in the same transaction as the
+// password (see Store.AdminSetPassword).
+func (s *Service) AdminResetPassword(ctx context.Context, id uuid.UUID, plain string, actorID *uuid.UUID, revokeKeys bool) error {
 	// See ResetMFA: detached so a disconnect after the store write commits
 	// can't suppress the audit entry or turn a completed reset into a false
 	// 500. Validation and hashing below don't touch I/O, so detaching this
@@ -1617,7 +1624,7 @@ func (s *Service) AdminSetPassword(ctx context.Context, id uuid.UUID, plain stri
 	if err != nil {
 		return fmt.Errorf("hashing password: %w", err)
 	}
-	if err := s.store.AdminSetPassword(ctx, id, string(hash), actorID); err != nil {
+	if err := s.store.AdminSetPassword(ctx, id, string(hash), actorID, revokeKeys); err != nil {
 		return err
 	}
 	s.writeAuditEntry(ctx, audit.Entry{

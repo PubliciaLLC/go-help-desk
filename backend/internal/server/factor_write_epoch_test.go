@@ -13,6 +13,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/server"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
@@ -248,4 +249,68 @@ func TestEpoch_AKeyMintedFromASessionEndedInFlightIsNotWritten(t *testing.T) {
 			}
 		})
 	}
+}
+
+// racingKeys runs before just ahead of the key insert: the latest a recovery
+// can land and still be in the request's way.
+type racingKeys struct {
+	server.AuthStoreIface
+	before func()
+}
+
+func (r *racingKeys) CreateAPIKeyFromSession(ctx context.Context, k auth.APIKey, role user.Role, epoch int64) error {
+	if fn := r.before; fn != nil {
+		r.before = nil
+		fn()
+	}
+	return r.AuthStoreIface.CreateAPIKeyFromSession(ctx, k, role, epoch)
+}
+
+// The reviewers' probe (H6-FIX2 Opus S1): an administrator resets the staff
+// member's password with "also revoke API keys" while the staff member's own
+// key request is in flight, after its handler has read everything and just
+// before the insert. The reset promised the keys were gone; the key must not
+// be written after it, and nothing it minted may work.
+func TestEpoch_AKeyMintedAcrossAResetThatRevokesKeysIsNotWritten(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+	h.allowStaffKeys(t)
+	s := staffPasswordLogin(t, h)
+
+	h.srv.WrapAuthStoreForTest(func(a server.AuthStoreIface) server.AuthStoreIface {
+		return &racingKeys{AuthStoreIface: a, before: func() {
+			require.NoError(t, h.userSvc.AdminResetPassword(context.Background(), h.staffID, "the-owner-recovered-it", &h.adminID, true))
+		}}
+	})
+	res, body := s.send(t, http.MethodPost, "/api/v1/me/api-keys", map[string]any{
+		"name": "k", "scopes": []string{"tickets:read"}, "expires_at": inYears(1),
+	})
+	requireEnded(t, res, body)
+	require.Zero(t, h.keyCount(t, h.staffID), "a key outlived the reset that revoked them")
+}
+
+// The other account in the statement: an administrator who is NOT stale issues
+// a key for a staff member while another administrator resets that staff
+// member's password. The issuer's epoch is the one compared; the owner's is
+// not (the issuer never had it). The insert waits for the reset (the owner's
+// row FOR SHARE) and then writes: a key issued after a reset by somebody the
+// reset is not about is a new key, not one the reset promised to remove.
+func TestEpoch_AKeyIssuedForSomeoneByACurrentAdministratorAcrossTheirResetIsWritten(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	s := h.sessionFor(t, h.adminID, user.RoleAdmin)
+	before := h.keyCount(t, h.staffID)
+
+	h.srv.WrapAuthStoreForTest(func(a server.AuthStoreIface) server.AuthStoreIface {
+		return &racingKeys{AuthStoreIface: a, before: func() {
+			require.NoError(t, h.userSvc.AdminResetPassword(context.Background(), h.staffID, "the-owner-recovered-it", &h.adminID, true))
+		}}
+	})
+	res, body := s.send(t, http.MethodPost, "/api/v1/admin/api-keys", map[string]any{
+		"name": "for staff", "scopes": []string{"tickets:read"}, "expires_at": inYears(1), "user_id": h.staffID,
+	})
+	require.Equal(t, http.StatusCreated, res.StatusCode, "body: %s", body)
+	require.Greater(t, before, 0, "the harness gives staff a key, which the reset revoked")
+	require.Equal(t, 1, h.keyCount(t, h.staffID), "only the key issued after the reset")
 }

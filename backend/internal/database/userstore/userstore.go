@@ -366,12 +366,23 @@ func (s *Store) GetMFALock(ctx context.Context, id uuid.UUID) (int, *time.Time, 
 // AdminSetPassword stores hash as the account's password and ends its MCP
 // connections in the same statement, with a sweep and the
 // connections_revoked audit entry in the same transaction. actorID is who asked.
-func (s *Store) AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID) error {
+//
+// revokeKeys ("also revoke API keys") deletes every key the account owns in
+// that transaction too, after the statement holds the account's row, with the
+// api_keys_revoked entry: a key insert that was waiting on the row (its owner
+// read FOR SHARE) committed before this delete's snapshot and goes with the
+// rest. It used to be a separate step after the reset, which a failure could
+// skip and a key minted in between could survive.
+func (s *Store) AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID, revokeKeys bool) error {
+	var sweepKeys func(q *dbgen.Queries) (int64, error)
+	if revokeKeys {
+		sweepKeys = func(q *dbgen.Queries) (int64, error) { return q.DeleteAllAPIKeysForUser(ctx, id) }
+	}
 	applied, _, err := s.lifecycleWrite(ctx, id, actorID, user.ConnReasonPasswordReset,
 		func(q *dbgen.Queries) (int64, int64, error) {
 			row, err := q.AdminSetPassword(ctx, dbgen.AdminSetPasswordParams{ID: id, PasswordHash: hash})
 			return 0, row.ConnectionsRevoked, err
-		}, nil, s.sweepConnections(ctx, id))
+		}, sweepKeys, s.sweepConnections(ctx, id))
 	if err != nil {
 		return fmt.Errorf("setting password for user %s: %w", id, inertViolation(err))
 	}

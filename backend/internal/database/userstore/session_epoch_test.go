@@ -297,3 +297,59 @@ func TestAdminPasswordReset_ASessionEndThatFailsChangesNothing(t *testing.T) {
 	require.NoError(t, e.db.SQL.QueryRow(`SELECT count(*) FROM api_keys WHERE user_id = $1`, target.ID).Scan(&keys))
 	require.Equal(t, 1, keys, "and the key")
 }
+
+// "Also revoke API keys" is part of the reset's transaction (H6 fix pass 3):
+// a key revocation that fails undoes the password, the epoch, the session and
+// the connection with it, and the administrator is told the reset failed.
+// It used to be a step after the committed reset, which a failure skipped.
+func TestAdminPasswordReset_AKeyRevocationThatFailsChangesNothing(t *testing.T) {
+	e := newLifecycleEnv(t)
+	ctx := context.Background()
+	target := e.person(t)
+	app, clientID := seedApp(t, ctx, e.db.SQL)
+	seedConnection(t, ctx, e.db.SQL, target.ID, app, clientID)
+	session := seedSession(t, ctx, e.db.SQL, target.ID)
+	_, err := e.db.SQL.ExecContext(ctx, `INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, created_at)
+		VALUES ($1, 'k', $2, $3, '{tickets:read}', now())`, uuid.New(), "h-"+uuid.NewString(), target.ID)
+	require.NoError(t, err)
+	_, err = e.db.SQL.ExecContext(ctx, `
+		CREATE FUNCTION refuse_key_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'key delete refused'; END $$;
+		CREATE TRIGGER refuse_key_delete BEFORE DELETE ON api_keys
+		FOR EACH ROW EXECUTE FUNCTION refuse_key_delete();`)
+	require.NoError(t, err)
+	before, err := e.store.GetByID(ctx, target.ID)
+	require.NoError(t, err)
+
+	require.Error(t, e.svc.AdminResetPassword(ctx, target.ID, "the-administrators-choice", &e.admin, true))
+
+	after, err := e.store.GetByID(ctx, target.ID)
+	require.NoError(t, err)
+	require.Equal(t, before.PasswordHash, after.PasswordHash, "the password is as it was")
+	require.Equal(t, before.SessionEpoch, after.SessionEpoch, "and the epoch")
+	require.True(t, e.loads(t, session), "and the session")
+	require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, e.held(t, target.ID), "and the connection")
+	var keys int
+	require.NoError(t, e.db.SQL.QueryRow(`SELECT count(*) FROM api_keys WHERE user_id = $1`, target.ID).Scan(&keys))
+	require.Equal(t, 1, keys, "and the key")
+}
+
+// And the forward case on a committed database: the keys go with the
+// password, and the api_keys_revoked entry with them, naming the reason.
+func TestAdminPasswordReset_RevokesKeysInItsTransaction(t *testing.T) {
+	e := newLifecycleEnv(t)
+	ctx := context.Background()
+	target := e.person(t)
+	_, err := e.db.SQL.ExecContext(ctx, `INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, created_at)
+		VALUES ($1, 'k', $2, $3, '{tickets:read}', now())`, uuid.New(), "h-"+uuid.NewString(), target.ID)
+	require.NoError(t, err)
+
+	require.NoError(t, e.svc.AdminResetPassword(ctx, target.ID, "the-administrators-choice", &e.admin, true))
+
+	var keys, entries int
+	require.NoError(t, e.db.SQL.QueryRow(`SELECT count(*) FROM api_keys WHERE user_id = $1`, target.ID).Scan(&keys))
+	require.Zero(t, keys)
+	require.NoError(t, e.db.SQL.QueryRow(`SELECT count(*) FROM audit_log WHERE entity_id = $1 AND action = 'api_keys_revoked'
+		AND after->>'keys_revoked' = '1' AND after->>'key_revocation_reason' = 'password_reset'`, target.ID).Scan(&entries))
+	require.Equal(t, 1, entries)
+}

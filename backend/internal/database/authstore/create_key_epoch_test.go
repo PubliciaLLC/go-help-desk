@@ -40,7 +40,7 @@ func TestCreateAPIKeyFromSession_WaitsForARecoveryOfItsCreator(t *testing.T) {
 			tx, err := db.SQL.BeginTx(ctx, nil)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = tx.Rollback() })
-			require.NoError(t, userstore.New(dbgen.New(tx)).AdminSetPassword(ctx, creator.ID, "$2a$10$recovered", nil))
+			require.NoError(t, userstore.New(dbgen.New(tx)).AdminSetPassword(ctx, creator.ID, "$2a$10$recovered", nil, false))
 
 			k := newKey(owner.ID)
 			k.CreatedBy = &creator.ID
