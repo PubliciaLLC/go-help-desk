@@ -75,14 +75,26 @@ func (s *Server) connectionsEffective(ctx context.Context) bool {
 	if ok, _ := usableBaseURL(s.cfg.BaseURL); !ok {
 		return false
 	}
-	return s.adminSvc.MCPConnectionsEnabled(ctx) && s.mcpEnabled(ctx)
+	return s.adminSvc.MCPConnectionsEnabled(ctx) && s.mcpOn(ctx)
 }
 
-// mcpEnabled is whether the MCP endpoint is on. This tree has no switch for it
-// (the endpoint is always mounted), so it is on. When the MCP on/off setting
-// (mcp_enabled, MCPEnabled) lands in the tree, this one line becomes
-// s.adminSvc.MCPEnabled(ctx); nothing else here changes.
-func (s *Server) mcpEnabled(context.Context) bool { return true }
+// mcpOn is whether the MCP endpoint is on: the mcp_enabled setting, which is on
+// when absent. It is not the mcpEnabled middleware (that one answers the 404 on
+// /mcp itself); this is the question connections ask, because a connection is a
+// credential for /mcp and means nothing while /mcp is off.
+//
+// A setting that cannot be read is neither on nor a decision to turn it off.
+// Connections treat it as off, since "could not check" must never open the
+// surface that mints credentials, and log it at error level once per call: the
+// caller is told nothing of the cause.
+func (s *Server) mcpOn(ctx context.Context) bool {
+	on, err := s.adminSvc.MCPEnabled(ctx)
+	if err != nil {
+		slog.ErrorContext(ctx, "reading mcp_enabled failed; MCP connections are treated as off", "error", err)
+		return false
+	}
+	return on
+}
 
 // usableBaseURL says whether BASE_URL can be the issuer of an OAuth server: https
 // (or http on a loopback host, for development), and no path other than "/". A

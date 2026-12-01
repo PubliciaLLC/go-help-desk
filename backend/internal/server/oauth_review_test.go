@@ -118,7 +118,7 @@ func TestToken_LogsNoSecrets(t *testing.T) {
 	c := h.newApp(t, "Claude")
 	logs := captureLogs(t)
 
-	rr := h.authorize(t, authQuery(c, "state", "state-secret-1"))
+	rr := h.oauthAuthorize(t, authQuery(c, "state", "state-secret-1"))
 	handle, binding := handleAndBinding(t, rr)
 	code := h.approve(t, rr).Query().Get("code")
 
@@ -189,9 +189,9 @@ func TestOAuthRouter_NeverLogsACookieValue(t *testing.T) {
 	c := h.newApp(t, "Claude")
 	logs := captureLogs(t)
 
-	rr := h.authorize(t, authQuery(c))
+	rr := h.oauthAuthorize(t, authQuery(c))
 	handle, binding := handleAndBinding(t, rr)
-	sent := h.authorize(t, authQuery(c), func(q *oauthReq) {
+	sent := h.oauthAuthorize(t, authQuery(c), func(q *oauthReq) {
 		q.header = map[string]string{"Cookie": "__Host-ghd_connect=" + binding + "; ghd_session=session-cookie-secret"}
 	})
 	require.Equal(t, http.StatusFound, sent.Code)
@@ -228,7 +228,7 @@ func TestIssuer_MetadataIssAndResourceAgree(t *testing.T) {
 	// authorize and at the token endpoint, and the redirect's iss is the issuer.
 	c := h.newApp(t, "Claude")
 	resource := prm["resource"].(string)
-	rr := h.authorize(t, authQuery(c, "resource", resource))
+	rr := h.oauthAuthorize(t, authQuery(c, "resource", resource))
 	req := h.requireStored(t, rr)
 	require.Nil(t, req.ErrorCode, "the resource the metadata names is accepted")
 	redirect := h.approve(t, rr)
@@ -242,7 +242,7 @@ func TestIssuer_MetadataIssAndResourceAgree(t *testing.T) {
 
 // --- Basic client authentication ---------------------------------------------
 
-func basicHeader(user string) map[string]string {
+func oauthBasicHeader(user string) map[string]string {
 	return map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":ignored"))}
 }
 
@@ -258,12 +258,12 @@ func TestToken_BasicUsernameMustMatchBodyClientID(t *testing.T) {
 
 	f := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {c.ClientID},
 		"code_verifier": {pkceVerifier}, "redirect_uri": {c.RedirectURIs[0]}}
-	rr := h.tokenReq(t, f, func(q *oauthReq) { q.header = basicHeader(other.ClientID) })
+	rr := h.tokenReq(t, f, func(q *oauthReq) { q.header = oauthBasicHeader(other.ClientID) })
 	requireOAuthError(t, rr, http.StatusBadRequest, "invalid_request")
 	require.Empty(t, rr.Header().Get("WWW-Authenticate"), "this is not a failed authentication")
 
 	// The code was never touched; the same username as the body is fine.
-	rr = h.tokenReq(t, f, func(q *oauthReq) { q.header = basicHeader(c.ClientID) })
+	rr = h.tokenReq(t, f, func(q *oauthReq) { q.header = oauthBasicHeader(c.ClientID) })
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 }
 
@@ -278,13 +278,13 @@ func TestToken_InvalidClientCarriesChallengeWhenBasicWasPresented(t *testing.T) 
 
 	// client_id in the body, unknown, and the same name in Basic.
 	f := url.Values{"grant_type": {"authorization_code"}, "code": {"x"}, "client_id": {unknown}, "code_verifier": {"y"}}
-	rr := h.tokenReq(t, f, func(q *oauthReq) { q.header = basicHeader(unknown) })
+	rr := h.tokenReq(t, f, func(q *oauthReq) { q.header = oauthBasicHeader(unknown) })
 	requireOAuthError(t, rr, http.StatusUnauthorized, "invalid_client")
 	require.Contains(t, rr.Header().Get("WWW-Authenticate"), `Basic realm=`)
 
 	// Basic alone, unknown.
 	f.Del("client_id")
-	rr = h.tokenReq(t, f, func(q *oauthReq) { q.header = basicHeader(unknown) })
+	rr = h.tokenReq(t, f, func(q *oauthReq) { q.header = oauthBasicHeader(unknown) })
 	requireOAuthError(t, rr, http.StatusUnauthorized, "invalid_client")
 	require.Contains(t, rr.Header().Get("WWW-Authenticate"), `Basic realm=`)
 
@@ -314,7 +314,7 @@ func TestOAuthCORS_ExposesRetryAfterAndChallenge(t *testing.T) {
 	}
 	// On the answer that needs it.
 	f := url.Values{"grant_type": {"authorization_code"}, "client_id": {"garbage"}}
-	rr = h.tokenReq(t, f, func(q *oauthReq) { q.header = basicHeader("garbage") })
+	rr = h.tokenReq(t, f, func(q *oauthReq) { q.header = oauthBasicHeader("garbage") })
 	require.Equal(t, http.StatusUnauthorized, rr.Code)
 	require.Equal(t, want, rr.Header().Get("Access-Control-Expose-Headers"))
 
@@ -360,8 +360,8 @@ func TestOAuthHandler_IgnoresCookiesOnEveryRoute(t *testing.T) {
 	t.Run("authorize", func(t *testing.T) {
 		// Each answer is a new request with a handle of its own, so compare
 		// the shape: the same status, the same place, a binding either way.
-		plain := h.authorize(t, authQuery(c))
-		with := h.authorize(t, authQuery(c), func(q *oauthReq) { q.header = cookie })
+		plain := h.oauthAuthorize(t, authQuery(c))
+		with := h.oauthAuthorize(t, authQuery(c), func(q *oauthReq) { q.header = cookie })
 		require.Equal(t, plain.Code, with.Code)
 		require.True(t, strings.HasPrefix(with.Header().Get("Location"), "/connect?request="))
 		require.NotNil(t, bindingCookie(with))
@@ -391,7 +391,7 @@ func TestRootMux_AwkwardPathsNeverReachSPAOrAPI(t *testing.T) {
 	connectionsOn(t, h)
 	spa := server.NewSPAHandler(fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<html>SHELL</html>")},
-	}, nil)
+	}, nil, "http://localhost:8080")
 	mux := server.NewRootMux(h.srv, stub("mcp"), spa)
 
 	cases := []struct {
@@ -445,7 +445,7 @@ func TestAuthorize_ScopeOmittedMeansBoth(t *testing.T) {
 		"empty":  authQuery(c) + "&scope=",
 	} {
 		t.Run(name, func(t *testing.T) {
-			req := h.requireStored(t, h.authorize(t, rawQuery))
+			req := h.requireStored(t, h.oauthAuthorize(t, rawQuery))
 			require.Nil(t, req.ErrorCode)
 			require.Equal(t, []string{"tickets:read", "tickets:write"}, req.Scopes)
 		})

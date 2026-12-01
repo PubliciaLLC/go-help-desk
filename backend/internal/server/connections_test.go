@@ -1,12 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -230,8 +233,9 @@ func (m mapSettings) Get(_ context.Context, key string) ([]byte, error) {
 func (m mapSettings) Set(_ context.Context, key string, v []byte) error { m[key] = v; return nil }
 func (m mapSettings) List(context.Context) (map[string][]byte, error)   { return m, nil }
 
-// Connections work only while the switch is on, BASE_URL is usable and a
-// connection service is wired (and MCP is on, which has no switch in this tree).
+// Connections work only while the switch is on, BASE_URL is usable, a
+// connection service is wired and MCP is on (the mcp_enabled setting, which is
+// on when absent). An MCP setting that cannot be read counts as off.
 func TestConnectionsEffective(t *testing.T) {
 	svc := connection.NewService(nil, nil, connection.Config{}, time.Now)
 	cases := []struct {
@@ -248,6 +252,9 @@ func TestConnectionsEffective(t *testing.T) {
 		{"BASE_URL is plain http", mapSettings{admin.KeyMCPConnectionsEnabled: []byte("true")}, "http://help.example.com", svc, false},
 		{"BASE_URL has a path", mapSettings{admin.KeyMCPConnectionsEnabled: []byte("true")}, "https://help.example.com/hd", svc, false},
 		{"no service wired", mapSettings{admin.KeyMCPConnectionsEnabled: []byte("true")}, "https://help.example.com", nil, false},
+		{"MCP is turned off", mapSettings{admin.KeyMCPConnectionsEnabled: []byte("true"), admin.KeyMCPEnabled: []byte("false")}, "https://help.example.com", svc, false},
+		{"MCP is stored on", mapSettings{admin.KeyMCPConnectionsEnabled: []byte("true"), admin.KeyMCPEnabled: []byte("true")}, "https://help.example.com", svc, true},
+		{"the MCP setting cannot be read: off", mapSettings{admin.KeyMCPConnectionsEnabled: []byte("true"), admin.KeyMCPEnabled: []byte(`"no"`)}, "https://help.example.com", svc, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -255,6 +262,24 @@ func TestConnectionsEffective(t *testing.T) {
 			require.Equal(t, tc.want, s.connectionsEffective(context.Background()))
 		})
 	}
+}
+
+// A fault reading mcp_enabled is neither "on" nor a decision to turn it off, so
+// connections answer as if off, and the fault is logged at error level (the
+// administrator needs to hear of it; the caller learns nothing).
+func TestConnectionsEffective_MCPSettingFaultIsLoggedAndOff(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	svc := connection.NewService(nil, nil, connection.Config{}, time.Now)
+	settings := mapSettings{admin.KeyMCPConnectionsEnabled: []byte("true"), admin.KeyMCPEnabled: []byte(`"no"`)}
+	s := &Server{adminSvc: admin.NewService(settings), cfg: &config.Config{BaseURL: "https://help.example.com"}, connections: svc}
+
+	require.False(t, s.connectionsEffective(context.Background()))
+	require.Equal(t, 1, strings.Count(buf.String(), "level=ERROR"), buf.String())
+	require.Contains(t, buf.String(), admin.KeyMCPEnabled)
 }
 
 func decodeOAuthError(t *testing.T, rr *httptest.ResponseRecorder) map[string]string {

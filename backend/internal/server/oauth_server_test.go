@@ -163,7 +163,7 @@ func TestOAuthHandler_IgnoresCookies(t *testing.T) {
 func TestSPA_RefusesOAuthPaths(t *testing.T) {
 	spa := server.NewSPAHandler(fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<html>SHELL</html>")},
-	}, nil)
+	}, nil, "http://localhost:8080")
 	for _, path := range []string{
 		"/oauth/", "/oauth/register", "/oauth/anything/else",
 		"/.well-known/", "/.well-known/oauth-authorization-server", "/.well-known/x",

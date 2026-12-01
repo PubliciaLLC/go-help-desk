@@ -40,15 +40,8 @@ func TestMCPConnectionsEnabled_Stored(t *testing.T) {
 	}
 }
 
-// failingGetStore is a store whose reads fail with something other than "no row".
-type failingGetStore struct{ *fakeAdminStore }
-
-func (failingGetStore) Get(context.Context, string) ([]byte, error) {
-	return nil, errors.New("database is down")
-}
-
 func TestMCPConnectionsEnabled_ReadFaultIsOff(t *testing.T) {
-	svc := admin.NewService(failingGetStore{newFakeAdminStore()})
+	svc := admin.NewService(failingGetStore{newFakeAdminStore(), errors.New("database is down")})
 	require.False(t, svc.MCPConnectionsEnabled(context.Background()))
 }
 
@@ -85,7 +78,7 @@ func TestMCPConnectionRedirectHosts(t *testing.T) {
 	// A fault is not "absent": absent means no restriction, so a read that
 	// failed must say so and let the caller refuse.
 	t.Run("a read fault is an error, never absent", func(t *testing.T) {
-		raw, present, err := admin.NewService(failingGetStore{newFakeAdminStore()}).MCPConnectionRedirectHosts(ctx)
+		raw, present, err := admin.NewService(failingGetStore{newFakeAdminStore(), errors.New("database is down")}).MCPConnectionRedirectHosts(ctx)
 		require.Error(t, err)
 		require.False(t, errors.Is(err, admin.ErrSettingNotFound))
 		require.False(t, present)
@@ -94,11 +87,15 @@ func TestMCPConnectionRedirectHosts(t *testing.T) {
 }
 
 // Both settings widen who may hold a credential or where a code is sent, so a
-// leaked API key must not change them: session only.
-func TestMCPConnectionKeys_AreKnownAndSessionOnly(t *testing.T) {
+// leaked API key must not change them, and a stale session must not either:
+// step-up, and shown in the dump.
+func TestMCPConnectionKeys_AreKnownAndStepUp(t *testing.T) {
 	for _, k := range []string{admin.KeyMCPConnectionsEnabled, admin.KeyMCPConnectionRedirectHosts} {
 		require.True(t, admin.IsKnownKey(k), k)
-		require.Contains(t, admin.AuthCriticalKeys(), k)
+		p, ok := admin.Policy(k)
+		require.True(t, ok, k)
+		require.Equal(t, admin.WriterStepUp, p.Writer, k)
+		require.Equal(t, admin.DumpShown, p.Dump, k)
 	}
 	require.Equal(t, "mcp_connections_enabled", admin.KeyMCPConnectionsEnabled)
 	require.Equal(t, "mcp_connection_redirect_hosts", admin.KeyMCPConnectionRedirectHosts)

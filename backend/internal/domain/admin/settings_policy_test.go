@@ -123,6 +123,10 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 		// or allow executables either (review ruling, WP-E).
 		admin.KeyAttachmentScanPolicy, admin.KeyAttachmentInfectedHandling,
 		admin.KeyAttachmentMismatchHandling, admin.KeyAttachmentAllowedTypes,
+		// MCP connections (H6): switching them on lets people hand a credential
+		// for their account to a program, and the redirect list decides where
+		// an app is sent back to.
+		admin.KeyMCPConnectionsEnabled, admin.KeyMCPConnectionRedirectHosts,
 	}
 	slices.Sort(stepUp)
 	require.Equal(t, stepUp, admin.StepUpKeys())
@@ -140,7 +144,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 	require.Equal(t, secrets, admin.SecretKeys())
 
 	// The remainder is session. A count, so a key that moves is noticed even if
-	// a list above was edited to match: 25 step-up + 3 server + 43 session. A
+	// a list above was edited to match: 27 step-up + 3 server + 43 session. A
 	// branch that adds a session row (mcp_enabled, the ticket_cc_* keys) bumps
 	// this number in the same commit; a step-up row goes in the list above.
 	sessionKeys := 0

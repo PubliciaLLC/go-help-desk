@@ -19,12 +19,10 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 )
 
-const formType = "application/x-www-form-urlencoded"
-
 // codeFor runs authorize and the person's Allow and returns the single-use code.
 func (h *harness) codeFor(t *testing.T, c connection.Client, scopes ...string) string {
 	t.Helper()
-	rr := h.authorize(t, authQuery(c))
+	rr := h.oauthAuthorize(t, authQuery(c))
 	code := h.approve(t, rr, scopes...).Query().Get("code")
 	require.Len(t, code, 43)
 	return code
@@ -345,7 +343,7 @@ func TestToken_RedirectURIRequiredOnlyIfSent(t *testing.T) {
 	require.Equal(t, http.StatusOK, h.exchange(t, c, h.codeFor(t, c)).Code)
 
 	// Not sent (one registered): not required.
-	code := h.approve(t, h.authorize(t, authQuery(c, "redirect_uri", ""))).Query().Get("code")
+	code := h.approve(t, h.oauthAuthorize(t, authQuery(c, "redirect_uri", ""))).Query().Get("code")
 	require.Equal(t, http.StatusOK, h.exchange(t, c, code, "redirect_uri", "").Code)
 }
 

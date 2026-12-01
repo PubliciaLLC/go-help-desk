@@ -59,7 +59,7 @@ func authQuery(c connection.Client, kv ...string) string {
 	return q.Encode()
 }
 
-func (h *harness) authorize(t *testing.T, rawQuery string, mutate ...func(*oauthReq)) *httptest.ResponseRecorder {
+func (h *harness) oauthAuthorize(t *testing.T, rawQuery string, mutate ...func(*oauthReq)) *httptest.ResponseRecorder {
 	t.Helper()
 	q := oauthReq{method: http.MethodGet, path: "/oauth/authorize?" + rawQuery}
 	for _, m := range mutate {
@@ -151,7 +151,7 @@ func TestAuthorize_PendingRequestStoredAndCookieSet(t *testing.T) {
 	connectionsOn(t, h)
 	c := h.newApp(t, "Claude", "https://app.example/cb")
 
-	rr := h.authorize(t, authQuery(c, "scope", "tickets:read", "resource", "http://localhost:8080/mcp/"))
+	rr := h.oauthAuthorize(t, authQuery(c, "scope", "tickets:read", "resource", "http://localhost:8080/mcp/"))
 	require.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
 	require.Equal(t, "no-cache", rr.Header().Get("Pragma"))
 	require.Empty(t, rr.Header().Get("Access-Control-Allow-Origin"), "authorize answers no foreign origin")
@@ -168,7 +168,7 @@ func TestAuthorize_PendingRequestStoredAndCookieSet(t *testing.T) {
 	require.Equal(t, "http://localhost:8080/mcp", req.Resource, "every accepted spelling is stored as the one audience")
 
 	// Without redirect_uri, with one registered: the registered one, not sent.
-	rr = h.authorize(t, authQuery(c, "redirect_uri", ""))
+	rr = h.oauthAuthorize(t, authQuery(c, "redirect_uri", ""))
 	req = h.requireStored(t, rr)
 	require.Equal(t, "https://app.example/cb", req.RedirectURI)
 	require.False(t, req.RedirectSent)
@@ -182,7 +182,7 @@ func TestAuthorize_NeverMarksClientUsed(t *testing.T) {
 	c := h.newApp(t, "Claude")
 
 	for _, q := range []string{authQuery(c), authQuery(c, "response_type", "token"), authQuery(c, "code_challenge", "")} {
-		require.Equal(t, http.StatusFound, h.authorize(t, q).Code)
+		require.Equal(t, http.StatusFound, h.oauthAuthorize(t, q).Code)
 	}
 	got, err := h.connections.Client(context.Background(), c.ClientID)
 	require.NoError(t, err)
@@ -233,7 +233,7 @@ func TestAuthorize_ErrorsNeverRedirect(t *testing.T) {
 			n++
 			addr := fmt.Sprintf("198.51.100.%d:4000", n)
 			t.Run(*app.Name+"/"+tc.name, func(t *testing.T) {
-				rr := h.authorize(t, authQuery(app, tc.q...), from(addr))
+				rr := h.oauthAuthorize(t, authQuery(app, tc.q...), from(addr))
 				h.requireErrorRequest(t, rr, tc.want)
 			})
 		}
@@ -249,7 +249,7 @@ func TestAuthorize_ErrorRequestShowsReturnLink(t *testing.T) {
 	connectionsOn(t, h)
 	c := h.newApp(t, "Claude", "https://app.example/cb")
 
-	rr := h.authorize(t, authQuery(c, "response_type", "token", "state", "keep-me"))
+	rr := h.oauthAuthorize(t, authQuery(c, "response_type", "token", "state", "keep-me"))
 	req := h.requireStored(t, rr)
 	require.Equal(t, "unsupported_response_type", *req.ErrorCode)
 	require.NotNil(t, req.State)
@@ -258,7 +258,7 @@ func TestAuthorize_ErrorRequestShowsReturnLink(t *testing.T) {
 	require.Equal(t, "http://localhost:8080", h.connections.Issuer())
 
 	// A state the app must never hear is never stored.
-	rr = h.authorize(t, authQuery(c, "state", "a\x00b"))
+	rr = h.oauthAuthorize(t, authQuery(c, "state", "a\x00b"))
 	req = h.requireStored(t, rr)
 	require.Equal(t, "invalid_request", *req.ErrorCode)
 	require.Nil(t, req.State, "an invalid state is never stored or echoed")
@@ -271,20 +271,20 @@ func TestAuthorize_MalformedClientIDAndState(t *testing.T) {
 	c := h.newApp(t, "Claude")
 
 	for _, id := range []string{"x", "", "ghd_pc_" + strings.Repeat("A", 32), "ghd_pc_" + strings.Repeat("a", 31), "ghd_pc_" + strings.Repeat("a", 33), "ghd_pc_" + strings.Repeat("g", 32), "'; DROP TABLE users;--"} {
-		rr := h.authorize(t, authQuery(c, "client_id", id))
+		rr := h.oauthAuthorize(t, authQuery(c, "client_id", id))
 		requirePage(t, rr, "unknown_app")
 	}
 	// Absent altogether.
 	q := url.Values{"response_type": {"code"}}
-	requirePage(t, h.authorize(t, q.Encode()), "unknown_app")
+	requirePage(t, h.oauthAuthorize(t, q.Encode()), "unknown_app")
 
 	// ?state=%00 is invalid_request, not a 500.
-	rr := h.authorize(t, authQuery(c)+"&state=%00")
+	rr := h.oauthAuthorize(t, authQuery(c)+"&state=%00")
 	// authQuery already holds a state, so this one is a repeated parameter.
 	requirePage(t, rr, "invalid_request")
-	rr = h.authorize(t, authQuery(c, "state", "")+"&state=%00")
+	rr = h.oauthAuthorize(t, authQuery(c, "state", "")+"&state=%00")
 	h.requireErrorRequest(t, rr, "invalid_request")
-	rr = h.authorize(t, authQuery(c, "state", "")+"&state=%ff")
+	rr = h.oauthAuthorize(t, authQuery(c, "state", "")+"&state=%ff")
 	h.requireErrorRequest(t, rr, "invalid_request")
 }
 
@@ -301,7 +301,7 @@ func TestAuthorize_ClientGoneBetweenReadAndInsert(t *testing.T) {
 
 	_, err := h.tx.Exec(`DELETE FROM oauth_public_clients WHERE client_id = $1`, c.ClientID)
 	require.NoError(t, err)
-	requirePage(t, h.authorize(t, authQuery(c)), "unknown_app")
+	requirePage(t, h.oauthAuthorize(t, authQuery(c)), "unknown_app")
 	var n int
 	require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM oauth_authorization_requests`).Scan(&n))
 	require.Zero(t, n)
@@ -315,7 +315,7 @@ func TestAuthorize_UnknownClientOrBadRedirectNeverRedirects(t *testing.T) {
 	two := h.newApp(t, "Two", "https://two.example/a", "https://two.example/b")
 
 	unknown := connection.Client{ClientID: "ghd_pc_" + strings.Repeat("0", 32), RedirectURIs: []string{appCallback}}
-	requirePage(t, h.authorize(t, authQuery(unknown)), "unknown_app")
+	requirePage(t, h.oauthAuthorize(t, authQuery(unknown)), "unknown_app")
 
 	cases := []struct {
 		name string
@@ -329,13 +329,13 @@ func TestAuthorize_UnknownClientOrBadRedirectNeverRedirects(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rr := h.authorize(t, tc.q)
+			rr := h.oauthAuthorize(t, tc.q)
 			requirePage(t, rr, "bad_redirect")
 			require.NotContains(t, rr.Header().Get("Location"), "evil.example")
 		})
 	}
 	// A page error outranks an app error: a bad redirect is never "invalid_request".
-	requirePage(t, h.authorize(t, authQuery(one, "redirect_uri", "https://evil.example/cb", "response_type", "token")), "bad_redirect")
+	requirePage(t, h.oauthAuthorize(t, authQuery(one, "redirect_uri", "https://evil.example/cb", "response_type", "token")), "bad_redirect")
 }
 
 func TestAuthorize_PlainPKCERefused(t *testing.T) {
@@ -343,8 +343,8 @@ func TestAuthorize_PlainPKCERefused(t *testing.T) {
 	defer cleanup()
 	connectionsOn(t, h)
 	c := h.newApp(t, "Claude")
-	h.requireErrorRequest(t, h.authorize(t, authQuery(c, "code_challenge_method", "plain")), "invalid_request")
-	h.requireErrorRequest(t, h.authorize(t, authQuery(c, "code_challenge_method", "s256")), "invalid_request")
+	h.requireErrorRequest(t, h.oauthAuthorize(t, authQuery(c, "code_challenge_method", "plain")), "invalid_request")
+	h.requireErrorRequest(t, h.oauthAuthorize(t, authQuery(c, "code_challenge_method", "s256")), "invalid_request")
 }
 
 func TestAuthorize_MissingChallengeRefused(t *testing.T) {
@@ -352,12 +352,12 @@ func TestAuthorize_MissingChallengeRefused(t *testing.T) {
 	defer cleanup()
 	connectionsOn(t, h)
 	c := h.newApp(t, "Claude")
-	h.requireErrorRequest(t, h.authorize(t, authQuery(c, "code_challenge", "")), "invalid_request")
+	h.requireErrorRequest(t, h.oauthAuthorize(t, authQuery(c, "code_challenge", "")), "invalid_request")
 	// 43 base64url characters exactly: 42, 44 and a character outside the set are refused.
 	for _, bad := range []string{strings.Repeat("a", 42), strings.Repeat("a", 44), strings.Repeat("a", 42) + "+", strings.Repeat("a", 42) + "="} {
-		h.requireErrorRequest(t, h.authorize(t, authQuery(c, "code_challenge", bad)), "invalid_request")
+		h.requireErrorRequest(t, h.oauthAuthorize(t, authQuery(c, "code_challenge", bad)), "invalid_request")
 	}
-	require.Equal(t, http.StatusFound, h.authorize(t, authQuery(c, "code_challenge", strings.Repeat("a", 43))).Code)
+	require.Equal(t, http.StatusFound, h.oauthAuthorize(t, authQuery(c, "code_challenge", strings.Repeat("a", 43))).Code)
 }
 
 func TestAuthorize_InvalidScopeAndTarget(t *testing.T) {
@@ -366,24 +366,24 @@ func TestAuthorize_InvalidScopeAndTarget(t *testing.T) {
 	connectionsOn(t, h)
 	c := h.newApp(t, "Claude")
 
-	h.requireErrorRequest(t, h.authorize(t, authQuery(c, "scope", "settings:write")), "invalid_scope")
-	h.requireErrorRequest(t, h.authorize(t, authQuery(c, "scope", "tickets:read users:write")), "invalid_scope")
+	h.requireErrorRequest(t, h.oauthAuthorize(t, authQuery(c, "scope", "settings:write")), "invalid_scope")
+	h.requireErrorRequest(t, h.oauthAuthorize(t, authQuery(c, "scope", "tickets:read users:write")), "invalid_scope")
 	// Strings that are not help desk scopes are ignored (OIDC words).
-	req := h.requireStored(t, h.authorize(t, authQuery(c, "scope", "openid profile offline_access tickets:read")))
+	req := h.requireStored(t, h.oauthAuthorize(t, authQuery(c, "scope", "openid profile offline_access tickets:read")))
 	require.Equal(t, []string{"tickets:read"}, req.Scopes)
-	req = h.requireStored(t, h.authorize(t, authQuery(c, "scope", "tickets:write")))
+	req = h.requireStored(t, h.oauthAuthorize(t, authQuery(c, "scope", "tickets:write")))
 	require.Equal(t, connection.Grantable(), req.Scopes, "write implies read")
-	req = h.requireStored(t, h.authorize(t, authQuery(c, "scope", "openid")))
+	req = h.requireStored(t, h.oauthAuthorize(t, authQuery(c, "scope", "openid")))
 	require.Equal(t, connection.Grantable(), req.Scopes, "nothing left means both")
 
 	// Ten stored requests per (address, app) is a cap: each group has an app of its own.
 	c = h.newApp(t, "Claude targets", "https://targets.example/cb")
 	for _, bad := range []string{"https://other.example/mcp", "http://localhost:8080/mcp/other", "http://localhost:8080/mcp?x=1", "http://localhost:9999/mcp", "ftp://localhost:8080/mcp", "http://localhost:8080/api"} {
-		h.requireErrorRequest(t, h.authorize(t, authQuery(c, "resource", bad)), "invalid_target")
+		h.requireErrorRequest(t, h.oauthAuthorize(t, authQuery(c, "resource", bad)), "invalid_target")
 	}
 	c = h.newApp(t, "Claude audiences", "https://audiences.example/cb")
 	for _, ok := range []string{"http://localhost:8080", "http://localhost:8080/", "http://localhost:8080/mcp", "http://localhost:8080/mcp/", "http://localhost:8080/mcp/sse", "HTTP://LOCALHOST:8080/mcp"} {
-		req := h.requireStored(t, h.authorize(t, authQuery(c, "resource", ok)))
+		req := h.requireStored(t, h.oauthAuthorize(t, authQuery(c, "resource", ok)))
 		require.Nil(t, req.ErrorCode, ok)
 		require.Equal(t, "http://localhost:8080/mcp", req.Resource, ok)
 	}
@@ -395,14 +395,14 @@ func TestAuthorize_LoopbackAnyPort(t *testing.T) {
 	connectionsOn(t, h)
 	c := h.newApp(t, "Local app", "http://127.0.0.1:5000/callback")
 
-	req := h.requireStored(t, h.authorize(t, authQuery(c, "redirect_uri", "http://127.0.0.1:61234/callback")))
+	req := h.requireStored(t, h.oauthAuthorize(t, authQuery(c, "redirect_uri", "http://127.0.0.1:61234/callback")))
 	require.Nil(t, req.ErrorCode)
 	require.Equal(t, "http://127.0.0.1:61234/callback", req.RedirectURI, "the port the app is listening on now")
 
 	// The port is the only freedom.
-	requirePage(t, h.authorize(t, authQuery(c, "redirect_uri", "http://127.0.0.1:61234/other")), "bad_redirect")
-	requirePage(t, h.authorize(t, authQuery(c, "redirect_uri", "http://localhost:61234/callback")), "bad_redirect")
-	requirePage(t, h.authorize(t, authQuery(c, "redirect_uri", "https://127.0.0.1:61234/callback")), "bad_redirect")
+	requirePage(t, h.oauthAuthorize(t, authQuery(c, "redirect_uri", "http://127.0.0.1:61234/other")), "bad_redirect")
+	requirePage(t, h.oauthAuthorize(t, authQuery(c, "redirect_uri", "http://localhost:61234/callback")), "bad_redirect")
+	requirePage(t, h.oauthAuthorize(t, authQuery(c, "redirect_uri", "https://127.0.0.1:61234/callback")), "bad_redirect")
 }
 
 // The help desk's own host is never a place to return to (a code on a help
@@ -429,7 +429,7 @@ func TestAuthorize_OwnHostRedirectRefused(t *testing.T) {
 			})
 			require.NoError(t, err)
 			c := connection.Client{ClientID: id, RedirectURIs: []string{tc.redirect}}
-			requirePage(t, h.authorize(t, authQuery(c)), "bad_redirect")
+			requirePage(t, h.oauthAuthorize(t, authQuery(c)), "bad_redirect")
 		})
 	}
 }
@@ -450,32 +450,32 @@ func TestAuthorize_AllowListEntryForms(t *testing.T) {
 
 	t.Run("absent and empty mean no restriction", func(t *testing.T) {
 		for _, c := range []connection.Client{claude, other, local} {
-			require.Equal(t, http.StatusFound, h.authorize(t, authQuery(c)).Code)
-			require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c))), *c.Name)
+			require.Equal(t, http.StatusFound, h.oauthAuthorize(t, authQuery(c)).Code)
+			require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c))), *c.Name)
 		}
 		set(`[]`)
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(other))))
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(other))))
 	})
 	t.Run("exact URI", func(t *testing.T) {
 		set(`["https://claude.ai/api/mcp/auth_callback"]`)
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(claude))))
-		requirePage(t, h.authorize(t, authQuery(other)), "bad_redirect")
-		requirePage(t, h.authorize(t, authQuery(local)), "bad_redirect")
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(claude))))
+		requirePage(t, h.oauthAuthorize(t, authQuery(other)), "bad_redirect")
+		requirePage(t, h.oauthAuthorize(t, authQuery(local)), "bad_redirect")
 	})
 	t.Run("prefix ending in a slash", func(t *testing.T) {
 		set(`["https://prefix.example/api/mcp/"]`)
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(prefixed))))
-		requirePage(t, h.authorize(t, authQuery(other)), "bad_redirect")
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(prefixed))))
+		requirePage(t, h.oauthAuthorize(t, authQuery(other)), "bad_redirect")
 	})
 	t.Run("bare host", func(t *testing.T) {
 		set(`["claude.ai"]`)
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(claude))))
-		requirePage(t, h.authorize(t, authQuery(other)), "bad_redirect")
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(claude))))
+		requirePage(t, h.oauthAuthorize(t, authQuery(other)), "bad_redirect")
 	})
 	t.Run("localhost admits every loopback form", func(t *testing.T) {
 		set(`["localhost"]`)
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(local, "redirect_uri", "http://localhost:4444/cb"))))
-		requirePage(t, h.authorize(t, authQuery(claude)), "bad_redirect")
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(local, "redirect_uri", "http://localhost:4444/cb"))))
+		requirePage(t, h.oauthAuthorize(t, authQuery(claude)), "bad_redirect")
 	})
 }
 
@@ -489,8 +489,8 @@ func TestAuthorize_AllowListUnreadableFailsClosed(t *testing.T) {
 	c := h.newApp(t, "Claude")
 	for _, raw := range []string{`{"claude.ai": true}`, `["claude.ai", 5]`, `"claude.ai"`, `["https://x.example/a#frag"]`} {
 		require.NoError(t, h.adminSvc.SetRaw(context.Background(), admin.KeyMCPConnectionRedirectHosts, []byte(raw)))
-		requirePage(t, h.authorize(t, authQuery(c)), "unavailable")
-		requirePage(t, h.authorize(t, "client_id=nonsense"), "unavailable")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c)), "unavailable")
+		requirePage(t, h.oauthAuthorize(t, "client_id=nonsense"), "unavailable")
 	}
 }
 
@@ -501,14 +501,14 @@ func TestAuthorize_RepeatedParam(t *testing.T) {
 	c := h.newApp(t, "Claude")
 
 	for _, extra := range []string{"&scope=tickets:read&scope=tickets:write", "&state=b", "&code_challenge=" + pkceChallenge, "&response_type=code", "&redirect_uri=" + url.QueryEscape(c.RedirectURIs[0])} {
-		requirePage(t, h.authorize(t, authQuery(c, "scope", "tickets:read")+extra), "invalid_request")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c, "scope", "tickets:read")+extra), "invalid_request")
 	}
 	// A repeated client_id: the page, never an app's error.
-	requirePage(t, h.authorize(t, authQuery(c)+"&client_id="+c.ClientID), "invalid_request")
+	requirePage(t, h.oauthAuthorize(t, authQuery(c)+"&client_id="+c.ClientID), "invalid_request")
 	// Distinct parameters are not repeats.
-	require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c, "scope", "tickets:read")+"&foo=1&bar=2")))
+	require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c, "scope", "tickets:read")+"&foo=1&bar=2")))
 	// A query the server cannot parse is the same page.
-	requirePage(t, h.authorize(t, authQuery(c)+"&a=%zz"), "invalid_request")
+	requirePage(t, h.oauthAuthorize(t, authQuery(c)+"&a=%zz"), "invalid_request")
 }
 
 // seedRequests inserts n live, unapproved requests for client under originKey,
@@ -534,15 +534,15 @@ func TestAuthorize_PendingCaps(t *testing.T) {
 		c, d := h.newApp(t, "One", "https://one.example/cb"), h.newApp(t, "Two", "https://two.example/cb")
 
 		for i := 0; i < connection.MaxPendingPerOriginClient; i++ {
-			require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c))), "request %d", i)
+			require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c))), "request %d", i)
 		}
-		requirePage(t, h.authorize(t, authQuery(c)), "rate_limited")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c)), "rate_limited")
 		// Error requests count against the same limit.
-		requirePage(t, h.authorize(t, authQuery(c, "response_type", "token")), "rate_limited")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c, "response_type", "token")), "rate_limited")
 		// Another app from the same origin is not held up by it.
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(d))))
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(d))))
 		// Another origin is not either.
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c), from("198.51.100.7:1111"))))
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c), from("198.51.100.7:1111"))))
 	})
 
 	t.Run("approved requests are left out", func(t *testing.T) {
@@ -553,12 +553,12 @@ func TestAuthorize_PendingCaps(t *testing.T) {
 
 		var rrs []*httptest.ResponseRecorder
 		for i := 0; i < connection.MaxPendingPerOriginClient; i++ {
-			rrs = append(rrs, h.authorize(t, authQuery(c)))
+			rrs = append(rrs, h.oauthAuthorize(t, authQuery(c)))
 		}
-		requirePage(t, h.authorize(t, authQuery(c)), "rate_limited")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c)), "rate_limited")
 		h.approve(t, rrs[0])
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c))), "an office behind one address is not used up by people connecting successfully")
-		requirePage(t, h.authorize(t, authQuery(c)), "rate_limited")
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c))), "an office behind one address is not used up by people connecting successfully")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c)), "rate_limited")
 	})
 
 	t.Run("per origin", func(t *testing.T) {
@@ -568,10 +568,10 @@ func TestAuthorize_PendingCaps(t *testing.T) {
 		c, other := h.newApp(t, "One", "https://one.example/cb"), h.newApp(t, "Two", "https://two.example/cb")
 
 		h.seedRequests(t, other.ClientID, "192.0.2.1", connection.MaxPendingPerOrigin-1, "a")
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c))), "the hundredth")
-		requirePage(t, h.authorize(t, authQuery(c)), "rate_limited")
-		requirePage(t, h.authorize(t, authQuery(other)), "rate_limited")
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c), from("198.51.100.7:1111"))), "another origin")
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c))), "the hundredth")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c)), "rate_limited")
+		requirePage(t, h.oauthAuthorize(t, authQuery(other)), "rate_limited")
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c), from("198.51.100.7:1111"))), "another origin")
 	})
 
 	t.Run("row bound", func(t *testing.T) {
@@ -581,9 +581,9 @@ func TestAuthorize_PendingCaps(t *testing.T) {
 		c := h.newApp(t, "One")
 
 		h.seedRequests(t, c.ClientID, "203.0.113.9", connection.MaxPendingTotal-1, "a")
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c))), "the last row that fits")
-		requirePage(t, h.authorize(t, authQuery(c)), "rate_limited")
-		requirePage(t, h.authorize(t, authQuery(c), from("198.51.100.7:1111")), "rate_limited")
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c))), "the last row that fits")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c)), "rate_limited")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c), from("198.51.100.7:1111")), "rate_limited")
 	})
 
 	t.Run("an empty origin key is one shared bucket", func(t *testing.T) {
@@ -594,10 +594,10 @@ func TestAuthorize_PendingCaps(t *testing.T) {
 
 		// Not an IP address: oauthLimitKey is "".
 		for i := 0; i < connection.MaxPendingPerOriginClient; i++ {
-			require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c), from("pipe-1"))))
+			require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c), from("pipe-1"))))
 		}
-		requirePage(t, h.authorize(t, authQuery(c), from("pipe-2")), "rate_limited")
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c))), "a real address is its own bucket")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c), from("pipe-2")), "rate_limited")
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c))), "a real address is its own bucket")
 	})
 }
 
@@ -608,7 +608,7 @@ func TestAuthorize_CookieAttributes(t *testing.T) {
 		connectionsOn(t, h)
 		c := h.newApp(t, "Claude")
 
-		rr := h.authorize(t, authQuery(c))
+		rr := h.oauthAuthorize(t, authQuery(c))
 		cookies := rr.Result().Cookies()
 		require.Len(t, cookies, 1)
 		ck := cookies[0]
@@ -629,7 +629,7 @@ func TestAuthorize_CookieAttributes(t *testing.T) {
 		connectionsOn(t, h)
 		c := h.newApp(t, "Claude")
 
-		rr := h.authorize(t, authQuery(c))
+		rr := h.oauthAuthorize(t, authQuery(c))
 		cookies := rr.Result().Cookies()
 		require.Len(t, cookies, 1)
 		ck := cookies[0]
@@ -645,8 +645,8 @@ func TestAuthorize_CookieAttributes(t *testing.T) {
 		defer cleanup()
 		connectionsOn(t, h)
 		c := h.newApp(t, "Claude")
-		h1, b1 := handleAndBinding(t, h.authorize(t, authQuery(c)))
-		h2, b2 := handleAndBinding(t, h.authorize(t, authQuery(c)))
+		h1, b1 := handleAndBinding(t, h.oauthAuthorize(t, authQuery(c)))
+		h2, b2 := handleAndBinding(t, h.oauthAuthorize(t, authQuery(c)))
 		require.NotEqual(t, h1, h2)
 		require.NotEqual(t, b1, b2)
 	})
@@ -660,22 +660,22 @@ func TestAuthorize_Limited(t *testing.T) {
 
 	unknown := url.Values{"client_id": {"ghd_pc_" + strings.Repeat("0", 32)}}.Encode()
 	for i := 0; i < 60; i++ {
-		requirePage(t, h.authorize(t, unknown), "unknown_app")
+		requirePage(t, h.oauthAuthorize(t, unknown), "unknown_app")
 	}
-	requirePage(t, h.authorize(t, unknown), "rate_limited")
+	requirePage(t, h.oauthAuthorize(t, unknown), "rate_limited")
 	// The limit comes before the work: a good request from the same address is
 	// refused too, and stores nothing.
-	requirePage(t, h.authorize(t, authQuery(c)), "rate_limited")
+	requirePage(t, h.oauthAuthorize(t, authQuery(c)), "rate_limited")
 	var n int
 	require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM oauth_authorization_requests`).Scan(&n))
 	require.Zero(t, n)
 	// Another address is its own bucket.
-	require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c), from("198.51.100.7:1111"))))
+	require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c), from("198.51.100.7:1111"))))
 	// An IPv6 address counts as its /64.
 	for i := 0; i < 60; i++ {
-		requirePage(t, h.authorize(t, unknown, from("[2001:db8:1:2::1]:1")), "unknown_app")
+		requirePage(t, h.oauthAuthorize(t, unknown, from("[2001:db8:1:2::1]:1")), "unknown_app")
 	}
-	requirePage(t, h.authorize(t, unknown, from("[2001:db8:1:2:ffff::9]:1")), "rate_limited")
+	requirePage(t, h.oauthAuthorize(t, unknown, from("[2001:db8:1:2:ffff::9]:1")), "rate_limited")
 }
 
 // A counter that cannot be read is not "go ahead".
@@ -686,7 +686,7 @@ func TestAuthorize_LimiterFaultRefuses(t *testing.T) {
 	c := h.newApp(t, "Claude")
 	h.rateFault.err = fmt.Errorf("counter store down")
 
-	rr := h.authorize(t, authQuery(c))
+	rr := h.oauthAuthorize(t, authQuery(c))
 	requireOAuthError(t, rr, http.StatusInternalServerError, "server_error")
 	require.Nil(t, bindingCookie(rr))
 }
@@ -696,8 +696,8 @@ func TestAuthorize_OffShowsUnavailablePage(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
 		c := h.newApp(t, "Claude")
-		requirePage(t, h.authorize(t, authQuery(c)), "unavailable")
-		requirePage(t, h.authorize(t, ""), "unavailable")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c)), "unavailable")
+		requirePage(t, h.oauthAuthorize(t, ""), "unavailable")
 		require.Empty(t, rateRows(t, h, "oauth-authorize:"), "an unavailable feature counts nothing")
 		var n int
 		require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM oauth_authorization_requests`).Scan(&n))
@@ -705,14 +705,14 @@ func TestAuthorize_OffShowsUnavailablePage(t *testing.T) {
 
 		// Back on, the same request works: nothing was kept.
 		connectionsOn(t, h)
-		require.NotNil(t, bindingCookie(h.authorize(t, authQuery(c))))
+		require.NotNil(t, bindingCookie(h.oauthAuthorize(t, authQuery(c))))
 	})
 	t.Run("BASE_URL not usable", func(t *testing.T) {
 		h, cleanup := harnessWithBaseURL(t, "https://help.example.com/desk")
 		defer cleanup()
 		connectionsOn(t, h)
 		c := h.newApp(t, "Claude")
-		requirePage(t, h.authorize(t, authQuery(c)), "unavailable")
+		requirePage(t, h.oauthAuthorize(t, authQuery(c)), "unavailable")
 	})
 	t.Run("wrong method", func(t *testing.T) {
 		h, cleanup := newHarness(t)
@@ -737,10 +737,10 @@ func TestAuthorize_BindingAndHandleNeverLogged(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	defer slog.SetDefault(old)
 
-	rr := h.authorize(t, authQuery(c, "state", "secret-state-value"))
+	rr := h.oauthAuthorize(t, authQuery(c, "state", "secret-state-value"))
 	handle, binding := handleAndBinding(t, rr)
-	h.authorize(t, authQuery(c, "response_type", "token", "state", "secret-state-2"))
-	h.authorize(t, authQuery(c, "code_challenge", "")+"&x=secret-extra")
+	h.oauthAuthorize(t, authQuery(c, "response_type", "token", "state", "secret-state-2"))
+	h.oauthAuthorize(t, authQuery(c, "code_challenge", "")+"&x=secret-extra")
 
 	require.NotContains(t, logs.String(), binding)
 	require.NotContains(t, logs.String(), handle)

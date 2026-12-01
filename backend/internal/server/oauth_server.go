@@ -8,6 +8,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
+
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 // authorizePath is the one OAuth route that answers no foreign origin: it is a
@@ -17,10 +19,10 @@ const authorizePath = "/oauth/authorize"
 // OAuthHandler is the router for the MCP connection endpoints that live at the
 // root: /.well-known/* and /oauth/*. NewRootMux mounts it.
 //
-// Its outer stack is the one every root handler gets: the client address (the
-// transport address, authmw.ClientAddr, read by oauthLimitKey; there is nothing
-// to install until H1/H2's ClientAddress arrives), security headers, request id,
-// panic guard, request logger. Then CORS on every route but authorize.
+// Its outer stack is the one every root handler gets: the client address
+// (authmw.ClientAddress: the connecting address, or the visitor behind a proxy
+// listed in TRUSTED_PROXIES; oauthLimitKey reads it), security headers, request
+// id, panic guard, request logger. Then CORS on every route but authorize.
 //
 // It has no originGuard and reads no session: these endpoints are called from
 // any origin by design and none of them is cookie-authenticated, so a foreign
@@ -31,7 +33,10 @@ const authorizePath = "/oauth/authorize"
 // unavailable feature and a path that does not exist look the same.
 func (s *Server) OAuthHandler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(securityHeaders)
+	// Outermost, as on /api and /mcp: the address is decided once, before
+	// anything that keys on it (oauthLimitKey reads it through authmw.ClientAddr).
+	r.Use(authmw.ClientAddress(s.cfg.TrustedProxies))
+	r.Use(securityHeaders(s.cfg.BaseURL))
 	r.Use(chimw.RequestID)
 	r.Use(jsonRecoverer)
 	r.Use(oauthRequestLogger)
