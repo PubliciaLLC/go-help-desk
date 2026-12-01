@@ -4348,6 +4348,8 @@ paths:
         had proved none), the account's MCP connections end with those sessions, in one transaction (audited
         connections_revoked, connection_reason factor_enrolled): one approved from a session opened with the
         password alone must not outlive the new protection. A later factor change keeps the connections.
+        A first factor confirmed from a session that a recovery of the account ended while the request was in
+        flight answers 401 session_ended, and nothing is ended a second time.
         Each attempt, right or wrong, spends one of the account's TOTP attempts. Too many wrong codes lock
         the account for the lock duration, which Retry-After reports (900 seconds). Session only. As for
         POST /me/mfa/enroll, if the account already has a second factor the session must have proved one,
@@ -4448,7 +4450,9 @@ paths:
         session for the account ends.
         When it is the account's first second factor (the session had proved none), the account's MCP
         connections end with those sessions, in one transaction (audited connections_revoked,
-        connection_reason factor_enrolled). A later key keeps the connections.
+        connection_reason factor_enrolled). A later key keeps the connections. A first key registered from a
+        session that a recovery of the account ended while the request was in flight answers 401
+        session_ended, and nothing is ended a second time.
         The name query parameter labels the key. A name longer than 128 bytes is cut short on a character
         boundary, not refused. Session only. If the account already has a second factor, the session must
         have proved one, or the answer is 403 mfa_required.
@@ -4654,6 +4658,10 @@ paths:
         (AUTH_RATE_LIMIT_PER_MINUTE, a separate counter) and answer 429 rate_limited once it is spent; the correct
         password is still accepted. The old field name password is still read when new_password is absent. current_password is
         required in either case.
+        The new password is written only while the account still holds the password that was just checked
+        and this session is still current: an administrator's reset (or any other recovery of the account)
+        that lands while the request is in flight wins. A changed password answers 400
+        invalid_current_password and changes nothing; a session a recovery ended answers 401 session_ended.
       tags: ['Account']
       x-ghd-handler: handleChangePassword
       security:

@@ -3106,6 +3106,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 | guest link resend | `guest-resend:<ticket id>` | 1 per 5 minutes |
 | forgot-password mail | `password-reset:<account id>` | 1 per 5 minutes |
 | template test send | `template-test:<administrator id>` | 5 per 10 minutes |
+| the consent page's `POST /connect/request` and `POST /connect/deny` (one bucket) | `connect-page:<client address>` (`/64` for IPv6) | 60 a minute; `429 rate_limited` with `Retry-After`, a counter fault is `500` |
 
 - **One statement counts.** `TakeRateLimit` is a single `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`: the row lock serialises two attempts at once, so each is given its own count and both cannot be told they were the last one under the limit. There is no read followed by a write. Pinned by `TestConcurrentAttemptsCannotBothPassTheLimit` (four stores and a hundred goroutines against one key, exactly the budget gets through).
 - **A window per key.** A key's window opens at its first attempt, is not stretched by use, and ends `window_end` later. There is no table-wide reset. `Retry-After` on a `429` is `window_end - now` for the key that was refused, in whole seconds rounded up, at least 1 and at most the window's length. Before this, one window was shared by every key and cleared all at once, so a key first used late in it was reset early and `Retry-After` described the limiter, not the caller. A key that is over its budget keeps counting, so a client that ignores the `429` still reads as over; it does not extend the window.
@@ -3163,7 +3164,8 @@ e.g. "Security key, added 3 March") and created/last-used timestamps.
   them), and refusing that would refuse honest sign-ins, so the all-zero case
   passes. On a warning `POST /auth/local/passkey/finish` answers
   `401 passkey_suspect`, **ends every session the account holds** (the one doing
-  the sign-in included), and writes a `passkey_clone_suspected` audit entry on
+  the sign-in included) **and every MCP connection**, in one transaction with a
+  `connections_revoked` entry (reason `passkey_suspect`, no actor), and writes a `passkey_clone_suspected` audit entry on
   the account, naming the key by id and no actor (nobody has proved who is at the
   other end). The entry is best effort and detached from the request, as the
   other factor audits are. The stored counter is **not** written on a refusal, and
@@ -3261,7 +3263,12 @@ before changing factors.
 **Adding a factor ends every other session,** as a password change does:
 finishing TOTP enrolment or passkey registration revokes the account's sessions
 and re-issues the current one, so a session opened with the password before the
-owner protected the account does not outlive that protection. Enrolment confirm
+owner protected the account does not outlive that protection. The account's
+**first** second factor (added from a session that had proved none) also ends
+its MCP connections, in the same transaction (reason `factor_enrolled`, the
+owner as the actor); a later factor keeps them. The web app reads Connected
+apps again and says "Your connected apps were disconnected." when there were
+any. Enrolment confirm
 re-runs the guard rather than trusting the check made when enrolment was staged
 ([#327](https://github.com/PubliciaLLC/go-help-desk/issues/327)).
 
@@ -6359,7 +6366,10 @@ one is a permission decision with one switch and no per-user exceptions.
   before the limit, so the last day the form offers is not refused.
 - **An administrator's password reset can revoke the person's keys.** The reset
   form has "Also revoke this person's API keys", unticked; `revoke_api_keys` on
-  `POST /admin/users/{id}/password`. When true the server deletes every key the
+  `POST /admin/users/{id}/password`. The password, the end of every session
+  (with the account's security epoch) and of its MCP connections are one
+  statement: when the sessions cannot be ended nothing changes and the answer is
+  `500 internal_error`. When true the server deletes every key the
   account owns after the password is set and the sessions are ended, and records
   `api_keys_revoked` on the account's audit entries with `keys_revoked`, the
   count. It is a separate step from the reset, not one transaction, and it is
@@ -7949,13 +7959,15 @@ In one transaction:
 
 1. The person's row is locked (`FOR NO KEY UPDATE`). It must be an active person
    who is not a service account (else `403 forbidden`).
-2. **The session the approval came from must still exist** (else
-   `401 session_ended`: "Your session has ended. Sign in again, then start again
-   from the app."). Every change that ends a person's connections ends their
-   sessions in the same statement, under the same row, so an approval that was
-   already queued behind such a change finds its session gone and makes
-   nothing. A connection can never be made after the recovery that was meant to
-   end it.
+2. **The session the approval came from must still exist, and be of the
+   account's current security epoch** (else `401 session_ended`: "Your session
+   has ended. Sign in again."). Every change that ends a person's connections
+   ends their sessions in the same statement, under the same row, so an approval
+   that was already queued behind such a change finds its session gone and makes
+   nothing; a session the change could not delete (see *Sessions and the
+   security epoch* below) is stale and refused the same way. A connection can
+   never be made after the recovery that was meant to end it. The request is
+   untouched: after signing in again the person can still answer it.
 3. The request must be live, unapproved, not an error request, and its binding
    hash must match the cookie.
 4. `role` must equal the person's role now, else `400 role_changed` ("Your
@@ -8005,7 +8017,7 @@ allow-list too.
 | `400` | `role_changed` | `role` differs from the person's role now |
 | `400` | `invalid_scope` | `scopes` is empty, not grantable, or more than the app asked for |
 | `400` | `bad_request` | An empty handle, or a `role` that is not one of the three |
-| `401` | `session_ended` | The session the approval came from ended while it waited |
+| `401` | `session_ended` | The session the approval came from was ended (before the approval or while it waited), or predates a recovery of the account |
 | `403` | `redirect_not_allowed` | The allow-list now refuses the request's redirect address (approve, deny, and the error link) |
 | `403` | `forbidden` | The person is not eligible (disabled, deleted, or a service account) |
 | `403` | `session_required` | A machine credential (request, deny, approve) |
@@ -8352,6 +8364,37 @@ them, for a connection approved while the statement waited for the row (it is no
 in the statement's snapshot). All are retried when the database reports a
 deadlock.
 
+**Sessions and the security epoch.** Deleting an account's session rows ends
+only the rows that exist when the delete runs. Two kinds escape it: a session
+written while the change waited for the account's row (the statement's snapshot
+is older than the write), and a session minted after the change commits by a
+request that was authenticated before it (a step-up, an enrolment step or a
+sign-in that read the password hash before a reset). So each account has a
+**security epoch**, a number every change in the lists above adds one to **in
+the same statement** (a role change only when the role really changes), and so
+do sign out everywhere with the box, a suspected cloned key and the first second
+factor. A session carries the epoch it was minted under: a sign-in reads it in
+the same row read as the credential it checks (the password hash, the account an
+identity provider's assertion matched); every rewrite of a session (step-up,
+TOTP verification, enrolment, a passkey ceremony) copies it from the session it
+replaces and never reads the account again. A session whose epoch is not the
+account's does not load, on any route, and approves nothing. The property: **a
+session that predates a recovery can never act or approve a connection after
+it, even one minted by a request that was in flight across it.** The epoch is
+internal: no response, cookie or entry shows it. It costs one column compared
+in the join the session read already makes.
+
+Two writes hand their caller a new session and so must not succeed from a stale
+one: the own password change writes only while the account still holds the hash
+the current password was checked against and the epoch of the caller's session
+(a reset that landed meanwhile wins: `400 invalid_current_password`, nothing
+changed; a stale session: `401 session_ended`), and the first second factor ends
+the sessions and connections only from the account's current epoch (else
+`401 session_ended`, and nothing is ended a second time; the factor itself is
+already written). Sign out everywhere **without** the box deletes the session
+rows and keeps the epoch: a session minted by a request in flight across a plain
+sign-out can survive it, as before; the box is what promises everything ends.
+
 **What is written.** The entry `connections_revoked` (entity `user`, with
 `connections_revoked` and `connection_reason`) is written by the store in the
 **same transaction** as the change, when any connection went; an entry that
@@ -8434,7 +8477,9 @@ hardening section's, with these additions.
     connections with their owner (name, email, role), the app and the dates;
     without `client` it lists them all. `client`, when present, is exactly one
     id: `?client=`, a repeated or a malformed one is `400` and deletes
-    nothing. The list answers `X-Total-Count`, a hundred to a page and at most
+    nothing. Any other parameter (the list takes `limit` and `offset` too) is
+    `400 bad_request` naming it, so a misspelt `?Client=` or `?client_id=` is
+    never read as "every connection". The list answers `X-Total-Count`, a hundred to a page and at most
     two hundred.
   - The page groups them by app, with the app's name, the redirect host, the
     count and the last use.
@@ -8510,8 +8555,12 @@ The rate-limit counters use the shared store. Migration `000076_mcp_connections`
 - `oauth_authorization_requests`: pending and error requests, the approval and
   the code in one row.
 - `oauth_grants`: connections. There is no uniqueness per person and app. A
-  connection keeps the redirect address it was approved for. `ON DELETE CASCADE`
+  connection keeps the redirect address it was approved for (`redirect_uri`,
+  `NOT NULL`, at most 2,000 bytes, `http` or `https` with a host: no userinfo,
+  no fragment, not an empty or port-only authority). `ON DELETE CASCADE`
   from `users`.
+- `users.session_epoch` and `sessions.account_epoch`: the security epoch (see
+  *Sessions and the security epoch*), `0` for every row that existed before.
 - `oauth_tokens`: access and refresh tokens. `ON DELETE CASCADE` from the
   connection.
 
