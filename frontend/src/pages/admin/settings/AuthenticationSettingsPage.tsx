@@ -9,11 +9,15 @@ import { PasswordsSection } from '@/pages/admin/settings/sections/PasswordsSecti
 import { APIKeysSettingsSection } from '@/pages/admin/settings/sections/APIKeysSettingsSection'
 import { RegistrationSection } from '@/pages/admin/settings/sections/RegistrationSection'
 import { MCPSection } from '@/pages/admin/settings/sections/MCPSection'
+import { MCPConnectionsSection } from '@/pages/admin/settings/sections/MCPConnectionsSection'
+import { ConnectedAppsOrgSection } from '@/pages/admin/settings/sections/ConnectedAppsOrgSection'
+import { useConnectionsSwitchOff } from '@/pages/admin/settings/ConnectionsSwitchOff'
 
 // System -> Authentication (#674).
 export function AuthenticationSettingsPage() {
   const draft = useSettingsDraft()
   const guard = useLeaveGuard(draft)
+  const switchOff = useConnectionsSwitchOff(draft)
   return (
     <SettingsPageShell
       title="Authentication"
@@ -28,8 +32,11 @@ export function AuthenticationSettingsPage() {
         <APIKeysSettingsSection draft={draft} />
         <RegistrationSection draft={draft} />
         <MCPSection draft={draft} />
-        <SaveBar onSave={draft.save} isPending={draft.isPending} error={draft.error} saved={draft.saved} />
+        <MCPConnectionsSection draft={draft} />
+        <ConnectedAppsOrgSection />
+        <SaveBar onSave={() => void switchOff.save()} isPending={draft.isPending} error={draft.error} saved={draft.saved} />
       </div>
+      {switchOff.dialog}
       {guard}
     </SettingsPageShell>
   )

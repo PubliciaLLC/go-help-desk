@@ -49,7 +49,7 @@ const PAGES: PageDef[] = [
     path: '/admin/settings/authentication',
     Page: AuthenticationSettingsPage,
     h1: 'Authentication',
-    h2: ['SAML', 'OIDC / OpenID Connect', 'Multi-factor authentication', 'Passwords', 'API keys', 'Registration', 'AI assistants (MCP)'],
+    h2: ['SAML', 'OIDC / OpenID Connect', 'Multi-factor authentication', 'Passwords', 'API keys', 'Registration', 'AI assistants (MCP)', 'AI assistant connections', 'Connected apps across the help desk'],
   },
   {
     path: '/admin/settings/privacy',

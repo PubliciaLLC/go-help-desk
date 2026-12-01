@@ -201,7 +201,7 @@ describe('switched off, or never on', () => {
     expect(s.queryByRole('button', { name: 'Copy address' })).toBeNull()
     expect(s.queryByText('https://help.example/mcp')).toBeNull()
     expect(s.queryByText(/Never paste/)).toBeNull()
-    expect(s.getByText(/switched off/i)).toBeTruthy()
+    expect(s.getByText(/switched off.*do not work now/i)).toBeTruthy()
     await userEvent.click(s.getByRole('button', { name: 'Disconnect Claude' }))
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disconnect' }))
     await waitFor(() => expect(del).toHaveBeenCalledWith(`/me/connections/${A}`))

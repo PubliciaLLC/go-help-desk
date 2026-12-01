@@ -97,8 +97,8 @@ export function ConnectedAppsSection() {
           <>
             {!enabled && (
               <p className="text-sm text-fg-muted">
-                Connecting apps is switched off on this help desk. The apps below still hold their access until you
-                disconnect them or it expires.
+                Connecting apps is switched off on this help desk, so the apps below do not work now. They are kept, and
+                would work again if it were switched back on. Disconnect any you no longer want.
               </p>
             )}
             <ul className="divide-y">

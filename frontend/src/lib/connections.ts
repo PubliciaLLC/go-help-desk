@@ -5,6 +5,9 @@ import type { AdminConnectionView, ConnectionView } from '@/api/types'
 // where its app returns to, and when it was last used. All of it is derived from
 // the server's fields; none of the app's own text is ever more than text.
 
+/** The query key every reader of the organisation-wide connections shares, so one invalidation refreshes them all. */
+export const ORG_CONNECTIONS_KEY = ['admin', 'connections']
+
 /** "Read and write" when write is among the scopes, else "Read only". */
 export function accessWords(scopes: readonly string[]): string {
   return scopes.includes('tickets:write') ? 'Read and write' : 'Read only'
