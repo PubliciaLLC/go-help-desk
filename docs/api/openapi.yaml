@@ -2393,7 +2393,7 @@ paths:
         (__Host-ghd_connect on https, ghd_connect on loopback http; Secure, HttpOnly,
         SameSite=Lax, 10 minutes), when the request is stored: a good request waits for the
         person, and a request the app got wrong (an unsupported response_type, a missing
-        or plain challenge, a scope the help desk does not grant, a resource that is not its own, a repeated parameter,
+        or plain challenge, a scope the help desk does not grant, a resource that is not its own,
         request or request_uri) is stored as an error request that the consent page shows
         with a link the person clicks. To /connect?error=<code> for what is not the app's
         to hear: unavailable (the feature is off, or the list of allowed apps cannot be
