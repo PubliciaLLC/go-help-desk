@@ -31,6 +31,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/tag"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 )
@@ -228,7 +229,7 @@ func handleError(w http.ResponseWriter, err error) {
 	}
 	// The session the request came with was ended (a recovery of the account)
 	// while the request was in flight: what the next request from it is told.
-	if errors.Is(err, errSessionEnded) || errors.Is(err, user.ErrSessionStale) {
+	if errors.Is(err, errSessionEnded) || errors.Is(err, user.ErrSessionStale) || errors.Is(err, webauthn.ErrSessionStale) {
 		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again.")
 		return
 	}

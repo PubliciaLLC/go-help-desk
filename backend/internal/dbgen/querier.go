@@ -298,7 +298,14 @@ type Querier interface {
 	//   * At most 25 keys per account (C-13), expired ones included; the count can
 	//     be passed by creates at the same instant, accepted as a tidiness cap.
 	//
-	// 0 rows: refused (the caller re-reads the owner to say why).
+	//   * creator_epoch, when given, is the security epoch of the session the key
+	//     is made from, and the creator's row (created_by) must still have it,
+	//     read FOR SHARE like the owner's: a recovery of the creator's account
+	//     (each an UPDATE of that row, bumping the epoch) that lands while the
+	//     request is in flight refuses the key, which would otherwise outlive the
+	//     recovery its session did not. NULL: no session made it (a test's seed).
+	//
+	// 0 rows: refused (the caller re-reads the owner and the creator to say why).
 	//
 	// The other order, a disable, delete or role change that STARTS while this
 	// statement is mid-flight, is not covered by this lock: that statement took its
@@ -1270,8 +1277,19 @@ type Querier interface {
 	// one statement with the lock. The lock order is users, then credentials, the
 	// same as ClearFactors.
 	//
-	// No row for a deleted account: there is nothing to write a factor onto.
-	LockUserForFactorWrite(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Every factor a session writes takes it, the first and the later ones, and
+	// `current` says whether the account still has the security epoch of the
+	// session asking (session_epoch). A recovery bumps the epoch in the statement
+	// that changes the account, holding this row; a write that was waiting on it
+	// reads the row as that recovery committed it (READ COMMITTED re-reads a row
+	// it waited for), so a request authenticated before the recovery finds itself
+	// not current and writes nothing. Without this, its session died with the
+	// recovery but its factor stayed: after an administrator's MFA reset, an
+	// attacker's request in flight planted their own factor on the account.
+	//
+	// No row for a deleted account: there is nothing to write a factor onto, and
+	// the deletion ended every session of it.
+	LockUserForFactorWrite(ctx context.Context, arg LockUserForFactorWriteParams) (bool, error)
 	// First statement of the approval transaction. NO KEY UPDATE is enough to
 	// serialise one person's approvals, and unlike FOR UPDATE it does not block
 	// every other transaction's foreign-key insert naming this person

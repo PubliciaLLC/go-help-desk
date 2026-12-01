@@ -26,7 +26,7 @@ import (
 // Store implements user.Store.
 type Store struct {
 	q  *dbgen.Queries
-	db *sql.DB // nil: SetFirstMFA runs on q as it is; see database.InTx
+	db *sql.DB // nil: SetSessionMFA runs on q as it is; see database.InTx
 
 	// retryPause replaces the wait between lifecycleWrite attempts. Nil in
 	// production, which waits a jittered 10-50 ms; a test sets it to hold the
@@ -38,7 +38,7 @@ type Store struct {
 // New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store { return &Store{q: q} }
 
-// NewWithDB is New with db for SetFirstMFA to begin its transaction on.
+// NewWithDB is New with db for SetSessionMFA to begin its transaction on.
 // Production uses it; the integration harness uses New, and see database.InTx
 // for what that does not exercise.
 func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
@@ -733,18 +733,29 @@ func (s *Store) SetMFA(ctx context.Context, id uuid.UUID, secret string, enabled
 	return nil
 }
 
-// SetFirstMFA adopts the secret only if the account holds no second factor,
-// a TOTP enrolment or a passkey, once it has the user row (#617). The passkey
-// half of the question is asked here, in a statement after the lock, and the
-// TOTP half is the write's own WHERE (#338).
-func (s *Store) SetFirstMFA(ctx context.Context, id uuid.UUID, secret string) (bool, error) {
+// SetSessionMFA writes secret as the account's TOTP for a session of the
+// security epoch given, once it has the user row (#617), and only while the
+// account still has that epoch: user.ErrSessionStale, nothing written, when a
+// recovery moved it or the account is gone.
+//
+// replace is a session that proved a factor: it may replace a TOTP. Otherwise
+// the secret is adopted only if the account holds no second factor, a TOTP
+// enrolment or a passkey; the passkey half of that question is asked here, in
+// a statement after the lock, and the TOTP half is the write's own WHERE
+// (#338). It reports whether the secret was written.
+func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, epoch int64, replace bool) (bool, error) {
 	var adopted bool
 	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
-		if _, err := q.LockUserForFactorWrite(ctx, id); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil // missing or deleted: nothing adopted, as the bare UPDATE found
-			}
+		current, err := database.LockForFactorWrite(ctx, q, id, epoch)
+		if err != nil {
 			return err
+		}
+		if !current {
+			return user.ErrSessionStale
+		}
+		if replace {
+			adopted = true
+			return q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: secret, MfaEnabled: true})
 		}
 		passkeys, err := q.CountWebAuthnCredentialsForUser(ctx, id)
 		if err != nil {
@@ -757,8 +768,11 @@ func (s *Store) SetFirstMFA(ctx context.Context, id uuid.UUID, secret string) (b
 		adopted = n == 1
 		return err
 	})
+	if errors.Is(err, user.ErrSessionStale) {
+		return false, err
+	}
 	if err != nil {
-		return false, fmt.Errorf("setting first MFA: %w", inertViolation(err))
+		return false, fmt.Errorf("setting MFA: %w", inertViolation(err))
 	}
 	return adopted, nil
 }

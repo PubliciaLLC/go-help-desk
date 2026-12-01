@@ -315,16 +315,17 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	cred.Name = name
+	// Written under a lock on the user row, and only while the account still
+	// has the security epoch of this session: a recovery that landed after the
+	// request was authenticated refuses it (401 session_ended, nothing
+	// written), or the key would outlive the recovery its session did not.
+	//
 	// A session that has not proved a factor may only write the account's
-	// FIRST one, decided under a lock on the user row (#617). The check at the
-	// top of this handler is a fast refusal; this is the one that holds when
-	// two requests pass it together. A session that proved one is replacing or
-	// adding on purpose and has no condition to meet.
-	create := s.passkeyStore.CreateFirstFactor
-	if a.FactorVerified {
-		create = s.passkeyStore.Create
-	}
-	if err := create(r.Context(), cred); err != nil {
+	// FIRST one, decided under that lock (#617). The check at the top of this
+	// handler is a fast refusal; this is the one that holds when two requests
+	// pass it together. A session that proved one is replacing or adding on
+	// purpose and has no such condition to meet.
+	if err := s.passkeyStore.CreateFromSession(r.Context(), cred, sd.Epoch, !a.FactorVerified); err != nil {
 		if errors.Is(err, webauthn.ErrAlreadyProtected) {
 			Error(w, http.StatusForbidden, "mfa_required",
 				"this account already has a second factor. Verify with it before adding or removing one, "+

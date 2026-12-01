@@ -1142,8 +1142,14 @@ func (q *Queries) LockUserForConnectionEnd(ctx context.Context, id uuid.UUID) er
 }
 
 const lockUserForFactorWrite = `-- name: LockUserForFactorWrite :one
-SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+SELECT session_epoch = $1::bigint AS current
+FROM users WHERE id = $2 AND deleted_at IS NULL FOR UPDATE
 `
+
+type LockUserForFactorWriteParams struct {
+	SessionEpoch int64     `json:"session_epoch"`
+	ID           uuid.UUID `json:"id"`
+}
 
 // Takes the user row so that two writers of a first factor are ordered (#617).
 //
@@ -1156,12 +1162,23 @@ SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
 // one statement with the lock. The lock order is users, then credentials, the
 // same as ClearFactors.
 //
-// No row for a deleted account: there is nothing to write a factor onto.
-func (q *Queries) LockUserForFactorWrite(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, lockUserForFactorWrite, id)
-	var id_2 uuid.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
+// Every factor a session writes takes it, the first and the later ones, and
+// `current` says whether the account still has the security epoch of the
+// session asking (session_epoch). A recovery bumps the epoch in the statement
+// that changes the account, holding this row; a write that was waiting on it
+// reads the row as that recovery committed it (READ COMMITTED re-reads a row
+// it waited for), so a request authenticated before the recovery finds itself
+// not current and writes nothing. Without this, its session died with the
+// recovery but its factor stayed: after an administrator's MFA reset, an
+// attacker's request in flight planted their own factor on the account.
+//
+// No row for a deleted account: there is nothing to write a factor onto, and
+// the deletion ended every session of it.
+func (q *Queries) LockUserForFactorWrite(ctx context.Context, arg LockUserForFactorWriteParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, lockUserForFactorWrite, arg.SessionEpoch, arg.ID)
+	var current bool
+	err := row.Scan(&current)
+	return current, err
 }
 
 const lookupRequesterByEmail = `-- name: LookupRequesterByEmail :one

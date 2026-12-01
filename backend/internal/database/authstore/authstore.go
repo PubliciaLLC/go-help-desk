@@ -97,23 +97,54 @@ func writeEntry(ctx context.Context, q *dbgen.Queries, e audit.Entry) error {
 // user.ErrServiceAccount, auth.ErrRequesterCannotOwnKey, user.ErrRoleChanged
 // and auth.ErrTooManyKeys. The re-read is a choice of message on the failure
 // path, not a decision: the insert has already been refused. See refusal.
+//
+// No session made it: a seed, a test. A key a signed-in person asks for is
+// CreateAPIKeyFromSession.
 func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role) error {
+	return s.createAPIKey(ctx, k, ownerRole, sql.NullInt64{})
+}
+
+// CreateAPIKeyFromSession is CreateAPIKey for a key made from a session of
+// the security epoch given, by k.CreatedBy: written only while that account
+// still has the epoch, read FOR SHARE in the insert, and user.ErrSessionStale
+// (nothing written) when a recovery of the creator's account landed while the
+// request was in flight.
+func (s *Store) CreateAPIKeyFromSession(ctx context.Context, k auth.APIKey, ownerRole user.Role, epoch int64) error {
+	if k.CreatedBy == nil {
+		return fmt.Errorf("creating API key: a key made from a session names its creator")
+	}
+	return s.createAPIKey(ctx, k, ownerRole, sql.NullInt64{Int64: epoch, Valid: true})
+}
+
+func (s *Store) createAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role, creatorEpoch sql.NullInt64) error {
 	n, err := s.q.CreateAPIKey(ctx, dbgen.CreateAPIKeyParams{
-		ID:          k.ID,
-		Name:        k.Name,
-		HashedToken: k.HashedToken,
-		UserID:      k.UserID,
-		Scopes:      k.Scopes,
-		ExpiresAt:   database.NullTime(k.ExpiresAt),
-		CreatedAt:   k.CreatedAt,
-		CreatedBy:   database.NullUUID(k.CreatedBy),
-		Role:        string(ownerRole),
+		ID:           k.ID,
+		Name:         k.Name,
+		HashedToken:  k.HashedToken,
+		UserID:       k.UserID,
+		Scopes:       k.Scopes,
+		ExpiresAt:    database.NullTime(k.ExpiresAt),
+		CreatedAt:    k.CreatedAt,
+		CreatedBy:    database.NullUUID(k.CreatedBy),
+		Role:         string(ownerRole),
+		CreatorEpoch: creatorEpoch,
 	})
 	if err != nil {
 		return err
 	}
 	if n > 0 {
 		return nil
+	}
+	// The creator first: a session that has ended is told so, whatever else
+	// is true of the owner.
+	if creatorEpoch.Valid {
+		creator, err := s.q.GetUserByIDAdmin(ctx, *k.CreatedBy)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && creator.SessionEpoch != creatorEpoch.Int64 {
+			return fmt.Errorf("creating API key: %w", user.ErrSessionStale)
+		}
+		if err != nil {
+			return fmt.Errorf("creating API key: reading its creator: %w", err)
+		}
 	}
 	owner, err := s.q.GetUserByIDAdmin(ctx, k.UserID)
 	switch {

@@ -203,7 +203,10 @@ type OAuthClientLookup interface {
 
 // AuthStoreIface is the server-facing interface for auth key management.
 type AuthStoreIface interface {
-	CreateAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role) error
+	// CreateAPIKeyFromSession writes a key made from a session of the given
+	// security epoch, by k.CreatedBy, only while that account still has it
+	// (user.ErrSessionStale otherwise, nothing written).
+	CreateAPIKeyFromSession(ctx context.Context, k auth.APIKey, ownerRole user.Role, epoch int64) error
 	// UpdateLastUsed records a key's use; APIKeyAuth calls it, throttled.
 	UpdateLastUsed(ctx context.Context, id uuid.UUID, at time.Time) error
 	Delete(ctx context.Context, id uuid.UUID) error

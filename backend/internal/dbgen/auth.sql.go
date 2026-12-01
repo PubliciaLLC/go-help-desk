@@ -30,25 +30,31 @@ func (q *Queries) CountAPIKeysByUser(ctx context.Context, userID uuid.UUID) (int
 const createAPIKey = `-- name: CreateAPIKey :execrows
 WITH owner AS (
     SELECT u.id FROM users u
-    WHERE u.id = $4 AND NOT u.disabled AND u.deleted_at IS NULL AND NOT u.service_account
-      AND u.role <> 'user' AND u.role = $9
+    WHERE u.id = $9 AND NOT u.disabled AND u.deleted_at IS NULL AND NOT u.service_account
+      AND u.role <> 'user' AND u.role = $10
+    FOR SHARE
+), creator AS (
+    SELECT c.id FROM users c
+    WHERE c.id = $7 AND c.session_epoch = $8::bigint
     FOR SHARE
 )
 INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, expires_at, created_at, created_by)
-SELECT $1, $2, $3, owner.id, $5, $6, $7, $8 FROM owner
-WHERE (SELECT count(*) FROM api_keys held WHERE held.user_id = $4) < 25
+SELECT $1, $2, $3, owner.id, $4, $5, $6, $7 FROM owner
+WHERE ($8::bigint IS NULL OR EXISTS (SELECT 1 FROM creator))
+  AND (SELECT count(*) FROM api_keys held WHERE held.user_id = $9) < 25
 `
 
 type CreateAPIKeyParams struct {
-	ID          uuid.UUID     `json:"id"`
-	Name        string        `json:"name"`
-	HashedToken string        `json:"hashed_token"`
-	UserID      uuid.UUID     `json:"user_id"`
-	Scopes      []string      `json:"scopes"`
-	ExpiresAt   sql.NullTime  `json:"expires_at"`
-	CreatedAt   time.Time     `json:"created_at"`
-	CreatedBy   uuid.NullUUID `json:"created_by"`
-	Role        string        `json:"role"`
+	ID           uuid.UUID     `json:"id"`
+	Name         string        `json:"name"`
+	HashedToken  string        `json:"hashed_token"`
+	Scopes       []string      `json:"scopes"`
+	ExpiresAt    sql.NullTime  `json:"expires_at"`
+	CreatedAt    time.Time     `json:"created_at"`
+	CreatedBy    uuid.NullUUID `json:"created_by"`
+	CreatorEpoch sql.NullInt64 `json:"creator_epoch"`
+	UserID       uuid.UUID     `json:"user_id"`
+	Role         string        `json:"role"`
 }
 
 // The owner must still be able to hold a key, and still be who the caller
@@ -61,12 +67,21 @@ type CreateAPIKeyParams struct {
 //     demotion that lands between that check and this insert leaves a key the
 //     new role could not have been issued; the caller is told the role changed
 //     and asks again.
+//
 //   - NOT service_account: a service user (an OAuth client's identity) has its
 //     own credential and never holds a key.
+//
 //   - At most 25 keys per account (C-13), expired ones included; the count can
 //     be passed by creates at the same instant, accepted as a tidiness cap.
 //
-// 0 rows: refused (the caller re-reads the owner to say why).
+//   - creator_epoch, when given, is the security epoch of the session the key
+//     is made from, and the creator's row (created_by) must still have it,
+//     read FOR SHARE like the owner's: a recovery of the creator's account
+//     (each an UPDATE of that row, bumping the epoch) that lands while the
+//     request is in flight refuses the key, which would otherwise outlive the
+//     recovery its session did not. NULL: no session made it (a test's seed).
+//
+// 0 rows: refused (the caller re-reads the owner and the creator to say why).
 //
 // The other order, a disable, delete or role change that STARTS while this
 // statement is mid-flight, is not covered by this lock: that statement took its
@@ -78,11 +93,12 @@ func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int
 		arg.ID,
 		arg.Name,
 		arg.HashedToken,
-		arg.UserID,
 		pq.Array(arg.Scopes),
 		arg.ExpiresAt,
 		arg.CreatedAt,
 		arg.CreatedBy,
+		arg.CreatorEpoch,
+		arg.UserID,
 		arg.Role,
 	)
 	if err != nil {

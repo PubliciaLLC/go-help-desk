@@ -486,7 +486,9 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	sd, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
 
-	if err := s.users.ConfirmMFAEnrollmentWith(r.Context(), a.UserID, sd.PendingMFASecret, body.Code, a.FactorVerified); err != nil {
+	// sd.Epoch: the write is refused (401 session_ended, nothing written) when
+	// a recovery of the account landed after this request was authenticated.
+	if err := s.users.ConfirmMFAEnrollmentWith(r.Context(), a.UserID, sd.PendingMFASecret, body.Code, a.FactorVerified, sd.Epoch); err != nil {
 		// Another confirm enrolled this account between the guard above and
 		// the write (#338): the same refusal the guard gives, not a bad code.
 		if errors.Is(err, user.ErrMFAAlreadyEnrolled) {

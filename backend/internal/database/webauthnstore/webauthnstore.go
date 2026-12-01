@@ -25,23 +25,29 @@ type Store struct {
 // New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store { return &Store{q: q} }
 
-// NewWithDB is New with db for CreateFirstFactor to begin its transaction on.
+// NewWithDB is New with db for CreateFromSession to begin its transaction on.
 // Production uses it; the integration harness uses New, and see database.InTx
 // for what that does not exercise.
 func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 
-// CreateFirstFactor writes the credential only if the account holds no second
-// factor, under the user row lock LockUserForFactorWrite takes (#617). Of a
+// CreateFromSession writes the credential under the user row lock
+// LockUserForFactorWrite takes, and only while the account still has the
+// security epoch of the session asking: ErrSessionStale, nothing written, when
+// a recovery moved it or the account was deleted.
+//
+// firstOnly writes only if the account holds no second factor (#617). Of a
 // first TOTP and a first passkey, whichever gets the row second sees what the
 // first wrote and writes nothing.
-func (s *Store) CreateFirstFactor(ctx context.Context, c webauthn.Credential) error {
+func (s *Store) CreateFromSession(ctx context.Context, c webauthn.Credential, epoch int64, firstOnly bool) error {
 	return database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
-		// No row means no account, or a soft-deleted one (the lock query
-		// skips those): nothing to protect, so the insert below runs unguarded.
-		// A user that never existed fails it on the foreign key, as in Create.
-		// A soft-deleted user's row is still there and still satisfies the key,
-		// so the credential IS written, onto an account that cannot sign in.
-		if _, err := q.LockUserForFactorWrite(ctx, c.UserID); err == nil {
+		current, err := database.LockForFactorWrite(ctx, q, c.UserID, epoch)
+		if err != nil {
+			return err
+		}
+		if !current {
+			return webauthn.ErrSessionStale
+		}
+		if firstOnly {
 			protected, err := accountHoldsAFactor(ctx, q, c.UserID)
 			if err != nil {
 				return err
@@ -49,8 +55,6 @@ func (s *Store) CreateFirstFactor(ctx context.Context, c webauthn.Credential) er
 			if protected {
 				return webauthn.ErrAlreadyProtected
 			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("locking account: %w", err)
 		}
 		return (&Store{q: q}).Create(ctx, c)
 	})

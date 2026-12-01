@@ -8390,8 +8390,21 @@ the current password was checked against and the epoch of the caller's session
 (a reset that landed meanwhile wins: `400 invalid_current_password`, nothing
 changed; a stale session: `401 session_ended`), and the first second factor ends
 the sessions and connections only from the account's current epoch (else
-`401 session_ended`, and nothing is ended a second time; the factor itself is
-already written). Sign out everywhere **without** the box deletes the session
+`401 session_ended`, and nothing is ended a second time).
+
+The writes that add a way into the account are refused the same way from a
+session whose epoch the account no longer has, even when the request was
+authenticated before the recovery and reaches its write after it: confirming a
+TOTP (the first or a replacement), registering a passkey (the first or a later
+one), and creating an API key (on `/me/api-keys`, and on `/admin/api-keys` for
+anyone, judged on the creator's account). Each compares the session's epoch
+with the account's under the lock it writes under (the factor writes take the
+account's row `FOR UPDATE`; the key insert reads the creator's row
+`FOR SHARE`), so a recovery holding the row is waited for and wins:
+`401 session_ended`, and nothing is written. Without it the session died with
+the recovery and the factor or key it wrote stayed: after an administrator's
+MFA reset, a request in flight could put its sender's own factor on the account
+the owner just recovered. Sign out everywhere **without** the box deletes the session
 rows and keeps the epoch: a session minted by a request in flight across a plain
 sign-out can survive it, as before; the box is what promises everything ends.
 

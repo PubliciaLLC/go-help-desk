@@ -98,7 +98,7 @@ func TestServiceUser_WritesThatGiveAWayInAreRefused(t *testing.T) {
 		}},
 		{"set MFA", func(st *userstore.Store, u user.User) error { return st.SetMFA(ctx, u.ID, "SECRET", true) }},
 		{"first MFA", func(st *userstore.Store, u user.User) error {
-			_, err := st.SetFirstMFA(ctx, u.ID, "SECRET")
+			_, err := st.SetSessionMFA(ctx, u.ID, "SECRET", u.SessionEpoch, false)
 			return err
 		}},
 		{"promote to admin", func(st *userstore.Store, u user.User) error {

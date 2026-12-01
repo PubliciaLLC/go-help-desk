@@ -3465,7 +3465,8 @@ paths:
         than that many years from now (400 expires_at_too_far). user_id is refused
         (bad_request): this route always issues for the caller. Issuing is audited (entity_type
         api_key, action api_key_issued). An API key or OAuth client is refused with 403
-        session_required.
+        session_required. From a session that a recovery of the account ended while the
+        request was in flight the answer is 401 session_ended and no key is written.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
@@ -4348,8 +4349,9 @@ paths:
         had proved none), the account's MCP connections end with those sessions, in one transaction (audited
         connections_revoked, connection_reason factor_enrolled): one approved from a session opened with the
         password alone must not outlive the new protection. A later factor change keeps the connections.
-        A first factor confirmed from a session that a recovery of the account ended while the request was in
-        flight answers 401 session_ended, and nothing is ended a second time.
+        A code confirmed from a session that a recovery of the account ended while the request was in flight
+        (the first factor or a replacement) answers 401 session_ended: the secret is not written, and nothing
+        is ended a second time.
         Each attempt, right or wrong, spends one of the account's TOTP attempts. Too many wrong codes lock
         the account for the lock duration, which Retry-After reports (900 seconds). Session only. As for
         POST /me/mfa/enroll, if the account already has a second factor the session must have proved one,
@@ -4450,9 +4452,9 @@ paths:
         session for the account ends.
         When it is the account's first second factor (the session had proved none), the account's MCP
         connections end with those sessions, in one transaction (audited connections_revoked,
-        connection_reason factor_enrolled). A later key keeps the connections. A first key registered from a
-        session that a recovery of the account ended while the request was in flight answers 401
-        session_ended, and nothing is ended a second time.
+        connection_reason factor_enrolled). A later key keeps the connections. A key registered from a
+        session that a recovery of the account ended while the request was in flight (the first or a later
+        one) answers 401 session_ended: the key is not stored, and nothing is ended a second time.
         The name query parameter labels the key. A name longer than 128 bytes is cut short on a character
         boundary, not refused. Session only. If the account already has a second factor, the session must
         have proved one, or the answer is 403 mfa_required.
@@ -9232,6 +9234,8 @@ paths:
         years from now (400 expires_at_too_far). Only with Never may it be omitted, for a
         key that never expires. An expired key is refused as if it were unknown. name is
         1 to 100 characters after trimming (400 invalid_name), and a scope listed twice is stored once.
+        From a session that a recovery of the administrator's own account ended while the
+        request was in flight the answer is 401 session_ended and no key is written.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in

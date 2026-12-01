@@ -327,7 +327,13 @@ func (s *Server) issueAPIKey(w http.ResponseWriter, r *http.Request, owner owner
 		CreatedAt:   time.Now(),
 		CreatedBy:   &a.UserID,
 	}
-	if err := s.authStore.CreateAPIKey(r.Context(), key, owner.role); err != nil {
+	// Only while the caller's account still has the security epoch of the
+	// session asking: a recovery of it that landed after this request was
+	// authenticated refuses the key (401 session_ended, nothing written), or
+	// the key would outlive the recovery its session did not.
+	current, _ := s.sessions.Get(r, auth.SessionName)
+	asking, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
+	if err := s.authStore.CreateAPIKeyFromSession(r.Context(), key, owner.role, asking.Epoch); err != nil {
 		keyCreateError(w, err)
 		return
 	}

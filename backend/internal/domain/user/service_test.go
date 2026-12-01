@@ -392,12 +392,15 @@ func (f *fakeUserStore) SetMFA(_ context.Context, id uuid.UUID, secret string, e
 	return nil
 }
 
-func (f *fakeUserStore) SetFirstMFA(_ context.Context, id uuid.UUID, secret string) (bool, error) {
+func (f *fakeUserStore) SetSessionMFA(_ context.Context, id uuid.UUID, secret string, epoch int64, replace bool) (bool, error) {
 	u, ok := f.byID[id]
 	if !ok {
 		return false, errFakeNotFound
 	}
-	if u.MFAEnabled {
+	if u.SessionEpoch != epoch {
+		return false, user.ErrSessionStale
+	}
+	if u.MFAEnabled && !replace {
 		return false, nil
 	}
 	u.MFASecret, u.MFAEnabled = secret, true

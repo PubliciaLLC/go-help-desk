@@ -18,7 +18,7 @@ type failingFirstMFA struct{ *fakeUserStore }
 
 var errFirstMFA = errors.New("connection refused")
 
-func (failingFirstMFA) SetFirstMFA(context.Context, uuid.UUID, string) (bool, error) {
+func (failingFirstMFA) SetSessionMFA(context.Context, uuid.UUID, string, int64, bool) (bool, error) {
 	return false, errFirstMFA
 }
 
@@ -42,13 +42,13 @@ func TestConfirmMFAEnrollmentWith_NamesWhatThePersonGotWrong(t *testing.T) {
 
 	t.Run("nothing staged", func(t *testing.T) {
 		store, id := seeded()
-		err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, "", code, false)
+		err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, "", code, false, 0)
 		require.ErrorIs(t, err, user.ErrMFANotStarted)
 		require.NotErrorIs(t, err, user.ErrMFAInvalidCode)
 	})
 	t.Run("wrong code", func(t *testing.T) {
 		store, id := seeded()
-		err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), "000000", false)
+		err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), "000000", false, 0)
 		require.ErrorIs(t, err, user.ErrMFAInvalidCode)
 		require.NotErrorIs(t, err, user.ErrMFANotStarted)
 	})
@@ -57,16 +57,16 @@ func TestConfirmMFAEnrollmentWith_NamesWhatThePersonGotWrong(t *testing.T) {
 		u := store.byID[id]
 		u.MFAEnabled = true
 		store.seed(u)
-		err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), code, false)
+		err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), code, false, 0)
 		require.ErrorIs(t, err, user.ErrMFAAlreadyEnrolled)
 	})
 	t.Run("a good code enrols", func(t *testing.T) {
 		store, id := seeded()
-		require.NoError(t, user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), code, false))
+		require.NoError(t, user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), code, false, 0))
 	})
 	t.Run("a storage fault is none of them", func(t *testing.T) {
 		store, id := seeded()
-		err := user.NewService(failingFirstMFA{store}, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), code, false)
+		err := user.NewService(failingFirstMFA{store}, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), code, false, 0)
 		require.ErrorIs(t, err, errFirstMFA)
 		require.NotErrorIs(t, err, user.ErrMFANotStarted)
 		require.NotErrorIs(t, err, user.ErrMFAInvalidCode)

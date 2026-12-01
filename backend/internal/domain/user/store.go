@@ -63,11 +63,16 @@ type Store interface {
 	// password when the grace period ends: enabled, not an administrator, not
 	// a service account, with a bcrypt hash made below cost.
 	CountBelowCost(ctx context.Context, cost int) (int, error)
+	// SetMFA writes the TOTP columns as given, with no condition. Not for a
+	// session's write: that is SetSessionMFA.
 	SetMFA(ctx context.Context, id uuid.UUID, secret string, enabled bool) error
-	// SetFirstMFA adopts secret only if the account holds no second factor
-	// when the row is written, neither a TOTP (#338) nor a passkey (#617), and
-	// reports whether it did.
-	SetFirstMFA(ctx context.Context, id uuid.UUID, secret string) (bool, error)
+	// SetSessionMFA is a session's TOTP write: refused with ErrSessionStale
+	// (nothing written) once the account's security epoch is no longer the
+	// session's epoch. replace says the session proved a factor and may
+	// replace a TOTP; otherwise the secret is adopted only if the account
+	// holds no second factor when the row is written, neither a TOTP (#338)
+	// nor a passkey (#617). It reports whether the secret was written.
+	SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, epoch int64, replace bool) (bool, error)
 	// EnableMFAIfStillEnrolled turns the flag on using the secret already on
 	// the row, so a caller that read, validated a code, and then wrote does
 	// not carry a copy of the secret across that gap. False means there was

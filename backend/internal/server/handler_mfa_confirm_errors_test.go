@@ -20,7 +20,7 @@ import (
 // first TOTP secret.
 type failFirstMFA struct{ user.Store }
 
-func (failFirstMFA) SetFirstMFA(context.Context, uuid.UUID, string) (bool, error) {
+func (failFirstMFA) SetSessionMFA(context.Context, uuid.UUID, string, int64, bool) (bool, error) {
 	return false, errors.New("connection refused")
 }
 

@@ -724,7 +724,11 @@ var (
 // is the caller's to say, not read off the row: a confirm that reads the row
 // after a concurrent one committed would otherwise see a TOTP, call itself a
 // rotation and overwrite the winner.
-func (s *Service) ConfirmMFAEnrollmentWith(ctx context.Context, userID uuid.UUID, pendingSecret, code string, allowReplace bool) error {
+//
+// epoch is the security epoch of the session asking. The write is made only
+// while the account still has it: ErrSessionStale, nothing written, when a
+// recovery of the account landed while the request was in flight.
+func (s *Service) ConfirmMFAEnrollmentWith(ctx context.Context, userID uuid.UUID, pendingSecret, code string, allowReplace bool, epoch int64) error {
 	if pendingSecret == "" {
 		return ErrMFANotStarted
 	}
@@ -736,10 +740,7 @@ func (s *Service) ConfirmMFAEnrollmentWith(ctx context.Context, userID uuid.UUID
 	}
 	// Only the secret and the flag: the same reason as SetPassword. This read
 	// the row, validated a code, and wrote everything back.
-	if allowReplace {
-		return s.store.SetMFA(ctx, userID, pendingSecret, true)
-	}
-	adopted, err := s.store.SetFirstMFA(ctx, userID, pendingSecret)
+	adopted, err := s.store.SetSessionMFA(ctx, userID, pendingSecret, epoch, allowReplace)
 	if err != nil {
 		return err
 	}
