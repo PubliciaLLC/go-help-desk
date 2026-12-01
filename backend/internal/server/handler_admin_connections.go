@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
@@ -48,9 +49,18 @@ func adminViewOf(g connection.Grant) adminConnectionView {
 
 // clientQuery reads ?client=, the row id of an app. Absent is nil. Present, it
 // must be exactly one value that is an id: an empty one, a repeated one or one
-// that is not an id is a 400, never a delete of everything.
-func clientQuery(w http.ResponseWriter, r *http.Request) (*uuid.UUID, bool) {
-	vals, present := r.URL.Query()["client"]
+// that is not an id is a 400, never a delete of everything. Any parameter but
+// client and the others the route takes is a 400 naming it, so a misspelt
+// client (?Client=, ?client_id=) cannot read as "no client".
+func clientQuery(w http.ResponseWriter, r *http.Request, others ...string) (*uuid.UUID, bool) {
+	q := r.URL.Query()
+	for name := range q {
+		if name != "client" && !slices.Contains(others, name) {
+			Error(w, http.StatusBadRequest, "bad_request", "unknown query parameter: "+name)
+			return nil, false
+		}
+	}
+	vals, present := q["client"]
 	if !present {
 		return nil, true
 	}
@@ -71,7 +81,7 @@ func (s *Server) handleListAllConnections(w http.ResponseWriter, r *http.Request
 	if !s.connectionsWired(w) {
 		return
 	}
-	client, ok := clientQuery(w, r)
+	client, ok := clientQuery(w, r, "limit", "offset")
 	if !ok {
 		return
 	}

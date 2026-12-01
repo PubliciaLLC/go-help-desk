@@ -3599,7 +3599,8 @@ paths:
         matches in X-Total-Count. With client, the connections of one app: the page groups them by app. An
         API key or OAuth client is refused with 403 session_required (a key that could list them would map who
         has connected what). A client parameter that is present must be one app id, given once: an empty,
-        repeated or malformed one is 400 bad_request.
+        repeated or malformed one is 400 bad_request. Any other parameter than client, limit and offset is 400
+        bad_request naming it.
       tags: ['Admin: MCP connections']
       x-ghd-handler: handleListAllConnections
       security:
@@ -3645,7 +3646,9 @@ paths:
         transaction. Without it, every connection of every person, with one audit entry for the lot
         (action all_connections_revoked): what the settings page offers when connections are switched off. A
         client parameter that is present must be one app id, given once: an empty one (?client=), a
-        repeated one or one that is not an id is 400 bad_request and nothing is deleted. Session only: an API key or OAuth
+        repeated one or one that is not an id is 400 bad_request and nothing is deleted, and so is any other
+        parameter (named in the message): a misspelt ?Client= or ?client_id= never reads as "every connection".
+        Session only: an API key or OAuth
         client is refused with 403 session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a
         session whose last proof is more than 15 minutes old is refused with 403 reauth_required before anything is
         changed. POST /me/reauth, or signing in again, gives it a new one.

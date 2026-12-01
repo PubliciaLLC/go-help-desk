@@ -350,3 +350,42 @@ func TestAdminConnections_ClientQueryPresentMeansOneId(t *testing.T) {
 		})
 	}
 }
+
+// A parameter these routes do not take is refused, naming it: ?Client= or
+// ?client_id= must not read as "no client" and delete every connection on the
+// instance.
+func TestAdminConnections_AnUnknownParameterIsRefused(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	f := h.adminFixture(t)
+	admin := h.session(t, asAdmin)
+	all := func() int {
+		var n int
+		require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM oauth_grants`).Scan(&n))
+		return n
+	}
+	id := f.claude.ID.String()
+	cases := []struct{ method, query, param string }{
+		{http.MethodDelete, "Client=" + id, "Client"},
+		{http.MethodDelete, "client_id=" + id, "client_id"},
+		{http.MethodDelete, "client=" + id + "&all=true", "all"},
+		{http.MethodDelete, "limit=1", "limit"},
+		{http.MethodGet, "Client=" + id, "Client"},
+		{http.MethodGet, "client=" + id + "&sort=name", "sort"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method+" "+tc.query, func(t *testing.T) {
+			res := h.doSession(t, admin, tc.method, adminConnections+"?"+tc.query, nil)
+			b := readAll(t, res)
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, "%s", b)
+			require.Equal(t, "bad_request", errCode(t, b))
+			require.Contains(t, string(b), tc.param)
+			require.Equal(t, 5, all(), "nothing was deleted")
+		})
+	}
+	t.Run("the parameters the list takes", func(t *testing.T) {
+		res := h.doSession(t, admin, http.MethodGet, adminConnections+"?client="+id+"&limit=1&offset=0", nil)
+		b := readAll(t, res)
+		require.Equal(t, http.StatusOK, res.StatusCode, "%s", b)
+	})
+}
