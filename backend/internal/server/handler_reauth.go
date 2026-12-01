@@ -111,7 +111,7 @@ func (s *Server) handleReauth(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusForbidden, "password_not_allowed", "a password cannot be used here; confirm with your identity provider")
 		return
 	}
-	if !s.verifyOwnPassword(w, r, a.UserID, u.Email, body.Password) {
+	if _, ok := s.verifyOwnPassword(w, r, a.UserID, u.Email, body.Password); !ok {
 		return
 	}
 

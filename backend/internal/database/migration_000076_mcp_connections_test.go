@@ -223,16 +223,42 @@ func TestMigration076_MCPConnections(t *testing.T) {
 		require.Zero(t, count("oauth_authorization_requests"), "requests go with their client")
 	})
 
+	// The security epoch: a column on each side, zero for every row that
+	// existed before (a session minted before the upgrade still loads).
+	epochs := func() (account, session bool) {
+		t.Helper()
+		require.NoError(t, tx.QueryRowContext(ctx, `SELECT
+			EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'session_epoch'),
+			EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'sessions' AND column_name = 'account_epoch')`).Scan(&account, &session))
+		return account, session
+	}
+	t.Run("the epoch columns", func(t *testing.T) {
+		account, session := epochs()
+		require.True(t, account, "users.session_epoch")
+		require.True(t, session, "sessions.account_epoch")
+		someone := uuid.New()
+		must(`INSERT INTO users (id, email, display_name, role) VALUES ($1, 'epoch@example.com', 'E', 'user')`, someone)
+		var epoch int64
+		require.NoError(t, tx.QueryRowContext(ctx, `SELECT session_epoch FROM users WHERE id = $1`, someone).Scan(&epoch))
+		require.Zero(t, epoch)
+		refused("an epoch cannot be null", `UPDATE users SET session_epoch = NULL WHERE id = $1`, someone)
+	})
+
 	t.Run("down, and up again", func(t *testing.T) {
 		execMigrationFile(t, ctx, tx, migration076Down, nil)
 		for _, table := range tables {
 			require.False(t, exists(table), "%s is gone", table)
 		}
+		account, session := epochs()
+		require.False(t, account, "users.session_epoch is gone")
+		require.False(t, session, "sessions.account_epoch is gone")
 		execMigrationFile(t, ctx, tx, migration076Up, nil)
 		for _, table := range tables {
 			require.True(t, exists(table), "%s is back", table)
 			require.Zero(t, count(table), "up again starts empty")
 		}
+		account, session = epochs()
+		require.True(t, account && session, "the epoch columns are back")
 		must(insertClient, uuid.New(), "ghd_pc_"+hex32, hex64, nil, uris, nil, nil)
 	})
 }

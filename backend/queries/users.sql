@@ -105,13 +105,25 @@ SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT
 -- disconnect_apps: the person's own "Also disconnect connected apps" box.
 -- When true, the account's MCP connections and unspent approvals are deleted in
 -- this statement; when false the two CTEs delete nothing. Returns how many
--- connections went (0 when the box was not ticked), and no row for a deleted
--- account.
+-- connections went (0 when the box was not ticked), and the account's new
+-- security epoch, which the caller's new session carries.
+--
+-- Compare-and-swap on what the caller proved: the row changes only while it
+-- still holds verified_hash (the hash the current password was checked
+-- against) and session_epoch (the epoch of the session the change is made
+-- from). Without the first, a change in flight across an administrator's reset
+-- wrote the caller's password over the administrator's; without the second, a
+-- session a recovery ended could set a password and be handed a new session.
+-- No row: the hash or the epoch moved, or the account is deleted (the store
+-- tells them apart).
 WITH upd AS (
     UPDATE users
-    SET password_hash = sqlc.arg(password_hash), must_change_password = false, updated_at = now()
+    SET password_hash = sqlc.arg(password_hash), must_change_password = false,
+        session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = sqlc.arg(id) AND users.deleted_at IS NULL
-    RETURNING users.id
+      AND users.password_hash = sqlc.arg(verified_hash)
+      AND users.session_epoch = sqlc.arg(session_epoch)
+    RETURNING users.id, users.session_epoch
 ), ended AS (
     -- Every session of the account, the box ticked or not (the caller is given
     -- a new one): in this statement, so an approval queued behind it finds the
@@ -126,7 +138,7 @@ WITH upd AS (
     WHERE r.user_id = upd.id AND sqlc.arg(disconnect_apps)::bool
     RETURNING r.id
 )
-SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
+SELECT upd.id, upd.session_epoch, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
 
 -- name: UnlockUser :one
 -- The account half of /app/server unlock (#497), run in the same transaction
@@ -146,6 +158,7 @@ WITH upd AS (
         mfa_locked_until = NULL,
         password_hash = $2,
         must_change_password = true,
+        session_epoch = session_epoch + 1,
         updated_at = now()
     WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
@@ -351,7 +364,7 @@ WITH admins AS (
     FOR UPDATE
 ), upd AS (
     UPDATE users AS t
-    SET disabled = TRUE, updated_at = now()
+    SET disabled = TRUE, session_epoch = t.session_epoch + 1, updated_at = now()
     WHERE t.id = sqlc.arg(id)
       AND t.deleted_at IS NULL
       AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)) > 0
@@ -387,7 +400,7 @@ WITH admins AS (
     FOR UPDATE
 ), upd AS (
     UPDATE users AS t
-    SET deleted_at = now(), updated_at = now()
+    SET deleted_at = now(), session_epoch = t.session_epoch + 1, updated_at = now()
     WHERE t.id = sqlc.arg(id)
       AND t.deleted_at IS NULL
       AND NOT t.service_account
@@ -446,7 +459,7 @@ WITH admins AS (
     FOR UPDATE
 ), upd AS (
     UPDATE users AS t
-    SET role = sqlc.arg(role), updated_at = now()
+    SET role = sqlc.arg(role), session_epoch = t.session_epoch + 1, updated_at = now()
     WHERE t.id = sqlc.arg(id)
       AND t.deleted_at IS NULL
       -- Only a change. Here and not only in the handler's earlier read: a
@@ -648,7 +661,8 @@ SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
 -- Ends the account's MCP connections like the other recovery statements,
 -- and returns how many, with no row when nothing matched.
 WITH upd AS (
-    UPDATE users SET mfa_secret = '', mfa_enabled = false, updated_at = now() WHERE users.id = $1
+    UPDATE users SET mfa_secret = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+    WHERE users.id = $1
     RETURNING users.id
 ), ended AS (
     -- Every session, in this statement: see DisableUserUnlessLastAdmin.
@@ -690,7 +704,7 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_enabled = false, updated_at = now()
+    SET mfa_secret = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (
@@ -711,7 +725,8 @@ SELECT
 -- above: a nonexistent id reported success (204, no error) and still wrote an
 -- audit entry. Ends the account's MCP connections in the same statement.
 WITH upd AS (
-    UPDATE users SET password_hash = $2, updated_at = now() WHERE users.id = $1 AND users.deleted_at IS NULL
+    UPDATE users SET password_hash = $2, session_epoch = session_epoch + 1, updated_at = now()
+    WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
 ), ended AS (
     -- Every session, in this statement: see DisableUserUnlessLastAdmin.

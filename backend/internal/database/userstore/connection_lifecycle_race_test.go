@@ -54,7 +54,14 @@ var lifecycleOps = []lifecycleOp{
 		return e.store.Unlock(context.Background(), u.ID, "$2a$04$unlockedpasswordhashunlockedpasswordhashunlockedpassw")
 	}, ""},
 	{"own password change", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
-		return e.svc.SetPassword(context.Background(), u.ID, "an-owner-chosen-passphrase", true)
+		// From a session of the account's current epoch, with the password
+		// it holds: the change itself, not a stale one.
+		current, err := e.store.GetByID(context.Background(), u.ID)
+		if err != nil {
+			return err
+		}
+		_, err = e.svc.SetPassword(context.Background(), u.ID, "an-owner-chosen-passphrase", proofOf(current), true)
+		return err
 	}, ""},
 	{"emailed-link password reset", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
 		return e.emailedReset(u)
@@ -65,15 +72,20 @@ var lifecycleOps = []lifecycleOp{
 	// The three that end sessions and connections together through the
 	// connection service rather than an account statement.
 	{"sign out everywhere with the box", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
-		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), &u.ID, u.ID, connection.ReasonOwnerSignOut)
+		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), &u.ID, u.ID, connection.ReasonOwnerSignOut, nil)
 		return err
 	}, ""},
 	{"suspected cloned passkey", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
-		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), nil, u.ID, connection.ReasonPasskeySuspect)
+		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), nil, u.ID, connection.ReasonPasskeySuspect, nil)
 		return err
 	}, ""},
 	{"first second factor", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
-		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), &u.ID, u.ID, connection.ReasonFactorEnrolled)
+		// From a session of the account's current epoch.
+		current, err := e.store.GetByID(context.Background(), u.ID)
+		if err != nil {
+			return err
+		}
+		_, err = connectionService(e.db).EndSessionsAndConnections(context.Background(), &u.ID, u.ID, connection.ReasonFactorEnrolled, &current.SessionEpoch)
 		return err
 	}, ""},
 }

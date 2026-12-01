@@ -88,8 +88,13 @@ FOR NO KEY UPDATE;
 -- so a session gone here is a recovery or a sign-out that came first, and the
 -- approval must make nothing. A plain read: the row lock above orders this
 -- against every such change.
-SELECT EXISTS (SELECT 1 FROM sessions
-               WHERE id = sqlc.arg(session_id) AND user_id = sqlc.arg(user_id) AND expires_at > clock_timestamp());
+--
+-- And the session's epoch is the account's (see GetSession in sessions.sql):
+-- a session written while such a change waited, or minted after it by a
+-- request in flight across it, still exists but is stale, and approves nothing.
+SELECT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+               WHERE s.id = sqlc.arg(session_id) AND s.user_id = sqlc.arg(user_id)
+                 AND s.expires_at > clock_timestamp() AND s.account_epoch = u.session_epoch);
 
 -- name: DeleteGrantsForUserClient :many
 -- "Also disconnect my older connections to this app".
@@ -217,11 +222,27 @@ WITH pending AS (
 )
 DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id, g.client_id, g.scopes, g.redirect_uri;
 
--- name: DeleteSessionsOfUser :execrows
--- Every session of one person, in the transaction that ends their connections
--- (sign out everywhere with the box ticked; a suspected cloned key; the first
--- second factor).
-DELETE FROM sessions WHERE user_id = $1;
+-- name: EndSessionsOfUser :one
+-- Ends every session of one person, in the transaction that ends their
+-- connections (sign out everywhere with the box ticked; a suspected cloned key;
+-- the first second factor): adds one to the account's security epoch and
+-- deletes the session rows, so a session minted afterwards by a request that
+-- was already in flight is dead too (see GetSession in sessions.sql).
+--
+-- from_epoch, when given, is the epoch of the session asking (the first second
+-- factor, whose caller is handed a new session under the new epoch): the
+-- account changes only while it still has that epoch. Returns the new epoch;
+-- no row when from_epoch is stale (a recovery came first: the asking session
+-- is itself ended) or the account does not exist.
+WITH bumped AS (
+    UPDATE users SET session_epoch = session_epoch + 1
+    WHERE users.id = sqlc.arg(user_id)
+      AND (sqlc.narg(from_epoch)::bigint IS NULL OR users.session_epoch = sqlc.narg(from_epoch)::bigint)
+    RETURNING users.id, users.session_epoch
+), ended AS (
+    DELETE FROM sessions s USING bumped WHERE s.user_id = bumped.id RETURNING s.id
+)
+SELECT bumped.session_epoch FROM bumped;
 
 -- name: DeleteGrantsForClient :many
 DELETE FROM oauth_grants WHERE client_id = $1 RETURNING id, user_id, scopes, redirect_uri;

@@ -357,16 +357,28 @@ func (f *fakeUserStore) RehashPassword(ctx context.Context, id uuid.UUID, oldHas
 
 // The narrow writes. Each touches the one thing it names and leaves the rest
 // of the row alone — which is the property the whole-row Update did not have.
-func (f *fakeUserStore) SetPasswordHash(_ context.Context, id uuid.UUID, hash string, disconnectApps bool) error {
+func (f *fakeUserStore) SetPasswordHash(_ context.Context, id uuid.UUID, hash string, from user.PasswordProof, disconnectApps bool) (int64, error) {
 	f.passwordDisconnects = append(f.passwordDisconnects, disconnectApps)
 	u, ok := f.byID[id]
 	if !ok {
-		return errFakeNotFound
+		return 0, errFakeNotFound
+	}
+	if u.PasswordHash != from.VerifiedHash {
+		return 0, user.ErrCurrentPasswordChanged
+	}
+	if u.SessionEpoch != from.SessionEpoch {
+		return 0, user.ErrSessionStale
 	}
 	u.PasswordHash = hash
+	u.SessionEpoch++
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
-	return nil
+	return u.SessionEpoch, nil
+}
+
+// proofOf is what a caller who just checked u's current password holds.
+func proofOf(u user.User) user.PasswordProof {
+	return user.PasswordProof{VerifiedHash: u.PasswordHash, SessionEpoch: u.SessionEpoch}
 }
 
 func (f *fakeUserStore) SetMFA(_ context.Context, id uuid.UUID, secret string, enabled bool) error {
@@ -653,7 +665,8 @@ func TestUserService_SetPassword(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, svc.SetPassword(context.Background(), u.ID, "new-passphrase", false))
+	_, err = svc.SetPassword(context.Background(), u.ID, "new-passphrase", proofOf(u), false)
+	require.NoError(t, err)
 
 	_, err = svc.VerifyPassword(context.Background(), "eve@example.com", "old-passphrase")
 	require.Error(t, err, "old password should no longer work")
@@ -942,7 +955,8 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 					Password:    "a-passphrase",
 				})
 				require.NoError(t, err, "seed account creation must succeed")
-				return u.Email, svc.SetPassword(context.Background(), u.ID, pwd, false)
+				_, err = svc.SetPassword(context.Background(), u.ID, pwd, proofOf(u), false)
+				return u.Email, err
 			},
 		},
 		{

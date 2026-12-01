@@ -73,7 +73,8 @@ func TestVerifyPassword_RehashDoesNotClobberConcurrentPasswordChange(t *testing.
 	user.SetCompareHook(svc, func(hash, plain []byte) error {
 		err := bcrypt.CompareHashAndPassword(hash, plain)
 		if err == nil {
-			require.NoError(t, store.SetPasswordHash(context.Background(), u.ID, string(newHash), false))
+			_, err := store.SetPasswordHash(context.Background(), u.ID, string(newHash), proofOf(store.byID[u.ID]), false)
+			require.NoError(t, err)
 		}
 		return err
 	})

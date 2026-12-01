@@ -163,11 +163,15 @@ func (s *Store) New(r *http.Request, name string) (*sessions.Session, error) {
 	// handler that carries a role forward is an ordinary thing to write, and
 	// there is no longer a stale one to carry. Disabled and deleted have
 	// worked this way all along, in the join above.
-	if row.UserRole.Valid {
-		if sd, ok := session.Values[auth.SessionDataKey].(auth.SessionData); ok {
+	//
+	// The epoch likewise comes from the row, which GetSession has just
+	// compared with the account's: a re-mint copies it from here.
+	if sd, ok := session.Values[auth.SessionDataKey].(auth.SessionData); ok {
+		if row.UserRole.Valid {
 			sd.Role = user.Role(row.UserRole.String)
-			session.Values[auth.SessionDataKey] = sd
 		}
+		sd.Epoch = row.Session.AccountEpoch
+		session.Values[auth.SessionDataKey] = sd
 	}
 
 	session.ID = id
@@ -220,6 +224,8 @@ func (s *Store) Save(r *http.Request, w http.ResponseWriter, session *sessions.S
 		// sweep compare against. Sending an absolute time from here made a
 		// session's lifetime depend on two clocks agreeing.
 		LifetimeSeconds: int32(maxAge),
+		// The epoch the session was minted under, as its writer set it.
+		AccountEpoch: epochFrom(session),
 	}); err != nil {
 		return fmt.Errorf("saving session: %w", err)
 	}
@@ -297,4 +303,11 @@ func userIDFrom(session *sessions.Session) uuid.NullUUID {
 		return uuid.NullUUID{}
 	}
 	return uuid.NullUUID{UUID: data.UserID, Valid: true}
+}
+
+// epochFrom is the account epoch the session payload carries, for the column
+// GetSession compares. Zero for the pre-login state, which has no account.
+func epochFrom(session *sessions.Session) int64 {
+	data, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
+	return data.Epoch
 }

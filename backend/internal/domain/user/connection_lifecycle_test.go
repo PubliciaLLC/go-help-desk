@@ -22,7 +22,8 @@ func TestSetPassword_PassesTheDisconnectAppsBoxToTheStore(t *testing.T) {
 		target := seedActiveUser(store)
 		svc := user.NewService(store, testCeiling)
 
-		require.NoError(t, svc.SetPassword(context.Background(), target.ID, "a-new-long-passphrase", box))
+		_, err := svc.SetPassword(context.Background(), target.ID, "a-new-long-passphrase", proofOf(target), box)
+		require.NoError(t, err)
 
 		require.Equal(t, []bool{box}, store.passwordDisconnects, "the box is the store's flag, not decided here")
 	}

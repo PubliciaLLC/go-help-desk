@@ -73,7 +73,7 @@ WITH spent AS (
     RETURNING password_reset_tokens.user_id
 ), changed AS (
     UPDATE users
-    SET password_hash = $2, must_change_password = false, updated_at = now()
+    SET password_hash = $2, must_change_password = false, session_epoch = users.session_epoch + 1, updated_at = now()
     FROM spent
     WHERE users.id = spent.user_id
       AND users.deleted_at IS NULL

@@ -52,7 +52,7 @@ func (s *Server) handleRevokeMySessions(w http.ResponseWriter, r *http.Request) 
 	if body.DisconnectApps {
 		// Whether or not connections are switched on: switching them off keeps
 		// the ones that exist, and this is how a person ends them.
-		if err := s.endSessionsAndConnections(ctx, &a.UserID, a.UserID, connection.ReasonOwnerSignOut); err != nil {
+		if _, err := s.endSessionsAndConnections(ctx, &a.UserID, a.UserID, connection.ReasonOwnerSignOut, nil); err != nil {
 			slog.ErrorContext(r.Context(), "disconnecting apps and signing out everywhere failed", "error", err)
 			Error(w, http.StatusInternalServerError, "apps_not_disconnected",
 				"Your connected apps could not be disconnected, so nothing was signed out. Try again.")
@@ -87,14 +87,14 @@ func (s *Server) handleRevokeMySessions(w http.ResponseWriter, r *http.Request) 
 }
 
 // endSessionsAndConnections ends every session and every MCP connection of the
-// account in one transaction (connection.Service.EndSessionsAndConnections).
-// A Server built without the connection service (production always wires it)
-// cannot, and says so: the caller answers as for a failed transaction rather
-// than over an unknown.
-func (s *Server) endSessionsAndConnections(ctx context.Context, actorID *uuid.UUID, userID uuid.UUID, reason string) error {
+// account in one transaction (connection.Service.EndSessionsAndConnections),
+// and returns the account's new security epoch. A Server built without the
+// connection service (production always wires it) cannot, and says so: the
+// caller answers as for a failed transaction rather than over an unknown.
+func (s *Server) endSessionsAndConnections(ctx context.Context, actorID *uuid.UUID, userID uuid.UUID, reason string, from *int64) (int64, error) {
 	if s.connections == nil {
-		return errors.New("the server has no connection service")
+		return 0, errors.New("the server has no connection service")
 	}
-	_, err := s.connections.EndSessionsAndConnections(ctx, actorID, userID, reason)
-	return err
+	ended, err := s.connections.EndSessionsAndConnections(ctx, actorID, userID, reason, from)
+	return ended.Epoch, err
 }

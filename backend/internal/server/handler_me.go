@@ -247,27 +247,29 @@ func (s *Server) handleUpdateAppearance(w http.ResponseWriter, r *http.Request) 
 
 // verifyOwnPassword checks the password a signed-in person types to prove it is
 // them: the Account page's change form and POST /me/reauth share it, and so
-// share the budget. It answers the refusal itself and returns false.
+// share the budget. It answers the refusal itself and returns false; on
+// success it returns the stored hash the password was checked against.
 //
 // Guessing it from a held session is throttled like guessing it at sign-in:
 // per user, failures only, and an over-budget caller waits rather than being
 // refused before the check, so the right password always works and nothing
 // here can keep somebody out of their own account. See handleLocalLogin for the
 // reasoning behind that ordering.
-func (s *Server) verifyOwnPassword(w http.ResponseWriter, r *http.Request, id uuid.UUID, email, password string) bool {
+func (s *Server) verifyOwnPassword(w http.ResponseWriter, r *http.Request, id uuid.UUID, email, password string) (string, bool) {
 	throttleKey := "change-password:" + id.String()
 	s.tarpitIfExceeded(r.Context(), throttleKey)
-	if _, err := s.users.VerifyPassword(r.Context(), email, password); err != nil {
+	u, err := s.users.VerifyPassword(r.Context(), email, password)
+	if err != nil {
 		if !allowOrRefuse(r.Context(), w, s.loginLimiter, throttleKey) {
-			return false
+			return "", false
 		}
 		// 400, not 401 (#555): the session is good and a field in the body is
 		// wrong. The web client treats any 401 as an expired session and signs
 		// the person out, so a mistyped current password ended their session.
 		Error(w, http.StatusBadRequest, "invalid_current_password", "current password is incorrect")
-		return false
+		return "", false
 	}
-	return true
+	return u.PasswordHash, true
 }
 
 // PATCH /api/v1/me/password
@@ -315,28 +317,33 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	if !s.verifyOwnPassword(w, r, a.UserID, u.Email, body.CurrentPassword) {
+	verified, ok := s.verifyOwnPassword(w, r, a.UserID, u.Email, body.CurrentPassword)
+	if !ok {
 		return
 	}
 
-	// Read before the sessions are deleted below.
+	// The session the request was authenticated with, as it loaded.
 	current, _ := s.sessions.Get(r, auth.SessionName)
 	prev, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
 	owedPasskey, heldPasskey := prev.PasskeyOwed, prev.PasskeyHeld
 
-	if err := s.users.SetPassword(r.Context(), a.UserID, next, body.DisconnectApps); err != nil {
-		handleError(w, err)
-		return
-	}
-	// Every other session for this user, then a fresh one for the caller.
+	// The statement ends every session of the account, this one included, and
+	// writes only while the account still holds the hash just checked and the
+	// epoch this session carries: a reset or any other recovery that landed
+	// while this request was in flight wins, and this one changes nothing.
 	// Changing your password is how you evict someone who has your old one, so
 	// the other sessions must die — but signing yourself out of the tab you
-	// just used to do it is a bug, not security.
-	// Detached: the new password is already written, so a client that hangs
-	// up here must not leave the sessions it was evicting alive. The password
-	// statement already ended every session in its own transaction (so nothing
-	// can be connected from one of them afterwards); this is belt and braces.
-	if err := s.sessions.DeleteForUser(context.WithoutCancel(r.Context()), a.UserID); err != nil {
+	// just used to do it is a bug, not security: the caller is given a new
+	// session under the epoch the change produced.
+	epoch, err := s.users.SetPassword(r.Context(), a.UserID, next,
+		user.PasswordProof{VerifiedHash: verified, SessionEpoch: prev.Epoch}, body.DisconnectApps)
+	switch {
+	case errors.Is(err, user.ErrCurrentPasswordChanged):
+		// 400 as for a wrong one (#555): the password typed is not the
+		// account's password any more.
+		Error(w, http.StatusBadRequest, "invalid_current_password", "current password is incorrect")
+		return
+	case err != nil:
 		handleError(w, err)
 		return
 	}
@@ -363,7 +370,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !sd.MFAPassed {
 		sd.PendingUntil = prev.PendingUntil
 	}
-	if err := s.writeSession(w, r, sd); err != nil {
+	if err := s.startSession(w, r, sd, epoch); err != nil {
 		handleError(w, err)
 		return
 	}

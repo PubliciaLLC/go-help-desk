@@ -41,6 +41,7 @@ func (h *harness) liveSession(t *testing.T, owner uuid.UUID) string {
 	id := "test-session-" + uuid.NewString()
 	require.NoError(t, h.q.UpsertSession(context.Background(), dbgen.UpsertSessionParams{
 		ID: id, UserID: uuid.NullUUID{UUID: owner, Valid: true}, Data: []byte{0}, LifetimeSeconds: 3600,
+		AccountEpoch: h.epochOf(t, owner),
 	}))
 	return id
 }

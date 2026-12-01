@@ -298,28 +298,51 @@ func (s *Service) newUser(in CreateUserInput) (User, error) {
 	return u, nil
 }
 
-// SetPassword hashes and stores a new password for the given user.
+// PasswordProof is what the account holder proved before changing their own
+// password: the stored hash the current password was checked against, and the
+// security epoch of the session the change is made from. The change is written
+// only while the account still has both.
+type PasswordProof struct {
+	VerifiedHash string
+	SessionEpoch int64
+}
+
+var (
+	// ErrCurrentPasswordChanged: the account's password is no longer the one
+	// the caller's current password was checked against (an administrator's
+	// reset, say, landed while the change was in flight). Nothing changed.
+	ErrCurrentPasswordChanged = errors.New("the password changed after it was checked")
+	// ErrSessionStale: the session the change was made from is from before a
+	// recovery of the account. Nothing changed.
+	ErrSessionStale = errors.New("the session was ended by a change to the account")
+)
+
+// SetPassword hashes and stores a new password for the given user, the
+// account holder's own change, and returns the account's new security epoch:
+// every session ends with the change, and the one the caller is given must
+// carry it.
 //
-// disconnectApps is the person's "Also disconnect connected apps" box:
-// true ends their MCP connections in the same statement as the new password,
-// audited with it; false leaves them.
-func (s *Service) SetPassword(ctx context.Context, userID uuid.UUID, plain string, disconnectApps bool) error {
+// from is what the caller proved (see PasswordProof). disconnectApps is the
+// person's "Also disconnect connected apps" box: true ends their MCP
+// connections in the same statement as the new password, audited with it;
+// false leaves them.
+func (s *Service) SetPassword(ctx context.Context, userID uuid.UUID, plain string, from PasswordProof, disconnectApps bool) (int64, error) {
 	// The fourth path, held to the same minimum as the other three. The
 	// handler checks it too; this is the check that cannot be bypassed by a
 	// future caller that forgets.
 	if err := ValidatePassword(plain); err != nil {
-		return fmt.Errorf("%w: %w", ErrValidation, err)
+		return 0, fmt.Errorf("%w: %w", ErrValidation, err)
 	}
 	u, err := s.store.GetByID(ctx, userID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if u.ServiceAccount {
-		return ErrServiceAccount
+		return 0, ErrServiceAccount
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(plain), s.hashCost)
 	if err != nil {
-		return fmt.Errorf("hashing password: %w", err)
+		return 0, fmt.Errorf("hashing password: %w", err)
 	}
 	// Only the hash. This used to write every column back from the copy read
 	// above, with a bcrypt hash in between — 45 to 66 milliseconds at the
@@ -328,7 +351,7 @@ func (s *Service) SetPassword(ctx context.Context, userID uuid.UUID, plain strin
 	// `admin` back over the demotion, and they signed in again with the new
 	// password as an administrator. The same window undid an administrator's
 	// MFA reset and reverted a corrected address.
-	return s.store.SetPasswordHash(ctx, userID, string(hash), disconnectApps)
+	return s.store.SetPasswordHash(ctx, userID, string(hash), from, disconnectApps)
 }
 
 // HashPassword hashes a password at the service's cost, for a caller that has to
@@ -555,7 +578,10 @@ func (s *Service) verifyPassword(ctx context.Context, email, plain string, enfor
 		s.burnCostDifference(u.PasswordHash, plain)
 		return u, ErrPasswordResetRequired
 	}
-	s.rehashIfBelowTarget(ctx, u, plain)
+	// The hash the password was checked against, as the row now holds it: a
+	// caller that writes only while the row still holds it (the own password
+	// change) must not be refused because of the upgrade made here.
+	u.PasswordHash = s.rehashIfBelowTarget(ctx, u, plain)
 	return u, nil
 }
 
@@ -623,20 +649,25 @@ func (s *Service) burnCostDifference(stored, plain string) {
 // after the password is accepted cannot leave the upgrade half done, and it is
 // conditional on the old hash (RehashPassword) so a password changed during
 // the hashing is not overwritten by an upgrade of the previous one.
-func (s *Service) rehashIfBelowTarget(ctx context.Context, u User, plain string) {
+func (s *Service) rehashIfBelowTarget(ctx context.Context, u User, plain string) string {
 	c, err := bcrypt.Cost([]byte(u.PasswordHash))
 	if err != nil || c >= s.hashCost {
-		return
+		return u.PasswordHash
 	}
 	ctx = context.WithoutCancel(ctx)
 	hash, err := bcrypt.GenerateFromPassword([]byte(plain), s.hashCost)
 	if err != nil {
 		s.log.ErrorContext(ctx, "rehashing password failed", "user_id", u.ID, "error", err)
-		return
+		return u.PasswordHash
 	}
-	if _, err := s.store.RehashPassword(ctx, u.ID, u.PasswordHash, string(hash)); err != nil {
+	stored, err := s.store.RehashPassword(ctx, u.ID, u.PasswordHash, string(hash))
+	if err != nil {
 		s.log.ErrorContext(ctx, "storing rehashed password failed", "user_id", u.ID, "error", err)
 	}
+	if !stored {
+		return u.PasswordHash
+	}
+	return string(hash)
 }
 
 // EnrollMFA generates a TOTP secret for the user, stores it (unenrolled until

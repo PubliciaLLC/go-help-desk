@@ -375,8 +375,12 @@ type Store interface {
 	// takes), so it must run inside Atomic.InTx: an approval in flight is then
 	// either waited for and deleted, or comes after and is the person's own.
 	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeletedGrant, error)
-	// DeleteSessionsForUser ends every session of the person.
-	DeleteSessionsForUser(ctx context.Context, userID uuid.UUID) (int64, error)
+	// EndSessions ends every session of the person: it adds one to the
+	// account's security epoch (so a session minted afterwards from an older
+	// one is dead too) and deletes the rows. With from set, only while the
+	// account's epoch is still *from; ok false when it is not (or there is no
+	// such account), and nothing changes. Returns the new epoch.
+	EndSessions(ctx context.Context, userID uuid.UUID, from *int64) (epoch int64, ok bool, err error)
 	DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID) ([]DeletedGrant, error)
 	DeleteAllGrants(ctx context.Context) (int64, error)
 

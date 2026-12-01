@@ -33,11 +33,21 @@
 -- Disabling and deleting were never vulnerable to this, because the join
 -- below already drops those rows on every request. Role was the one piece of
 -- authority left being carried rather than looked up.
+--
+-- The epoch is the same idea for everything else a recovery ends. A change
+-- that ends the account's sessions deletes only the rows that exist when its
+-- delete runs; a row written while it waited for the account, or minted after
+-- it by a request authenticated before it, escapes the delete. Every such
+-- change adds one to users.session_epoch in its own statement, and a session
+-- carries the epoch it was minted under, so those rows do not load: a stale
+-- session is exactly a missing one. One more column compared in a join this
+-- read already makes.
 SELECT sqlc.embed(s), u.role AS user_role FROM sessions s
 LEFT JOIN users u ON u.id = s.user_id
 WHERE s.id = $1
   AND s.expires_at > clock_timestamp()
-  AND (s.user_id IS NULL OR (u.disabled = FALSE AND u.deleted_at IS NULL AND u.service_account = FALSE));
+  AND (s.user_id IS NULL OR (u.disabled = FALSE AND u.deleted_at IS NULL AND u.service_account = FALSE
+                             AND s.account_epoch = u.session_epoch));
 
 -- name: UpsertSession :exec
 -- The lifetime is a duration in seconds, not a timestamp, so that expires_at is
@@ -61,13 +71,18 @@ WHERE s.id = $1
 -- how old the transaction is. The read and the sweep below use it for the same
 -- reason inverted: a frozen, earlier now() would keep an expired session
 -- loading.
-INSERT INTO sessions (id, user_id, data, expires_at)
-VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => sqlc.arg(lifetime_seconds)::int))
+--
+-- account_epoch is the account's security epoch the session was minted under
+-- (see GetSession): read with the credential at sign-in, copied from the
+-- session being replaced on every re-mint, never read from the account here.
+INSERT INTO sessions (id, user_id, data, expires_at, account_epoch)
+VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => sqlc.arg(lifetime_seconds)::int), sqlc.arg(account_epoch))
 ON CONFLICT (id) DO UPDATE
-SET user_id    = EXCLUDED.user_id,
-    data       = EXCLUDED.data,
-    expires_at = EXCLUDED.expires_at,
-    updated_at = now();
+SET user_id       = EXCLUDED.user_id,
+    data          = EXCLUDED.data,
+    expires_at    = EXCLUDED.expires_at,
+    account_epoch = EXCLUDED.account_epoch,
+    updated_at    = now();
 
 -- name: DeleteSession :exec
 DELETE FROM sessions WHERE id = $1;

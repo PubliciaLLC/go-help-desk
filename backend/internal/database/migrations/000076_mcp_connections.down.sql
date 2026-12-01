@@ -1,3 +1,5 @@
+ALTER TABLE sessions DROP COLUMN IF EXISTS account_epoch;
+ALTER TABLE users DROP COLUMN IF EXISTS session_epoch;
 DROP TABLE IF EXISTS oauth_tokens;
 DROP TABLE IF EXISTS oauth_authorization_requests;
 DROP TABLE IF EXISTS oauth_grants;

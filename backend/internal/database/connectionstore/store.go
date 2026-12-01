@@ -452,10 +452,21 @@ func (s *Store) DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]co
 	return out, nil
 }
 
-// DeleteSessionsForUser ends every session of the person.
-func (s *Store) DeleteSessionsForUser(ctx context.Context, userID uuid.UUID) (int64, error) {
-	n, err := s.q.DeleteSessionsOfUser(ctx, uuid.NullUUID{UUID: userID, Valid: true})
-	return n, wrap(err, "ending a person's sessions")
+// EndSessions ends every session of the person by the account's security
+// epoch and by delete (EndSessionsOfUser). See connection.Store.
+func (s *Store) EndSessions(ctx context.Context, userID uuid.UUID, from *int64) (int64, bool, error) {
+	p := dbgen.EndSessionsOfUserParams{UserID: userID}
+	if from != nil {
+		p.FromEpoch = sql.NullInt64{Int64: *from, Valid: true}
+	}
+	epoch, err := s.q.EndSessionsOfUser(ctx, p)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("ending a person's sessions: %w", err)
+	}
+	return epoch, true, nil
 }
 
 func (s *Store) DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID) ([]connection.DeletedGrant, error) {

@@ -21,8 +21,10 @@ import (
 func seedSession(t *testing.T, ctx context.Context, ex execer, owner uuid.UUID) string {
 	t.Helper()
 	id := "sess-" + uuid.NewString()
-	_, err := ex.ExecContext(ctx, `INSERT INTO sessions (id, user_id, data, expires_at)
-		VALUES ($1, $2, '\x00', now() + interval '1 hour')`, id, owner)
+	// The epoch is read from the account in the same statement, as a sign-in
+	// reads it with the password it checks.
+	_, err := ex.ExecContext(ctx, `INSERT INTO sessions (id, user_id, data, expires_at, account_epoch)
+		SELECT $1, id, '\x00', now() + interval '1 hour', session_epoch FROM users WHERE id = $2`, id, owner)
 	require.NoError(t, err)
 	return id
 }

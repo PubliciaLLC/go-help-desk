@@ -275,12 +275,13 @@ type RateLimitCounter struct {
 }
 
 type Session struct {
-	ID        string        `json:"id"`
-	UserID    uuid.NullUUID `json:"user_id"`
-	Data      []byte        `json:"data"`
-	ExpiresAt time.Time     `json:"expires_at"`
-	CreatedAt time.Time     `json:"created_at"`
-	UpdatedAt time.Time     `json:"updated_at"`
+	ID           string        `json:"id"`
+	UserID       uuid.NullUUID `json:"user_id"`
+	Data         []byte        `json:"data"`
+	ExpiresAt    time.Time     `json:"expires_at"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+	AccountEpoch int64         `json:"account_epoch"`
 }
 
 type Setting struct {
@@ -459,6 +460,7 @@ type User struct {
 	MustChangePassword  bool         `json:"must_change_password"`
 	EmailNotifySla      bool         `json:"email_notify_sla"`
 	Theme               string       `json:"theme"`
+	SessionEpoch        int64        `json:"session_epoch"`
 }
 
 type WebauthnCredential struct {

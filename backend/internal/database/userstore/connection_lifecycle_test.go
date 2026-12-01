@@ -335,7 +335,8 @@ func TestOwnPasswordChange_DisconnectAppsBox(t *testing.T) {
 			app, clientID := f.app()
 			f.connection(owner, app, clientID)
 
-			require.NoError(t, f.svc.SetPassword(f.ctx, owner.ID, "an-owner-chosen-passphrase", disconnect))
+			_, err := f.svc.SetPassword(f.ctx, owner.ID, "an-owner-chosen-passphrase", proofOf(owner), disconnect)
+			require.NoError(t, err)
 
 			if !disconnect {
 				require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, f.heldBy(owner), "left alone: older scripts and the box unticked")
@@ -358,6 +359,7 @@ func TestOwnPasswordChange_DisconnectAppsBox(t *testing.T) {
 // connections and reports how many, so a caller that forgets the sweep still
 // cannot leave a connection beside the change.
 func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
+	const seededHash = "$2a$04$seededpasswordhashseededpasswordhashseededpasswordha"
 	ctx := context.Background()
 	cases := []struct {
 		name string
@@ -403,7 +405,8 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 			return r.ConnectionsRevoked, err
 		}},
 		{"SetUserPasswordHash with the box ticked", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
-			r, err := q.SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{ID: id, PasswordHash: "$2a$04$x", DisconnectApps: true})
+			r, err := q.SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{ID: id, PasswordHash: "$2a$04$x", DisconnectApps: true,
+				VerifiedHash: seededHash})
 			return r.ConnectionsRevoked, err
 		}},
 	}
@@ -412,7 +415,7 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 			f := newKeyFixture(t)
 			target := f.person(user.RoleStaff)
 			// A reset link only works for an account that has a password to replace.
-			_, err := f.tx.ExecContext(ctx, `UPDATE users SET password_hash = '$2a$04$seededpasswordhashseededpasswordhashseededpasswordha' WHERE id = $1`, target.ID)
+			_, err := f.tx.ExecContext(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, target.ID, seededHash)
 			require.NoError(t, err)
 			app, clientID := f.app()
 			f.connection(target, app, clientID)
@@ -421,11 +424,17 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 			seedSession(t, ctx, f.tx, target.ID)
 			bystander := f.person(user.RoleStaff)
 			seedSession(t, ctx, f.tx, bystander.ID)
+			before := f.epochOf(target)
 
 			n, err := tc.do(dbgen.New(f.tx), target.ID)
 
 			require.NoError(t, err)
 			require.EqualValues(t, 2, n, "the statement says how many connections it ended")
+			// And the account's security epoch, in the same statement: a
+			// session it could not see, or one minted afterwards from an older
+			// one, is dead too.
+			require.Equal(t, before+1, f.epochOf(target), "the statement did not move the account's epoch")
+			require.Equal(t, int64(0), f.epochOf(bystander))
 			require.Equal(t, none, f.heldBy(target))
 			// And every session of the account, in the same statement: an
 			// approval queued behind it finds the session it came from gone.
@@ -438,8 +447,10 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 		target := f.person(user.RoleStaff)
 		app, clientID := f.app()
 		f.connection(target, app, clientID)
-		r, err := dbgen.New(f.tx).SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{ID: target.ID, PasswordHash: "$2a$04$x"})
+		r, err := dbgen.New(f.tx).SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{ID: target.ID, PasswordHash: "$2a$04$x",
+			VerifiedHash: target.PasswordHash})
 		require.NoError(t, err)
+		require.Equal(t, int64(1), f.epochOf(target), "the own change ends every session, box or not")
 		require.Zero(t, r.ConnectionsRevoked)
 		require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, f.heldBy(target))
 	})
@@ -475,4 +486,12 @@ func TestAdminPasskeyRemoval_ForeignKeyEndsNoConnections(t *testing.T) {
 	require.ErrorIs(t, err, webauthn.ErrNotFound)
 	require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, f.heldBy(target))
 	require.Empty(t, f.connectionEntries(target))
+}
+
+// epochOf is the account's security epoch.
+func (f *keyFixture) epochOf(u user.User) int64 {
+	f.t.Helper()
+	var epoch int64
+	require.NoError(f.t, f.tx.QueryRowContext(f.ctx, `SELECT session_epoch FROM users WHERE id = $1`, u.ID).Scan(&epoch))
+	return epoch
 }

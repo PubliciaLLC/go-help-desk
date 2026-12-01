@@ -100,3 +100,16 @@ CREATE INDEX oauth_tokens_grant_idx ON oauth_tokens (grant_id);
 -- holds about 720 spent ones in steady state, which this index leaves out.
 CREATE INDEX oauth_tokens_live_refresh_idx ON oauth_tokens (grant_id) WHERE kind = 'refresh' AND used_at IS NULL;
 CREATE INDEX oauth_tokens_expires_idx ON oauth_tokens (expires_at);
+
+-- The account's security epoch. Every change that ends an account's sessions
+-- for a recovery or a lifecycle reason (role, disable, delete, a password set
+-- by anyone, the second factors cleared, unlock, an administrator removing a
+-- passkey, sign out everywhere with the box, a suspected cloned key, the first
+-- second factor) adds one to it in the same statement. A session carries the
+-- epoch of the credential check that minted it, and loads, or approves a
+-- connection, only while the two are equal. So a session the change could not
+-- see (written while it waited for the row) and one minted afterwards by a
+-- request that was already in flight are both dead: deleting rows alone can
+-- only end the sessions that exist when the delete runs. Internal: never shown.
+ALTER TABLE users ADD COLUMN session_epoch BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN account_epoch BIGINT NOT NULL DEFAULT 0;

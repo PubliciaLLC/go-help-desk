@@ -58,6 +58,10 @@ type Querier interface {
 	// so a session gone here is a recovery or a sign-out that came first, and the
 	// approval must make nothing. A plain read: the row lock above orders this
 	// against every such change.
+	//
+	// And the session's epoch is the account's (see GetSession in sessions.sql):
+	// a session written while such a change waited, or minted after it by a
+	// request in flight across it, still exists but is stale, and approves nothing.
 	ApprovingSessionLive(ctx context.Context, arg ApprovingSessionLiveParams) (bool, error)
 	// Which level of a classification being NEWLY picked is archived: 'category',
 	// 'type', 'item', or '' when none is. Highest level first, so a ticket aimed at
@@ -454,10 +458,6 @@ type Querier interface {
 	// and MFA reset — the events after which a cookie minted under the old state
 	// must stop working.
 	DeleteSessionsForUser(ctx context.Context, userID uuid.NullUUID) error
-	// Every session of one person, in the transaction that ends their connections
-	// (sign out everywhere with the box ticked; a suspected cloned key; the first
-	// second factor).
-	DeleteSessionsOfUser(ctx context.Context, userID uuid.NullUUID) (int64, error)
 	DeleteSiteIcon(ctx context.Context) (int64, error)
 	// A row only has to outlive the cookie it records. The cookie lives 5 minutes
 	// (auth.SAMLHandoverMaxAge). A day leaves a wide margin for clock differences
@@ -588,6 +588,18 @@ type Querier interface {
 	// reset rather than silently turning MFA on against an empty secret.
 	EnableMFAIfStillEnrolled(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	EnableUser(ctx context.Context, id uuid.UUID) error
+	// Ends every session of one person, in the transaction that ends their
+	// connections (sign out everywhere with the box ticked; a suspected cloned key;
+	// the first second factor): adds one to the account's security epoch and
+	// deletes the session rows, so a session minted afterwards by a request that
+	// was already in flight is dead too (see GetSession in sessions.sql).
+	//
+	// from_epoch, when given, is the epoch of the session asking (the first second
+	// factor, whose caller is handed a new session under the new epoch): the
+	// account changes only while it still has that epoch. Returns the new epoch;
+	// no row when from_epoch is stale (a recovery came first: the asking session
+	// is itself ended) or the account does not exist.
+	EndSessionsOfUser(ctx context.Context, arg EndSessionsOfUserParams) (int64, error)
 	// A repeat of an id is ignored, so the webhook fan-out, whose row ids derive
 	// from the fan-out row, can be re-run after a crash without queueing a hook
 	// twice (#448).
@@ -730,6 +742,15 @@ type Querier interface {
 	// Disabling and deleting were never vulnerable to this, because the join
 	// below already drops those rows on every request. Role was the one piece of
 	// authority left being carried rather than looked up.
+	//
+	// The epoch is the same idea for everything else a recovery ends. A change
+	// that ends the account's sessions deletes only the rows that exist when its
+	// delete runs; a row written while it waited for the account, or minted after
+	// it by a request authenticated before it, escapes the delete. Every such
+	// change adds one to users.session_epoch in its own statement, and a session
+	// carries the epoch it was minted under, so those rows do not load: a stale
+	// session is exactly a missing one. One more column compared in a join this
+	// read already makes.
 	GetSession(ctx context.Context, id string) (GetSessionRow, error)
 	GetSetting(ctx context.Context, key string) (json.RawMessage, error)
 	// The request viewer reads the few settings it needs in one statement
@@ -1610,8 +1631,17 @@ type Querier interface {
 	// disconnect_apps: the person's own "Also disconnect connected apps" box.
 	// When true, the account's MCP connections and unspent approvals are deleted in
 	// this statement; when false the two CTEs delete nothing. Returns how many
-	// connections went (0 when the box was not ticked), and no row for a deleted
-	// account.
+	// connections went (0 when the box was not ticked), and the account's new
+	// security epoch, which the caller's new session carries.
+	//
+	// Compare-and-swap on what the caller proved: the row changes only while it
+	// still holds verified_hash (the hash the current password was checked
+	// against) and session_epoch (the epoch of the session the change is made
+	// from). Without the first, a change in flight across an administrator's reset
+	// wrote the caller's password over the administrator's; without the second, a
+	// session a recovery ended could set a password and be handed a new session.
+	// No row: the hash or the epoch moved, or the account is deleted (the store
+	// tells them apart).
 	SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) (SetUserPasswordHashRow, error)
 	// The same guard for a role change. See DisableUserUnlessLastAdmin.
 	//
@@ -1903,6 +1933,10 @@ type Querier interface {
 	// how old the transaction is. The read and the sweep below use it for the same
 	// reason inverted: a frozen, earlier now() would keep an expired session
 	// loading.
+	//
+	// account_epoch is the account's security epoch the session was minted under
+	// (see GetSession): read with the credential at sign-in, copied from the
+	// session being replaced on every re-mint, never read from the account here.
 	UpsertSession(ctx context.Context, arg UpsertSessionParams) error
 	UpsertSiteIcon(ctx context.Context, arg UpsertSiteIconParams) error
 	UpsertSiteIconFile(ctx context.Context, arg UpsertSiteIconFileParams) error

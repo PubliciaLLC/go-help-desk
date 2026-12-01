@@ -75,7 +75,7 @@ func TestSetPasswordHash_ReportsNotFoundForADeletedAccount(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, disconnect := range []bool{false, true} {
-		err := store.SetPasswordHash(ctx, u.ID, "$2a$10$anewhashanewhashanewhashanewhashanewhas", disconnect)
+		_, err := store.SetPasswordHash(ctx, u.ID, "$2a$10$anewhashanewhashanewhashanewhashanewhas", proofOf(u), disconnect)
 		require.True(t, errors.Is(err, user.ErrNotFound), "disconnect_apps=%v: got %v, want user.ErrNotFound", disconnect, err)
 	}
 	var stored string

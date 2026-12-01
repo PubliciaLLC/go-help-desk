@@ -46,10 +46,15 @@ type Store interface {
 	// while it was thinking — and for a password change, the thinking is a
 	// bcrypt hash the account holder chose the moment of.
 	//
-	// disconnectApps (H6) ends the account's MCP connections in the same
+	// disconnectApps ends the account's MCP connections in the same
 	// statement, and writes the connections_revoked entry (the owner is the
 	// actor) in the same transaction; false touches none of them.
-	SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, disconnectApps bool) error
+	//
+	// The write happens only while the account still holds from.VerifiedHash
+	// and from.SessionEpoch: ErrCurrentPasswordChanged or ErrSessionStale
+	// (nothing changed) when one moved, ErrNotFound for a deleted account. It
+	// returns the account's new security epoch.
+	SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, from PasswordProof, disconnectApps bool) (int64, error)
 	// RehashPassword replaces oldHash with newHash only while oldHash is still
 	// the stored hash, and reports whether it did. False means the password
 	// changed meanwhile, which is not an error (#453).

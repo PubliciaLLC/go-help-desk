@@ -91,7 +91,7 @@ func (s *Service) RevokeAllForUser(ctx context.Context, actorID, ownerID uuid.UU
 	if err := personReason(reason); err != nil {
 		return 0, err
 	}
-	return s.revokeAllForUser(ctx, &actorID, ownerID, reason, false)
+	return s.revokeAllForUser(ctx, &actorID, ownerID, reason)
 }
 
 // endReason checks the reason of EndSessionsAndConnections: the person signing
@@ -104,6 +104,14 @@ func endReason(reason string) error {
 	return ErrInvalidReason
 }
 
+// Ended is what EndSessionsAndConnections did: how many connections went, and
+// the account's security epoch afterwards (the one a session minted for the
+// caller now must carry).
+type Ended struct {
+	Connections int64
+	Epoch       int64
+}
+
 // EndSessionsAndConnections ends every session and every connection ownerID
 // holds, and their unspent approvals, in ONE transaction under the account's
 // row, with the connections_revoked entry (when any went) in it. actorID is
@@ -113,25 +121,55 @@ func endReason(reason string) error {
 // the connections, so an approval that queued behind this one finds its
 // session gone (Approve checks), and one that came first is waited for and
 // deleted. If any step fails nothing is ended, sessions included.
-func (s *Service) EndSessionsAndConnections(ctx context.Context, actorID *uuid.UUID, ownerID uuid.UUID, reason string) (int64, error) {
+//
+// The sessions end by the account's security epoch as well as by delete, so a
+// session minted afterwards by a request that was in flight is dead too. from
+// is the epoch of the session asking, when the caller is to be handed a new
+// session (the first second factor): the change is made only while the
+// account still has it, and ErrSessionEnded (nothing changed) when a recovery
+// came first. nil for a change that keeps no session (sign out everywhere, a
+// suspected clone).
+func (s *Service) EndSessionsAndConnections(ctx context.Context, actorID *uuid.UUID, ownerID uuid.UUID, reason string, from *int64) (Ended, error) {
 	if err := endReason(reason); err != nil {
-		return 0, err
+		return Ended{}, err
 	}
-	return s.revokeAllForUser(ctx, actorID, ownerID, reason, true)
+	var out Ended
+	err := s.atomic.InTx(ctx, func(st Store, au audit.Store) error {
+		out = Ended{}
+		gone, err := st.DeleteGrantsForUser(ctx, ownerID)
+		if err != nil {
+			return fmt.Errorf("deleting connections: %w", err)
+		}
+		epoch, ok, err := st.EndSessions(ctx, ownerID, from)
+		if err != nil {
+			return fmt.Errorf("ending sessions: %w", err)
+		}
+		if !ok && from != nil {
+			return ErrSessionEnded
+		}
+		out.Epoch = epoch
+		if len(gone) == 0 {
+			return nil
+		}
+		if err := au.Create(ctx, userRevokedEntry(s.now(), actorID, ownerID, int64(len(gone)), reason)); err != nil {
+			return fmt.Errorf("auditing revocation: %w", err)
+		}
+		out.Connections = int64(len(gone))
+		return nil
+	})
+	if err != nil {
+		return Ended{}, err
+	}
+	return out, nil
 }
 
-func (s *Service) revokeAllForUser(ctx context.Context, actorID *uuid.UUID, ownerID uuid.UUID, reason string, endSessions bool) (int64, error) {
+func (s *Service) revokeAllForUser(ctx context.Context, actorID *uuid.UUID, ownerID uuid.UUID, reason string) (int64, error) {
 	var n int64
 	err := s.atomic.InTx(ctx, func(st Store, au audit.Store) error {
 		n = 0
 		gone, err := st.DeleteGrantsForUser(ctx, ownerID)
 		if err != nil {
 			return fmt.Errorf("deleting connections: %w", err)
-		}
-		if endSessions {
-			if _, err := st.DeleteSessionsForUser(ctx, ownerID); err != nil {
-				return fmt.Errorf("ending sessions: %w", err)
-			}
 		}
 		if len(gone) == 0 {
 			return nil

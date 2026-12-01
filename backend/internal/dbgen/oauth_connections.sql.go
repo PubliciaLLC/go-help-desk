@@ -48,8 +48,9 @@ func (q *Queries) ApproveAuthorizationRequest(ctx context.Context, arg ApproveAu
 }
 
 const approvingSessionLive = `-- name: ApprovingSessionLive :one
-SELECT EXISTS (SELECT 1 FROM sessions
-               WHERE id = $1 AND user_id = $2 AND expires_at > clock_timestamp())
+SELECT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+               WHERE s.id = $1 AND s.user_id = $2
+                 AND s.expires_at > clock_timestamp() AND s.account_epoch = u.session_epoch)
 `
 
 type ApprovingSessionLiveParams struct {
@@ -65,6 +66,10 @@ type ApprovingSessionLiveParams struct {
 // so a session gone here is a recovery or a sign-out that came first, and the
 // approval must make nothing. A plain read: the row lock above orders this
 // against every such change.
+//
+// And the session's epoch is the account's (see GetSession in sessions.sql):
+// a session written while such a change waited, or minted after it by a
+// request in flight across it, still exists but is stale, and approves nothing.
 func (q *Queries) ApprovingSessionLive(ctx context.Context, arg ApprovingSessionLiveParams) (bool, error) {
 	row := q.db.QueryRowContext(ctx, approvingSessionLive, arg.SessionID, arg.UserID)
 	var exists bool
@@ -375,19 +380,39 @@ func (q *Queries) DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrant
 	return items, nil
 }
 
-const deleteSessionsOfUser = `-- name: DeleteSessionsOfUser :execrows
-DELETE FROM sessions WHERE user_id = $1
+const endSessionsOfUser = `-- name: EndSessionsOfUser :one
+WITH bumped AS (
+    UPDATE users SET session_epoch = session_epoch + 1
+    WHERE users.id = $1
+      AND ($2::bigint IS NULL OR users.session_epoch = $2::bigint)
+    RETURNING users.id, users.session_epoch
+), ended AS (
+    DELETE FROM sessions s USING bumped WHERE s.user_id = bumped.id RETURNING s.id
+)
+SELECT bumped.session_epoch FROM bumped
 `
 
-// Every session of one person, in the transaction that ends their connections
-// (sign out everywhere with the box ticked; a suspected cloned key; the first
-// second factor).
-func (q *Queries) DeleteSessionsOfUser(ctx context.Context, userID uuid.NullUUID) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteSessionsOfUser, userID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+type EndSessionsOfUserParams struct {
+	UserID    uuid.UUID     `json:"user_id"`
+	FromEpoch sql.NullInt64 `json:"from_epoch"`
+}
+
+// Ends every session of one person, in the transaction that ends their
+// connections (sign out everywhere with the box ticked; a suspected cloned key;
+// the first second factor): adds one to the account's security epoch and
+// deletes the session rows, so a session minted afterwards by a request that
+// was already in flight is dead too (see GetSession in sessions.sql).
+//
+// from_epoch, when given, is the epoch of the session asking (the first second
+// factor, whose caller is handed a new session under the new epoch): the
+// account changes only while it still has that epoch. Returns the new epoch;
+// no row when from_epoch is stale (a recovery came first: the asking session
+// is itself ended) or the account does not exist.
+func (q *Queries) EndSessionsOfUser(ctx context.Context, arg EndSessionsOfUserParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, endSessionsOfUser, arg.UserID, arg.FromEpoch)
+	var session_epoch int64
+	err := row.Scan(&session_epoch)
+	return session_epoch, err
 }
 
 const evictUnusedClients = `-- name: EvictUnusedClients :execrows

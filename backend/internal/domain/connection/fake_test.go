@@ -83,9 +83,11 @@ type fakeUser struct {
 	service  bool
 	name     string
 	email    string
-	// sessionsEnded: every session of the person was ended
-	// (DeleteSessionsForUser, or a test standing in for a recovery).
+	// sessionsEnded: every session of the person was ended (EndSessions, or a
+	// test standing in for a recovery).
 	sessionsEnded bool
+	// epoch is the account's security epoch, which EndSessions adds one to.
+	epoch int64
 }
 
 func newFake(now time.Time) *fake {
@@ -365,14 +367,17 @@ func (f *fake) SessionLive(_ context.Context, _ string, userID uuid.UUID) (bool,
 	return u != nil && !u.sessionsEnded, nil
 }
 
-func (f *fake) DeleteSessionsForUser(_ context.Context, userID uuid.UUID) (int64, error) {
-	if err := f.enter("DeleteSessionsForUser"); err != nil {
-		return 0, err
+func (f *fake) EndSessions(_ context.Context, userID uuid.UUID, from *int64) (int64, bool, error) {
+	if err := f.enter("EndSessions"); err != nil {
+		return 0, false, err
 	}
-	if u := f.s.users[userID]; u != nil {
-		u.sessionsEnded = true
+	u := f.s.users[userID]
+	if u == nil || (from != nil && *from != u.epoch) {
+		return 0, false, nil
 	}
-	return 1, nil
+	u.sessionsEnded = true
+	u.epoch++
+	return u.epoch, true, nil
 }
 
 func (f *fake) deleteWhere(match func(*fakeGrant) bool) []DeletedGrant {

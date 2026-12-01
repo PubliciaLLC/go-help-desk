@@ -226,6 +226,12 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
+	// The session the request came with was ended (a recovery of the account)
+	// while the request was in flight: what the next request from it is told.
+	if errors.Is(err, errSessionEnded) || errors.Is(err, user.ErrSessionStale) {
+		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again.")
+		return
+	}
 	// 409: the account's nature refuses the change, whoever asks. A service
 	// account (an OAuth client's identity) has no password, no second factor
 	// and no admin role, ever (#420).

@@ -90,6 +90,13 @@ WITH gone AS (
       AND sessions.id <> sqlc.arg(keep_session)::text
       AND EXISTS (SELECT 1 FROM gone)
     RETURNING sessions.id
+), bumped AS (
+    -- The account's security epoch, with the connections: a session a request
+    -- in flight mints after this commits is dead on arrival (see users.sql,
+    -- the session_epoch column). The owner's own removal keeps it.
+    UPDATE users SET session_epoch = session_epoch + 1
+    WHERE users.id = $2 AND sqlc.arg(end_connections)::bool AND EXISTS (SELECT 1 FROM gone)
+    RETURNING users.id
 ), connections AS (
     DELETE FROM oauth_grants g
     WHERE g.user_id = $2 AND sqlc.arg(end_connections)::bool AND EXISTS (SELECT 1 FROM gone)

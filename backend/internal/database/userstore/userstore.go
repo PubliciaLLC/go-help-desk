@@ -678,25 +678,37 @@ func (s *Store) EmailIsTaken(ctx context.Context, email string) (bool, error) {
 // true the account's MCP connections go in the same statement, with the
 // connections_revoked entry in the same transaction (the owner is the actor);
 // when false nothing of them is touched.
-func (s *Store) SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, disconnectApps bool) error {
+func (s *Store) SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, from user.PasswordProof, disconnectApps bool) (int64, error) {
 	sweep := s.sweepConnections(ctx, id)
 	if !disconnectApps {
 		sweep = func(*dbgen.Queries) (int64, error) { return 0, nil } // the box was not ticked: leave them
 	}
+	var epoch int64
 	applied, _, err := s.lifecycleWrite(ctx, id, &id, user.ConnReasonOwnerPassword,
 		func(q *dbgen.Queries) (int64, int64, error) {
 			row, err := q.SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{
 				ID: id, PasswordHash: hash, DisconnectApps: disconnectApps,
+				VerifiedHash: from.VerifiedHash, SessionEpoch: from.SessionEpoch,
 			})
+			epoch = row.SessionEpoch
 			return 0, row.ConnectionsRevoked, err
 		}, nil, sweep)
 	if err != nil {
-		return fmt.Errorf("setting password: %w", inertViolation(err))
+		return 0, fmt.Errorf("setting password: %w", inertViolation(err))
 	}
-	if !applied {
-		return fmt.Errorf("%w: user %s", ErrNotFound, id)
+	if applied {
+		return epoch, nil
 	}
-	return nil
+	// No row: say which of the three it was. Only the answer depends on this
+	// read; the statement's own WHERE is what refused.
+	u, err := s.GetByID(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if u.PasswordHash != from.VerifiedHash {
+		return 0, user.ErrCurrentPasswordChanged
+	}
+	return 0, user.ErrSessionStale
 }
 
 // RehashPassword swaps oldHash for newHash only while oldHash is still stored,
@@ -929,6 +941,8 @@ func fromRow(r dbgen.User) user.User {
 		EmailNotifySLA:      r.EmailNotifySla,
 
 		Theme: user.Theme(r.Theme),
+
+		SessionEpoch: r.SessionEpoch,
 	}
 }
 
