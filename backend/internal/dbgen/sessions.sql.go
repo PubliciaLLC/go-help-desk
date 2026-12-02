@@ -59,11 +59,12 @@ func (q *Queries) DeleteStaleSAMLHandovers(ctx context.Context) error {
 }
 
 const getSession = `-- name: GetSession :one
-SELECT s.id, s.user_id, s.data, s.expires_at, s.created_at, s.updated_at, u.role AS user_role FROM sessions s
+SELECT s.id, s.user_id, s.data, s.expires_at, s.created_at, s.updated_at, s.account_epoch, u.role AS user_role FROM sessions s
 LEFT JOIN users u ON u.id = s.user_id
 WHERE s.id = $1
   AND s.expires_at > clock_timestamp()
-  AND (s.user_id IS NULL OR (u.disabled = FALSE AND u.deleted_at IS NULL AND u.service_account = FALSE))
+  AND (s.user_id IS NULL OR (u.disabled = FALSE AND u.deleted_at IS NULL AND u.service_account = FALSE
+                             AND s.account_epoch = u.session_epoch))
 `
 
 type GetSessionRow struct {
@@ -105,6 +106,15 @@ type GetSessionRow struct {
 // Disabling and deleting were never vulnerable to this, because the join
 // below already drops those rows on every request. Role was the one piece of
 // authority left being carried rather than looked up.
+//
+// The epoch is the same idea for everything else a recovery ends. A change
+// that ends the account's sessions deletes only the rows that exist when its
+// delete runs; a row written while it waited for the account, or minted after
+// it by a request authenticated before it, escapes the delete. Every such
+// change adds one to users.session_epoch in its own statement, and a session
+// carries the epoch it was minted under, so those rows do not load: a stale
+// session is exactly a missing one. One more column compared in a join this
+// read already makes.
 func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, error) {
 	row := q.db.QueryRowContext(ctx, getSession, id)
 	var i GetSessionRow
@@ -115,6 +125,7 @@ func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, err
 		&i.Session.ExpiresAt,
 		&i.Session.CreatedAt,
 		&i.Session.UpdatedAt,
+		&i.Session.AccountEpoch,
 		&i.UserRole,
 	)
 	return i, err
@@ -137,13 +148,14 @@ func (q *Queries) SpendSAMLHandover(ctx context.Context, tokenHash []byte) (int6
 }
 
 const upsertSession = `-- name: UpsertSession :exec
-INSERT INTO sessions (id, user_id, data, expires_at)
-VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4::int))
+INSERT INTO sessions (id, user_id, data, expires_at, account_epoch)
+VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4::int), $5)
 ON CONFLICT (id) DO UPDATE
-SET user_id    = EXCLUDED.user_id,
-    data       = EXCLUDED.data,
-    expires_at = EXCLUDED.expires_at,
-    updated_at = now()
+SET user_id       = EXCLUDED.user_id,
+    data          = EXCLUDED.data,
+    expires_at    = EXCLUDED.expires_at,
+    account_epoch = EXCLUDED.account_epoch,
+    updated_at    = now()
 `
 
 type UpsertSessionParams struct {
@@ -151,6 +163,7 @@ type UpsertSessionParams struct {
 	UserID          uuid.NullUUID `json:"user_id"`
 	Data            []byte        `json:"data"`
 	LifetimeSeconds int32         `json:"lifetime_seconds"`
+	AccountEpoch    int64         `json:"account_epoch"`
 }
 
 // The lifetime is a duration in seconds, not a timestamp, so that expires_at is
@@ -174,12 +187,17 @@ type UpsertSessionParams struct {
 // how old the transaction is. The read and the sweep below use it for the same
 // reason inverted: a frozen, earlier now() would keep an expired session
 // loading.
+//
+// account_epoch is the account's security epoch the session was minted under
+// (see GetSession): read with the credential at sign-in, copied from the
+// session being replaced on every re-mint, never read from the account here.
 func (q *Queries) UpsertSession(ctx context.Context, arg UpsertSessionParams) error {
 	_, err := q.db.ExecContext(ctx, upsertSession,
 		arg.ID,
 		arg.UserID,
 		arg.Data,
 		arg.LifetimeSeconds,
+		arg.AccountEpoch,
 	)
 	return err
 }

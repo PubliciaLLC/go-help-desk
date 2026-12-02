@@ -91,11 +91,16 @@ func TestServiceUser_WritesThatGiveAWayInAreRefused(t *testing.T) {
 		name string
 		do   func(store *userstore.Store, u user.User) error
 	}{
-		{"admin set password", func(st *userstore.Store, u user.User) error { return st.AdminSetPassword(ctx, u.ID, "$2a$10$x") }},
-		{"set password hash", func(st *userstore.Store, u user.User) error { return st.SetPasswordHash(ctx, u.ID, "$2a$10$x") }},
+		{"admin set password", func(st *userstore.Store, u user.User) error {
+			return st.AdminSetPassword(ctx, u.ID, "$2a$10$x", nil, false)
+		}},
+		{"set password hash", func(st *userstore.Store, u user.User) error {
+			_, err := st.SetPasswordHash(ctx, u.ID, "$2a$10$x", proofOf(u), false)
+			return err
+		}},
 		{"set MFA", func(st *userstore.Store, u user.User) error { return st.SetMFA(ctx, u.ID, "SECRET", true) }},
 		{"first MFA", func(st *userstore.Store, u user.User) error {
-			_, err := st.SetFirstMFA(ctx, u.ID, "SECRET")
+			_, err := st.SetSessionMFA(ctx, u.ID, "SECRET", u.SessionEpoch, false)
 			return err
 		}},
 		{"promote to admin", func(st *userstore.Store, u user.User) error {

@@ -54,7 +54,22 @@ var specExcludedRoutes = map[string]string{}
 // specOnlyRoutes are operations the spec describes that this router does not
 // serve because they are mounted elsewhere (cmd/server's ServeMux), each with
 // the reason. A stale entry fails the test.
-var specOnlyRoutes = map[string]string{}
+var specOnlyRoutes = map[string]string{
+	"GET /.well-known/oauth-protected-resource":         specOAuthRoot,
+	"GET /.well-known/oauth-protected-resource/mcp":     specOAuthRoot,
+	"GET /.well-known/oauth-protected-resource/mcp/sse": specOAuthRoot,
+	"GET /.well-known/oauth-authorization-server":       specOAuthRoot,
+	"POST /oauth/register":                              specOAuthRoot,
+	"GET /oauth/authorize":                              specOAuthRoot,
+	"POST /oauth/token":                                 specOAuthRoot,
+	"POST /oauth/revoke":                                specOAuthRoot,
+}
+
+// specOAuthRoot is why the MCP connection endpoints are specOnlyRoutes: they are
+// served by OAuthHandler on the root mux (NewRootMux), beside /api and /mcp, and
+// answer in the RFC 6749 error shape. TestOAuthHandler_RoutesAreTheSpec holds the two
+// lists to each other.
+const specOAuthRoot = "served by OAuthHandler on the root mux, outside /api"
 
 var specMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
@@ -352,6 +367,36 @@ func TestOpenAPISpec_CoversEveryRoute(t *testing.T) {
 	}
 }
 
+// The endpoints the spec documents outside /api are the ones OAuthHandler serves,
+// no more and no fewer: specOnlyRoutes would otherwise let the spec describe a
+// route that does not exist. The /mcp/ form of the protected resource metadata
+// is the same document as /mcp's, which a path of the spec (no trailing slash)
+// cannot spell, so both walk to one key.
+func TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes(t *testing.T) {
+	r, ok := routeOnlyServer(nil).OAuthHandler().(chi.Routes)
+	if !ok {
+		t.Fatal("OAuthHandler is no longer a chi router: walk what it serves some other way")
+	}
+	served := map[string]bool{}
+	err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		served[method+" "+canonicalPath(route)] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := range specOnlyRoutes {
+		if !served[k] {
+			t.Errorf("specOnlyRoutes lists %s, which OAuthHandler does not serve", k)
+		}
+	}
+	for k := range served {
+		if _, ok := specOnlyRoutes[k]; !ok {
+			t.Errorf("OAuthHandler serves %s and the spec does not document it: add the operation and a specOnlyRoutes entry", k)
+		}
+	}
+}
+
 func TestDiffRoutes(t *testing.T) {
 	router := map[string]string{
 		"GET /api/v1/a":                    "handleA",
@@ -430,7 +475,7 @@ var (
 	opIDPattern = regexp.MustCompile(`^[a-z][A-Za-z0-9]*$`)
 	// A segment may carry one file extension (manifest.webmanifest, #708); not
 	// a bare dot, so "." and ".." are still not paths.
-	pathPattern    = regexp.MustCompile(`^/(?:[a-z0-9-]+(?:\.[a-z0-9]+)?|\{[A-Za-z][A-Za-z0-9]*\})(?:/(?:[a-z0-9-]+(?:\.[a-z0-9]+)?|\{[A-Za-z][A-Za-z0-9]*\}))*$`)
+	pathPattern    = regexp.MustCompile(`^/(?:\.?[a-z0-9-]+(?:\.[a-z0-9]+)?|\{[A-Za-z][A-Za-z0-9]*\})(?:/(?:\.?[a-z0-9-]+(?:\.[a-z0-9]+)?|\{[A-Za-z][A-Za-z0-9]*\}))*$`)
 	statusPattern  = regexp.MustCompile(`^[1-5][0-9][0-9]$`)
 	templateParams = regexp.MustCompile(`\{([^}]+)\}`)
 	pathItemKeys   = []string{"summary", "description", "parameters"}
@@ -1640,6 +1685,10 @@ func TestOpenAPISpec_JSONBodiesListTheDecodersRefusals(t *testing.T) {
 		// application/json alone) would be wrong here. Its 413 and 415 are
 		// written inline and say so (H, review; R).
 		"POST /api/v1/auth/oauth/token": true,
+		// The root OAuth endpoints answer in RFC 6749 and 7591's shape, not the house
+		// envelope: register says 400 invalid_client_metadata for a body that is too
+		// large and for one that is not JSON, and documents that inline.
+		"POST /oauth/register": true,
 	}
 	checked := 0
 	for key, o := range doc.ops {
@@ -1665,14 +1714,15 @@ func TestOpenAPISpec_JSONBodiesListTheDecodersRefusals(t *testing.T) {
 	}
 }
 
-// A request body is required on every operation but the three that read an
+// A request body is required on every operation but the four that read an
 // empty body as {} (decodeOptionalJSON): there, and only there, it is optional.
-func TestOpenAPISpec_RequestBodyIsRequiredExceptOnThreeRoutes(t *testing.T) {
+func TestOpenAPISpec_RequestBodyIsRequiredExceptOnFourRoutes(t *testing.T) {
 	doc := loadSpec(t)
 	optional := map[string]bool{
 		"PATCH /api/v1/tickets/{id}":        true,
 		"POST /api/v1/tickets/{id}/resolve": true,
 		"POST /api/v1/guest/resend":         true,
+		"POST /api/v1/me/sessions/revoke":   true, // its "Also disconnect connected apps" box
 	}
 	for key, o := range doc.ops {
 		body, ok := o.op["requestBody"].(map[string]any)

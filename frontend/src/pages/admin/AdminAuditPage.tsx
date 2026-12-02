@@ -16,6 +16,7 @@ import { DOOR_LABELS } from '@/lib/auditDoors'
 import { parseAuditSearch } from '@/lib/auditSearch'
 import { followEntryLabel, isFollowAction } from '@/lib/followAudit'
 import { isReplyAction, replyActionLabel } from '@/lib/replyAudit'
+import { connectionAuditLine, isConnectionEntity } from '@/lib/connectionAudit'
 import { CUSTOM_FIELD_CHANGED, changedFieldName } from '@/lib/customFieldAudit'
 import { EyeOffIcon } from 'lucide-react'
 import { AUDIT_VIAS } from '@/api/types'
@@ -35,7 +36,7 @@ const DATE_RANGE_REFUSALS = ['date_range_too_long', 'invalid_date_range']
 // own comment: "ticket", "user", "group", etc.) — a starting set, not an
 // enum the server enforces. The filter still accepts any string typed
 // directly; this is only what the dropdown offers.
-const ENTITY_TYPES = ['ticket', 'user', 'group', 'sla_policy', 'category', 'custom_field', 'oauth_client', 'webhook']
+const ENTITY_TYPES = ['ticket', 'user', 'group', 'sla_policy', 'category', 'custom_field', 'oauth_client', 'webhook', 'oauth_grant', 'oauth_connections']
 
 function labelFor(action: string): string {
   return action.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
@@ -372,6 +373,9 @@ export function AdminAuditPage() {
                         {e.action === CUSTOM_FIELD_CHANGED && <ChangedFieldName before={e.before} after={e.after} />}
                         {(e.entity_type === 'oauth_client' || e.entity_type === 'webhook') && (
                           <CredentialAuditContext entityType={e.entity_type} before={e.before} after={e.after} />
+                        )}
+                        {isConnectionEntity(e.entity_type, e.action) && (
+                          <p className="mt-0.5 text-fg-muted wrap-anywhere">{connectionAuditLine(e.entity_type, e.action, e.before, e.after)}</p>
                         )}
                         {/* A follow entry's diff only repeats what its label says. */}
                         {!isFollowAction(e.action) && !isReplyAction(e.action) && <AuditDiff before={e.before} after={e.after} names={e.names} />}

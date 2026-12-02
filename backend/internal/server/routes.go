@@ -168,6 +168,30 @@ func (s *Server) ticketRouter() *chi.Mux {
 	return r
 }
 
+// connectRouter is the consent page's three routes, mounted at /api/v1/connect
+// . The handle is in the body of each, never in a path.
+//
+// Request and deny are public in the router's terms: an error request is read,
+// and a request cancelled, by whoever holds the browser's binding cookie, with
+// no sign-in. Their handlers refuse a key or an OAuth client themselves (a
+// middleware that refused a machine and let an absent actor through would be the
+// only one of its kind), and a pending request is shown to a full session only.
+// Approve makes a credential that outlives the session, so it is session-only
+// and asks for a fresh proof, like every route that does.
+func (s *Server) connectRouter() *chi.Mux {
+	r := chi.NewRouter()
+	r.Post("/request", s.handleConnectRequest)
+	r.Post("/deny", s.handleConnectDeny)
+	r.With(
+		authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser),
+		authmw.DenyMachineCredentials,
+		authmw.RequireMFA,
+		authmw.RequirePasswordCurrent,
+		authmw.RequireRecentAuth(time.Now),
+	).Post("/approve", s.handleConnectApprove)
+	return r
+}
+
 func (s *Server) adminRouter() *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(authmw.RequireRole(user.RoleAdmin))
@@ -203,7 +227,18 @@ func (s *Server) adminRouter() *chi.Mux {
 		// integration's business, so it is session only like the delete.
 		r.With(authmw.DenyMachineCredentials).Get("/{id}/passkeys", s.handleAdminListPasskeys)
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/passkeys/{credId}", s.handleAdminDeletePasskey)
+		// A person's connected apps. Session only, like the org-wide view
+		// below; the deletes end credentials, so they ask for a fresh proof.
+		r.With(authmw.DenyMachineCredentials).Get("/{id}/connections", s.handleListUserConnections)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/connections", s.handleDeleteUserConnections)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/connections/{grantId}", s.handleDeleteUserConnection)
 	})
+
+	// Every MCP connection there is. Session only: a key that could list them
+	// would map who has connected what, and one that could end them could end
+	// connections its own operator relies on. The deletes ask for a fresh proof.
+	r.With(authmw.DenyMachineCredentials).Get("/connections", s.handleListAllConnections)
+	r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/connections", s.handleDeleteAllConnections)
 
 	// The admin-wide audit view (#129). Administrators only (Erik, 2026-11-03):
 	// staff read the history of a ticket they can see, not the whole log. It
@@ -566,6 +601,13 @@ func (s *Server) meRouter() *chi.Mux {
 		r.Use(authmw.RequireMFA)
 		r.Get("/api-keys", s.handleListMyAPIKeys)
 		r.Delete("/api-keys/{id}", s.handleDeleteMyAPIKey)
+		// Connected apps: the person's own MCP connections. Session only for
+		// the reason the keys above are: an integration that could end connections
+		// could end the one it is running as. Not behind the switch: disconnecting
+		// works while connections are off.
+		r.Get("/connections", s.handleListMyConnections)
+		r.Delete("/connections", s.handleDeleteMyConnections)
+		r.Delete("/connections/{id}", s.handleDeleteMyConnection)
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff)).Get("/api-keys/scopes", s.handleListMyAPIKeyScopes)
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff), authmw.RequireRecentAuth(time.Now)).
 			Post("/api-keys", s.handleCreateMyAPIKey)

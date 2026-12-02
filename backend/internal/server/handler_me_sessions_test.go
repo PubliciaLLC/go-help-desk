@@ -69,31 +69,40 @@ func TestRevokeMySessions_KeysAreUntouched(t *testing.T) {
 	require.Equal(t, 1, n)
 }
 
-func TestRevokeMySessions_TakesNoBody(t *testing.T) {
+// The body is optional (the "Also disconnect connected apps" box): the
+// SPA sends none, and axios drops the Content-Type with it, so an empty body is
+// as it always was. A body is held to the rules of every other JSON route.
+func TestRevokeMySessions_TakesAnOptionalBody(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	sd := auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true}
-	// The SPA sends nothing and axios drops the Content-Type. A handler that
-	// called decodeJSON would answer 415 or 400 here.
-	for name, mk := range map[string]func() *http.Request{
-		"no body, no content type": func() *http.Request { return httptest.NewRequest(http.MethodPost, revokePath, nil) },
-		"a body of another type": func() *http.Request {
+	for name, tc := range map[string]struct {
+		mk   func() *http.Request
+		want int
+	}{
+		"no body, no content type": {func() *http.Request { return httptest.NewRequest(http.MethodPost, revokePath, nil) }, http.StatusNoContent},
+		"a JSON body with the box": {func() *http.Request {
+			r := httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader(`{"disconnect_apps":false}`))
+			r.Header.Set("Content-Type", "application/json")
+			return r
+		}, http.StatusNoContent},
+		"a body of another type": {func() *http.Request {
 			r := httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader("x=1"))
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			return r
-		},
-		"a JSON body nobody reads": func() *http.Request {
+		}, http.StatusUnsupportedMediaType},
+		"a member nobody reads": {func() *http.Request {
 			r := httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader(`{"anything":true}`))
 			r.Header.Set("Content-Type", "application/json")
 			return r
-		},
+		}, http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
-			req := mk()
+			req := tc.mk()
 			req.Header.Set("Cookie", h.sessionCookieFor(t, sd))
 			rr := httptest.NewRecorder()
 			h.srv.ServeHTTP(rr, req)
-			require.Equal(t, http.StatusNoContent, rr.Code, "body: %s", rr.Body.String())
+			require.Equal(t, tc.want, rr.Code, "body: %s", rr.Body.String())
 		})
 	}
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/tag"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 )
@@ -96,8 +97,9 @@ func decodeJSONOr(w http.ResponseWriter, r *http.Request, dst any, typeMsg strin
 }
 
 // decodeOptionalJSON is decodeJSON for the routes where no body means {}:
-// PATCH /tickets/{id}, POST /tickets/{id}/resolve and POST /guest/resend, and
-// only those three. An empty body (or white space alone, whatever its
+// PATCH /tickets/{id}, POST /tickets/{id}/resolve, POST /guest/resend and
+// POST /me/sessions/revoke (its "Also disconnect connected apps" box), and
+// only those four. An empty body (or white space alone, whatever its
 // Content-Type) returns true and leaves dst untouched; a body is held to every
 // rule above.
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -223,6 +225,12 @@ func handleError(w http.ResponseWriter, err error) {
 	// domain method returning the bare sentinel fell through to 500.
 	if errors.Is(err, userstore.ErrNotFound) || errors.Is(err, user.ErrNotFound) || errors.Is(err, ticketstore.ErrNotFound) || errors.Is(err, cannedresponse.ErrNotFound) || errors.Is(err, tag.ErrNotFound) || errors.Is(err, ticket.ErrStatusNotFound) || errors.Is(err, group.ErrNotFound) || errors.Is(err, auth.ErrNotFound) || errors.Is(err, plugin.ErrNotFound) || errors.Is(err, category.ErrNotFound) || errors.Is(err, customfield.ErrNotFound) || errors.Is(err, sla.ErrNotFound) {
 		Error(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	// The session the request came with was ended (a recovery of the account)
+	// while the request was in flight: what the next request from it is told.
+	if errors.Is(err, errSessionEnded) || errors.Is(err, user.ErrSessionStale) || errors.Is(err, webauthn.ErrSessionStale) {
+		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again.")
 		return
 	}
 	// 409: the account's nature refuses the change, whoever asks. A service

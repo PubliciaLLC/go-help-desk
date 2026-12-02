@@ -40,7 +40,7 @@ import (
 //   - a key under /tickets/{id} answers 404:not_found to a caller who cannot open
 //     the ticket (staff out of scope, in the run that enforces scope);
 //   - an Exception that holds in the run adds its class to what is allowed
-//     (never replaces it), and a 5xx or a class the contract does not know is a
+//     (never replaces it), and a 5xx or a class the judge does not know is a
 //     failure whatever the cell says.
 //
 // A persona's cells are read where the route reads a credential: a route of class
@@ -111,7 +111,7 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 	say := func(format string, args ...any) { bad = append(bad, fmt.Sprintf(format, args...)) }
 
 	if strings.HasSuffix(class, "?") {
-		return []string{"the class " + class + " is not one the contract has"}, nil
+		return []string{"the class " + class + " is not one the judge knows"}, nil
 	}
 	if class == "5xx" {
 		return []string{"the answer is a 5xx"}, nil
@@ -148,10 +148,11 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 	}
 
 	// A credential that was deleted (a disabled or demoted owner's key) is no
-	// credential: 401 on every route that reads one.
-	if (c.Kind == "disabled_key" || c.Kind == "demoted_key") && routeClass != "public" {
+	// credential: 401 on every route that reads one. A connection token is none
+	// either on REST: no authenticator there accepts it, in any profile.
+	if parityNoRESTCredential(c) && routeClass != "public" {
 		if !leak401(class) {
-			say("%s is a dead key and was answered %s, not 401", c.ID, class)
+			say("%s has no credential REST accepts and was answered %s, not 401", c.ID, class)
 		}
 		return bad, nil
 	}
@@ -537,10 +538,20 @@ func leakLive(t *testing.T) *parityRecord { return parityRestRecord(t) }
 // parityKnownDisagreements: the test fails on one that is needed after all.
 // Keyed by the Exception's spelling (leakExceptionName).
 var parityUnexercised = map[string]string{
-	"GET /api/v1/tickets#?scope=assigned_to_me | list.queues | cc | 2xx":                                     leakNoCC,
-	"GET /api/v1/categories/{id}/types/{typeId}/items | catalogue.items | cc | 2xx | users_show_items=false": leakNoCC,
-	"POST /api/v1/auth/signup | auth.sign_up | cc | 403:signup_disabled | self_signup_enabled=false":         leakNoCC,
+	"GET /api/v1/tickets#?scope=assigned_to_me | list.queues | cc | 2xx":                                           leakNoCC,
+	"GET /api/v1/categories/{id}/types/{typeId}/items | catalogue.items | cc | 2xx | users_show_items=false":       leakNoCC,
+	"POST /api/v1/auth/signup | auth.sign_up | cc | 403:signup_disabled | self_signup_enabled=false":               leakNoCC,
+	"POST /api/v1/connect/approve | mcp.connect | cc | 403:reauth_required | mcp_connections_enabled=false":        leakNoCC,
+	"POST /api/v1/connect/approve | mcp.connect | requester | 403:reauth_required | mcp_connections_enabled=false": leakOnlyAdminStale,
+	"POST /api/v1/connect/approve | mcp.connect | staff | 403:reauth_required | mcp_connections_enabled=false":     leakOnlyAdminStale,
 }
+
+// leakOnlyAdminStale is why a step-up Exception of a session that is not an
+// administrator's is not exercised: the matrix's one stale session is
+// admin_stale. A stale requester's or staff member's session is refused by the
+// same middleware (RequireRecentAuth) the same way; TestConsent_StaleProofAsks
+// sends one.
+const leakOnlyAdminStale = "the matrix's only stale session is the administrator's (admin_stale)"
 
 // leakNoCC is the reason the two Exceptions of the CC column are not exercised: CC
 // is a column of the table and no caller (DESIGN H5.3: "CC (planned)", #696). They
@@ -851,7 +862,7 @@ func TestParityMatrix_NoCanaryInForbiddenBody(t *testing.T) {
 // leakListClass is which rules a caller's bodies are held to: the guest's (a
 // guest and a caller with no credential, who meet the guest form and the guest's
 // ticket) or the requester's (a session of a requester, an OAuth client whose
-// service user has the user role, and H6's req_oauth). The staff and
+// service user has the user role, and the requester connection tokens, req_oauth/read and req_oauth/write). The staff and
 // administrators' bodies have no allow-list: they are held by the cells and the
 // canaries.
 func leakListClass(c parityCaller) string {
@@ -877,9 +888,10 @@ var leakFieldValueKeys = map[string]bool{"field_def_id": true, "field_name": tru
 // (reauth_methods, reauth_sso, needs_backup_factor: handler_me.go:134-137, and
 // stripped for a machine credential at :56-58), and the two settings every
 // signed-in caller reads. Not the staff's: what their email switches amount to,
-// whether they may make a key, SLA tracking.
+// whether they may make a key, SLA tracking. And the two a session is told of MCP
+// connections: whether they are on and the address to give an assistant.
 var leakMeRequesterKeys = map[string]bool{
-	"attachment_max_bytes": true, "can_choose_item": true, "can_use_available_queue": true, "created_at": true,
+	"attachment_max_bytes": true, "can_choose_item": true, "connections_enabled": true, "mcp_url": true, "can_use_available_queue": true, "created_at": true,
 	"disabled": true, "display_name": true, "email": true, "email_notify_activity": true, "email_notify_assigned": true,
 	"email_notify_group": true, "email_notify_sla": true, "id": true, "mfa_enabled": true, "must_change_password": true,
 	"needs_backup_factor": true, "reauth_methods": true, "reauth_sso": true, "role": true, "service_account": true,
@@ -995,7 +1007,7 @@ func leakIsJSON(r leakResult) bool {
 
 // TestParityMatrix_KeyAllowLists holds every 2xx body of a guest, a caller with no
 // credential and a requester (a session, an OAuth client of the user role, and
-// H6's req_oauth when it joins the callers) to the lists of what they may be
+// the requester connection tokens) to the lists of what they may be
 // shown: scanBody's (a ticket, a reply, an attachment: requesterRules and
 // guestRules, requester_fields_enforced_test.go) and the field-value and /me
 // lists above.

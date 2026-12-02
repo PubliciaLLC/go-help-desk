@@ -55,6 +55,16 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/auth/oauth/token":              {AuthOAuthToken},
 	"POST /api/v1/auth/oauth/token#wrong_secret": {AuthOAuthToken},
 
+	// ---- MCP connections: the consent page, and the administrator's view
+	"POST /api/v1/connect/request":                          {MCPConnectRequest},
+	"POST /api/v1/connect/deny":                             {MCPConnectRequest},
+	"POST /api/v1/connect/approve":                          {MCPConnect},
+	"GET /api/v1/admin/connections":                         {AdminConnections},
+	"DELETE /api/v1/admin/connections":                      {AdminConnections},
+	"GET /api/v1/admin/users/{id}/connections":              {AdminConnections},
+	"DELETE /api/v1/admin/users/{id}/connections":           {AdminConnections},
+	"DELETE /api/v1/admin/users/{id}/connections/{grantId}": {AdminConnections},
+
 	// ---- The guest form and the guest link
 	"POST /api/v1/guest/tickets":             {TicketCreate, TicketCreateType, TicketCreateItem, TicketCreatePriority, FieldsValuesAtCreate},
 	"POST /api/v1/guest/tickets#priority":    {TicketCreatePriority},
@@ -90,6 +100,9 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/me/sessions/revoke":          {AccountSessionsRevoke},
 	"PATCH /api/v1/me/appearance":              {AccountAppearance},
 	"PATCH /api/v1/me/email-preferences":       {AccountEmailPreferences},
+	"GET /api/v1/me/connections":               {AccountConnections},
+	"DELETE /api/v1/me/connections":            {AccountConnections},
+	"DELETE /api/v1/me/connections/{id}":       {AccountConnections},
 
 	// ---- Reference data and lists every signed-in caller reads
 	"GET /api/v1/categories":                           {CatalogueCategories, CatalogueArchived},
@@ -489,6 +502,8 @@ var Profiles = []Profile{
 		"the mask covers the admin log only: a requester's name is in the ticket's audit and history (the one value at which the ticket feeds name a requester)"},
 	{"audit_mask_ticket_log", map[string]string{"audit_mask_requester_names": `"ticket_log"`},
 		"the mask covers the ticket's own logs only: a requester's name is in the admin log"},
+	{"connections_on", map[string]string{"mcp_connections_enabled": "true"},
+		"people may connect AI assistants with their own account (absent is off, and setup writes it on): the consent page's routes answer, instead of 404 unavailable"},
 	{"signup_on", map[string]string{"self_signup_enabled": "true", "open_registration_enabled": "true"},
 		"POST /auth/signup takes a request for an account (it answers 403 signup_disabled otherwise), so the accepting path has rows"},
 }

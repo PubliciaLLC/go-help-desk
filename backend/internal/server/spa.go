@@ -75,8 +75,9 @@ func NewSPAHandler(fsys fs.FS, head func(context.Context) string, baseURL string
 }
 
 func (s *SPAHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Never serve the API or MCP paths from the SPA handler.
-	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/mcp/") {
+	// Never serve the API, MCP or OAuth discovery paths from the SPA handler.
+	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/mcp/") ||
+		strings.HasPrefix(r.URL.Path, "/oauth/") || strings.HasPrefix(r.URL.Path, "/.well-known/") {
 		http.NotFound(w, r)
 		return
 	}

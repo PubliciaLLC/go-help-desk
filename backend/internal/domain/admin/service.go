@@ -531,6 +531,44 @@ func (s *Service) StaffCanCreateAPIKeys(ctx context.Context) bool {
 	return v
 }
 
+// MCPConnectionsEnabled returns whether people may connect AI assistants with
+// OAuth. Absent is off: an upgraded install has no row, and a feature that
+// hands out credentials must not start by itself. A row that is damaged or
+// cannot be read is off too. This is the setting alone; the server also needs a
+// usable BASE_URL and MCP itself on (Server.connectionsEffective).
+func (s *Service) MCPConnectionsEnabled(ctx context.Context) bool {
+	v, _ := s.ReadMCPConnectionsEnabled(ctx)
+	return v
+}
+
+// ReadMCPConnectionsEnabled is MCPConnectionsEnabled that says when it could not
+// read: absent is off with no error, and a read that fails or a value that is not
+// a boolean is off with the error. The /mcp path uses it, because there a
+// fault must be answered as a fault and not as "off".
+func (s *Service) ReadMCPConnectionsEnabled(ctx context.Context) (bool, error) {
+	v, err := s.GetBool(ctx, KeyMCPConnectionsEnabled)
+	if errors.Is(err, ErrSettingNotFound) {
+		return false, nil
+	}
+	return v, err
+}
+
+// MCPConnectionRedirectHosts returns the stored allow-list of places an
+// assistant may be sent back to, as the raw JSON written. present is false when
+// there is no row, which means no restriction. A read fault is an error and is
+// never reported as absent, so the caller can fail closed: an unreadable
+// restriction must not become no restriction.
+func (s *Service) MCPConnectionRedirectHosts(ctx context.Context) (raw []byte, present bool, err error) {
+	raw, err = s.store.Get(ctx, KeyMCPConnectionRedirectHosts)
+	if errors.Is(err, ErrSettingNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("reading %s: %w", KeyMCPConnectionRedirectHosts, err)
+	}
+	return raw, true, nil
+}
+
 // APIKeyMaxLifetimeYears is the longest a new API key may live, in years (1 to
 // 5), or APIKeyNoLimit (#450). Unset, unreadable or not one of those reads as
 // the default of 2: a damaged row must not quietly lift the cap.

@@ -317,6 +317,8 @@ var readsOfARequestBody = map[string]string{
 	"handler_logo.go:handleUploadLogo":               "multipart upload, never JSON; its own size cap",
 	"handler_site_icon.go:handleUploadSiteIcon":      "multipart upload, never JSON; its own size cap",
 	"handler_oauth_token.go:readTokenRequest":        "the token endpoint's form branch (RFC 6749 clients send a form): read under its own 64 KiB cap with its own 413; its JSON branch is decodeJSON",
+	"oauth_register.go:readRegistration":             "RFC 7591 registration: a JSON object read under its own 16 KiB cap, unknown members ignored as the RFC says (decodeJSON refuses them), errors in RFC 7591's shape, not the house envelope",
+	"oauth_token.go:readOAuthForm":                   "the OAuth token and revoke endpoints' form body (RFC 6749 clients send a form): application/x-www-form-urlencoded only, 64 KiB cap, errors in RFC 6749's shape; never JSON",
 	"handler_passkeys.go:capPasskeyBody":             "the WebAuthn library parses the body; capped at 64 KiB here, and no media type is checked (the origin guard stops a cross-site text/plain post)",
 }
 

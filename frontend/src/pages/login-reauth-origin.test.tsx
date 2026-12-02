@@ -94,7 +94,7 @@ describe('passkey_suspect', () => {
   it('says why every session ended, in fixed words', async () => {
     renderAt('?error=passkey_suspect')
     expect((await screen.findByRole('alert')).textContent).toBe(
-      "A passkey's signature counter did not advance, which can mean it has been copied. You have been signed out everywhere. Sign in another way, or ask an administrator to remove the key.",
+      "A passkey's signature counter did not advance, which can mean it has been copied. You have been signed out everywhere, and your connected apps were disconnected. Sign in another way, or ask an administrator to remove the key.",
     )
   })
 })

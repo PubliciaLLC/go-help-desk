@@ -94,7 +94,18 @@ test('an upgraded install is walked through the wizard once, at 320px', async ({
   await noHorizontalOverflow(page)
   await page.getByRole('button', { name: 'Skip' }).click()
 
-  // Step 4.
+  // Step 4: connections are off after an upgrade; tick it by keyboard.
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText('AI assistant connections')
+  const connections = page.getByLabel('Let people connect AI assistants with their own account')
+  await expect(connections).not.toBeChecked()
+  await expect(page.getByText('Off by default after an upgrade; people cannot connect assistants until you turn this on.')).toBeVisible()
+  await noHorizontalOverflow(page)
+  await connections.focus()
+  await page.keyboard.press('Space')
+  await expect(connections).toBeChecked()
+  await page.getByRole('button', { name: 'Next' }).click()
+
+  // Step 5.
   await expect(page.getByRole('heading', { level: 2 })).toHaveText('Reset window for old passwords')
   await expect(page.getByText('12 accounts are still on an old password.')).toBeVisible()
   await expect(page.getByText(/email is not set up/i)).toBeVisible()
@@ -104,6 +115,7 @@ test('an upgraded install is walked through the wizard once, at 320px', async ({
   await expect(page).toHaveURL(/\/dashboard$/)
   expect(patches).toEqual([
     { update_check_enabled: true },
+    { mcp_connections_enabled: true },
     { post_upgrade_130_seen: true },
   ])
 
@@ -117,11 +129,11 @@ test('with guest submission on, the guest uploads step fits at 320px and saves',
 
   await page.goto('/dashboard')
   await expect(page).toHaveURL(/\/after-upgrade$/)
-  await expect(page.getByText('Step 1 of 5')).toBeVisible()
-  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Skip' }).click()
+  await expect(page.getByText('Step 1 of 6')).toBeVisible()
+  for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'Skip' }).click()
 
   await expect(page.getByRole('heading', { level: 2 })).toHaveText('Guest file uploads')
-  await expect(page.getByText('Step 5 of 5')).toBeVisible()
+  await expect(page.getByText('Step 6 of 6')).toBeVisible()
   await noHorizontalOverflow(page)
 
   const box = page.getByLabel('Guests may attach files')
@@ -141,8 +153,8 @@ test('with guest submission on, the guest uploads step fits at 320px and saves',
 test('with guest submission off there is no guest step, and the wizard says why', async ({ page }) => {
   await mockUpgradedInstall(page, { guest_submission_enabled: false })
   await page.goto('/dashboard')
-  await expect(page.getByText('Step 1 of 4')).toBeVisible()
-  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Skip' }).click()
+  await expect(page.getByText('Step 1 of 5')).toBeVisible()
+  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Skip' }).click()
   await expect(page.getByText(/guest file uploads stay off/i)).toBeVisible()
   await noHorizontalOverflow(page)
 })

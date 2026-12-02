@@ -36,6 +36,10 @@ type FirstAdmin struct {
 	CategoryName string
 	// UpdateCheck is the answer to "Check weekly for new releases" (#170).
 	UpdateCheck bool
+	// MCPConnections is whether a fresh install starts with MCP connections on
+	//: the caller sets it when BASE_URL is one an assistant can be sent to.
+	// False leaves the switch off, which is also what no row means.
+	MCPConnections bool
 }
 
 // Store is the setup store.
@@ -48,7 +52,7 @@ type Store struct {
 // harness's one rolled-back transaction (see database.InTx).
 func New(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 
-// Run creates the first category (only if there is none), the two settings
+// Run creates the first category (only if there is none), the three settings
 // setup writes and the administrator, in one transaction. The advisory lock is
 // taken first, so a second request waits for the first to commit, finds a user
 // and gets ErrAlreadyConfigured. A failure writes nothing.
@@ -87,6 +91,9 @@ func (s *Store) Run(ctx context.Context, in FirstAdmin) error {
 			// The 1.3.0 question was asked on this screen, so the post-upgrade
 			// wizard must not ask it again.
 			admin.KeyPostUpgrade130Seen: true,
+			// On for a fresh install when BASE_URL allows it; an upgrade has no
+			// setup and no row, which reads as off.
+			admin.KeyMCPConnectionsEnabled: in.MCPConnections,
 		} {
 			if err := q.SetSetting(ctx, dbgen.SetSettingParams{Key: key, Value: []byte(strconv.FormatBool(v))}); err != nil {
 				return fmt.Errorf("writing setting %q: %w", key, err)

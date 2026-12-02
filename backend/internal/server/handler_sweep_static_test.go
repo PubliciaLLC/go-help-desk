@@ -87,7 +87,7 @@ var sweepAllowed = map[sweepFinding]string{
 // function that may call it. A helper that says whatever it was given is only as
 // safe as what it is given.
 var sweepCalledBy = map[string][]string{
-	"refusePaging":        {"writeListError", "handleListAdminAudit"},
+	"refusePaging":        {"writeListError", "handleListAdminAudit", "handleListAllConnections"},
 	"writeFilterError":    {"writeListError", "handleGetKPI"},
 	"requireUserIdentity": {"handleUpdateTicket", "handleResolveTicket", "handleReopenTicket", "handleCloseTicket", "handleAddLink"},
 }

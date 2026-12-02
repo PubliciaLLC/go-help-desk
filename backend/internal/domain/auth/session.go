@@ -79,6 +79,15 @@ type SessionData struct {
 	// holder is asked to confirm it is them.
 	ProvedAt time.Time
 
+	// Epoch is the account's security epoch this session was minted under:
+	// read with the credential at sign-in, and copied from the session being
+	// replaced on every re-mint, never read from the account again. A recovery
+	// adds one to the account's, and a session whose Epoch is not the
+	// account's does not load (the sessions table's account_epoch, which the
+	// session store keeps equal to this). Set by the server's session writers
+	// only; nothing else assigns it.
+	Epoch int64
+
 	// ReauthRequested is set on the pre-login session when an SSO sign-in was
 	// started as a re-authentication (GET /auth/oidc/login?reauth=1). The
 	// callback then requires the provider to say the person authenticated in

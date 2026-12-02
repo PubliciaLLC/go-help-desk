@@ -115,7 +115,7 @@ func TestSessionAuth_CopiesProvedAt(t *testing.T) {
 
 // The scheme prefixes and the machine-credential refusal are written once
 // (auth.go says so): a second copy is how the three middlewares that must agree
-// about what "named a credential" means stop agreeing (UXP-13).
+// about what "named a credential" means stop agreeing.
 func TestAuthMiddleware_SharesItsSchemeConstantsAndRefusalText(t *testing.T) {
 	b, err := os.ReadFile("auth.go")
 	require.NoError(t, err)

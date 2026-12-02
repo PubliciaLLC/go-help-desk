@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
@@ -29,7 +30,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
-// The parity matrix's harness (DESIGN H5.3, H5.4; contract R.15). The matrix
+// The parity matrix's harness (DESIGN, the route parity matrix). The matrix
 // sends every caller every route the capability table names, in the profile that
 // flips the settings the route is gated on, and records the class of the answer
 // and the keys of the body in a golden; a leak guard then holds the golden to the
@@ -70,7 +71,8 @@ type parityCaller struct {
 	Persona capability.Persona
 	Machine bool
 	// Kind says how the credential is made (parityMint): none, guest, session,
-	// stale_session, half_session, key, oauth, disabled_key, demoted_key.
+	// stale_session, half_session, key, oauth, disabled_key, demoted_key, connection,
+	// demoted_connection.
 	Kind string
 	// Role is the account a key or an OAuth client acts as; Scopes what it holds.
 	Role   user.Role
@@ -83,18 +85,18 @@ type parityCaller struct {
 	How string
 }
 
-// parityCallers is the 44 callers, in a fixed order (DESIGN H5.3).
+// parityCallers is the 49 callers, in a fixed order (DESIGN H5.3).
 //
 // A caller that gets golden rows is added HERE, and nowhere else. The route-policy
 // check mints a few callers of its own (rp:user_read, rp:oauth_groups,
 // rp:users_write, rp:settings_write, rp:redeliver, parity_routepolicy_test.go)
 // straight into e.cred, by design: they hold scopes no caller of the matrix may
-// have, and must not get rows. H6's callers are not like them.
+// have, and must not get rows. The MCP connection callers are not like them.
 //
-// req_oauth is H6's, and this is where it goes: H6's PR adds `req_oauth/read`,
-// `req_oauth/write` and the staff, admin and demoted sub-profiles here, each with
-// Persona Requester (or the persona the grant is of), Machine true and a Kind
-// that parityEnv.mint learns to make from H6's connection token, and bumps the
+// req_oauth (a connection token) goes here: `req_oauth/read`, `req_oauth/write`
+// and the staff, admin and demoted sub-profiles, each with Persona Requester (or
+// the persona the grant is of), Machine true and a Kind that parityEnv.mint
+// learns to make from a connection token, and bumps the
 // count TestParityCallers_AreWhoTheTableDeclares pins. mint refuses a Kind it does not
 // know, so a caller added without a way to make it fails at once, not as a row
 // that answers 401.
@@ -147,8 +149,50 @@ func parityCallers() []parityCaller {
 			Scopes: []string{"tickets:read"}, How: "a staff key whose owner was demoted to the user role with userSvc.SetRole: deleted, so 401"},
 		parityCaller{ID: "demoted_admin_key", Persona: capability.Staff, Machine: true, Kind: "demoted_admin_key", Role: user.RoleAdmin,
 			Scopes: []string{"tickets:read"}, How: "an administrator's tickets:read key after SetRole(staff): it survives and answers as staff (DC12)"},
+
+		// MCP connection tokens (DESIGN, MCP connections). A connection token is a
+		// credential of /mcp and of nothing else: every REST route answers it as it
+		// answers a caller with no credential, so these callers' REST rows are the
+		// base profile's only. On MCP they are served only while connections are on
+		// (profile connections_on): in the base they are 401, with no challenge.
+		parityCaller{ID: "req_oauth/read", Persona: capability.Requester, Machine: true, Kind: "connection", Role: user.RoleUser,
+			Scopes: []string{"tickets:read"}, How: "a connection token of the seeded requester holding tickets:read (mintConnection)"},
+		parityCaller{ID: "req_oauth/write", Persona: capability.Requester, Machine: true, Kind: "connection", Role: user.RoleUser,
+			Scopes: []string{"tickets:read", "tickets:write"}, How: "a connection token of the seeded requester holding tickets:read and tickets:write"},
+		parityCaller{ID: "req_oauth/staff", Persona: capability.Staff, Machine: true, Kind: "connection", Role: user.RoleStaff,
+			Scopes: []string{"tickets:read", "tickets:write"}, How: "a connection token of the seeded staff member holding both scopes"},
+		parityCaller{ID: "req_oauth/admin", Persona: capability.Admin, Machine: true, Kind: "connection", Role: user.RoleAdmin,
+			Scopes: []string{"tickets:read", "tickets:write"}, How: "a connection token of the seeded administrator holding both scopes"},
+		parityCaller{ID: "req_oauth/demoted", Persona: capability.Staff, Machine: true, Kind: "demoted_connection", Role: user.RoleStaff,
+			Scopes: []string{"tickets:read"}, How: "a staff member's connection token after userSvc.SetRole(user): the connection is deleted with the role, so 401 in every profile"},
 	)
 	return cs
+}
+
+// parityOnlyOnMCP is whether the caller's credential is a connection token, which
+// no REST authenticator accepts.
+func parityOnlyOnMCP(c parityCaller) bool {
+	return c.Kind == "connection" || c.Kind == "demoted_connection"
+}
+
+// parityNoRESTCredential is whether the caller is, on REST, a caller with no
+// credential that works: a key whose owner was disabled or demoted, and every
+// connection token.
+func parityNoRESTCredential(c parityCaller) bool {
+	return c.Kind == "disabled_key" || c.Kind == "demoted_key" || parityOnlyOnMCP(c)
+}
+
+// parityMCPDead is whether the caller's credential is refused on /mcp in the
+// profile: a dead key, a demoted connection, and a connection token while
+// connections are off (every profile but connections_on).
+func parityMCPDead(c parityCaller, profile string) bool {
+	switch c.Kind {
+	case "none", "guest", "disabled_key", "demoted_key", "demoted_connection":
+		return true
+	case "connection":
+		return !capability.GateOpen(profile, "mcp_connections_enabled", c.Persona)
+	}
+	return false
 }
 
 // parityCallerOrPanic is a caller by id, for a table that is written once and must
@@ -412,9 +456,18 @@ type parityEnv struct {
 	// diskRows is every row that changed the attachments directory, and was put
 	// back: the rows whose effects a savepoint cannot take back (R.15 lists them).
 	diskRows []string
+	// minted is when the credentials were made. A session's proof of identity
+	// is fresh for auth.RecentAuthWindow and no longer (a proof dated ahead
+	// counts as now), so a run slower than that would read reauth_required
+	// where the row's answer belongs: savepointed stops it first, saying why.
+	minted time.Time
 }
 
-// newParityEnv builds the harness, the fixture and the 44 credentials. It is the
+// parityProofLife is how long into a run the minted sessions' proofs are
+// still fresh, with a margin for the row in flight.
+const parityProofLife = auth.RecentAuthWindow - 30*time.Second
+
+// newParityEnv builds the harness, the fixture and the 49 credentials. It is the
 // one place the matrix pays for setup.
 func newParityEnv(t *testing.T) (*parityEnv, func()) {
 	t.Helper()
@@ -425,18 +478,39 @@ func newParityEnv(t *testing.T) (*parityEnv, func()) {
 	// mcp.golden as [] (and the next full run would fail the diff).
 	testutil.EnsureReplySearchReady(t)
 	h, cleanup := newHarness(t)
-	// The request log is a line a row: ten thousand lines say nothing.
+	// A failure while the fixture is built ends the test before the caller has
+	// the cleanup to defer, and the harness's transaction would stay open and
+	// block the next test's inserts for good: put it back here.
+	built := false
 	prev := slog.Default()
+	defer func() {
+		if !built {
+			slog.SetDefault(prev)
+			cleanup()
+		}
+	}()
+	// Every row comes from one address, and a rate-limit answer is not a row:
+	// the consent page's per-address budget is off here, as ActorLimit is
+	// (TestConsent_RequestAndDenyAreLimitedPerAddress holds it).
+	h.srv.ConnectPageLimitOffForTest()
+	// The request log is a line a row: ten thousand lines say nothing.
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e := &parityEnv{t: t, h: h, cred: map[string]func(*http.Request){}, owner: map[string]uuid.UUID{}}
 	e.fx = newParityFixture(t, h)
+	e.minted = time.Now()
 	for _, c := range parityCallers() {
 		e.cred[c.ID] = e.mint(c)
 	}
+	// mintConnection leaves the switch on. The base profile is an instance that
+	// never turned connections on, where the setting is absent (a token is then
+	// 401 on /mcp with no challenge, and the settings dump has no such key), and
+	// connections_on is the profile that turns them on.
+	e.exec("DELETE FROM settings WHERE key = '" + admin.KeyMCPConnectionsEnabled + "'")
 	e.disk = snapshotParityDisk(t, h.attachDir)
 	parityAddExtras(e)
 	leakSeed(e)
 	e.fx.statusTotals = parityStatusTotals(e)
+	built = true
 	return e, func() { slog.SetDefault(prev); cleanup() }
 }
 
@@ -501,7 +575,9 @@ func (e *parityEnv) mint(c parityCaller) func(*http.Request) {
 	case "stale_session":
 		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: true, ProvedAt: staleProof()})
 	case "half_session":
-		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: false, PendingUntil: auth.PendingDeadline(time.Now(), true)})
+		// A day out, not auth.PendingDeadline's five minutes: the half-signed-in
+		// session must stay half signed in, not expire, for the whole run.
+		return sessionOf(owner, c.Role, auth.SessionData{MFAPassed: false, PendingUntil: time.Now().Add(24 * time.Hour)})
 	case "key":
 		return apiKey(e.keyFor(owner, c.Role, c.Scopes))
 	case "oauth":
@@ -530,6 +606,14 @@ func (e *parityEnv) mint(c parityCaller) func(*http.Request) {
 		require.NoError(t, h.userSvc.SetRole(ctx, u.ID, user.RoleUser, &h.adminID))
 		e.owner[c.ID] = u.ID
 		return apiKey(raw)
+	case "connection":
+		return bearer(mintConnection(t, h, owner, c.Role, c.Scopes...).Access)
+	case "demoted_connection":
+		u := e.account("demoted-connection-owner@test.local", user.RoleStaff)
+		tok := mintConnection(t, h, u.ID, user.RoleStaff, c.Scopes...)
+		require.NoError(t, h.userSvc.SetRole(ctx, u.ID, user.RoleUser, &h.adminID))
+		e.owner[c.ID] = u.ID
+		return bearer(tok.Access)
 	case "demoted_admin_key":
 		u := e.account("demoted-admin@test.local", user.RoleAdmin)
 		raw := e.keyFor(u.ID, user.RoleAdmin, c.Scopes)
@@ -591,6 +675,13 @@ func (e *parityEnv) send(c parityCaller, pr parityReq) parityResult {
 // half to every table.
 func (e *parityEnv) savepointed(fn func()) {
 	e.t.Helper()
+	if age := time.Since(e.minted); age > parityProofLife {
+		e.t.Fatalf("the matrix has run %s since its sessions were minted; a session's proof of identity "+
+			"is fresh for %s (auth.RecentAuthWindow), so the rows from here on would answer "+
+			"403 reauth_required instead of what they answer. The machine is too slow for one run, "+
+			"not a route that changed: rerun when it is less loaded, or run fewer tests with -run.",
+			age.Round(time.Second), auth.RecentAuthWindow)
+	}
 	start := time.Now()
 	e.exec("SAVEPOINT parity_row")
 	e.spent.Savepoint += time.Since(start)

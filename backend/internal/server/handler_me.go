@@ -56,6 +56,13 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		v.ReauthMethods = nil
 		v.ReauthSSO = ""
 		v.NeedsBackupFactor = false
+	} else {
+		// MCP connections: for the Account page, which a key has none of.
+		on := s.connectionsEffective(r.Context())
+		v.ConnectionsEnabled = &on
+		if on {
+			v.MCPURL = s.connections.Issuer() + "/mcp"
+		}
 	}
 	JSON(w, http.StatusOK, v)
 }
@@ -107,6 +114,14 @@ type meUser struct {
 	// whether Items is visible to them (users_show_items). Always present, so a client can tell
 	// false from an old server. Not on the public /site, which anyone can read.
 	CanChooseItem bool `json:"can_choose_item"`
+	// ConnectionsEnabled is whether people may connect AI assistants right now:
+	// the switch is on, BASE_URL can be an issuer and MCP is on. Sessions
+	// only, so a client can tell false from an old server (absent). The Account
+	// page shows Connected apps while it is true, or while the list is not empty.
+	ConnectionsEnabled *bool `json:"connections_enabled,omitempty"`
+	// MCPURL is the address a person gives an assistant, present while
+	// connections are on: the issuer's /mcp, which is what a token is issued for.
+	MCPURL string `json:"mcp_url,omitempty"`
 }
 
 // switchState is one email switch as it applies to this person: whether they
@@ -232,27 +247,29 @@ func (s *Server) handleUpdateAppearance(w http.ResponseWriter, r *http.Request) 
 
 // verifyOwnPassword checks the password a signed-in person types to prove it is
 // them: the Account page's change form and POST /me/reauth share it, and so
-// share the budget. It answers the refusal itself and returns false.
+// share the budget. It answers the refusal itself and returns false; on
+// success it returns the stored hash the password was checked against.
 //
 // Guessing it from a held session is throttled like guessing it at sign-in:
 // per user, failures only, and an over-budget caller waits rather than being
 // refused before the check, so the right password always works and nothing
 // here can keep somebody out of their own account. See handleLocalLogin for the
 // reasoning behind that ordering.
-func (s *Server) verifyOwnPassword(w http.ResponseWriter, r *http.Request, id uuid.UUID, email, password string) bool {
+func (s *Server) verifyOwnPassword(w http.ResponseWriter, r *http.Request, id uuid.UUID, email, password string) (string, bool) {
 	throttleKey := "change-password:" + id.String()
 	s.tarpitIfExceeded(r.Context(), throttleKey)
-	if _, err := s.users.VerifyPassword(r.Context(), email, password); err != nil {
+	u, err := s.users.VerifyPassword(r.Context(), email, password)
+	if err != nil {
 		if !allowOrRefuse(r.Context(), w, s.loginLimiter, throttleKey) {
-			return false
+			return "", false
 		}
 		// 400, not 401 (#555): the session is good and a field in the body is
 		// wrong. The web client treats any 401 as an expired session and signs
 		// the person out, so a mistyped current password ended their session.
 		Error(w, http.StatusBadRequest, "invalid_current_password", "current password is incorrect")
-		return false
+		return "", false
 	}
-	return true
+	return u.PasswordHash, true
 }
 
 // PATCH /api/v1/me/password
@@ -266,6 +283,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		// when new_password is absent, and current_password is required
 		// either way.
 		Password string `json:"password"`
+		// DisconnectApps ends the person's MCP connections in the same statement
+		// as the new password. Absent means false, so a script written
+		// before connections existed keeps its behaviour; the page sends true
+		// by default, as a ticked box.
+		DisconnectApps bool `json:"disconnect_apps"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -295,26 +317,33 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	if !s.verifyOwnPassword(w, r, a.UserID, u.Email, body.CurrentPassword) {
+	verified, ok := s.verifyOwnPassword(w, r, a.UserID, u.Email, body.CurrentPassword)
+	if !ok {
 		return
 	}
 
-	// Read before the sessions are deleted below.
+	// The session the request was authenticated with, as it loaded.
 	current, _ := s.sessions.Get(r, auth.SessionName)
 	prev, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
 	owedPasskey, heldPasskey := prev.PasskeyOwed, prev.PasskeyHeld
 
-	if err := s.users.SetPassword(r.Context(), a.UserID, next); err != nil {
-		handleError(w, err)
-		return
-	}
-	// Every other session for this user, then a fresh one for the caller.
+	// The statement ends every session of the account, this one included, and
+	// writes only while the account still holds the hash just checked and the
+	// epoch this session carries: a reset or any other recovery that landed
+	// while this request was in flight wins, and this one changes nothing.
 	// Changing your password is how you evict someone who has your old one, so
 	// the other sessions must die — but signing yourself out of the tab you
-	// just used to do it is a bug, not security.
-	// Detached: the new password is already written, so a client that hangs
-	// up here must not leave the sessions it was evicting alive.
-	if err := s.sessions.DeleteForUser(context.WithoutCancel(r.Context()), a.UserID); err != nil {
+	// just used to do it is a bug, not security: the caller is given a new
+	// session under the epoch the change produced.
+	epoch, err := s.users.SetPassword(r.Context(), a.UserID, next,
+		user.PasswordProof{VerifiedHash: verified, SessionEpoch: prev.Epoch}, body.DisconnectApps)
+	switch {
+	case errors.Is(err, user.ErrCurrentPasswordChanged):
+		// 400 as for a wrong one (#555): the password typed is not the
+		// account's password any more.
+		Error(w, http.StatusBadRequest, "invalid_current_password", "current password is incorrect")
+		return
+	case err != nil:
 		handleError(w, err)
 		return
 	}
@@ -341,7 +370,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !sd.MFAPassed {
 		sd.PendingUntil = prev.PendingUntil
 	}
-	if err := s.writeSession(w, r, sd); err != nil {
+	if err := s.startSession(w, r, sd, epoch); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -457,7 +486,9 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	sd, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
 
-	if err := s.users.ConfirmMFAEnrollmentWith(r.Context(), a.UserID, sd.PendingMFASecret, body.Code, a.FactorVerified); err != nil {
+	// sd.Epoch: the write is refused (401 session_ended, nothing written) when
+	// a recovery of the account landed after this request was authenticated.
+	if err := s.users.ConfirmMFAEnrollmentWith(r.Context(), a.UserID, sd.PendingMFASecret, body.Code, a.FactorVerified, sd.Epoch); err != nil {
 		// Another confirm enrolled this account between the guard above and
 		// the write (#338): the same refusal the guard gives, not a bad code.
 		if errors.Is(err, user.ErrMFAAlreadyEnrolled) {
@@ -485,7 +516,7 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 	//
 	// Unless the sign-in owes a passkey (#616c): an authenticator proves a
 	// factor there, which lets a key be registered, but only the key passes.
-	if err := s.writeSessionAfterNewFactor(w, r, afterTOTPEnrol(sd, a)); err != nil {
+	if err := s.writeSessionAfterNewFactor(w, r, afterTOTPEnrol(sd, a), !a.FactorVerified); err != nil {
 		handleError(w, err)
 		return
 	}

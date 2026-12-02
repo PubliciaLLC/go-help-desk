@@ -29,6 +29,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/emailtemplate"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
@@ -93,8 +94,11 @@ import (
 //
 // Next comes the mcp_enabled switch (mcpEnabled): while it is off every route
 // answers 404 whatever the credential, before authentication is tried. The order is
-// Origin, mcp_enabled, the authentication chain, RequireRole, RequireMFA,
-// ActorLimit, Provenance, BuildViewer.
+// Origin, mcp_enabled, the authentication chain (session, API key, OAuth client,
+// then ConnectionAuth: an MCP connection token), mcpChallenge, RequireRole,
+// RequireMFA, ActorLimit, Provenance, BuildViewer. ConnectionAuth and the
+// challenge are inside the switch, so a connection token meets the same plain 404
+// as every credential while MCP is off.
 //
 // It authenticates; it does not authorise. Every signed-in role is admitted,
 // including RoleUser, and what a caller may then DO is decided by the viewer the
@@ -126,6 +130,12 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	chain := authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser)(
 		authmw.RequireMFA(authmw.ActorLimit(s.actorLimiter)(authmw.Provenance()(authmw.BuildViewer(s.buildViewer)(next)))),
 	)
+	// The 401 a caller with no actor gets carries the challenge (mcpChallenge),
+	// then the connection token is tried: it is the last authenticator, only
+	// here and never on the /api chain (a connection token is an MCP-only
+	// credential), and it is inside the mcp_enabled gate below like the rest.
+	chain = s.mcpChallenge(chain)
+	chain = authmw.ConnectionAuth(s.connectionLookup, s.connectionsState, s.mcpAudience(), s.connectionUsed)(chain)
 	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser)(chain)
 	chain = authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook())(chain)
 	chain = authmw.SessionAuth(s.sessions)(chain)
@@ -193,7 +203,10 @@ type OAuthClientLookup interface {
 
 // AuthStoreIface is the server-facing interface for auth key management.
 type AuthStoreIface interface {
-	CreateAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role) error
+	// CreateAPIKeyFromSession writes a key made from a session of the given
+	// security epoch, by k.CreatedBy, only while that account still has it
+	// (user.ErrSessionStale otherwise, nothing written).
+	CreateAPIKeyFromSession(ctx context.Context, k auth.APIKey, ownerRole user.Role, epoch int64) error
 	// UpdateLastUsed records a key's use; APIKeyAuth calls it, throttled.
 	UpdateLastUsed(ctx context.Context, id uuid.UUID, at time.Time) error
 	Delete(ctx context.Context, id uuid.UUID) error
@@ -313,6 +326,28 @@ type Server struct {
 	// templateTestLimiter caps template test sends per administrator
 	// (templateTestsPerWindow in templateTestWindow).
 	templateTestLimiter *ratelimit.Limiter
+
+	// connections is the MCP connection service: OAuth clients,
+	// authorization requests and approved connections. Nil unless
+	// WithConnections gave one, in which case connections are off
+	// (connectionsEffective).
+	connections *connection.Service
+	// The OAuth endpoints' limiters, built by buildOAuthLimiters. Each
+	// endpoint has a bucket of its own, keyed by oauthLimitKey (register also by
+	// client name).
+	oauthRegisterLimiter     *ratelimit.Limiter
+	oauthRegisterAddrLimiter *ratelimit.Limiter
+	oauthAuthorizeLimiter    *ratelimit.Limiter
+	oauthTokenLimiter        *ratelimit.Limiter
+	oauthRevokeLimiter       *ratelimit.Limiter
+	// connectPageLimiter is the consent page's public routes (request, deny),
+	// per address (oauthLimitKey).
+	connectPageLimiter *ratelimit.Limiter
+
+	// trustedProxiesUnset is set by oauthLimitKey when OAuth requests come from a
+	// private or loopback address with TRUSTED_PROXIES empty and BASE_URL a real
+	// host (the security warning trusted_proxies_unset). Per process.
+	trustedProxiesUnset atomic.Bool
 
 	// rateStore is where every limiter above counts. See WithRateLimitStore.
 	rateStore ratelimit.Store
@@ -644,6 +679,7 @@ func New(
 	// "actor:user:<id>". A limit of 0 allows everything without a store call.
 	s.actorLimiter = ratelimit.New(s.rateStore, "actor", cfg.ActorRateLimitPerMinute, time.Minute)
 	s.origin = newOriginGuard(cfg.BaseURL)
+	s.buildOAuthLimiters()
 	s.router = s.buildRouter()
 	return s
 }
@@ -723,6 +759,10 @@ type SessionStore interface {
 	// which an existing session is wrong: disable, role change, password
 	// change, MFA reset.
 	DeleteForUser(ctx context.Context, userID uuid.UUID) error
+
+	// EndForUser is DeleteForUser that also moves the account's security
+	// epoch, so a session a request in flight mints afterwards is dead too.
+	EndForUser(ctx context.Context, userID uuid.UUID) error
 
 	// Delete removes one session, which is how the id is rotated when a
 	// session gains authority.
@@ -876,6 +916,7 @@ func (s *Server) buildRouter() *chi.Mux {
 		r.Mount("/auth", s.authRouter())
 		r.Mount("/tickets", s.ticketRouter())
 		r.Mount("/guest", s.guestRouter())
+		r.Mount("/connect", s.connectRouter())
 		r.Mount("/groups", s.groupsRouter())
 		// RequireMFA as well as RequireRole: without it a session that has
 		// passed the password but not the second factor could still read

@@ -80,8 +80,12 @@ func (h *harness) sessionCookieFor(t *testing.T, sd auth.SessionData) string {
 // given: a zero ProvedAt stays zero, which is the session an install holds
 // after the upgrade that introduced ProvedAt (C-02). The unit tests cover that
 // shape; this lets a server-level test build it.
+//
+// Like a sign-in, it mints the session under the account's security epoch as
+// it is now (a recovery earlier in the test moved it); sd.Epoch is ignored.
 func (h *harness) legacySessionCookieFor(t *testing.T, sd auth.SessionData) string {
 	t.Helper()
+	sd.Epoch = h.epochOf(t, sd.UserID)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	sess, err := h.sessions.New(req, auth.SessionName)

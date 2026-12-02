@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -314,16 +315,17 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	cred.Name = name
+	// Written under a lock on the user row, and only while the account still
+	// has the security epoch of this session: a recovery that landed after the
+	// request was authenticated refuses it (401 session_ended, nothing
+	// written), or the key would outlive the recovery its session did not.
+	//
 	// A session that has not proved a factor may only write the account's
-	// FIRST one, decided under a lock on the user row (#617). The check at the
-	// top of this handler is a fast refusal; this is the one that holds when
-	// two requests pass it together. A session that proved one is replacing or
-	// adding on purpose and has no condition to meet.
-	create := s.passkeyStore.CreateFirstFactor
-	if a.FactorVerified {
-		create = s.passkeyStore.Create
-	}
-	if err := create(r.Context(), cred); err != nil {
+	// FIRST one, decided under that lock (#617). The check at the top of this
+	// handler is a fast refusal; this is the one that holds when two requests
+	// pass it together. A session that proved one is replacing or adding on
+	// purpose and has no such condition to meet.
+	if err := s.passkeyStore.CreateFromSession(r.Context(), cred, sd.Epoch, !a.FactorVerified); err != nil {
 		if errors.Is(err, webauthn.ErrAlreadyProtected) {
 			Error(w, http.StatusForbidden, "mfa_required",
 				"this account already has a second factor. Verify with it before adding or removing one, "+
@@ -353,7 +355,7 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 	// already-protected account — the only other way past the guard above),
 	// this is a no-op, true stays true.
 	sd = markPasskeyRegistrationSatisfiesMFA(sd)
-	if err := s.writeSessionAfterNewFactor(w, r, sd); err != nil {
+	if err := s.writeSessionAfterNewFactor(w, r, sd, !a.FactorVerified); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -385,14 +387,43 @@ func markPasskeyRegistrationSatisfiesMFA(sd auth.SessionData) auth.SessionData {
 // password alone, before the owner protected the account, must not outlive
 // that protection (#333). Without this, it kept working — and until
 // FactorVerified existed, could replace the new factor with its own.
-func (s *Server) writeSessionAfterNewFactor(w http.ResponseWriter, r *http.Request, sd auth.SessionData) error {
+//
+// first is the account's FIRST second factor (the session had proved none, so
+// it could only write the first). Then the MCP connections end too, with the
+// sessions in one transaction (reason factor_enrolled): one approved from such a
+// session would outlive the protection the same way. A later factor, added by a
+// session that proved one, ends the other sessions and keeps the connections.
+//
+// The first factor ends the sessions by the account's security epoch as well,
+// so the caller's new session carries the epoch that produced, and the change
+// is made only while the account still has the epoch of the session asking:
+// errSessionEnded (nothing ended) when a recovery came first.
+func (s *Server) writeSessionAfterNewFactor(w http.ResponseWriter, r *http.Request, sd auth.SessionData, first bool) error {
 	// Detached, as ResetMFA is: the factor has already been written, so a
 	// client that hangs up here must not leave the other sessions alive.
-	if err := s.sessions.DeleteForUser(context.WithoutCancel(r.Context()), sd.UserID); err != nil {
+	ctx := context.WithoutCancel(r.Context())
+	if first {
+		current, _ := s.sessions.Get(r, auth.SessionName)
+		asking, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
+		epoch, err := s.endSessionsAndConnections(ctx, &sd.UserID, sd.UserID, connection.ReasonFactorEnrolled, &asking.Epoch)
+		if errors.Is(err, connection.ErrSessionEnded) {
+			return errSessionEnded
+		}
+		if err != nil {
+			return fmt.Errorf("ending other sessions and connections: %w", err)
+		}
+		return s.startSession(w, r, sd, epoch)
+	}
+	if err := s.sessions.DeleteForUser(ctx, sd.UserID); err != nil {
 		return fmt.Errorf("ending other sessions: %w", err)
 	}
 	return s.writeSession(w, r, sd)
 }
+
+// errSessionEnded: the session a request was authenticated with was ended by
+// a recovery while the request was in flight. Answered as a 401, as the next
+// request from it would be.
+var errSessionEnded = errors.New("the session was ended while the request was in flight")
 
 // passkeyLoginSession is the session an assertion from a passkey the account
 // already had leaves behind. The assertion is a proof of who the person is
@@ -507,8 +538,10 @@ func (s *Server) handlePasskeyLoginStart(w http.ResponseWriter, r *http.Request)
 // the sign-in is refused, the account's sessions end, and an administrator can
 // see it in the audit log (#616b).
 //
-// Every session, this one included. Whoever holds the other copy of the key
-// may well have a session already, and the person at this one has not proved
+// Every session, this one included, and every MCP connection, in one
+// transaction (reason passkey_suspect, no actor: the server decided). Whoever
+// holds the other copy of the key may well have a session already, and may
+// have approved a connection from it; the person at this one has not proved
 // anything. Detached from the request, as the other post-write steps are, so a
 // client that hangs up cannot leave the sessions alive. The counter is NOT
 // written (the library leaves it alone and Touch is never called), so the
@@ -516,8 +549,8 @@ func (s *Server) handlePasskeyLoginStart(w http.ResponseWriter, r *http.Request)
 func (s *Server) refuseSuspectedClone(w http.ResponseWriter, r *http.Request, userID, passkeyID uuid.UUID) {
 	ctx := context.WithoutCancel(r.Context())
 	s.users.RecordPasskeyCloneSuspected(ctx, userID, passkeyID)
-	if err := s.sessions.DeleteForUser(ctx, userID); err != nil {
-		handleError(w, fmt.Errorf("ending sessions after a suspected cloned key: %w", err))
+	if _, err := s.endSessionsAndConnections(ctx, nil, userID, connection.ReasonPasskeySuspect, nil); err != nil {
+		handleError(w, fmt.Errorf("ending sessions and connections after a suspected cloned key: %w", err))
 		return
 	}
 	Error(w, http.StatusUnauthorized, "passkey_suspect",

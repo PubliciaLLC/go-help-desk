@@ -29,9 +29,9 @@ type racingStore struct {
 	beforeWrite func()
 }
 
-func (r racingStore) CreateFirstFactor(ctx context.Context, c webauthn.Credential) error {
+func (r racingStore) CreateFromSession(ctx context.Context, c webauthn.Credential, epoch int64, firstOnly bool) error {
 	r.beforeWrite()
-	return r.Store.CreateFirstFactor(ctx, c)
+	return r.Store.CreateFromSession(ctx, c, epoch, firstOnly)
 }
 
 // registerKey runs register/start and register/finish with a fresh software key.

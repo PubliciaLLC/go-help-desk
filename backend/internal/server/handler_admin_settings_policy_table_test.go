@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -20,10 +21,11 @@ import (
 // GET /admin/settings/policy is the table's two columns the settings pages need:
 // which keys ask for a fresh proof, and which the server keeps. Read from the
 // table, sorted, and arrays even when empty. The route itself is WP-R's; this
-// calls the handler, which needs nothing from the Server.
+// calls the handler, which needs nothing from the Server but its configuration
+// (BASE_URL, for connections_base_url).
 func TestSettingsPolicy_MatchesTable(t *testing.T) {
 	rr := httptest.NewRecorder()
-	(&Server{}).handleGetSettingsPolicy(rr, httptest.NewRequest(http.MethodGet, "/api/v1/admin/settings/policy", nil))
+	(&Server{cfg: &config.Config{BaseURL: "https://help.example.com"}}).handleGetSettingsPolicy(rr, httptest.NewRequest(http.MethodGet, "/api/v1/admin/settings/policy", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rr.Code, rr.Body)
 	}

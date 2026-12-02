@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/sessions"
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
@@ -180,6 +182,39 @@ func (failingDelete) Delete(context.Context, string) error {
 // the request still authenticates and only the handler's own write breaks.
 func (s *Server) FailSessionWritesForTest() { s.sessions = failingDelete{s.sessions} }
 
+// afterLoad runs fn once, at the handler's first read of the signed-in
+// session: after the authentication middleware loaded it (with the store it
+// was built with) and before the handler rewrites it.
+type afterLoad struct {
+	SessionStore
+	fn func()
+}
+
+func (a *afterLoad) Get(r *http.Request, name string) (*sessions.Session, error) {
+	if fn := a.fn; fn != nil {
+		a.fn = nil
+		fn()
+	}
+	return a.SessionStore.Get(r, name)
+}
+
+// WrapAuthStoreForTest replaces the handlers' auth store with f of it, so a
+// test can run something at the moment a key is written.
+func (s *Server) WrapAuthStoreForTest(f func(AuthStoreIface) AuthStoreIface) {
+	s.authStore = f(s.authStore)
+}
+
+// SetReputationClockForTest gives the lookup budget a clock of the test's.
+func (s *Server) SetReputationClockForTest(now func() time.Time) { s.repBudget.Now = now }
+
+// AfterSessionLoadForTest runs fn inside the next request that reads the
+// signed-in session from its handler: between the authentication
+// middleware's load and the handler's rewrite of the session, the gap a
+// change to the account can land in while that request is in flight.
+func (s *Server) AfterSessionLoadForTest(fn func()) {
+	s.sessions = &afterLoad{SessionStore: s.sessions, fn: fn}
+}
+
 // FailSAMLSpendForTest makes the single-use ledger write fail. It is injected
 // here rather than by breaking the table: a SQL error aborts the harness's one
 // shared transaction, so every later query would fail too and a handler that
@@ -219,18 +254,6 @@ func (s *Server) RoundRobinFirst(uids []uuid.UUID) uuid.UUID {
 // a test can hand it one that is already cancelled.
 func (s *Server) AuditAPIKeyForTest(ctx context.Context, actor uuid.UUID, action string, keyID, ownerID uuid.UUID) {
 	s.auditAPIKey(ctx, actor, action, keyID, ownerID, []string{"tickets:read"}, nil)
-}
-
-// RevokeUserKeysForTest runs the revoke-on-reset step with the context it is
-// given, so a test can hand it one that is already cancelled.
-func (s *Server) RevokeUserKeysForTest(ctx context.Context, actor, target uuid.UUID) error {
-	return s.revokeUserAPIKeys(ctx, &actor, target)
-}
-
-// FinishAdminResetForTest runs what follows a successful admin password reset
-// (sessions ended, keys optionally revoked) with the context it is given.
-func (s *Server) FinishAdminResetForTest(ctx context.Context, actor, target uuid.UUID, revoke bool) error {
-	return s.finishAdminReset(ctx, &actor, target, revoke)
 }
 
 // RequesterForTest is the Requester line the ticket read builds for this

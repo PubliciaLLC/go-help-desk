@@ -158,6 +158,11 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/guest/attachments#closed":  func(fx *parityFixture) parityBody { return parityFile("note.txt") },
 	"POST /api/v1/guest/attachments#expired": func(fx *parityFixture) parityBody { return parityFile("note.txt") },
 
+	// ---- MCP connections: parity_connections_test.go
+	"POST /api/v1/connect/request": parityConnectHandle,
+	"POST /api/v1/connect/deny":    parityConnectHandle,
+	"POST /api/v1/connect/approve": parityConnectApprove,
+
 	// ---- /me
 	"POST /api/v1/me/api-keys": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"name": "mine", "scopes": []string{"tickets:read"}, "expires_at": inYears(1)}}
@@ -571,6 +576,12 @@ func parityParam(prev, name, route, variant string, c parityCaller, fx *parityFi
 		return parityID(x.spareSLA)
 	case "DELETE /api/v1/me/api-keys/{id}":
 		return parityID(x.ownKey[parityAccountOf(c, fx)])
+	case "DELETE /api/v1/me/connections/{id}":
+		return parityID(x.connGrant[parityAccountOf(c, fx)])
+	case "DELETE /api/v1/admin/users/{id}/connections/{grantId}":
+		if name == "grantId" {
+			return parityID(x.connGrant[fx.otherUser.ID])
+		}
 	}
 	switch name {
 	case "typeId":
@@ -671,7 +682,7 @@ func parityOfRouteClass(c parityCaller, key, profile string) bool {
 		return true
 	}
 	switch {
-	case c.ID == "half", c.Kind == "disabled_key", c.Kind == "demoted_key":
+	case c.ID == "half", parityNoRESTCredential(c):
 		return false
 	case c.Persona == capability.Anonymous || c.Persona == capability.Guest:
 		return parityCatalogue(route) && capability.GateOpen(profile, "guest_submission_enabled", c.Persona)
@@ -773,6 +784,13 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 		Why: "setup answers 409 once any user exists (H5.1: an object-state check, not a setting); the harness has users"}},
 	"PATCH /api/v1/admin/plugins/{id}": {{Class: "404:not_found",
 		Why: "plugin upload answers 501 (not built), so no plugin can exist to patch: 404 is the only answer there is"}},
+	// ---- The consent page's routes, sent a handle that names no request (parity_connections_test.go).
+	"POST /api/v1/connect/request": {{Class: "404:request_not_found",
+		Why: "a handle is 256 random bits held with a cookie the matrix cannot hold: with none that names a request, the route says there is none; the answers for a request that exists are pinned by TestConsent_*"}},
+	"POST /api/v1/connect/deny": {{Class: "404:request_not_found",
+		Why: "as /connect/request: no handle of the matrix names a request"}},
+	"POST /api/v1/connect/approve": {{Class: "404:request_not_found",
+		Why: "as /connect/request: no handle of the matrix names a request, and approving one is pinned by TestConsent_*"}},
 	"DELETE /api/v1/me/passkeys/{id}": {{Class: "404:not_found",
 		Why: "a passkey on a fixture account changes how every session of it is treated (a session that has not proved the key is refused the removal), so none is held; the route says there is no such passkey on the account"}},
 	"DELETE /api/v1/me/api-keys/{id}": {{Class: "404:not_found", For: func(c parityCaller) bool { return c.Role == user.RoleUser },
@@ -872,6 +890,7 @@ type parityExtras struct {
 	ownKey                                              map[uuid.UUID]uuid.UUID // account -> a key it owns
 	callerKey                                           map[string]uuid.UUID    // key caller -> the key it is (a machine credential may revoke only itself)
 	passkey, delivery                                   uuid.UUID
+	connGrant                                           map[uuid.UUID]uuid.UUID // account -> a connection it holds (parity_connections_test.go)
 	outField                                            customfield.FieldDef
 	tkOutClosed                                         uuid.UUID            // a Closed ticket out of scope, for staff@out's reopen and follow-up
 	outAttach, svcAttach                                uuid.UUID            // an attachment on tkOut and on the requester-role client's own ticket
@@ -994,6 +1013,8 @@ func parityAddExtras(e *parityEnv) {
 	// The uploads above are files the savepoints cannot take back and the runner
 	// would delete after the first row: they are part of the fixture now.
 	e.disk = snapshotParityDisk(t, h.attachDir)
+
+	parityAddConnections(e)
 }
 
 // parityAccountOf is the account a session caller acts as, by its role.

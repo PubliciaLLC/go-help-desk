@@ -63,7 +63,7 @@ func TestMigration075_AuditProvenance(t *testing.T) {
 
 	execMigrationFile(t, ctx, tx, migration075Up, nil)
 	require.Equal(t, 3, columns(), "up adds the columns")
-	require.Equal(t, 3, constraints(), "and the constraints, under the names H6 relies on")
+	require.Equal(t, 3, constraints(), "and the constraints, under the names the connection migration relies on")
 	require.True(t, indexed(), "and the index")
 	var via, kind *string
 	var cid *uuid.UUID
@@ -89,7 +89,7 @@ func TestMigration075_AuditProvenance(t *testing.T) {
 	}
 	require.NoError(t, insert(nil, nil, nil), "no provenance is NULL")
 	for _, k := range []string{"api_key", "oauth_client", "oauth_token"} {
-		require.NoError(t, insert("api", k, id), "credential kind %q is admitted (oauth_token for H6's connections)", k)
+		require.NoError(t, insert("api", k, id), "credential kind %q is admitted (oauth_token for MCP connections)", k)
 	}
 	require.Error(t, insert("browser", nil, nil), "via is a closed set")
 	require.Error(t, insert("api", "session", id), "a session has no credential")

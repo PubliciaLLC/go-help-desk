@@ -2281,12 +2281,12 @@ An administrator can have the server check for newer releases. It is **off unles
 
 An install upgraded from an earlier release has never been asked about the choices 1.3.0 added. The first administrator who signs in lands on the dashboard and is sent to `/after-upgrade`, a short wizard with one step per question and **Back**, **Next** and **Skip** on each. A step shows today's setting, says what changed in 1.3.0 and lets the administrator change it.
 
-- **Steps, in order:** the weekly update check (unchecked); staff email notifications (migration 000052 turned the three overrides off, and 000067 the fourth, SLA alerts); staff API keys (`staff_can_create_api_keys` and the default lifetime slider); the old-password reset window (`password_rehash_grace_days`, with how many accounts are still on an old hash and whether email is set up). Guest file uploads (#536) is a fifth step, shown only while guest submission is on: it says that 1.2 let guests upload through the API and 1.3.0 switches that off, and offers `guest_attachments_enabled`, the size slider (`guest_attachment_max_mb`, running to the per-file limit `attachment_max_mb`, #673) and the per-ticket and per-hour limits, reusing the Settings controls. With guest submission off the step is not part of the wizard and the final step says guest uploads stay off because they need guest submission. Skipping it leaves uploads off.
+- **Steps, in order:** the weekly update check (unchecked); staff email notifications (migration 000052 turned the three overrides off, and 000067 the fourth, SLA alerts); staff API keys (`staff_can_create_api_keys` and the default lifetime slider); AI assistant connections (`mcp_connections_enabled`, unticked: off after an upgrade, see MCP connections); the old-password reset window (`password_rehash_grace_days`, with how many accounts are still on an old hash and whether email is set up). Guest file uploads (#536) is a sixth step, shown only while guest submission is on: it says that 1.2 let guests upload through the API and 1.3.0 switches that off, and offers `guest_attachments_enabled`, the size slider (`guest_attachment_max_mb`, running to the per-file limit `attachment_max_mb`, #673) and the per-ticket and per-hour limits, reusing the Settings controls. With guest submission off the step is not part of the wizard and the final step says guest uploads stay off because they need guest submission. Skipping it leaves uploads off.
 - **Saving.** Next sends what the step changed through `PATCH /admin/settings`, so every server-side validation and every session-only rule applies unchanged. Skip sends nothing and drops that step's edits, so the setting keeps its safe default. A refusal is shown on the step and the administrator stays on it.
 - **Upgraded, not guessed.** The wizard is shown while `post_upgrade_130_seen` is not true. Setup writes it `true` on a fresh install (setup asks the update question itself), so a fresh install never sees the wizard; an install that upgraded to 1.3.0 never ran that setup and has no value. The wizard writes it, in the same request as the last step, when it is finished or skipped, and it never shows again. This needs no migration and no version comparison. An administrator who closes the tab part-way sees it again next time, with the steps already saved showing their new values.
 - **Who.** Administrators only. A staff member or requester is never redirected and the route turns them away; `/after-upgrade` redirects to the dashboard once the flag is set. Only the dashboard redirects, so a deep link after sign-in is not interrupted, and a failure to read the settings lets the administrator straight through.
 - **Small screens.** One column, wrapping buttons, no horizontal scroll at 320 px (an e2e test pins it). Each step has one `h2`, focus moves to it when the step changes, and "Step N of M" is announced.
-- **Setup.** The `/setup` form has an unchecked "Check for new releases (contacts GitHub once a week; sends nothing about your server)" box; `POST /setup` takes `update_check` (absent means false) and stores it as `update_check_enabled`.
+- **Setup.** `POST /setup` also writes `mcp_connections_enabled: true` when `BASE_URL` is https (or http on a loopback host), so a fresh install lets people connect assistants and an upgraded one does not until the wizard or the settings page turns it on. The `/setup` form has an unchecked "Check for new releases (contacts GitHub once a week; sends nothing about your server)" box; `POST /setup` takes `update_check` (absent means false) and stores it as `update_check_enabled`.
 
 ### Settings pages under System (#674)
 
@@ -3085,7 +3085,7 @@ A person who cannot sign in can ask for a link by email and choose a new passwor
 - **Ask.** `POST /api/v1/auth/forgot-password` takes `{email}` and **always answers `202`** to a well-formed request (`400` only for a body that is not JSON), with the same body whether or not the address has an account. A string that is not an email address is also answered `202` and queues nothing. The request does the same work for every address: it validates the string and queues **one outbox event** carrying the address, and looks nothing up and writes nothing else, so the timing does not say who has an account either (pinned by a Postgres work-counting test in the style of signup's, #348). Each client address has the `AUTH_RATE_LIMIT_PER_MINUTE` budget (`429`).
 - **Decided at send time.** The worker (the `verification` outbox channel, which also carries signup's mail) looks the account up and mails nothing, and does not retry, for an address with no account, a disabled or deleted account, a service account, an account that cannot use a password because `saml_enabled` limits password sign-in to administrators (`user.IsLocalAuthAllowed`, the rule sign-in applies; an administrator keeps it), or an account with **no password** (`password_hash` empty: an identity-provider account, or a local account created without one). **An account is mailed at most once per five minutes**, charged once per request (a retry skips the charge only if an earlier attempt of that row made it, not merely because it is a retry), so the endpoint cannot be used to fill an inbox; the earlier link is still good, so nobody is left without one. The budget is a counter in the database (`rate_limit_counters`, key `password-reset:<account id>`, see Rate limits), so a restart does not clear it and every replica shares it; if the counter cannot be written the send fails and the worker retries it, and nothing is mailed meanwhile. A mail that fails to send is retried by the worker.
 - **The link.** `{BASE_URL}/reset-password?token=…`, never built from the request's host. The token is 256 random bits made **when the mail is sent**, so the outbox row holds the address that was typed and no token, and only its **SHA-256 is stored** (`password_reset_tokens`, migration `000049`): a copy of the database holds nothing that can be turned into a reset. **One live link per account**: a newer link replaces the older. **Single use**, and **valid 30 minutes** by the database's clock (`passwordreset.TokenTTL`).
-- **Choose.** `POST /api/v1/auth/reset-password` takes `{token, password}`. The password goes through `user.ValidatePassword` first (`400 password_too_short` or `password_too_long`) and a refused password does not use the link up. A link that is not live is refused next, by one indexed read and before the password is hashed, so a made-up link costs no bcrypt (1.3.0 hardening). Then **one SQL statement** spends the link, stores the new hash, clears `must_change_password` and **ends every session the account holds**, so a failure part-way cannot leave a spent link with the old password or a new password with old sessions signed in. A link that is unknown, used, replaced, expired, or for an account disabled, deleted or left with no password since is `422 token_invalid`, one answer for all of them. It works with email switched off afterwards: a mailed link was a promise made while it was on. Counted per client address like the request (`429`), which bounds the bcrypt work an anonymous caller can cause.
+- **Choose.** `POST /api/v1/auth/reset-password` takes `{token, password}`. The password goes through `user.ValidatePassword` first (`400 password_too_short` or `password_too_long`) and a refused password does not use the link up. A link that is not live is refused next, by one indexed read and before the password is hashed, so a made-up link costs no bcrypt (1.3.0 hardening). Then **one SQL statement** spends the link, stores the new hash, clears `must_change_password` and **ends every session the account holds**, so a failure part-way cannot leave a spent link with the old password or a new password with old sessions signed in. The same statement also deletes the account's MCP connections and unspent approvals (the link is a recovery: someone who held the inbox must not keep an assistant connected through the owner getting back in), and writes the `connections_revoked` entry (`connection_reason` `password_reset`, no actor) in the same transaction. A link that is unknown, used, replaced, expired, or for an account disabled, deleted or left with no password since is `422 token_invalid`, one answer for all of them. It works with email switched off afterwards: a mailed link was a promise made while it was on. Counted per client address like the request (`429`), which bounds the bcrypt work an anonymous caller can cause.
 - **The link never gives a session.** On success the response is `204` with no cookie. The page says the password is changed and goes back to `/login`, and the person signs in with the new password **and their second factor**, if they have one. A reset link is a credential that sits in an inbox; if it also skipped MFA, a stolen inbox alone would be a stolen account. A test pins that an MFA-enrolled account still answers `mfa_needed` after a reset and that its session cannot read `/me`.
 - **Audit.** `entity_type: "user"`, `action: "password_reset_by_email"`, `after: {sessions_revoked: true}`, **no actor** (nobody was signed in, and naming the account would record a claim; the same reasoning as `reset-factors`), distinct from `password_reset_by_admin`. Like that one it is **not** transactional with the write it describes: the password is already changed, a lost entry is logged and swallowed rather than reported as a failed reset, and the write is detached from the caller's context so hanging up cannot suppress it.
 - **The #453 refusal.** `403 password_reset_required` (a correct password on a hash below the current cost, after the grace period) has three wordings. Email on and the link queued: it says to check email (and names "Forgot password" for a second link). Email off: it says to ask an administrator and that "Forgot password" is unavailable. Email on but nothing queued (the per-address budget is spent, or the queue insert failed): "We could not send a reset link just now. Try again in a minute, or ask an administrator." This one deliberately does not name "Forgot password", because that endpoint shares the budget and would answer 429 for the rest of the minute. So the first two contain "Forgot password" and the third does not.
@@ -3106,6 +3106,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 | guest link resend | `guest-resend:<ticket id>` | 1 per 5 minutes |
 | forgot-password mail | `password-reset:<account id>` | 1 per 5 minutes |
 | template test send | `template-test:<administrator id>` | 5 per 10 minutes |
+| the consent page's `POST /connect/request` and `POST /connect/deny` (one bucket) | `connect-page:<client address>` (`/64` for IPv6) | 60 a minute; `429 rate_limited` with `Retry-After`, a counter fault is `500` |
 
 - **One statement counts.** `TakeRateLimit` is a single `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`: the row lock serialises two attempts at once, so each is given its own count and both cannot be told they were the last one under the limit. There is no read followed by a write. Pinned by `TestConcurrentAttemptsCannotBothPassTheLimit` (four stores and a hundred goroutines against one key, exactly the budget gets through).
 - **A window per key.** A key's window opens at its first attempt, is not stretched by use, and ends `window_end` later. There is no table-wide reset. `Retry-After` on a `429` is `window_end - now` for the key that was refused, in whole seconds rounded up, at least 1 and at most the window's length. Before this, one window was shared by every key and cleared all at once, so a key first used late in it was reset early and `Retry-After` described the limiter, not the caller. A key that is over its budget keeps counting, so a client that ignores the `429` still reads as over; it does not extend the window.
@@ -3163,7 +3164,8 @@ e.g. "Security key, added 3 March") and created/last-used timestamps.
   them), and refusing that would refuse honest sign-ins, so the all-zero case
   passes. On a warning `POST /auth/local/passkey/finish` answers
   `401 passkey_suspect`, **ends every session the account holds** (the one doing
-  the sign-in included), and writes a `passkey_clone_suspected` audit entry on
+  the sign-in included) **and every MCP connection**, in one transaction with a
+  `connections_revoked` entry (reason `passkey_suspect`, no actor), and writes a `passkey_clone_suspected` audit entry on
   the account, naming the key by id and no actor (nobody has proved who is at the
   other end). The entry is best effort and detached from the request, as the
   other factor audits are. The stored counter is **not** written on a refusal, and
@@ -3261,7 +3263,12 @@ before changing factors.
 **Adding a factor ends every other session,** as a password change does:
 finishing TOTP enrolment or passkey registration revokes the account's sessions
 and re-issues the current one, so a session opened with the password before the
-owner protected the account does not outlive that protection. Enrolment confirm
+owner protected the account does not outlive that protection. The account's
+**first** second factor (added from a session that had proved none) also ends
+its MCP connections, in the same transaction (reason `factor_enrolled`, the
+owner as the actor); a later factor keeps them. The web app reads Connected
+apps again and says "Your connected apps were disconnected." when there were
+any. Enrolment confirm
 re-runs the guard rather than trusting the check made when enrolment was staged
 ([#327](https://github.com/PubliciaLLC/go-help-desk/issues/327)).
 
@@ -3351,7 +3358,10 @@ being available (#494), because a lost key has to be cleanable while they are of
 
 - **Always ends every session the account has**, whether or not it was the last
   factor: the key is presumed lost or compromised, and one rule is simpler than
-  two. The removal and the sessions ending are one statement, and the credential
+  two. It ends the account's MCP connections and unspent approvals too, in the
+  same statement (`connections_revoked`, `connection_reason`
+  `passkey_removed_by_admin`, written in the same transaction); a person removing
+  their own passkey does not end theirs. The removal and the sessions ending are one statement, and the credential
   is matched on its owner in that statement, so naming somebody else's key under
   this person's path is a `404` that removes nothing and ends nothing.
 - **Audited** as `passkey_removed_by_admin` on the account, naming the
@@ -3405,7 +3415,7 @@ a second factor required up front:
 ```
 
 It clears the account's TOTP enrolment, removes its registered passkeys and ends
-its sessions (one statement), so the next sign-in reaches enrolment and the
+its sessions and its MCP connections (one statement), so the next sign-in reaches enrolment and the
 person starts again. It is the answer for every cause of lockout, and for the
 sole administrator the only one, since the web path must keep refusing (a
 password alone being enough to replace somebody's second factor is the bypass
@@ -3423,8 +3433,8 @@ worth stealing, the property passkeys exist to remove) would.
 
 (In the published image the binary is `/app/server`:
 `docker compose exec app /app/server unlock <email>`.) In ONE transaction it
-does what `reset-factors` does (`ClearFactors`: every second factor and every
-session), and also re-enables the account if it was disabled, clears the TOTP
+does what `reset-factors` does (`ClearFactors`: every second factor, every
+session and every MCP connection), and also re-enables the account if it was disabled, clears the TOTP
 failure count and lock, and sets a **new random password** (24 characters from
 `crypto/rand`, hashed at the current bcrypt cost) that it prints **once** to
 standard output after the commit, never to the log and never into the audit
@@ -5817,7 +5827,9 @@ Serves both the frontend SPA and external integrations.
 - `/api/v1/guest/*` — `POST /tickets` (submit), `GET /fields?category_id=` (the custom fields the form offers, #627) and `POST /resend` (re-request a link) are public, throttled, and answer `404` while guest submission is off. `GET /ticket`, `POST /follow-up`, `POST /replies` and `POST /attachments` are authenticated by the per-ticket link token alone (see Guest Submission); `POST /follow-up`, `GET /ticket`, `POST /replies` and `POST /attachments` answer `404` while guest submission is off (#424).
 - `GET /api/v1/categories` and its `/{id}/types` and `/{id}/types/{typeId}/items` children — public **only while guest submission is on**, because the guest form needs them; otherwise they require a fully signed-in caller (a session that has passed MFA and owes no password change, or an API key or OAuth token that carries `tickets:read`, as MCP `list_categories` needs; a half-signed-in session gets `403` like every other route). Active entries for a guest or a reporting user, all of them for staff and administrators; nothing under an archived parent for anyone else. Each entry carries its `description`. Which levels a caller gets is `catalogue.TreeFor` with the caller's levels, the one function MCP `list_categories` also calls.
 
-Everything else under `/api/v1` requires a session, API key or OAuth token, and the role and scope rules below.
+Outside `/api/v1`, the MCP connection endpoints are public by design: `GET /.well-known/oauth-protected-resource` (and its `/mcp`, `/mcp/` and `/mcp/sse` forms), `GET /.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke` (see MCP connections). None reads the session cookie.
+
+Inside `/api/v1`, `POST /connect/request` and `POST /connect/deny` (the consent page) are public routes that answer on the binding cookie alone (a pending request also needs a session, and a machine credential is refused). Everything else under `/api/v1` requires a session, API key or OAuth token, and the role and scope rules below. A connection token is not one of them: it is accepted on `/mcp` only.
 
 **Unknown settings keys.** `PATCH /admin/settings` accepts only the keys declared as `Key*` constants in `internal/domain/admin/settings.go` (`admin.KnownKeys()`, held equal to the constants by a test, with further tests that every key the settings pages send and every key a migration seeds is in it). A body with any other key is refused whole with `400 unknown_setting` naming the first such key (sorted), and nothing is written, the valid keys beside it included. A key ending in `_set` keeps its own `400 readonly_setting`. Before 1.3.0 any key was stored, so a typo answered 204 and changed nothing (#421).
 
@@ -5850,8 +5862,7 @@ Exposes help desk operations as an MCP server for AI tool integration, over two 
 
 Every tool also refuses an argument it does not declare, carries annotations, and is listed only to a caller who could call it: a requester sees nine tools (every tool but `assign_ticket` and `update_ticket_status`), a read-only credential six (the read tools), staff and administrators eleven; see *MCP hardening* under API.
 
-**Authorization.** `/mcp` and everything under `/mcp/` run behind the same middleware chain as `/api/`, so
-every call is authenticated. On both transports the acting identity is taken from each HTTP request, never from a stream or session: an SSE stream opened by one credential does not make later messages act as it, and a Streamable HTTP request acts as the credential it carries. Beyond that, the transport does not decide what a
+**Authorization.** `/mcp` and everything under `/mcp/` authenticate every call by the methods `/api/` uses (a session, an API key, an OAuth client) and by one more that is theirs alone, a connection token. On both transports the acting identity is taken from each HTTP request, never from a stream or session: an SSE stream opened by one credential does not make later messages act as it, and a Streamable HTTP request acts as the credential it carries. A connection token (`Authorization: Bearer ghd_at_…`, see MCP connections) is accepted here and nowhere else, and acts as the person who approved it. Beyond that, the transport does not decide what a
 caller may do: each tool gates its own writes, and every read is filtered
 through the same visibility rule the REST API applies — staff scope when
 enforcement is on, own-tickets-only for reporting users. A ticket the caller may
@@ -5897,7 +5908,8 @@ Tests: `TestOriginPolicy_Allows` (the comparison), `TestMCPOrigin_*` (the check 
 | Browser (SPA) | Session cookies | HttpOnly cookie carrying an opaque id; the session itself is a row in Postgres. Backed by local auth, SAML or OIDC. |
 | Formal integrations (JIRA, chatbots, CI) | OAuth2 client credentials | client_id + client_secret → short-lived JWT, scoped per integration. The client acts as its own service user (see [OAuth Clients and Service Users](#oauth-clients-and-service-users)) |
 | Lightweight scripting / webhooks | API keys | Hashed bearer tokens with scoped permissions |
-| MCP | Inherits from above | Served at `/mcp` (Streamable HTTP) and `/mcp/sse` + `/mcp/message` (SSE), behind the same authentication chain as `/api/`, and scopes are enforced per tool. It calls the domain services directly, not the REST API, so a rule that lives in a REST handler would not apply to it. Since 1.3.0 no rule does: what a caller may see or set is decided by the viewer-keyed functions in the domain and by the shared doors (`Server.CreateTicket`, `AddReply`, `CreateFollowUp`, `ListTickets`, `TicketView`), which both surfaces call. Requesters hold no API key: a requester reaches MCP by a web session or through an OAuth client whose service user has the user role. A consent flow that lets a requester's own assistant connect as them (OAuth 2.1 authorization code with PKCE) is a separate, later change and is not part of this design. |
+| AI assistants of any person (requester, staff, administrator) | OAuth 2.1 authorization code + PKCE (1.3.0) | The person approves the app in the browser; the app gets its own one-hour token, refreshed and revocable, acting as that person with exactly their access, on `/mcp` only. See [MCP connections](#mcp-connections-oauth-authorization-code-with-pkce-130) |
+| MCP | Inherits from above | Served at `/mcp` (Streamable HTTP) and `/mcp/sse` + `/mcp/message` (SSE), behind the authentication methods of `/api/` (a session, an API key, an OAuth client) and, on `/mcp` only, a connection token; scopes are enforced per tool. It calls the domain services directly, not the REST API, so a rule that lives in a REST handler would not apply to it. Since 1.3.0 no rule does: what a caller may see or set is decided by the viewer-keyed functions in the domain and by the shared doors (`Server.CreateTicket`, `AddReply`, `CreateFollowUp`, `ListTickets`, `TicketView`), which both surfaces call. Requesters hold no API key: a requester reaches MCP by a web session, through an OAuth client whose service user has the user role, or through a connection token that acts as them (MCP connections). |
 
 Sessions are server-side rows, not self-contained cookies, because that is the
 only shape in which a session can be revoked. Logout, a password change, an MFA
@@ -5969,7 +5981,7 @@ compose file must make the directory writable by uid 100 / gid 101 itself.
 
 ### Credential Scopes
 
-Machine credentials — API keys and OAuth clients — carry scopes. Browser
+Machine credentials — API keys, OAuth clients and MCP connection tokens (1.3.0, see MCP connections) — carry scopes. Browser
 sessions do not: a session **is** the user, with whatever their role allows.
 Scopes exist to give a machine credential *less* than its owner, and there is
 nothing to narrow when a person is driving.
@@ -5988,7 +6000,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 | `tags` | Tag administration |
 | `canned_responses` | Canned response templates |
 | `sla` | SLA policies |
-| `settings` | Reading instance settings, statuses, and SAML/OIDC configuration. **Read only for keys:** since 1.3.0 no setting, logo, icon or status is machine-writable, so `settings:write` is no longer offered by the catalogue or the pickers, and a new key cannot carry it (`400 invalid_scope`). It still parses, so a stored key keeps working: write has always implied read, so such a key reads settings and writes nothing (owner ruling, review of WP-R) |
+| `settings` | Reading instance settings, statuses, and SAML/OIDC configuration. **Read only for keys:** since 1.3.0 no setting, logo, icon or status is machine-writable, so `settings:write` is no longer offered by the catalogue or the pickers, and a new key cannot carry it (`400 invalid_scope`). It still parses, so a stored key keeps working: write has always implied read, so such a key reads settings and writes nothing (owner ruling) |
 | `plugins` | Plugin administration |
 | `webhooks` | Webhook subscriptions |
 | `credentials` | API keys and OAuth clients |
@@ -6005,6 +6017,8 @@ Four rules govern them:
    credential who it acts as and discloses nothing it could not infer. The
    route-policy test (API hardening → Routes) fails on any other route a
    scopeless credential reaches.
+   Until 1.3.0 the catalogue was a second, unnamed exception; it now needs
+   `tickets:read`.
 3. **Write implies read** on the same resource, except `audit` and
    `requester_search`, which have no write scope. An integration that may create tickets but not read them back
    is not a useful shape.
@@ -6154,8 +6168,9 @@ one is a permission decision with one switch and no per-user exceptions.
   one for them either (`400 requester_cannot_own_key`). A staff member's key acts
   as that staff member and is not a way to act for a requester; a requester's
   machine credential is an OAuth client whose service user has the user role.
-  A session cookie is never to be handed to a tool. (A consent flow that lets a
-  requester's own assistant connect as them is a separate, later change.) Listing and
+  A requester's own assistant reaches MCP through a connection (OAuth 2.1
+  authorization code with PKCE), which acts as them and is held to exactly what
+  they may do. A session cookie is never to be handed to a tool. Listing and
   revoking (`GET /me/api-keys`, `DELETE /me/api-keys/{id}`) are open to every
   role since the 1.3.0 hardening, because a person must be able to see and
   remove any credential that acts as them; after the lifecycle rules below a
@@ -6351,14 +6366,18 @@ one is a permission decision with one switch and no per-user exceptions.
   before the limit, so the last day the form offers is not refused.
 - **An administrator's password reset can revoke the person's keys.** The reset
   form has "Also revoke this person's API keys", unticked; `revoke_api_keys` on
-  `POST /admin/users/{id}/password`. When true the server deletes every key the
-  account owns after the password is set and the sessions are ended, and records
+  `POST /admin/users/{id}/password`. The password, the end of every session
+  (with the account's security epoch) and of its MCP connections are one
+  statement: when the sessions cannot be ended nothing changes and the answer is
+  `500 internal_error`. When true the server deletes every key the account owns
+  in the same transaction, after that statement holds the account's row (so a
+  key whose insert was waiting on the row goes too), and records
   `api_keys_revoked` on the account's audit entries with `keys_revoked`, the
-  count. It is a separate step from the reset, not one transaction, and it is
-  detached from the request (`context.WithoutCancel`) like the audit write. If
-  the revoke fails after the reset succeeded, the answer is `500 keys_not_revoked`
-  with "The password was reset, but the API keys were NOT revoked.", which the
-  page shows as it is. A person
+  count, and `key_revocation_reason` `password_reset`, in that transaction. All
+  or nothing: a revoke that fails undoes the reset (`500 internal_error`). It is
+  detached from the request (`context.WithoutCancel`). A key a request in flight
+  from the account's old session tries to create afterwards is refused by its own
+  insert (`401 session_ended`; see *Sessions and the security epoch*). A person
   changing or resetting their own password never touches keys, and neither
   `server unlock` nor `server reset-factors` does.
 - Both screens take the expiry as a date. `GET /me` reports `can_create_api_keys`
@@ -6468,11 +6487,10 @@ own browser session could, and every surface enforces the same rule from one
 place.** Five independent reviews of the beta (REST authorization, MCP parity,
 data exposure, UI parity, credentials and scopes) found the places where that
 was not yet true. This section is what was decided for the two packages that
-cover the request itself (H1) and the life of a credential and of a setting
-(H2). Review item ids (C-01, DE-9, UXP-13 and so on) are given so the probes the
+cover the request itself and the life of a credential and of a setting. Review item ids (C-01, DE-9, UXP-13 and so on) are given so the probes the
 reviewers ran can be found; each became a regression test.
 
-#### One request policy (H1)
+#### One request policy
 
 Three things every request meets, each in one function, installed once.
 
@@ -6485,10 +6503,10 @@ an administrator that way. The MCP routes already refused a foreign `Origin`;
 the REST API did not. Now one function, `originGuard`, in
 `internal/server/origin_guard.go`, built on the same `originPolicy` as before,
 is installed in front of `/api/` (in `buildRouter`, before authentication) and
-replaces `requireMCPOrigin` in `ProtectMCP`. H6's OAuth endpoints on the root
+replaces `requireMCPOrigin` in `ProtectMCP`. The OAuth endpoints of MCP connections on the root
 mux (`/oauth/*`, `/.well-known/*`) sit outside it by design: they read no
-session cookie, and are called cross-origin by the clients they exist for (an
-H6 route that did read the cookie would be H6's to guard). Its rule, for every request it
+session cookie, and are called cross-origin by the clients they exist for (a
+route there that did read the cookie would have to guard itself). Its rule, for every request it
 covers:
 
 - An `Origin` header, if present, must be exactly `BASE_URL`'s origin, compared
@@ -6649,7 +6667,7 @@ not be read included; a JSON-RPC error inside a `200` is MCP's own shape.
 when `BASE_URL` is `https` on every response, the SPA shell's included (Other
 protections). One constructor, `securityHeaders(baseURL string)
 func(http.Handler) http.Handler`, used by `buildRouter`, `ProtectMCP`, the SPA
-handler and H6's root-mux endpoints alike; a route that needs a different
+handler and the root-mux OAuth endpoints alike; a route that needs a different
 content security policy sets its own header, as the logo does. The default is set on the header before the handler runs, as the
 CSP default is, and a handler that wants another overwrites it; there is no
 wrapping response writer, which would have to forward `Flush` or break the SSE
@@ -6731,13 +6749,17 @@ ask: incident response must not wait for a prompt.
   credential that reaches it is refused `403 session_required`, so a route
   wrongly opened to keys fails closed. Handlers that ask only for some bodies
   call the same function (`authmw.RecentAuthOrRefuse`), never a copy.
-- **Routes that always ask:** `POST /me/api-keys`, `POST /admin/api-keys`,
+- **Routes that always ask (twenty-one):** `POST /me/api-keys`, `POST /admin/api-keys`,
   `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`,
   `POST /admin/users`, `POST /admin/users/{id}/password`, `PUT /admin/saml`,
   `PUT /admin/oidc`, `POST /admin/webhooks`,
   `POST /admin/webhooks/{id}/reapprove`, `PUT /admin/email-templates/{name}`
   (a borrowed session could point the reset mail at its own link, and the
   template outlives the session), `DELETE /admin/users/{id}/passkeys/{credId}`,
+  `POST /connect/approve` (a connection outlives the session that approved it)
+  and the three administrator deletes of connections (`DELETE /admin/connections`,
+  `DELETE /admin/users/{id}/connections` and
+  `DELETE /admin/users/{id}/connections/{grantId}`),
   and every route that adds, replaces or removes the caller's own factor:
   `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm`,
   `POST /me/passkeys/register/start`, `POST /me/passkeys/register/finish`,
@@ -6833,10 +6855,12 @@ ask: incident response must not wait for a prompt.
   for the proof they lack, so the notice's advice has to be followed before
   the provider fails, and the upgrade notes tell operators to have every
   SSO-only administrator enrol a factor before upgrading.
-- **Credentials that act as a person through OAuth (a later change, designed
-  separately).** A user-consented OAuth token will be a machine credential
-  (`Machine` true), so every route here will refuse it. Granting one at the consent screen creates a
-  way to act as someone, so that consent is a step-up action under this rule.
+- **Credentials that act as a person through OAuth.** A user-consented OAuth
+  token (a connection, see MCP connections) is a machine credential (`Machine`
+  true), so every route here refuses it. Granting one at the consent screen
+  creates a way to act as someone, so that consent is a step-up action under this
+  rule: `POST /connect/approve` always asks, and so do the three administrator
+  deletes of connections.
 
 #### A credential's life follows its owner's (C-03, F5)
 
@@ -6915,11 +6939,11 @@ change cannot apply without it. Approved by the owner (2026-11-26), replacing
   credentials token acts as its client's service user at that user's stored
   role (`staff` or `user`), with the client's scopes; a service user set to
   `user` is how a requester's integration works, so it is valid and reaches what
-  a requester reaches. The user-consented tokens of the later consent flow
-  (authorization code with PKCE, every role) will act as the person who consented, at that person's
-  **current** role, so a demotion narrows them on the next request exactly as it
-  narrows the person's session. Nothing in this package refuses a token for its
-  role being `user`.
+  a requester reaches. The user-consented connection tokens (authorization
+  code with PKCE, every role) act as the person who consented, at that person's
+  current role; a role change, a disable or a delete deletes them in the same
+  statement, and so do the recovery steps listed under MCP connections. Nothing in this package refuses
+  a token for its role being `user`.
 - **Upgrade.** Migration 000072 deletes the keys whose owner is deleted,
   disabled or a requester, and writes one `api_keys_revoked` entry per affected
   account (`key_revocation_reason: upgrade`, `keys_revoked`, no actor), in the same statement.
@@ -6982,9 +7006,9 @@ writes it). There is no "machine" writer: the review ruled on every key a key
 could still change and none of them was ordinary configuration. A future key
 that is gets a fourth value then, by the same test.
 
-| Writer | Keys (71: 25 step-up, 3 server, 43 session) |
+| Writer | Keys (73: 27 step-up, 3 server, 43 session) |
 |---|---|
-| step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
+| step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `mcp_connections_enabled` and `mcp_connection_redirect_hosts` (whether, and to which apps, a person may hand their account to an assistant: a standing channel), `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
 | session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced` and the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`), which stay session by the same review, and the eleven keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
 
@@ -6995,6 +7019,8 @@ Rows whose reason is not obvious from the key:
 | `users_show_items`, `guests_show_types`, `guests_show_items` | which levels of the tree are shown (#711) | session | shown |
 | `site_short_name` | home-screen icon (#708) | session (the name under the icon is identity, like `site_name`) | shown |
 | `mcp_enabled` | MCP can be turned off (see *MCP hardening*) | session; its reader treats an absent row as on, and a stored value that is not a boolean is an error, not a default | shown |
+| `mcp_connections_enabled` | people may connect AI assistants with their own account (see *MCP connections*) | step-up; absent reads as off (an upgraded install), setup writes it on when `BASE_URL` is usable, and a stored value that is not a boolean is an error | shown |
+| `mcp_connection_redirect_hosts` | which apps may be approved: a JSON list of at most 50 entries, each an exact callback address, an address prefix ending in `/`, a host, or `localhost` | step-up; absent or empty means any app, and an unreadable value fails closed | shown |
 | `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day` | CC recipients (#696, planned: the rows are decided here so the feature only adds them) | session | shown |
 | (none) | dark mode | the theme is a per-person preference on `PATCH /me/appearance`, not a setting | |
 
@@ -7067,19 +7093,19 @@ each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table is `routePolicy` in
 `internal/server/route_policy_test.go`; at the beta it was 189 routes, 117 of them
 machine-reachable; with the rulings below and the routes merged since (the icon
-and branding routes, `PATCH /me/appearance`) it is 199 routes, 107 of them
+and branding routes, `PATCH /me/appearance`) it is 210 routes (the eleven of MCP connections included), 107 of them
 machine-reachable (the `machine` class). A route that fails the walk for having
 no row prints the line to paste, as the router measures it. The counts of
-`always` (17) and `conditional` (3) rows stay pinned in
+`always` (21) and `conditional` (3) rows stay pinned in
 `TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
 class is already measured in both directions.
 
 Outside the walk, and so outside this table: the MCP mounts (`/mcp`,
 `/mcp/sse`, `/mcp/message`, on the bare mux; what each tool needs is the MCP tool
 table's) and the SPA and static files. `GET /health` is in the walk and has
-a `public` row. The OAuth
-authorization routes of the MCP connection flow add their rows when they are
-built.
+a `public` row, and so have the eleven `/api/v1` routes of the MCP connection
+flow (MCP connections → Endpoints). That flow's root endpoints (`/.well-known/*`,
+`/oauth/*`) are on a router of their own, outside the walk, as `/mcp` is.
 
 Rulings this package makes on machine access:
 
@@ -7122,8 +7148,7 @@ Rulings this package makes on machine access:
   it and the pause rule. The handlers refuse a machine credential themselves
   (`403 session_required`, the same text as the route's), so the rule does not
   rest on the route table alone.
-- **Step-up covers the address and switching a hook back on** (owner decision,
-  review of WP-R). A stale session can still widen what an approved hook
+- **Step-up covers the address and switching a hook back on** (owner decision). A stale session can still widen what an approved hook
   receives (events to `*`, clearing the filter), switch it off, or change or
   clear its signing secret, because none of those opens a channel to a new
   destination; the person re-proves when they point it somewhere else or turn
@@ -7165,9 +7190,10 @@ Rulings this package makes on machine access:
 #### OAuth token endpoint (C-09)
 
 `POST /auth/oauth/token` is usable by standard client-credentials libraries.
-It stays the client-credentials endpoint and nothing else: the later consent flow's user-consented
-tokens are issued by that flow's own endpoint, `/oauth/token` on the root mux (public
-clients, RFC 6749's error shape, its own CORS), not by new cases here.
+It stays the client-credentials endpoint and nothing else: the user-consented
+tokens of MCP connections are issued by that flow's own endpoint, `POST /oauth/token`
+on the root mux (public clients, RFC 6749's error shape, its own CORS), not by
+new cases here.
 
 - `grant_type` must be `client_credentials`; any other value is `400
   unsupported_grant_type`, as now.
@@ -7202,11 +7228,11 @@ clients, RFC 6749's error shape, its own CORS), not by new cases here.
   with a key that never leaves this server and is verified only by it; `iss`
   and `aud` would guard against a second service sharing `JWT_SECRET`, which is
   not a supported topology, and revocation is already the client lookup plus
-  the `sv` claim on every request. H6 decides its own claims for the tokens its
-  endpoint issues; `BearerAuth` tells the two kinds apart by a claim of their
-  own, not by the absence of these. The house error envelope and
-  `allowOrRefuse` stay as they are; the RFC 6749-shaped error and 429 writer
-  that H6's endpoints need is H6's, beside them.
+  the `sv` claim on every request. A connection token is not a JWT: it is
+  opaque (`ghd_at_…`), looked up by hash, and accepted only on `/mcp` by
+  `ConnectionAuth`, so `BearerAuth` never has to tell the two kinds apart. The
+  house error envelope and `allowOrRefuse` stay as they are; the RFC
+  6749-shaped error and 429 writer of the OAuth endpoints sits beside them.
 - **No failure limit.** Client secrets are 256 random bits compared through
   SHA-256, so guessing is not the threat, and a bucket keyed on the address (or
   on the client id, which anyone can send) would let one caller stop every
@@ -7235,7 +7261,7 @@ clients, RFC 6749's error shape, its own CORS), not by new cases here.
   one of two buckets of the account, by the kind of credential that
   authenticated it: `actor:user:<user id>:session` for a browser session and
   `actor:user:<user id>:machine` for every machine credential together (all its
-  API keys and any OAuth connection of H6 acting as it: there is no per-key or
+  API keys and any MCP connection acting as it: there is no per-key or
   per-connection bucket). Each is `ACTOR_RATE_LIMIT_PER_MINUTE` a minute,
   default 300, `0` off (a negative value stops the server at start). The
   machine bucket is shared by REST and MCP, so twenty-five keys or twenty
@@ -7334,6 +7360,1412 @@ clients, RFC 6749's error shape, its own CORS), not by new cases here.
   they should require it.
 - OAuth clients may use form encoding, Basic and `scope`; JSON still works.
 
+### MCP connections: OAuth authorization code with PKCE (1.3.0)
+
+**Owner decision.** Any person can connect an AI assistant to MCP:
+requesters, staff and administrators. The person approves the connection in the
+browser. The assistant then gets **its own token**, which acts as that person
+with exactly that person's abilities, and which the person can revoke at any
+time. No cookie is shared. Nothing else changes:
+
+- API keys stay staff and administrators only.
+- The existing OAuth client-credentials clients are unchanged: an
+  administrator makes them, they act as a service user, and they use
+  `POST /api/v1/auth/oauth/token`.
+
+This section uses the request policy of *API hardening (1.3.0): request policy
+and credential lifecycle* (`originGuard`, `RequireRecentAuth`, `settingPolicy`,
+`routePolicy`, `ActorLimit`, `ClientAddress`, and the lifecycle statements behind
+`user.NewService(store, ceiling, ...)`), the viewer layer (*One rule per question*),
+*MCP hardening* and *The capability table and the parity matrix*, which follow it.
+
+Words used here:
+
+- A **connection** (`oauth_grants` row) is one person's approval of one app on
+  one occasion. It holds the scopes the person granted, and the resource the
+  token may be used at. One person may hold several connections to the same
+  app, one per device for example.
+- A **connection token** is an access token or a refresh token that belongs to
+  a connection.
+- A **public client** (`oauth_public_clients` row) is an app that registered
+  itself through `POST /oauth/register`. It has a `client_id` and no secret.
+
+#### Why this shape
+
+- **Not requester API keys.** A key is a long-lived bearer secret that the
+  person copies by hand, and keys would go to the least supervised group of
+  users. A connection token lasts an hour and the app refreshes it. The person
+  sees the app by name and revokes it with one click.
+- **Not cookie sharing.** A copied session cookie is the person's whole web
+  session. It has no scope and no name, and the only way to revoke it is to
+  sign out everywhere. **Never copy a session cookie into a tool.** The Account
+  page says so.
+- **What the MCP specification asks.** This follows MCP's authorization revision
+  2026-07-28; revisions 2025-06-18 and 2025-11-25 make the same server-side
+  demands, apart from registration. The help desk is **both** the resource
+  server and the authorization server: one program, one database. It
+  implements these parts:
+  - an OAuth 2.1 resource server;
+  - Protected Resource Metadata (RFC 9728) and a
+    `WWW-Authenticate: Bearer resource_metadata=...` challenge;
+  - authorization server metadata (RFC 8414);
+  - PKCE with S256 only;
+  - `iss` in every authorization response (RFC 9207);
+  - rotated refresh tokens for public clients;
+  - redirect URIs that are `localhost` or `https`.
+  
+  One part is narrower than it sounds. "Only tokens issued for itself"
+  (RFC 8707) applies to **connection tokens**. API keys and client-credentials
+  JWTs carry no audience, and are still accepted at `/mcp` as before.
+
+#### What is supported, and what is not
+
+| Feature | 1.3.0 | Why |
+|---|---|---|
+| Authorization code with PKCE `S256` | Yes, required | It is the only flow. A request without `code_challenge`, or with any other method (`plain` included), is refused. |
+| Refresh tokens, rotated on every use; reuse after a 10-second grace revokes the connection | Yes | Required for public clients, and assistants run for weeks. |
+| Dynamic client registration (RFC 7591), public clients only | Yes | Claude, ChatGPT connectors, VS Code, Cursor, Claude Code and MCP Inspector all use it today. MCP deprecates it in favour of client ID metadata documents, but keeps it for at least twelve months. Clients fall back to it when `client_id_metadata_document_supported` is absent. |
+| Client ID metadata documents | **No** (not advertised) | Fetching a URL any visitor chooses is an SSRF surface, and many installs have no outbound access. Revisit in 1.3.x through `safehttp`. |
+| Pre-registered public clients | No | Registration plus the allow-list covers "only these assistants". |
+| Private-use redirect schemes (`cursor://…`) | **No** | MCP: "all redirect URIs MUST be either `localhost` or use HTTPS". Cursor now uses `http://localhost:8787/callback`. |
+| Implicit flow, password grant, `response_type=token` | No | OAuth 2.1 removes them. |
+| Confidential clients (`client_secret_*`, `private_key_jwt`) | No | A secret is never issued. A registration that asks for one gets `token_endpoint_auth_method: "none"` back (RFC 7591 §3.2.1). A `client_secret` sent to the token endpoint is ignored. |
+| Introspection (RFC 7662), client configuration (RFC 7592), JAR and PAR | No | One table serves both servers. Registering the same metadata again returns the same client. `request` and `request_uri` are refused. |
+| OpenID Connect | No | The help desk is not an identity provider. `openid`, `profile`, `email` and `offline_access` in `scope` are ignored. |
+| `403 insufficient_scope` step-up on `/mcp` | No | A tool outside the token's scopes is left out of `tools/list` and refused as a tool error. To get more, the person reconnects. |
+
+#### Endpoints
+
+Every URL is built from `BASE_URL`, never from `Host` or `X-Forwarded-*`.
+
+- **The issuer** is `server.Issuer(BASE_URL)`: the origin of `BASE_URL`
+  (scheme and host lower-cased), **default ports dropped**, no trailing slash.
+  It is built on the origin guard's `canonicalOrigin`, which always writes the
+  port, and is not that function: RFC 8414 compares issuers as strings, so
+  `https://x.com:443` must publish as `https://x.com`. The metadata, the
+  `iss` of every redirect and the resource check all use this one string.
+- **The stored audience** of every connection is `<issuer>/mcp`.
+- **`BASE_URL` must be usable**: `https`, or `http` on a loopback host for
+  development, and with no path other than `/`. Otherwise connections are
+  unavailable, and the switch is disabled with the reason. A path would put
+  the metadata at a root a proxy may route elsewhere, and would issue tokens
+  for an `/mcp` the client never connected to.
+
+| Endpoint | Method | Who calls it | Authenticated by |
+|---|---|---|---|
+| `/.well-known/oauth-protected-resource/mcp`, `…/mcp/`, `…/mcp/sse` and `/.well-known/oauth-protected-resource` | GET | MCP client | nothing |
+| `/.well-known/oauth-authorization-server` | GET | MCP client | nothing |
+| `/oauth/register` | POST | MCP client | nothing; throttled and capped |
+| `/oauth/authorize` | GET | the person's browser | nothing; no session is read |
+| `/oauth/token` | POST | MCP client | `client_id` plus the code and verifier, or the refresh token |
+| `/oauth/revoke` | POST | MCP client | possession of the token |
+| `/api/v1/connect/request` | POST | consent page | the binding cookie, plus a session for a pending request |
+| `/api/v1/connect/approve` | POST | consent page | session, the binding cookie and a fresh proof |
+| `/api/v1/connect/deny` | POST | consent page | the binding cookie |
+| `/api/v1/me/connections` and `/api/v1/me/connections/{id}` | GET, DELETE | Account page | session |
+| `/api/v1/admin/connections` and `/api/v1/admin/users/{id}/connections[/{grantId}]` | GET, DELETE | administrator | administrator session; deletes need a fresh proof |
+
+**The consent handle is never in an API path.** The three `/api/v1/connect/*`
+routes carry it in the JSON body (`{"handle": "…"}`), so the request log, which
+records paths, never holds one. The browser address `/connect?request=<handle>`
+can still appear in a reverse proxy's access log. That is accepted: the handle
+is useless without the binding cookie of the browser that started the request.
+
+**Where they live.**
+
+- The `/.well-known/*` and `/oauth/*` endpoints are mounted on the root mux,
+  which `server.NewRootMux` builds (extracted from `cmd/server`'s `run`, so
+  tests build the same mux).
+- They get the outer stack every root handler gets: `ClientAddress`, request
+  id, panic guard, request logger, security headers.
+- They get **no** `originGuard` and **no** session: a cookie sent to them is
+  ignored. They are called from any origin by design, and none of them is
+  cookie-authenticated, so a foreign `Origin` cannot borrow anything.
+- The SPA handler refuses `/oauth/` and `/.well-known/` as it refuses
+  `/api/` and `/mcp/`, so a wrong path is a 404 and not the HTML shell.
+
+The `/api/v1/connect/*`, `/me/connections*` and `/admin/*connections*` routes
+are in the `/api` router, behind `originGuard` and the JSON body rules.
+`routePolicy` rows:
+
+| Route | `class` | `stepUp` | Notes |
+|---|---|---|---|
+| `POST /api/v1/connect/request` | `classPublic` | none | An error row answers an anonymous caller; a pending row needs a session. A machine credential is refused in the handler (`403 session_required`), after the unavailable check. |
+| `POST /api/v1/connect/approve` | `classSession` | `stepUpAlways` | `RequireRole`, `DenyMachineCredentials`, `RequireMFA`, `RequirePasswordCurrent`, `RequireRecentAuth`. |
+| `POST /api/v1/connect/deny` | `classPublic` | none | Cancelling needs no sign-in, and the app learns only `access_denied`. Refuses a machine credential in the handler, as request does. |
+| `GET` and `DELETE /api/v1/me/connections*` | `classSession` | none | The machine-refusing group of `/me`. |
+| `GET /api/v1/admin/connections`, `GET /api/v1/admin/users/{id}/connections` | `classSession` | none | Administrators only. |
+| every `DELETE` under `/api/v1/admin/…connections…` | `classSession` | `stepUpAlways` | Administrators only, with a fresh proof. |
+
+**Errors.**
+
+- The root OAuth endpoints answer in the RFC 6749 / 7591 / 7009 shape,
+  `{"error": "invalid_grant", "error_description": "…"}`, with
+  `Cache-Control: no-store` and `Pragma: no-cache`. An `error_description` is
+  fixed text: never a token, code, verifier, handle or hash.
+- The routes answered to browsers' scripts (everything but authorize) also
+  expose `Retry-After` and `WWW-Authenticate` to them
+  (`Access-Control-Expose-Headers`).
+- A rate-limit refusal there is `429` with `Retry-After` and
+  `{"error": "temporarily_unavailable", "error_description": "too many requests; try again later"}`.
+  It comes from a helper of its own, because `allowOrRefuse` writes the house
+  envelope.
+- The `/api/v1` routes use the house envelope.
+
+**CORS.** Browser-based clients such as MCP Inspector call discovery, token,
+registration and revocation from their own origin.
+
+- The five metadata `GET` paths and the three `POST` endpoints answer
+  `Access-Control-Allow-Origin: *`, and never send
+  `Access-Control-Allow-Credentials`.
+- Preflight (`OPTIONS`) answers `Allow-Methods: GET, POST`,
+  `Allow-Headers: Content-Type, Authorization, MCP-Protocol-Version` and
+  `Max-Age: 600`.
+- `/mcp` grants none, and a foreign `Origin` is still refused there by
+  `originGuard`. MCP Inspector works through its proxy.
+
+**Turned off.** Connections work only while all three hold: `mcp_enabled` is on, `mcp_connections_enabled` (below) is on, and `BASE_URL` is usable. While
+any one fails:
+
+- `/oauth/authorize` sends the browser to the consent page's
+  **unavailable** state (`/connect?error=unavailable`). It is a navigation, and
+  a person should be told.
+- The metadata, register and token endpoints answer `404`.
+- `/oauth/revoke` keeps working: removing access is always allowed.
+- Connection tokens are refused on `/mcp`: a plain `401`, with no
+  `resource_metadata`. While `mcp_enabled` is off the answer on `/mcp` is the plain
+  `404` every caller gets, a token's included, and nothing is revoked.
+- Connections are **kept**, so switching back on restores them, each subject
+  to its expiry. The administrator who switches it off is offered
+  **Disconnect all connections** at the same moment (below).
+
+#### Metadata
+
+**Protected resource metadata** is served at four paths. Claude requires the
+`resource` to equal the URL the person entered, path included, so each path
+names its own:
+
+| Path | `resource` |
+|---|---|
+| `/.well-known/oauth-protected-resource/mcp` | `<issuer>/mcp` |
+| `/.well-known/oauth-protected-resource/mcp/` | `<issuer>/mcp/` (the 1.2 documentation's URL) |
+| `/.well-known/oauth-protected-resource/mcp/sse` | `<issuer>/mcp/sse` |
+| `/.well-known/oauth-protected-resource` | `<issuer>` (RFC 9728 §3.3: the root document names the origin) |
+
+Each document is:
+
+```json
+{
+  "resource": "<as above>",
+  "authorization_servers": ["https://help.example.com"],
+  "scopes_supported": ["tickets:read", "tickets:write"],
+  "bearer_methods_supported": ["header"],
+  "resource_name": "<site name>"
+}
+```
+
+**Authorization server metadata** (`/.well-known/oauth-authorization-server`):
+
+```json
+{
+  "issuer": "https://help.example.com",
+  "authorization_endpoint": "https://help.example.com/oauth/authorize",
+  "token_endpoint": "https://help.example.com/oauth/token",
+  "registration_endpoint": "https://help.example.com/oauth/register",
+  "revocation_endpoint": "https://help.example.com/oauth/revoke",
+  "response_types_supported": ["code"],
+  "grant_types_supported": ["authorization_code", "refresh_token"],
+  "code_challenge_methods_supported": ["S256"],
+  "token_endpoint_auth_methods_supported": ["none"],
+  "revocation_endpoint_auth_methods_supported": ["none"],
+  "scopes_supported": ["tickets:read", "tickets:write"],
+  "authorization_response_iss_parameter_supported": true
+}
+```
+
+`client_credentials` is not listed. That endpoint is separate and is not
+discovered through this document.
+
+**The 401 from MCP.** When connections are effective, every `401` from an MCP
+path carries a challenge that follows the request path:
+
+- `/mcp` points at `…/mcp`;
+- `/mcp/` points at `…/mcp/`;
+- `/mcp/sse` and `/mcp/message` point at `…/mcp/sse`.
+
+For example:
+
+```
+WWW-Authenticate: Bearer resource_metadata="https://help.example.com/.well-known/oauth-protected-resource/mcp", scope="tickets:read tickets:write"
+```
+
+When the request carried a `ghd_at_` or `ghd_rt_` token that was refused, the
+header also says `error="invalid_token"`. `mcpChallenge`, between
+`ConnectionAuth` and `RequireRole`, sets the header when no actor was attached
+and connections are effective. There is no challenge on a `200` or a `403`, while
+connections are off, or while MCP is off (the answer there is the plain `404`).
+It is built from `BASE_URL`, never from `Host`, and it wraps no response writer,
+so SSE flushing is untouched.
+
+**Which `resource` values are accepted.** Authorize, token and refresh requests
+accept `<issuer>`, `<issuer>/mcp`, `<issuer>/mcp/` and `<issuer>/mcp/sse`. Case
+in scheme and host is ignored, and the default port is dropped. Every one is
+stored as the single audience `<issuer>/mcp`. An absent `resource` means the
+same. Anything else is `invalid_target`.
+
+#### Registration (`POST /oauth/register`)
+
+**The body.**
+
+- It must be `Content-Type: application/json`; anything else is
+  `400 invalid_client_metadata`. This stops a cross-site form or `<img>` from
+  registering.
+- It may be at most 16 KiB. Unknown members are ignored (RFC 7591 §2); the
+  `/api` unknown-field rule does not apply here.
+
+**The fields.**
+
+- `redirect_uris`: required, 1 to 10 entries, each at most 2,000 bytes and
+  valid under the redirect rules. Otherwise `400 invalid_redirect_uri`.
+- `client_name`: optional, 1 to 100 characters after trimming. With no name,
+  the consent page says "an app that did not give a name".
+- `software_id` and `software_version`: kept, at most 200 bytes each, and
+  shown to administrators only.
+- **One character rule** covers the name, `software_id` and
+  `software_version`: valid UTF-8, no NUL, none of the Unicode general
+  categories Cc, Cf, Zl or Zp (controls, zero-width and bidirectional marks,
+  line and paragraph separators), and no space other than U+0020 (a
+  no-break space and the other Zs spaces are refused). A value that breaks it
+  is `400 invalid_client_metadata`. The name is trimmed first; the length
+  rules above are unchanged.
+- Dropped and never stored, fetched, linked or shown: `client_uri`,
+  `logo_uri`, `tos_uri`, `policy_uri`, `contacts`, `jwks`, `scope`.
+- Replaced by the server's values: `grant_types` is
+  `["authorization_code", "refresh_token"]`, `response_types` is `["code"]`,
+  and `token_endpoint_auth_method` is `"none"`.
+
+**The answer** is `201` with:
+
+- `client_id`: `ghd_pc_` plus 32 hex characters. It is public, not a secret.
+- `client_id_issued_at`, `client_name`, `redirect_uris`, `grant_types`,
+  `response_types` and `token_endpoint_auth_method`.
+
+There is no `client_secret` and no `registration_access_token`.
+
+**Same registration, same client.**
+
+- The client is keyed by the SHA-256 of its canonical metadata: the name, the
+  sorted redirect URIs **with any loopback port removed**, the software id and
+  the version.
+- Registering identical metadata again returns the existing `client_id` with
+  `201`, writes nothing, and is not counted against any limit (its charge is
+  given back, below).
+- An assistant that registers once per user (Claude Code, whose loopback port
+  varies) therefore leaves one row.
+- Sharing a public client between registrants gives nothing away. There is no
+  secret, and codes only ever go to the registered redirect URIs, which are
+  part of the hash.
+
+**Limits.**
+
+- New rows only:
+  - 20 an hour per client address and name;
+  - 200 an hour per client address.
+- **Charge first, refund when nothing was created.** Both buckets are charged
+  before the Service runs, atomically, so requests that overlap cannot beat
+  the limits (checking first and charging after let a burst of 50 all create).
+  The charge is given back when no row was created: identical metadata again,
+  a refusal, a validation error, or a request the limit itself turned away. A
+  counter that cannot be read is `500 server_error`, never "go ahead".
+- The order is: the allow-list is read **first** (an unreadable list is the
+  plain `404` of "unavailable", whatever the body), then the body, then the
+  limits. A refusal is `429` with `Retry-After` set to the **whole window**
+  (3600 seconds), an upper bound and never too early.
+- IPv6 addresses are counted per /64. One allocation is one address.
+- Every OAuth limit and every pending-request cap is keyed on the address
+  `ClientAddress` decides: the connecting address, or the visitor behind a
+  proxy listed in `TRUSTED_PROXIES`. When connections are on at start (MCP and
+  connections both switched on), startup logs one line saying which; an install
+  that turns them on later logs it at its next start.
+- With `TRUSTED_PROXIES` unset behind a proxy, every address is the proxy's,
+  and every limit becomes instance-wide. The security warning
+  `trusted_proxies_unset` appears when OAuth requests arrive from a private or
+  loopback address while `TRUSTED_PROXIES` is empty and `BASE_URL`'s host is
+  not loopback.
+- At most **1,000 never-used clients** may exist at once. Never-used means
+  `last_used_at` is null, and it is set **only** by an approval or a successful
+  code exchange, never by `/oauth/authorize`, so a GET cannot make a client
+  look used. Over the cap, **the oldest never-used client is deleted to make
+  room**: one that was never approved or exchanged, has no connection and has
+  no live authorization request. A registration is never refused for this
+  reason, so a flood of registrations cannot lock out new apps (ChatGPT
+  registers once per connection). The registration endpoint's only `429` is
+  the rate limit above.
+- `last_used_at` is written when it is null or older than an hour, so one
+  shared row per app is not locked on every approval and exchange. A
+  never-used client still becomes used at once.
+
+**Expiry.**
+
+- A never-used client is deleted 24 hours after it registered.
+- A client with no connection and no use for 30 days is deleted.
+- A client with a live connection is never deleted.
+- An app that still remembers a deleted or evicted `client_id` gets the
+  `unknown_app` page: "This app's registration has expired. Remove the help desk
+  from the app and add it again." At the token endpoint it gets
+  `invalid_client`, and most assistants then re-register on their own.
+
+**Allow-list.** When the allow-list is set, a registration with any redirect
+URI outside it is refused (`400 invalid_redirect_uri`, "this help desk only
+accepts apps that return to the places its administrator listed"). The list is
+checked again at authorize and at approve, because it can change.
+
+#### Redirect URIs
+
+One pure function, `connection.ParseRedirect`, decides:
+
+- **Never:** a fragment; userinfo; a malformed URL; more than 2,000 bytes; any
+  byte outside printable ASCII.
+- **`https://<host>[:port]/<path>[?query]`** (kind `web`). The host must not be
+  the help desk's own: no real client returns there, and a code on a help desk
+  page could leak through `Referer`. When `BASE_URL` is itself a loopback
+  address (development), a loopback redirect on the help desk's own port is
+  refused too (`http://localhost:8080/…`).
+- **`http://127.0.0.1`, `http://[::1]` or `http://localhost`, any port** (kind
+  `loopback`). This is a native app on the person's computer (RFC 8252 §7.3).
+  `localhost` is accepted because MCP Inspector and Claude Code use it.
+- **Anything else is refused**, including plain `http` on any other host and
+  every other scheme.
+
+**Matching at authorize.**
+
+- `redirect_uri` must equal a registered URI byte for byte.
+- For loopback the port is ignored, and scheme, host, path and query must
+  still match.
+- An omitted `redirect_uri` is taken to be the registered one only when
+  exactly one is registered.
+- The token request must repeat `redirect_uri` **if** the authorization request
+  sent it (OAuth 2.1 §4.1.3), and it must be the same value.
+
+**The allow-list** (`mcp_connection_redirect_hosts`) is a JSON array of
+strings. Absent or `[]` means no restriction. Each entry is one of:
+
+- **An absolute redirect URI** (`https://claude.ai/api/mcp/auth_callback`): an
+  exact match.
+- **A URI prefix ending in `/`** (`https://claude.ai/api/mcp/`): the presented
+  URI must start with it.
+- **A bare host** (`claude.ai`, compared without case, in punycode): any
+  `https` path on that host, **on any port** (documented and tested). An exact
+  URI or a prefix names a port. The editor's help says so: "A host admits every
+  page on it as a place to return to. Prefer the app's full callback address."
+  The reason is that a page on an allowed host that leaks its own URL could
+  carry a code to someone who registered that path.
+- **`localhost`**: every loopback form.
+
+The help suggests `https://claude.ai/api/mcp/auth_callback`,
+`https://claude.com/api/mcp/auth_callback`,
+`https://chatgpt.com/connector_platform_oauth_redirect` and `localhost`.
+
+**The list fails closed.** If the stored value cannot be read or parsed,
+register, authorize and approve all answer **unavailable**, and the server
+logs at `ERROR` naming the setting. An unreadable restriction must never
+become no restriction.
+
+#### The authorization request (`GET /oauth/authorize`)
+
+Validation runs in RFC 6749 §4.1.2.1 order. The help desk never redirects an
+error by itself, and never to an address it has not vetted.
+
+1. **Errors shown on the page.** Never redirected. The browser goes to
+   `/connect?error=<code>`, which says what went wrong and offers nothing to
+   continue. `<code>` is one of a fixed list:
+   - `unavailable`: the feature is off, or the allow-list is unreadable;
+   - `rate_limited`: 60 a minute per address (/64 for IPv6), or this address
+     already holds 10 live pending requests for this app, or 100 in all, or
+     the table holds 100,000 live rows (below);
+   - `unknown_app`: `client_id` missing, unknown, or not `ghd_pc_` plus 32
+     lower-case hex characters. The shape is checked before any query. A client
+     removed between the read and the insert (cleaned up or evicted) is the
+     same page;
+   - `bad_redirect`: `redirect_uri` missing with more than one registered, not
+     registered, or outside the allow-list;
+   - `invalid_request`: a repeated parameter.
+
+   A **server fault** (the limiter's counter or the database cannot be read) is
+   not a page: it is `500` with `{"error": "server_error"}` as JSON, and no
+   cookie. It is a fault of the help desk, not something the person did.
+2. **Errors an app may hear, through the person's click.** These cover the
+   remaining checks:
+
+   | Problem | Error |
+   |---|---|
+   | `response_type` other than `code` | `unsupported_response_type` |
+   | `request` or `request_uri` present | `invalid_request` |
+   | `code_challenge` missing or not 43 base64url characters, or `code_challenge_method` other than `S256` | `invalid_request` ("PKCE with S256 is required") |
+   | `state` over 1,024 bytes, or holding a NUL or bytes that are not UTF-8 | `invalid_request` (the value is never stored and never echoed) |
+   | a help desk scope other than `tickets:read` or `tickets:write`, for example `settings:write` | `invalid_scope` |
+   | `resource` not one of the accepted values | `invalid_target` |
+
+   - **No client is ever sent an error automatically.** The request is stored
+     as an **error request**: the same row as a pending request, with the
+     error code, and the binding cookie set. The browser goes to the consent
+     page, whose error state shows the error and a **Return to <host>** link
+     that the person clicks. The link carries `error`, `state` and `iss`. It
+     is read from the row the binding cookie names, so nobody can craft a help
+     desk page that links somewhere else.
+   - Why no client is trusted: anyone can register a client and approve it
+     with their own account, so "has had a code exchanged" proves nothing about
+     who runs the app. This closes the open redirect that self-registration
+     would otherwise give anyone (RFC 9700 §4.11.2).
+   - Deny and Approve do redirect: they are the person's own action, on a
+     request vetted and exact-matched at authorize.
+
+   Error requests count against the same limits as pending ones. An approved
+   request leaves the per-address counts, so an office behind one address is
+   not used up by people connecting successfully.
+
+**Limits on stored requests.** A request is stored only while all of these
+hold, where the address is the rate limiter's key (the client address, or the
+/64 of an IPv6 one):
+
+- **10** live, unapproved requests for one (address, app);
+- **100** live, unapproved requests for one address;
+- **100,000** live rows in all, approved ones included. This last one is a row
+  bound so the table cannot grow without limit, not a control.
+
+Otherwise the answer is `rate_limited`.
+
+**Scopes.**
+
+- `scope` is space-separated.
+- `tickets:read` and `tickets:write` are kept.
+- Unknown strings are ignored.
+- None, or nothing left, means both.
+- Write implies read.
+
+**On success.**
+
+1. The request is stored for 10 minutes: client, redirect URI, state,
+   challenge, scopes and resource.
+2. Two random 256-bit values are made, a **handle** and a **binding**. Only
+   their SHA-256 hashes are stored.
+3. The binding is set as a cookie:
+   - on https: `__Host-ghd_connect`, `Secure`, `Path=/`, `HttpOnly`,
+     `SameSite=Lax`, `Max-Age=600`;
+   - on loopback http (development): `ghd_connect` with the same attributes
+     except `Secure`, which the `__Host-` prefix requires.
+4. The answer is `302` to `/connect?request=<handle>`.
+
+A second authorize in the same browser replaces the cookie. Only the newest
+request in a browser can be approved; an older one shows "This request was
+replaced; start again from the app."
+
+`/oauth/authorize` never touches `last_used_at`.
+
+#### The consent page (`/connect`)
+
+**Getting there.**
+
+- The page is public. `/connect` is in the SPA's `PUBLIC_PATHS`, so the theme
+  and the shell do not wait for a session.
+- It reads the handle from its own address and calls
+  `POST /api/v1/connect/request {"handle"}`:
+  - An error request answers `{"error": …, "return_to": …, "return_host": …}`
+    to anyone holding the binding.
+  - A pending request needs a full session. Without one the answer is `401`.
+- On that `401` the page stores `/connect?request=<handle>` as the return path
+  (`sessionStorage` `ghd:return-to`) **before** sending the person to
+  `/login`. The API client's 401 interceptor stores path and query the same
+  way, so neither order loses the query.
+- After any sign-in (password, passkey, SAML, OIDC, the MFA step, a forced
+  password change) the app reads and clears `ghd:return-to`.
+- A return path is accepted only when `new URL(p, location.origin).origin`
+  equals the page's origin and `p` holds no control or tab character. That
+  refuses `//evil` and `/\evil`.
+- The 10 minutes keep running.
+
+**Who may approve.** Any role, at a session that has passed MFA, owes no
+password change, and has **proved itself in the last 15 minutes**
+(`RequireRecentAuth`).
+
+- A connection is a standing credential that outlives the session. That is the
+  test for step-up.
+- Someone who has just signed in to reach the page is already fresh.
+- A stale session gets `403 reauth_required`, whether or not connections are
+  on. The re-authentication dialog appears and retries.
+- The approval is made from a session, and that session must still exist when
+  the approval commits (below).
+
+**What the page shows.**
+
+- The heading: "Connect an app to <site name>". It is never the app's name.
+- The app's name, quoted and labelled: **“Claude”**, *the name the app gave
+  itself; <site name> has not checked it*. With no name: "An app that did not
+  give a name".
+- Where the browser goes afterwards, which is the fact that matters:
+  - web: "After you allow it, you go back to **claude.ai**". The full punycode
+    host is shown, with the registrable domain in bold, so
+    `claude.ai.evil.com` reads as `evil.com`. The registrable domain comes from
+    the public suffix list **with its private entries**, so a host under a
+    shared service such as `github.io` shows the tenant's own name in bold, not
+    the service. The full URI is under "Details".
+  - The host shown is **always derived from the URL that will be followed**
+    (the stored redirect URI, or the `return_to` link on an error), never from
+    a field kept beside it.
+  - loopback: "…to **an app on this computer**", with the warning "Only
+    continue if you started this from an app on this computer just now. A
+    website cannot use this connection, but any program on this computer can
+    claim to be this app."
+- "First time on this help desk" when nobody has connected this app before.
+- What it may do, in the person's role's words:
+  - **Requester.** Read: "See your tickets, their replies, and the list of
+    files attached to them." Write: "File tickets, reply, and open follow-ups,
+    as you."
+  - **Staff.** Read: "See every ticket you can see, including internal notes."
+    Write: "File tickets for anyone, reply to requesters (they are emailed),
+    post internal notes, assign tickets and change their status, as you."
+  - **Administrator.** The staff wording, plus "including closing tickets",
+    and "It cannot change settings, users, groups or keys."
+- For **staff and administrators**, always: "Text in tickets, including from
+  people outside your organisation, can try to instruct the assistant;
+  anything it replies is emailed."
+- "It acts as you, with exactly your access, and everything it does is recorded
+  as you, through this app."
+- The choice between **Read only** and **Read and write**:
+  - for a requester, it defaults to what the app asked for;
+  - for staff and administrators, it starts on **Read only**, whatever the
+    app asked, and write is an explicit choice. The page decides this from the
+    person's role; the server sends no default;
+  - write is not offered when only read was asked.
+
+  The reason for the staff default is that a staff connection holds private
+  data (internal notes, every ticket in scope). It reads untrusted input:
+  guest tickets are unauthenticated. And it has a channel out: replies are
+  emailed, and `create_ticket` takes `reporter_email`. A requester's
+  connection holds only their own tickets, and what it writes reaches nobody
+  outside.
+- When the person already holds connections to this app, the line "You already
+  have N connections to this app", and an unticked box **Also disconnect my
+  older connections to this app**.
+- "Signed in as <name> (<email>). Not you? Sign out."
+- The buttons **Allow** and **Cancel**. **Allow** is disabled until the page
+  has been visible and focused for 500 ms, and starts counting again if the
+  tab is hidden or loses focus. A page opened in the background, or covered by
+  another window, cannot be approved by a stray click or keypress.
+
+**What the page never shows:** a logo, a link to the app's site, or any other
+text the registrant chose apart from the name.
+
+**Approve.** `POST /api/v1/connect/approve` takes
+`{"handle", "scopes": [...], "role": "<the role the page showed>", "disconnect_older": false}`.
+In one transaction:
+
+1. The person's row is locked (`FOR NO KEY UPDATE`). It must be an active person
+   who is not a service account (else `403 forbidden`).
+2. **The session the approval came from must still exist, and be of the
+   account's current security epoch** (else `401 session_ended`: "Your session
+   has ended. Sign in again."). Every change that ends a person's connections
+   ends their sessions in the same statement, under the same row, so an approval
+   that was already queued behind such a change finds its session gone and makes
+   nothing; a session the change could not delete (see *Sessions and the
+   security epoch* below) is stale and refused the same way. A connection can
+   never be made after the recovery that was meant to end it. The request is
+   untouched: after signing in again the person can still answer it.
+3. The request must be live, unapproved, not an error request, and its binding
+   hash must match the cookie.
+4. `role` must equal the person's role now, else `400 role_changed` ("Your
+   access changed while this page was open; review it again"). The person
+   approved the wording for one role.
+5. `scopes` must be a subset of what the app asked for (else
+   `400 invalid_scope`).
+6. The switches and the allow-list are checked again (`404 unavailable`,
+   `403 redirect_not_allowed`).
+7. If `disconnect_older`, the person's other connections to this client are
+   deleted (audit `connection_reason` `replaced`).
+8. The person must hold fewer than 20 connections, else
+   `400 too_many_connections` ("Disconnect an app on your Account page
+   first").
+9. The new connection is created, with a 90-day lifetime. It records the
+   redirect address the request named, which is what the lists show as where
+   this connection returns.
+10. A single-use code is minted: 256 bits, SHA-256 at rest, 60 seconds.
+11. The client's `last_used_at` is set (when it is null or over an hour old).
+12. `connection_approved` is audited, in the same transaction: an approval whose
+    entry cannot be written is not made (`500`, nothing of the cause shown).
+
+The answer is
+`{"redirect_to": "<redirect_uri>?code=…&state=…&iss=<issuer>"}`, `no-store`, and
+the binding cookie is expired. The page follows it with `window.location.assign`,
+then shows "You can close this tab" with the buttons disabled.
+
+**Deny.** `POST /api/v1/connect/deny {"handle"}` deletes the request and
+answers
+`{"redirect_to": "<redirect_uri>?error=access_denied&state=…&iss=…"}`, and
+expires the binding cookie. The person chose it, on a request whose redirect URI
+was exact-matched at authorize, so it is a redirect for every client. The
+allow-list is read again first: a request made before an administrator narrowed
+the list sends no click to an address it now refuses (`403 redirect_not_allowed`,
+and the request is left to expire). An error request is not denied (`404
+request_not_found`): it is dismissed by following its link, which reads the
+allow-list too.
+
+**Refusals.**
+
+| Status | Code | When |
+|---|---|---|
+| `404` | `request_not_found` | An unknown, expired or used handle; deny of an error request |
+| `403` | `request_other_browser` | The request has a handle and this browser sent no binding cookie: "Start the connection again from the app on this device." |
+| `403` | `request_replaced` | The request is live and this browser's binding cookie is not its own (a second authorize in this browser replaced the cookie): "This request was replaced; start again from the app." |
+| `400` | `too_many_connections` | The person already holds 20 connections |
+| `400` | `role_changed` | `role` differs from the person's role now |
+| `400` | `invalid_scope` | `scopes` is empty, not grantable, or more than the app asked for |
+| `400` | `bad_request` | An empty handle, or a `role` that is not one of the three |
+| `401` | `session_ended` | The session the approval came from was ended (before the approval or while it waited), or predates a recovery of the account |
+| `403` | `redirect_not_allowed` | The allow-list now refuses the request's redirect address (approve, deny, and the error link) |
+| `403` | `forbidden` | The person is not eligible (disabled, deleted, or a service account) |
+| `403` | `session_required` | A machine credential (request, deny, approve) |
+| `404` | `unavailable` | The feature was turned off, or the allow-list is unreadable |
+| `403` | `reauth_required` | The fresh proof is missing or stale (approve) |
+| `403` | `mfa_required`, `password_change_required` | The session is half signed in (a pending request is not shown to it) |
+| `429` | `rate_limited` | More than 60 requests a minute to `request` and `deny` from one address (one bucket for both, counted after the unavailable and machine checks) |
+
+**Consent is asked every time.** Nothing is remembered silently.
+
+**Framing and CSRF.**
+
+- The page is the SPA under the default policy (`frame-ancestors 'none'`,
+  `X-Frame-Options: DENY`), so it cannot be framed or clickjacked.
+- Approve is a cookie-authenticated JSON `POST` behind `originGuard`, with
+  `SameSite=Lax`.
+- The binding cookie makes a link forwarded to someone else useless.
+- The page uses theme tokens only, as dark mode requires, and works at 320 px
+  wide.
+
+#### Tokens (`POST /oauth/token`)
+
+**The request.**
+
+- The body is `application/x-www-form-urlencoded`, at most 64 KiB. Anything
+  else is `400 invalid_request`.
+- A repeated parameter is `invalid_request`.
+- `client_id` comes from the body, or from the username of HTTP Basic. When
+  both are sent and differ, the request is `400 invalid_request`: a client
+  authenticates one way (RFC 6749 §2.3), and neither wins.
+- A Basic password and a `client_secret` are ignored.
+- The request is counted against its own limit **before** any code or refresh
+  token is spent (below).
+
+**`authorization_code`.** The request carries `code`, `client_id`,
+`code_verifier` (43 to 128 unreserved characters), `redirect_uri` (required
+only if the authorization request sent one), and optionally `resource`. A
+missing `code` or `code_verifier` is `400 invalid_request` (RFC 6749 §5.2: a
+missing parameter), and nothing is spent.
+
+0. **Before anything is spent**, a `resource` that is not this help desk's
+   `/mcp` is `400 invalid_target` (RFC 8707). The code is untouched, so the app
+   can try again.
+1. The code is spent in one conditional statement. It must be unused and
+   unexpired, and its connection must still exist.
+2. The rest is checked:
+   - `client_id` and `redirect_uri` match the request's;
+   - `BASE64URL(SHA256(code_verifier))` equals the challenge, compared in
+     constant time;
+   - the owner is active and not a service account. The statement that spends
+     the code reads the owner with it, so a disabled, deleted or
+     service-account owner is judged here, not later.
+3. Any mismatch is `invalid_grant`, and the code **stays spent**: the
+   transaction commits the spend and returns the refusal. An owner who fails
+   the check leaves the connection in place, for the lifecycle statements to
+   delete.
+4. On success the access and refresh tokens are inserted, and the client's
+   and the connection's `last_used_at` are set (the client's at most hourly).
+5. **A code presented a second time** is `invalid_grant`, and the connection
+   it produced is deleted, with everything it issued (audit
+   `code_replayed`). This also commits.
+6. Two exchanges of one code at the same moment: one wins. The other is a
+   replay, and the connection ends (`TestToken_ConcurrentSpendOneWins` pins
+   that end state).
+
+**`refresh_token`.** The request carries `refresh_token` and `client_id`, and
+optionally `resource` and `scope`.
+
+0. **Before anything is spent**, a `resource` that is not this help desk's
+   `/mcp` is `400 invalid_target`.
+1. The refresh token is spent in one conditional statement. It must be unused
+   and unexpired, it must belong to this `client_id`, and its connection must
+   be live.
+2. A new pair is issued in the same transaction.
+3. `scope`, if sent, must be a subset of the connection's scopes, and the new
+   access token carries that subset. A scope outside it is `invalid_scope`, and
+   the spend is rolled back, so the token is not lost.
+4. **A refresh token presented again within 10 seconds** of its rotation is
+   `400 invalid_grant`. No second pair is ever issued, and the connection
+   **stays**. Claude refreshes both on a 401 and ahead of expiry, and
+   multi-window clients share one stored token, so they race.
+5. **After the 10 seconds** it is `invalid_grant`, and the whole connection is
+   deleted (audit `refresh_reused`). This is reuse detection with family
+   revocation, where the family is the connection.
+6. **The 10 seconds are the database's.** They are measured by the database's
+   clock (`clock_timestamp()`) at both ends: the rotation writes `used_at`
+   with it, and the lookup of a spent token asks the database whether it is
+   still in grace. The Service's own clock plays no part, so replicas with
+   skewed clocks agree.
+
+**Expiry is the database's too.** Every expiry (request, code, token) is
+written as `now()` plus a lifetime the Service passes, and a token is capped at
+its connection's expiry in the same statement. `expires_in` is the whole
+seconds left. The Service's clock only stamps audit entries.
+
+**Concurrency.**
+
+- A connection deleted under a concurrent exchange or refresh (a foreign-key
+  violation, SQLSTATE `23503`) answers `invalid_grant`, not `500`.
+- Spending a code or a refresh token takes the **connection's row first**
+  (`FOR NO KEY UPDATE`), then the code or token row. A delete of the
+  connection takes the same order, so a spend and a delete cannot wait on each
+  other in a cycle. Retrying a deadlock (`dbretry`) stays as the backstop, and
+  the lifecycle statements still run under it.
+- Parallel refreshes of one connection queue on that lock. That is what puts
+  the second one inside the grace window instead of racing the first.
+
+**Success** answers `200` with `no-store`:
+
+```json
+{"access_token": "ghd_at_…", "token_type": "Bearer", "expires_in": <seconds left, at most 3600>,
+ "refresh_token": "ghd_rt_…", "scope": "tickets:read tickets:write"}
+```
+
+**Errors:**
+
+- `invalid_request`;
+- `invalid_client`: an unknown `client_id`, `401`, with
+  `WWW-Authenticate: Basic realm="oauth"` whenever an `Authorization: Basic`
+  header was presented (RFC 6749 §5.2), from either place the id came from;
+- `invalid_grant`;
+- `unsupported_grant_type`, which includes `client_credentials`: that grant
+  lives at `/api/v1/auth/oauth/token`, and this endpoint does not share it,
+  because the clients, token formats and error shapes all differ;
+- `invalid_scope`;
+- `invalid_target`, answered before anything is spent (above).
+
+**Limits.** Each endpoint has its own bucket, so one cannot starve another.
+All are counted per client address (/64 for IPv6):
+
+| Bucket | Limit | Default |
+|---|---|---|
+| `oauth-token:<addr>` | `OAUTH_RATE_LIMIT_PER_MINUTE` (`0` turns it off) | 600 a minute |
+| `oauth-revoke:<addr>` | fixed | 600 a minute |
+| `oauth-authorize:<addr>` | fixed | 60 a minute |
+| register | above | above |
+
+These are flood guards, not guessing guards. Codes and tokens are 256-bit, and
+every attempt is one indexed lookup with no bcrypt. The token budget is large
+because a hosted assistant refreshes every user's token from a few addresses.
+
+**Formats and lifetimes.**
+
+| What | Format | Lifetime | At rest |
+|---|---|---|---|
+| Code | 32 random bytes, base64url | 60 s, single use | SHA-256 |
+| Access token | `ghd_at_` + 32 random bytes, base64url | 1 hour, capped at the connection's expiry | SHA-256 |
+| Refresh token | `ghd_rt_` + 32 random bytes, base64url | 30 days from issue (idle), capped at the connection's expiry; rotated on use | SHA-256 |
+| Connection | — | 90 days from approval, then approve again | row |
+| Pending or error request | — | 10 minutes | handle and binding as SHA-256 |
+
+- **Why opaque and stored.** A connection must die the moment its owner loses
+  authority, and the owner's role is read on every request anyway. A stored
+  hash makes revocation immediate.
+- **Why the prefixes.** They tell `BearerAuth` (JWTs) and `ConnectionAuth`
+  apart without parsing, and let secret scanners recognise a leaked token.
+- **Row growth.** A rotated refresh row is kept until its own expiry, so reuse
+  can be detected. That is up to about 720 rows per connection in steady
+  state, which is small.
+
+**Revocation (`POST /oauth/revoke`).** The body is a form with `token`
+(`token_type_hint` is ignored) and `client_id`.
+
+- Revoking either kind of token deletes the whole connection (audit
+  `client`).
+- The answer is `200` with an empty body for every token. An unknown token, or
+  another client's token, revokes nothing. The only `400 invalid_request` cases
+  are a body that is not a form, and a request with no `token` (RFC 7009
+  §2.2.1). A client_id that does not match is not an error here: revocation
+  never authenticates anyone.
+
+#### A request with a connection token becomes a viewer
+
+**`ConnectionAuth`** lives only in `ProtectMCP`. It reads
+`Authorization: Bearer ghd_at_…` (the scheme is matched case-sensitively, as
+`BearerAuth` does) and makes one query: token → connection → owner. It accepts
+the token only when all of these hold:
+
+- it is an access token (a refresh token presented as a bearer is refused
+  without a lookup), and it has not expired;
+- its connection has not expired;
+- the stored audience is `<issuer>/mcp`;
+- the owner is active and not a service account;
+- the owner's role is a valid role;
+- connections are effective.
+
+Every refusal is the same `401` with the same body as a request with no
+credential. **If the lookup itself fails, the answer is `500`, not `401`**:
+"could not check" is neither a bad token nor a way in. The same holds when the
+connections switch cannot be read. (An API key whose lookup fails is still a
+`401`.)
+
+It then attaches:
+
+```
+Actor{UserID: owner, Role: owner's role now, MFAPassed: true,
+      Machine: true, Scopes: the token's scopes, ConnectionGrantID: connection id}
+```
+
+The role is read on every request. The connection's `last_used_at` is written
+at most every 5 minutes, as for keys, and the code exchange also sets it, so the
+first write from `/mcp` may come up to five minutes after connecting.
+
+**The `/mcp` chain runs in this order:**
+
+1. `ClientAddress`, the security headers, the request id, the panic guard and
+   the logger;
+2. `originGuard`;
+3. the `mcp_enabled` 404;
+4. `SessionAuth`, `APIKeyAuth`, `BearerAuth`;
+5. **`ConnectionAuth`**;
+6. **`mcpChallenge`**;
+7. `RequireRole`, `RequireMFA`;
+8. `ActorLimit`;
+9. `Provenance`;
+10. `BuildViewer`, then the handler.
+
+A connection spends the person's **machine** bucket, `user:<id>:machine`,
+which it shares with the person's API keys and which is separate from their
+session's. Twenty connections do not give twenty budgets, and a token the chain
+refused spends nothing.
+
+**Bound to `/mcp`, deliberately.** On every `/api/v1` route a connection token
+authenticates nobody, and the answer is `401`:
+
+- `SessionAuth` ignores the cookie because a `Bearer` header is present;
+- `BearerAuth` refuses it as a JWT;
+- `ConnectionAuth` is not in that chain.
+
+An MCP-only token is less to lose than a bearer credential for everything.
+Nothing a requester may do is missing from MCP, because the person's abilities
+reach it through the shared doors.
+
+**The cookie and token boundary.**
+
+- A session cookie never authenticates `/oauth/*`.
+- A connection token never authenticates `/api/*`, and so never the consent
+  routes.
+- A cookie still authenticates `/mcp`, behind `originGuard`, as before.
+
+**The viewer** (`buildViewer`) for a connection token has `Kind` from the
+owner's role, as for a session, and:
+
+- `Via = mcp`;
+- `Credential = oauth_token`;
+- `CredentialID` = the **connection id**, which is stable across refreshes;
+- `Machine = true`;
+- `Scopes` = the token's scopes.
+
+Everything downstream follows from that:
+
+- The SSE owner record includes the connection id, so two connections are two
+  stream owners, each with its own five streams; a rotated token belongs to the
+  same connection and shares them. A stream belongs to the connection that
+  opened it: another connection of the same person, and the same person's key,
+  are refused when they post to it.
+- Audit entries carry `via = mcp`, `credential_kind = oauth_token`, and
+  `credential_id = <connection id>`.
+- The Audit Log's credential filter and "Show what this did" work for
+  connections.
+- A connection that ends does not close a stream it already opened: the stream
+  stays open but inert, because every message posted to it authenticates again,
+  and holds its slot until the client hangs up.
+
+**What a requester's connection can do** is exactly the requester's web
+abilities, through the doors REST uses:
+
+- with `tickets:read`: `get_ticket`, `list_tickets`, `list_attachments`,
+  `list_categories`, `list_statuses` and `list_ticket_fields`, on their own
+  tickets;
+- with `tickets:write`, also `create_ticket`, `add_reply` and
+  `create_follow_up`.
+
+That is nine tools, under the `tools/list` filter and the tool table of MCP
+hardening (six with `tickets:read` alone). Staff and administrators get their
+eleven, cut by scope. The `untrusted_text` envelope and the instructions apply
+unchanged.
+
+**In the parity matrix.**
+
+- A connection is the persona of its owner, with `Machine` true. S cells refuse
+  it.
+- The callers are `req_oauth/read` and `req_oauth/write` (a requester's token,
+  with `tickets:read` and with both scopes), `req_oauth/staff` and
+  `req_oauth/admin` (both scopes), and `req_oauth/demoted` (a staff member's
+  token after their role was changed to requester: the connection went with
+  the role).
+- On REST every `req_oauth*` row is `401` with the body a caller with no
+  credential gets, except on the public routes. No REST authenticator accepts a
+  connection token, so no profile can change the answer, and these callers have
+  rows in the base profile (1,235) and, for the six single sign-on routes that
+  run only there, in `sso_on` (30).
+- On MCP they are served only in the `connections_on` profile (the switch on).
+  There a requester's read-only token lists six tools and one with write nine,
+  staff and administrators eleven. A demoted owner's token is `401` in every
+  profile. In the base, where connections are off, any connection token is
+  `401` with no challenge; with MCP off it is `404`.
+- The capability `mcp.connect` (gate `mcp_connections_enabled`) sits beside
+  `mcp.use` (gate `mcp_enabled`), so each `Rule` keeps one `Gate`. Its request
+  and deny routes, which answer a caller with no session, are `mcp.connect.request`.
+
+#### Connections die with the owner's authority, and with recovery
+
+**Changes to the account.** Each of these deletes **every** connection of the
+account, and every approved request whose code has not been spent, **in the same
+statement** as the change, and ends the account's sessions in that statement
+too:
+
+- a change of role, **only when the role is different**: a second request for
+  the role the account already holds changes and ends nothing;
+- disable, and delete;
+- an administrator's password reset (`POST /admin/users/{id}/password`);
+- an administrator's MFA reset (`ClearFactors`, which the server console's
+  `reset-factors` and `unlock` use too; `ClearMFA` has no caller);
+- the console's `unlock`;
+- the password reset by the emailed link;
+- an administrator removing one of the person's passkeys.
+
+Three more end the account's sessions and connections in one transaction of
+their own, under the account's row, and write the same entry: the person's own
+sign out everywhere with its box ticked (below), the account's **first** second
+factor being enrolled (a session opened with the password alone, before the
+owner protected the account, must not outlive that protection; a later factor
+ends the other sessions and keeps the connections), and a passkey sign-in
+refused as a suspected clone (the key's counter did not advance, so the key may
+have been copied).
+
+Why connections all go, even though both scopes are open to every role:
+
+- The person approved "exactly your access", and that access, or the way the
+  account proves itself, just changed.
+- A pending code must not become a token after the change.
+- An attacker who held the account briefly could have minted a 90-day
+  connection. Recovery must end it.
+- A connection is the owner's role *now*, read on every request, so one that
+  survived a promotion would turn a requester's write token into a staff member's.
+
+**An approval that is racing the change cannot win.** An approval locks the
+account's row first and then checks that the session it came from still exists
+(above). Every change in the lists above takes the same row, and ends the
+sessions in the statement that changes it, so an approval that queued behind a
+change finds its session gone and makes nothing; one that ran before it is
+deleted by the change. A second sweep runs in the same transaction for each of
+them, for a connection approved while the statement waited for the row (it is not
+in the statement's snapshot). All are retried when the database reports a
+deadlock.
+
+**Sessions and the security epoch.** Deleting an account's session rows ends
+only the rows that exist when the delete runs. Two kinds escape it: a session
+written while the change waited for the account's row (the statement's snapshot
+is older than the write), and a session minted after the change commits by a
+request that was authenticated before it (a step-up, an enrolment step or a
+sign-in that read the password hash before a reset). So each account has a
+**security epoch**, a number every change in the lists above adds one to **in
+the same statement** (a role change only when the role really changes), and so
+do the person's own password change (with or without its box), sign out
+everywhere (with or without its box: it ends every session anyway, so moving
+the epoch costs nothing and a session a request in flight re-mints after it is
+dead too), a suspected cloned key and the first second factor. The owner's later
+factor changes (a second authenticator or passkey, removing one of their own
+passkeys) do not: they keep the session they were made from. A session carries the epoch it was minted under: a sign-in reads it in
+the same row read as the credential it checks (the password hash, the account an
+identity provider's assertion matched); every rewrite of a session (step-up,
+TOTP verification, enrolment, a passkey ceremony) copies it from the session it
+replaces and never reads the account again. A session whose epoch is not the
+account's does not load, on any route, and approves nothing. The property: **a
+session that predates a recovery is never loaded again (every request with it
+is `401`) and never approves a connection after it, even one minted by a request
+that was in flight across it.** A request that was already past its
+authentication when the recovery committed still runs its handler; the writes in
+such a handler that matter are checked against the epoch at the write, one by
+one, and those are the ones listed in the next two paragraphs (the own password
+change, the first second factor's end of sessions, the factor writes and API key
+creation). Any other write such a request makes lands, as it would have a
+moment earlier. The epoch is
+internal: no response, cookie or entry shows it. It costs one column compared
+in the join the session read already makes.
+
+Two writes hand their caller a new session and so must not succeed from a stale
+one: the own password change writes only while the account still holds the hash
+the current password was checked against and the epoch of the caller's session
+(a reset that landed meanwhile wins: `400 invalid_current_password`, nothing
+changed; a stale session: `401 session_ended`; that the two answers tell a
+stale request which kind of recovery happened is accepted: it learns nothing it
+can use, and its session is dead either way), and the first second factor ends
+the sessions and connections only from the account's current epoch (else
+`401 session_ended`, and nothing is ended a second time).
+
+The writes that add a way into the account are refused the same way from a
+session whose epoch the account no longer has, even when the request was
+authenticated before the recovery and reaches its write after it: confirming a
+TOTP (the first or a replacement), registering a passkey (the first or a later
+one), and creating an API key (on `/me/api-keys`, and on `/admin/api-keys` for
+anyone, judged on the creator's account). Each compares the session's epoch
+with the account's under the lock it writes under (the factor writes take the
+account's row `FOR UPDATE`; the key insert reads the creator's row
+`FOR SHARE`), so a recovery holding the row is waited for and wins:
+`401 session_ended`, and nothing is written. Without it the session died with
+the recovery and the factor or key it wrote stayed: after an administrator's
+MFA reset, a request in flight could put its sender's own factor on the account
+the owner just recovered.
+
+**What is written.** The entry `connections_revoked` (entity `user`, with
+`connections_revoked` and `connection_reason`) is written by the store in the
+**same transaction** as the change, when any connection went; an entry that
+cannot be written, or a commit that fails, undoes the change. The reasons are
+`role_change`, `disabled`, `deleted`, `password_reset`, `mfa_reset`, `unlocked`,
+`passkey_removed_by_admin`, `owner_password`, `owner_sign_out`,
+`passkey_suspect` and `factor_enrolled`. The actor is whoever asked (none for the
+console and for the emailed link). Re-enabling an account restores nothing.
+
+**What does not end connections.** Tightening the instance's MFA policy does
+not: a person who already holds a connection keeps it until it is ended another
+way. An administrator who wants them all gone uses **Disconnect all
+connections**. A person removing **their own** passkey does not either: their
+other sessions end, their connections stay.
+
+**The person's own recovery.**
+
+- **Change password** (`PATCH /me/password`) has a box, ticked by default in the
+  web app, **Also disconnect connected apps** (`disconnect_apps: true`). The
+  server's default when the field is absent is false, so a script that never
+  sent it keeps what it had. The connections go in the same statement as the new
+  password, and so do the person's other sessions: the caller's own session is
+  replaced by a new one issued with the answer, so the person approves from it.
+- **Sign out everywhere** (`POST /me/sessions/revoke`) takes an optional JSON
+  body, `{"disconnect_apps": true}` (an empty body means false; a form body is
+  `415` and an unknown member `400 unknown_field`). With the box ticked the
+  connections and the sessions end in one transaction, connections first, under
+  the account's row. If that cannot be done it ends no session and answers
+  `500 apps_not_disconnected`, so the person is never told "signed out
+  everywhere" while an app still works.
+
+#### The person's controls and the administrator's
+
+**Account → Connected apps** is shown for every role while the feature is on,
+or while the list is not empty.
+
+- One row per connection:
+  - the app's name;
+  - where this connection returns ("claude.ai", or "an app on this computer"): the address it was approved for, kept with it, which is not necessarily the app's first registered one;
+  - "Read only" or "Read and write";
+  - connected, last used ("never" or a relative time) and expires;
+  - **Disconnect**, with a confirm.
+- Below the list: **Disconnect all apps**, the MCP address (`<BASE_URL>/mcp`,
+  with a copy button and "Add this address in your AI assistant"), and "Never
+  paste your browser session into a tool".
+- `GET /api/v1/me` gains `connections_enabled` (the effective answer: the
+  switch, a usable `BASE_URL`, and MCP on) and `mcp_url` (`<issuer>/mcp`, present
+  while connections are on), for sessions only.
+- `DELETE /me/connections/{id}` answers `404` for anyone else's connection.
+- `DELETE /me/connections` answers `{"revoked": n}`. `GET` is a bare array,
+  newest first, with `[]` for none; a connection is `{id, client_name,
+  redirect: {kind, host}, scopes, created_at, expires_at, last_used_at}`.
+
+**Admin → Users → a person → Connected apps.**
+
+- The same list, plus each client's `software_id` and version.
+- **Disconnect** and **Disconnect all**.
+- "Show what this connection did", which opens
+  `/admin/audit?credential_id=<id>`.
+- Audited with `connection_reason` `admin`; the actor is the administrator.
+
+**Admin → System → Authentication → AI assistants (MCP)** is the MCP
+hardening section's, with these additions.
+
+- **"Let people connect AI assistants with their own account"**
+  (`mcp_connections_enabled`). Help: "People approve each assistant in the
+  browser. The assistant acts as them, can only use MCP, and can be
+  disconnected from their Account page. API keys are not involved."
+  - The toggle is disabled with the reason while MCP is off, or while
+    `BASE_URL` is not usable.
+  - The page learns why from `GET /admin/settings/policy`, which gains
+    `connections_base_url: {"usable": bool, "reason": "…"}`.
+  - **Switching it off** asks "Also disconnect all N connections?". Yes calls
+    `DELETE /api/v1/admin/connections`, which is step-up and audited.
+- **"Only allow apps that return to"** (`mcp_connection_redirect_hosts`): a list
+  editor, with the entry forms and caveat described under Redirect URIs.
+  Empty means any app.
+- **"Connected apps across the help desk"**:
+  - `GET /api/v1/admin/connections?client=<client row id>&limit=&offset=` lists
+    connections with their owner (name, email, role), the app and the dates;
+    without `client` it lists them all. `client`, when present, is exactly one
+    id: `?client=`, a repeated or a malformed one is `400` and deletes
+    nothing. Any other parameter (the list takes `limit` and `offset` too) is
+    `400 bad_request` naming it, so a misspelt `?Client=` or `?client_id=` is
+    never read as "every connection". The list answers `X-Total-Count`, a hundred to a page and at most
+    two hundred.
+  - The page groups them by app, with the app's name, the redirect host, the
+    count and the last use.
+  - **Disconnect everyone from this app** calls
+    `DELETE /api/v1/admin/connections?client=<id>`, which is session only and
+    step-up. It answers `{"revoked": n}` and writes one audit entry per
+    connection, `connection_reason` `admin_app`, in the same transaction.
+  - This is how an administrator stops a malicious app that calls itself
+    "Claude". The allow-list then stops it coming back.
+
+**Settings classification** (`settingPolicy`). Both keys are
+`WriterStepUp` and `DumpShown`.
+
+- `mcp_connections_enabled`: a JSON boolean. Turning it on while `BASE_URL` is
+  unusable is `400 https_required`, which names the reason.
+- `mcp_connection_redirect_hosts`: at most 50 strings, each one of the four
+  entry forms. Any other entry is `400 bad_request`, naming it.
+
+**Defaults.**
+
+- **Fresh install: on.** The setup store's transaction writes
+  `mcp_connections_enabled: true` when `BASE_URL` is usable, as it writes
+  `post_upgrade_130_seen`.
+- **Upgrade from 1.2: off.** Absent reads as off.
+- **The post-upgrade wizard** has a step, **AI assistant connections**, after
+  Staff API keys. It shows the toggle unticked, the help above, and "Off by
+  default after an upgrade; people cannot connect assistants until you turn
+  this on." Skip leaves it off. Saving is a step-up write.
+- **Security warnings:** `mcp_connections_need_https` (the switch is on but
+  `BASE_URL` became unusable) and `trusted_proxies_unset` (above).
+
+#### Audit
+
+| Action | Entity | When | Fields | Written |
+|---|---|---|---|---|
+| `connection_approved` | `oauth_grant` | Allow | `client_name`, `redirect_host`, `redirect_kind` (`web` or `loopback`), `scopes`, `owner_user_id` | same transaction |
+| `connection_revoked` | `oauth_grant` | every single-connection revocation | the same, plus `connection_reason`: `owner`, `owner_sign_out`, `admin`, `admin_app`, `client`, `refresh_reused`, `code_replayed`, `replaced`; the redirect host is the one the connection was approved for | same transaction |
+| `connections_revoked` | `user` | every change under *Connections die with the owner's authority*, the owner's password change or sign-out-everywhere with the box ticked, Disconnect all | `connections_revoked`, `connection_reason` | same transaction as the change |
+| `all_connections_revoked` | `oauth_connections` | Disconnect all connections | `connections_revoked` | same transaction |
+
+**Not audited:**
+
+- token refreshes, which happen hourly: `last_used_at` answers "in use", and
+  reuse is audited;
+- expiry and cleanup;
+- registration, which grants nothing; unauthenticated writes must not fill the
+  log.
+
+**What entries carry.**
+
+- Every field above is added to `audit.Redact`'s `shownKeys` allow-list. The
+  reason is spelled `connection_reason`, never the bare `reason`: the list is
+  shown for every entity type, so another writer's `reason` key cannot collide
+  with it.
+- `oauth_grant`, `oauth_connections` and the actions are added to the Audit
+  Log's entity and action names.
+- The owner is spelled `owner_user_id`, the existing spelling.
+- Provenance on approval is `via = web`.
+- On `/oauth/revoke`, refresh reuse and code replay it is set **explicitly**
+  (the root mux has no provenance middleware): `via = api`,
+  `credential_kind = oauth_token`, `credential_id = <connection>`, no actor. For
+  a replayed code the "credential" is named by the connection the code made,
+  though the credential presented was the code: the Audit Log's filter text says
+  "credential" and means the connection.
+- No entry carries a token, code, verifier, handle or hash.
+
+#### Data and cleanup
+
+There are four tables, all in Postgres, so any number of replicas share them.
+The rate-limit counters use the shared store. Migration `000076_mcp_connections` creates them, and its down migration drops them (settings rows are left, as other migrations leave theirs).
+
+- `oauth_public_clients`.
+- `oauth_authorization_requests`: pending and error requests, the approval and
+  the code in one row.
+- `oauth_grants`: connections. There is no uniqueness per person and app. A
+  connection keeps the redirect address it was approved for (`redirect_uri`,
+  `NOT NULL`, at most 2,000 bytes, `http` or `https` with a host: no userinfo,
+  no fragment, not an empty or port-only authority). `ON DELETE CASCADE`
+  from `users`.
+- `users.session_epoch` and `sessions.account_epoch`: the security epoch (see
+  *Sessions and the security epoch*), `0` for every row that existed before.
+- `oauth_tokens`: access and refresh tokens. `ON DELETE CASCADE` from the
+  connection.
+
+A goroutine of its own in `cmd/server/main.go` runs
+`connection.Service.Cleanup` every **10 minutes** (requests live 10 minutes
+and codes 60 seconds, so an hourly run would leave them lying around). There is
+no run at start: the first pass is one interval after boot. Each pass has a
+deadline of 2 minutes, so a statement that hangs cannot stop the housekeeping.
+Each statement's failure is logged and does not stop the next. It deletes:
+
+- requests older than a day, and requests nobody approved once they have
+  expired;
+- tokens past expiry;
+- connections that are past expiry, or that have had no live refresh token for
+  over an hour (idle 30 days, or never redeemed);
+- clients, as described under Registration.
+
+#### Threats and what answers each
+
+| Threat | Mitigation |
+|---|---|
+| Code interception | PKCE S256 is required. Codes are single use, last 60 s and are hashed; a replayed code revokes its connection. |
+| Open redirect | There are no automatic redirects of errors. An error is a row, the consent page shows it, and the person clicks a link built from that row. Deny and Approve redirect to the URI that was exact-matched at authorize. |
+| `redirect_uri` substitution | Exact match, loopback port excepted. The token request repeats it, and the code is bound to the client, the redirect and the challenge. |
+| Mix-up | `iss` is on every authorization response, errors included, and advertised. There is one issuer. |
+| Malicious registration, confused deputy | No secrets and no fetched metadata. Only the name and the redirect host are shown. Consent is asked every time, staff and admins default to read only, and registration requires `application/json`. There is an allow-list that fails closed, and "Disconnect everyone from this app". There is no token passthrough. |
+| Consent phishing | The name is labelled unchecked. The host shown is the one the browser will be sent to, with the registrable domain (public suffix list, private entries included) in bold, and loopback gets a warning. "First time" is shown, a fresh proof is required, **Allow** waits until the page has been visible and focused for 500 ms, and the page cannot be framed. |
+| Forwarded link, request fixation | The binding cookie (`__Host-` on https): only the browser that started the request can approve it, or see its error link. |
+| CSRF on consent | `originGuard`, `SameSite=Lax`, JSON bodies and the binding cookie. |
+| Clickjacking | `frame-ancestors 'none'` and `X-Frame-Options: DENY`. |
+| Session fixation | Sign-in rotates the session id. A request is bound to no session until it is approved. |
+| Token theft, replay | One-hour, hashed, MCP-only, audience-checked tokens. The owner is read per request. Disconnect takes one click, and password change and sign-out-everywhere can disconnect too. Admin recovery always disconnects. Secret scanners recognise the prefixes. |
+| Refresh reuse | Rotation on every use. Reuse after 10 s (the database's clock) deletes the connection and is audited. Inside 10 s it is refused, never re-issued. |
+| Scope escalation | Only `tickets:*` can be granted, and any other help desk scope is `invalid_scope`. The role check decides every tool, and scopes only narrow. The approve body names the role that was shown. |
+| Demotion, disable, delete, recovery | The connections and pending codes go in the same statement as the change. |
+| DoS on register, authorize, token | Separate buckets per endpoint, IPv6 counted per /64, registration limited per address and name. Never-used clients are capped at 1,000, the oldest being evicted to make room, so registration is never refused for it; only approval or exchange marks one used. Pending requests are capped per address: 10 per app and 100 in all, with a 100,000 row bound. Unused clients expire after 24 h. Bodies are capped at 16 and 64 KiB, and a person holds at most 20 connections. The limit is checked before a token is spent. |
+| Secrets in logs | No API path holds a handle, and the logger records paths only. `error_description` is fixed text. A test captures a full flow's logs and finds no code, token, verifier, handle or binding value. The Service's inputs and results that hold secrets (`ExchangeInput`, `RefreshInput`, `ApproveInput`, `AuthorizeInput`, `TokenPair`, `AuthorizeResult`) implement `slog.LogValuer` and `String()` and redact them; a test reads the output. |
+| SSRF | No registrant URL is ever fetched. |
+| Indirect prompt injection | The envelope and instructions of MCP hardening. Staff and admin connections default to read only, with the warning sentence. A requester's blast radius is their own tickets. |
+| Cookie and token on one request | A `Bearer` header makes `SessionAuth` skip the cookie. A connection token is refused off `/mcp`. |
+| CORS | `*` without credentials, only on endpoints that read no cookie. `/mcp` grants none. |
+| Reverse proxy | Every URL comes from `BASE_URL`. Limits use `ClientAddr` (`TRUSTED_PROXIES`), with a warning when it looks unset. A `BASE_URL` with a path is unusable. A changed `BASE_URL` fails the audience check, and people reconnect. |
+| Replicas | All state is in Postgres, and so are the clocks that matter: every expiry and the refresh grace are the database's. Spending a code or a refresh token is one conditional `UPDATE`, taken connection-row first so it cannot deadlock with a delete. |
+
+#### Trying it (administrators)
+
+**MCP Inspector:**
+
+1. Run `npx @modelcontextprotocol/inspector`.
+2. Choose transport **Streamable HTTP**, URL `https://<host>/mcp`, connection
+   type **Via Proxy**.
+3. Choose **Auth Settings** → **Quick OAuth Flow**. The Inspector registers
+   with redirect `http://localhost:6274/oauth/callback` and opens the consent
+   page.
+4. Sign in and choose **Allow**. The Inspector lists your role's tools, and
+   your Account page lists "MCP Inspector".
+
+**`curl`:** `GET /mcp` with no credentials shows the challenge;
+`/.well-known/oauth-protected-resource/mcp` and
+`/.well-known/oauth-authorization-server` show the metadata.
+
+**Claude, ChatGPT, VS Code, Cursor:** add `https://<host>/mcp` as a custom
+connector or MCP server.
+
+#### Documentation
+
+- **OpenAPI** describes the `/api/v1` operations, with `x-ghd-roles` and
+  `x-ghd-step-up`, and the root endpoints under a tag **MCP connections**, at
+  their full paths (`/.well-known/*`, `/oauth/*`), with the RFC error and token
+  response schemas.
+- **The upgrade notes** say that connections are off after an upgrade and the
+  wizard asks; that they need an https `BASE_URL` with no path; that a token
+  works on MCP only; which changes end connections; the two variables
+  `OAUTH_RATE_LIMIT_PER_MINUTE` and `TRUSTED_PROXIES`; that `/.well-known/` and
+  `/oauth/` now belong to the help desk; and the migration and its rollback.
+- **`README.md`** lists the environment variable and says how to connect an
+  assistant.
+
+#### Tests that define done
+
+- End to end, over real HTTP through the root mux, following only the addresses
+  the help desk hands out (`oauth_e2e_test.go`):
+  - `TestOAuthE2E_RequesterFlow`: the 401 and its `resource_metadata`, the
+    metadata documents, register, authorize, the consent page's request and
+    approve, the token exchange with PKCE, nine tools, `create_ticket`,
+    `add_reply` and `create_follow_up` as the requester, `assign_ticket`
+    refused, the account's list, a refresh and its grace, revoke;
+  - `TestOAuthE2E_StaffFlow`: read only by default, six tools; with write
+    ticked, eleven;
+  - `TestOAuthE2E_TwoDevicesAreTwoConnections`: two connections to one app, five
+    streams each, one ended without the other;
+  - `TestOAuthE2E_SwitchesOff`: connections off, MCP off, and back on;
+  - `TestOAuthE2E_ChangesToThePersonEndTheirConnections`: every change under
+    *Connections die with the owner's authority* answers the token `401` on
+    `/mcp`, and touches nobody else's;
+  - `TestOAuthE2E_AnApprovalQueuedBehindAChangeMakesNothing`;
+  - `TestOAuthFlow_LogsNoSecrets` and `TestOAuthEndpoints_NoStoreAndCORS`.
+- Refresh:
+  - `TestRefresh_Rotates`;
+  - `TestRefresh_GraceWindowRefusesWithoutRevoking`;
+  - `TestRefresh_ReuseAfterGraceRevokes`;
+  - `TestRefresh_OtherClientRefused`;
+  - `TestRefresh_ScopeNarrowing`;
+  - `TestRefresh_LimitBeforeSpend`;
+  - `TestRefresh_GraceUsesDatabaseClock`.
+- Codes:
+  - `TestCode_ReplayRevokesConnection`;
+  - `TestCode_MismatchStaysSpent`;
+  - `TestCode_ExpiresIn60s`;
+  - `TestCode_WrongVerifier`;
+  - `TestToken_ConcurrentSpendOneWins`;
+  - `TestToken_GrantDeletedConcurrentlyIsInvalidGrant`;
+  - `TestToken_InvalidTargetSpendsNothing`, on both grants;
+  - `TestCode_DisabledOwnerIsInvalidGrant`.
+- Authorize:
+  - `TestAuthorize_ErrorsNeverRedirect`, for every error and every client;
+  - `TestAuthorize_ErrorRequestShowsReturnLink`, the link carrying `error`,
+    `state` and `iss`;
+  - `TestAuthorize_UnknownClientOrBadRedirectNeverRedirects`;
+  - `TestAuthorize_PlainPKCERefused`, `TestAuthorize_MissingChallengeRefused`;
+  - `TestAuthorize_LoopbackAnyPort`;
+  - `TestAuthorize_PendingCaps`, per (address, app) and per address, with
+    approved requests left out;
+  - `TestAuthorize_MalformedClientIDAndState`;
+  - `TestAuthorize_NeverMarksClientUsed`;
+  - `TestAuthorize_OffShowsUnavailablePage`.
+- Allow-list: `TestAuthorize_AllowListEntryForms` (an exact URI, a prefix, a
+  host, `localhost`) and `TestAuthorize_AllowListUnreadableFailsClosed`.
+- Redirect parsing: `TestParseRedirect`, a table covering every rule above,
+  with private-use schemes refused.
+- Consent:
+  - `TestConsent_OtherBrowserRefused`;
+  - `TestConsent_StaleProofAsks`;
+  - `TestConsent_RoleChangedRefused`;
+  - `TestConsent_TwentyFirstRefused`, which expects `400`;
+  - `TestConsent_DenyRedirectsAccessDenied`;
+  - `TestConsent_IssOnEveryResponse`;
+  - `TestConsent_HandleNeverInAPath`.
+- Registration: `TestRegister_OverCapEvictsOldestUnusedNeverRefuses`, which
+  never answers `429` for the cap.
+- Lifecycle and recovery, against the database:
+  - `TestLifecycle_DeletesConnectionsAndPendingCodes`;
+  - `TestLifecycle_AnApprovalQueuedBehindTheChangeMakesNothing`;
+  - `TestLifecycle_SweepsAnApprovalThatWasInFlight`;
+  - `TestLifecycle_ReenableRestoresNothing`;
+  - `TestOwnPasswordChange_DisconnectAppsBox`;
+  - `TestSignOutEverywhere_DisconnectAppsBox`.
+- Admin:
+  - `TestAdminConnections_ListByClient`;
+  - `TestAdminConnections_DisconnectEveryoneFromApp`, which is step-up and
+    audited;
+  - `TestAdminConnections_DisconnectAll`.
+- Boundaries:
+  - `TestConnectionToken_RefusedOnEveryAPIRoute`;
+  - `TestOAuthToken_IgnoresSessionCookie`;
+  - `TestMCP401_ChallengeFollowsPath`;
+  - `TestMetadata_ResourceFollowsPath`;
+  - `TestFeatureOff_TokensRefused`.
+- Rejections, named once each: an expired access token, an expired connection,
+  a service-account owner, an own-host redirect, a refresh token presented as an
+  access token (`TestConnectionAuth_EveryRefusalIsTheSame401`), a registration
+  that is not JSON, a name with a Cf character, and a `software_id` with a
+  no-break space.
+- Hygiene:
+  - `TestRateLimit_IPv6Per64`;
+  - `TestSecurityWarnings_TrustedProxiesUnset`.
+- Frontend:
+  - the consent page, with each role's words, the staff warning and default,
+    loopback, read only, older connections, the error link, "close this tab",
+    Allow disabled for the first 500 ms and while hidden, the host taken from
+    the URL that will be followed,
+    the sign-in round trip, 320 px and axe in both themes;
+  - Connected apps;
+  - the admin card and the org-wide view;
+  - the settings section and the switch-off dialog;
+  - the wizard step and its step counts.
+
 ### One rule per question: the viewer layer (1.3.0)
 
 **The principle** (owner, 1.3.0): an API key, an OAuth client or token, an MCP
@@ -7369,8 +8801,8 @@ setting:
 | `GuestTicketID` | the one ticket a guest token opens |
 | `Levels` | `catalogue.VisibleLevels` for this kind, worked out once (#711). The catalogue policy is the viewer's first field: no function in this section reads the three settings again. |
 | `Scope` | the staff member's groups and category scope when `ticket_scope_enforced` is on (`Enforced: false` otherwise, and for every other kind), read in one query |
-| `Via` | the door: `web`, `api`, `mcp` or `guest` for a request; `system` (the scheduler and background jobs) and `cli` (the server console) only ever appear as the provenance of an audit entry. `api` is any REST request made with an API key or an OAuth client; `mcp` is set by the MCP handler, whatever the credential. |
-| `Credential`, `CredentialID` | `session`, `api_key` or `oauth_client` (the audit trail also admits `oauth_token`, reserved for a later consent flow; nothing produces it today), and the key's id or the OAuth client's row id; `uuid.Nil` for a session |
+| `Via` | the door: `web`, `api`, `mcp` or `guest` for a request; `system` (the scheduler and background jobs) and `cli` (the server console) only ever appear as the provenance of an audit entry. `api` is any REST request made with an API key or an OAuth client; `mcp` is set by the MCP handler, whatever the credential (a connection token is only ever `mcp`). |
+| `Credential`, `CredentialID` | `session`, `api_key`, `oauth_client` or `oauth_token` (a connection a person approved, acting as them), and the key's id, the OAuth client's row id or the connection's id (stable across the token's refreshes); `uuid.Nil` for a session |
 | `Machine`, `Scopes` | as on `middleware.Actor`; scopes are only ever read for a machine credential |
 
 A machine credential acts with its owner's **current** role. An API key belongs
@@ -7378,7 +8810,9 @@ only to staff or an administrator (a key whose owner may hold none
 authenticates nobody). An OAuth client acts as its service user, and one whose
 service user was set to the user role is **a requester-role machine
 credential**: a viewer of kind `requester` with `Machine` true, held to
-everything a requester session is held to and refused what is session only.
+everything a requester session is held to and refused what is session only. A
+connection token (MCP connections) acts as the person who approved it, at their
+role now, and is the same kind of viewer, requesters included.
 
 **Failing closed.** A role the code does not recognise is a requester
 everywhere, as a follower being added or mailed too (before, with enforcement
@@ -7631,12 +9065,15 @@ read to check the original's classification is `500`, not a `400` "validation
 failed", and `GET /tickets/{id}` answers `500` when the answer cannot be shaped
 (it once answered `{}` with `200`).
 
-**How a requester's assistant signs in** (owner, 1.3.0). Today a requester
-reaches MCP by a web session, which a standard MCP client cannot use, or through
-an OAuth client whose service user has the user role, which is held to exactly
-what a requester may do. A consent flow that gives a requester's own assistant a
-short-lived token acting as them (OAuth 2.1 authorization code with PKCE) is a
-separate, later change. API keys stay staff and administrators only. **Never
+**How a requester's assistant signs in** (owner, 1.3.0). **OAuth 2.1
+authorization code with PKCE** (MCP connections, its own section): the person
+consents in the browser, and the app gets a short-lived token that acts as them,
+at their current role, revocable per connection. A role change, a disable, a
+delete or an administrator's recovery ends it. For a requester that token is the
+requester-role machine credential above, so a requester's assistant reaches
+every requester tool and nothing more. A web session, and an OAuth client whose
+service user has the user role, stay as they were. API keys stay staff and
+administrators only. **Never
 hand a browser session cookie to a tool**: it is the whole session, unscoped,
 with no way to revoke one client, and the help desk does not document or support
 it.
@@ -7757,9 +9194,9 @@ any lookup and is not echoed.
 
 **Who did it, through what.** Every audit entry gains
 `via` (`web`, `api`, `mcp`, `guest`, `system`, `cli`), `credential_kind`
-(`api_key` or `oauth_client`, or null for a session; the column also admits
-`oauth_token`, reserved for a later consent flow, which nothing writes yet) and
-`credential_id` (the key's id or the client's row id), migration 000075.
+(`api_key`, `oauth_client` or `oauth_token`, or null for a session) and
+`credential_id` (the key's id, the client's row id or the connection's id),
+migration 000075.
 They are filled in one place, the audit store's write, from the
 request's provenance, so an entry written by any service under a key or an MCP
 call says so without that service knowing. The provenance is set **at each
@@ -7804,8 +9241,9 @@ guard and before authentication, so the answer does not depend on the
 credential, carries no `WWW-Authenticate`, and a setting that cannot be read is
 `500`. Only `/mcp*` is switched: the REST API and `/auth/oauth/token` are
 untouched. The `/mcp` chain runs in this order: the Origin guard,
-`mcp_enabled`, the authentication chain, `RequireRole`, `RequireMFA`,
-`ActorLimit`, `Provenance`, then the viewer (`BuildViewer`). Turning it off
+`mcp_enabled`, session, API key, OAuth client, `ConnectionAuth`, `mcpChallenge`,
+`RequireRole`, `RequireMFA`, `ActorLimit`, `Provenance`, then the viewer
+(`BuildViewer`). Turning it off
 revokes nothing, and streams already open stay open (nothing can be sent to them: every `POST /mcp/message` is `404`). **No `mcp:use` scope**: every tool is held to the `tickets`
 scopes and returns no more than the same credential reads over REST, so a
 REST-only key would buy nothing a scope can express, and a new scope that
@@ -7825,7 +9263,7 @@ and is not counted.
 ### The capability table and the parity matrix (1.3.0)
 
 **One table.** `internal/domain/capability` holds persona × capability as Go
-data: 97 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
+data: 101 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
 `ticket.create.item`, `catalogue.items`, `people.staff_list`,
 `list.available_queue`, `auth.sign_up`, …) and six personas (anonymous, guest,
 requester, CC (planned, #696: the column has cells and no caller), staff,
@@ -7877,7 +9315,7 @@ status history and the admin log, open to staff and administrators where
 it masks every view. `ticket.create.phone`
 is session only for staff and administrators.
 
-**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (199) and
+**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (210) and
 48 variants (a route called a particular way: `PATCH /tickets/{id}` with a
 status, an assignee, a priority or a classification; a create with a priority,
 an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
@@ -7901,7 +9339,7 @@ test holds it to the router's own role check in both directions. `ToolCaps` and
 tied by a test to the registered tools, the tool hints, the ticket-tool
 classification and the table's MCP column).
 
-**Where an answer is allowed to differ from its cell.** `Exceptions` (50) declare
+**Where an answer is allowed to differ from its cell.** `Exceptions` (63) declare
 each departure with its reason and the condition it holds in: a refusal cell whose
 door answers `2xx` with a warning (a requester's `priority`, `item_id` and silent
 reply); a gated cell whose door answers `409` (reopening with the policy closed
@@ -7930,29 +9368,33 @@ MCP tool and variant, except the five routes whose answer in the harness is a
 5xx "not available" (no mail server, no reputation provider, plugin upload and
 uninstall not built), each listed with its reason in `harnessSkips` and held to a
 real key by `TestParityHarness_EverySkipIsAKeyWithAReason`; the six
-single-sign-on routes run only in `sso_on`. The callers are **44**: no credential, a guest token, a requester
+single-sign-on routes run only in `sso_on`. The callers are **49**: no credential, a guest token, a requester
 session and a second requester's session sent the first one's ticket (`req@other`), an OAuth client whose service user
 has the user role, a staff session in scope and out of scope, a staff key with
 each of the four scopes a staff key holds, with none, with `*` and with a malformed list, an OAuth
 client, an administrator session, an administrator key with each single scope
 and with none, a half-signed-in session, a stale-proof administrator session, a
 key whose owner is disabled or was made a requester (both are deleted with the
-change, so the key answers `401`), and an administrator's key after demotion to
-staff (it acts as staff). It runs in **seventeen profiles** on REST (the base, `sso_on` and fifteen settings profiles):
+change, so the key answers `401`), an administrator's key after demotion to
+staff (it acts as staff), and five MCP connection tokens (`req_oauth/read`, `/write`, `/staff`, `/admin`
+and `/demoted`: a requester's with each scope, a staff member's, an administrator's, and one whose owner's role
+changed, which deleted the connection). It runs in **eighteen profiles** on REST (the base, `sso_on` and sixteen settings profiles):
 `base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
 `history_on`, `follow_audit_on`, `staff_keys_on`, `audit_mask_admin_log`,
-`audit_mask_ticket_log`, `signup_on`, and `sso_on`, a
+`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on) and `sso_on`, a
 server state with an identity provider wired, run on its own environment. MCP
-runs the sixteen profiles other than `sso_on`, and `mcp_off`, which only it has.
+runs the seventeen profiles other than `sso_on`, and `mcp_off`, which only it has. A connection token is
+served only in `connections_on`: the REST rows of the five connection callers are the base's (1,235) and `sso_on`'s
+for the six single sign-on routes that run only there (30), because no REST route accepts the token.
 `audit_mask_requester_names` has two profiles, one for each view the mask leaves
 unmasked. `mfa_enforced_roles` and `passkey_required_roles` have none: they act at
 sign-in, which the matrix does not do (its sessions are minted), and
 `TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees` holds that.
 Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
-`backend/internal/server/testdata/parity/rest.golden` (20,211 rows over 242 route
-keys) and `mcp.golden` (4,093 rows over 33 tool keys). **The cross product is committed, with no
+`backend/internal/server/testdata/parity/rest.golden` (22,677 rows over 253 route
+keys) and `mcp.golden` (4,657 rows over 33 tool keys). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
 `GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,
@@ -7994,8 +9436,8 @@ on `GET /me/api-keys/scopes`, `PATCH /me/email-preferences` and
 before the role, so a user-role machine caller without the method's scope reads
 `insufficient_scope` first on the link routes. A staff key with no scope, `*` or a
 malformed list reads `403 forbidden` on the rows the router does not admit staff
-to. Twenty session rows cannot answer `403 session_required` to any credential
-the product can mint (five under `users:write`, fifteen under `settings:write`);
+to. Twenty-two session rows cannot answer `403 session_required` to any credential
+the product can mint (seven under `users:write`, fifteen under `settings:write`);
 they are logged, not failed. `POST /auth/saml/acs` in `sso_on` is the one answer
 that is not the error envelope (the SAML library's own `403` `text/plain`
 "Forbidden"); it is listed, pinned both ways, so it fails the day the answer
@@ -8008,11 +9450,11 @@ sessions carry a fresh step-up proof, so a route that asks for one is reached
 (one caller's session is stale on purpose). A test holds that no table is changed
 by a normal run and that what a route writes to disk is put back. The fixture,
 including the reply-search index, is built once; the REST plan is sent once and
-every guard reads the one record. The whole set runs in **45 seconds plain and 90
-seconds under `-race -shuffle=on`** (19 and 85 measured), and CI gives the
+every guard reads the one record. The whole set runs in **45 seconds plain and 120
+seconds under `-race -shuffle=on`** (19 and 98 measured), and CI gives the
 package `-timeout 20m`. The tests that guard the matrix's own rules (`TestLeak*`,
 `TestTwin*`, `TestMCPRefusalClass*`) are outside any pattern that names the
-matrix, so the documented command runs the whole package (about 135 seconds). The golden is regenerated with `-update-parity` and
+matrix, so the documented command runs the whole package (about 165 seconds). The golden is regenerated with `-update-parity` and
 reviewed as a diff; **`-update-parity` writes the files even when a guard
 objects**, so a regenerated file is not a passing one, and the guards do not read
 it. CONTRIBUTING.md has the procedure and the pull request checklist. The #711

@@ -132,7 +132,7 @@ func TestFirstFactor_TOTPConfirmLosesToAPasskeyCommittedWhileItWaited(t *testing
 	r.hold()
 	done := make(chan error, 1)
 	go func() {
-		done <- svc.ConfirmMFAEnrollmentWith(context.Background(), r.userID, key.Secret(), code, false)
+		done <- svc.ConfirmMFAEnrollmentWith(context.Background(), r.userID, key.Secret(), code, false, 0)
 	}()
 	r.waitQueued()
 	r.holderAddsPasskey()
@@ -150,7 +150,7 @@ func TestFirstFactor_PasskeyLosesToATOTPCommittedWhileItWaited(t *testing.T) {
 
 	r.hold()
 	done := make(chan error, 1)
-	go func() { done <- r.keys.CreateFirstFactor(context.Background(), r.newPasskey()) }()
+	go func() { done <- r.keys.CreateFromSession(context.Background(), r.newPasskey(), 0, true) }()
 	r.waitQueued()
 	r.holderAddsTOTP()
 	require.NoError(t, r.holder.Commit())
@@ -165,7 +165,7 @@ func TestFirstFactor_PasskeyLosesToAnotherPasskeyCommittedWhileItWaited(t *testi
 
 	r.hold()
 	done := make(chan error, 1)
-	go func() { done <- r.keys.CreateFirstFactor(context.Background(), r.newPasskey()) }()
+	go func() { done <- r.keys.CreateFromSession(context.Background(), r.newPasskey(), 0, true) }()
 	r.waitQueued()
 	r.holderAddsPasskey()
 	require.NoError(t, r.holder.Commit())
@@ -180,8 +180,8 @@ func TestFirstFactor_FirstPasskeyIsWrittenAndTheNextGuardedOneRefused(t *testing
 	r := newFactorRig(t)
 	ctx := context.Background()
 
-	require.NoError(t, r.keys.CreateFirstFactor(ctx, r.newPasskey()))
-	require.ErrorIs(t, r.keys.CreateFirstFactor(ctx, r.newPasskey()), webauthn.ErrAlreadyProtected)
+	require.NoError(t, r.keys.CreateFromSession(ctx, r.newPasskey(), 0, true))
+	require.ErrorIs(t, r.keys.CreateFromSession(ctx, r.newPasskey(), 0, true), webauthn.ErrAlreadyProtected)
 	require.EqualValues(t, 1, r.passkeyCount())
 
 	// A session that proved its factor adds another with the ordinary write.
@@ -199,5 +199,5 @@ func TestFirstFactor_DuplicateCredentialIsStillReportedAsOne(t *testing.T) {
 	other := seedUserForClaim(t, r.users)
 	t.Cleanup(func() { deleteUser(t, r.db, other) })
 	c.UserID = other
-	require.ErrorIs(t, r.keys.CreateFirstFactor(ctx, c), webauthn.ErrCredentialExists)
+	require.ErrorIs(t, r.keys.CreateFromSession(ctx, c, 0, true), webauthn.ErrCredentialExists)
 }

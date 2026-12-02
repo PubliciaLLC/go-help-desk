@@ -172,7 +172,9 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		sd.PendingUntil = auth.PendingDeadline(now, owed.Enrol || owed.PasskeyEnrol)
 	}
 
-	if err := s.writeSession(w, r, sd); err != nil {
+	// The epoch came with the hash the password was checked against, in one
+	// row: a recovery that commits after that read leaves this session stale.
+	if err := s.startSession(w, r, sd, u.SessionEpoch); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -624,7 +626,9 @@ func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, 
 		}
 	}
 
-	if err := s.writeSession(w, r, sd); err != nil {
+	// u is the account as the sign-in read it: its epoch is the one the
+	// provider's assertion was matched against.
+	if err := s.startSession(w, r, sd, u.SessionEpoch); err != nil {
 		return "", err
 	}
 	return to, nil
@@ -672,10 +676,40 @@ func firstNonEmpty(vals ...string) string {
 //
 // OWASP's Session Management guidance puts it as: renew the session identifier
 // on any privilege change.
+//
+// This is a RE-MINT: the new session carries the security epoch of the session
+// it replaces (sd.Epoch is overwritten with it), and the account is not read
+// again. So a request authenticated with a session before a recovery, whose
+// handler gets here after the recovery has committed, mints a session that is
+// dead on arrival: its epoch is older than the account's (see GetSession). A
+// sign-in, whose session is justified by a credential just checked, uses
+// startSession with the epoch read alongside that credential instead.
 func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData) error {
 	// Ignore the decode error: Get always returns a usable session even when an
 	// existing cookie can't be decoded. We're replacing it anyway.
 	session, _ := s.sessions.Get(r, auth.SessionName)
+	replaced, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
+	sd.Epoch = replaced.Epoch
+	return s.mintSession(w, r, session, sd)
+}
+
+// startSession is writeSession for a session a credential has just justified:
+// a sign-in (password, identity provider, signup), or a change that ended
+// every session of the account and hands the caller a new one (the own
+// password change, the first second factor). epoch is the account's security
+// epoch read in the same statement as that credential (the row the password
+// hash came from, the statement that made the change), never read again
+// afterwards: a recovery that commits between the two leaves this session
+// stale, as it should.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData, epoch int64) error {
+	session, _ := s.sessions.Get(r, auth.SessionName)
+	sd.Epoch = epoch
+	return s.mintSession(w, r, session, sd)
+}
+
+// mintSession stores sd under a newly minted id, deleting the row the request's
+// session had. See writeSession.
+func (s *Server) mintSession(w http.ResponseWriter, r *http.Request, session *sessions.Session, sd auth.SessionData) error {
 
 	if session.ID != "" {
 		// Drop the row the incoming cookie pointed at, then clear the id so

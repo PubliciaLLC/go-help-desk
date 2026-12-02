@@ -278,8 +278,8 @@ var rpMeDenyFirst = map[string]string{
 // rpSessionWant is the first refusal a machine caller meets on a session row, by
 // the order of DESIGN's "Parity ordering".
 func rpSessionWant(c parityCaller, row server.RoutePolicyRow) rpWant {
-	if c.Kind == "disabled_key" || c.Kind == "demoted_key" {
-		return rpWant{Any401: true, Why: "a dead key is no credential"}
+	if parityNoRESTCredential(c) {
+		return rpWant{Any401: true, Why: "a dead key, or a connection token, is no credential on REST"}
 	}
 	admitted := rpAdmits(c.Persona, row.Key)
 	scope, hasScope := rpGroupScope(row.Key)
@@ -326,8 +326,8 @@ func rpHolds(granted, need []string) bool {
 // (caller, row) pair this check does not hold a want for: the handler's own
 // answers are the matrix's other checks'.
 func rpMachineWant(c parityCaller, row server.RoutePolicyRow) (rpWant, bool) {
-	if c.Kind == "disabled_key" || c.Kind == "demoted_key" {
-		return rpWant{Any401: true, Why: "a dead key is no credential"}, true
+	if parityNoRESTCredential(c) {
+		return rpWant{Any401: true, Why: "a dead key, or a connection token, is no credential on REST"}, true
 	}
 	oauth := c.Kind == "oauth"
 	need := row.KeyScopes
@@ -405,7 +405,7 @@ func parityRoutePolicyDynamic(t *testing.T) {
 			r.callers = append(r.callers, c)
 		}
 	}
-	require.Equal(t, 35, len(r.callers), "the machine callers of the harness")
+	require.Equal(t, 40, len(r.callers), "the machine callers of the harness (the connection tokens are five of them)")
 	r.addExtras(t)
 	before := e.rowCounts()
 
@@ -587,11 +587,13 @@ func (r *rpRun) sessionRows(t *testing.T) {
 			unreachable = append(unreachable, row.Key)
 		}
 	}
-	// Twenty today (5 under users:write, 15 under settings:write): covered by the
+	// Twenty-two today (7 under users:write, 15 under settings:write): covered by the
 	// check's own rp:users_write and rp:settings_write callers. The number is pinned,
-	// because a twenty-first row is a route somebody put behind a scope no key can
-	// hold, and a Logf on a passing test is read by nobody.
-	require.Len(t, unreachable, 20, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
+	// because a twenty-third row is a route somebody put behind a scope no key can
+	// hold, and a Logf on a passing test is read by nobody. The two administrator deletes of
+	// connections (a person's, and one of them) are the same case as the delete of
+	// a person's passkey: under /admin/users, whose write scope no key is offered.
+	require.Len(t, unreachable, 22, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
 	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
 }
 
@@ -681,9 +683,9 @@ func (r *rpRun) meReadable(t *testing.T) {
 	for _, c := range r.all() {
 		got := r.ask(c, me.Key, nil)
 		switch {
-		case c.Kind == "disabled_key" || c.Kind == "demoted_key":
+		case parityNoRESTCredential(c):
 			if got.Status != http.StatusUnauthorized {
-				bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 401 (a dead key)", c.ID, got))
+				bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 401 (a dead key, or a connection token)", c.ID, got))
 			}
 		case got.Status != http.StatusOK:
 			bad = append(bad, fmt.Sprintf("%s on GET /me answered %s, want 200: a live machine credential reads it", c.ID, got))
@@ -769,24 +771,29 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 }
 
 // The step-up classes, spelt out. They are written here from DESIGN ("Fresh proof for
-// actions that make credentials" and "Settings": seventeen routes always ask, three
-// ask for some bodies, twenty-five settings need a fresh proof) and not read from
+// actions that make credentials" and "Settings": twenty-one routes always ask (the seventeen of
+// request policy and four more: approving a connection and the administrator's three deletes of them), three
+// ask for some bodies, twenty-seven settings need a fresh proof) and not read from
 // routePolicy or admin.StepUpKeys(): a list read from the table it holds the table
 // to agrees with it whatever the table says (R.21, M31: a setting demoted to a
 // session write was asked about by a check that iterated the very policy demoted).
 var (
 	parityStepUpAlways = []string{
 		"POST /api/v1/admin/api-keys",
+		"DELETE /api/v1/admin/connections",
 		"PUT /api/v1/admin/email-templates/{name}",
 		"POST /api/v1/admin/oauth-clients",
 		"POST /api/v1/admin/oauth-clients/{id}/rotate-secret",
 		"PUT /api/v1/admin/oidc",
 		"PUT /api/v1/admin/saml",
 		"POST /api/v1/admin/users",
+		"DELETE /api/v1/admin/users/{id}/connections",
+		"DELETE /api/v1/admin/users/{id}/connections/{grantId}",
 		"DELETE /api/v1/admin/users/{id}/passkeys/{credId}",
 		"POST /api/v1/admin/users/{id}/password",
 		"POST /api/v1/admin/webhooks",
 		"POST /api/v1/admin/webhooks/{id}/reapprove",
+		"POST /api/v1/connect/approve",
 		"POST /api/v1/me/api-keys",
 		"POST /api/v1/me/mfa/enroll",
 		"POST /api/v1/me/mfa/enroll/confirm",
@@ -799,7 +806,10 @@ var (
 		"PATCH /api/v1/admin/users/{id}",
 		"PATCH /api/v1/admin/webhooks/{id}",
 	}
-	// parityStepUpSettings is the twenty-five settings DESIGN lists as step-up writes.
+	// parityStepUpSettings is the twenty-seven settings DESIGN lists as step-up writes:
+	// the twenty-five of the request policy and two more (mcp_connections_enabled, which lets
+	// people hand a credential for their account to a program, and
+	// mcp_connection_redirect_hosts, which decides where an app is sent back to).
 	parityStepUpSettings = []string{
 		"saml_enabled", "saml_metadata_url", "saml_metadata_xml", "saml_cert_pem", "saml_key_pem",
 		"oidc_enabled", "oidc_issuer_url", "oidc_client_id", "oidc_client_secret", "oidc_redirect_url",
@@ -808,13 +818,14 @@ var (
 		"api_key_max_lifetime_years", "password_rehash_grace_days", "attachment_scan_address",
 		"audit_retention_days", "attachment_scan_policy", "attachment_infected_handling",
 		"attachment_mismatch_handling", "attachment_allowed_types",
+		"mcp_connections_enabled", "mcp_connection_redirect_hosts",
 	}
 )
 
 // stepUp: routePolicy's step-up marks held to a session whose proof is twenty
-// minutes old (admin_stale): it is told 403 reauth_required on the 17 routes that
+// minutes old (admin_stale): it is told 403 reauth_required on the 21 routes that
 // always ask and on the bodies of the 3 that ask for some, and by no other row; a
-// fresh session (admin) is never told it. The 17, the 3 and the 25 settings are the
+// fresh session (admin) is never told it. The 21, the 3 and the 27 settings are the
 // literal lists above, and the rows of routePolicy and the settings policy are held
 // to them as well as the behaviour.
 func (r *rpRun) stepUp(t *testing.T) {
@@ -832,11 +843,11 @@ func (r *rpRun) stepUp(t *testing.T) {
 	wantAlways, wantConditional := append([]string(nil), parityStepUpAlways...), append([]string(nil), parityStepUpConditional...)
 	sort.Strings(wantAlways)
 	sort.Strings(wantConditional)
-	require.Equal(t, wantAlways, always, "the routes routePolicy says always ask for a fresh proof are not DESIGN's seventeen")
+	require.Equal(t, wantAlways, always, "the routes routePolicy says always ask for a fresh proof are not DESIGN's twenty-one")
 	require.Equal(t, wantConditional, conditional, "the routes routePolicy says ask for a fresh proof for some bodies are not DESIGN's three")
 	wantSettings := append([]string(nil), parityStepUpSettings...)
 	sort.Strings(wantSettings)
-	require.Equal(t, wantSettings, admin.StepUpKeys(), "the settings the policy says need a fresh proof are not DESIGN's twenty-five")
+	require.Equal(t, wantSettings, admin.StepUpKeys(), "the settings the policy says need a fresh proof are not DESIGN's twenty-seven")
 	stale, fresh := parityCallerOrPanic("admin_stale"), parityCallerOrPanic("admin")
 	var bad []string
 	for _, row := range r.rows {

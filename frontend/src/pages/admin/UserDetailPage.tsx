@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
+import { UserConnectionsCard } from '@/components/admin/UserConnectionsCard'
 import { ArrowLeftIcon, ShieldCheckIcon, ShieldOffIcon, TrashIcon } from 'lucide-react'
 import type { Role } from '@/api/types'
 
@@ -495,6 +496,9 @@ export function UserDetailPage() {
             </div>
           </SectionCard>
         </div>
+
+        {/* ── Connected apps. A service account is an OAuth client's user and cannot approve one. */}
+        {!isService && <UserConnectionsCard userId={id} name={user.display_name} />}
 
         {/* ── Groups ─────────────────────────────────────────────────────── */}
         <SectionCard title="Groups">

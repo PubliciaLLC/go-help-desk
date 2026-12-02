@@ -61,7 +61,7 @@ func TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			err := svc.ConfirmMFAEnrollmentWith(context.Background(), id, secrets[i], codes[i], false)
+			err := svc.ConfirmMFAEnrollmentWith(context.Background(), id, secrets[i], codes[i], false, 0)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -105,7 +105,7 @@ func TestConfirmMFAEnrollment_RotationStillReplacesTheSecret(t *testing.T) {
 		require.NoError(t, err)
 		code, err := totp.GenerateCode(key.Secret(), time.Now())
 		require.NoError(t, err)
-		require.NoError(t, svc.ConfirmMFAEnrollmentWith(context.Background(), id, key.Secret(), code, true))
+		require.NoError(t, svc.ConfirmMFAEnrollmentWith(context.Background(), id, key.Secret(), code, true, 0))
 		return key.Secret()
 	}
 	enrol()
@@ -134,10 +134,10 @@ func TestConfirmFirstMFAEnrollment_RefusedOnceAnAccountHasATOTP(t *testing.T) {
 		return key.Secret(), code
 	}
 	first, code := newCode()
-	require.NoError(t, svc.ConfirmMFAEnrollmentWith(context.Background(), id, first, code, false))
+	require.NoError(t, svc.ConfirmMFAEnrollmentWith(context.Background(), id, first, code, false, 0))
 
 	late, code := newCode()
-	err := svc.ConfirmMFAEnrollmentWith(context.Background(), id, late, code, false)
+	err := svc.ConfirmMFAEnrollmentWith(context.Background(), id, late, code, false, 0)
 	require.ErrorIs(t, err, user.ErrMFAAlreadyEnrolled)
 
 	u, err := store.GetByID(context.Background(), id)

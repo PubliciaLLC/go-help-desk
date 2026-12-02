@@ -14,7 +14,14 @@
 --   * At most 25 keys per account (C-13), expired ones included; the count can
 --     be passed by creates at the same instant, accepted as a tidiness cap.
 --
--- 0 rows: refused (the caller re-reads the owner to say why).
+--   * creator_epoch, when given, is the security epoch of the session the key
+--     is made from, and the creator's row (created_by) must still have it,
+--     read FOR SHARE like the owner's: a recovery of the creator's account
+--     (each an UPDATE of that row, bumping the epoch) that lands while the
+--     request is in flight refuses the key, which would otherwise outlive the
+--     recovery its session did not. NULL: no session made it (a test's seed).
+--
+-- 0 rows: refused (the caller re-reads the owner and the creator to say why).
 --
 -- The other order, a disable, delete or role change that STARTS while this
 -- statement is mid-flight, is not covered by this lock: that statement took its
@@ -23,13 +30,18 @@
 -- second statement of the same transaction, once they hold the owner's row.
 WITH owner AS (
     SELECT u.id FROM users u
-    WHERE u.id = $4 AND NOT u.disabled AND u.deleted_at IS NULL AND NOT u.service_account
-      AND u.role <> 'user' AND u.role = $9
+    WHERE u.id = sqlc.arg(user_id) AND NOT u.disabled AND u.deleted_at IS NULL AND NOT u.service_account
+      AND u.role <> 'user' AND u.role = sqlc.arg(role)
+    FOR SHARE
+), creator AS (
+    SELECT c.id FROM users c
+    WHERE c.id = sqlc.narg(created_by) AND c.session_epoch = sqlc.narg(creator_epoch)::bigint
     FOR SHARE
 )
 INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, expires_at, created_at, created_by)
-SELECT $1, $2, $3, owner.id, $5, $6, $7, $8 FROM owner
-WHERE (SELECT count(*) FROM api_keys held WHERE held.user_id = $4) < 25;
+SELECT sqlc.arg(id), sqlc.arg(name), sqlc.arg(hashed_token), owner.id, sqlc.arg(scopes), sqlc.narg(expires_at), sqlc.arg(created_at), sqlc.narg(created_by) FROM owner
+WHERE (sqlc.narg(creator_epoch)::bigint IS NULL OR EXISTS (SELECT 1 FROM creator))
+  AND (SELECT count(*) FROM api_keys held WHERE held.user_id = sqlc.arg(user_id)) < 25;
 
 -- name: CountAPIKeysByUser :one
 -- Every key the account holds, expired ones included: what the cap counts.

@@ -233,7 +233,7 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		sd.PendingUntil = auth.PendingDeadline(now, true)
 	}
 
-	if err := s.writeSession(w, r, sd); err != nil {
+	if err := s.startSession(w, r, sd, u.SessionEpoch); err != nil {
 		handleError(w, err)
 		return
 	}

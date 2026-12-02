@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getPostUpgrade, getSecurityWarnings, getSettings, updateSettings } from '@/api/admin'
+import { getSettingsPolicy } from '@/api/settingsPolicy'
 import { extractError } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -35,7 +36,7 @@ interface StepProps {
   get: (key: string) => unknown
   set: (key: string, value: unknown) => void
   unset: (...keys: string[]) => void
-  extra: { oldPasswordAccounts?: number; emailEnabled?: boolean }
+  extra: { oldPasswordAccounts?: number; emailEnabled?: boolean; connectionsBaseURL?: { usable: boolean; reason: string } }
 }
 
 interface Step {
@@ -157,7 +158,52 @@ function ApiKeysStep({ settings, get, set }: StepProps) {
   )
 }
 
-// ── Step 4: old-password reset window ────────────────────────────────────────
+// ── Step 4: AI assistant connections ────────────────────────────────────
+// Off after an upgrade: an absent setting reads as off, and nothing here turns
+// it on unless the box is ticked and Next is pressed. It cannot be ticked while
+// AI assistants (MCP) is off or BASE_URL is not an address an assistant can be
+// sent to; a box that is already on can always be unticked.
+function ConnectionsStep({ settings, get, set, extra }: StepProps) {
+  const saved = settings.mcp_connections_enabled === true
+  const on = get('mcp_connections_enabled') === true
+  const mcpOn = settings.mcp_enabled !== false
+  const base = extra.connectionsBaseURL
+  let reason = ''
+  if (!mcpOn) reason = 'Turn on "AI assistants may use this help desk" under System, Authentication, first: connections are made to /mcp.'
+  else if (base && !base.usable) reason = `This cannot be turned on: ${base.reason || 'BASE_URL is not an address an assistant can be sent to.'}`
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-fg-soft">
+        New in 1.3.0: anyone, whatever their role, can connect an AI assistant to this help desk with their own account.
+        People approve each assistant in the browser. The assistant acts as them, can only use MCP, and can be
+        disconnected from their Account page. API keys are not involved.
+      </p>
+      <p className="text-sm text-fg-faint">
+        Off by default after an upgrade; people cannot connect assistants until you turn this on.
+      </p>
+      <p className="text-sm text-fg-soft">Currently: {saved ? 'on' : 'off'}.</p>
+      <div className="flex items-start gap-2">
+        <input
+          id="wiz-connections"
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
+          checked={on}
+          disabled={!on && reason !== ''}
+          aria-describedby={reason !== '' ? 'wiz-connections-reason' : undefined}
+          onChange={(e) => set('mcp_connections_enabled', e.target.checked)}
+        />
+        <label htmlFor="wiz-connections" className="text-sm font-medium text-fg">
+          Let people connect AI assistants with their own account
+        </label>
+      </div>
+      {reason !== '' && (
+        <p id="wiz-connections-reason" role="note" className="text-sm text-warning-fg">{reason}</p>
+      )}
+    </div>
+  )
+}
+
+// ── Step 5: old-password reset window ────────────────────────────────────────
 function PasswordsStep({ settings, get, set, extra }: StepProps) {
   const stored = typeof settings.password_rehash_grace_days === 'number' ? settings.password_rehash_grace_days : 30
   const days = typeof get('password_rehash_grace_days') === 'number' ? (get('password_rehash_grace_days') as number) : stored
@@ -194,7 +240,7 @@ function PasswordsStep({ settings, get, set, extra }: StepProps) {
   )
 }
 
-// ── Step 5: guest file uploads (#536) ────────────────────────────────────────
+// ── Step 6: guest file uploads (#536) ────────────────────────────────────────
 const GUEST_UPLOAD_KEYS = [
   'guest_attachments_enabled',
   'guest_attachment_max_mb',
@@ -274,6 +320,7 @@ const STEPS: Step[] = [
   { title: 'Weekly check for new releases', keys: ['update_check_enabled'], Body: UpdateCheckStep },
   { title: 'Staff email notifications', keys: STAFF_EMAIL_KEYS, Body: StaffEmailStep },
   { title: 'Staff API keys', keys: ['staff_can_create_api_keys', 'api_key_max_lifetime_years'], Body: ApiKeysStep },
+  { title: 'AI assistant connections', keys: ['mcp_connections_enabled'], Body: ConnectionsStep },
   { title: 'Reset window for old passwords', keys: ['password_rehash_grace_days'], Body: PasswordsStep },
   { title: 'Guest file uploads', keys: GUEST_UPLOAD_KEYS, when: guestSubmissionOn, Body: GuestUploadsStep },
 ]
@@ -290,6 +337,8 @@ export function AfterUpgradePage() {
   // Neither of these is needed to answer a step; a failure just leaves its note out.
   const { data: warnings } = useQuery({ queryKey: ['security-warnings'], queryFn: getSecurityWarnings, retry: false })
   const { data: upgrade } = useQuery({ queryKey: ['admin', 'post-upgrade'], queryFn: getPostUpgrade, retry: false })
+  // Whether BASE_URL can be given to an assistant (same read and key as the settings pages).
+  const { data: policy } = useQuery({ queryKey: ['admin', 'settings', 'policy'], queryFn: getSettingsPolicy, staleTime: Infinity, retry: false })
 
   const save = useMutation({ mutationFn: (patch: Settings) => updateSettings(patch) })
 
@@ -363,7 +412,7 @@ export function AfterUpgradePage() {
             get={get}
             set={set}
             unset={unset}
-            extra={{ oldPasswordAccounts: upgrade?.old_password_accounts, emailEnabled: warnings?.email?.enabled }}
+            extra={{ oldPasswordAccounts: upgrade?.old_password_accounts, emailEnabled: warnings?.email?.enabled, connectionsBaseURL: policy?.connections_base_url }}
           />
           {last && guestStepHidden && (
             <p className="text-sm text-fg-faint">

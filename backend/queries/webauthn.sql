@@ -73,6 +73,13 @@ RETURNING id;
 -- One statement, like ClearFactors, so that a failure between the two cannot
 -- leave the key gone and its sessions alive, or the other way round. The
 -- sessions matter because one may carry MFAPassed from the key just removed.
+--
+-- end_connections: an ADMINISTRATOR removing another person's key is a
+-- recovery, like the MFA reset, so the person's MCP connections and unspent
+-- approvals go in the same statement (only when a credential went: a key that
+-- is not theirs ends nothing). The owner removing their own passes false and
+-- keeps their connections: that is not recovery. The store locks the account's
+-- row first and sweeps after (RemovePasskey in userstore).
 WITH gone AS (
     DELETE FROM webauthn_credentials
     WHERE webauthn_credentials.id = $1 AND webauthn_credentials.user_id = $2
@@ -83,7 +90,23 @@ WITH gone AS (
       AND sessions.id <> sqlc.arg(keep_session)::text
       AND EXISTS (SELECT 1 FROM gone)
     RETURNING sessions.id
+), bumped AS (
+    -- The account's security epoch, with the connections: a session a request
+    -- in flight mints after this commits is dead on arrival (see users.sql,
+    -- the session_epoch column). The owner's own removal keeps it.
+    UPDATE users SET session_epoch = session_epoch + 1
+    WHERE users.id = $2 AND sqlc.arg(end_connections)::bool AND EXISTS (SELECT 1 FROM gone)
+    RETURNING users.id
+), connections AS (
+    DELETE FROM oauth_grants g
+    WHERE g.user_id = $2 AND sqlc.arg(end_connections)::bool AND EXISTS (SELECT 1 FROM gone)
+    RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r
+    WHERE r.user_id = $2 AND sqlc.arg(end_connections)::bool AND EXISTS (SELECT 1 FROM gone)
+    RETURNING r.id
 )
 SELECT
     (SELECT count(*) FROM gone)::int  AS passkeys_removed,
-    (SELECT count(*) FROM ended)::int AS sessions_ended;
+    (SELECT count(*) FROM ended)::int AS sessions_ended,
+    (SELECT count(*) FROM connections)::bigint AS connections_revoked;

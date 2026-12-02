@@ -75,6 +75,12 @@ type User struct {
 	// Read-only in the administrator's views. A service account has the column
 	// and never uses it.
 	Theme Theme `json:"theme"`
+
+	// SessionEpoch is the account's security epoch: a recovery or lifecycle
+	// change adds one, and a session minted under an older one does not load.
+	// Read with the password hash in the same row, so a sign-in's session
+	// carries the epoch of the hash it checked. Internal; never sent.
+	SessionEpoch int64 `json:"-"`
 }
 
 // Theme is how the person wants the web UI to look (#709).

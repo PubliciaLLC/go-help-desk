@@ -3,7 +3,10 @@ package database
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+
+	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 )
@@ -51,4 +54,20 @@ func InSnapshot(ctx context.Context, db *sql.DB, q *dbgen.Queries, fn func(q *db
 	}
 	defer func() { _ = tx.Rollback() }() // nothing was written; this ends it
 	return fn(q.WithTx(tx))
+}
+
+// LockForFactorWrite takes the account's row for a factor a session writes,
+// in the transaction q runs in, and reports whether the account still has the
+// security epoch of that session. False is the session having ended (a
+// recovery of the account moved the epoch, or the account was deleted): the
+// caller writes nothing. See the LockUserForFactorWrite query.
+func LockForFactorWrite(ctx context.Context, q *dbgen.Queries, id uuid.UUID, epoch int64) (bool, error) {
+	current, err := q.LockUserForFactorWrite(ctx, dbgen.LockUserForFactorWriteParams{ID: id, SessionEpoch: epoch})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("locking account: %w", err)
+	}
+	return current, nil
 }

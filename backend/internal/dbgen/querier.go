@@ -20,9 +20,10 @@ type Querier interface {
 	// is how the service tells a change worth an audit entry from a repeat.
 	AddTicketFollower(ctx context.Context, arg AddTicketFollowerParams) (int64, error)
 	AddTicketTag(ctx context.Context, arg AddTicketTagParams) error
-	// :execrows, for the same reason as ClearMFA above: a nonexistent id
-	// reported success (204, no error) and still wrote an audit entry.
-	AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (int64, error)
+	// Returns a row only when an account matched, for the same reason as ClearMFA
+	// above: a nonexistent id reported success (204, no error) and still wrote an
+	// audit entry. Ends the account's MCP connections in the same statement.
+	AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (AdminSetPasswordRow, error)
 	// Binds an OIDC subject to a local account found by email address, and
 	// reports whether it applied.
 	//
@@ -48,6 +49,20 @@ type Querier interface {
 	// Every row, disabled and deleted accounts included: setup never reopens (see
 	// CountAllUsers).
 	AnyUserExists(ctx context.Context) (bool, error)
+	ApproveAuthorizationRequest(ctx context.Context, arg ApproveAuthorizationRequestParams) (int64, error)
+	// Second statement of the approval transaction, after LockUserForGrant: the
+	// session the approval was made from still exists and is this person's. The
+	// middleware checked it before the handler ran, but a change that ends the
+	// account's connections may have committed while the approval waited for the
+	// row: every such change ends the account's sessions in its own transaction,
+	// so a session gone here is a recovery or a sign-out that came first, and the
+	// approval must make nothing. A plain read: the row lock above orders this
+	// against every such change.
+	//
+	// And the session's epoch is the account's (see GetSession in sessions.sql):
+	// a session written while such a change waited, or minted after it by a
+	// request in flight across it, still exists but is stale, and approves nothing.
+	ApprovingSessionLive(ctx context.Context, arg ApprovingSessionLiveParams) (bool, error)
 	// Which level of a classification being NEWLY picked is archived: 'category',
 	// 'type', 'item', or '' when none is. Highest level first, so a ticket aimed at
 	// an archived category is told about the category, not the type under it.
@@ -114,6 +129,13 @@ type Querier interface {
 	// chosen when the table is estimated at about one row, which is the outbox's
 	// usual state (measured at default planner settings).
 	ClaimNotifications(ctx context.Context, arg ClaimNotificationsParams) ([]ClaimNotificationsRow, error)
+	// Anything over a day old (an approved request keeps its row that long: a code
+	// presented again is how a replay is told from an unknown code), and a request
+	// nobody approved once it has expired.
+	CleanupAuthorizationRequests(ctx context.Context) (int64, error)
+	CleanupGrants(ctx context.Context) (int64, error)
+	CleanupPublicClients(ctx context.Context) (int64, error)
+	CleanupTokens(ctx context.Context) (int64, error)
 	// Clears EVERY second factor an account holds and ends every session it has
 	// open, as one statement. Returns how many users matched (0 or 1) and how many
 	// passkeys went.
@@ -143,10 +165,14 @@ type Querier interface {
 	// review caught that: a nonexistent target got a permanent, falsely-attributed
 	// audit row for an account that never existed. The caller checks rows
 	// affected and reports ErrNotFound when it is zero.
-	ClearMFA(ctx context.Context, id uuid.UUID) (int64, error)
+	//
+	// Ends the account's MCP connections like the other recovery statements,
+	// and returns how many, with no row when nothing matched.
+	ClearMFA(ctx context.Context, id uuid.UUID) (ClearMFARow, error)
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
 	// prior failed attempts once the user authenticates successfully.
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
+	ClientFirstSeen(ctx context.Context, clientID uuid.UUID) (bool, error)
 	// Every key the account holds, expired ones included: what the cap counts.
 	CountAPIKeysByUser(ctx context.Context, userID uuid.UUID) (int64, error)
 	// Every row, including disabled and soft-deleted accounts.
@@ -170,6 +196,7 @@ type Querier interface {
 	CountAuditLog(ctx context.Context, arg CountAuditLogParams) (int64, error)
 	CountCustomFieldValues(ctx context.Context, fieldDefID uuid.UUID) (int64, error)
 	CountCustomFieldValuesByValue(ctx context.Context, fieldDefID uuid.UUID) ([]CountCustomFieldValuesByValueRow, error)
+	CountGrantsForUserClient(ctx context.Context, arg CountGrantsForUserClientParams) (int64, error)
 	// Only what a guest uploaded: staff and reporter files do not count toward the
 	// guest cap (#445).
 	CountGuestAttachments(ctx context.Context, ticketID uuid.UUID) (int64, error)
@@ -271,7 +298,14 @@ type Querier interface {
 	//   * At most 25 keys per account (C-13), expired ones included; the count can
 	//     be passed by creates at the same instant, accepted as a tidiness cap.
 	//
-	// 0 rows: refused (the caller re-reads the owner to say why).
+	//   * creator_epoch, when given, is the security epoch of the session the key
+	//     is made from, and the creator's row (created_by) must still have it,
+	//     read FOR SHARE like the owner's: a recovery of the creator's account
+	//     (each an UPDATE of that row, bumping the epoch) that lands while the
+	//     request is in flight refuses the key, which would otherwise outlive the
+	//     recovery its session did not. NULL: no session made it (a test's seed).
+	//
+	// 0 rows: refused (the caller re-reads the owner and the creator to say why).
 	//
 	// The other order, a disable, delete or role change that STARTS while this
 	// statement is mid-flight, is not covered by this lock: that statement took its
@@ -335,6 +369,7 @@ type Querier interface {
 	// Every key a user owns, for an administrator's password reset that asks to
 	// revoke them too (#450). Returns how many, which the audit entry records.
 	DeleteAllAPIKeysForUser(ctx context.Context, userID uuid.UUID) (int64, error)
+	DeleteAllGrants(ctx context.Context) (int64, error)
 	DeleteAttachment(ctx context.Context, id uuid.UUID) error
 	// The retention sweep's hard delete, one batch (#629). No archive table — see
 	// audit.Store's own comment on DeleteOlderThan for why. Oldest first, so the
@@ -365,6 +400,9 @@ type Querier interface {
 	// (this is the one audit insert that is not auditstore's); NULL when there is none.
 	// The path text matches GetAssignmentScopePath.
 	DeleteCategory(ctx context.Context, arg DeleteCategoryParams) (int64, error)
+	// Deny: a pending request only (an error request is dismissed by following its
+	// link, and is left to expire). Returns what the redirect needs.
+	DeleteConnectRequest(ctx context.Context, arg DeleteConnectRequestParams) (DeleteConnectRequestRow, error)
 	DeleteCustomFieldAssignment(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteCustomFieldValue(ctx context.Context, arg DeleteCustomFieldValueParams) error
 	DeleteEmailTemplateOverride(ctx context.Context, name string) error
@@ -397,6 +435,16 @@ type Querier interface {
 	DeleteExpiredRateLimits(ctx context.Context, arg DeleteExpiredRateLimitsParams) (int64, error)
 	DeleteExpiredSessions(ctx context.Context) (int64, error)
 	DeleteFailedNotificationsBefore(ctx context.Context, failedAt sql.NullTime) (int64, error)
+	DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow, error)
+	DeleteGrantForUser(ctx context.Context, arg DeleteGrantForUserParams) (DeleteGrantForUserRow, error)
+	DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID) ([]DeleteGrantsForClientRow, error)
+	// Every connection of one person and their approvals whose code is unspent.
+	// Only after LockUserForConnectionEnd in the same transaction (the store runs
+	// both): an approval holding the account's row has an insert this statement
+	// cannot see, so it waits for the row first, and its snapshot then has it.
+	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeleteGrantsForUserRow, error)
+	// "Also disconnect my older connections to this app".
+	DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrantsForUserClientParams) ([]DeleteGrantsForUserClientRow, error)
 	DeleteGroup(ctx context.Context, id uuid.UUID) (int64, error)
 	// Rotation: remove what the ticket has, then insert a replacement in the same
 	// transaction. Used only for a ticket that is not Closed — closing no longer
@@ -428,6 +476,12 @@ type Querier interface {
 	// As DeleteCategory: the type's own and its items' field assignments go in the
 	// same statement.
 	DeleteType(ctx context.Context, arg DeleteTypeParams) (int64, error)
+	// Step 2 for every statement above that ends an account's MCP connections,
+	// run in the same transaction after it. The statement's own CTEs share its
+	// snapshot, so a connection approved while it waited for the account's row
+	// (LockUserForGrant holds that row) is not in it; this one starts after the
+	// row is held, so after that approval has committed, and sees it.
+	DeleteUserConnections(ctx context.Context, userID uuid.UUID) (int64, error)
 	// Removes one credential, and reports whether it was this user's to remove.
 	//
 	// Scoped by user_id as well as id, in the statement rather than by a check in
@@ -448,7 +502,7 @@ type Querier interface {
 	// to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin below, and for
 	// SetUserRoleUnlessLastAdmin where the new role may not hold the key.
 	//
-	// In two steps, which the store (userstore.guardedWrite) runs in ONE
+	// In two steps, which the store (userstore.lifecycleWrite) runs in ONE
 	// transaction:
 	//   1. This statement. The data-modifying CTE shares the statement's snapshot
 	//      and runs whether or not it is referenced, so the account cannot change
@@ -462,9 +516,10 @@ type Querier interface {
 	//      for), and sees it. Without step 2 that key would outlive the account's
 	//      disable and be revived by the next enable.
 	// The counts of both go to the audit entry, written in the same transaction.
-	// Later changes that must go with a disable, a delete or a role change (a
-	// user's OAuth connections, once they exist) are added to these three
-	// statements as CTEs beside revoked, each adding its count to the final SELECT.
+	// A user's MCP connections go the same way: CTEs beside revoked, each
+	// adding its count to the final SELECT, and a sweep of their own as step 2
+	// (DeleteUserConnections), for the key's reason: an approval that was waiting
+	// for the account's row when this statement began is not in its snapshot.
 	//
 	// Count and write in one statement, locking every active administrator row
 	// first. Counting in Go and then writing was two statements with nothing
@@ -540,10 +595,26 @@ type Querier interface {
 	// reset rather than silently turning MFA on against an empty secret.
 	EnableMFAIfStillEnrolled(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	EnableUser(ctx context.Context, id uuid.UUID) error
+	// Ends every session of one person, in the transaction that ends their
+	// connections (sign out everywhere with the box ticked; a suspected cloned key;
+	// the first second factor): adds one to the account's security epoch and
+	// deletes the session rows, so a session minted afterwards by a request that
+	// was already in flight is dead too (see GetSession in sessions.sql).
+	//
+	// from_epoch, when given, is the epoch of the session asking (the first second
+	// factor, whose caller is handed a new session under the new epoch): the
+	// account changes only while it still has that epoch. Returns the new epoch;
+	// no row when from_epoch is stale (a recovery came first: the asking session
+	// is itself ended) or the account does not exist.
+	EndSessionsOfUser(ctx context.Context, arg EndSessionsOfUserParams) (int64, error)
 	// A repeat of an id is ignored, so the webhook fan-out, whose row ids derive
 	// from the fan-out row, can be re-run after a crash without queueing a hook
 	// twice (#448).
 	EnqueueNotification(ctx context.Context, arg EnqueueNotificationParams) error
+	// Makes room: deletes the oldest never-used clients (never approved, no
+	// connection, no live request) until fewer than max_unused remain, so the cap
+	// is a row bound and not a lock-out. A client someone is authorizing is kept.
+	EvictUnusedClients(ctx context.Context, maxUnused int32) (int64, error)
 	FailNotification(ctx context.Context, arg FailNotificationParams) error
 	// The four tiers DESIGN.md documents, most specific first:
 	//   1. Priority + Category
@@ -579,6 +650,8 @@ type Querier interface {
 	// The audit view's name lookup (1.3.0): one statement for every id on a page,
 	// never one per id. An id with no row is simply absent from the result.
 	GetCategoryNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetCategoryNamesByIDsRow, error)
+	// The consent page's read: a live request (pending or error), by handle and binding.
+	GetConnectRequest(ctx context.Context, arg GetConnectRequestParams) (GetConnectRequestRow, error)
 	// The ticket's current record, locked for the duration of a re-match.
 	GetCurrentSLARecordForUpdate(ctx context.Context, ticketID uuid.UUID) (SlaRecord, error)
 	GetCustomFieldAssignment(ctx context.Context, id uuid.UUID) (CustomFieldAssignment, error)
@@ -586,6 +659,7 @@ type Querier interface {
 	GetCustomFieldAssignmentForUpdate(ctx context.Context, id uuid.UUID) (CustomFieldAssignment, error)
 	GetCustomFieldDef(ctx context.Context, id uuid.UUID) (CustomFieldDef, error)
 	GetEmailTemplateOverrides(ctx context.Context, names []string) ([]EmailTemplateOverride, error)
+	GetGrantWithClient(ctx context.Context, id uuid.UUID) (GetGrantWithClientRow, error)
 	GetGroup(ctx context.Context, id uuid.UUID) (Group, error)
 	GetInstanceSecret(ctx context.Context, name string) ([]byte, error)
 	GetItem(ctx context.Context, id uuid.UUID) (Item, error)
@@ -623,6 +697,8 @@ type Querier interface {
 	// and a deleted account has none to show.
 	GetPlacementNames(ctx context.Context, arg GetPlacementNamesParams) (GetPlacementNamesRow, error)
 	GetPlugin(ctx context.Context, id string) (Plugin, error)
+	GetPublicClientByClientID(ctx context.Context, clientID string) (OauthPublicClient, error)
+	GetPublicClientByMetadataHash(ctx context.Context, metadataHash string) (OauthPublicClient, error)
 	// The count in a key's live window, without counting an attempt. No row back
 	// (never used, or its window has ended) means nothing has been spent.
 	GetRateLimitCount(ctx context.Context, arg GetRateLimitCountParams) (int32, error)
@@ -673,6 +749,15 @@ type Querier interface {
 	// Disabling and deleting were never vulnerable to this, because the join
 	// below already drops those rows on every request. Role was the one piece of
 	// authority left being carried rather than looked up.
+	//
+	// The epoch is the same idea for everything else a recovery ends. A change
+	// that ends the account's sessions deletes only the rows that exist when its
+	// delete runs; a row written while it waited for the account, or minted after
+	// it by a request authenticated before it, escapes the delete. Every such
+	// change adds one to users.session_epoch in its own statement, and a session
+	// carries the epoch it was minted under, so those rows do not load: a stale
+	// session is exactly a missing one. One more column compared in a join this
+	// read already makes.
 	GetSession(ctx context.Context, id string) (GetSessionRow, error)
 	GetSetting(ctx context.Context, key string) (json.RawMessage, error)
 	// The request viewer reads the few settings it needs in one statement
@@ -766,7 +851,22 @@ type Querier interface {
 	// "before". FOR UPDATE so two edits cannot both claim the same before.
 	GetWebhookConfigForUpdate(ctx context.Context, id uuid.UUID) (WebhookConfig, error)
 	GetWebhookDeliveryEvent(ctx context.Context, arg GetWebhookDeliveryEventParams) (json.RawMessage, error)
+	GrantByTokenAndClient(ctx context.Context, arg GrantByTokenAndClientParams) (uuid.UUID, error)
+	// Pending and error requests alike. 0 rows (the rate_limited page): this
+	// origin holds max_per_origin_client live unapproved requests for this client,
+	// or max_per_origin in all, or max_total rows are live in all (a last-resort
+	// bound, far above anything honest). An approved request no longer counts
+	// against its origin: it took a session, and a shared address (an office) must
+	// not run out of room by people connecting successfully. Every expiry is written here, from the
+	// database's clock and a lifetime: the application's clock never meets it.
+	InsertAuthorizationRequestUnderCaps(ctx context.Context, arg InsertAuthorizationRequestUnderCapsParams) (int64, error)
+	// After LockUserForGrant (and any DeleteGrantsForUserClient) in the same
+	// transaction. 0 rows: the person holds max_grants connections.
+	InsertGrantUnderCap(ctx context.Context, arg InsertGrantUnderCapParams) (int64, error)
 	InsertInstanceSecretIfAbsent(ctx context.Context, arg InsertInstanceSecretIfAbsentParams) error
+	// A unique violation on metadata_hash: a concurrent identical registration
+	// won; re-read by hash.
+	InsertPublicClient(ctx context.Context, arg InsertPublicClientParams) error
 	// A record started by a re-match: its own id, an explicit clock start (NULL
 	// reads as the ticket's creation) and the ticket's pause total as of that
 	// start. A staff re-match also carries the old record's facts onto it, so a
@@ -774,6 +874,9 @@ type Querier interface {
 	// (#670) are carried like the breach stamps, so a crossing already announced is
 	// not announced again.
 	InsertSLARecord(ctx context.Context, arg InsertSLARecordParams) error
+	// The token lives ttl_seconds, or until its connection ends if that is sooner.
+	// Returns the seconds it has left, the token response's expires_in.
+	InsertToken(ctx context.Context, arg InsertTokenParams) (int32, error)
 	// Whether a group can be given a ticket. An unknown id used to reach the
 	// foreign key and answer 500 for what is a caller's typo.
 	IsAssignableGroup(ctx context.Context, id uuid.UUID) (bool, error)
@@ -898,6 +1001,9 @@ type Querier interface {
 	ListCustomFieldValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]ListCustomFieldValuesForTicketRow, error)
 	ListEmailTemplateOverrides(ctx context.Context) ([]EmailTemplateOverride, error)
 	ListEnabledWebhookConfigs(ctx context.Context) ([]WebhookConfig, error)
+	// Admin org view; client NULL lists all.
+	ListGrants(ctx context.Context, arg ListGrantsParams) ([]ListGrantsRow, error)
+	ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]ListGrantsForUserRow, error)
 	ListGroupMembers(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error)
 	ListGroupScopes(ctx context.Context, groupID uuid.UUID) ([]GroupScope, error)
 	ListGroups(ctx context.Context) ([]Group, error)
@@ -1129,6 +1235,18 @@ type Querier interface {
 	// second of two requests at the same moment waits here until the first commits,
 	// then finds a user and answers 409. Released at commit or rollback.
 	LockFirstRunSetup(ctx context.Context) error
+	// Lock order: the connection's row first, then the code's row. A delete of the
+	// connection takes the connection and then reaches for the request row its
+	// cascade clears; a spend that took the request row first and then needed the
+	// connection (the token insert's foreign key) would close a cycle. NO KEY UPDATE
+	// is enough: it excludes a delete and another spend, not the key-share lock the
+	// token insert takes. No row: the code is unknown, or its connection is gone.
+	LockGrantOfCode(ctx context.Context, codeHash sql.NullString) (uuid.UUID, error)
+	// The same lock order as LockGrantOfCode, for a refresh token: the connection
+	// first, then the token's row. It also serialises two parallel refreshes of one
+	// connection, which is what lets the second find the first's spend and land in
+	// the grace window.
+	LockGrantOfRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, error)
 	// Locks the group row so nothing can be assigned to it until the transaction
 	// ends. A ticket's assignee_group_id takes a share lock on the group it names,
 	// and this conflicts with that. Without it a ticket assigned between
@@ -1142,6 +1260,12 @@ type Querier interface {
 	// recorded as not there. This serialises them; NO KEY UPDATE, so the foreign key
 	// checks of the value inserts (FOR KEY SHARE on the ticket) are not held up.
 	LockTicketForValueEdit(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// First statement of a change that ends an account's MCP connections without
+	// updating the account's row (RemoveUserPasskey): the same lock as an approval
+	// (LockUserForGrant, FOR NO KEY UPDATE), so the two are ordered, and the
+	// statement that follows sees every approval committed before it. Matches no row
+	// for an unknown id, which is not an error.
+	LockUserForConnectionEnd(ctx context.Context, id uuid.UUID) error
 	// Takes the user row so that two writers of a first factor are ordered (#617).
 	//
 	// A first TOTP confirm and a first passkey registration each ask "does this
@@ -1153,8 +1277,25 @@ type Querier interface {
 	// one statement with the lock. The lock order is users, then credentials, the
 	// same as ClearFactors.
 	//
-	// No row for a deleted account: there is nothing to write a factor onto.
-	LockUserForFactorWrite(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Every factor a session writes takes it, the first and the later ones, and
+	// `current` says whether the account still has the security epoch of the
+	// session asking (session_epoch). A recovery bumps the epoch in the statement
+	// that changes the account, holding this row; a write that was waiting on it
+	// reads the row as that recovery committed it (READ COMMITTED re-reads a row
+	// it waited for), so a request authenticated before the recovery finds itself
+	// not current and writes nothing. Without this, its session died with the
+	// recovery but its factor stayed: after an administrator's MFA reset, an
+	// attacker's request in flight planted their own factor on the account.
+	//
+	// No row for a deleted account: there is nothing to write a factor onto, and
+	// the deletion ended every session of it.
+	LockUserForFactorWrite(ctx context.Context, arg LockUserForFactorWriteParams) (bool, error)
+	// First statement of the approval transaction. NO KEY UPDATE is enough to
+	// serialise one person's approvals, and unlike FOR UPDATE it does not block
+	// every other transaction's foreign-key insert naming this person
+	// (audit_log.actor_id among others) until the approval commits.
+	LockUserForGrant(ctx context.Context, id uuid.UUID) (LockUserForGrantRow, error)
+	LookupConnectionToken(ctx context.Context, tokenHash string) (LookupConnectionTokenRow, error)
 	// The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
 	// disabled or service account is not an account to file for, so the address is
 	// filed as a guest's.
@@ -1179,6 +1320,10 @@ type Querier interface {
 	// admin search had to be paged and filtered in the caller. display_name, id is
 	// a total order, so an account is neither repeated nor missed.
 	LookupRequesters(ctx context.Context, q_ string) ([]User, error)
+	// Throttled: an app's one shared row is written on every approval and exchange
+	// in the organisation, so a use within the hour of the last one changes nothing.
+	// "Never used" (NULL) still becomes used at once.
+	MarkClientUsed(ctx context.Context, id uuid.UUID) error
 	// A queued retry was dropped: its entry stops saying "retrying" (#499). Only a
 	// retrying entry changes, so a finished result stays a fact and a drop with no
 	// earlier entry marks nothing. attempts is left alone: a drop is not an attempt.
@@ -1236,7 +1381,7 @@ type Querier interface {
 	//
 	// Also clears must_change_password: this is the account holder choosing a
 	// password, which is what that flag is waiting for (#497).
-	RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (uuid.UUID, error)
+	RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (RedeemPasswordResetTokenRow, error)
 	// Gives back one attempt TakeRateLimit counted, for a caller that spent before
 	// the work and found the work did not happen. Only inside the window the attempt
 	// was counted in: if the window has since ended and another begun, giving one
@@ -1291,10 +1436,18 @@ type Querier interface {
 	// One statement, like ClearFactors, so that a failure between the two cannot
 	// leave the key gone and its sessions alive, or the other way round. The
 	// sessions matter because one may carry MFAPassed from the key just removed.
+	//
+	// end_connections: an ADMINISTRATOR removing another person's key is a
+	// recovery, like the MFA reset, so the person's MCP connections and unspent
+	// approvals go in the same statement (only when a credential went: a key that
+	// is not theirs ends nothing). The owner removing their own passes false and
+	// keeps their connections: that is not recovery. The store locks the account's
+	// row first and sweeps after (RemovePasskey in userstore).
 	RemoveUserPasskey(ctx context.Context, arg RemoveUserPasskeyParams) (RemoveUserPasskeyRow, error)
 	// Position n (from 1) becomes the field's number. Only rows whose number
 	// changes are written.
 	ReorderCustomFieldDefs(ctx context.Context, ids []uuid.UUID) error
+	ReplayedCodeGrant(ctx context.Context, codeHash sql.NullString) (uuid.NullUUID, error)
 	// One snippet per ticket: its newest matching reply the viewer may read. The
 	// second half of reply search; the first is the reply_hits CTE in
 	// ListTicketsFiltered, and both take the same include_internal.
@@ -1324,6 +1477,8 @@ type Querier interface {
 	// indisvalid is false for the index a failed CREATE INDEX CONCURRENTLY leaves
 	// behind, which still exists under its name and must not count.
 	ReplySearchReady(ctx context.Context) (bool, error)
+	// Tells "other browser" (handle live, binding wrong) from "not found".
+	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
 	// Clears a key's budget, after a successful sign-in.
 	ResetRateLimit(ctx context.Context, key string) error
 	RestoreTag(ctx context.Context, id uuid.UUID) (int64, error)
@@ -1490,7 +1645,22 @@ type Querier interface {
 	//
 	// Also clears must_change_password (#497): this is the account holder choosing
 	// a password, which is what that flag is waiting for.
-	SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) error
+	//
+	// disconnect_apps: the person's own "Also disconnect connected apps" box.
+	// When true, the account's MCP connections and unspent approvals are deleted in
+	// this statement; when false the two CTEs delete nothing. Returns how many
+	// connections went (0 when the box was not ticked), and the account's new
+	// security epoch, which the caller's new session carries.
+	//
+	// Compare-and-swap on what the caller proved: the row changes only while it
+	// still holds verified_hash (the hash the current password was checked
+	// against) and session_epoch (the epoch of the session the change is made
+	// from). Without the first, a change in flight across an administrator's reset
+	// wrote the caller's password over the administrator's; without the second, a
+	// session a recovery ended could set a password and be handed a new session.
+	// No row: the hash or the epoch moved, or the account is deleted (the store
+	// tells them apart).
+	SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) (SetUserPasswordHashRow, error)
 	// The same guard for a role change. See DisableUserUnlessLastAdmin.
 	//
 	// A separate statement from UpdateUser because a role change is a different
@@ -1510,6 +1680,13 @@ type Querier interface {
 	//
 	// Step 2 of the pair described at DisableUserUnlessLastAdmin is
 	// RevokeAPIKeysOutsideScopes, with the same keep_scopes.
+	//
+	// The role it already holds is not a change: no row from upd, so no session,
+	// connection or pending approval ends (role_changed false, and the store skips
+	// its connection sweep), and the keys outside the role's ceiling still go. No
+	// row at all when the role was set by another request while this one waited
+	// (this statement's snapshot is older): the Service reads the account again and
+	// answers that as the no-op it is, not as a refusal.
 	SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error)
 	// The person's own appearance choice (#709): light, dark or device.
 	// Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
@@ -1524,10 +1701,17 @@ type Querier interface {
 	// Never a service user (#420): it goes when its OAuth client does, in
 	// DeleteOAuthClient. Deleting it alone would leave the client listed and dead.
 	SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (SoftDeleteUserUnlessLastAdminRow, error)
+	SpendAuthorizationCode(ctx context.Context, codeHash sql.NullString) (SpendAuthorizationCodeRow, error)
+	// used_at is clock_timestamp(), the moment of the spend, and SpentRefreshToken
+	// reads the same clock: the grace window is decided by one clock.
+	SpendRefreshToken(ctx context.Context, arg SpendRefreshTokenParams) (SpendRefreshTokenRow, error)
 	// One row affected: this is the cookie's first use. Zero: it was spent before.
 	// ON CONFLICT rather than SELECT-then-INSERT, so that two concurrent requests
 	// carrying the same cookie cannot both see "not spent" (#337).
 	SpendSAMLHandover(ctx context.Context, tokenHash []byte) (int64, error)
+	// After SpendRefreshToken found nothing: a rotated token presented again.
+	// in_grace decides between the grace window and reuse, by the database's clock.
+	SpentRefreshToken(ctx context.Context, arg SpentRefreshTokenParams) (SpentRefreshTokenRow, error)
 	// Everything the request viewer needs of a staff member's scope in one
 	// statement: every group they belong to, each joined to the Category/Type pairs
 	// that group covers. A group with no scope is one row whose category_id is NULL,
@@ -1614,6 +1798,7 @@ type Querier interface {
 	// is only ever a parameter of AT TIME ZONE; a name Postgres does not know fails
 	// with SQLSTATE 22023, which localToday has normally reported already.
 	TicketVolumeByDay(ctx context.Context, arg TicketVolumeByDayParams) ([]TicketVolumeByDayRow, error)
+	TouchGrant(ctx context.Context, id uuid.UUID) error
 	// First use stamps the row. Separate from the lookup so a read of the ticket
 	// is not also a write on the hot path when the column is already set.
 	TouchGuestAccessToken(ctx context.Context, tokenHash string) error
@@ -1657,7 +1842,11 @@ type Querier interface {
 	// sign-in throttle (rate_limit_counters) only ever delays, never refuses the
 	// right password, and ends within a minute, so there is nothing of it to clear
 	// here.
-	UnlockUser(ctx context.Context, arg UnlockUserParams) (int64, error)
+	//
+	// Ends the account's MCP connections, as ClearFactors does: whoever held
+	// the account must not keep an assistant connected through the recovery. No
+	// row for a deleted account, which is what zero rows meant before.
+	UnlockUser(ctx context.Context, arg UnlockUserParams) (UnlockUserRow, error)
 	UpdateAPIKeyLastUsed(ctx context.Context, arg UpdateAPIKeyLastUsedParams) error
 	UpdateCannedResponse(ctx context.Context, arg UpdateCannedResponseParams) error
 	UpdateCategory(ctx context.Context, arg UpdateCategoryParams) error
@@ -1676,9 +1865,11 @@ type Querier interface {
 	UpdateTicket(ctx context.Context, arg UpdateTicketParams) error
 	UpdateTicketCTI(ctx context.Context, arg UpdateTicketCTIParams) error
 	UpdateType(ctx context.Context, arg UpdateTypeParams) error
-	// Writes role among the rest and deletes no API key (C-03): a role change goes
-	// through SetUserRoleUnlessLastAdmin, which does. The same holds for
-	// SoftDeleteUser and DisableUser below.
+	// Writes role among the rest and deletes no API key (C-03) and no MCP
+	// connection: a role change goes through SetUserRoleUnlessLastAdmin, which
+	// does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
+	// the server calls them for a person's account, and one that did would leave
+	// the connections standing.
 	UpdateUser(ctx context.Context, arg UpdateUserParams) error
 	// The parts of a user an administrator edits: the address and the name.
 	//
@@ -1760,6 +1951,10 @@ type Querier interface {
 	// how old the transaction is. The read and the sweep below use it for the same
 	// reason inverted: a frozen, earlier now() would keep an expired session
 	// loading.
+	//
+	// account_epoch is the account's security epoch the session was minted under
+	// (see GetSession): read with the credential at sign-in, copied from the
+	// session being replaced on every re-mint, never read from the account here.
 	UpsertSession(ctx context.Context, arg UpsertSessionParams) error
 	UpsertSiteIcon(ctx context.Context, arg UpsertSiteIconParams) error
 	UpsertSiteIconFile(ctx context.Context, arg UpsertSiteIconFileParams) error

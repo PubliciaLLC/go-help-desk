@@ -8,6 +8,7 @@ import { AfterUpgradePage } from '@/pages/AfterUpgradePage'
 import { useAuthStore } from '@/store/auth'
 import { RootShell } from '@/components/theme/RootShell'
 import { LoginPage } from '@/pages/LoginPage'
+import { ConnectPage } from '@/pages/ConnectPage'
 import { SetupPage } from '@/pages/SetupPage'
 import { AccountPage } from '@/pages/AccountPage'
 import { DashboardPage } from '@/pages/DashboardPage'
@@ -84,6 +85,15 @@ const loginRoute = createRoute({
   component: LoginPage,
 })
 
+// The consent page an app sends a person to. Public: it reads its own
+// handle, asks the server what it is, and sends the person to /login itself when
+// the answer needs a session. No guard here, or the sign-in would lose the query.
+const connectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/connect',
+  component: ConnectPage,
+})
+
 // Only accessible when no users exist yet; redirects to /login otherwise.
 const setupRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -101,6 +111,12 @@ const setupRoute = createRoute({
 // Only the dashboard asks: a deep link to a ticket is not interrupted, and the
 // wizard is not a trap, since every step can be skipped. A settings read that
 // fails lets them through; the wizard is not worth locking anyone out of the app.
+//
+// Before that, a sign-in that was interrupted on the way to somewhere (the
+// consent page, an expired session) goes back there. Every sign-in that does not
+// pass through the login page's own code (SAML, OIDC) lands here, so this is
+// where it is read; the login page reads it for the rest. Cleared on the way, so
+// the wizard is asked at the next landing and nothing is replayed.
 async function dashboardGuard() {
   await requireAuth()
   // A round trip through the identity provider ("Confirm it's you", see
@@ -430,6 +446,7 @@ export const router = createRouter({
   routeTree: rootRoute.addChildren([
     indexRoute,
     loginRoute,
+    connectRoute,
     setupRoute,
     signupRoute,
     verifyEmailRoute,
