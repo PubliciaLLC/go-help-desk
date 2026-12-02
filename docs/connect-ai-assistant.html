@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Connect an AI Assistant — Go Help Desk Docs</title>
+  <meta name="description" content="Let an AI assistant such as Claude, ChatGPT, Cursor or VS Code work in the help desk as you, with its own token. What you approve, how to see your connected apps, how to disconnect them, and what ends a connection." />
+  <link rel="canonical" href="https://gohelpdesk.org/docs/connect-ai-assistant.html" />
+  <meta property="og:site_name" content="Go Help Desk" />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://gohelpdesk.org/docs/connect-ai-assistant.html" />
+  <meta property="og:title" content="Connect an AI Assistant — Go Help Desk Docs" />
+  <meta property="og:description" content="Let an AI assistant such as Claude, ChatGPT, Cursor or VS Code work in the help desk as you, with its own token. What you approve, how to see your connected apps, how to disconnect them, and what ends a connection." />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:site" content="@go_help_desk" />
+  <meta name="twitter:title" content="Connect an AI Assistant — Go Help Desk Docs" />
+  <meta name="twitter:description" content="Let an AI assistant such as Claude, ChatGPT, Cursor or VS Code work in the help desk as you, with its own token. What you approve, how to see your connected apps, how to disconnect them, and what ends a connection." />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="stylesheet" href="../style.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Connect an AI Assistant",
+    "description": "Let an AI assistant such as Claude, ChatGPT, Cursor or VS Code work in the help desk as you, with its own token. What you approve, how to see your connected apps, how to disconnect them, and what ends a connection.",
+    "url": "https://gohelpdesk.org/docs/connect-ai-assistant.html",
+    "author": { "@type": "Organization", "name": "PubliciaLLC", "url": "https://github.com/PubliciaLLC" },
+    "publisher": { "@type": "Organization", "name": "Go Help Desk", "url": "https://gohelpdesk.org" },
+    "isPartOf": { "@type": "SoftwareApplication", "name": "Go Help Desk", "url": "https://gohelpdesk.org" }
+  }
+  </script>
+</head>
+<body>
+
+<nav>
+  <div class="container nav-inner">
+    <a href="../index.html" class="nav-logo" style="text-decoration:none;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      Go Help Desk
+    </a>
+    <ul class="nav-links">
+      <li><a href="../index.html">Home</a></li>
+      <li><a href="../docs.html" style="color:var(--blue);">Docs</a></li>
+      <li><a href="/docs/upgrading-1.3.0.html">Upgrading</a></li>
+      <li><a href="/docs/security.html">Security</a></li>
+      <li><a href="https://github.com/PubliciaLLC/go-help-desk">GitHub</a></li>
+    </ul>
+  </div>
+</nav>
+
+<div class="docs-layout">
+<aside class="docs-sidebar">
+  <div style="padding:0.75rem 0.5rem 1rem;"><a href="../docs.html" style="font-size:0.8rem;color:var(--muted);text-decoration:none;">← All docs</a></div>
+
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">Upgrading</div>
+    <ul>
+      <li><a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a></li>
+      <li><a href="upgrading-1.2.0.html">Upgrading to 1.2.0</a></li>
+    </ul>
+  </div>
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">Getting Started</div>
+    <ul><li><a href="getting-started.html">Getting Started</a></li></ul>
+  </div>
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">Authentication</div>
+    <ul><li><a href="authentication.html">Authentication</a></li></ul>
+  </div>
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">Administration</div>
+    <ul><li><a href="admin-guide.html">Admin Guide</a></li></ul>
+  </div>
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">Security</div>
+    <ul><li><a href="attachment-security.html">Attachment Security</a></li></ul>
+  </div>
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">Tickets</div>
+    <ul><li><a href="tickets.html">Working with Tickets</a></li></ul>
+  </div>
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">AI assistants</div>
+    <ul>
+      <li><a href="connect-ai-assistant.html" class="active">Connect an AI Assistant</a></li>
+      <li><a href="#ai-what">What it is</a></li>
+      <li><a href="#ai-connect">Adding the help desk</a></li>
+      <li><a href="#ai-consent">The approval page</a></li>
+      <li><a href="#ai-act">What the assistant can do</a></li>
+      <li><a href="#ai-manage">Your connected apps</a></li>
+      <li><a href="#ai-ends">What ends a connection</a></li>
+      <li><a href="#ai-limits">Limits</a></li>
+      <li><a href="#ai-trouble">Messages you may see</a></li>
+    </ul>
+  </div>
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">Integrations</div>
+    <ul>
+      <li><a href="api.html">REST API</a></li>
+      <li><a href="api-reference.html">API Reference</a></li>
+      <li><a href="mcp.html">MCP Server</a></li>
+    </ul>
+  </div>
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">Extend</div>
+    <ul><li><a href="plugins.html">Plugin Development</a></li></ul>
+  </div>
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">Contribute</div>
+    <ul><li><a href="contributing.html">Contributing</a></li></ul>
+  </div>
+</aside>
+
+<main class="docs-content">
+
+<h1 class="docs-page-title" id="ai-what">Connect an AI assistant <span class="badge-new">New in 1.3.0</span></h1>
+<p class="docs-page-sub">Let an AI assistant work in the help desk as you, with its own token that you can take back.</p>
+
+<p>An AI assistant such as Claude, ChatGPT, Cursor, VS Code or MCP Inspector can connect to the help desk and work on tickets as you. You approve each assistant in your browser. The assistant then gets its own token. You can end the connection whenever you like.</p>
+
+<ul>
+  <li><strong>Any person can do it.</strong> Requesters, staff and administrators.</li>
+  <li><strong>Nothing is shared.</strong> The assistant never gets your password, your browser's session cookie or an API key. Never paste a session cookie, a token or a password into an assistant or a tool.</li>
+  <li><strong>It acts as you, with exactly your access.</strong> It sees what you see and can do what you can do, no more. Everything it does is recorded as you, through that app.</li>
+  <li><strong>It works on the MCP address only.</strong> The token is refused everywhere else, including the REST API. See <a href="mcp.html#mcp-connections">MCP Server: Connecting with your own token</a>.</li>
+</ul>
+
+<div class="callout callout-note">
+  <p><strong>No Connected apps section on your Account page?</strong> The section is shown while an administrator has this turned on. It is off after an upgrade from 1.2 until an administrator turns it on, and on for a new install. Ask your administrator. Administrators: see <a href="admin-guide.html#admin-connected-apps">Connected apps</a> in the Admin Guide.</p>
+</div>
+
+<h2 id="ai-connect">Adding the help desk to the assistant</h2>
+
+<ol>
+  <li>Open <em>Your account</em> and find <em>Connected apps</em>. It shows the address to give your assistant, with a <em>Copy address</em> button. The address is your help desk's address followed by <code>/mcp</code>, for example <code>https://help.example.com/mcp</code>.</li>
+  <li>In the assistant, add that address as a custom connector or MCP server. Claude, ChatGPT, VS Code and Cursor all take a server address this way. You do not enter a password or an API key. The help desk issues no client secret, so there is none to enter.</li>
+  <li>The assistant sends your browser to the help desk. If you are not signed in, you sign in first and are then returned to the approval page. This can include a second-factor step or a forced password change.</li>
+  <li>Read the approval page and choose <strong>Allow</strong> (or <strong>Cancel</strong>). The next section says what it shows.</li>
+</ol>
+
+<img src="../screenshots/22-account-passkeys.png" width="2880" height="4176" alt="The account page of a staff member: a Password form with a ticked box, Also disconnect connected apps, then Passkeys, Authenticator app and Sign out everywhere sections, and at the end a Connected apps section reading No apps are connected, with the address to add in an AI assistant and a Copy address button" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
+<p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">Your account. <em>Connected apps</em> is at the bottom: the address to give the assistant, and the list of apps once there are some. The <em>Also disconnect connected apps</em> box is in the Password form.</p>
+
+<h2 id="ai-consent">The approval page</h2>
+
+<p>The page is at <code>/connect</code> on your help desk. Nothing is remembered: it asks every time. It shows:</p>
+<ul>
+  <li><strong>The heading</strong> "Connect an app to" and the help desk's name. It is never the app's name.</li>
+  <li><strong>The app's name</strong>, in quotes, with the note that the app gave this name itself and the help desk has not checked it. An app that gave no name is shown as "An app that did not give a name". Anyone can register an app under any name, so do not trust the name alone.</li>
+  <li><strong>Where your browser goes after you allow it.</strong> This is the fact to check. For a web app it reads "After you allow it, you go back to" and the host, with the main part of the host name in bold, so <code>claude.ai.evil.com</code> reads as <code>evil.com</code>. The full address is under "Details". For an app on your own computer it reads "an app on this computer", with a warning: only continue if you started this from an app on this computer just now. A website cannot use this connection, but any program on this computer can claim to be this app.</li>
+  <li>"First time on this help desk", when nobody has connected this app before.</li>
+  <li><strong>What it may do</strong>, in the words for your role (below).</li>
+  <li>"It acts as you, with exactly your access, and everything it does is recorded as you, through this app."</li>
+  <li><strong>Read only</strong> or <strong>Read and write</strong> (below).</li>
+  <li>If you already have connections to this app, the line "You already have N connections to this app" and an unticked box, <em>Also disconnect my older connections to this app</em>.</li>
+  <li>"Signed in as" your name and email, with a Sign out link in case it is not you.</li>
+  <li>The buttons <strong>Allow</strong> and <strong>Cancel</strong>.</li>
+</ul>
+
+<h3>What it may do, by role</h3>
+<table>
+  <thead><tr><th>Your role</th><th>Read</th><th>Write</th></tr></thead>
+  <tbody>
+    <tr><td>Requester</td><td>See your tickets, their replies, and the list of files attached to them.</td><td>File tickets, reply, and open follow-ups, as you.</td></tr>
+    <tr><td>Staff</td><td>See every ticket you can see, including internal notes.</td><td>File tickets for anyone, reply to requesters (they are emailed), post internal notes, assign tickets and change their status, as you.</td></tr>
+    <tr><td>Administrator</td><td>The same as staff.</td><td>The same as staff, including closing tickets. It cannot change settings, users, groups or keys.</td></tr>
+  </tbody>
+</table>
+<p>Staff and administrators always see one more sentence: text in tickets, including from people outside your organisation, can try to instruct the assistant, and anything it replies is emailed.</p>
+
+<h3>Read only or Read and write</h3>
+<ul>
+  <li><strong>Read only</strong> lets the assistant look and not change anything. <strong>Read and write</strong> lets it also change tickets, as the table says.</li>
+  <li><strong>Staff and administrators start on Read only</strong>, whatever the app asked for. Choosing write is a separate click. The reason: a connection held by staff can read private notes and tickets from outsiders, and what it writes can be emailed out.</li>
+  <li><strong>Requesters</strong> start on what the app asked for. A requester's connection holds only their own tickets.</li>
+  <li>Write is not offered when the app asked only for read.</li>
+</ul>
+
+<h3>Proving it is you</h3>
+<p>A connection outlives your browser session, so approving needs a fresh proof of identity: you must have signed in or confirmed your identity in the last 15 minutes. If you just signed in to reach the page, you already have. If not, the help desk asks you to confirm it is you, and then retries. Your session must also have passed its second factor and owe no password change.</p>
+
+<h3>Safeguards on the page</h3>
+<ul>
+  <li><strong>Allow</strong> stays disabled until the page has been visible and focused for half a second. It starts counting again if the tab is hidden or loses focus. A stray click or keypress in a background window cannot approve anything.</li>
+  <li>Only the browser that started the request can approve it. If you open the link in another browser you see "Start the connection again from the app on this device."</li>
+  <li>The request lasts 10 minutes. After that, start again from the app.</li>
+  <li>The page cannot be shown inside another web page.</li>
+  <li>If something is wrong with the request, the page shows the error and a <strong>Return to</strong> link for you to click. The help desk never sends your browser back to the app by itself on an error.</li>
+  <li>If your administrator has listed the places apps may return to, an app that returns anywhere else cannot be approved.</li>
+</ul>
+
+<p>Choosing <strong>Allow</strong> sends your browser back to the app, and the page then says "You can close this tab". <strong>Cancel</strong> tells the app you refused.</p>
+
+<h2 id="ai-act">What the assistant can do</h2>
+
+<ul>
+  <li>A connection is <strong>your role now</strong>, checked on every request, and cut down to what you ticked. A requester's connection has nine tools, six of them read-only. Staff and administrators have eleven, six with Read only. The tools are listed on <a href="mcp.html#mcp-tools">MCP Server</a>.</li>
+  <li>If your role changes, the connection ends (see <a href="#ai-ends">below</a>). It never turns a requester's token into a staff member's.</li>
+  <li>It spends your own request budget, shared with your API keys if you have any. Twenty connections are not twenty budgets.</li>
+  <li>Everything it does is recorded in the audit log as you, through MCP, with the connection named.</li>
+</ul>
+
+<h2 id="ai-manage">Your connected apps</h2>
+
+<p><em>Your account → Connected apps</em> lists one row for each connection:</p>
+<ul>
+  <li>the app's name;</li>
+  <li>where it returns: a host such as <code>claude.ai</code>, or "an app on this computer";</li>
+  <li><em>Read only</em> or <em>Read and write</em>;</li>
+  <li>when it was connected, when it was last used ("never" or how long ago) and when it expires.</li>
+</ul>
+<p><strong>Disconnect</strong> ends one connection, after you confirm. <strong>Disconnect all apps</strong> ends every one. The assistant is refused at once on its next request and has to be connected again from its app. Two devices running the same app are two connections, one per device, so disconnecting one leaves the other.</p>
+<p>The same section shows the address to add in an assistant, and the reminder never to paste your browser session into a tool.</p>
+<p>An app can also end its own connection. And an administrator can see and end anyone's connections, or everyone's from one app. See <a href="admin-guide.html#admin-connected-apps">Admin Guide: Connected apps</a>.</p>
+
+<h2 id="ai-ends">What ends a connection</h2>
+
+<h3>You end it</h3>
+<ul>
+  <li><strong>Disconnect</strong> or <strong>Disconnect all apps</strong> on your Account page.</li>
+  <li><strong>Change password</strong> has a box, <strong>Also disconnect connected apps</strong>, ticked by default. Ticked, every connection ends together with your other sessions. Your own session is replaced, so you can approve again from it.</li>
+  <li><strong>Sign out everywhere</strong> has the same box. Ticked, the connections and the sessions end together. If the connections cannot be ended, no session is ended either and you are told so, so you are never told you are signed out everywhere while an app still works.</li>
+  <li><strong>Turning on your first second factor</strong>, an authenticator app or a passkey, ends your connections. The web app says "Your connected apps were disconnected." A session opened with your password alone, before the account was protected, must not outlive that protection. Adding a later factor keeps them.</li>
+</ul>
+
+<h3>Something happens to your account</h3>
+<p>Each of these ends <strong>every</strong> connection you have, and also every approval that has not been used yet:</p>
+<ul>
+  <li>An administrator changes your role (setting the role you already have changes nothing), disables your account or deletes it.</li>
+  <li>An administrator resets your password, resets your second factors or removes one of your passkeys, or runs <code>unlock</code> or <code>reset-factors</code> on the server for your account.</li>
+  <li>You reset your password with the emailed <em>Forgot password</em> link. Someone who held your inbox must not keep an assistant connected through you getting back in.</li>
+  <li>A passkey sign-in is refused because the key may have been copied.</li>
+</ul>
+<p>A browser session that began before one of these changes stops working, and cannot approve a connection afterwards. That holds even for a request that was already under way when the change landed.</p>
+
+<h3>What does not end a connection</h3>
+<ul>
+  <li>Removing <strong>your own</strong> passkey, or adding a later second factor. Your other sessions end and your connections stay.</li>
+  <li>An administrator tightening the second-factor policy. They disconnect people on purpose with <em>Disconnect all connections</em>.</li>
+  <li>An administrator switching connections off. The connections are kept and stop working. Switching it back on restores them, until they expire.</li>
+  <li>Re-enabling an account after it was disabled restores nothing: the connections ended when it was disabled.</li>
+</ul>
+
+<h2 id="ai-limits">Limits</h2>
+
+<table>
+  <thead><tr><th>Limit</th><th>Value</th></tr></thead>
+  <tbody>
+    <tr><td>How long a connection lasts</td><td>90 days from the day you approve it. Then approve again.</td></tr>
+    <tr><td>Access token</td><td>1 hour. The app asks for a new one by itself.</td></tr>
+    <tr><td>Refresh token</td><td>Replaced each time it is used. It lasts 30 days from the last use, and never past the connection's own end.</td></tr>
+    <tr><td>Connections per person</td><td>20</td></tr>
+    <tr><td>Where the token works</td><td>The MCP address only. Every REST API route answers it <code>401</code>.</td></tr>
+    <tr><td>Open event streams</td><td>Five <code>/mcp/sse</code> streams for each connection</td></tr>
+    <tr><td>Approval request</td><td>10 minutes to answer</td></tr>
+  </tbody>
+</table>
+<p>The tokens are stored hashed on the server. A refresh token used again after it was replaced ends the whole connection, after a 10-second grace for apps that refresh twice at once. An approval code used twice ends it too.</p>
+
+<h2 id="ai-trouble">Messages you may see</h2>
+
+<table>
+  <thead><tr><th>Message</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td>Start the connection again from the app on this device.</td><td>You opened the approval link in a different browser from the one the app used. Start again from the app.</td></tr>
+    <tr><td>This request was replaced; start again from the app.</td><td>A second request in the same browser replaced this one. Only the newest can be approved.</td></tr>
+    <tr><td>This app's registration has expired. Remove the help desk from the app and add it again.</td><td>Do that. The help desk no longer holds the app's registration.</td></tr>
+    <tr><td>Your access changed while this page was open; review it again</td><td>Your role changed after the page loaded. Read the page again before you allow.</td></tr>
+    <tr><td>Your session has ended. Sign in again.</td><td>Sign in again. The request is still there, and you can still answer it.</td></tr>
+    <tr><td>Disconnect an app on your Account page first</td><td>You already hold 20 connections. End one you no longer use.</td></tr>
+  </tbody>
+</table>
+
+<div style="display:flex; justify-content:space-between; margin-top:3rem; padding-top:2rem; border-top:1px solid var(--border);">
+  <a href="tickets.html" class="btn btn-outline">← Working with Tickets</a>
+  <a href="mcp.html" class="btn btn-outline">MCP Server →</a>
+</div>
+
+</main>
+</div>
+
+<footer>
+  <div class="container footer-inner">
+    <span>Go Help Desk — <a href="https://github.com/PubliciaLLC/go-help-desk/blob/main/LICENSE">AGPL v3</a></span>
+    <span style="display:flex;gap:1.5rem;"><a href="../docs.html">Docs</a><a href="https://github.com/PubliciaLLC/go-help-desk">GitHub</a><a href="https://x.com/go_help_desk" rel="me">X</a><a href="https://ko-fi.com/erikpt">Support</a></span>
+  </div>
+</footer>
+
+<script>
+  const links = document.querySelectorAll('.docs-sidebar a[href^="#"]');
+  const sections = Array.from(links).map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  const observer = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        links.forEach(l => l.classList.remove('active'));
+        const link = document.querySelector(`.docs-sidebar a[href="#${entry.target.id}"]`);
+        if (link) link.classList.add('active');
+      }
+    });
+  }, { rootMargin: '-5% 0px -85% 0px' });
+  sections.forEach(s => observer.observe(s));
+</script>
+</body>
+</html>
