@@ -104,8 +104,8 @@ info:
       affected. The identity provider's POST to /auth/saml/acs is outside the check.
     - Every write (any method but GET, HEAD and OPTIONS) by a signed-in caller counts
       against one of two budgets per account: user:<id>:session for a browser session
-      and user:<id>:machine for every API key and OAuth client of the account together,
-      REST and MCP alike (300 a minute each unless the operator changed
+      and user:<id>:machine for every API key, OAuth client and MCP connection of the account
+      together, REST and MCP alike (300 a minute each unless the operator changed
       ACTOR_RATE_LIMIT_PER_MINUTE; 0 turns it off). Over a budget the answer is 429
       rate_limited with Retry-After (whole seconds, at least 1). A session that has not
       finished signing in is not counted, and one account's keys cannot spend the
@@ -116,8 +116,13 @@ info:
       (private, no-cache). Every response, the single-page app's included, carries
       Strict-Transport-Security (max-age=31536000) when BASE_URL is https.
 
-    The MCP server is JSON-RPC authenticated by the same chain as /api/: the
-    Streamable HTTP transport at /mcp (POST; /mcp/ answers the same), and the
+    The MCP server is JSON-RPC authenticated by the methods /api/ uses (a session, an API
+    key, an OAuth client) and, on MCP routes only, a connection token (ghd_at_...) that
+    a person approved for an AI assistant: every /api/v1 route answers it 401. While
+    connections are on, a 401 from an MCP route carries WWW-Authenticate: Bearer
+    resource_metadata="..." (the protected resource metadata under
+    /.well-known/oauth-protected-resource, built from BASE_URL), and error="invalid_token"
+    when a connection token was refused. The Streamable HTTP transport at /mcp (POST; /mcp/ answers the same), and the
     older HTTP+SSE transport at GET /mcp/sse and POST /mcp/message. Every
     MCP route (/mcp, /mcp/, /mcp/sse, /mcp/message and any unknown path
     under /mcp/) answers 403 (code origin_not_allowed) to a request whose
@@ -130,7 +135,7 @@ info:
     not_found) to every caller, after the Origin check and before the
     credential is looked at; REST is not affected. A caller may hold at most
     five open streams on GET /mcp/sse (per user and credential, so a person's
-    session and each of their keys are counted apart); the sixth answers 429
+    session, each of their keys and each of their MCP connections are counted apart); the sixth answers 429
     (code too_many_streams). See docs/DESIGN.md, "MCP Interface" and "MCP
     hardening". It is not described here.
   license:
@@ -194,6 +199,14 @@ tags:
     description: The tag list, including deactivating and restoring tags.
   - name: "Admin: Canned responses"
     description: Reusable reply texts, global or scoped to a category and type.
+  - name: MCP connections
+    description: >-
+      Connecting AI assistants (MCP clients) with a person's own account: the consent page's three routes and a
+      person's own list of connected apps. The OAuth endpoints themselves (discovery, registration, authorization,
+      token and revocation) are at the root of the help desk, under /oauth and /.well-known, outside /api/v1.
+  - name: "Admin: MCP connections"
+    description: >-
+      Every connection of every person, and ending them (one, a person's, an app's, or all).
 paths:
   /api/v1/admin/oidc:
     get:
@@ -635,7 +648,12 @@ paths:
         that is unknown, already used, replaced by a newer one, expired, or for an
         account that has since been disabled, deleted or left with no password is refused with 422
         token_invalid, the same answer for each. An audit entry
-        password_reset_by_email is written for the account, with no actor. Works
+        password_reset_by_email is written for the account, with no actor. The
+        same step ends the account's MCP connections and their unspent
+        approvals: a reset by emailed link is a recovery. When any went, an audit
+        entry connections_revoked (entity user, connection_reason password_reset,
+        no actor) is written in the same transaction, so a reset whose entry
+        cannot be written changes nothing. Works
         with email switched off, for a link already mailed. Each client address has
         a per-minute budget, and a refused attempt answers 429. Public and needs no
         credential.
@@ -879,8 +897,10 @@ paths:
         A challenge expires five minutes after it was issued. A key whose sign count
         did not advance past the one on record (a counter of zero reported by a key
         that has only ever reported zero is not that) is refused with 401
-        passkey_suspect, the account's sessions all end and an audit entry
-        (passkey_clone_suspected) is written: a copied key shows itself this way.
+        passkey_suspect, the account's sessions and MCP connections all end, in one
+        transaction (audited connections_revoked, connection_reason passkey_suspect, no
+        actor, when any went), and an audit entry (passkey_clone_suspected) is written:
+        a copied key shows itself this way.
         Reachable with a session only (403
         session_required for an API key or OAuth client). The body is read by
         the WebAuthn library, not by the server's JSON decoder, and is capped at
@@ -2168,6 +2188,366 @@ paths:
                   status:
                     type: string
                     enum: [ok]
+  /.well-known/oauth-protected-resource:
+    get:
+      operationId: oauthProtectedResourceRoot
+      summary: Protected resource metadata for the help desk's origin (RFC 9728).
+      description: >-
+        Outside /api/v1, on the root of the help desk. The document for the origin
+        itself: resource is the issuer, and authorization_servers names the one
+        authorization server, which is this help desk. A client that was given
+        only the address of the help desk reads this one. Everything in it comes
+        from BASE_URL, never from the Host header. 404 while MCP connections are
+        off (the administrator setting mcp_connections_enabled), while MCP is off, or
+        while BASE_URL cannot be an issuer (it must be https, or http on a loopback
+        host, with no path). The response is never cached, and any origin may read it
+        (Access-Control-Allow-Origin: *, never with credentials).
+      tags: ['MCP connections']
+      x-ghd-handler: handleProtectedResource
+      security: []
+      responses:
+        '200':
+          description: The metadata.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthProtectedResourceMetadata'}
+        '404':
+          description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      operationId: oauthProtectedResourceMcp
+      summary: Protected resource metadata for /mcp (RFC 9728).
+      description: >-
+        Outside /api/v1. The document a 401 from /mcp points at
+        (WWW-Authenticate: Bearer resource_metadata="..."). resource is the
+        issuer followed by /mcp, the address a person gives an AI assistant; the same
+        document is served at /.well-known/oauth-protected-resource/mcp/ (the
+        address the 1.2 documentation gave, with its trailing slash, which this
+        path cannot spell) with resource ending in /mcp/. A 401 from /mcp names this
+        document, one from /mcp/ the /mcp/ form, and one from /mcp/sse or /mcp/message the
+        document for /mcp/sse. Answers as the root document does, including 404 while
+        connections are off.
+      tags: ['MCP connections']
+      x-ghd-handler: handleProtectedResource
+      security: []
+      responses:
+        '200':
+          description: The metadata.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthProtectedResourceMetadata'}
+        '404':
+          description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /.well-known/oauth-protected-resource/mcp/sse:
+    get:
+      operationId: oauthProtectedResourceMcpSse
+      summary: Protected resource metadata for /mcp/sse (RFC 9728).
+      description: >-
+        Outside /api/v1. As the document for /mcp, with resource ending in /mcp/sse,
+        for a client that was given the address of the older HTTP+SSE transport.
+        Answers 404 while connections are off.
+      tags: ['MCP connections']
+      x-ghd-handler: handleProtectedResource
+      security: []
+      responses:
+        '200':
+          description: The metadata.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthProtectedResourceMetadata'}
+        '404':
+          description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /.well-known/oauth-authorization-server:
+    get:
+      operationId: oauthAuthorizationServer
+      summary: Authorization server metadata (RFC 8414).
+      description: >-
+        Outside /api/v1. The help desk is its own authorization server. The document
+        names the endpoints below, authorization code with PKCE S256 as the only flow,
+        the two grantable scopes (tickets:read and tickets:write), public clients only
+        (token_endpoint_auth_method none), and
+        authorization_response_iss_parameter_supported. client_credentials is not
+        listed: that endpoint is POST /api/v1/auth/oauth/token and is not
+        discovered through this document. 404 while connections are off. Never cached;
+        any origin may read it.
+      tags: ['MCP connections']
+      x-ghd-handler: handleAuthorizationServer
+      security: []
+      responses:
+        '200':
+          description: The metadata.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthAuthorizationServerMetadata'}
+        '404':
+          description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /oauth/register:
+    post:
+      operationId: oauthRegister
+      summary: Register an app (RFC 7591).
+      description: >-
+        Outside /api/v1. An AI assistant registers itself as a public client before it
+        sends a person to the authorize endpoint. The body must be application/json
+        (anything else is 400 invalid_client_metadata; this stops a form on another
+        site registering), at most 16 KiB; members this endpoint does not know are
+        ignored. redirect_uris is required (1 to 10, each https, or http on localhost,
+        127.0.0.1 or [::1] with any port; no private-use schemes, no fragment, never the
+        help desk's own host); client_name is optional (1 to 100 characters, no control,
+        format or separator characters); software_id and software_version are kept
+        (at most 200 bytes) and shown to administrators only. client_uri, logo_uri,
+        tos_uri, policy_uri, contacts, jwks and scope are dropped and never fetched.
+        grant_types, response_types and token_endpoint_auth_method are replaced by the
+        server's values. When the administrator has set a list of apps that may connect
+        (mcp_connection_redirect_hosts), a redirect URI outside it is 400
+        invalid_redirect_uri, and a list that cannot be read answers 404 like a feature
+        that is off. Registering identical metadata again (loopback ports ignored)
+        returns the same client_id. Limits per client address (a /64 for IPv6): 20 new
+        registrations an hour per address and name, and 200 an hour per address; a
+        refusal is 429 temporarily_unavailable with Retry-After. At most 1,000
+        never-approved apps exist: the oldest is deleted to make room, so registration is
+        never refused for the cap. No secret is ever issued.
+      tags: ['MCP connections']
+      x-ghd-handler: handleOAuthRegister
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OAuthRegistrationRequest'}
+      responses:
+        '201':
+          description: The client. There is no client_secret and no registration_access_token.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthRegistrationResponse'}
+        '400':
+          description: invalid_client_metadata (not JSON, too large, a field that breaks the rules) or invalid_redirect_uri.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '404':
+          description: Connections are not available on this help desk, or the list of allowed apps cannot be read.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '429':
+          description: temporarily_unavailable. Retry-After is the whole window, in seconds.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '500':
+          description: server_error, from a store or counter fault.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /oauth/authorize:
+    get:
+      operationId: oauthAuthorize
+      summary: Send a person to the consent page.
+      description: >-
+        Outside /api/v1, and a browser navigation, not a fetch: it answers no foreign
+        origin and reads no session. An app sends the person here with response_type=code,
+        client_id, redirect_uri (omittable when exactly one is registered), code_challenge
+        (43 base64url characters) with code_challenge_method=S256 (plain is refused),
+        state, and optionally scope (tickets:read and tickets:write; none, or nothing
+        left, means both) and resource (the issuer, or its /mcp, /mcp/ or /mcp/sse; stored
+        as the issuer plus /mcp). The answer is always a 302, and never to the app: the help
+        desk does not redirect an error to a client's address by itself, because anyone can
+        register a client. To /connect?request=<handle>, with the binding cookie
+        (__Host-ghd_connect on https, ghd_connect on loopback http; Secure, HttpOnly,
+        SameSite=Lax, 10 minutes), when the request is stored: a good request waits for the
+        person, and a request the app got wrong (an unsupported response_type, a missing
+        or plain challenge, a scope the help desk does not grant, a resource that is not its own,
+        request or request_uri) is stored as an error request that the consent page shows
+        with a link the person clicks. To /connect?error=<code> for what is not the app's
+        to hear: unavailable (the feature is off, or the list of allowed apps cannot be
+        read), rate_limited (60 a minute per address, 10 waiting requests per address and
+        app, 100 per address), unknown_app, bad_redirect, invalid_request. A fault of the
+        help desk's own is 500 {"error": "server_error"} and no cookie. Never cached.
+      tags: ['MCP connections']
+      x-ghd-handler: handleConnectionAuthorize
+      security: []
+      parameters:
+        - {name: response_type, in: query, required: true, description: code., schema: {type: string}}
+        - {name: client_id, in: query, required: true, description: The client_id from registration., schema: {type: string}}
+        - {name: redirect_uri, in: query, required: false, description: One of the registered URIs, matched exactly (a loopback port is ignored)., schema: {type: string}}
+        - {name: code_challenge, in: query, required: true, description: BASE64URL(SHA256(code_verifier))., schema: {type: string}}
+        - {name: code_challenge_method, in: query, required: true, description: S256., schema: {type: string, enum: [S256]}}
+        - {name: state, in: query, required: false, description: Returned unchanged with the code. At most 1,024 bytes., schema: {type: string}}
+        - {name: scope, in: query, required: false, description: Space-separated, tickets:read and tickets:write., schema: {type: string}}
+        - {name: resource, in: query, required: false, description: The MCP address the token is for., schema: {type: string}}
+      responses:
+        '302':
+          description: To the consent page (/connect?request=...), or to /connect?error=... with no cookie.
+          headers:
+            Location:
+              description: /connect?request=<handle> or /connect?error=<code>.
+              schema: {type: string}
+            Set-Cookie:
+              description: The binding cookie, on /connect?request=<handle> only.
+              schema: {type: string}
+        '500':
+          description: server_error. The help desk could not store the request.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /oauth/token:
+    post:
+      operationId: oauthConnectionToken
+      summary: Exchange an authorization code, or a refresh token, for a connection token.
+      description: >-
+        Outside /api/v1. The body is application/x-www-form-urlencoded, at most 64 KiB; a
+        repeated parameter is 400 invalid_request. client_id comes from the body or from the
+        username of HTTP Basic (when both are sent and differ, 400 invalid_request); a
+        client_secret or a Basic password is ignored. With grant_type=authorization_code
+        send code, code_verifier, client_id, redirect_uri (required only if the
+        authorization request sent one) and optionally resource. With grant_type=refresh_token
+        send refresh_token, client_id and optionally resource and scope (a subset of the
+        connection's). The request is counted against OAUTH_RATE_LIMIT_PER_MINUTE (600 a
+        minute per address by default) before anything is spent. A resource that is not this
+        help desk's /mcp is 400 invalid_target, and nothing is spent. A code is single use
+        and lasts 60 seconds; presented a second time it is 400 invalid_grant and the
+        connection it made is deleted. A refresh token is rotated on every use; presented
+        again within 10 seconds (the database's clock) it is 400 invalid_grant and nothing
+        else changes, and after the 10 seconds the connection is deleted. The access token
+        (ghd_at_...) lasts one hour and the refresh token (ghd_rt_...) 30 days idle, both
+        capped at the connection's 90 days; they work on /mcp only. client_credentials is
+        unsupported_grant_type: that grant is POST /api/v1/auth/oauth/token. Never cached.
+      tags: ['MCP connections']
+      x-ghd-handler: handleConnectionToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/OAuthConnectionTokenRequest'}
+      responses:
+        '200':
+          description: A new access token and a new refresh token.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+            Pragma:
+              description: no-cache.
+              schema: {type: string, enum: [no-cache]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthConnectionToken'}
+        '400':
+          description: invalid_request, invalid_grant (the code or token is wrong, spent, expired, for another app, or its owner can no longer have a connection), unsupported_grant_type, invalid_scope or invalid_target.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '401':
+          description: invalid_client. WWW-Authenticate Basic realm="oauth" when Basic was presented.
+          headers:
+            WWW-Authenticate:
+              description: Basic realm="oauth", on a Basic attempt only.
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '404':
+          description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '429':
+          description: temporarily_unavailable. Nothing was spent.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '500':
+          description: server_error, from a store fault (the code or token is then not spent).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+  /oauth/revoke:
+    post:
+      operationId: oauthRevoke
+      summary: Revoke a connection token (RFC 7009).
+      description: >-
+        Outside /api/v1. A form with token and client_id (token_type_hint is ignored).
+        Revoking either kind of token deletes the whole connection. The answer is 200 with
+        an empty body for every token, an unknown one and another app's included: revocation
+        authenticates nobody and tells nothing. The only 400 invalid_request cases are a body
+        that is not a form and a request with no token. It keeps working while connections
+        are switched off. 600 a minute per address.
+      tags: ['MCP connections']
+      x-ghd-handler: handleConnectionRevoke
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/OAuthRevokeRequest'}
+      responses:
+        '200':
+          description: Revoked, or there was nothing to revoke. An empty body.
+          headers:
+            Cache-Control:
+              description: no-store.
+              schema: {type: string, enum: [no-store]}
+        '400':
+          description: invalid_request.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '429':
+          description: temporarily_unavailable.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '500':
+          description: server_error.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
   /api/v1/admin/canned-responses:
     get:
       operationId: adminListCannedResponses
@@ -3085,7 +3465,8 @@ paths:
         than that many years from now (400 expires_at_too_far). user_id is refused
         (bad_request): this route always issues for the caller. Issuing is audited (entity_type
         api_key, action api_key_issued). An API key or OAuth client is refused with 403
-        session_required.
+        session_required. From a session that a recovery of the account ended while the
+        request was in flight the answer is 401 session_ended and no key is written.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
@@ -3246,6 +3627,561 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/connect/request:
+    post:
+      operationId: connectRequest
+      summary: Ask what an app's connection request is (the consent page).
+      description: >-
+        What the consent page at /connect asks first. An app (an MCP client) has
+        sent the person's browser to /oauth/authorize, which stored a request and
+        set the binding cookie (__Host-ghd_connect on https, ghd_connect on
+        loopback http) in that browser. The handle, which names the request, is in
+        the body and never in a path (a path lands in the request log). The
+        answer depends on the row. An error request (an error the app made, kept so that the
+        person carries it back) is told to anyone holding the binding cookie, with no
+        sign-in: the link to click, never an automatic redirect, and only while the redirect
+        allow-list still admits its address (403 redirect_not_allowed otherwise: an administrator
+        who narrowed the list after the request was made). A pending request is told to a
+        signed-in person only, in a session that has passed its second factor and owes no
+        password change: the details the page asks the question with; with no session the
+        answer is 401, and with a session that has not finished signing in it is 403
+        mfa_required or password_change_required. Nothing is changed by asking. Each client address has
+        a per-minute budget shared with POST /connect/deny (60); over it the answer is 429 rate_limited with
+        Retry-After. The
+        route is public in the router's terms (an error request needs no session)
+        and refuses a key or an OAuth client with 403 session_required. It answers
+        404 unavailable, before anything else, while mcp_connections_enabled is off,
+        MCP is off, BASE_URL cannot be an issuer or the redirect allow-list cannot
+        be read. A request is live for 10 minutes. A second authorize in the same browser
+        replaces the cookie, so an older request is then 403 request_replaced; a
+        browser with no cookie is 403 request_other_browser.
+      tags: ['MCP connections']
+      x-ghd-handler: handleConnectRequest
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [handle]
+              properties:
+                handle:
+                  type: string
+                  description: The request's handle, from the address /connect?request=<handle>. 256 random bits; the server keeps only its hash.
+      responses:
+        '200':
+          description: >-
+            An error request (ConnectError: error, return_to, return_host) or a
+            pending one (ConnectDetails). The two are told apart by client_name, which
+            only the details carry. return_to and redirect.uri are https, or http on
+            localhost, 127.0.0.1 or [::1]. Not cacheable.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ConnectError'
+                  - $ref: '#/components/schemas/ConnectDetails'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: >-
+            unauthorized: the request is pending and the caller has no session. Nothing of the
+            request is told.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: >-
+            request_other_browser (no binding cookie came: "Start the connection again from the
+            app on this device."), request_replaced (a binding cookie came that is not this
+            request's: a newer request replaced it in this browser), mfa_required or
+            password_change_required (a session that has not finished signing in), redirect_not_allowed
+            (an error request whose address the allow-list no longer admits), session_required
+            (an API key or OAuth client), or origin_not_allowed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: >-
+            request_not_found (an unknown, expired or used handle) or unavailable (connections are
+            off, or cannot be used right now).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/connect/approve:
+    post:
+      operationId: connectApprove
+      summary: Allow an app's connection (the consent page's Allow).
+      description: >-
+        The person says yes to a pending request, in the browser that started it (the binding
+        cookie must match). A session that has passed its second factor, owes no password change and
+        has proved who it is in the last 15 minutes, for every role, because a connection
+        is a credential that outlives the session. Asks for a fresh proof of identity
+        (x-ghd-step-up: always): a stale session is refused with 403 reauth_required before anything is
+        read, and the web app's dialog proves it and sends the same call again. An API key or OAuth
+        client is refused with 403 session_required. In one transaction: the request must be live, not an
+        error request, and the cookie must match; role must equal the person's role now (400
+        role_changed otherwise: the person approved the wording for one role); scopes must be within what
+        the app asked for (400 invalid_scope; write implies read); the redirect allow-list is read again
+        (403 redirect_not_allowed); with disconnect_older the person's other connections to this app go
+        first (audited with connection_reason replaced); the person must then hold fewer than 20
+        connections (400 too_many_connections: "Disconnect an app on your Account page first."); the
+        connection and a single-use code (60 seconds) are made, the app is marked used and
+        connection_approved is audited, all together: a failed audit entry fails the approval.
+        The session the approval is sent from is read again once the person's row is held: a
+        recovery or a sign-out that ended it first (every change that ends a person's connections
+        ends their sessions in the same transaction) makes the approval 401 session_ended, and
+        nothing is made.
+        The answer is where the browser goes, the origin of the address the page showed, with code,
+        state and iss; the binding cookie is expired. Answers 404 unavailable while connections are off.
+        A person may hold several connections to one app.
+      tags: ['MCP connections']
+      x-ghd-handler: handleConnectApprove
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [handle, scopes, role]
+              properties:
+                handle:
+                  type: string
+                  description: The request's handle.
+                scopes:
+                  type: array
+                  items: {type: string, enum: ['tickets:read', 'tickets:write']}
+                  description: What the person chose, within what the app asked for. At least one.
+                role:
+                  $ref: '#/components/schemas/Role'
+                disconnect_older:
+                  type: boolean
+                  default: false
+                  description: Also end the person's other connections to this app.
+      responses:
+        '200':
+          description: Where to send the browser. Not cacheable.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConnectRedirect'}
+        '400':
+          description: >-
+            role_changed, too_many_connections, invalid_scope, or bad_request (no handle, a role that is not
+            one, a body that is not JSON).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: >-
+            unauthorized (no session), or session_ended: the session was ended by a recovery of the
+            account or a sign-out, whether before the approval or while it waited, or it predates such a
+            change ("Your session has ended. Sign in again."). The request is untouched: after signing in
+            again it can still be answered.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: >-
+            reauth_required (the session's last proof of identity is more than 15 minutes old; prove
+            it again with POST /me/reauth and repeat the request), request_other_browser,
+            request_replaced, redirect_not_allowed (an administrator no longer allows the address the
+            app asked to return to), forbidden (a role, or an account that cannot connect apps),
+            mfa_required, password_change_required (the session owes a password change),
+            session_required (an API key or OAuth client), or origin_not_allowed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: >-
+            request_not_found (an unknown, expired, used or error request) or unavailable.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/connect/deny:
+    post:
+      operationId: connectDeny
+      summary: Cancel an app's connection request (the consent page's Cancel).
+      description: >-
+        The person says no. It needs no sign-in, only the browser's binding cookie, because cancelling makes no
+        credential: the request is deleted and the app is told access_denied and nothing else. The answer is the
+        redirect for any app (the person's own act, on a request whose address was matched exactly when it was
+        stored, and is still admitted by the redirect allow-list, read again here): the app's address with
+        error=access_denied, state and iss; the binding cookie is expired. An address the allow-list no longer
+        admits is 403 redirect_not_allowed and the request is left to expire. An error request is not denied (it is
+        dismissed by following its own link): 404 request_not_found, and it stays. A key or an OAuth client is
+        refused with 403 session_required. Answers 404 unavailable while connections are off. Each client
+        address has a per-minute budget shared with POST /connect/request (60); over it the answer is 429
+        rate_limited with Retry-After.
+      tags: ['MCP connections']
+      x-ghd-handler: handleConnectDeny
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [handle]
+              properties:
+                handle:
+                  type: string
+                  description: The request's handle.
+      responses:
+        '200':
+          description: Where to send the browser. Not cacheable.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConnectRedirect'}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: >-
+            request_other_browser, request_replaced, redirect_not_allowed (the allow-list no longer admits
+            the app's address), session_required (an API key or OAuth client), or origin_not_allowed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: >-
+            request_not_found or unavailable.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/me/connections:
+    get:
+      operationId: listMyConnections
+      summary: List the apps connected to the caller's account.
+      description: >-
+        Any signed-in session (second factor required), a requester's included. The caller's own MCP
+        connections, newest first: the app's name (what it called itself; nobody has checked it), where it
+        returns, whether it may write, and when it was connected, last used and expires. Nothing a token is made
+        from is returned. An empty array when there are none. Works while connections are off: ending access is
+        never gated. An API key or OAuth client is refused with 403 session_required.
+      tags: ['MCP connections']
+      x-ghd-handler: handleListMyConnections
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      responses:
+        '200':
+          description: The caller's connections.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Connection'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      operationId: deleteMyConnections
+      summary: Disconnect every app from the caller's account.
+      description: >-
+        Any signed-in session (second factor required). Deletes every connection the caller holds, and with each
+        its tokens, in one statement; an app's next request is refused. One audit entry for the lot (entity_type user,
+        action connections_revoked, connection_reason owner, connections_revoked the count), none when there
+        was nothing to end. Asks for no fresh proof: it only removes access. Works while connections are off.
+        An API key or OAuth client is refused with 403 session_required.
+      tags: ['MCP connections']
+      x-ghd-handler: handleDeleteMyConnections
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      responses:
+        '200':
+          description: How many connections went.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Revoked'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/me/connections/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The connection's id, as listed by GET /me/connections.
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: deleteMyConnection
+      summary: Disconnect one app from the caller's account.
+      description: >-
+        Any signed-in session (second factor required). Deletes a connection the caller holds, and its tokens; the
+        app's next request is refused. Someone else's connection answers the same 404 as an id that does not
+        exist. Audited (entity_type oauth_grant, action connection_revoked, connection_reason owner). Works while
+        connections are off. An API key or OAuth client is refused with 403 session_required.
+      tags: ['MCP connections']
+      x-ghd-handler: handleDeleteMyConnection
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/connections:
+    get:
+      operationId: adminListConnections
+      summary: List every MCP connection, or every one of one app.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Every connection with its owner
+        (name, email, role) and its app, newest first, paged by limit and offset, with the count of what
+        matches in X-Total-Count. With client, the connections of one app: the page groups them by app. An
+        API key or OAuth client is refused with 403 session_required (a key that could list them would map who
+        has connected what). A client parameter that is present must be one app id, given once: an empty,
+        repeated or malformed one is 400 bad_request. Any other parameter than client, limit and offset is 400
+        bad_request naming it.
+      tags: ['Admin: MCP connections']
+      x-ghd-handler: handleListAllConnections
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      parameters:
+        - name: client
+          in: query
+          required: false
+          description: The id of an app, as app_id on a connection. Only that app's connections.
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: One page of connections. An empty array when there are none.
+          headers:
+            X-Total-Count:
+              description: Always sent. How many connections match, across all pages.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/AdminConnection'}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      operationId: adminDeleteConnections
+      summary: Disconnect everyone from one app, or every connection there is.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). With client, every connection
+        to that app (how an administrator stops an app that calls itself "Claude"): one audit entry per
+        connection, with the administrator as the actor and connection_reason admin_app, in the same
+        transaction. Without it, every connection of every person, with one audit entry for the lot
+        (action all_connections_revoked): what the settings page offers when connections are switched off. A
+        client parameter that is present must be one app id, given once: an empty one (?client=), a
+        repeated one or one that is not an id is 400 bad_request and nothing is deleted, and so is any other
+        parameter (named in the message): a misspelt ?Client= or ?client_id= never reads as "every connection".
+        Session only: an API key or OAuth
+        client is refused with 403 session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a
+        session whose last proof is more than 15 minutes old is refused with 403 reauth_required before anything is
+        changed. POST /me/reauth, or signing in again, gives it a new one.
+      tags: ['Admin: MCP connections']
+      x-ghd-handler: handleDeleteAllConnections
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      parameters:
+        - name: client
+          in: query
+          required: false
+          description: The id of an app, as app_id on a connection. Only that app's connections go.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: How many connections went.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Revoked'}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden (role),
+            mfa_required (second factor not passed), session_required (an API key or OAuth client), or
+            reauth_required: the session's last proof of identity is more than 15 minutes old ("Confirm it's you
+            to continue."); prove it again with POST /me/reauth and repeat the request.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/users/{id}/connections:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The user's UUID.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: adminListUserConnections
+      summary: List the apps connected to a person's account.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). The person's MCP connections,
+        newest first, with each app's software_id and software_version. An unknown id answers 404, so a
+        mistyped id does not read as "no connections". Session only: an API key or OAuth client is refused with
+        403 session_required.
+      tags: ['Admin: MCP connections']
+      x-ghd-handler: handleListUserConnections
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      responses:
+        '200':
+          description: The person's connections. An empty array when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/AdminConnection'}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: adminDeleteUserConnections
+      summary: Disconnect every app from a person's account.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Deletes every connection the person
+        holds and its tokens, in one statement, with one audit entry for the lot (entity_type user, action
+        connections_revoked, connection_reason admin, the administrator as the actor); none when there was nothing to
+        end. An unknown id answers 404. Session only: an API key or OAuth client is refused with 403
+        session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last proof is
+        more than 15 minutes old is refused with 403 reauth_required before anything is changed.
+      tags: ['Admin: MCP connections']
+      x-ghd-handler: handleDeleteUserConnections
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      responses:
+        '200':
+          description: How many connections went.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Revoked'}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden (role),
+            mfa_required (second factor not passed), session_required (an API key or OAuth client), or
+            reauth_required: the session's last proof of identity is more than 15 minutes old ("Confirm it's you
+            to continue."); prove it again with POST /me/reauth and repeat the request.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/users/{id}/connections/{grantId}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The user's UUID.
+        schema:
+          type: string
+          format: uuid
+      - name: grantId
+        in: path
+        required: true
+        description: The connection's id, as listed by GET /admin/users/{id}/connections.
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: adminDeleteUserConnection
+      summary: Disconnect one app from a person's account.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Deletes one of the person's connections
+        and its tokens; the app's next request is refused. The person is part of the delete: a connection that is
+        somebody else's answers the same 404 as one that does not exist. Audited (entity_type oauth_grant, action
+        connection_revoked, connection_reason admin, the administrator as the actor). Session only: an API key or
+        OAuth client is refused with 403 session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a
+        session whose last proof is more than 15 minutes old is refused with 403 reauth_required before anything is
+        changed.
+      tags: ['Admin: MCP connections']
+      x-ghd-handler: handleDeleteUserConnection
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            Refused by the authentication middleware, in the JSON envelope: forbidden (role),
+            mfa_required (second factor not passed), session_required (an API key or OAuth client), or
+            reauth_required: the session's last proof of identity is more than 15 minutes old ("Confirm it's you
+            to continue."); prove it again with POST /me/reauth and repeat the request.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/me/email-preferences:
@@ -3409,7 +4345,13 @@ paths:
       description: |
         Checks a TOTP code against the secret staged in this session by POST /me/mfa/enroll. On success the
         secret becomes the account's TOTP factor, this session counts as having passed its second factor, and
-        every other session for the account ends.
+        every other session for the account ends. When this is the account's first second factor (the session
+        had proved none), the account's MCP connections end with those sessions, in one transaction (audited
+        connections_revoked, connection_reason factor_enrolled): one approved from a session opened with the
+        password alone must not outlive the new protection. A later factor change keeps the connections.
+        A code confirmed from a session that a recovery of the account ended while the request was in flight
+        (the first factor or a replacement) answers 401 session_ended: the secret is not written, and nothing
+        is ended a second time.
         Each attempt, right or wrong, spends one of the account's TOTP attempts. Too many wrong codes lock
         the account for the lock duration, which Retry-After reports (900 seconds). Session only. As for
         POST /me/mfa/enroll, if the account already has a second factor the session must have proved one,
@@ -3508,6 +4450,11 @@ paths:
         against the challenge staged in this session and stores the new key on the account. A challenge can be
         used once. A registered passkey counts as a passed second factor for this session, and every other
         session for the account ends.
+        When it is the account's first second factor (the session had proved none), the account's MCP
+        connections end with those sessions, in one transaction (audited connections_revoked,
+        connection_reason factor_enrolled). A later key keeps the connections. A key registered from a
+        session that a recovery of the account ended while the request was in flight (the first or a later
+        one) answers 401 session_ended: the key is not stored, and nothing is ended a second time.
         The name query parameter labels the key. A name longer than 128 bytes is cut short on a character
         boundary, not refused. Session only. If the account already has a second factor, the session must
         have proved one, or the answer is 403 mfa_required.
@@ -3699,8 +4646,9 @@ paths:
       summary: Change the caller's password.
       description: |
         Changes the password after checking the current one. The new password must be 8 to 72 bytes long.
-        Every other session for the account ends, and this request's session is re-issued with a new cookie,
-        so this browser stays signed in. Session only, and the second factor must have passed,
+        Every other session for the account ends, in the same statement as the new password (so nothing
+        can be connected from one of them afterwards), and this request's session is re-issued with a new
+        cookie, so this browser stays signed in. Session only, and the second factor must have passed,
         except for a session that owed no second factor when its password was checked and owes this very
         change (login answered password_change_required with neither mfa_needed nor passkey_needed): that
         one may make it without MFA. A flagged account that has since enrolled a factor gets 403 mfa_required
@@ -3712,6 +4660,10 @@ paths:
         (AUTH_RATE_LIMIT_PER_MINUTE, a separate counter) and answer 429 rate_limited once it is spent; the correct
         password is still accepted. The old field name password is still read when new_password is absent. current_password is
         required in either case.
+        The new password is written only while the account still holds the password that was just checked
+        and this session is still current: an administrator's reset (or any other recovery of the account)
+        that lands while the request is in flight wins. A changed password answers 400
+        invalid_current_password and changes nothing; a session a recovery ended answers 401 session_ended.
       tags: ['Account']
       x-ghd-handler: handleChangePassword
       security:
@@ -3736,6 +4688,14 @@ paths:
                   type: string
                   deprecated: true
                   description: The original name of new_password. Read only when new_password is absent.
+                disconnect_apps:
+                  type: boolean
+                  description: >-
+                    The "Also disconnect connected apps" box. true deletes every MCP connection the
+                    account holds, and the approvals not yet redeemed, in the same statement as the new
+                    password, and audits it (connections_revoked, connection_reason owner_password).
+                    Absent or false leaves them, so a script written before connections existed keeps
+                    its behaviour.
       responses:
         '204':
           description: The password is changed. A new session cookie is set and the other sessions have ended.
@@ -3834,17 +4794,35 @@ paths:
       summary: Sign out everywhere.
       description: |
         Ends every session this account holds, the one that made the request included, and expires
-        the cookie it sent. API keys and OAuth clients are separate credentials and are not touched: a
+        the cookie it sent. With or without the box below, a session a request already in flight mints
+        afterwards (a sign-in step, a step-up) is ended too. API keys and OAuth clients are separate credentials and are not touched: a
         person who signs out of every browser has not asked for their scripts to stop (revoke a key
         with DELETE /me/api-keys/{id}). Session only, any role, the second factor must have passed. It
-        takes no body and reads none, and it asks for no fresh proof: a session that cannot prove itself
+        takes an optional body (below) and asks for no fresh proof: a session that cannot prove itself
         any more can still leave. Audited (entity_type user, action sessions_revoked_by_owner).
+        The body is optional: {"disconnect_apps": true} is the "Also disconnect connected apps" box. With
+        it the account's MCP connections, their unspent approvals and the sessions end in one transaction,
+        with the revocation audited in it (connections_revoked, connection_reason owner_sign_out), so an
+        approval in flight from one of these sessions makes nothing. If any of it fails nothing ends,
+        sessions included, and the answer is 500 apps_not_disconnected, so nobody is told "signed out
+        everywhere" while an assistant still works as them. Absent, an empty body or false leaves the
+        connections.
       tags: ['Account']
       x-ghd-handler: handleRevokeMySessions
       security:
         - sessionCookie: []
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                disconnect_apps:
+                  type: boolean
+                  description: Also delete the account's MCP connections, with the sessions. Default false.
       responses:
         '204':
           description: Every session of the account is gone. The response expires the caller's session cookie.
@@ -3852,6 +4830,17 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          description: >-
+            disconnect_apps was true and the connections could not be deleted (apps_not_disconnected).
+            No session was ended.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/reports/kpi:
     get:
       operationId: getKpiReport
@@ -6484,8 +7473,21 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret]
+                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret, mcp_connections_need_https, trusted_proxies_unset]
                 properties:
+                  mcp_connections_need_https:
+                    type: boolean
+                    description: >-
+                      True when mcp_connections_enabled is on and BASE_URL is no longer usable (not https,
+                      or it gained a path): the OAuth endpoints answer as if connections were off. See
+                      connections_base_url in GET /admin/settings/policy for why.
+                  trusted_proxies_unset:
+                    type: boolean
+                    description: >-
+                      True when OAuth requests have arrived from a private or loopback address while
+                      TRUSTED_PROXIES is empty and BASE_URL is not a loopback host: the shape of a reverse
+                      proxy the server was not told about, so every OAuth limit and pending-request cap
+                      counts the proxy and not the visitor. A per-process flag that stays set until restart.
                   oauth_clients_without_groups:
                     type: array
                     items: {type: string}
@@ -7147,13 +8149,26 @@ paths:
       x-ghd-mfa: true
       responses:
         '200':
-          description: The two lists.
+          description: The two lists, and whether BASE_URL can serve MCP connections.
           content:
             application/json:
               schema:
                 type: object
-                required: [step_up, server_kept]
+                required: [step_up, server_kept, connections_base_url]
                 properties:
+                  connections_base_url:
+                    type: object
+                    required: [usable, reason]
+                    description: >-
+                      Whether BASE_URL can be the address of the MCP connections OAuth server: https (or
+                      http on localhost) and no path. When it cannot, turning mcp_connections_enabled on is
+                      refused 400 https_required and the page disables the switch with reason.
+                    properties:
+                      usable:
+                        type: boolean
+                      reason:
+                        type: string
+                        description: Why not, in a sentence for the administrator. Empty when usable.
                   step_up:
                     type: array
                     items: {type: string}
@@ -8220,6 +9235,8 @@ paths:
         years from now (400 expires_at_too_far). Only with Never may it be omitted, for a
         key that never expires. An expired key is refused as if it were unknown. name is
         1 to 100 characters after trimming (400 invalid_name), and a scope listed twice is stored once.
+        From a session that a recovery of the administrator's own account ended while the
+        request was in flight the answer is 401 session_ended and no key is written.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
@@ -9793,7 +10810,11 @@ paths:
         false): 403 reauth_required, after the body and the account have been checked and
         before the first write, so a body that mixes one of these with a rename or a
         disable does none of it and writes no audit entry. A rename, and disabling, never
-        ask.
+        ask. A role change, a disable, and reset_mfa each end every MCP connection the
+        account holds, and the approvals not yet redeemed, in the same statement as the change,
+        audited on the account (connections_revoked, with connection_reason role_change, disabled
+        or mfa_reset): the person approved an assistant for the access they had, and re-enabling the
+        account restores nothing.
         Applies the fields that are sent, in this order: disabled (disabling also
         ends the account's sessions), reset_mfa (clears the authenticator and every
         passkey, and ends sessions), role (ends sessions), then display_name and
@@ -9916,8 +10937,9 @@ paths:
         announced to webhooks as ticket.assigned (cleared) with no staff email, and as
         ticket.unfollowed too when the user followed it. A failure to
         return the tickets is logged and does not change the answer. The row is kept,
-        so the email address stays taken. The last active administrator cannot be
-        deleted, and that answers 400.
+        so the email address stays taken. The account's MCP connections are deleted in the
+        same statement (audited, connections_revoked, connection_reason deleted). The last
+        active administrator cannot be deleted, and that answers 400.
       tags: ['Admin: Users']
       x-ghd-handler: handleDeleteUser
       security:
@@ -10050,7 +11072,11 @@ paths:
         change how a person signs in: an API key is refused with 403 session_required (an
         OAuth client, by the role check, with 403 forbidden). Removes that one key and ends
         every session the account has, whether or not it was the last factor, because the
-        key is presumed lost or compromised. The removal and the sessions ending are one
+        key is presumed lost or compromised. It also deletes every MCP connection the
+        account holds, and the approvals not yet redeemed, in that same statement (audited
+        on the account: connections_revoked, connection_reason passkey_removed_by_admin);
+        the person removing their own key through DELETE /me/passkeys/{id} keeps theirs.
+        The removal and the sessions ending are one
         statement. The credential is matched on its owner in that statement: an id that is
         another account's answers the same 404 as one that does not exist, and ends no
         session. The removal is recorded in the audit log (passkey_removed_by_admin, with the
@@ -10125,13 +11151,17 @@ paths:
         (an OAuth client by the role check, 403 forbidden), whatever the account and
         whatever the body. Sets a new local password without asking for the old one,
         and ends all of the account's sessions, since a reset usually answers a
-        compromise. The body and the password are checked first (400), then the
+        compromise. The sessions and every MCP connection the account holds end in the same
+        statement as the new password (audited in the same transaction, connections_revoked,
+        connection_reason password_reset), so nothing can be connected from one of those sessions
+        afterwards. The body and the password are checked first (400), then the
         account itself. An unknown or soft-deleted id answers 404; a soft-deleted account's password is not
         set. The reset is recorded in the audit log on a best-effort basis.
         revoke_api_keys, when true, also deletes every API key the account owns,
-        after the password is set and the sessions ended, and records
-        api_keys_revoked on the account's audit entries with keys_revoked, the
-        number removed. It is false when omitted: a routine reset leaves keys alone.
+        in the same transaction as the password and the sessions (all or nothing),
+        and records api_keys_revoked on the account's audit entries with
+        keys_revoked, the number removed. A key a request from one of the ended
+        sessions tries to create afterwards is refused (401 session_ended). It is false when omitted: a routine reset leaves keys alone.
         A person changing their own password (PATCH /me/password) never revokes keys,
         and neither does the server unlock or reset-factors console command.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
@@ -10209,14 +11239,10 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           description: >-
-            sessions_not_ended: the password was reset but the account's sessions could not be
-            ended (message "The password was reset, but existing sessions were NOT ended.", and
-            "... and API keys were NOT revoked." when revoke_api_keys was true). Or
-            keys_not_revoked, only when revoke_api_keys was true: the password was
-            reset and the sessions ended, but the API keys could not be deleted. The
-            message is "The password was reset, but the API keys were NOT revoked.
-            Revoke them from Admin → API Keys." Any other 500 is internal_error and
-            means the password may not have been set.
+            The reset ends the account's sessions in the same statement as the password, so a failure to
+            end them fails the whole reset (internal_error, nothing changed). With revoke_api_keys the
+            keys are deleted in the same transaction, so a failure to delete them fails the whole reset
+            too (internal_error, nothing changed).
           content:
             application/json:
               schema:
@@ -13245,6 +14271,148 @@ components:
             message:
               type: string
               description: Human-readable; not stable, do not branch on it.
+    ConnectRedirect:
+      type: object
+      required: [redirect_to]
+      properties:
+        redirect_to:
+          type: string
+          description: >-
+            Where the browser goes: the origin (scheme, host and port) of the address the page showed, with code,
+            state and iss on approve, or error=access_denied, state and iss on deny. https, or http on localhost,
+            127.0.0.1 or [::1].
+    ConnectError:
+      description: >-
+        An app's own error, kept for the person to carry back (invalid_request, unsupported_response_type,
+        invalid_scope, invalid_target). The help desk never redirects it by itself: the page shows return_to as a link.
+      type: object
+      required: [error, return_to, return_host]
+      properties:
+        error:
+          type: string
+          description: An OAuth error code. Looked up by the page, never shown as text.
+        return_to:
+          type: string
+          description: The app's address with error, state and iss. https, or http on loopback.
+        return_host:
+          type: string
+          description: The host of return_to, derived from it.
+    ConnectDetails:
+      description: A pending request, as told to the signed-in person it is asked of.
+      type: object
+      required: [client_name, redirect, scopes_requested, default_scopes, first_seen, existing_connections, expires_at, you, site_name]
+      properties:
+        client_name:
+          type: string
+          description: What the app called itself. Empty when it gave no name. Nobody has checked it.
+        redirect:
+          type: object
+          description: >-
+            Where the browser goes after Allow. host, kind and registrable_domain are derived from uri, the
+            address that will be followed.
+          required: [kind, host, registrable_domain, uri]
+          properties:
+            kind:
+              type: string
+              enum: [web, loopback]
+              description: loopback is an app on this computer (http on localhost, 127.0.0.1 or [::1], any port).
+            host:
+              type: string
+              description: The host of uri, lower case, an IPv6 address in brackets.
+            registrable_domain:
+              type: string
+              description: >-
+                The part of host its owner registered, from the public suffix list with its private entries
+                (evil.github.io is its own domain). Empty for an address or a host that is a suffix itself.
+            uri:
+              type: string
+              description: The exact address; for loopback it carries the port the app presented.
+        scopes_requested:
+          type: array
+          items: {type: string, enum: ['tickets:read', 'tickets:write']}
+          description: What the app asked for. Decides whether write is offered.
+        default_scopes:
+          type: array
+          items: {type: string, enum: ['tickets:read', 'tickets:write']}
+          description: >-
+            What is ticked to begin with: what was asked for a requester, read only for staff and administrators.
+            The page applies the same rule from you.role.
+        first_seen:
+          type: boolean
+          description: True when nobody has connected this app to this help desk before.
+        existing_connections:
+          type: integer
+          description: How many connections the person already holds to this app.
+        expires_at:
+          type: string
+          format: date-time
+        you:
+          type: object
+          required: [display_name, email, role]
+          properties:
+            display_name: {type: string}
+            email: {type: string}
+            role: {$ref: '#/components/schemas/Role'}
+        site_name:
+          type: string
+    Connection:
+      description: One MCP connection of a person.
+      type: object
+      required: [id, client_name, redirect, scopes, created_at, expires_at, last_used_at]
+      properties:
+        id: {type: string, format: uuid}
+        client_name:
+          type: string
+          description: What the app called itself. Empty when it gave no name. Nobody has checked it.
+        redirect:
+          type: object
+          required: [kind, host]
+          properties:
+            kind: {type: string, enum: [web, loopback]}
+            host:
+              type: string
+              description: Where this connection returns, the address it was approved for, which need not be the app's first registered one ("localhost" for an app on this computer).
+        scopes:
+          type: array
+          items: {type: string, enum: ['tickets:read', 'tickets:write']}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        last_used_at:
+          type: [string, 'null']
+          format: date-time
+          description: Null when it has never been used.
+    AdminConnection:
+      description: One MCP connection as an administrator reads it.
+      allOf:
+        - {$ref: '#/components/schemas/Connection'}
+        - type: object
+          required: [app_id]
+          properties:
+            app_id:
+              type: string
+              format: uuid
+              description: The app's id, for the client filter and for disconnecting everyone from it.
+            software_id:
+              type: [string, 'null']
+              description: What the app said it is (registration software_id). Not checked.
+            software_version:
+              type: [string, 'null']
+            owner:
+              description: Who holds it. Present on the list of every connection, not on a person's own.
+              type: object
+              required: [id, display_name, email, role]
+              properties:
+                id: {type: string, format: uuid}
+                display_name: {type: string}
+                email: {type: string}
+                role: {$ref: '#/components/schemas/Role'}
+    Revoked:
+      type: object
+      required: [revoked]
+      properties:
+        revoked:
+          type: integer
+          description: How many connections were ended.
     Uuid:
       type: string
       format: uuid
@@ -13326,6 +14494,18 @@ components:
                 /auth/oidc/login?reauth=1 or /auth/saml/login?reauth=1. Present only when
                 sso is listed. An account with both subjects and both providers usable gets
                 saml. Absent for an API key.
+            connections_enabled:
+              type: boolean
+              description: >-
+                Whether people may connect AI assistants right now: mcp_connections_enabled is on, BASE_URL can be an
+                issuer and MCP is on. Present on GET /me for a session only (not for an API key or OAuth client), so absent
+                means an older server, which reads as off. The Account page shows Connected apps while it is true, or
+                while the list is not empty.
+            mcp_url:
+              type: string
+              description: >-
+                The address to give an assistant, the help desk's origin and /mcp. Present on GET /me for a session
+                while connections_enabled is true.
             needs_backup_factor:
               type: boolean
               description: >-
@@ -14637,6 +15817,24 @@ components:
             before authentication, whatever credential came with it. Turning it
             off revokes nothing: sessions, API keys and OAuth clients stay valid
             for the rest of the API.
+        mcp_connections_enabled:
+          type: boolean
+          description: |
+            Whether people may connect AI assistants with their own account (MCP connections, OAuth).
+            A fresh install turns it on at setup when BASE_URL allows it; absent (an upgrade) reads as
+            off. A step-up write (403 reauth_required without a recent proof). Turning it on while BASE_URL
+            is not https (or http on localhost) or has a path is refused 400 https_required, naming why;
+            a save that leaves it on is not refused. Turning it off keeps existing connections.
+        mcp_connection_redirect_hosts:
+          type: array
+          maxItems: 50
+          items: {type: string}
+          description: |
+            Where an AI assistant may be sent back to after the person approves it. Absent or [] means
+            anywhere. Each entry is an exact callback address (https://claude.ai/api/mcp/auth_callback),
+            an address ending in / (everything under it), a bare host (claude.ai: every page on it, on any
+            port) or localhost. An entry that is none of these is refused 400 bad_request, naming it. A
+            step-up write.
         guest_attachment_max_per_ticket:
           type: integer
           minimum: 1
@@ -14984,6 +16182,118 @@ components:
           description: >-
             Space-separated scopes, each one the client holds. Omitted or empty, the token carries all of them.
           examples: ['tickets:read']
+    OAuthError:
+      description: >-
+        The error shape of RFC 6749, 7009 and 7591, used by the root OAuth endpoints (not the
+        house envelope of /api/v1). error_description is fixed text and never holds a token, code,
+        verifier, handle or hash.
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: invalid_request, invalid_client, invalid_grant, invalid_scope, invalid_target, unsupported_grant_type, invalid_client_metadata, invalid_redirect_uri, temporarily_unavailable, not_found or server_error.
+        error_description:
+          type: string
+    OAuthProtectedResourceMetadata:
+      description: Protected resource metadata (RFC 9728), built from BASE_URL.
+      type: object
+      required: [resource, authorization_servers, scopes_supported, bearer_methods_supported, resource_name]
+      properties:
+        resource:
+          type: string
+          description: The issuer, or the issuer followed by /mcp, /mcp/ or /mcp/sse, as the path asked for.
+        authorization_servers:
+          type: array
+          items: {type: string}
+          description: One entry, the issuer.
+        scopes_supported:
+          type: array
+          items: {type: string, enum: ['tickets:read', 'tickets:write']}
+        bearer_methods_supported:
+          type: array
+          items: {type: string, enum: [header]}
+        resource_name:
+          type: string
+          description: The site name.
+    OAuthAuthorizationServerMetadata:
+      description: Authorization server metadata (RFC 8414).
+      type: object
+      required: [issuer, authorization_endpoint, token_endpoint, registration_endpoint, revocation_endpoint, response_types_supported, grant_types_supported, code_challenge_methods_supported, token_endpoint_auth_methods_supported, revocation_endpoint_auth_methods_supported, scopes_supported, authorization_response_iss_parameter_supported]
+      properties:
+        issuer: {type: string, description: The origin of BASE_URL, with the default port dropped and no trailing slash.}
+        authorization_endpoint: {type: string}
+        token_endpoint: {type: string}
+        registration_endpoint: {type: string}
+        revocation_endpoint: {type: string}
+        response_types_supported: {type: array, items: {type: string, enum: [code]}}
+        grant_types_supported: {type: array, items: {type: string, enum: [authorization_code, refresh_token]}}
+        code_challenge_methods_supported: {type: array, items: {type: string, enum: [S256]}}
+        token_endpoint_auth_methods_supported: {type: array, items: {type: string, enum: [none]}}
+        revocation_endpoint_auth_methods_supported: {type: array, items: {type: string, enum: [none]}}
+        scopes_supported: {type: array, items: {type: string, enum: ['tickets:read', 'tickets:write']}}
+        authorization_response_iss_parameter_supported: {type: boolean, enum: [true]}
+    OAuthRegistrationRequest:
+      description: What an app says when it registers (RFC 7591). Members not listed are ignored.
+      type: object
+      required: [redirect_uris]
+      additionalProperties: true
+      properties:
+        redirect_uris:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: {type: string, maxLength: 2000}
+        client_name:
+          type: string
+          description: Shown to the person on the consent page, labelled as the name the app gave itself.
+        software_id: {type: string}
+        software_version: {type: string}
+    OAuthRegistrationResponse:
+      type: object
+      required: [client_id, client_id_issued_at, redirect_uris, grant_types, response_types, token_endpoint_auth_method]
+      properties:
+        client_id:
+          type: string
+          description: ghd_pc_ followed by 32 hexadecimal characters. Public, not a secret.
+        client_id_issued_at: {type: integer}
+        client_name: {type: string}
+        redirect_uris: {type: array, items: {type: string}}
+        grant_types: {type: array, items: {type: string, enum: [authorization_code, refresh_token]}}
+        response_types: {type: array, items: {type: string, enum: [code]}}
+        token_endpoint_auth_method: {type: string, enum: [none]}
+    OAuthConnectionTokenRequest:
+      description: >-
+        An authorization-code or refresh-token request, as a form. A secret in it (client_secret) is ignored.
+      type: object
+      required: [grant_type, client_id]
+      properties:
+        grant_type:
+          type: string
+          enum: [authorization_code, refresh_token]
+        client_id: {type: string}
+        code: {type: string, description: With authorization_code.}
+        code_verifier: {type: string, description: With authorization_code. 43 to 128 unreserved characters.}
+        redirect_uri: {type: string, description: With authorization_code; required only if the authorization request sent one, and the same value.}
+        refresh_token: {type: string, description: With refresh_token.}
+        scope: {type: string, description: With refresh_token. A subset of the connection's scopes.}
+        resource: {type: string, description: Must be this help desk's /mcp (the issuer, /mcp, /mcp/ or /mcp/sse are accepted).}
+    OAuthConnectionToken:
+      type: object
+      required: [access_token, token_type, expires_in, refresh_token, scope]
+      properties:
+        access_token: {type: string, description: 'ghd_at_ followed by 43 characters. Send it as Authorization: Bearer <token> to /mcp only.'}
+        token_type: {type: string, enum: [Bearer]}
+        expires_in: {type: integer, description: Whole seconds left, at most 3600 and never past the connection's expiry.}
+        refresh_token: {type: string, description: 'ghd_rt_ followed by 43 characters. Single use: every refresh returns a new one.'}
+        scope: {type: string, description: The scopes of the token, space-separated.}
+    OAuthRevokeRequest:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, description: An access or a refresh token.}
+        client_id: {type: string}
+        token_type_hint: {type: string, description: Ignored.}
     OAuthClient:
       description: >-
         An OAuth client as the list returns it. The secret hash is never returned,
