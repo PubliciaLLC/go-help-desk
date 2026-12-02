@@ -156,11 +156,11 @@
     <tr><td><code>list_categories</code></td><td>read</td><td>Any signed-in role</td><td><code>tickets:read</code></td></tr>
     <tr><td><code>list_ticket_fields</code></td><td>read</td><td>Any signed-in role</td><td><code>tickets:read</code></td></tr>
     <tr><td><code>list_statuses</code></td><td>read</td><td>Any signed-in role</td><td><code>tickets:read</code></td></tr>
-    <tr><td><code>create_ticket</code></td><td>write</td><td>Staff and Admin</td><td><code>tickets:write</code></td></tr>
-    <tr><td><code>add_reply</code></td><td>write</td><td>Staff and Admin</td><td><code>tickets:write</code></td></tr>
+    <tr><td><code>create_ticket</code></td><td>write</td><td>Any signed-in role, a requester on their own tickets</td><td><code>tickets:write</code></td></tr>
+    <tr><td><code>add_reply</code></td><td>write</td><td>Any signed-in role, a requester on their own tickets</td><td><code>tickets:write</code></td></tr>
     <tr><td><code>assign_ticket</code></td><td>write</td><td>Staff and Admin</td><td><code>tickets:write</code></td></tr>
     <tr><td><code>update_ticket_status</code></td><td>write</td><td>Staff and Admin</td><td><code>tickets:write</code></td></tr>
-    <tr><td><code>create_follow_up</code></td><td>write</td><td>Staff and Admin</td><td><code>tickets:write</code></td></tr>
+    <tr><td><code>create_follow_up</code></td><td>write</td><td>Any signed-in role, a requester on their own tickets</td><td><code>tickets:write</code></td></tr>
   </tbody>
 </table>
 
@@ -514,7 +514,7 @@ mcpServers:
 <p><strong>Every signed-in role can connect.</strong> What a caller may then do is decided per tool:</p>
 <ul>
   <li><strong>Reads</strong> are filtered by the same visibility rule as the REST API. A reporting user sees only their own tickets and never internal notes. Staff see what their ticket visibility allows, which is every ticket unless <em>Limit staff to their group scope</em> is on. Administrators see everything.</li>
-  <li><strong>Writes</strong> need a Staff or Admin account. A reporting user who calls one gets a tool error saying so.</li>
+  <li><strong>Writes</strong> follow the same rules as the REST API. <code>create_ticket</code>, <code>add_reply</code> and <code>create_follow_up</code> are open to every signed-in role, and a requester is held to the requester rules: only their own tickets, no internal notes, and no filing a ticket for someone else. <code>assign_ticket</code> and <code>update_ticket_status</code> need a Staff or Admin account, and a requester's tool list does not show them: a call to one is refused.</li>
   <li><strong>Machine credentials</strong> also need the scope in the table above. An API key or OAuth client without it gets a tool error naming the missing scope.</li>
   <li><strong>A connection acts as the person who approved it,</strong> at their role now and within the scopes they ticked. See <a href="#mcp-connections">Connecting with your own token</a>.</li>
   <li><strong>An OAuth client acts as its service user.</strong> A client holding <code>tickets:write</code> can use the write tools as that user, and what it does is recorded under the client's name. The service user is staff unless an administrator changed it to the user role, and a user-role account cannot write. An API key acts as the administrator who created it.</li>
