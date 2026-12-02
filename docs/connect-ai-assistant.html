@@ -210,7 +210,7 @@
   <li>when it was connected, when it was last used ("never" or how long ago) and when it expires.</li>
 </ul>
 <p><strong>Disconnect</strong> ends one connection, after you confirm. <strong>Disconnect all apps</strong> ends every one. The assistant is refused at once on its next request and has to be connected again from its app. Two devices running the same app are two connections, one per device, so disconnecting one leaves the other.</p>
-<p>The same section shows the address to add in an assistant, and the reminder never to paste your browser session into a tool.</p>
+<p>The same section shows the address to add in an assistant, and this reminder: <q>Never paste a token, a password, a cookie or any other secret into a chat or a tool. An app signs in by itself: you approve it in this browser, and you can end it here.</q></p>
 <p>An app can also end its own connection. And an administrator can see and end anyone's connections, or everyone's from one app. See <a href="admin-guide.html#admin-connected-apps">Admin Guide: Connected apps</a>.</p>
 
 <h2 id="ai-ends">What ends a connection</h2>
@@ -218,8 +218,8 @@
 <h3>You end it</h3>
 <ul>
   <li><strong>Disconnect</strong> or <strong>Disconnect all apps</strong> on your Account page.</li>
-  <li><strong>Change password</strong> has a box, <strong>Also disconnect connected apps</strong>, ticked by default. Ticked, every connection ends together with your other sessions. Your own session is replaced, so you can approve again from it.</li>
-  <li><strong>Sign out everywhere</strong> has the same box. Ticked, the connections and the sessions end together. If the connections cannot be ended, no session is ended either and you are told so, so you are never told you are signed out everywhere while an app still works.</li>
+  <li><strong>Change password</strong> has a box, <strong>Also disconnect connected apps</strong>, ticked by default. The box is shown while connecting is switched on, or when you hold a connection. Ticked, every connection ends together with your other sessions. Your own session is replaced, so you can approve again from it.</li>
+  <li><strong>Sign out everywhere</strong> asks the same question. Press the button and its confirmation, <em>Sign out everywhere?</em>, shows the same box, again ticked by default and again only while connecting is switched on or when you hold a connection. Ticked, the connections and the sessions end together. If the connections cannot be ended, no session is ended either and you are told so, so you are never told you are signed out everywhere while an app still works.</li>
   <li><strong>Turning on your first second factor</strong>, an authenticator app or a passkey, ends your connections. The web app says "Your connected apps were disconnected." A session opened with your password alone, before the account was protected, must not outlive that protection. Adding a later factor keeps them.</li>
 </ul>
 
@@ -236,7 +236,7 @@
 <h3>What does not end a connection</h3>
 <ul>
   <li>Removing <strong>your own</strong> passkey, or adding a later second factor. Your other sessions end and your connections stay.</li>
-  <li>An administrator tightening the second-factor policy. They disconnect people on purpose with <em>Disconnect all connections</em>.</li>
+  <li>An administrator tightening the second-factor policy. Administrators end connections on purpose: for one person under <em>Admin → People → Users → [person] → Disconnect all apps</em>, for one app with <em>Disconnect everyone from this app</em>, and for all of them by switching connecting off and answering yes to <em>Also disconnect all N connections?</em>.</li>
   <li>An administrator switching connections off. The connections are kept and stop working. Switching it back on restores them, until they expire.</li>
   <li>Re-enabling an account after it was disabled restores nothing: the connections ended when it was disabled.</li>
 </ul>
@@ -263,11 +263,11 @@
   <thead><tr><th>Message</th><th>What to do</th></tr></thead>
   <tbody>
     <tr><td>Start the connection again from the app on this device.</td><td>You opened the approval link in a different browser from the one the app used. Start again from the app.</td></tr>
-    <tr><td>This request was replaced; start again from the app.</td><td>A second request in the same browser replaced this one. Only the newest can be approved.</td></tr>
-    <tr><td>This app's registration has expired. Remove the help desk from the app and add it again.</td><td>Do that. The help desk no longer holds the app's registration.</td></tr>
-    <tr><td>Your access changed while this page was open; review it again</td><td>Your role changed after the page loaded. Read the page again before you allow.</td></tr>
-    <tr><td>Your session has ended. Sign in again.</td><td>Sign in again. The request is still there, and you can still answer it.</td></tr>
-    <tr><td>Disconnect an app on your Account page first</td><td>You already hold 20 connections. End one you no longer use.</td></tr>
+    <tr><td>This request was replaced by a newer one in this browser. Start again from the app, and answer that one.</td><td>A second request in the same browser replaced this one. Only the newest can be approved.</td></tr>
+    <tr><td>This help desk does not know the app that sent you here. Start again from the app. Nothing was connected.</td><td>Start again from the app. If it keeps happening, remove the help desk from the app and add it again: the help desk no longer holds the app's registration.</td></tr>
+    <tr><td>Your access changed while this page was open. Review it again.</td><td>Your role changed after the page loaded. Read the page again before you allow.</td></tr>
+    <tr><td>Taking you to sign in…</td><td>Your session has ended. The page takes you to the sign-in page and brings you back to the request afterwards. You can still answer it, within its 10 minutes.</td></tr>
+    <tr><td>You already have as many connected apps as are allowed. Disconnect an app on your Account page first.</td><td>You already hold 20 connections. End one you no longer use.</td></tr>
   </tbody>
 </table>
 
