@@ -110,6 +110,7 @@
       <li><a href="#on-behalf">Filing for a requester</a></li>
       <li><a href="#source-channel">How a ticket arrived</a></li>
       <li><a href="#mcp-limits">MCP size limit and sessions</a></li>
+      <li><a href="#ai-connections">AI assistant connections</a></li>
       <li><a href="#api-keys">API keys</a></li>
       <li><a href="#phone-text">Long text on phones</a></li>
       <li><a href="#deleted-user-tickets">Deleted users' tickets</a></li>
@@ -251,6 +252,7 @@
     <tr><td>Staff can file a ticket for a requester; MCP <code>create_ticket</code> now records the caller as the actor</td><td>Staff and administrators; MCP clients that file for others</td></tr>
     <tr><td>Each ticket records how it arrived; existing tickets read <code>web</code>; <code>source_channel</code> sent to the API is refused with <code>400</code> (except <code>phone</code> from staff in a browser)</td><td>Staff and administrators; integrations that sent <code>source_channel</code>; anyone reporting on channels</td></tr>
     <tr><td>MCP requests over 1 MiB are refused; an SSE session is bound to the credential that opened it</td><td>MCP clients that send very large calls, or open a stream with one credential and post with another</td></tr>
+    <tr><td>Any person can connect their own AI assistant with its own token (off after an upgrade, on for a new install); <code>/.well-known/</code> and <code>/oauth/</code> belong to the help desk; <code>OAUTH_RATE_LIMIT_PER_MINUTE</code>; <code>TRUSTED_PROXIES</code> now matters; migration 000076</td><td>Administrators; operators behind a reverse proxy, or who serve a file from <code>/.well-known/</code>; MCP users</td></tr>
     <tr><td>Staff can have API keys; every new key expires; keys cannot create keys, create OAuth clients or write users; three more settings are session-only; webhooks made by a key pause with it</td><td>Administrators, staff, and every script that uses an API key</td></tr>
     <tr><td>Long text wraps on phones, and the ticket header buttons get their own row</td><td>Staff and requesters on phones</td></tr>
     <tr><td>Open tickets assigned to a deleted user go back to the unassigned queue</td><td>Staff on an install upgraded from 1.2.x</td></tr>
@@ -301,6 +303,7 @@
   <li><strong>Archive from the admin screen.</strong> Categories, types and items can be archived and unarchived in <strong>Admin → Tickets → Categories</strong>. <a href="#archived-nodes">Details</a></li>
   <li><strong>Descriptions on categories, types and items.</strong> An optional line or two of guidance, shown beneath the chooser on New ticket, the guest form and the Classification card. Public text, up to 500 characters. <a href="#cti-descriptions">Details</a></li>
   <li><strong>OAuth clients can write.</strong> Each client acts as a service user that is listed in Admin → People → Users. <a href="#service-users">Details</a></li>
+  <li><strong>AI assistants for everyone.</strong> Any person can approve an AI assistant in the browser and give it its own token, on MCP only. It is off after an upgrade. <a href="#ai-connections">Details</a>, <a href="connect-ai-assistant.html">Connect an AI assistant</a></li>
   <li><strong>API keys for staff.</strong> Staff can create their own API keys when an administrator allows it, every new key expires, and keys are limited in what they can do. Several scripts break; read <a href="#api-keys">the details</a>.</li>
   <li><strong>File for a requester.</strong> Staff can file a ticket for an existing user or a typed address. <a href="#on-behalf">Details</a></li>
   <li><strong>Tickets record how they arrived.</strong> Web, API, MCP, guest form or phone. Staff see it on the ticket; requesters and guests do not. <a href="#source-channel">Details</a></li>
@@ -1141,6 +1144,48 @@ SELECT pg_reload_conf();</code></pre>
   <li><strong>An SSE session now belongs to the user and credential that opened the stream.</strong> A message for its <code>sessionId</code> from a different user, a different API key of the same user, or a browser session where the stream was opened with a key (or the reverse), is refused with <code>403</code> and not processed. An unknown, missing or closed <code>sessionId</code> gets the same <code>403</code>. Clients that open the stream and post with the same credential are unaffected.</li>
 </ul>
 
+<h2 id="ai-connections">People can connect their own AI assistant</h2>
+
+<p><strong>Who notices:</strong> administrators; operators who run the help desk behind a reverse proxy, or who serve a file such as <code>security.txt</code> from <code>/.well-known/</code> on its host; anyone who uses MCP.</p>
+
+<p>Any person, a requester included, can approve an AI assistant (Claude, ChatGPT, Cursor, VS Code, MCP Inspector, a script) in the browser. The assistant gets its <strong>own token</strong>, which lasts an hour, is refreshed by the app and can be revoked, and acts as that person with exactly their access, on <code>/mcp</code> only. Nothing is shared: no cookie, no API key. <strong>It is off after an upgrade and on for a fresh install</strong>, and the <a href="#after-upgrade-wizard">After upgrading wizard</a> has a step for it. People: <a href="connect-ai-assistant.html">Connect an AI assistant</a>. Administrators: <a href="admin-guide.html#admin-connected-apps">Admin Guide: Connected apps</a>. The protocol: <a href="mcp.html#mcp-connections">MCP Server</a>.</p>
+
+<h3>Turning it on</h3>
+<ul>
+  <li><em>Admin → System → Authentication → AI assistants (MCP) → Let people connect AI assistants with their own account</em> (<code>mcp_connections_enabled</code>; it asks you to confirm it is you). <strong>Absent means off</strong>, so nothing changes on upgrade. A fresh install's setup turns it on when <code>BASE_URL</code> allows it. MCP itself must be on too.</li>
+  <li><strong><code>BASE_URL</code> must be <code>https</code></strong>, or <code>http</code> on a loopback host for development, <strong>with no path</strong> (a bare <code>/</code> is fine). Otherwise the switch is disabled with the reason, and a switch that was already on shows a security warning.</li>
+  <li><em>Only allow apps that return to</em> (<code>mcp_connection_redirect_hosts</code>) limits which apps may connect. Empty means any app. A list that cannot be read fails closed.</li>
+  <li>Switching it off answers the OAuth endpoints <code>404</code> (revoking keeps working), refuses every connection token on <code>/mcp</code>, and <strong>keeps the connections</strong>. Switching it back on restores them.</li>
+  <li>Registration refuses private-use redirect schemes such as <code>cursor://…</code>. Redirects are <code>https</code>, or <code>http</code> on <code>localhost</code>, <code>127.0.0.1</code> or <code>[::1]</code>.</li>
+  <li>The wizard's step is <strong>AI assistant connections</strong>. An install that finished the wizard in a 1.3.0 beta never sees it: the switch is in Settings.</li>
+</ul>
+
+<h3>What a 1.2 install sees</h3>
+<ul>
+  <li><strong><code>/.well-known/</code> and <code>/oauth/</code> now belong to the help desk</strong>, whatever the setting says. The embedded app refuses those paths, so a wrong one is a <code>404</code> and not the web page. <strong>A <code>security.txt</code>, or any other file you served from <code>/.well-known/</code> on this host, must be served by your reverse proxy</strong>, in front of the help desk.</li>
+  <li><strong>With connections on, a <code>401</code> from <code>/mcp</code> carries <code>WWW-Authenticate: Bearer resource_metadata="…"</code></strong>, and <code>error="invalid_token"</code> when a connection token was refused. The address is built from <code>BASE_URL</code>. <strong>A proxy that strips or rewrites response headers breaks sign-in discovery.</strong></li>
+  <li><strong>A connection token works on <code>/mcp</code> only.</strong> Every <code>/api/v1</code> route answers it <code>401</code>. API keys stay for staff and administrators only, and <code>POST /api/v1/auth/oauth/token</code> (client credentials) is unchanged. Over MCP a connection is the person's role <strong>now</strong>, cut to the scopes they ticked: a requester's is nine tools, staff and administrators eleven, a read-only one six.</li>
+  <li><strong>New variable <code>OAUTH_RATE_LIMIT_PER_MINUTE</code></strong> (default 600; <code>0</code> turns it off) limits <code>POST /oauth/token</code> per client address. <strong><code>TRUSTED_PROXIES</code> now matters here too</strong>: registration, authorization, token and revocation and the cap on pending approvals are all counted per client address. <strong>Behind a proxy with <code>TRUSTED_PROXIES</code> empty, every visitor shares those limits.</strong> Two security warnings are new: <code>mcp_connections_need_https</code> and <code>trusted_proxies_unset</code>.</li>
+  <li><strong>A connection spends its owner's machine budget</strong> (<code>ACTOR_RATE_LIMIT_PER_MINUTE</code>), shared with their API keys: twenty connections are not twenty budgets. There are five open <code>/mcp/sse</code> streams per connection.</li>
+  <li><strong>Limits you may meet:</strong> 20 connections per person; 1,000 apps that registered and were never approved (the oldest is deleted to make room, and an app that still remembers it registers again); never-used apps expire after 24 hours; a connection lasts 90 days and its refresh token 30 days idle.</li>
+  <li><strong>Audit entries</strong> written through a connection have <code>via</code> <code>mcp</code> and <code>credential_kind</code> <code>oauth_token</code>. Approval and revocation are new entries.</li>
+  <li><strong>Tightening the second-factor policy does not end existing connections.</strong> Use <em>Disconnect all connections</em>.</li>
+</ul>
+
+<h3>What ends a person's connections</h3>
+<p>Each of these deletes every connection of the account, and every approval not yet used, in the same statement as the change: a change of role, a disable, a delete; an administrator's password reset, MFA reset or passkey removal; the server console's <code>unlock</code> and <code>reset-factors</code>; the emailed <em>Forgot password</em> reset; the person's own <em>Change password</em> and <em>Sign out everywhere</em> with the box <em>Also disconnect connected apps</em> ticked; the account's first second factor; and a passkey sign-in refused as a suspected clone. The box is ticked by default in the web app. <strong>The API's default is to keep the connections</strong>: a script that never sent <code>disconnect_apps</code> keeps what it had. <code>POST /me/sessions/revoke</code> now reads an optional JSON body, <code>{"disconnect_apps": true}</code>. See <a href="connect-ai-assistant.html#ai-ends">What ends a connection</a>.</p>
+
+<h3>Migration 000076, and the order of release</h3>
+<ul>
+  <li><strong>Migration 000076</strong> creates four tables (<code>oauth_public_clients</code>, <code>oauth_grants</code>, <code>oauth_authorization_requests</code> and <code>oauth_tokens</code>) and adds two columns, <code>users.session_epoch</code> and <code>sessions.account_epoch</code> (<code>bigint NOT NULL DEFAULT 0</code>). Adding them is a catalogue change, with no table rewrite, that briefly takes an exclusive lock on <code>users</code> and on <code>sessions</code>. Nothing is back-filled.</li>
+  <li><strong>It comes after 000072 to 000075 and must never be applied before them.</strong> The runner never applies a version below the one a database is already at.</li>
+  <li>While it was unreleased, 000076 was edited in place. <strong>A database that ran an earlier build's 000076 must be recreated or restored.</strong></li>
+  <li>If you roll back to 1.2.0, the down migration deletes every session a recovery had ended, drops the four tables and two columns, and so <strong>ends every connection and forgets every registered app</strong>. Each assistant then answers <code>401</code> and must be connected again after you upgrade again. The two settings rows stay, and 1.2.0 never reads them.</li>
+  <li><strong>Release order:</strong> the code that ends connections when an account changes ships before or with the code that accepts connection tokens on <code>/mcp</code>, and with the web app whose box is ticked by default. A token follows the person's role <em>now</em>, so a connection that survived a promotion would turn a requester's write token into a staff member's.</li>
+</ul>
+
+<p><strong>What to check:</strong> whether you want people to connect assistants (turn it on, and set the allowed apps); that <code>BASE_URL</code> is <code>https</code> with no path; <code>TRUSTED_PROXIES</code> if you run a reverse proxy; and that nothing you serve from <code>/.well-known/</code> depends on the help desk's host answering it.</p>
+
 <h2 id="api-keys">API keys: staff can have them, keys can do less, and every new key expires</h2>
 
 <p><strong>Who notices:</strong> administrators, staff, and every script that uses an API key. Read the breaking changes below before you upgrade; several scripts will stop working.</p>
@@ -1391,7 +1436,7 @@ echo "ok: Postgres is bound to 127.0.0.1 only"</code></pre>
 
 <h2 id="after-upgrade-wizard">The After upgrading wizard</h2>
 
-<p><strong>Who notices:</strong> the first administrator who signs in after an upgrade to 1.3.0. They are taken once to a short wizard, "After upgrading to 1.3.0", with one step per question: the update check; staff email notifications (the upgrade turned them off); staff API keys and the longest an API key may live; the reset window for old passwords, with how many accounts are still on an old hash; and, only if guest submission is on, guest file uploads (which 1.3.0 switched off). Each step shows today's setting. <strong>Skip applies to the step you are on and leaves that setting unchanged.</strong> The wizard counts as seen only after <em>Finish</em>, or <em>Skip</em> on the last step; there is no way to skip all of it at once. A new install never sees it. See <a href="admin-guide.html#admin-updates">Admin Guide: Updates</a>.</p>
+<p><strong>Who notices:</strong> the first administrator who signs in after an upgrade to 1.3.0. They are taken once to a short wizard, "After upgrading to 1.3.0", with one step per question: the update check; staff email notifications (the upgrade turned them off); staff API keys and the longest an API key may live; whether people may connect AI assistants (off after an upgrade); the reset window for old passwords, with how many accounts are still on an old hash; and, only if guest submission is on, guest file uploads (which 1.3.0 switched off). That is five steps, six while guest submission is on. Each step shows today's setting. <strong>Skip applies to the step you are on and leaves that setting unchanged.</strong> The wizard counts as seen only after <em>Finish</em>, or <em>Skip</em> on the last step; there is no way to skip all of it at once. A new install never sees it. See <a href="admin-guide.html#admin-updates">Admin Guide: Updates</a>.</p>
 
 <img src="../screenshots/37-after-upgrade-wizard.png" alt="Step 1 of 6 of the After upgrading to 1.3.0 wizard, Weekly check for new releases, with an unticked checkbox, Currently: off, and Back, Skip and Next buttons" width="1088" height="1280" loading="lazy" style="width:100%;height:auto;max-width:544px;border:1px solid var(--border);border-radius:8px;" />
 <p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">The first step of the wizard: what changed, today's setting, and Back, Skip and Next.</p>
@@ -1582,6 +1627,7 @@ docker compose up -d</code></pre>
   <li><strong>Check your mail server</strong> against <a href="#smtp">the new encryption rule</a>, and decide whether staff should start getting <a href="#staff-email">staff email</a>. Staff email starts switched off on an upgraded install, so nothing changes for staff until you turn it on under <strong>Admin → System → Email → Notifications</strong>.</li>
   <li><strong>If you have webhook receivers,</strong> read <a href="#webhooks">the raw payload and note-event changes</a>, and make receivers cope with a repeated delivery.</li>
   <li><strong>If you have MCP agents,</strong> note that <a href="#mcp-reply">their public replies now email the requester</a>.</li>
+  <li><strong>If you want people to connect their own AI assistant,</strong> turn it on (it is off after an upgrade). It needs an <code>https</code> <code>BASE_URL</code> with no path, and <code>TRUSTED_PROXIES</code> behind a reverse proxy. Serve anything you keep in <code>/.well-known/</code> from the proxy. See <a href="#ai-connections">AI assistant connections</a>.</li>
   <li><strong>If you have scripts that use API keys,</strong> read <a href="#api-keys">API keys</a> first: keys can no longer create keys or OAuth clients, write users or group membership, or change three settings, and new keys need an expiry.</li>
   <li><strong>If you use SAML,</strong> there is nothing to do: accounts reconnect at their next sign-in. Check which attribute your identity provider maps to the address (see <a href="#saml-signin">the trust note</a>). A certificate and key you uploaded are kept. If you had turned on <em>Enable SAML login</em>, it is now <em>Require SAML for staff and users</em>: check that SAML is loaded, because a red server problem says so if it is not (<a href="#saml-settings">SAML settings</a>).</li>
   <li><strong>Tell people who rarely sign in</strong> about <a href="#password-age">the 30-day password reset</a>.</li>
