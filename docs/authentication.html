@@ -83,6 +83,7 @@
       <li><a href="#auth-oidc">OIDC</a></li>
       <li><a href="#auth-guest">Guest Access</a></li>
       <li><a href="#auth-api-keys">API Keys &amp; OAuth</a></li>
+      <li><a href="#auth-connected-apps">Connected Apps</a></li>
     </ul>
   </div>
   <div class="sidebar-group">
@@ -124,7 +125,7 @@
 <h1 class="docs-page-title" id="auth-overview">Authentication</h1>
 <p class="docs-page-sub">Local accounts, a second factor by authenticator app or passkey, SAML 2.0 and OIDC sign-in, guest links, and API credentials.</p>
 
-<p>Go Help Desk signs people in with a local password, or through an identity provider over SAML 2.0 or OpenID Connect. A password sign-in can require a second factor: an authenticator app (TOTP) or a passkey. Scripts and integrations use API keys or OAuth2 client credentials, and a guest reaches their one ticket through a private link.</p>
+<p>Go Help Desk signs people in with a local password, or through an identity provider over SAML 2.0 or OpenID Connect. A password sign-in can require a second factor: an authenticator app (TOTP) or a passkey. Scripts and integrations use API keys or OAuth2 client credentials, a person can let their own AI assistant in as a <a href="#auth-connected-apps">connected app</a>, and a guest reaches their one ticket through a private link.</p>
 
 <p>Every switch in the table below is an administrator setting under <em>Admin → System → Authentication</em> (or <em>Guest Access</em>, for guest submission), stored in the database and applied without a restart. None of them is an environment variable, and none can be changed by an API key or OAuth client: they need a signed-in administrator.</p>
 
@@ -137,6 +138,7 @@
     <tr><td>OIDC</td><td>All roles</td><td>Off: <em>OIDC / OpenID Connect → Enable OIDC login</em></td></tr>
     <tr><td>Self-service signup</td><td>New reporting users</td><td>Off: <em>Registration → Allow self-service signup</em></td></tr>
     <tr><td>Guest links</td><td>People without an account</td><td>Off: <em>Guest Access → Submissions → Guest submission</em></td></tr>
+    <tr><td>Connected apps (AI assistants)</td><td>All roles, for their own account</td><td>Off after an upgrade, on for a new install whose <code>BASE_URL</code> allows it: <em>AI assistants (MCP) → Let people connect AI assistants with their own account</em></td></tr>
     <tr><td>API keys and OAuth clients</td><td>Scripts and integrations</td><td>Keys: administrators, and staff for their own keys when allowed. OAuth clients: administrators</td></tr>
   </tbody>
 </table>
@@ -205,6 +207,7 @@
   <li><strong>Authenticator app</strong>: <em>Set up an authenticator app</em> shows a QR code and a text secret. Scan it, then enter the current six-digit code to confirm.</li>
   <li><strong>Passkey</strong>: name the key and click <em>Add a passkey</em>. The browser or the security key does the rest. A user can hold several passkeys and remove any of them.</li>
 </ul>
+<p>Turning on a person's <strong>first</strong> second factor ends their <a href="#auth-connected-apps">connected apps</a>, and the web app says so. A later factor keeps them.</p>
 
 <h3>Requiring a second factor</h3>
 <p><em>Require MFA for roles</em>, shown once MFA is enabled, makes a second factor mandatory for Admin, Staff or User accounts. A user in a required role with no factor is taken through authenticator setup at their next sign-in and cannot continue until it is done. With no role ticked, a second factor is optional.</p>
@@ -219,7 +222,7 @@
 <p>Five wrong codes in a row lock the account's code entry for 15 minutes.</p>
 
 <h3>Losing every factor</h3>
-<p>There are no recovery codes. A user who has lost their authenticator and every passkey is reset by an administrator: <em>Admin → People → Users → [user] → Reset MFA</em> clears the authenticator and every passkey and ends the user's sessions. They then sign in with their password and enrol again; if MFA is required for their role, they are asked to at that sign-in.</p>
+<p>There are no recovery codes. A user who has lost their authenticator and every passkey is reset by an administrator: <em>Admin → People → Users → [user] → Reset MFA</em> clears the authenticator and every passkey, and ends the user's sessions and <a href="#auth-connected-apps">connected apps</a>. They then sign in with their password and enrol again; if MFA is required for their role, they are asked to at that sign-in.</p>
 <p>An administrator with no other administrator to reset them recovers on the server. <code>docker compose exec app /app/server reset-factors &lt;email&gt;</code> clears their authenticator and passkeys. <code>docker compose exec app /app/server unlock &lt;email&gt;</code> does that and more, for an account that is also disabled, locked out of code entry, or without a usable password. See <a href="getting-started.html#locked-out">Locked out?</a> and <a href="admin-guide.html#admin-users">Admin Guide: Users</a>.</p>
 
 <h3 id="auth-must-change">After an unlock: choosing a new password</h3>
@@ -511,6 +514,47 @@
 <h3>Key naming conventions</h3>
 <p>Since the key value cannot be retrieved after creation, the name is your only way to identify a key later. Use names that describe the consumer: <code>pagerduty-webhook</code>, <code>ci-pipeline-prod</code>, <code>alex-cli-dev</code>. Include dates in names if you rotate keys on a schedule.</p>
 
+
+<h2 id="auth-connected-apps">Connected apps: AI assistants <span class="badge-new">New in 1.3.0</span></h2>
+
+<p>Any person, a requester included, can approve an AI assistant (Claude, ChatGPT, Cursor, VS Code, MCP Inspector, a script) in the browser. The assistant gets its <strong>own token</strong>: it lasts an hour, the app refreshes it, and it can be revoked. It acts as that person with exactly their access, on <a href="mcp.html#mcp-connections">MCP</a> only. Nothing is shared: no cookie, no API key. The person's side is on <a href="connect-ai-assistant.html">Connect an AI assistant</a>.</p>
+
+<table>
+  <thead><tr><th></th><th>API key</th><th>OAuth client</th><th>Connected app</th></tr></thead>
+  <tbody>
+    <tr><td>Who has one</td><td>Administrators, and staff when allowed. Copied by hand, shown once</td><td>Created by an administrator</td><td>Any person, for themselves, approved in the browser</td></tr>
+    <tr><td>Acts as</td><td>Its owner</td><td>A service user</td><td>The person who approved it</td></tr>
+    <tr><td>Lifetime</td><td>Up to the limit you set</td><td>Short-lived tokens</td><td>90 days; the token lasts 1 hour and is refreshed</td></tr>
+    <tr><td>Works on</td><td>REST and MCP</td><td>REST and MCP</td><td>MCP only</td></tr>
+  </tbody>
+</table>
+
+<h3>Turning it on</h3>
+<ul>
+  <li>The setting is <em>Admin → System → Authentication → AI assistants (MCP) → Let people connect AI assistants with their own account</em> (<code>mcp_connections_enabled</code>). Changing it asks you to confirm it is you.</li>
+  <li><strong>It is off after an upgrade from 1.2, and on for a new install</strong> whose <code>BASE_URL</code> is usable. Setup turns it on. The <a href="admin-guide.html#admin-updates">After upgrading wizard</a> asks about it too, with the box unticked.</li>
+  <li>Connections also need MCP itself to be on, the other switch in the same section.</li>
+  <li><strong><code>BASE_URL</code> must be <code>https</code></strong> (or <code>http</code> on a loopback host, for development) <strong>with no path</strong>. Otherwise the switch is disabled and says why. If it was already on when <code>BASE_URL</code> stopped being usable, a security warning says so.</li>
+  <li><strong>Behind a reverse proxy, set <code>TRUSTED_PROXIES</code>.</strong> Every OAuth limit is counted per client address. Without it every visitor is the proxy's address and shares one set of limits.</li>
+  <li><strong><code>/.well-known/</code> and <code>/oauth/</code> now belong to the help desk</strong>, whatever the setting says. A <code>security.txt</code> or other file you served from <code>/.well-known/</code> on this host must come from your reverse proxy.</li>
+</ul>
+
+<h3>Which apps may connect</h3>
+<p><em>Only allow apps that return to</em> (<code>mcp_connection_redirect_hosts</code>) lists where an app may send the person's browser back to after approval. Empty means any app. Anyone can register an app under any name, so the list is how you limit it to the assistants you trust. Each entry is one of:</p>
+<ul>
+  <li>a full callback address, matched exactly, such as <code>https://claude.ai/api/mcp/auth_callback</code>;</li>
+  <li>an address prefix ending in <code>/</code>;</li>
+  <li>a bare host such as <code>claude.ai</code>: any <code>https</code> page on that host, <strong>on any port</strong>;</li>
+  <li><code>localhost</code>: every loopback form.</li>
+</ul>
+<p>Prefer the app's full callback address: a page on an allowed host that leaks its own address could carry a code to someone who registered that path. At most 50 entries. It is a step-up setting too. <strong>A list that cannot be read fails closed</strong>: connecting is unavailable, never open.</p>
+
+<h3>Turning it off</h3>
+<p>Switching it off makes the OAuth endpoints answer <code>404</code> (revoking keeps working) and every connection token is refused on <code>/mcp</code>. <strong>The connections are kept</strong>, so switching it back on restores them until they expire. The page offers <em>Also disconnect all N connections?</em> at that moment. Yes ends them all.</p>
+
+<h3>What ends a connection</h3>
+<p>Each of these deletes every connection of the account and every approval not yet used, in the same step as the change: a role change (only when the role really changes), disable, delete, an administrator's password reset, MFA reset or passkey removal, <code>unlock</code> and <code>reset-factors</code> on the server, and the emailed <em>Forgot password</em> reset. A person's own <em>Change password</em> and <em>Sign out everywhere</em> can end them with their box, <em>Also disconnect connected apps</em>, ticked by default in the web app. The account's first second factor ends them too. <strong>Tightening the second-factor policy does not.</strong> Use <em>Disconnect all connections</em> for that. The full list is on <a href="connect-ai-assistant.html#ai-ends">What ends a connection</a>.</p>
+<p>Managing connections, the two new security warnings and the rate limits are in the <a href="admin-guide.html#admin-connected-apps">Admin Guide</a>.</p>
 
 <div style="display:flex; justify-content:space-between; margin-top:3rem; padding-top:2rem; border-top:1px solid var(--border);">
   <a href="getting-started.html" class="btn btn-outline">← Getting Started</a>

@@ -91,6 +91,7 @@
       <li><a href="#admin-webhooks">Webhooks</a></li>
       <li><a href="#admin-oauth-clients">OAuth Clients</a></li>
       <li><a href="#admin-api-keys">API Keys</a></li>
+      <li><a href="#admin-connected-apps">Connected Apps</a></li>
       <li><a href="#admin-updates">Updates &amp; Upgrade Wizard</a></li>
       <li><a href="#admin-server-warnings">Server Warnings</a></li>
       <li><a href="#admin-audit">Audit Log</a></li>
@@ -306,9 +307,10 @@ Facilities
 <ul>
   <li><strong>Edit profile</strong> — change display name, email address, and role. A new email address must be ASCII; an account that already has a non-ASCII address can still be renamed or have its role changed, because an edit that leaves the address alone does not check it again. Disabled accounts must be re-enabled before editing profile fields.</li>
   <li><strong>View account info</strong> — member since date, login type (Local / SSO / Local + SSO), and MFA enrollment status.</li>
-  <li><strong>Reset MFA</strong>, clears the user's authenticator and every passkey, and ends all of their sessions. The user signs in with their password and enrols again. Only shown when the user has a second factor, an authenticator or a passkey.</li>
+  <li><strong>Reset MFA</strong>, clears the user's authenticator and every passkey, and ends all of their sessions and connected apps. The user signs in with their password and enrols again. Only shown when the user has a second factor, an authenticator or a passkey.</li>
   <li><strong>Enable / Disable account</strong> — disabled accounts cannot log in. All tickets and history are preserved. Re-enable at any time.</li>
   <li><strong>Reset password</strong> — set a new password directly from the admin panel. Only shown for accounts that have a local password (not SSO-only accounts). The form has a checkbox, <em>Also revoke this person's API keys</em>, unticked by default; ticked, it deletes every key the account owns after the password is set and the sessions are ended, and the audit log records <code>api_keys_revoked</code> with the number of keys. It is a separate step from the reset: if the keys cannot be revoked after the password was reset, the page shows "The password was reset, but the API keys were NOT revoked" (<code>keys_not_revoked</code>), and if the sessions cannot be ended the answer is <code>sessions_not_ended</code>. A person changing or resetting their own password never touches their keys.</li>
+  <li><strong>Connected apps</strong>: the AI assistants this person has approved, with each app's name, where it returns, <em>Read only</em> or <em>Read and write</em>, last use and expiry, and the app's <code>software_id</code> and version when it gave them. <em>Disconnect</em> ends one and <em>Disconnect all</em> ends every one. <em>Show what this connection did</em> opens the <a href="#admin-audit">Audit Log</a> filtered to that connection. Deletes ask you to confirm it is you, and are audited. See <a href="#admin-connected-apps">Connected apps</a>.</li>
   <li><strong>Manage group membership</strong> — add the user to or remove them from any group.</li>
   <li><strong>Delete account</strong>, a soft delete. The account is kept but can no longer sign in, and its tickets and replies are preserved. The confirmation says they will show as a removed user. Requires a second confirmation click. Prefer disabling instead when there is any chance the account may need to be re-activated. A deleted account's address stays held until a new account takes it over (see <a href="#admin-users-create">Creating a user</a>). If the owner of a deleted SAML-created account signs in through SAML again, they get a new User account; the old row keeps its tickets and history.</li>
   <li>The last active administrator cannot be disabled, demoted or deleted. The request is refused with <code>400 bad_request</code>.</li>
@@ -1072,6 +1074,57 @@ function verifySignature(secret, body, header) {
   <li>Every key issued or revoked is written to the audit log (<code>api_key_issued</code>, <code>api_key_revoked</code>).</li>
 </ul>
 
+<h2 id="admin-connected-apps">Connected apps <span class="badge-new">New in 1.3.0</span></h2>
+
+<p>Any person can approve an AI assistant to work as them, on MCP only, with its own token. People do it from <em>Your account → Connected apps</em> (<a href="connect-ai-assistant.html">Connect an AI assistant</a>). This section is what you control. The how and why are in <a href="authentication.html#auth-connected-apps">Authentication: Connected apps</a>, and the protocol is in <a href="mcp.html#mcp-connections">MCP Server</a>.</p>
+
+<h3>Settings</h3>
+<p>Both are under <em>Admin → System → Authentication → AI assistants (MCP)</em>, and both ask you to confirm it is you when you save.</p>
+<table>
+  <thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><em>Let people connect AI assistants with their own account</em> (<code>mcp_connections_enabled</code>)</td><td>off after an upgrade; on for a new install</td><td>"People approve each assistant in the browser. The assistant acts as them, can only use MCP, and can be disconnected from their Account page. API keys are not involved." The switch is disabled, with the reason, while MCP is off or <code>BASE_URL</code> is not usable. Switching it off asks "Also disconnect all N connections?". Connections also need the MCP switch in the same section to be on.</td></tr>
+    <tr><td><em>Only allow apps that return to</em> (<code>mcp_connection_redirect_hosts</code>)</td><td>empty: any app</td><td>Where an app may send the person's browser after approval: full callback addresses, address prefixes ending in <code>/</code>, bare hosts and <code>localhost</code>. At most 50. The help suggests <code>https://claude.ai/api/mcp/auth_callback</code>, <code>https://claude.com/api/mcp/auth_callback</code>, <code>https://chatgpt.com/connector_platform_oauth_redirect</code> and <code>localhost</code>. A bare host admits every <code>https</code> page on it, on any port, so prefer the full callback address. A list that cannot be read fails closed: nobody can connect.</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><strong>A new install has it on</strong> when <code>BASE_URL</code> is usable, which includes the default <code>http://localhost:8080</code>. <strong>An upgraded install has it off</strong> until you turn it on, here or in the After upgrading wizard.</li>
+  <li>While it is off the OAuth endpoints answer <code>404</code> (revoking still works), tokens are refused on <code>/mcp</code>, and the connections are kept, so switching it back on restores them until they expire.</li>
+</ul>
+
+<h3>Connected apps across the help desk</h3>
+<p>Under <em>Admin → System → Authentication</em>, <em>Connected apps across the help desk</em> lists every connection, <strong>grouped by app</strong>, with the app's name, where it returns, how many connections it has and when it was last used. <strong>Disconnect everyone from this app</strong> ends every connection to that app at once. It asks you to confirm it is you, writes one audit entry for each connection, and is how you stop a malicious app that calls itself "Claude". The allow-list above then keeps it from coming back.</p>
+
+<h3>One person's connections</h3>
+<p><em>Admin → People → Users → [person] → Connected apps</em>: see <a href="#admin-users">User detail page</a>. Changing someone's account ends their connections, see below.</p>
+
+<h3>What ends connections</h3>
+<p>These end <strong>every</strong> connection of the account, and every approval not yet used, in the same step as the change: changing a person's role (only when it really changes), disabling or deleting them, resetting their password, resetting their MFA, removing one of their passkeys, <code>unlock</code> and <code>reset-factors</code> on the server, and the emailed <em>Forgot password</em> reset. Re-enabling an account restores nothing. <strong>Tightening the second-factor policy does not end connections.</strong> Switch connections off and answer yes to <em>Also disconnect all N connections?</em>, or use <em>Disconnect all connections</em> in the settings, when you want them all gone.</p>
+
+<h3>Behind a reverse proxy</h3>
+<ul>
+  <li><strong><code>BASE_URL</code> must be <code>https</code></strong> (or <code>http</code> on a loopback host) <strong>with no path</strong>. Every address the help desk gives out is built from it. A <code>BASE_URL</code> that changes makes existing tokens fail their audience check, and people connect again.</li>
+  <li><strong>Set <code>TRUSTED_PROXIES</code></strong> to your own proxies (addresses or CIDR ranges, comma separated). Registration, authorization, token and revocation limits, and the cap on pending approvals, are all counted per client address. Without it every visitor is the proxy's address, and the whole instance shares one set of limits.</li>
+  <li><strong><code>OAUTH_RATE_LIMIT_PER_MINUTE</code></strong> (default <code>600</code>, <code>0</code> turns it off, a negative value stops the server at start) is the most requests a minute that <code>POST /oauth/token</code> accepts from one client address. It is large because a hosted assistant refreshes every user's token from a few addresses. Raise it for a very large organisation.</li>
+  <li><strong>The proxy must pass <code>/.well-known/</code> and <code>/oauth/</code> to the help desk</strong> and must not strip or rewrite its response headers: sign-in discovery depends on the <code>WWW-Authenticate</code> header of a <code>401</code> from <code>/mcp</code>. A <code>security.txt</code> that was served from this host must now come from the proxy.</li>
+</ul>
+<table>
+  <thead><tr><th>Fixed limit</th><th>Value</th></tr></thead>
+  <tbody>
+    <tr><td>App registration</td><td>20 an hour for one address and app name, 200 an hour for one address</td></tr>
+    <tr><td>Authorization requests</td><td>60 a minute for one address</td></tr>
+    <tr><td>Revocation</td><td>600 a minute for one address</td></tr>
+    <tr><td>The approval page's requests</td><td>60 a minute for one address</td></tr>
+    <tr><td>Approvals waiting</td><td>10 for one address and app, 100 for one address</td></tr>
+    <tr><td>Connections</td><td>20 for one person</td></tr>
+    <tr><td>Apps that registered and were never approved</td><td>1,000. The oldest is removed to make room, so registration is never refused for it.</td></tr>
+  </tbody>
+</table>
+<p>An IPv6 address is counted as its /64. When connections are on at start, the server log says what the limits are keyed by.</p>
+
+<h3>Audit</h3>
+<p>Four entries record this: <code>connection_approved</code> and <code>connection_revoked</code> (with the app's name, where it returns and the scopes), <code>connections_revoked</code> (every connection of a person, with the reason, such as a password reset or a role change) and <code>all_connections_revoked</code> (<em>Disconnect all connections</em>). They are written in the same transaction as the change, and an entry that cannot be written undoes the change. What an assistant does shows <code>via</code> <code>mcp</code>, <code>credential_kind</code> <code>oauth_token</code> and the connection's id. No entry holds a token or a code. Registration and token refreshes are not recorded.</p>
+
 <h2 id="admin-updates">Updates and the After upgrading wizard</h2>
 
 <h3>Weekly check for new releases (off unless you choose it)</h3>
@@ -1084,11 +1137,12 @@ function verifySignature(secret, body, header) {
 </ul>
 
 <h3>The After upgrading wizard</h3>
-<p>On an install upgraded from an earlier release, the first administrator who signs in is taken once to a short <strong>After upgrading to 1.3.0</strong> wizard. Each step shows today's setting, says what changed in 1.3.0 and lets you change it, with <em>Back</em>, <em>Next</em> and <em>Skip</em>. Skip applies to the step you are on: it leaves that setting unchanged and moves on. The steps are:</p>
+<p>On an install upgraded from an earlier release, the first administrator who signs in is taken once to a short <strong>After upgrading to 1.3.0</strong> wizard. Each step shows today's setting, says what changed in 1.3.0 and lets you change it, with <em>Back</em>, <em>Next</em> and <em>Skip</em>. Skip applies to the step you are on: it leaves that setting unchanged and moves on. There are <strong>five steps, six while guest submission is on</strong>:</p>
 <ol>
   <li><strong>Weekly check for new releases</strong>, unticked.</li>
   <li><strong>Staff email notifications</strong>: the upgrade turned the four overrides off.</li>
   <li><strong>Staff API keys</strong>: whether staff may create their own, and the longest an API key may live.</li>
+  <li><strong>AI assistant connections</strong> (<code>mcp_connections_enabled</code>), unticked: "Off by default after an upgrade; people cannot connect assistants until you turn this on." Skip leaves it off. Saving asks you to confirm it is you. See <a href="#admin-connected-apps">Connected apps</a>.</li>
   <li><strong>Reset window for old passwords</strong>, with the number of accounts still on an old password hash and whether email is set up.</li>
   <li><strong>Guest file uploads</strong>, shown only while guest submission is on: 1.3.0 switched guest uploads off, and this step offers the setting, the size slider and the limits.</li>
 </ol>
@@ -1109,6 +1163,8 @@ function verifySignature(secret, body, header) {
   <li><strong>Hide</strong> removes one notice for your current session. It returns at your next sign-in, after your session expires, or when the problem gets worse (for example a changed scanner policy, more failed email, another exposed secret). When every notice is hidden the bar goes away. Nothing about hiding is sent to the server. The one exception to "returns at your next sign-in" is the blue new-release notice: its <em>Hide</em> is remembered in your browser until a newer release appears.</li>
   <li>The bar checks again when the window regains focus and when you open Details, so a fixed problem stops showing within seconds. Long commands in a notice wrap, so the bar fits a phone. Only administrators see it. The same information is available from <code>GET /api/v1/admin/security-warnings</code>.</li>
 </ul>
+
+<p>Two notices are about <a href="#admin-connected-apps">connected apps</a>. One says connections are switched on but <code>BASE_URL</code> is no longer <code>https</code> (or gained a path), so the OAuth endpoints answer as if connections were off (<code>mcp_connections_need_https</code>). The other says OAuth requests arrive from a private or loopback address while <code>TRUSTED_PROXIES</code> is empty and <code>BASE_URL</code> is not a loopback host, which is how a reverse proxy the server was not told about looks, so every OAuth limit counts the proxy and not the visitor (<code>trusted_proxies_unset</code>; it stays until the server restarts).</p>
 
 <p>The administrator's dashboard also has a <strong>health card</strong> at the top. It lists up to five things that need attention, each with a link to where it is fixed: a newer release is available; SLA tracking is on but its alerts are off (<em>Admin → System → Email → Notifications → SLA alerts</em>); the passkey requirement is suspended because passkeys are unavailable (<em>Admin → System → Authentication → Multi-factor authentication</em>); SAML is required for staff and users but is not working (<em>Admin → System → Authentication → SAML</em>); and the attachment scanner is unreachable while scanning is on (<em>Admin → System → File Attachments → Malware scanning</em>). With nothing to report it is one line, <em>No problems to report.</em> If it cannot load, it says so, with a <em>Retry</em> button, and does not say all is well. It has no Hide.</p>
 
