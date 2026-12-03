@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { disconnectAppEverywhere, listAllConnections } from '@/api/connections'
+import { disconnectAllConnections, disconnectAppEverywhere, listAllConnections } from '@/api/connections'
 import { extractError } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -35,6 +35,7 @@ export function ConnectedAppsOrgSection() {
     },
   })
   const [pending, setPending] = useState<AppGroup | null>(null)
+  const [confirmAll, setConfirmAll] = useState(false)
 
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? [], [list.data])
   const groups = useMemo(() => groupByApp(rows), [rows])
@@ -50,6 +51,14 @@ export function ConnectedAppsOrgSection() {
     },
   })
 
+  const endAll = useMutation({
+    mutationFn: () => disconnectAllConnections(),
+    onSuccess: () => {
+      setConfirmAll(false)
+      void qc.invalidateQueries({ queryKey: ORG_CONNECTIONS_KEY })
+    },
+  })
+
   return (
     <Section title="Connected apps across the help desk">
       <div className="space-y-3 px-5 py-4">
@@ -60,6 +69,20 @@ export function ConnectedAppsOrgSection() {
         {list.isLoading && <Spinner />}
         {list.isError && <p role="alert" className="text-sm text-danger-fg">{extractError(list.error)}</p>}
         {list.isSuccess && groups.length === 0 && <p className="text-sm text-fg-muted">No apps are connected.</p>}
+
+        {total > 0 && (
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="border-danger-border text-danger-fg hover:bg-danger-soft hover:text-danger-fg-strong"
+              onClick={() => setConfirmAll(true)}
+            >
+              Disconnect all connections
+            </Button>
+          </div>
+        )}
 
         {groups.length > 0 && (
           <ul className="divide-y rounded-md border">
@@ -145,6 +168,17 @@ export function ConnectedAppsOrgSection() {
         isPending={end.isPending}
         error={end.isError ? extractError(end.error) : undefined}
         onConfirm={() => { if (pending) end.mutate(pending) }}
+      />
+
+      <ConfirmDialog
+        open={confirmAll}
+        onOpenChange={(open) => { if (!open && !endAll.isPending) { setConfirmAll(false); endAll.reset() } }}
+        title="Disconnect all connections?"
+        description={`This ends all ${total} ${total === 1 ? 'connection' : 'connections'} of every app and every person, right away. Each person has to approve each app again to reconnect it. Each is recorded in the audit log with you as the actor.`}
+        confirmLabel="Disconnect all"
+        isPending={endAll.isPending}
+        error={endAll.isError ? extractError(endAll.error) : undefined}
+        onConfirm={() => endAll.mutate()}
       />
     </Section>
   )

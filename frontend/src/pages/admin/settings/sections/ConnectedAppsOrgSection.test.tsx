@@ -42,4 +42,33 @@ describe('ConnectedAppsOrgSection', () => {
     await screen.findByText('Claude')
     expect(screen.queryByRole('button', { name: /Disconnect everyone/ })).toBeNull()
   })
+
+  it('disconnects every connection of every app from one button, with no app named', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: [row], headers: { 'x-total-count': '1' } } as never)
+    const del = vi.spyOn(api, 'delete').mockResolvedValue({ data: { revoked: 1 } } as never)
+    renderWithQuery(<ConnectedAppsOrgSection />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Disconnect all connections' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/ends all 1 connection of every app/)).toBeTruthy()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect all' }))
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(1))
+    // The unscoped call: a missing ?client= is what the server reads as every app.
+    expect(del).toHaveBeenCalledWith('/admin/connections')
+  })
+
+  it('sends nothing when the dialog is cancelled', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: [row], headers: { 'x-total-count': '1' } } as never)
+    const del = vi.spyOn(api, 'delete').mockResolvedValue({ data: { revoked: 1 } } as never)
+    renderWithQuery(<ConnectedAppsOrgSection />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Disconnect all connections' }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(del).not.toHaveBeenCalled()
+  })
+
+  it('offers no disconnect-all button when nobody is connected', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: [], headers: { 'x-total-count': '0' } } as never)
+    renderWithQuery(<ConnectedAppsOrgSection />)
+    await screen.findByText('No apps are connected.')
+    expect(screen.queryByRole('button', { name: 'Disconnect all connections' })).toBeNull()
+  })
 })
