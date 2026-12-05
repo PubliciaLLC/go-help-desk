@@ -96,6 +96,10 @@
     <ul><li><a href="tickets.html">Working with Tickets</a></li></ul>
   </div>
   <div class="sidebar-group">
+    <div class="sidebar-group-label">AI assistants</div>
+    <ul><li><a href="connect-ai-assistant.html">Connect an AI Assistant</a></li></ul>
+  </div>
+  <div class="sidebar-group">
     <div class="sidebar-group-label">Integrations</div>
     <ul>
       <li><a href="api.html">REST API</a></li>
@@ -104,6 +108,7 @@
       <li><a href="#mcp-overview">Overview</a></li>
       <li><a href="#mcp-tools">Available Tools</a></li>
       <li><a href="#mcp-connect">Connecting Clients</a></li>
+      <li><a href="#mcp-connections">Your Own Token</a></li>
       <li><a href="#mcp-auth">Authentication</a></li>
       <li><a href="#mcp-limits">Size &amp; Sessions</a></li>
       <li><a href="#mcp-permissions">Permissions</a></li>
@@ -151,11 +156,11 @@
     <tr><td><code>list_categories</code></td><td>read</td><td>Any signed-in role</td><td><code>tickets:read</code></td></tr>
     <tr><td><code>list_ticket_fields</code></td><td>read</td><td>Any signed-in role</td><td><code>tickets:read</code></td></tr>
     <tr><td><code>list_statuses</code></td><td>read</td><td>Any signed-in role</td><td><code>tickets:read</code></td></tr>
-    <tr><td><code>create_ticket</code></td><td>write</td><td>Staff and Admin</td><td><code>tickets:write</code></td></tr>
-    <tr><td><code>add_reply</code></td><td>write</td><td>Staff and Admin</td><td><code>tickets:write</code></td></tr>
+    <tr><td><code>create_ticket</code></td><td>write</td><td>Any signed-in role, a requester on their own tickets</td><td><code>tickets:write</code></td></tr>
+    <tr><td><code>add_reply</code></td><td>write</td><td>Any signed-in role, a requester on their own tickets</td><td><code>tickets:write</code></td></tr>
     <tr><td><code>assign_ticket</code></td><td>write</td><td>Staff and Admin</td><td><code>tickets:write</code></td></tr>
     <tr><td><code>update_ticket_status</code></td><td>write</td><td>Staff and Admin</td><td><code>tickets:write</code></td></tr>
-    <tr><td><code>create_follow_up</code></td><td>write</td><td>Staff and Admin</td><td><code>tickets:write</code></td></tr>
+    <tr><td><code>create_follow_up</code></td><td>write</td><td>Any signed-in role, a requester on their own tickets</td><td><code>tickets:write</code></td></tr>
   </tbody>
 </table>
 
@@ -405,6 +410,76 @@ mcpServers:
 <p>Any MCP client that supports the SSE transport and custom request headers works. Give it the <code>/mcp/sse</code> URL and the <code>Authorization</code> header. A client that supports the Streamable HTTP transport can use <code>/mcp</code> instead.</p>
 
 
+<h2 id="mcp-connections">Connecting with your own token <span class="badge-new">New in 1.3.0</span></h2>
+
+<p>Any person, a requester included, can sign an assistant in themselves, without a shared cookie or an API key. The person approves the assistant in the browser, and the assistant gets its own token. The token acts as that person with exactly their access, can be revoked at any time, and works on <code>/mcp</code> only. The person's side of this is on <a href="connect-ai-assistant.html">Connect an AI assistant</a>. The administrator's is in the <a href="admin-guide.html#admin-connected-apps">Admin Guide</a>.</p>
+
+<p>The help desk is its own authorization server: OAuth 2.1 authorization code with PKCE, with Dynamic Client Registration. Every address below is built from <code>BASE_URL</code>, never from the <code>Host</code> header. A client that follows the standard discovery steps starts from <code>&lt;BASE_URL&gt;/mcp</code> and finds the rest.</p>
+
+<h3>Discovery</h3>
+<p>While connections are on, every <code>401</code> from an MCP path carries a challenge that points at the metadata for that path:</p>
+<pre><code>WWW-Authenticate: Bearer resource_metadata="https://help.example.com/.well-known/oauth-protected-resource/mcp", scope="tickets:read tickets:write"</code></pre>
+<p>When the request carried a connection token that was refused, the header also says <code>error="invalid_token"</code>. There is no challenge on a <code>200</code> or a <code>403</code>, while connections are off, or while MCP is off (the answer is then the plain <code>404</code> every caller gets). A proxy that strips or rewrites response headers breaks this discovery.</p>
+
+<table>
+  <thead><tr><th>Address</th><th>Method</th><th>What it is</th></tr></thead>
+  <tbody>
+    <tr><td><code>/.well-known/oauth-protected-resource</code> (and <code>…/mcp</code>, <code>…/mcp/</code>, <code>…/mcp/sse</code>)</td><td>GET</td><td>Protected resource metadata (RFC 9728): which authorization server to use and which scopes exist.</td></tr>
+    <tr><td><code>/.well-known/oauth-authorization-server</code></td><td>GET</td><td>Authorization server metadata (RFC 8414): the addresses below, <code>code_challenge_methods_supported: ["S256"]</code>, and <code>authorization_response_iss_parameter_supported: true</code>.</td></tr>
+    <tr><td><code>/oauth/register</code></td><td>POST</td><td>Dynamic client registration (RFC 7591), public clients only. The body must be <code>application/json</code>. The answer is <code>201</code> with a <code>client_id</code> and no secret.</td></tr>
+    <tr><td><code>/oauth/authorize</code></td><td>GET</td><td>The person's browser. It ends at the approval page, <code>/connect</code>.</td></tr>
+    <tr><td><code>/oauth/token</code></td><td>POST</td><td>Exchange the code for tokens, or refresh. The body is <code>application/x-www-form-urlencoded</code>.</td></tr>
+    <tr><td><code>/oauth/revoke</code></td><td>POST</td><td>Revoke a token (RFC 7009). It answers <code>200</code> with an empty body.</td></tr>
+  </tbody>
+</table>
+<p>None of these reads the session cookie, and none is under <code>/api/v1</code>. <code>/.well-known/</code> and <code>/oauth/</code> now belong to the help desk whatever the setting says. The endpoints are listed in the <a href="api-reference.html">API Reference</a> under <em>MCP connections</em>.</p>
+
+<h3>What the flow requires</h3>
+<ul>
+  <li><strong>PKCE with <code>S256</code> is required.</strong> A request without <code>code_challenge</code>, or with another method (<code>plain</code> included), is refused.</li>
+  <li><strong>Public clients only.</strong> No client secret is ever issued. A registration that asks for one gets <code>token_endpoint_auth_method: "none"</code> back, and a <code>client_secret</code> sent to the token endpoint is ignored.</li>
+  <li><strong>Redirect addresses</strong> are <code>https</code>, or <code>http</code> on <code>localhost</code>, <code>127.0.0.1</code> or <code>[::1]</code> on any port. Private-use schemes such as <code>cursor://…</code> are refused, and so is the help desk's own host. An administrator can limit them further.</li>
+  <li><strong>Scopes</strong> are <code>tickets:read</code> and <code>tickets:write</code>. Write implies read. Strings that are not help desk scopes at all, such as <code>openid</code> and <code>offline_access</code>, are ignored. A help desk scope outside those two, such as <code>settings:write</code>, is <code>invalid_scope</code>. With none left, both are asked for. The person can grant less than the app asked for.</li>
+  <li><strong>Not supported:</strong> client ID metadata documents, confidential clients, <code>client_credentials</code> at this endpoint (that grant stays at <code>POST /api/v1/auth/oauth/token</code>), the implicit and password grants, and OpenID Connect.</li>
+  <li><strong>Errors</strong> from these endpoints use the OAuth shape, <code>{"error": "invalid_grant", "error_description": "…"}</code>, with <code>Cache-Control: no-store</code>.</li>
+  <li><strong>Browser-based clients</strong> may call the discovery, registration, token and revocation endpoints from their own origin: they answer <code>Access-Control-Allow-Origin: *</code> and never allow credentials. <code>/mcp</code> grants none, and still refuses a foreign <code>Origin</code>.</li>
+</ul>
+
+<h3>Tokens</h3>
+<table>
+  <thead><tr><th>What</th><th>Form</th><th>Lasts</th></tr></thead>
+  <tbody>
+    <tr><td>Authorization code</td><td>random, single use</td><td>60 seconds</td></tr>
+    <tr><td>Access token</td><td><code>ghd_at_…</code></td><td>1 hour, and never past the connection's end</td></tr>
+    <tr><td>Refresh token</td><td><code>ghd_rt_…</code></td><td>30 days from issue, replaced each time it is used</td></tr>
+    <tr><td>Connection</td><td>one person's approval of one app</td><td>90 days from approval, then the person approves again</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>Tokens are stored hashed. The prefixes let secret scanners recognise a leaked one.</li>
+  <li><strong>A code used twice</strong> is <code>invalid_grant</code> and deletes the connection it made.</li>
+  <li><strong>A refresh token used again</strong> after it was replaced is <code>invalid_grant</code>. Inside 10 seconds of the replacement, the connection stays (apps that refresh from two windows race). After 10 seconds, the whole connection is deleted.</li>
+  <li>Send the access token as <code>Authorization: Bearer ghd_at_…</code>. The scheme is matched case-sensitively.</li>
+  <li><code>POST /oauth/token</code> is limited per client address by <code>OAUTH_RATE_LIMIT_PER_MINUTE</code> (default 600). Registration, authorization and revocation have fixed limits. Behind a reverse proxy this needs <code>TRUSTED_PROXIES</code>, see the <a href="admin-guide.html#admin-connected-apps">Admin Guide</a>.</li>
+</ul>
+
+<h3>The token works on <code>/mcp</code> only</h3>
+<ul>
+  <li><strong>Every <code>/api/v1</code> route answers a connection token <code>401</code></strong>, and a session cookie sent beside it is ignored. A connection token does not reach the consent routes either.</li>
+  <li>The token is accepted on <code>/mcp</code> and the routes under it, and nowhere else. A session cookie never authenticates <code>/oauth/*</code>.</li>
+  <li>API keys stay for staff and administrators only. OAuth client-credentials clients are unchanged.</li>
+  <li>A refused token is the same <code>401</code> as no credential at all. If the help desk cannot look the token up, the answer is <code>500</code>, not <code>401</code>.</li>
+</ul>
+
+<h3>What a connection can do</h3>
+<ul>
+  <li><strong>A connection is its owner's role now</strong>, read on every request, and cut to the scopes they ticked. It is never more than the owner could do in a browser.</li>
+  <li>A requester's connection has nine tools: <code>get_ticket</code>, <code>list_tickets</code>, <code>list_attachments</code>, <code>list_categories</code>, <code>list_statuses</code> and <code>list_ticket_fields</code> with <code>tickets:read</code>, and with <code>tickets:write</code> also <code>create_ticket</code>, <code>add_reply</code> and <code>create_follow_up</code>, on their own tickets. Staff and administrators have eleven, six of them with <code>tickets:read</code> alone. A tool outside the token's scopes is left out of the tool list and refused if called.</li>
+  <li>The connection ends when its owner's role changes, or the account is disabled or deleted, or one of the other changes on <a href="connect-ai-assistant.html#ai-ends">What ends a connection</a> happens. The token is then refused <code>401</code>. A stream the connection had already opened stays open but does nothing, because every message posted to it is checked again.</li>
+  <li><strong>Limits.</strong> A connection spends its owner's machine request budget, shared with their API keys, so twenty connections are not twenty budgets. At most five <code>/mcp/sse</code> streams are open per connection. A person holds at most 20 connections.</li>
+  <li><strong>Audit.</strong> Entries written through a connection have <code>via</code> <code>mcp</code>, <code>credential_kind</code> <code>oauth_token</code> and <code>credential_id</code> set to the connection's id, which stays the same across refreshes. The Audit Log filters on it.</li>
+</ul>
+
 <h2 id="mcp-auth">Authentication</h2>
 
 <div class="callout callout-warn">
@@ -416,7 +491,8 @@ mcpServers:
 <ul>
   <li><strong>API key</strong>: <code>Authorization: ApiKey &lt;token&gt;</code>. The token is <code>GHD_</code> followed by 64 hex characters, shown once when the key is created (by an administrator, or by a staff member for their own key when that is allowed), under <em>Admin → Integrations → API Keys</em> or <em>Account → API keys</em>.</li>
   <li><strong>OAuth2 access token</strong>: get one from <code>POST /api/v1/auth/oauth/token</code> with client credentials, and send it as <code>Authorization: Bearer &lt;token&gt;</code>.</li>
-  <li><strong>Session cookie</strong>: works, but is only useful from a browser.</li>
+  <li><strong>Connection token</strong>: <code>Authorization: Bearer ghd_at_…</code>. A person approves an assistant in the browser and the assistant gets its own token. It works on MCP only. See <a href="#mcp-connections">Connecting with your own token</a>.</li>
+  <li><strong>Session cookie</strong>: works, but is only useful from a browser. Never copy a session cookie into a tool: it is your whole web session, with no name and no scope, and you can end it only by signing out (<em>Sign out everywhere</em> ends all of your sessions). A connection has its own token and is separate from your session: an app never needs your session. Use a connection token instead.</li>
 </ul>
 
 <p>A request with no valid credential gets <code>401</code>. A signed-in session that has not passed its second factor gets <code>403</code>, so MCP cannot be used to skip an MFA challenge. API keys and OAuth tokens do not go through MFA.</p>
@@ -438,9 +514,10 @@ mcpServers:
 <p><strong>Every signed-in role can connect.</strong> What a caller may then do is decided per tool:</p>
 <ul>
   <li><strong>Reads</strong> are filtered by the same visibility rule as the REST API. A reporting user sees only their own tickets and never internal notes. Staff see what their ticket visibility allows, which is every ticket unless <em>Limit staff to their group scope</em> is on. Administrators see everything.</li>
-  <li><strong>Writes</strong> need a Staff or Admin account. A reporting user who calls one gets a tool error saying so.</li>
+  <li><strong>Writes</strong> follow the same rules as the REST API. <code>create_ticket</code>, <code>add_reply</code> and <code>create_follow_up</code> are open to every signed-in role, and a requester is held to the requester rules: only their own tickets, no internal notes, and no filing a ticket for someone else. <code>assign_ticket</code> and <code>update_ticket_status</code> need a Staff or Admin account, and a requester's tool list does not show them: a call to one is refused.</li>
   <li><strong>Machine credentials</strong> also need the scope in the table above. An API key or OAuth client without it gets a tool error naming the missing scope.</li>
-  <li><strong>An OAuth client acts as its service user.</strong> A client holding <code>tickets:write</code> can use the write tools as that user, and what it does is recorded under the client's name. The service user is staff unless an administrator changed it to the user role, and a user-role account cannot write. An API key acts as the administrator who created it.</li>
+  <li><strong>A connection acts as the person who approved it,</strong> at their role now and within the scopes they ticked. See <a href="#mcp-connections">Connecting with your own token</a>.</li>
+  <li><strong>An OAuth client acts as its service user.</strong> A client holding <code>tickets:write</code> can use the write tools as that user, and what it does is recorded under the client's name. The service user is staff unless an administrator set it to the user role. A user-role service user is a requester's integration: it can use the three write tools that are open to every role, on its own tickets only, and never <code>assign_ticket</code> or <code>update_ticket_status</code>. An API key acts as the staff member or administrator who owns it, at that person's role, and never as more. A requester cannot own a key.</li>
 </ul>
 
 <p>A ticket the caller may not see is reported exactly as one that does not exist, so the tools cannot be used to find out which tracking numbers are real.</p>
