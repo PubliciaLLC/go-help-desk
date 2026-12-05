@@ -110,12 +110,20 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # Everything in the backend that is not internal/server. Build, vet and the
+  # unit pass run here, as before. The race run covers the other packages; the
+  # internal/server suite moved to the `server` jobs below, so this job no
+  # longer waits for it. The gate at the end of this block keeps the original
+  # check name.
   backend:
-    name: Backend (build, vet, test)
+    name: Backend packages except internal/server
     runs-on: ubuntu-latest
     # Only the build output, deliberately not frontend-lint-test — see the
     # note at the top of this file.
     needs: frontend-build
+    # Above the 20 m integration limit plus its dump and upload. The worst backend
+    # wall time in the programme notes is 33 min, before internal/server was split off.
+    timeout-minutes: 45
 
     # No `services:` block. The test database comes from
     # docker/docker-compose.test.yml, the same file developers run locally, so
@@ -172,17 +180,167 @@ jobs:
         # suite passes with no database configured.
         run: go test ./...
 
+      - name: Shard script self-test
+        # The script that splits internal/server across the `server` jobs is
+        # tested against a fixture list, including the cases where it must
+        # refuse a dropped or duplicated test.
+        run: scripts/ci/server-shards-test.sh
+
+      - name: Failure-output step self-test
+        # The jq program in the "Show output of failing tests" steps is run
+        # against recorded test streams, so a change to it is checked here.
+        run: scripts/ci/show-failures-test.sh
+
       - name: Start test database
         run: docker compose -f docker/docker-compose.test.yml up -d --wait
 
-      - name: Integration tests (Postgres)
+      - name: Integration tests, packages except internal/server (Postgres)
         working-directory: backend
         env:
           TEST_DATABASE_URL: postgres://helpdesk:helpdesk@127.0.0.1:5433/helpdesk_test?sslmode=disable
-        # -timeout 20m: go test's own limit is 10 minutes a package, and with the
-        # parity matrix (H-b) internal/server alone ran 555 s under -race on a
-        # loaded 10-core machine; a 4-vCPU runner is slower still.
-        run: go test -race -timeout 20m ./...
+        # -timeout 20m: go test's own limit is 10 minutes a package. The race
+        # run is -json, so every test's result and time land in test.json,
+        # which is uploaded below whether or not the step passed.
+        run: |
+          set -euo pipefail
+          pkgs="$(go list ./... | grep -v '/internal/server$')"
+          go test -race -timeout 20m -json $pkgs > test.json
+
+      - name: Show output of failing tests
+        if: failure()
+        working-directory: backend
+        # Names the failed tests and prints their output and the build output,
+        # so the log says what failed; the full stream stays in the artifact.
+        run: |
+          [ -f test.json ] || exit 0
+          jq -Rrs '
+            [split("\n")[] | fromjson?] as $ev
+            | (reduce ($ev[] | select(.Test and (.Action == "pass" or .Action == "skip"))) as $e ({}; .["\($e.Package) \($e.Test)"] = true)) as $ok
+            | ([$ev[] | select(.Action == "fail" and (.Test | not)) | .Package] | unique) as $badpkg
+            | ([$ev[] | select(.Action == "run" and (.Package as $p | $badpkg | index($p)) and ($ok["\(.Package) \(.Test)"] | not)) | .Test] | unique) as $failed
+            | "Failed or unfinished tests: \($failed | join(", "))",
+              ($ev[] | select(.Output and (.Package as $p | $badpkg | index($p)) and ((.Test | not) or ($ok["\(.Package) \(.Test)"] | not))) | .Output | rtrimstr("\n")),
+              ($ev[] | select(.Action == "build-output") | .Output | rtrimstr("\n"))
+          ' test.json
+
+      - name: Upload test results (JSON)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-test-json-backend
+          path: backend/test.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  # internal/server is about 2,400 top-level tests. Under -race it took 425 to
+  # 1,015 s on one runner, against a 20 m limit, so it is split three ways by
+  # scripts/ci/server-shards.sh: the parity matrix on its own, and the rest in
+  # two halves. Each leg is its own runner with its own Postgres, which matters:
+  # shards that share one database deadlock on the seed inserts (SQLSTATE
+  # 40P01). Every leg starts with `check`, so a test that the split would lose
+  # fails the job before any test runs.
+  server:
+    name: Backend server tests (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    needs: frontend-build
+    timeout-minutes: 35
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [parity, a, b]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Fetch frontend dist for //go:embed
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: backend/internal/ui/dist
+
+      - name: Download modules
+        working-directory: backend
+        run: go mod download
+
+      - name: Check that the three shards cover every test
+        run: scripts/ci/server-shards.sh check
+
+      - name: Start test database
+        run: docker compose -f docker/docker-compose.test.yml up -d --wait
+
+      - name: Integration tests, shard ${{ matrix.shard }} (Postgres)
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://helpdesk:helpdesk@127.0.0.1:5433/helpdesk_test?sslmode=disable
+          SHARD: ${{ matrix.shard }}
+        # -timeout 20m: the per-package limit this job has always used.
+        run: |
+          set -euo pipefail
+          run_re="$(../scripts/ci/server-shards.sh regex "$SHARD")"
+          go test -race -timeout 20m -json -run "$run_re" ./internal/server/ > test.json
+
+      - name: Show output of failing tests
+        if: failure()
+        working-directory: backend
+        # Names the failed tests and prints their output and the build output,
+        # so the log says what failed; the full stream stays in the artifact.
+        run: |
+          [ -f test.json ] || exit 0
+          jq -Rrs '
+            [split("\n")[] | fromjson?] as $ev
+            | (reduce ($ev[] | select(.Test and (.Action == "pass" or .Action == "skip"))) as $e ({}; .["\($e.Package) \($e.Test)"] = true)) as $ok
+            | ([$ev[] | select(.Action == "fail" and (.Test | not)) | .Package] | unique) as $badpkg
+            | ([$ev[] | select(.Action == "run" and (.Package as $p | $badpkg | index($p)) and ($ok["\(.Package) \(.Test)"] | not)) | .Test] | unique) as $failed
+            | "Failed or unfinished tests: \($failed | join(", "))",
+              ($ev[] | select(.Output and (.Package as $p | $badpkg | index($p)) and ((.Test | not) or ($ok["\(.Package) \(.Test)"] | not))) | .Output | rtrimstr("\n")),
+              ($ev[] | select(.Action == "build-output") | .Output | rtrimstr("\n"))
+          ' test.json
+
+      - name: Upload test results (JSON)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-test-json-server-${{ matrix.shard }}
+          path: backend/test.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  # Advisory. Reruns every package without -race for a coverage summary, and
+  # the output is thrown away. It used to run inside the backend job and added
+  # 6 to 10 minutes to it; now it runs alongside and nothing waits for it.
+  coverage:
+    name: Coverage report (advisory)
+    runs-on: ubuntu-latest
+    needs: frontend-build
+    continue-on-error: true
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Fetch frontend dist for //go:embed
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: backend/internal/ui/dist
+
+      - name: Download modules
+        working-directory: backend
+        run: go mod download
+
+      - name: Start test database
+        run: docker compose -f docker/docker-compose.test.yml up -d --wait
 
       - name: Coverage report
         working-directory: backend
@@ -191,7 +349,7 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://helpdesk:helpdesk@127.0.0.1:5433/helpdesk_test?sslmode=disable
         run: |
-          if go test -timeout 20m -coverprofile=coverage.out ./... >/dev/null 2>&1 && [ -f coverage.out ]; then
+          if go test -timeout 20m -json -coverprofile=coverage.out ./... > test.json 2>/dev/null && [ -f coverage.out ]; then
             {
               echo "### Backend coverage (total and least-covered packages)"
               echo ""
@@ -204,6 +362,42 @@ jobs:
           else
             echo "Coverage profile unavailable; skipping report." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Upload test results (JSON)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-test-json-coverage
+          path: backend/test.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  # The check that branch protection may name: 'Backend (build, vet, test)'.
+  # It keeps that name and passes only when every job it stands for succeeded.
+  # `if: always()` is what makes it report a failure instead of being skipped
+  # when one of them fails. Coverage is not in the list: it is advisory.
+  backend-gate:
+    name: Backend (build, vet, test)
+    runs-on: ubuntu-latest
+    needs: [frontend-build, backend, server]
+    if: always()
+    timeout-minutes: 5
+
+    steps:
+      - name: Require every backend job to succeed
+        env:
+          FRONTEND_BUILD: ${{ needs.frontend-build.result }}
+          BACKEND: ${{ needs.backend.result }}
+          SERVER: ${{ needs.server.result }}
+        run: |
+          status=0
+          for pair in "frontend-build=$FRONTEND_BUILD" "backend=$BACKEND" "server=$SERVER"; do
+            if [ "${pair#*=}" != success ]; then
+              echo "::error::job ${pair%%=*} finished '${pair#*=}', not 'success'"
+              status=1
+            fi
+          done
+          exit "$status"
 
   formatting:
     name: gofmt (changed files)

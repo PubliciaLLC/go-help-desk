@@ -1,0 +1,6 @@
+{"ImportPath":"example.test/failures/builderr [example.test/failures/builderr.test]","Action":"build-output","Output":"# example.test/failures/builderr [example.test/failures/builderr.test]\n"}
+{"ImportPath":"example.test/failures/builderr [example.test/failures/builderr.test]","Action":"build-output","Output":"builderr/builderr_test.go:7:2: undefined: undefinedSymbolXYZ\n"}
+{"ImportPath":"example.test/failures/builderr [example.test/failures/builderr.test]","Action":"build-fail"}
+{"Time":"2026-12-05T10:52:10.400089-06:00","Action":"start","Package":"example.test/failures/builderr"}
+{"Time":"2026-12-05T10:52:10.400142-06:00","Action":"output","Package":"example.test/failures/builderr","Output":"FAIL\texample.test/failures/builderr [build failed]\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:10.400155-06:00","Action":"fail","Package":"example.test/failures/builderr","Elapsed":0,"FailedBuild":"example.test/failures/builderr [example.test/failures/builderr.test]"}
