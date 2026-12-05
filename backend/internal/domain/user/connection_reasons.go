@@ -15,4 +15,7 @@ const (
 	ConnReasonOwnerPassword = "owner_password"
 	// ConnReasonPasskeyRemoved is an administrator removing another person's passkey.
 	ConnReasonPasskeyRemoved = "passkey_removed_by_admin"
+	// ConnReasonOwnerFactorChange is the owner's own "Also disconnect connected
+	// apps" box on a change to their factors (adding, replacing or removing one).
+	ConnReasonOwnerFactorChange = "owner_factor_change"
 )

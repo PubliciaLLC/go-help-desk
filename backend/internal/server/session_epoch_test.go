@@ -67,9 +67,10 @@ func requireDeadSession(t *testing.T, h *harness, s *session) {
 
 // Every route that re-mints the signed-in session with no new credential:
 // the request was authenticated before the recovery and its handler mints
-// after it. The handler cannot know; the session it mints carries the epoch of
-// the one it replaced, and is dead on arrival.
-func TestEpoch_ASessionReMintedByARequestInFlightAcrossARecoveryIsDead(t *testing.T) {
+// after it. The recovery ended the session's own row, so the re-mint finds
+// nothing to replace and refuses (401 session_ended) instead of minting a
+// row that is dead on arrival, and that a held request could revive.
+func TestEpoch_ASessionReMintedByARequestInFlightAcrossARecoveryIsRefused(t *testing.T) {
 	cases := []struct {
 		name, method, path string
 		body               any
@@ -94,11 +95,20 @@ func TestEpoch_ASessionReMintedByARequestInFlightAcrossARecoveryIsDead(t *testin
 
 			h.srv.AfterSessionLoadForTest(recoverStaff(t, h))
 			res, body := s.send(t, tc.method, tc.path, tc.body)
-			require.Less(t, res.StatusCode, 300, "the handler finished as usual: %s", body)
-
-			requireDeadSession(t, h, s)
+			require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the re-mint revived an ended session: %s", body)
+			require.Equal(t, "session_ended", errCodeOf(t, body))
+			requireNoSessionRows(t, h)
 		})
 	}
+}
+
+// requireNoSessionRows: the account holds no session row at all, so nothing was
+// minted by a request whose own session the change had ended.
+func requireNoSessionRows(t *testing.T, h *harness) {
+	t.Helper()
+	var n int
+	require.NoError(t, h.tx.QueryRowContext(context.Background(), `SELECT count(*) FROM sessions WHERE user_id = $1`, h.staffID).Scan(&n))
+	require.Zero(t, n, "a session row was minted for an ended session")
 }
 
 // signInRacing swaps in a user service whose account reads run hook right
@@ -107,6 +117,8 @@ func TestEpoch_ASessionReMintedByARequestInFlightAcrossARecoveryIsDead(t *testin
 type racingUsers struct {
 	user.Store
 	afterEmailRead func()
+	beforeClaim    func()
+	beforeGetByID  func()
 	afterClear     func()
 }
 
@@ -117,6 +129,27 @@ func (r *racingUsers) GetByEmail(ctx context.Context, email string) (user.User, 
 		fn()
 	}
 	return u, err
+}
+
+// ClaimMFAAttempt is the first thing a confirm does to the account, before
+// its factor write: a hook here lands the recovery in the gap the write's own
+// epoch check guards.
+func (r *racingUsers) ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (int, *time.Time, error) {
+	if fn := r.beforeClaim; fn != nil {
+		r.beforeClaim = nil
+		fn()
+	}
+	return r.Store.ClaimMFAAttempt(ctx, id, maxAttempts, lockFor)
+}
+
+// GetByID is read first by the confirm's re-check (alreadyProtected), after the
+// session was loaded: a hook here is the owner's factor landing in that gap.
+func (r *racingUsers) GetByID(ctx context.Context, id uuid.UUID) (user.User, error) {
+	if fn := r.beforeGetByID; fn != nil {
+		r.beforeGetByID = nil
+		fn()
+	}
+	return r.Store.GetByID(ctx, id)
 }
 
 func (r *racingUsers) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
@@ -191,6 +224,29 @@ func TestEpoch_AnOwnPasswordChangeInFlightAcrossAResetChangesNothing(t *testing.
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "and the attacker's session is gone")
 }
 
+// A recovery that lands after the first factor is written and before the
+// caller is handed its new session: the factor stands (it committed first),
+// and the caller, whose own row the recovery ended, is refused at the re-mint
+// (401 session_ended) rather than given a session that is dead on arrival.
+func TestEpoch_AFirstSecondFactorRecoveredBeforeTheRemintIsRefused(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+	s := h.sessionFor(t, h.staffID, user.RoleStaff)
+	res, body := s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	var staged map[string]string
+	require.NoError(t, json.Unmarshal(body, &staged))
+	code, err := totp.GenerateCode(staged["secret"], time.Now())
+	require.NoError(t, err)
+
+	h.racingUsers(&racingUsers{afterClear: recoverStaff(t, h)})
+	res, body = s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm", map[string]any{"code": code})
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "a dead session was handed back: %s", body)
+	require.Equal(t, "session_ended", errCodeOf(t, body))
+	requireNoSessionRows(t, h)
+}
+
 // The first second factor ends every session and connection and hands its
 // caller a new session under the epoch that produced. From a request that was
 // in flight across a recovery, the caller's session is already ended: 401, and
@@ -209,7 +265,7 @@ func TestEpoch_AFirstSecondFactorFromAnEndedSessionIsRefused(t *testing.T) {
 
 	var access string
 	var recovered int64
-	h.racingUsers(&racingUsers{afterClear: func() {
+	h.racingUsers(&racingUsers{beforeClaim: func() {
 		recoverStaff(t, h)()
 		recovered = h.epochOf(t, h.staffID)
 		access = mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read").Access
@@ -217,6 +273,8 @@ func TestEpoch_AFirstSecondFactorFromAnEndedSessionIsRefused(t *testing.T) {
 	res, body = s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm", map[string]any{"code": code})
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "body: %s", body)
 	require.Equal(t, "session_ended", errCodeOf(t, body))
+	on, _ := h.staffTOTP(t)
+	require.False(t, on, "the recovery landed before the write: the first factor was refused and nothing written")
 
 	require.True(t, h.accessWorks(t, access), "the connection approved after the recovery is the owner's: nothing ended it")
 	require.Equal(t, recovered, h.epochOf(t, h.staffID), "nothing was ended a second time")
@@ -224,16 +282,16 @@ func TestEpoch_AFirstSecondFactorFromAnEndedSessionIsRefused(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
 }
 
-// Sign out everywhere WITHOUT the box: it ends every
-// session, so it moves the epoch too. A session re-minted by a request in
-// flight across it (a passkey sign-in step needs no fresh proof) is dead and
-// approves nothing. With the box it always did.
-func TestEpoch_ASessionReMintedAcrossAPlainSignOutEverywhereIsDead(t *testing.T) {
+// Sign out everywhere WITHOUT the box: it ends every session, so it moves the
+// epoch too. A request in flight across it (a passkey sign-in step needs no
+// fresh proof) finds its own row gone at the re-mint and is refused, rather
+// than minting a session that is dead on arrival.
+func TestEpoch_ASessionReMintedAcrossAPlainSignOutEverywhereIsRefused(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	mfaOptionalForStaff(t, h)
 	require.NoError(t, h.passkeyStore.Create(context.Background(), passkeyFor(h.staffID, "key-"+uuid.NewString())))
-	owner := h.sessionFor(t, h.staffID, user.RoleStaff)
+	owner := verifiedSession(t, h, h.staffID, user.RoleStaff)
 	attacker := h.sessionFor(t, h.staffID, user.RoleStaff)
 	before := h.epochOf(t, h.staffID)
 
@@ -242,8 +300,36 @@ func TestEpoch_ASessionReMintedAcrossAPlainSignOutEverywhereIsDead(t *testing.T)
 		require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 	})
 	res, body := attacker.send(t, http.MethodPost, "/api/v1/auth/local/passkey/start", nil)
-	require.Less(t, res.StatusCode, 300, "the handler finished as usual: %s", body)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the re-mint revived an ended session: %s", body)
+	require.Equal(t, "session_ended", errCodeOf(t, body))
 
 	require.Equal(t, before+1, h.epochOf(t, h.staffID), "a plain sign-out everywhere moves the epoch")
-	requireDeadSession(t, h, attacker)
+	requireNoSessionRows(t, h)
+}
+
+// A passkey removal from a session that its owner ended while the request was
+// in flight (here, a sign-out everywhere that landed after the request was
+// authenticated) is refused at the store, under the account's lock: 401
+// session_ended, and both keys stay.
+func TestEpoch_APasskeyRemovalFromAnEndedSessionIsRefused(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+	ctx := context.Background()
+	for _, k := range []string{"key-a", "key-b"} {
+		require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(h.staffID, k)))
+	}
+	creds, err := h.passkeyStore.ListByUser(ctx, h.staffID)
+	require.NoError(t, err)
+	require.Len(t, creds, 2)
+	s := verifiedSession(t, h, h.staffID, user.RoleStaff)
+
+	h.srv.AfterSessionLoadForTest(func() {
+		_, err := h.tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1`, h.staffID)
+		require.NoError(t, err)
+	})
+	res, body := s.send(t, http.MethodDelete, "/api/v1/me/passkeys/"+creds[0].ID.String(), nil)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "an ended session removed a passkey: %s", body)
+	require.Equal(t, "session_ended", errCodeOf(t, body))
+	require.Equal(t, int64(2), passkeysOnAccount(t, h))
 }

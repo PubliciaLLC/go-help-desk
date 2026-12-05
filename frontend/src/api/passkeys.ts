@@ -1,5 +1,6 @@
 import { api } from './client'
 import { seg } from './seg'
+import type { PasskeyAddResult, PasskeyRemoveResult } from './types'
 
 /**
  * One registered authenticator, as GET /me/passkeys returns it.
@@ -120,7 +121,7 @@ export async function listPasskeys(): Promise<Passkey[]> {
  * it from: the request body is the attestation, which the WebAuthn library
  * parses whole and would reject with an extra field in it.
  */
-export async function addPasskey(name: string): Promise<void> {
+export async function addPasskey(name: string, opts: { disconnectApps?: boolean } = {}): Promise<PasskeyAddResult> {
   const start = await api.post<CreationOptionsJSON>('/me/passkeys/register/start')
   const { challenge, user, excludeCredentials, ...rest } = start.data.publicKey
   const options: PublicKeyCredentialCreationOptions = {
@@ -137,7 +138,10 @@ export async function addPasskey(name: string): Promise<void> {
   if (!cred) throw new Error('no passkey was created')
   const res = cred.response as AuthenticatorAttestationResponse
 
-  await api.post(`/me/passkeys/register/finish?name=${encodeURIComponent(name)}`, {
+  // The box is sent only when ticked. Never a sessions flag: adding a factor
+  // ends no session, and the server answers 400 to one.
+  const apps = opts.disconnectApps ? '&disconnect_apps=true' : ''
+  const done = await api.post<PasskeyAddResult>(`/me/passkeys/register/finish?name=${encodeURIComponent(name)}${apps}`, {
     id: cred.id,
     rawId: bytesToB64url(cred.rawId),
     type: cred.type,
@@ -150,10 +154,24 @@ export async function addPasskey(name: string): Promise<void> {
       transports: typeof res.getTransports === 'function' ? res.getTransports() : [],
     },
   })
+  return done.data
 }
 
-export async function removePasskey(id: string): Promise<void> {
-  await api.delete(`/me/passkeys/${seg(id)}`)
+/**
+ * Removes one of the account's own passkeys. The two boxes are sent only when
+ * ticked. The answer says what ended, whether this session was left needing a
+ * factor (`caller_restricted`), and whether it owes a new one (the enrolment flags).
+ */
+export async function removePasskey(
+  id: string,
+  opts: { disconnectOtherSessions?: boolean; disconnectApps?: boolean } = {},
+): Promise<PasskeyRemoveResult> {
+  const q = new URLSearchParams()
+  if (opts.disconnectOtherSessions) q.set('disconnect_other_sessions', 'true')
+  if (opts.disconnectApps) q.set('disconnect_apps', 'true')
+  const query = q.toString()
+  const res = await api.delete<PasskeyRemoveResult>(`/me/passkeys/${seg(id)}${query ? `?${query}` : ''}`)
+  return res.data
 }
 
 // ── Signing in with one ───────────────────────────────────────────────────────

@@ -474,7 +474,7 @@ func TestProvedAt_SSOPendingEnrolment(t *testing.T) {
 		// Registering the key finishes the sign-in and does not refresh the proof:
 		// the window is measured from the sign-in, not from the enrolment.
 		reg, body := registerKey(t, s)
-		require.Equal(t, http.StatusNoContent, reg.StatusCode, "body: %s", body)
+		require.Equal(t, http.StatusOK, reg.StatusCode, "body: %s", body)
 		keepLastCookies(s)
 		in := sessionFrom(t, h, s.jar)
 		require.True(t, in.MFAPassed)

@@ -29,9 +29,9 @@ type racingStore struct {
 	beforeWrite func()
 }
 
-func (r racingStore) CreateFromSession(ctx context.Context, c webauthn.Credential, epoch int64, firstOnly bool) error {
+func (r racingStore) CreateFromSession(ctx context.Context, c webauthn.Credential, epoch int64, callerSession string, firstOnly bool) (int, error) {
 	r.beforeWrite()
-	return r.Store.CreateFromSession(ctx, c, epoch, firstOnly)
+	return r.Store.CreateFromSession(ctx, c, epoch, callerSession, firstOnly)
 }
 
 // registerKey runs register/start and register/finish with a fresh software key.
@@ -57,7 +57,7 @@ func TestPasskeyRegister_FirstFactorOnAnUnprotectedAccountIsWritten(t *testing.T
 	mfaOptionalForStaff(t, h)
 
 	res, body := registerKey(t, staffPasswordLogin(t, h))
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	n, err := h.passkeyStore.CountForUser(context.Background(), h.staffID)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
@@ -96,5 +96,5 @@ func TestPasskeyRegister_ASessionThatProvedAFactorMayAddAnother(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
 	res, body = registerKey(t, s)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 }

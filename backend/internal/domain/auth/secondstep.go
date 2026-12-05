@@ -75,6 +75,9 @@ func SecondStep(f SignInFacts) Owed {
 		// An identity provider's sign-in counts as having passed MFA.
 		return Owed{}
 	}
+	// Deprecated: World B (commit 2) removes this branch. A holder is then asked
+	// for the factor whatever the setting says; until then, with the setting
+	// off, a sign-in owes nothing.
 	if !f.MFAOn {
 		return Owed{}
 	}

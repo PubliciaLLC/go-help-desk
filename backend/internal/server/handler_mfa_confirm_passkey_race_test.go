@@ -32,9 +32,15 @@ func TestMFA_ConfirmReChecksAgainstAPasskeyRegisteredAfterStaging(t *testing.T) 
 	var staged map[string]string
 	require.NoError(t, json.Unmarshal(body, &staged))
 
-	// The owner then registers a passkey. Written straight to the account so no
-	// session is ended, which is what would otherwise refuse the attacker first.
-	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(h.staffID, "owners-key")))
+	// The owner then registers a passkey, in the gap after the attacker's
+	// session was loaded (while the account still had no factor, so the gate
+	// let it through) and before the confirm's re-check reads the account. The
+	// passkey is written straight to the store so no session is ended. Were it
+	// written before the request, the gate would refuse the session first
+	// (mfa_cleanup_required) and the re-check would not be reached.
+	h.racingUsers(&racingUsers{beforeGetByID: func() {
+		require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(h.staffID, "owners-key")))
+	}})
 
 	code, err := totp.GenerateCode(staged["secret"], time.Now())
 	require.NoError(t, err)

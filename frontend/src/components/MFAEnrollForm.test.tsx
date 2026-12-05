@@ -43,7 +43,7 @@ describe('the enrolment form', () => {
   })
 
   it('confirms the code, then calls onEnrolled', async () => {
-    vi.mocked(enrollMFAConfirm).mockResolvedValue(undefined)
+    vi.mocked(enrollMFAConfirm).mockResolvedValue({ replaced: false, sessions_ended: 0, caller_restricted: false })
     const onEnrolled = vi.fn().mockResolvedValue(undefined)
     const user = userEvent.setup()
     renderWithQuery(<MFAEnrollForm onEnrolled={onEnrolled} />)

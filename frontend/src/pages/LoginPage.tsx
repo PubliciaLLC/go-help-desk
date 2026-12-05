@@ -14,6 +14,7 @@ import { signInWithPasskey, wasCancelled } from '@/api/passkeys'
 import { MFAEnrollForm } from '@/components/MFAEnrollForm'
 import { PasskeyEnrollForm } from '@/components/PasskeyEnrollForm'
 import { peekReturnTo, takeReturnTo } from '@/lib/returnTo'
+import { ENROL_NOW_LINE } from '@/lib/factorChangeCopy'
 
 type Step = 'credentials' | 'verify' | 'enroll' | 'passkey' | 'passkey-enroll' | 'newpassword'
 
@@ -51,16 +52,20 @@ const SSO_ERRORS = new Map<string, string>([
 const REAUTH_ERRORS = new Set(['reauth_not_proved', 'reauth_wrong_account'])
 const SSO_ERROR_FALLBACK = 'Single sign-on did not finish. Please try again, or ask an administrator.'
 
-// The step the server wants shown after a single sign-on that still owes a
-// passkey (#616): /login?sso_step=<code>. Like the error codes this is a key
-// into an allowlist and never text, and an unknown value is ignored. It only
-// chooses which screen to show; the server enforces the step whatever it says.
-// `thenPasskeyEnrol` is true when an authenticator code comes first and a key
-// is registered after it.
-const SSO_STEPS = new Map<string, { step: Step; thenPasskeyEnrol: boolean }>([
+// A pending session's next step, named in the address: /login?sso_step=<code>.
+// Single sign-on that still owes a passkey (#616) uses the first three; a
+// session that removed its last factor and owes a new one (S1, section 4.6)
+// uses the last two. Like the error codes this is a key into an allowlist and
+// never text, and an unknown value is ignored. It only chooses which screen to
+// show; the server enforces the step whatever it says. `thenPasskeyEnrol` is
+// true when an authenticator code comes first and a key is registered after
+// it. `enrolNow` puts ENROL_NOW_LINE above the enrolment form.
+const SSO_STEPS = new Map<string, { step: Step; thenPasskeyEnrol: boolean; enrolNow?: boolean }>([
   ['passkey', { step: 'passkey', thenPasskeyEnrol: false }],
   ['passkey_enroll', { step: 'passkey-enroll', thenPasskeyEnrol: false }],
   ['verify_then_passkey_enroll', { step: 'verify', thenPasskeyEnrol: true }],
+  ['enrol_now', { step: 'enroll', thenPasskeyEnrol: false, enrolNow: true }],
+  ['enrol_now_passkey', { step: 'passkey-enroll', thenPasskeyEnrol: false, enrolNow: true }],
 ])
 
 function ssoStep(search: string) {
@@ -480,6 +485,9 @@ export function LoginPage() {
             </div>
           )}
 
+          {sso?.enrolNow && (step === 'enroll' || step === 'passkey-enroll') && (
+            <p className="mb-4 text-sm text-fg-muted">{ENROL_NOW_LINE}</p>
+          )}
           {step === 'enroll' && <MFAEnrollForm onEnrolled={completeLogin} />}
 
           {step === 'passkey-enroll' && <PasskeyEnrollForm onEnrolled={completeLogin} />}

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
@@ -117,7 +118,7 @@ func TestLogin_PasskeyRequiredRole_TOTPOnlyVerifiesThenRegistersAKey(t *testing.
 	// Registering the key passes MFA and clears the debt.
 	res, body = registerKey(t, s)
 	keepLastCookies(s)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	requireSignedIn(t, s)
 	_, done, ok := storedSession(t, s)
 	require.True(t, ok)
@@ -167,7 +168,7 @@ func TestLogin_PasskeyRequiredRole_NoFactorRegistersAKeyAndTOTPDoesNotPass(t *te
 
 	res, body := registerKey(t, s)
 	keepLastCookies(s)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	requireSignedIn(t, s)
 }
 
@@ -298,7 +299,7 @@ func TestChangePassword_CarriesPasskeyOwed(t *testing.T) {
 
 	res, body = registerKey(t, s)
 	keepLastCookies(s)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	requireSignedIn(t, s)
 }
 
@@ -313,7 +314,7 @@ func TestSoleAdministrator_PasskeyRequiredWithNoFactorCanSelfRecover(t *testing.
 	require.Equal(t, loginAnswer{PasskeyEnrollmentNeeded: true}, got)
 	res, body := registerKey(t, s)
 	keepLastCookies(s)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	res, body = s.send(t, http.MethodGet, "/api/v1/admin/settings", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 }
@@ -347,7 +348,7 @@ func TestVerifyEmail_PasskeyRequiredUserRole(t *testing.T) {
 	requireMFARefused(t, s)
 	res, body = registerKey(t, s)
 	keepLastCookies(s)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	requireSignedIn(t, s)
 }
 
@@ -439,7 +440,7 @@ func TestPatchSettings_PasskeyRequiredRoles_RefusesSelfLockout(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyPasskeyRequiredRoles, raw))
 			}
-			s := loggedInAdmin(t, h)
+			s := verifiedSession(t, h, h.adminID, user.RoleAdmin)
 
 			res, body := s.send(t, http.MethodPatch, "/api/v1/admin/settings",
 				map[string]any{"passkey_required_roles": tc.send})

@@ -280,7 +280,7 @@ func TestMFA_ConfirmingCompletesTheRotation(t *testing.T) {
 	require.NoError(t, err)
 	res, body = s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm",
 		map[string]any{"code": newCode})
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
 	after, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
@@ -337,7 +337,7 @@ func TestMFA_ConfirmCannotOverwriteAFactorAddedDuringEnrollment(t *testing.T) {
 	require.NoError(t, err)
 	res, body = victim.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm",
 		map[string]any{"code": victimCode})
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
 	// The attacker now confirms with the secret staged before the account
 	// had any factor. Without a re-check at confirm time, this silently
@@ -346,12 +346,11 @@ func TestMFA_ConfirmCannotOverwriteAFactorAddedDuringEnrollment(t *testing.T) {
 	require.NoError(t, err)
 	res, body = attacker.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm",
 		map[string]any{"code": attackerCode})
-	// 401, not 403: since #333 the victim's confirm ends every other session,
-	// so the attacker's is gone before the confirm-time re-check is reached.
-	// That re-check is pinned on its own by
-	// TestMFA_ConfirmReChecksEvenWhenTheSessionSurvives.
-	require.Equal(t, http.StatusUnauthorized, res.StatusCode,
-		"the attacker's session should have ended when the victim enrolled; got body %s", body)
+	// 401: the victim's first factor ends every session that did not prove a
+	// factor the account holds, and the attacker's half-signed-in session is one
+	// of them. Nothing is written either way; the confirm-time re-check still
+	// refuses a session that survives (TestMFA_ConfirmReChecksEvenWhenTheSessionSurvives).
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "body: %s", body)
 
 	// The victim's secret must still be the one in the database, and still
 	// work for signing in.

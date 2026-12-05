@@ -94,7 +94,7 @@ describe('the verification page', () => {
   it('finishes signing in with a fresh read of the account after enrolment', async () => {
     vi.mocked(verifyEmail).mockResolvedValue({ user: { id: 'u1' }, mfa_enrollment_needed: true } as never)
     vi.mocked(enrollMFAStart).mockResolvedValue({ secret: 'SECRET', qr_url: '', qr_data_url: 'data:,' })
-    vi.mocked(enrollMFAConfirm).mockResolvedValue(undefined)
+    vi.mocked(enrollMFAConfirm).mockResolvedValue({ replaced: false, sessions_ended: 0, caller_restricted: false })
     vi.mocked(getMe).mockResolvedValue({ id: 'u1', mfa_enabled: true } as never)
     const user = userEvent.setup()
     renderWithQuery(<VerifyEmailPage />)
@@ -121,7 +121,7 @@ describe('the verification page', () => {
   it('goes to enrolment when the account must enrol, and to the dashboard only after', async () => {
     vi.mocked(verifyEmail).mockResolvedValue({ user: { id: 'u1' }, mfa_enrollment_needed: true } as never)
     vi.mocked(enrollMFAStart).mockResolvedValue({ secret: 'SECRET', qr_url: '', qr_data_url: 'data:,' })
-    vi.mocked(enrollMFAConfirm).mockResolvedValue(undefined)
+    vi.mocked(enrollMFAConfirm).mockResolvedValue({ replaced: false, sessions_ended: 0, caller_restricted: false })
     vi.mocked(getMe).mockResolvedValue({ id: 'u1' } as never)
     const user = userEvent.setup()
     renderWithQuery(<VerifyEmailPage />)

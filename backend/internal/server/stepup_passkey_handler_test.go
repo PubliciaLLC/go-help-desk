@@ -34,7 +34,7 @@ func TestProvedAt_PasskeyRegisterHandlerNeverRefreshesIt(t *testing.T) {
 	s, aged := h.agedSessionFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})
 
 	res, body := registerKey(t, s)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	keepLastCookies(s)
 	sd := sessionFrom(t, h, s.jar)
 	require.True(t, sd.FactorVerified, "the key was registered")

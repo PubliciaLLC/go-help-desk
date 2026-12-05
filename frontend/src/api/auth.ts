@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { User } from './types'
+import type { EnrollConfirmResult, User } from './types'
 
 export interface LoginResponse {
   user: User
@@ -59,8 +59,18 @@ export async function enrollMFAStart(): Promise<{ secret: string; qr_url: string
   return res.data
 }
 
-export async function enrollMFAConfirm(code: string): Promise<void> {
-  await api.post('/me/mfa/enroll/confirm', { code })
+// The two boxes of a factor change (S1). Each is sent only when ticked, so a
+// caller that asks for neither sends the body it always did.
+export async function enrollMFAConfirm(
+  code: string,
+  opts: { disconnectOtherSessions?: boolean; disconnectApps?: boolean } = {},
+): Promise<EnrollConfirmResult> {
+  const res = await api.post<EnrollConfirmResult>('/me/mfa/enroll/confirm', {
+    code,
+    ...(opts.disconnectOtherSessions ? { disconnect_other_sessions: true } : {}),
+    ...(opts.disconnectApps ? { disconnect_apps: true } : {}),
+  })
+  return res.data
 }
 
 export interface SignupStatus {

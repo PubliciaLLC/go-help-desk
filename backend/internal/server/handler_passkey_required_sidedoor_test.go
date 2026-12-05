@@ -81,7 +81,7 @@ func TestPasskeyRequired_NoKey_TOTPStillOpensRegistration(t *testing.T) {
 		map[string]any{"code": totpCodeFor(t, h, h.staffID)})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 	res, body = registerKey(t, s)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 }
 
 // An IdP that asserted MFA but not a passkey sets FactorVerified at once; a
@@ -178,7 +178,7 @@ func TestPasskeyRequired_MustChangePassword_TOTPHolderCanFinishSignIn(t *testing
 
 	res, body = registerKey(t, s)
 	keepLastCookies(s)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	requireSignedIn(t, s)
 }
 

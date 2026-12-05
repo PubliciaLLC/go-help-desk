@@ -224,6 +224,7 @@ var routePolicy = map[string]routeRule{
 	"PATCH /api/v1/me/password":                                                                {class: classSession},
 	"POST /api/v1/me/reauth":                                                                   {class: classSession},
 	"POST /api/v1/me/sessions/revoke":                                                          {class: classSession},
+	"POST /api/v1/me/sessions/end-unverified":                                                  {class: classSession},
 	"GET /api/v1/reports/kpi":                                                                  {class: classMachine, keyScopes: []string{"tickets:read"}, oauthScopes: []string{"tickets:read"}},
 	"POST /api/v1/setup":                                                                       {class: classPublic},
 	"GET /api/v1/setup/status":                                                                 {class: classPublic},

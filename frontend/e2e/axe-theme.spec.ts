@@ -66,7 +66,7 @@ interface Case {
   name: string
   url: string
   /** Who is signed in; the account's theme is set to the one under test. Absent: signed out. */
-  me?: typeof ME_STAFF
+  me?: typeof ME_STAFF & { mfa_cleanup_required?: boolean; reauth_methods?: string[] }
   setup: (page: Page) => Promise<void>
   /** Something that is only on screen once the page has its data. */
   ready: (page: Page) => Promise<void>
@@ -74,6 +74,8 @@ interface Case {
 
 const main = (page: Page) => page.locator('main h1, main h2').first()
 const heading = (name: string | RegExp) => (page: Page) => expect(page.getByRole('heading', { name }).first()).toBeVisible()
+
+const RESTRICTED_ME = { ...ME_STAFF, mfa_cleanup_required: true, reauth_methods: ['password', 'totp'] }
 
 const CASES: Case[] = [
   { name: 'login', url: '/login', setup: signedOut, ready: heading(/Sign in/) },
@@ -92,6 +94,14 @@ const CASES: Case[] = [
   { name: 'ticket detail', me: ME_STAFF, url: `/tickets/${TICKET_DETAIL.id}`, setup: (p) => mockApi(p, { me: ME_STAFF }), ready: (p) => expect(p.getByText(TICKET_DETAIL.subject).first()).toBeVisible() },
   { name: 'new ticket', me: ME_STAFF, url: '/tickets/new', setup: (p) => mockApi(p, { me: ME_STAFF }), ready: (p) => expect(p.locator('main h1').first()).toBeVisible() },
   { name: 'reports', me: ME_ADMIN, url: '/reports', setup: (p) => mockApi(p, { me: ME_ADMIN }), ready: (p) => expect(p.getByRole('region', { name: 'Workload' })).toBeVisible() },
+  // S1: the one page a restricted session sees, outside the app shell.
+  {
+    name: 'mfa cleanup',
+    me: RESTRICTED_ME,
+    url: '/mfa-cleanup',
+    setup: (p) => mockApi(p, { me: RESTRICTED_ME }),
+    ready: heading('Two-step sign-in has changed for this account'),
+  },
   { name: 'your account', me: ME_STAFF, url: '/account', setup: (p) => mockApi(p, { me: ME_STAFF }), ready: heading('Appearance') },
   { name: 'admin: general settings', me: ME_ADMIN, url: '/admin/settings/general', setup: (p) => mockAdminApi(p, { short: true }), ready: (p) => expect(main(p)).toBeVisible() },
   { name: 'admin: branding', me: ME_ADMIN, url: '/admin/settings/branding', setup: (p) => mockAdminApi(p, { short: true }), ready: (p) => expect(main(p)).toBeVisible() },

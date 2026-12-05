@@ -768,6 +768,15 @@ WITH upd AS (
 )
 SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
 
+-- name: BumpSessionEpoch :one
+-- Moves the account's security epoch on, and nothing else. Used by a factor
+-- change that signs out the owner's other sessions: the caller's own session is
+-- kept and re-minted by the handler under the epoch returned here, the others
+-- are deleted by id (DeleteSessionsByID) under the same lock.
+UPDATE users SET session_epoch = session_epoch + 1
+WHERE users.id = $1
+RETURNING session_epoch;
+
 -- name: LockUserForConnectionEnd :exec
 -- First statement of a change that ends an account's MCP connections without
 -- updating the account's row (RemoveUserPasskey): the same lock as an approval
@@ -988,3 +997,13 @@ WHERE deleted_at IS NULL AND NOT disabled AND NOT service_account AND role <> 'a
   AND CASE WHEN password_hash ~ '^\$2[abxy]\$[0-9]{2}\$'
            THEN substring(password_hash FROM 5 FOR 2)::int < $1::int
            ELSE false END;
+
+-- name: CountFactorHoldersByRole :many
+-- Accounts that hold a second factor, an authenticator app or a passkey, by
+-- role: the count the settings page shows. Deleted, disabled and service
+-- accounts are not counted. An administrator is counted, unlike the old-hash
+-- count above: this is a number to show, not a reset to wait for.
+SELECT role, count(*) AS holders FROM users u
+WHERE u.deleted_at IS NULL AND NOT u.disabled AND NOT u.service_account
+  AND (u.mfa_enabled OR EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id))
+GROUP BY role;

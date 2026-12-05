@@ -300,11 +300,15 @@ func (s *Service) newUser(in CreateUserInput) (User, error) {
 
 // PasswordProof is what the account holder proved before changing their own
 // password: the stored hash the current password was checked against, and the
-// security epoch of the session the change is made from. The change is written
-// only while the account still has both.
+// security epoch and id of the session the change is made from. The change is
+// written only while the account still has both, and that session is still live.
 type PasswordProof struct {
 	VerifiedHash string
 	SessionEpoch int64
+	// CallerSession is the id of the session the change is made from. The
+	// change is refused unless that row still exists, is not restricted, and
+	// is the account's, checked under the account's lock.
+	CallerSession string
 }
 
 var (
@@ -712,6 +716,10 @@ var (
 // ConfirmMFAEnrollmentWith validates a code against a secret the caller staged
 // and, only on success, makes that secret the user's.
 //
+// Deprecated: no production caller. The owner's confirm goes through
+// ConfirmMFAEnrollmentChange, which this wraps with no session and no boxes.
+// Kept for the service tests. Remove in a separate commit.
+//
 // The secret arrives from the caller's session rather than the user row,
 // because writing an unconfirmed secret to the row destroys the authenticator
 // the user is still using.
@@ -729,25 +737,35 @@ var (
 // while the account still has it: ErrSessionStale, nothing written, when a
 // recovery of the account landed while the request was in flight.
 func (s *Service) ConfirmMFAEnrollmentWith(ctx context.Context, userID uuid.UUID, pendingSecret, code string, allowReplace bool, epoch int64) error {
+	_, err := s.ConfirmMFAEnrollmentChange(ctx, userID, pendingSecret, code, allowReplace, epoch, "", FactorChangeEnds{})
+	return err
+}
+
+// ConfirmMFAEnrollmentChange is ConfirmMFAEnrollmentWith for the owner's own
+// change: callerSession is the asking session's id and ends the two boxes. The
+// sessions the change ends or restricts are decided by the store, under the
+// account's lock (see userstore.SetSessionMFA). The result says what it did.
+func (s *Service) ConfirmMFAEnrollmentChange(ctx context.Context, userID uuid.UUID, pendingSecret, code string, allowReplace bool,
+	epoch int64, callerSession string, ends FactorChangeEnds) (FactorChangeResult, error) {
 	if pendingSecret == "" {
-		return ErrMFANotStarted
+		return FactorChangeResult{}, ErrMFANotStarted
 	}
 	if !totp.Validate(code, pendingSecret) {
-		return ErrMFAInvalidCode
+		return FactorChangeResult{}, ErrMFAInvalidCode
 	}
 	if _, err := s.store.GetByID(ctx, userID); err != nil {
-		return err
+		return FactorChangeResult{}, err
 	}
 	// Only the secret and the flag: the same reason as SetPassword. This read
 	// the row, validated a code, and wrote everything back.
-	adopted, err := s.store.SetSessionMFA(ctx, userID, pendingSecret, epoch, allowReplace)
+	adopted, res, err := s.store.SetSessionMFA(ctx, userID, pendingSecret, epoch, allowReplace, callerSession, ends)
 	if err != nil {
-		return err
+		return FactorChangeResult{}, err
 	}
 	if !adopted {
-		return ErrMFAAlreadyEnrolled
+		return FactorChangeResult{}, ErrMFAAlreadyEnrolled
 	}
-	return nil
+	return res, nil
 }
 
 // GenerateMFASecret mints a secret and its otpauth URL WITHOUT persisting
@@ -837,18 +855,29 @@ func (s *Service) ConfirmMFAEnrollment(ctx context.Context, userID uuid.UUID, co
 }
 
 // VerifyMFACode checks that the TOTP code is valid for the user.
+//
+// Deprecated: no production caller; the sign-in path uses VerifyMFACodeSecret,
+// which also returns the secret the code was checked against. Remove in a
+// separate commit.
 func (s *Service) VerifyMFACode(ctx context.Context, userID uuid.UUID, code string) error {
+	_, err := s.VerifyMFACodeSecret(ctx, userID, code)
+	return err
+}
+
+// VerifyMFACodeSecret is VerifyMFACode, and returns the secret the code was
+// checked against, so the caller can record which factor the code proved.
+func (s *Service) VerifyMFACodeSecret(ctx context.Context, userID uuid.UUID, code string) (string, error) {
 	u, err := s.store.GetByID(ctx, userID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !u.MFAEnabled {
-		return fmt.Errorf("MFA is not enabled")
+		return "", fmt.Errorf("MFA is not enabled")
 	}
 	if !totp.Validate(code, u.MFASecret) {
-		return fmt.Errorf("invalid TOTP code")
+		return "", fmt.Errorf("invalid TOTP code")
 	}
-	return nil
+	return u.MFASecret, nil
 }
 
 // Federated-login refusals. They are sentinels so that the HTTP boundary can
@@ -1329,6 +1358,16 @@ func (s *Service) AccountsOnOldPasswordHash(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// FactorHoldersByRole is how many accounts hold an authenticator app or a
+// passkey, by role (see Store.FactorHoldersByRole).
+func (s *Service) FactorHoldersByRole(ctx context.Context) (map[Role]int, error) {
+	m, err := s.store.FactorHoldersByRole(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("counting factor holders: %w", err)
+	}
+	return m, nil
+}
+
 // HasUsers returns true when at least one user record exists, in the sense
 // that decides whether first-run setup is still open.
 //
@@ -1524,7 +1563,7 @@ func (s *Service) ResetMFA(ctx context.Context, id uuid.UUID, actorID *uuid.UUID
 // is the route's rule (D2), not this method's.
 func (s *Service) AdminRemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, actorID *uuid.UUID) error {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.store.RemovePasskey(ctx, userID, passkeyID, "", true, actorID); err != nil {
+	if err := s.store.RemovePasskey(ctx, userID, passkeyID, actorID); err != nil {
 		return err
 	}
 	s.writeAuditEntry(ctx, audit.Entry{
@@ -1540,31 +1579,26 @@ func (s *Service) AdminRemovePasskey(ctx context.Context, userID, passkeyID uuid
 	return nil
 }
 
-// RemoveOwnPasskey removes one of the caller's own passkeys, ends their OTHER
-// sessions (keepSessionID is the one they removed it from, which stays), and
-// records it with the user as the actor (#615). It returns
-// webauthn.ErrNotFound for a credential that is not theirs.
-//
-// The sessions end in the same statement as the delete: the key may be the one
-// somebody else is signed in with, and a failure between the two must not leave
-// it gone and their session alive. The audit entry is best effort and detached,
-// as AdminRemovePasskey's is. The label is never written, only the id.
-func (s *Service) RemoveOwnPasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string) error {
+// RemoveOwnPasskey removes one of the caller's own passkeys, deciding under the
+// account's lock which sessions and connections go with it (see
+// userstore.RemoveOwnPasskey for the rules and the refusals). callerSession and
+// epoch are the asking session's. The audit entry is written by the store, in
+// the same transaction. It returns webauthn.ErrNotFound for a credential that is
+// not theirs, ErrSessionStale for a session that has ended, and
+// ErrLastPasskeyRequired for a refused removal.
+func (s *Service) RemoveOwnPasskey(ctx context.Context, userID, passkeyID uuid.UUID, callerSession string, epoch int64,
+	roleRequiresMFA, roleRequiresPasskey bool, ends FactorChangeEnds) (FactorChangeResult, error) {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.store.RemovePasskey(ctx, userID, passkeyID, keepSessionID, false, nil); err != nil {
-		return err
-	}
-	s.writeAuditEntry(ctx, audit.Entry{
-		ActorID:    &userID,
-		EntityType: "user",
-		EntityID:   userID,
-		Action:     "passkey_removed",
-		After: map[string]any{
-			"passkey_id":       passkeyID.String(),
-			"sessions_revoked": true,
-		},
-	})
-	return nil
+	return s.store.RemoveOwnPasskey(ctx, userID, passkeyID, callerSession, epoch, roleRequiresMFA, roleRequiresPasskey, ends)
+}
+
+// EndRestrictedSessions ends every session of the account that is restricted
+// now, the caller's included when it is (userstore.EndRestrictedSessions for the
+// rules). apps disconnects the connections in the same transaction.
+// ErrNoSecondFactor when the account holds no factor.
+func (s *Service) EndRestrictedSessions(ctx context.Context, userID uuid.UUID, callerSession string, apps bool) (EndUnverifiedResult, error) {
+	ctx = context.WithoutCancel(ctx)
+	return s.store.EndRestrictedSessions(ctx, userID, callerSession, apps)
 }
 
 // RecordPasskeyCloneSuspected writes the audit entry for a passkey sign-in

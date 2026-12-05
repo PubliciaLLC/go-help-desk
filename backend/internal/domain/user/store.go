@@ -63,6 +63,9 @@ type Store interface {
 	// password when the grace period ends: enabled, not an administrator, not
 	// a service account, with a bcrypt hash made below cost.
 	CountBelowCost(ctx context.Context, cost int) (int, error)
+	// FactorHoldersByRole counts the accounts that hold an authenticator app or
+	// a passkey, by role, with every role present.
+	FactorHoldersByRole(ctx context.Context) (map[Role]int, error)
 	// SetMFA writes the TOTP columns as given, with no condition. Not for a
 	// session's write: that is SetSessionMFA.
 	SetMFA(ctx context.Context, id uuid.UUID, secret string, enabled bool) error
@@ -72,7 +75,11 @@ type Store interface {
 	// replace a TOTP; otherwise the secret is adopted only if the account
 	// holds no second factor when the row is written, neither a TOTP (#338)
 	// nor a passkey (#617). It reports whether the secret was written.
-	SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, epoch int64, replace bool) (bool, error)
+	//
+	// callerSession and ends are the owner's change (see FactorChangeEnds): the
+	// caller's proof decides which sessions end or are restricted, under the
+	// lock. The replacement's sessions are decided here, not by the caller.
+	SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, epoch int64, replace bool, callerSession string, ends FactorChangeEnds) (bool, FactorChangeResult, error)
 	// EnableMFAIfStillEnrolled turns the flag on using the secret already on
 	// the row, so a caller that read, validated a code, and then wrote does
 	// not carry a copy of the secret across that gap. False means there was
@@ -192,14 +199,20 @@ type Store interface {
 	// the api_keys_revoked entry: the reset and the revocation are all or
 	// nothing.
 	AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID, revokeKeys bool) error
-	// RemovePasskey removes one credential of this user AND ends the user's
-	// sessions, in one statement; keepSessionID is the one session left alone
-	// ("" keeps none). The credential is matched on its owner in the statement;
-	// one that is not this user's is webauthn.ErrNotFound, and no session ends.
-	//
-	// endConnections is true when an administrator removes another person's
-	// key, a recovery: the person's MCP connections and unspent approvals go in
-	// the same statement, with a connections_revoked entry naming actorID, in one
-	// transaction. The owner removing their own key passes false (and nil).
-	RemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string, endConnections bool, actorID *uuid.UUID) error
+	// RemovePasskey is an administrator removing one of a person's passkeys, a
+	// recovery: it ends every session the person holds and every MCP
+	// connection with its unspent approvals, moves the account's security epoch
+	// on, and writes the connections_revoked entry naming actorID, all in one
+	// transaction. The credential is matched on its owner; one that is not this
+	// user's is webauthn.ErrNotFound, and nothing ends. The owner's own removal
+	// is RemoveOwnPasskey, which ends only the sessions its rules name.
+	RemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, actorID *uuid.UUID) error
+	// RemoveOwnPasskey is the owner removing one of their passkeys: the rules
+	// and the lock are in userstore.RemoveOwnPasskey.
+	RemoveOwnPasskey(ctx context.Context, userID, passkeyID uuid.UUID, callerSession string, epoch int64,
+		roleRequiresMFA, roleRequiresPasskey bool, ends FactorChangeEnds) (FactorChangeResult, error)
+	// EndRestrictedSessions ends every restricted session of the account (see
+	// userstore.EndRestrictedSessions). ErrNoSecondFactor, nothing ended, when
+	// the account holds no factor.
+	EndRestrictedSessions(ctx context.Context, userID uuid.UUID, callerSession string, apps bool) (EndUnverifiedResult, error)
 }

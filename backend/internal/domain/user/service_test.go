@@ -337,6 +337,10 @@ func (f *fakeUserStore) SetTheme(_ context.Context, id uuid.UUID, t user.Theme) 
 
 func (f *fakeUserStore) CountBelowCost(context.Context, int) (int, error) { return 0, nil }
 
+func (f *fakeUserStore) FactorHoldersByRole(context.Context) (map[user.Role]int, error) {
+	return map[user.Role]int{user.RoleAdmin: 0, user.RoleStaff: 0, user.RoleUser: 0}, nil
+}
+
 // RehashPassword mirrors the real statement: it applies only while the stored
 // hash is still the one the caller read.
 func (f *fakeUserStore) RehashPassword(ctx context.Context, id uuid.UUID, oldHash, newHash string) (bool, error) {
@@ -392,21 +396,21 @@ func (f *fakeUserStore) SetMFA(_ context.Context, id uuid.UUID, secret string, e
 	return nil
 }
 
-func (f *fakeUserStore) SetSessionMFA(_ context.Context, id uuid.UUID, secret string, epoch int64, replace bool) (bool, error) {
+func (f *fakeUserStore) SetSessionMFA(_ context.Context, id uuid.UUID, secret string, epoch int64, replace bool, _ string, _ user.FactorChangeEnds) (bool, user.FactorChangeResult, error) {
 	u, ok := f.byID[id]
 	if !ok {
-		return false, errFakeNotFound
+		return false, user.FactorChangeResult{}, errFakeNotFound
 	}
 	if u.SessionEpoch != epoch {
-		return false, user.ErrSessionStale
+		return false, user.FactorChangeResult{}, user.ErrSessionStale
 	}
 	if u.MFAEnabled && !replace {
-		return false, nil
+		return false, user.FactorChangeResult{}, nil
 	}
 	u.MFASecret, u.MFAEnabled = secret, true
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
-	return true, nil
+	return true, user.FactorChangeResult{Epoch: epoch}, nil
 }
 
 // SyncFederated counts as an update, because that is what the OIDC and SAML
@@ -555,13 +559,26 @@ func (f *fakeUserStore) ClearFactors(_ context.Context, id uuid.UUID, actorID *u
 
 // RemovePasskey mirrors the statement's count: one credential goes if the user
 // holds any. The fake has no table to tell whose id it is, and no sessions.
-func (f *fakeUserStore) RemovePasskey(_ context.Context, userID, _ uuid.UUID, keepSessionID string, endConnections bool, actorID *uuid.UUID) error {
-	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{fmt.Sprintf("RemovePasskey keep=%q end=%v", keepSessionID, endConnections), actorID, ""})
+func (f *fakeUserStore) RemovePasskey(_ context.Context, userID, _ uuid.UUID, actorID *uuid.UUID) error {
+	// The admin path ends the person's connections: the record says so.
+	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{`RemovePasskey keep="" end=true`, actorID, ""})
 	if f.passkeys[userID] == 0 {
 		return webauthn.ErrNotFound
 	}
 	f.passkeys[userID]--
 	return nil
+}
+
+// RemoveOwnPasskey counts the same as RemovePasskey; the rules are the store's
+// (userstore), tested there, not the fake's.
+func (f *fakeUserStore) RemoveOwnPasskey(_ context.Context, userID, _ uuid.UUID, callerSession string, _ int64, _, _ bool, _ user.FactorChangeEnds) (user.FactorChangeResult, error) {
+	// The owner's path ends no connections: the record says so.
+	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{fmt.Sprintf("RemovePasskey keep=%q end=%v", callerSession, false), nil, ""})
+	if f.passkeys[userID] == 0 {
+		return user.FactorChangeResult{}, webauthn.ErrNotFound
+	}
+	f.passkeys[userID]--
+	return user.FactorChangeResult{}, nil
 }
 
 func (f *fakeUserStore) ClearMFA(_ context.Context, id uuid.UUID) error {

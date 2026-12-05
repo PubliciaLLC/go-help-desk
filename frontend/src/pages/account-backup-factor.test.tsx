@@ -18,7 +18,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('@/api/passkeys', async (orig) => {
   const actual = await orig<typeof import('@/api/passkeys')>()
-  return { ...actual, listPasskeys: vi.fn().mockResolvedValue([]), addPasskey: vi.fn().mockResolvedValue(undefined), browserSupportsPasskeys: vi.fn(() => true) }
+  return { ...actual, listPasskeys: vi.fn().mockResolvedValue([]), addPasskey: vi.fn().mockResolvedValue({ sessions_ended: 0 }), browserSupportsPasskeys: vi.fn(() => true) }
 })
 vi.mock('@/hooks/useSiteBranding', () => ({ useSiteBranding: () => ({ name: 'Help Desk', logoURL: null }) }))
 
@@ -62,7 +62,9 @@ describe('the notice after the person has done what it asks', () => {
   it('goes when an authenticator app is enrolled', async () => {
     signedIn({ needs_backup_factor: true })
     const post = vi.spyOn(api, 'post').mockImplementation(((url: string) =>
-      Promise.resolve({ data: url === '/me/mfa/enroll' ? { secret: 'ABCD', qr_url: '', qr_data_url: '' } : undefined })) as never)
+      Promise.resolve({ data: url === '/me/mfa/enroll'
+        ? { secret: 'ABCD', qr_url: '', qr_data_url: '' }
+        : { replaced: false, sessions_ended: 0, caller_restricted: false } })) as never)
     renderWithQuery(<AccountPage />)
     expect((await screen.findByRole('note')).textContent).toContain(NOTICE)
 

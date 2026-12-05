@@ -40,6 +40,9 @@ type factorRig struct {
 	userID  uuid.UUID
 	holder  *sql.Tx
 	holderQ *dbgen.Queries
+	// pre is a session of the account that has proved nothing: it owes the
+	// first factor and is the caller of the first-factor writes below.
+	pre string
 }
 
 func newFactorRig(t *testing.T) *factorRig {
@@ -55,8 +58,10 @@ func newFactorRig(t *testing.T) *factorRig {
 		users: userstore.NewWithDB(dbgen.New(db.SQL), db.SQL),
 		keys:  webauthnstore.NewWithDB(dbgen.New(db.SQL), db.SQL),
 	}
+	turnMFAOn(t, db.SQL)
 	r.userID = seedUserForClaim(t, r.users)
 	t.Cleanup(func() { deleteUser(t, db, r.userID) })
+	r.pre = insertSessionRow(t, db.SQL, r.userID, auth.SessionData{UserID: r.userID, Role: user.RoleStaff, MFAPassed: true, ProvedWith: "password"})
 	return r
 }
 
@@ -128,11 +133,13 @@ func TestFirstFactor_TOTPConfirmLosesToAPasskeyCommittedWhileItWaited(t *testing
 	require.NoError(t, err)
 	code, err := totp.GenerateCode(key.Secret(), time.Now())
 	require.NoError(t, err)
+	caller := insertSessionRow(t, r.db.SQL, r.userID, auth.SessionData{UserID: r.userID, Role: user.RoleStaff, MFAPassed: true, ProvedWith: "password"})
 
 	r.hold()
 	done := make(chan error, 1)
 	go func() {
-		done <- svc.ConfirmMFAEnrollmentWith(context.Background(), r.userID, key.Secret(), code, false, 0)
+		_, err := svc.ConfirmMFAEnrollmentChange(context.Background(), r.userID, key.Secret(), code, false, 0, caller, user.FactorChangeEnds{})
+		done <- err
 	}()
 	r.waitQueued()
 	r.holderAddsPasskey()
@@ -150,7 +157,10 @@ func TestFirstFactor_PasskeyLosesToATOTPCommittedWhileItWaited(t *testing.T) {
 
 	r.hold()
 	done := make(chan error, 1)
-	go func() { done <- r.keys.CreateFromSession(context.Background(), r.newPasskey(), 0, true) }()
+	go func() {
+		_, err := r.keys.CreateFromSession(context.Background(), r.newPasskey(), 0, r.pre, true)
+		done <- err
+	}()
 	r.waitQueued()
 	r.holderAddsTOTP()
 	require.NoError(t, r.holder.Commit())
@@ -165,7 +175,10 @@ func TestFirstFactor_PasskeyLosesToAnotherPasskeyCommittedWhileItWaited(t *testi
 
 	r.hold()
 	done := make(chan error, 1)
-	go func() { done <- r.keys.CreateFromSession(context.Background(), r.newPasskey(), 0, true) }()
+	go func() {
+		_, err := r.keys.CreateFromSession(context.Background(), r.newPasskey(), 0, r.pre, true)
+		done <- err
+	}()
 	r.waitQueued()
 	r.holderAddsPasskey()
 	require.NoError(t, r.holder.Commit())
@@ -180,8 +193,10 @@ func TestFirstFactor_FirstPasskeyIsWrittenAndTheNextGuardedOneRefused(t *testing
 	r := newFactorRig(t)
 	ctx := context.Background()
 
-	require.NoError(t, r.keys.CreateFromSession(ctx, r.newPasskey(), 0, true))
-	require.ErrorIs(t, r.keys.CreateFromSession(ctx, r.newPasskey(), 0, true), webauthn.ErrAlreadyProtected)
+	_, err := r.keys.CreateFromSession(ctx, r.newPasskey(), 0, r.pre, true)
+	require.NoError(t, err)
+	_, err = r.keys.CreateFromSession(ctx, r.newPasskey(), 0, r.pre, true)
+	require.ErrorIs(t, err, webauthn.ErrAlreadyProtected)
 	require.EqualValues(t, 1, r.passkeyCount())
 
 	// A session that proved its factor adds another with the ordinary write.
@@ -199,5 +214,9 @@ func TestFirstFactor_DuplicateCredentialIsStillReportedAsOne(t *testing.T) {
 	other := seedUserForClaim(t, r.users)
 	t.Cleanup(func() { deleteUser(t, r.db, other) })
 	c.UserID = other
-	require.ErrorIs(t, r.keys.CreateFromSession(ctx, c, 0, true), webauthn.ErrCredentialExists)
+	// The caller is a session of the account being written to: a session of
+	// the first account is not the caller of a write to this one.
+	otherPre := insertSessionRow(t, r.db.SQL, other, auth.SessionData{UserID: other, Role: user.RoleStaff, MFAPassed: true, ProvedWith: "password"})
+	_, err := r.keys.CreateFromSession(ctx, c, 0, otherPre, true)
+	require.ErrorIs(t, err, webauthn.ErrCredentialExists)
 }

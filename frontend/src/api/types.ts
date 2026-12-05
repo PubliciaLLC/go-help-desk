@@ -75,6 +75,8 @@ export interface User {
    *  read the setting), never off: the ticket list shows its SLA filter,
    *  column and sort only when this is true. */
   sla_enabled?: boolean
+  /** S1: this session may only reach the cleanup screen, because its second step is no longer valid. Only on /me; absent reads as false. */
+  mfa_cleanup_required?: boolean
 }
 
 export interface EmailSwitchState {
@@ -1135,4 +1137,35 @@ export interface AdminConnectionView extends ConnectionView {
 /** What a delete of many answers. */
 export interface RevokedCount {
   revoked: number
+}
+
+/**
+ * What a change to the account's second factors ended (S1). `sessions_ended`
+ * counts the other sessions the change signed out; `caller_restricted` says
+ * this session was itself left needing a factor, so the page must send it to
+ * the cleanup screen.
+ */
+export interface FactorChangeResult {
+  sessions_ended: number
+  caller_restricted: boolean
+}
+
+/** A confirmed authenticator app: `replaced` is true when it replaced one. */
+export interface EnrollConfirmResult extends FactorChangeResult {
+  replaced: boolean
+}
+
+/**
+ * What a passkey removal answers. The two enrolment flags say the removal took
+ * the account's last factor and this session now owes a new one, named as the
+ * sign-in answer names them; they are absent when nothing is owed.
+ */
+export interface PasskeyRemoveResult extends FactorChangeResult {
+  mfa_enrollment_needed?: boolean
+  passkey_enrollment_needed?: boolean
+}
+
+/** What a first or later passkey answers: the other sessions a first factor ended. */
+export interface PasskeyAddResult {
+  sessions_ended: number
 }

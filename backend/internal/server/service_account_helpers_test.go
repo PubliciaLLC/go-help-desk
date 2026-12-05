@@ -85,6 +85,14 @@ func (h *harness) sessionCookieFor(t *testing.T, sd auth.SessionData) string {
 // it is now (a recovery earlier in the test moved it); sd.Epoch is ignored.
 func (h *harness) legacySessionCookieFor(t *testing.T, sd auth.SessionData) string {
 	t.Helper()
+	cookie, _ := h.legacySessionFor(t, sd)
+	return cookie
+}
+
+// legacySessionFor is legacySessionCookieFor that also returns the id of the row
+// it wrote, for a test that makes the change from that session.
+func (h *harness) legacySessionFor(t *testing.T, sd auth.SessionData) (cookie, id string) {
+	t.Helper()
 	sd.Epoch = h.epochOf(t, sd.UserID)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -92,9 +100,10 @@ func (h *harness) legacySessionCookieFor(t *testing.T, sd auth.SessionData) stri
 	require.NoError(t, err)
 	sess.Values[auth.SessionDataKey] = sd
 	require.NoError(t, h.sessions.Save(req, rec, sess))
-	cookie := rec.Header().Get("Set-Cookie")
+	cookie = rec.Header().Get("Set-Cookie")
 	require.NotEmpty(t, cookie)
-	return cookie
+	require.NotEmpty(t, sess.ID)
+	return cookie, sess.ID
 }
 
 // createTicketID files a ticket as the seeded administrator over HTTP, so

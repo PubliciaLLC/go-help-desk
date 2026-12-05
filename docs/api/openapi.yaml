@@ -40,7 +40,7 @@ info:
       components.schemas.Error, served as application/json: a handler's, the
       authentication middleware's (401 unauthorized, 403 forbidden /
       mfa_required / password_change_required / insufficient_scope /
-      session_required) and the router's (404 no_such_route, 405
+      session_required / mfa_cleanup_required) and the router's (404 no_such_route, 405
       method_not_allowed). A JSON-RPC error inside an MCP tool result is MCP's
       own shape and is not this. Five answers are plain text and say so on their
       operations: the SAML assertion consumer's 403, the SAML hand-over and
@@ -3386,7 +3386,7 @@ paths:
       description: |
         Returns the signed-in account. An API key answers with its owner's account. An OAuth client is not a
         person, so it answers with machine set to true, together with its role and its scopes. A session must
-        have passed its second factor.
+        have passed its second factor. A restricted session is answered too, with mfa_cleanup_required true.
       tags: ['Account']
       x-ghd-handler: handleGetMe
       security:
@@ -4295,7 +4295,7 @@ paths:
         POST /me/mfa/enroll/confirm accepts a code from it.
         This route does not require a passed second factor, so someone compelled to enrol can finish. If the
         account already has a second factor (TOTP or a passkey), the session must have proved one of them, or
-        the answer is 403 mfa_required. Session only: API keys and OAuth clients are refused.
+        the answer is 403 mfa_required. Session only: refused to API keys, OAuth clients and MCP connections.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
@@ -4344,16 +4344,24 @@ paths:
       summary: Confirm TOTP enrolment with a code.
       description: |
         Checks a TOTP code against the secret staged in this session by POST /me/mfa/enroll. On success the
-        secret becomes the account's TOTP factor, this session counts as having passed its second factor, and
-        every other session for the account ends. When this is the account's first second factor (the session
-        had proved none), the account's MCP connections end with those sessions, in one transaction (audited
-        connections_revoked, connection_reason factor_enrolled): one approved from a session opened with the
-        password alone must not outlive the new protection. A later factor change keeps the connections.
+        secret becomes the account's TOTP factor, and this session counts as having passed its second factor.
+        The caller keeps access and is given a new session cookie that proves the new secret.
+        Adding the account's first second factor ends nothing: other sessions stay signed in, and a session that
+        passed its second step without proving a factor is restricted (403 mfa_cleanup_required) until it verifies
+        with a factor the account has or is ended. A later add ends nothing and restricts nothing.
+        Replacing an authenticator app the account already has (replaced is true in the answer) is the one case
+        that can end sessions. A session that proved the old secret is restricted when the caller proved that same
+        secret, and deleted when the caller proved something else (a passkey, or single sign-on). A session that
+        records no proof at all is deleted. With disconnect_other_sessions true, every other session of the account
+        ends instead, and the account's security epoch moves on. disconnect_other_sessions on a first or later add
+        is refused with 400 bad_request before anything is written. disconnect_apps true disconnects the account's
+        MCP connections in the same transaction (audited connections_revoked, connection_reason owner_factor_change),
+        whatever the change.
         A code confirmed from a session that a recovery of the account ended while the request was in flight
         (the first factor or a replacement) answers 401 session_ended: the secret is not written, and nothing
         is ended a second time.
         Each attempt, right or wrong, spends one of the account's TOTP attempts. Too many wrong codes lock
-        the account for the lock duration, which Retry-After reports (900 seconds). Session only. As for
+        the account for the lock duration, which Retry-After reports (900 seconds). Session only: refused to API keys, OAuth clients and MCP connections. As for
         POST /me/mfa/enroll, if the account already has a second factor the session must have proved one,
         or the answer is 403 mfa_required.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
@@ -4378,14 +4386,35 @@ paths:
                 code:
                   type: string
                   description: The current code from the authenticator.
+                disconnect_other_sessions:
+                  type: boolean
+                  description: >-
+                    The "Sign out my other sessions" box. Honoured only when the change replaces an authenticator app the
+                    account already has; true on a first or later add is refused with 400. Default false.
+                disconnect_apps:
+                  type: boolean
+                  description: The "Also disconnect connected apps" box. Default false.
       responses:
-        '204':
-          description: The factor is enrolled. A new session cookie is set and the other sessions have ended.
+        '200':
+          description: >-
+            The new secret is the account's authenticator app and the caller keeps access. Body: replaced (true when
+            the secret replaced one the account already had), sessions_ended (session rows deleted), and caller_restricted, which is always false here because the caller
+            has just proved the new secret.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [replaced, sessions_ended, caller_restricted]
+                properties:
+                  replaced: {type: boolean}
+                  sessions_ended: {type: integer}
+                  caller_restricted: {type: boolean, enum: [false]}
         '400':
           description: |
-            bad_request when the body is not JSON. invalid_code when the code is wrong or no enrolment is
-            staged in this session, and the message says which. A storage failure while saving the factor is
-            not one of these: it is 500 internal_error (before 1.3.0 it was reported as invalid_code).
+            bad_request when the body is not JSON, or when disconnect_other_sessions is true on a change that is not
+            a replacement (the answer is written before anything changes). invalid_code when the code is wrong or no
+            enrolment is staged in this session, and the message says which. A storage failure while saving the factor
+            is not one of these: it is 500 internal_error (before 1.3.0 it was reported as invalid_code).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -4393,13 +4422,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: |
-            Two sources. The authentication middleware refuses a machine credential with session_required.
+            Three sources. The authentication middleware refuses a machine credential with session_required.
             mfa_required, when the account already has a second factor and
             this session has not proved one, including one gained while the enrolment was pending.
             reauth_required: the session's last proof of identity is more than 15 minutes
             old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
             repeat the request. An API key or OAuth client is refused with
-            session_required.
+            session_required. A restricted session is refused mfa_cleanup_required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -4417,7 +4446,7 @@ paths:
       summary: List the caller's passkeys.
       description: |
         Returns the passkeys registered to this account. Key material and the authenticator's credential id
-        are never returned. Session only.
+        are never returned. Session only: refused to API keys, OAuth clients and MCP connections.
       tags: ['Account']
       x-ghd-handler: handleListPasskeys
       security:
@@ -4448,16 +4477,20 @@ paths:
       description: |
         Completes the WebAuthn registration that POST /me/passkeys/register/start began. It checks the response
         against the challenge staged in this session and stores the new key on the account. A challenge can be
-        used once. A registered passkey counts as a passed second factor for this session, and every other
-        session for the account ends.
-        When it is the account's first second factor (the session had proved none), the account's MCP
-        connections end with those sessions, in one transaction (audited connections_revoked,
-        connection_reason factor_enrolled). A later key keeps the connections. A key registered from a
+        used once. A registered passkey counts as a passed second factor for this session.
+        A later key ends no session. A first passkey ends, in the same transaction, every other session that did
+        not prove a factor the account holds (single sign-on sessions stay), and answers 200 with sessions_ended. The disconnect_apps query flag (the "Also disconnect connected apps" box) disconnects
+        the account's MCP connections after the key is stored and the session is re-minted, in a transaction of
+        its own (audited connections_revoked, connection_reason owner_factor_change). If that disconnect fails the
+        answer is 500: the key stays and the connections stay. A server without the connection service refuses a
+        request with disconnect_apps before anything is written. A key registered from a
         session that a recovery of the account ended while the request was in flight (the first or a later
         one) answers 401 session_ended: the key is not stored, and nothing is ended a second time.
         The name query parameter labels the key. A name longer than 128 bytes is cut short on a character
-        boundary, not refused. Session only. If the account already has a second factor, the session must
-        have proved one, or the answer is 403 mfa_required.
+        boundary, not refused. Session only: refused to API keys, OAuth clients and MCP connections. If the account
+        already has a second factor, the session must have proved one, or the answer is 403 mfa_required.
+        disconnect_other_sessions in the query, whatever its value, is refused with 400 bad_request before the
+        challenge is taken, so the ceremony stays answerable: adding a key ends no other session.
         The body is read by the WebAuthn library, not by the server's JSON decoder, and is capped at 64 KiB:
         413 too_large above that, before the challenge is touched. A body that is not JSON answers 400
         registration_refused once a challenge is in progress. A fault writing the session is 500
@@ -4480,6 +4513,12 @@ paths:
           description: Label for the new key. Optional. Truncated to 128 bytes.
           schema:
             type: string
+        - name: disconnect_apps
+          in: query
+          required: false
+          description: The "Also disconnect connected apps" box. Optional; absent or false keeps the connections.
+          schema:
+            type: boolean
       requestBody:
         required: true
         description: The credential returned by the browser's navigator.credentials.create() call, as JSON.
@@ -4498,13 +4537,23 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
-        '204':
-          $ref: '#/components/responses/NoContent'
+        '200':
+          description: >-
+            The key is stored. Body: sessions_ended, the number of other sessions the key ended (a first passkey
+            ends the sessions that proved no factor the account holds; a later key ends none).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions_ended]
+                properties:
+                  sessions_ended: {type: integer}
         '400':
           description: |
             no_challenge when no registration is in progress in this session. challenge_expired when the challenge
             has timed out. registration_refused when the authenticator's response did not verify, including a
-            body that is not JSON.
+            body that is not JSON. bad_request when disconnect_other_sessions is given (adding a key ends no other
+            session), or disconnect_apps is not true or false; both are checked before the challenge is taken.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -4520,7 +4569,7 @@ paths:
             reauth_required: the session's last proof of identity is more than 15 minutes
             old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
             repeat the request. An API key or OAuth client is refused with
-            session_required.
+            session_required. A restricted session is refused mfa_cleanup_required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -4543,7 +4592,8 @@ paths:
       description: |
         Returns the WebAuthn creation options for a new passkey, and stages the challenge in this session so
         that POST /me/passkeys/register/finish can check the answer. If the account already has a second
-        factor, the session must have proved one, or the answer is 403 mfa_required. Session only.
+        factor, the session must have proved one, or the answer is 403 mfa_required. Session only: refused to
+        API keys, OAuth clients and MCP connections. A restricted session is refused mfa_cleanup_required.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
@@ -4603,9 +4653,22 @@ paths:
       description: |
         Removes one of the caller's passkeys. An id that belongs to another account answers the same 404 as an
         id that does not exist. A session that has only passed the password cannot remove a factor from an
-        account that already has one: the answer is 403 mfa_required. Every other session of the account ends,
-        in the same statement as the removal, and the session that made the request stays signed in. A
-        passkey_removed audit entry is written with the caller as the actor (best effort). Session only.
+        account that already has one: the answer is 403 mfa_required.
+        Which other sessions end is decided under the account's lock, from what each session proved. A session
+        that proved this key is restricted, not deleted, when the caller proved this same key and another factor
+        remains; the caller is then restricted too (caller_restricted true), and is re-issued as restricted, so its
+        next request is 403 mfa_cleanup_required. A session that proved this key is deleted when the caller proved
+        something else, or when the account would keep no factor. A session that records no proof at all is deleted.
+        Sessions that proved some other factor are untouched. disconnect_other_sessions true ends every other
+        session of the account instead, and moves the security epoch on. disconnect_apps true disconnects the
+        account's MCP connections (connection_reason owner_factor_change).
+        The removal, the session changes and a passkey_removed audit entry (naming the key by id, with the caller
+        as the actor) are one transaction.
+        Refused, with nothing changed: 409 last_passkey_required when the role is in passkey_required_roles, the
+        removal would leave the account no passkey, and an authenticator app remains. The check uses the role's
+        policy as it applies now. With no authenticator app left, a role that requires a second factor lets the
+        removal through and the caller owes an enrolment (mfa_enrollment_needed or passkey_enrollment_needed).
+        Session only: refused to API keys, OAuth clients and MCP connections.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
@@ -4617,13 +4680,45 @@ paths:
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: false
       x-ghd-step-up: always
+      parameters:
+        - name: disconnect_other_sessions
+          in: query
+          required: false
+          description: The "Sign out my other sessions" box. Optional; absent or false leaves the other sessions as the rules above decide.
+          schema:
+            type: boolean
+        - name: disconnect_apps
+          in: query
+          required: false
+          description: The "Also disconnect connected apps" box. Optional; absent or false keeps the connections.
+          schema:
+            type: boolean
       responses:
-        '204':
-          $ref: '#/components/responses/NoContent'
+        '200':
+          description: >-
+            The passkey was removed. Body: sessions_ended (session rows deleted), caller_restricted (true when the asking
+            session was restricted; the answer then comes with a new session cookie that the next request sees as
+            restricted), and mfa_enrollment_needed or passkey_enrollment_needed (true only when the removal left the
+            caller owing an enrolment; the answer then comes with a new session cookie that owes it).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions_ended, caller_restricted]
+                properties:
+                  sessions_ended: {type: integer}
+                  caller_restricted: {type: boolean}
+                  mfa_enrollment_needed: {type: boolean}
+                  passkey_enrollment_needed: {type: boolean}
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          description: |
+            unauthorized when there is no credential. session_ended when a recovery of the account ended the
+            session while the request was in flight: nothing is removed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '403':
           description: |
             Three sources. The authentication middleware refuses a machine credential with session_required.
@@ -4634,12 +4729,19 @@ paths:
             reauth_required: the session's last proof of identity is more than 15 minutes
             old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
             repeat the request. An API key or OAuth client is refused with
-            session_required.
+            session_required. A restricted session is refused mfa_cleanup_required.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            last_passkey_required (the role requires a passkey, the removal would leave none, and an authenticator app
+            remains). Nothing changes.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/me/password:
     patch:
       operationId: changePassword
@@ -4838,6 +4940,77 @@ paths:
           description: >-
             disconnect_apps was true and the connections could not be deleted (apps_not_disconnected).
             No session was ended.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/me/sessions/end-unverified:
+    post:
+      operationId: endUnverifiedSessions
+      summary: End the sessions that did not prove a current factor.
+      description: |
+        The cleanup screen's "End sessions that did not use MFA". Ends every session of the account that is
+        restricted now: a session that proved a factor the account no longer has, and a session that passed its
+        second step without proving a factor. A session that proved a factor the account still has, and a session
+        that signed in through a single sign-on provider, are kept. A session saved before proofs were recorded
+        is kept when it had verified a factor. The caller's own session is ended too when it is one of them: its cookie is then
+        expired, as sign-out everywhere does, and signed_out is true. An account with no second factor has no
+        restricted session, so the answer is 409 no_second_factor and nothing ends.
+        The body is optional. {"disconnect_apps": true} is the "Also disconnect connected apps" box: it disconnects
+        the account's MCP connections in the same transaction. Absent, an empty body or false leaves them. If any of
+        it fails, nothing ends, and the answer is 500 sessions_not_ended. The ending is audited as
+        sessions_revoked_by_owner with scope restricted.
+        Session only: refused to API keys, OAuth clients and MCP connections. It asks for no fresh proof, so a
+        session that cannot prove itself can still leave, and the cleanup gate admits it.
+      tags: ['Account']
+      x-ghd-handler: handleEndUnverifiedSessions
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                disconnect_apps:
+                  type: boolean
+                  description: Also disconnect the account's MCP connections, in the same transaction. Default false.
+      responses:
+        '200':
+          description: >-
+            The restricted sessions ended. Body: sessions_ended (session rows deleted, the caller's included),
+            connections_ended (MCP connections disconnected; 0 without the box), and signed_out (true when the
+            caller's own session was one of them).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions_ended, connections_ended, signed_out]
+                properties:
+                  sessions_ended: {type: integer}
+                  connections_ended: {type: integer}
+                  signed_out: {type: boolean}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: no_second_factor. The account holds no second factor, so nothing is restricted and nothing ends.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          description: >-
+            sessions_not_ended. The sessions could not be ended, so none was. Nothing was ended, the connections
+            included.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -7797,7 +7970,8 @@ paths:
         accounts that must reset their password once password_rehash_grace_days
         have passed (administrators are exempt). Accounts with no password, such
         as SSO-only ones, are not counted. Whether reset links can be mailed is
-        in getSecurityWarnings (email.enabled).
+        in getSecurityWarnings (email.enabled). Also counts the accounts that hold
+        an authenticator app or a passkey, by role (factor_holders).
       tags: ['Admin: Settings']
       x-ghd-handler: handlePostUpgrade
       security:
@@ -7812,11 +7986,23 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [old_password_accounts]
+                required: [old_password_accounts, factor_holders]
                 properties:
                   old_password_accounts:
                     type: integer
                     minimum: 0
+                  factor_holders:
+                    type: object
+                    description: >-
+                      Accounts that hold an authenticator app or a passkey, by role. Deleted,
+                      disabled and service accounts are not counted. Administrators are counted.
+                      Every role is present, zero included. Information for the settings page,
+                      not a warning.
+                    required: [admin, staff, user]
+                    properties:
+                      admin: {type: integer, minimum: 0}
+                      staff: {type: integer, minimum: 0}
+                      user: {type: integer, minimum: 0}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -14510,6 +14696,13 @@ components:
               description: >-
                 The address to give an assistant, the help desk's origin and /mcp. Present on GET /me for a session
                 while connections_enabled is true.
+            mfa_cleanup_required:
+              type: boolean
+              description: >-
+                True for a restricted session: the account's second factor changed after this session proved one,
+                so every route but the cleanup screen's answers 403 mfa_cleanup_required until the session verifies with
+                a factor the account has now, or is ended (POST /me/sessions/end-unverified). Present, and true, only on
+                GET /me for such a session; absent otherwise, so a client that does not know the field sees no change.
             needs_backup_factor:
               type: boolean
               description: >-
@@ -16897,7 +17090,12 @@ components:
         operation's security requirement), `session_required` (machine
         credential on a session-only operation), `reauth_required` (an
         operation marked x-ghd-step-up, when the session's last proof of identity
-        is more than 15 minutes old). Every route may also answer
+        is more than 15 minutes old), `mfa_cleanup_required` (a restricted
+        session: the account's second factor changed after this session proved
+        one, so the session may reach only GET /me, GET /me/connections, the
+        end-unverified route, sign-out and the three verify routes under
+        /auth/local; the answer is given before the role and second-factor
+        checks). Every route may also answer
         `origin_not_allowed` before any of these (see the request policy in the
         API description).
       content:

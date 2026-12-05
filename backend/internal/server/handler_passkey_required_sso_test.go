@@ -258,7 +258,7 @@ func TestSAMLComplete_PasskeyRequired_RegisteringAKeyFinishesTheSignIn(t *testin
 	s := &session{h: h, jar: appCookies(res)}
 
 	reg, body := registerKey(t, s)
-	require.Equal(t, http.StatusNoContent, reg.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, reg.StatusCode, "body: %s", body)
 	keepLastCookies(s)
 	requireSignedIn(t, s)
 }

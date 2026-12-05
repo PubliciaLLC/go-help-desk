@@ -335,7 +335,7 @@ func TestOwnPasswordChange_DisconnectAppsBox(t *testing.T) {
 			app, clientID := f.app()
 			f.connection(owner, app, clientID)
 
-			_, err := f.svc.SetPassword(f.ctx, owner.ID, "an-owner-chosen-passphrase", proofOf(owner), disconnect)
+			_, err := f.svc.SetPassword(f.ctx, owner.ID, "an-owner-chosen-passphrase", proofFrom(t, f.tx, owner), disconnect)
 			require.NoError(t, err)
 
 			if !disconnect {
@@ -401,7 +401,7 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 			return r.ConnectionsRevoked, err
 		}},
 		{"RemoveUserPasskey for an administrator", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
-			r, err := q.RemoveUserPasskey(ctx, dbgen.RemoveUserPasskeyParams{ID: seedPasskey(t, q, id), UserID: id, EndConnections: true})
+			r, err := q.RemoveUserPasskey(ctx, dbgen.RemoveUserPasskeyParams{ID: seedPasskey(t, q, id), UserID: id, EndSessions: true, EndConnections: true})
 			return r.ConnectionsRevoked, err
 		}},
 		{"SetUserPasswordHash with the box ticked", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
@@ -465,7 +465,9 @@ func TestOwnPasskeyRemoval_DoesNotEndConnections(t *testing.T) {
 	app, clientID := f.app()
 	f.connection(owner, app, clientID)
 
-	require.NoError(t, f.svc.RemoveOwnPasskey(f.ctx, owner.ID, seedPasskey(f.t, dbgen.New(f.tx), owner.ID), "the-session-they-keep"))
+	caller := f.sessionOf(owner, verified(owner, "sso"))
+	_, err := f.svc.RemoveOwnPasskey(f.ctx, owner.ID, seedPasskey(f.t, dbgen.New(f.tx), owner.ID), caller, f.epochOf(owner), false, false, user.FactorChangeEnds{})
+	require.NoError(t, err)
 
 	require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, f.heldBy(owner))
 	require.Empty(t, f.connectionEntries(owner))

@@ -70,7 +70,7 @@ async function signIn() {
 beforeEach(() => {
   vi.mocked(getMe).mockResolvedValue(USER)
   vi.mocked(verifyMFA).mockResolvedValue(undefined)
-  vi.mocked(addPasskey).mockResolvedValue(undefined)
+  vi.mocked(addPasskey).mockResolvedValue({ sessions_ended: 0 })
   vi.mocked(logout).mockResolvedValue(undefined)
 })
 afterEach(() => {

@@ -448,7 +448,7 @@ func run() error {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   auth.SecureCookies(cfg.BaseURL),
-	})
+	}).WithDB(sqlDB)
 
 	apiKeyLookup := authmw.APIKeyAuthFunc(func(ctx context.Context, hashed string) (auth.APIKey, user.User, error) {
 		key, err := authStore.GetByHash(ctx, hashed)

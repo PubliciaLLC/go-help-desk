@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 )
@@ -25,18 +26,20 @@ func TestFactorWrite_QueuedBehindAnMFAResetWritesNothing(t *testing.T) {
 		written func(r *factorRig) bool
 	}{
 		{"TOTP, first", func(r *factorRig) error {
-			_, err := r.users.SetSessionMFA(context.Background(), r.userID, "LATESECRET", 0, false)
+			_, _, err := r.users.SetSessionMFA(context.Background(), r.userID, "LATESECRET", 0, false, "", user.FactorChangeEnds{})
 			return err
 		}, user.ErrSessionStale, totpOn},
 		{"TOTP, replacing", func(r *factorRig) error {
-			_, err := r.users.SetSessionMFA(context.Background(), r.userID, "LATESECRET", 0, true)
+			_, _, err := r.users.SetSessionMFA(context.Background(), r.userID, "LATESECRET", 0, true, "", user.FactorChangeEnds{})
 			return err
 		}, user.ErrSessionStale, totpOn},
 		{"passkey, first", func(r *factorRig) error {
-			return r.keys.CreateFromSession(context.Background(), r.newPasskey(), 0, true)
+			_, err := r.keys.CreateFromSession(context.Background(), r.newPasskey(), 0, r.pre, true)
+			return err
 		}, webauthn.ErrSessionStale, func(r *factorRig) bool { return r.passkeyCount() > 0 }},
 		{"passkey, later", func(r *factorRig) error {
-			return r.keys.CreateFromSession(context.Background(), r.newPasskey(), 0, false)
+			_, err := r.keys.CreateFromSession(context.Background(), r.newPasskey(), 0, r.pre, false)
+			return err
 		}, webauthn.ErrSessionStale, func(r *factorRig) bool { return r.passkeyCount() > 0 }},
 	}
 	for _, tc := range cases {
@@ -67,14 +70,22 @@ func TestFactorWrite_FromTheCurrentEpochIsWritten(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, r.holder.Commit())
 
-	adopted, err := r.users.SetSessionMFA(ctx, r.userID, "NOWSECRET", 1, false)
+	pw := insertSessionRow(t, r.db.SQL, r.userID, auth.SessionData{UserID: r.userID, Role: user.RoleStaff, MFAPassed: true, ProvedWith: "password"})
+	adopted, _, err := r.users.SetSessionMFA(ctx, r.userID, "NOWSECRET", 1, false, pw, user.FactorChangeEnds{})
 	require.NoError(t, err)
 	require.True(t, adopted)
-	adopted, err = r.users.SetSessionMFA(ctx, r.userID, "NEXTSECRET", 1, true)
+	proved := insertSessionRow(t, r.db.SQL, r.userID, auth.SessionData{UserID: r.userID, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true,
+		ProvedWith: "totp:" + auth.TOTPFingerprint("NOWSECRET")})
+	adopted, _, err = r.users.SetSessionMFA(ctx, r.userID, "NEXTSECRET", 1, true, proved, user.FactorChangeEnds{})
 	require.NoError(t, err)
 	require.True(t, adopted)
 	require.True(t, totpOn(r))
-	require.NoError(t, r.keys.CreateFromSession(ctx, r.newPasskey(), 1, false))
+	// A session that proved the secret the account now holds (the one proved
+	// above was replaced by the write before it, so it is restricted now).
+	nowProved := insertSessionRow(t, r.db.SQL, r.userID, auth.SessionData{UserID: r.userID, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true,
+		ProvedWith: "totp:" + auth.TOTPFingerprint("NEXTSECRET")})
+	_, err = r.keys.CreateFromSession(ctx, r.newPasskey(), 1, nowProved, false)
+	require.NoError(t, err)
 	require.EqualValues(t, 1, r.passkeyCount())
 }
 

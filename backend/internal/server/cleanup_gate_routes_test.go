@@ -1,0 +1,142 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/gorilla/sessions"
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
+)
+
+// The allow-list, pinned verbatim. A restricted session may reach exactly these
+// (method and path, with "/*" the one prefix entry). Widening it changes this
+// test, and only this test, on purpose.
+func TestCleanupOnlyAllow_IsPinned(t *testing.T) {
+	require.Equal(t, []string{
+		"GET /health",
+		"GET /api/v1/site",
+		"GET /api/v1/logo",
+		"GET /api/v1/branding/*",
+		"GET /api/v1/setup/status",
+		"GET /api/v1/me",
+		"GET /api/v1/me/connections",
+		"POST /api/v1/me/sessions/end-unverified",
+		"POST /api/v1/auth/local/logout",
+		"POST /api/v1/auth/local/mfa/verify",
+		"POST /api/v1/auth/local/passkey/start",
+		"POST /api/v1/auth/local/passkey/finish",
+		"POST /api/v1/guest/tickets",
+		"GET /api/v1/guest/fields",
+		"POST /api/v1/guest/resend",
+		"GET /api/v1/guest/ticket",
+		"POST /api/v1/guest/follow-up",
+		"POST /api/v1/guest/replies",
+		"POST /api/v1/guest/attachments",
+	}, cleanupOnlyAllow())
+}
+
+// cleanupProbeStore is probeSessionStore for a restricted session: the
+// session the probe presents is one the load would have flagged CleanupOnly.
+type cleanupProbeStore struct{ probeSessionStore }
+
+func (cleanupProbeStore) Get(r *http.Request, name string) (*sessions.Session, error) {
+	s, err := probeSessionStore{}.Get(r, name)
+	if err != nil || s.IsNew {
+		return s, err
+	}
+	sd := s.Values[auth.SessionDataKey].(auth.SessionData)
+	sd.CleanupOnly = true
+	s.Values[auth.SessionDataKey] = sd
+	return s, nil
+}
+
+// cleanupRouteServer is routeOnlyServer with the restricted-session store.
+func cleanupRouteServer() *Server {
+	lookup := authmw.APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, error) {
+		return auth.APIKey{}, user.User{}, errors.New("unknown key")
+	})
+	return New(&config.Config{JWTSecret: probeJWTSecret}, cleanupProbeStore{}, nil, &ticket.Service{},
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, lookup, probeOAuthClients{}, nil, nil, nil, nil)
+}
+
+var routePlaceholder = regexp.MustCompile(`\{[^}]*\}|\*`)
+
+// cleanupAllowed is the expectation, written without the gate's own code: a
+// "/*" entry admits any path under its prefix, every other entry is exact.
+func cleanupAllowed(method, path string) bool {
+	for _, e := range cleanupOnlyAllow() {
+		m, p, _ := strings.Cut(e, " ")
+		if m != method {
+			continue
+		}
+		if prefix, ok := strings.CutSuffix(p, "/*"); ok {
+			if strings.HasPrefix(path, prefix+"/") {
+				return true
+			}
+			continue
+		}
+		if p == path {
+			return true
+		}
+	}
+	return false
+}
+
+// TestCleanupOnlyGate_EveryRouteOutsideTheAllowListIsRefused walks the router,
+// and calls every registered route, with and without a restricted session. The
+// gate runs before routing, so a placeholder for each parameter reaches it the
+// same way a real id would. Routes on the allow-list must reach their handler,
+// which the route-only server answers however it can; everything else must be
+// refused with mfa_cleanup_required.
+func TestCleanupOnlyGate_EveryRouteOutsideTheAllowListIsRefused(t *testing.T) {
+	s := cleanupRouteServer()
+	routes := walkRouter(t, s)
+	require.Greater(t, len(routes), 100, "the walk found too few routes to mean anything")
+
+	refused, allowed := 0, 0
+	for _, r := range routes {
+		path := routePlaceholder.ReplaceAllString(r.path, "probe")
+		req := httptest.NewRequest(r.method, path, nil)
+		req.Header.Set("X-Probe-Session", "staff:mfa")
+		rr := httptest.NewRecorder()
+		s.router.ServeHTTP(rr, req)
+
+		code := cleanupErrorCode(t, rr)
+		if cleanupAllowed(r.method, path) {
+			allowed++
+			require.NotEqual(t, "mfa_cleanup_required", code, "%s %s is on the allow-list but the gate refused it", r.method, path)
+			continue
+		}
+		refused++
+		require.Equal(t, http.StatusForbidden, rr.Code, "%s %s is outside the allow-list and was not refused", r.method, path)
+		require.Equal(t, "mfa_cleanup_required", code, "%s %s is outside the allow-list and was not refused", r.method, path)
+	}
+	require.Greater(t, allowed, 0, "no route matched the allow-list, so the check did not run")
+	require.Greater(t, refused, 100)
+}
+
+// cleanupErrorCode is the envelope's code, or "" when the body is not one.
+func cleanupErrorCode(t *testing.T, rr *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		return ""
+	}
+	return body.Error.Code
+}

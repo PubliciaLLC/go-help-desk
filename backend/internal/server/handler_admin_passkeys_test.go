@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // #615: an administrator can list and remove ONE passkey of another user, and
@@ -140,7 +142,7 @@ func TestAdminRemovePasskey_OwnKeyIsRefusedAndPointsToTheAccountPage(t *testing.
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	mine, _ := seedPasskeys(t, h, h.adminID)
-	s := loggedInAdmin(t, h)
+	s := verifiedSession(t, h, h.adminID, user.RoleAdmin)
 
 	res, body := s.send(t, http.MethodDelete, adminPasskeysPath(h.adminID)+"/"+mine.String(), nil)
 	require.Equal(t, http.StatusConflict, res.StatusCode, "body: %s", body)
@@ -212,7 +214,7 @@ func TestAdminUpdateUser_ResetMFAOnYourselfIsRefused(t *testing.T) {
 	ctx := context.Background()
 	enrollMFA(t, ctx, h.userSvc, h.adminID)
 	seedPasskeys(t, h, h.adminID)
-	s := loggedInAdmin(t, h)
+	s := verifiedSession(t, h, h.adminID, user.RoleAdmin)
 
 	res, body := s.send(t, http.MethodPatch, "/api/v1/admin/users/"+h.adminID.String(),
 		map[string]any{"reset_mfa": true, "display_name": "Renamed"})

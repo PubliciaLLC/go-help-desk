@@ -26,7 +26,10 @@ const (
 	ReasonOwner          = "owner"
 	ReasonOwnerSignOut   = "owner_sign_out"  // the person signed out everywhere
 	ReasonPasskeySuspect = "passkey_suspect" // a key's counter did not advance: it may have been copied
-	ReasonFactorEnrolled = "factor_enrolled" // the account's first second factor
+	// Deprecated: no production caller since the S1 change, which ends no
+	// connection when a first factor is added. Kept so that older entries still
+	// read back with their reason. Remove in a separate commit.
+	ReasonFactorEnrolled = "factor_enrolled" // pre-S1 entries only
 	ReasonAdmin          = "admin"
 	ReasonAdminApp       = "admin_app"
 	ReasonClient         = "client"

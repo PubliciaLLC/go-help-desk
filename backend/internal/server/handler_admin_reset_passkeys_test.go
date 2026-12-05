@@ -151,7 +151,7 @@ func TestEnrollConfirm_FirstEnrolmentAndRotationStillWork(t *testing.T) {
 
 	first := enrol(t, s)
 	res = confirm(t, s, first)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "a first enrolment must still complete")
+	require.Equal(t, http.StatusOK, res.StatusCode, "a first enrolment must still complete")
 
 	u, err := h.userSvc.GetByIDAdmin(context.Background(), h.userID)
 	require.NoError(t, err)
@@ -161,7 +161,7 @@ func TestEnrollConfirm_FirstEnrolmentAndRotationStillWork(t *testing.T) {
 	// The session that just enrolled has proved the factor, so it may rotate.
 	second := enrol(t, s)
 	res = confirm(t, s, second)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "rotation by a verified session must still work")
+	require.Equal(t, http.StatusOK, res.StatusCode, "rotation by a verified session must still work")
 	u, err = h.userSvc.GetByIDAdmin(context.Background(), h.userID)
 	require.NoError(t, err)
 	require.Equal(t, second, u.MFASecret, "the verified session could no longer rotate its own factor")

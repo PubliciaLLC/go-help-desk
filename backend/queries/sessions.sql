@@ -42,7 +42,19 @@
 -- carries the epoch it was minted under, so those rows do not load: a stale
 -- session is exactly a missing one. One more column compared in a join this
 -- read already makes.
-SELECT sqlc.embed(s), u.role AS user_role FROM sessions s
+-- The factors come back with the row, for the session store to compute
+-- Restricted at load. Read from the account the join found; a session with no
+-- user (the pre-login case) gets FALSE, an empty fingerprint and no passkeys.
+-- instance_mfa is the mfa_enabled setting: true only when it is the JSON true,
+-- so an absent row reads as off, as admin.Service.MFAEnabled reads it. The
+-- rule is restricted only while it is on.
+-- COALESCE keeps every column non-null, so a scan never fails on NULL.
+SELECT sqlc.embed(s), u.role AS user_role,
+       COALESCE(u.mfa_enabled, FALSE) AS mfa_enabled,
+       CAST(COALESCE(CASE WHEN u.mfa_enabled THEN left(encode(sha256(convert_to(u.mfa_secret,'UTF8')),'hex'),16) END, '') AS text) AS totp_fp,
+       ARRAY(SELECT c.id FROM webauthn_credentials c WHERE c.user_id = u.id)::uuid[] AS passkey_ids,
+       CAST(COALESCE((SELECT st.value = 'true'::jsonb FROM settings st WHERE st.key = 'mfa_enabled'), FALSE) AS boolean) AS instance_mfa
+FROM sessions s
 LEFT JOIN users u ON u.id = s.user_id
 WHERE s.id = $1
   AND s.expires_at > clock_timestamp()
@@ -84,8 +96,24 @@ SET user_id       = EXCLUDED.user_id,
     account_epoch = EXCLUDED.account_epoch,
     updated_at    = now();
 
--- name: DeleteSession :exec
+-- name: DeleteSession :execrows
+-- Reports how many rows went: a re-mint that finds its own row already gone
+-- (ended while the request was in flight) must refuse rather than mint.
 DELETE FROM sessions WHERE id = $1;
+
+-- name: ListSessionsOfUserForUpdate :many
+-- Every session row a user holds, locked, with its payload, so the store can
+-- decide which of them a factor change ends or restricts by what each one
+-- proved. Taken after the account's row (the lock order is users, then session
+-- rows, then credentials): a session minted by a request that committed
+-- before the lock is in the list, and one minted after waits for the lock and
+-- is refused by its epoch.
+SELECT id, data FROM sessions WHERE user_id = $1 FOR UPDATE;
+
+-- name: DeleteSessionsByID :execrows
+-- Deletes the listed sessions and reports how many went. The store passes only
+-- ids it read for the account under the lock.
+DELETE FROM sessions WHERE id = ANY(sqlc.arg(ids)::text[]);
 
 -- name: DeleteSessionsForUser :exec
 -- Every session a user holds. Used for disable, role change, password change
@@ -109,3 +137,10 @@ ON CONFLICT (token_hash) DO NOTHING;
 -- between the replica that minted the cookie (whose clock sets its expiry) and
 -- this database (whose clock sets spent_at).
 DELETE FROM spent_saml_handovers WHERE spent_at < clock_timestamp() - interval '1 day';
+
+-- name: LockUserForKeyShare :one
+-- Takes the account's row FOR KEY SHARE for a session rotation. It conflicts
+-- with the FOR UPDATE a factor write holds, so a rotation queued behind such a
+-- write runs after it, and finds its own row gone if the write ended it
+-- (sessionstore.Rotate). A rotation that finds no account returns no row.
+SELECT id FROM users WHERE id = $1 FOR KEY SHARE;

@@ -71,8 +71,9 @@ func TestOIDCCallback_DoesNotInheritTheBrowsersPreviousSessionFlags(t *testing.T
 	// No auth_time in the token: no proof (C-02), and in particular not the
 	// earlier session's password proof, which belonged to another account.
 	require.Equal(t, auth.SessionData{
-		UserID:    fed.ID,
-		Role:      user.RoleUser,
-		MFAPassed: true,
+		UserID:     fed.ID,
+		Role:       user.RoleUser,
+		MFAPassed:  true,
+		ProvedWith: "sso",
 	}, sd, "the session must be built fresh, carrying nothing from the one it replaced")
 }

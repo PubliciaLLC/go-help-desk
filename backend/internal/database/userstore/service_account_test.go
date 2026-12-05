@@ -2,6 +2,7 @@ package userstore_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -20,8 +21,9 @@ import (
 // in are refused as ErrServiceAccount.
 
 // newServiceUserFixture returns a store over a rolled-back transaction, one
-// service user in it, and a maker of ordinary accounts.
-func newServiceUserFixture(t *testing.T) (*userstore.Store, user.User, func(t *testing.T) user.User) {
+// service user in it, a maker of ordinary accounts, and the transaction, for
+// the sessions a case needs.
+func newServiceUserFixture(t *testing.T) (*userstore.Store, user.User, func(t *testing.T) user.User, *sql.Tx) {
 	t.Helper()
 	db, closeDB := testutil.NewDB(t)
 	t.Cleanup(closeDB)
@@ -49,11 +51,11 @@ func newServiceUserFixture(t *testing.T) (*userstore.Store, user.User, func(t *t
 		require.NoError(t, store.Create(ctx, p))
 		return p
 	}
-	return store, svc, person
+	return store, svc, person, tx
 }
 
 func TestServiceUser_LoginLookupsDoNotSeeIt(t *testing.T) {
-	store, svc, person := newServiceUserFixture(t)
+	store, svc, person, _ := newServiceUserFixture(t)
 	ctx := context.Background()
 
 	_, err := store.GetByEmail(ctx, svc.Email)
@@ -77,7 +79,7 @@ func TestServiceUser_LoginLookupsDoNotSeeIt(t *testing.T) {
 }
 
 func TestServiceUser_PasswordLoginFails(t *testing.T) {
-	store, svc, _ := newServiceUserFixture(t)
+	store, svc, _, _ := newServiceUserFixture(t)
 	service := user.NewService(store, auth.KeyCeiling, user.WithBcryptCost(4))
 
 	_, err := service.VerifyPassword(context.Background(), svc.Email, "anything-at-all")
@@ -89,25 +91,26 @@ func TestServiceUser_WritesThatGiveAWayInAreRefused(t *testing.T) {
 
 	cases := []struct {
 		name string
-		do   func(store *userstore.Store, u user.User) error
+		do   func(store *userstore.Store, u user.User, tx *sql.Tx) error
 	}{
-		{"admin set password", func(st *userstore.Store, u user.User) error {
+		{"admin set password", func(st *userstore.Store, u user.User, _ *sql.Tx) error {
 			return st.AdminSetPassword(ctx, u.ID, "$2a$10$x", nil, false)
 		}},
-		{"set password hash", func(st *userstore.Store, u user.User) error {
+		{"set password hash", func(st *userstore.Store, u user.User, _ *sql.Tx) error {
 			_, err := st.SetPasswordHash(ctx, u.ID, "$2a$10$x", proofOf(u), false)
 			return err
 		}},
-		{"set MFA", func(st *userstore.Store, u user.User) error { return st.SetMFA(ctx, u.ID, "SECRET", true) }},
-		{"first MFA", func(st *userstore.Store, u user.User) error {
-			_, err := st.SetSessionMFA(ctx, u.ID, "SECRET", u.SessionEpoch, false)
+		{"set MFA", func(st *userstore.Store, u user.User, _ *sql.Tx) error { return st.SetMFA(ctx, u.ID, "SECRET", true) }},
+		{"first MFA", func(st *userstore.Store, u user.User, tx *sql.Tx) error {
+			caller := insertSessionRow(t, tx, u.ID, auth.SessionData{UserID: u.ID, Role: u.Role, MFAPassed: true, ProvedWith: "password"})
+			_, _, err := st.SetSessionMFA(ctx, u.ID, "SECRET", u.SessionEpoch, false, caller, user.FactorChangeEnds{})
 			return err
 		}},
-		{"promote to admin", func(st *userstore.Store, u user.User) error {
+		{"promote to admin", func(st *userstore.Store, u user.User, _ *sql.Tx) error {
 			_, _, err := st.SetRoleUnlessLastAdmin(ctx, u.ID, "admin", nil, nil)
 			return err
 		}},
-		{"whole-row update with a password", func(st *userstore.Store, u user.User) error {
+		{"whole-row update with a password", func(st *userstore.Store, u user.User, _ *sql.Tx) error {
 			u.PasswordHash = "$2a$10$x"
 			return st.Update(ctx, u)
 		}},
@@ -116,8 +119,8 @@ func TestServiceUser_WritesThatGiveAWayInAreRefused(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// A refused statement aborts the Postgres transaction, so each
 			// case gets its own fixture.
-			store, svc, _ := newServiceUserFixture(t)
-			require.ErrorIs(t, tc.do(store, svc), user.ErrServiceAccount)
+			store, svc, _, tx := newServiceUserFixture(t)
+			require.ErrorIs(t, tc.do(store, svc, tx), user.ErrServiceAccount)
 		})
 	}
 }
@@ -125,7 +128,7 @@ func TestServiceUser_WritesThatGiveAWayInAreRefused(t *testing.T) {
 // A service user is deleted by deleting its client, never on its own: the
 // guarded delete does not apply to it, whoever calls.
 func TestServiceUser_CannotBeSoftDeletedDirectly(t *testing.T) {
-	store, svc, person := newServiceUserFixture(t)
+	store, svc, person, _ := newServiceUserFixture(t)
 	ctx := context.Background()
 	applied, _, err := store.SetRoleUnlessLastAdmin(ctx, person(t).ID, "admin", nil, nil)
 	require.NoError(t, err)
@@ -145,7 +148,7 @@ func TestServiceUser_CannotBeSoftDeletedDirectly(t *testing.T) {
 }
 
 func TestServiceUser_MayBeRenamedAndMovedBetweenStaffAndUser(t *testing.T) {
-	store, svc, person := newServiceUserFixture(t)
+	store, svc, person, _ := newServiceUserFixture(t)
 	ctx := context.Background()
 
 	// Every guarded write wants one other administrator to exist.
@@ -165,7 +168,7 @@ func TestServiceUser_MayBeRenamedAndMovedBetweenStaffAndUser(t *testing.T) {
 }
 
 func TestServiceUser_CannotBeAdoptedBySSO(t *testing.T) {
-	store, svc, _ := newServiceUserFixture(t)
+	store, svc, _, _ := newServiceUserFixture(t)
 	applied, err := store.AdoptOIDCSubject(context.Background(), svc.ID, "sub-"+uuid.NewString(), "Mallory")
 	require.NoError(t, err)
 	require.False(t, applied)
@@ -174,7 +177,7 @@ func TestServiceUser_CannotBeAdoptedBySSO(t *testing.T) {
 // The last-administrator guard counts role = 'admin', and the CHECK means a
 // service user can never be one, so it neither props the guard up nor trips it.
 func TestServiceUser_IsNotAnAdministratorForTheLastAdminGuard(t *testing.T) {
-	store, svc, person := newServiceUserFixture(t)
+	store, svc, person, _ := newServiceUserFixture(t)
 	ctx := context.Background()
 
 	admins, err := store.ListActiveAdmins(ctx)
@@ -205,7 +208,7 @@ func TestServiceUser_IsNotAnAdministratorForTheLastAdminGuard(t *testing.T) {
 // Everything that is a list of colleagues leaves the service user out; the
 // administrator's list (SearchAdmin) keeps it, so it can be edited.
 func TestServiceUser_ListedForAdministratorsOnly(t *testing.T) {
-	store, svc, person := newServiceUserFixture(t)
+	store, svc, person, _ := newServiceUserFixture(t)
 	ctx := context.Background()
 	p := person(t)
 

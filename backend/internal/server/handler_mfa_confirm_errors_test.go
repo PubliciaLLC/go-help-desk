@@ -20,8 +20,8 @@ import (
 // first TOTP secret.
 type failFirstMFA struct{ user.Store }
 
-func (failFirstMFA) SetSessionMFA(context.Context, uuid.UUID, string, int64, bool) (bool, error) {
-	return false, errors.New("connection refused")
+func (failFirstMFA) SetSessionMFA(context.Context, uuid.UUID, string, int64, bool, string, user.FactorChangeEnds) (bool, user.FactorChangeResult, error) {
+	return false, user.FactorChangeResult{}, errors.New("connection refused")
 }
 
 // POST /me/mfa/enroll/confirm: the person's mistakes are 400 invalid_code; a
@@ -81,6 +81,6 @@ func TestMFAEnrollConfirm_SplitsMistakesFromFaults(t *testing.T) {
 		code, err := totp.GenerateCode(secret, time.Now())
 		require.NoError(t, err)
 		res, body := s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm", map[string]any{"code": code})
-		require.Equal(t, http.StatusNoContent, res.StatusCode, string(body))
+		require.Equal(t, http.StatusOK, res.StatusCode, string(body))
 	})
 }

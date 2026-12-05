@@ -170,11 +170,16 @@ func (s *Server) SetUsersForTest(u *user.Service) { s.users = u }
 func (s *Server) SetPasskeyStoreForTest(st webauthn.Store) { s.passkeyStore = st }
 
 // failingDelete makes the session row delete fail, which is the first thing a
-// session rewrite does for a session that already has an id.
+// session rewrite does for a session that already has an id, and the rotation
+// that a re-mint now does in one step.
 type failingDelete struct{ SessionStore }
 
-func (failingDelete) Delete(context.Context, string) error {
-	return errors.New("injected session store failure")
+func (failingDelete) Delete(context.Context, string) (bool, error) {
+	return false, errors.New("injected session store failure")
+}
+
+func (failingDelete) Rotate(*http.Request, http.ResponseWriter, *sessions.Session) (bool, error) {
+	return false, errors.New("injected session store failure")
 }
 
 // FailSessionWritesForTest makes a handler's rewrite of the signed-in session

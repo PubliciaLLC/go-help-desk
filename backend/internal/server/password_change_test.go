@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -200,4 +201,30 @@ func TestPassword_TheMaximumAppliesEverywhere(t *testing.T) {
 		defer res.Body.Close()
 		require.Equal(t, http.StatusCreated, res.StatusCode)
 	})
+}
+
+// S-1: a password change in flight when the owner's cleanup ends the session it
+// was made from writes nothing. The owner's first factor moves no epoch, so the
+// change's own epoch check does not refuse it; the caller's row, read under the
+// account's lock, does, and the answer is 401 session_ended.
+func TestChangePassword_FromSessionEndedInFlightWritesNothing(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+	attacker := staffPasswordLogin(t, h)
+	owner := staffPasswordLogin(t, h)
+
+	h.srv.AfterSessionLoadForTest(func() {
+		_, res, body := enrolWith(t, owner, nil)
+		require.Equal(t, http.StatusOK, res.StatusCode, "owner enrol: %s", body)
+		res, body = owner.send(t, http.MethodPost, "/api/v1/me/sessions/end-unverified", nil)
+		require.Equal(t, http.StatusOK, res.StatusCode, "owner end-unverified: %s", body)
+	})
+	res, body := attacker.send(t, http.MethodPatch, "/api/v1/me/password", map[string]any{
+		"current_password": "password", "new_password": "attacker-chosen-password-123",
+	})
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "body: %s", body)
+	require.Contains(t, string(body), "session_ended")
+	_, err := h.userSvc.VerifyPassword(context.Background(), "staff@test.local", "attacker-chosen-password-123")
+	require.Error(t, err, "an ended session changed the owner's password")
 }

@@ -52,7 +52,7 @@ func enrolTOTP(t *testing.T, s *session) string {
 	code, err := totp.GenerateCode(staged["secret"], time.Now())
 	require.NoError(t, err)
 	res, body = s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm", map[string]any{"code": code})
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	return staged["secret"]
 }
 
@@ -141,11 +141,12 @@ func TestMFA_ProvingTheFactorAllowsRotation(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode, "a session that proved its factor was refused; body: %s", body)
 }
 
-// Adding a factor ends every other session, the way changing a password
-// does: a session someone opened with the password alone, before the owner
-// protected the account, must not outlive that protection. The session that
-// added the factor stays signed in.
-func TestMFA_AddingAFactorSignsOutOtherSessions(t *testing.T) {
+// The first factor signs out every other session that did not use a second
+// step (S1, rule F, World B): a session opened with the password alone before
+// the owner protected the account is ended, not restricted, and cannot be
+// freed by verifying the new factor. The session that added the factor keeps
+// working.
+func TestMFA_FirstFactorSignsOutUnprovenSessions(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	mfaOptionalForStaff(t, h)
@@ -157,10 +158,38 @@ func TestMFA_AddingAFactorSignsOutOtherSessions(t *testing.T) {
 	owner := staffPasswordLogin(t, h)
 	enrolTOTP(t, owner)
 
-	res, _ = other.send(t, http.MethodGet, "/api/v1/me", nil)
-	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "a session from before the factor survived it")
-	res, body := owner.send(t, http.MethodGet, "/api/v1/me", nil)
+	res, body := other.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the password-only session survived the first factor; body: %s", body)
+
+	res, body = owner.send(t, http.MethodGet, "/api/v1/me", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode, "the session that added the factor was signed out; body: %s", body)
+	require.False(t, isRestricted(t, owner))
+	require.Equal(t, http.StatusOK, ticketsStatus(t, owner))
+}
+
+// The passkey half of the first-factor rule: a first passkey signs out the
+// session that signed in with the password alone, and the session that
+// registered the key keeps working.
+func TestMFA_FirstPasskeySignsOutUnprovenSessions(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+
+	other := staffPasswordLogin(t, h)
+	res, _ := other.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "precondition: the other session works")
+
+	owner := staffPasswordLogin(t, h)
+	res, body := registerKey(t, owner)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+
+	res, body = other.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the password-only session survived the first passkey; body: %s", body)
+
+	res, body = owner.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "the session that added the passkey was signed out; body: %s", body)
+	require.False(t, isRestricted(t, owner))
+	require.Equal(t, http.StatusOK, ticketsStatus(t, owner))
 }
 
 // #327's own check — re-run the guard at confirm, not only at stage — on its
@@ -209,9 +238,13 @@ func TestPasskeys_ASessionThatProvedNoFactorCannotAddOne(t *testing.T) {
 	enrolTOTP(t, staffPasswordLogin(t, h))
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, false))
 
+	// This session passes the cleanup gate (MFA is off, so nothing restricts
+	// it) and reaches the guard, which refuses it by the account's factor, not
+	// by the gate's own cleanup answer.
 	s := staffPasswordLogin(t, h)
 	res, body := s.send(t, http.MethodPost, "/api/v1/me/passkeys/register/start", nil)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
+	require.Contains(t, string(body), `"code":"mfa_required"`, "refused by something other than the factor guard")
 }
 
 // Changing the password re-issues the session. It must carry FactorVerified
@@ -233,12 +266,12 @@ func TestMFA_PasswordChangeKeepsAProvedFactor(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode, "the proved factor was lost with the password change; body: %s", body)
 }
 
-// #333's reason holds for connections too: an assistant approved from a session
-// someone opened with the password alone must not outlive the owner's first
-// second factor. The first one ends the connections with the sessions (reason
-// factor_enrolled, the owner the actor); a later one, from a session that proved
-// a factor, ends the other sessions and keeps the connections.
-func TestFirstSecondFactor_EndsConnections_LaterOnesDoNot(t *testing.T) {
+// #333's reason holds for connections too, and S1 keeps it for the apps box: a
+// first second factor leaves the person's connections alone unless the owner
+// ticks "Also disconnect connected apps" (the apps-box case is in
+// handler_factor_change_test.go). A later factor change is the owner's, not a
+// recovery, and ends nothing either.
+func TestFirstSecondFactor_LeavesConnectionsAlone_AndALaterChangeEndsNoneEither(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	mfaOptionalForStaff(t, h)
@@ -247,21 +280,18 @@ func TestFirstSecondFactor_EndsConnections_LaterOnesDoNot(t *testing.T) {
 	owner := staffPasswordLogin(t, h)
 	enrolTOTP(t, owner)
 
-	require.Zero(t, connectionCount(t, h, h.staffID), "a connection outlived the first second factor")
-	require.Equal(t, []string{"factor_enrolled (actor)"}, connectionEntriesOf(t, h, h.staffID))
+	require.Equal(t, 1, connectionCount(t, h, h.staffID), "the first second factor ended a connection without the apps box")
+	require.Empty(t, connectionEntriesOf(t, h, h.staffID))
 
-	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
 	enrolTOTP(t, owner) // a rotation, from the session that proved the first
-
 	require.Equal(t, 1, connectionCount(t, h, h.staffID), "a later factor change is the owner's, not a recovery")
-	require.Len(t, connectionEntriesOf(t, h, h.staffID), 1)
+	require.Empty(t, connectionEntriesOf(t, h, h.staffID))
 }
 
 // The same for a passkey: the first key, registered from a session that has
-// proved no factor, ends the person's connections (factor_enrolled, the owner
-// as the actor); a second key, from the session that proved the first, keeps
-// them.
-func TestFirstPasskey_EndsConnections_LaterOnesDoNot(t *testing.T) {
+// proved no factor, leaves the person's connections alone unless the apps box is
+// ticked; a second key, from the session that proved the first, leaves them too.
+func TestFirstPasskey_LeavesConnectionsAlone_AndALaterKeyEndsNoneEither(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	mfaOptionalForStaff(t, h)
@@ -269,15 +299,14 @@ func TestFirstPasskey_EndsConnections_LaterOnesDoNot(t *testing.T) {
 
 	owner := staffPasswordLogin(t, h)
 	res, body := registerKey(t, owner)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
-	require.Zero(t, connectionCount(t, h, h.staffID), "a connection outlived the first passkey")
-	require.Equal(t, []string{"factor_enrolled (actor)"}, connectionEntriesOf(t, h, h.staffID))
+	require.Equal(t, 1, connectionCount(t, h, h.staffID), "the first passkey ended a connection without the apps box")
+	require.Empty(t, connectionEntriesOf(t, h, h.staffID))
 
-	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
 	res, body = registerKey(t, owner) // a second key, from the session that proved the first
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
 	require.Equal(t, 1, connectionCount(t, h, h.staffID), "a later key is the owner's, not a recovery")
-	require.Len(t, connectionEntriesOf(t, h, h.staffID), 1)
+	require.Empty(t, connectionEntriesOf(t, h, h.staffID))
 }

@@ -254,22 +254,27 @@ describe('switched off, or never on', () => {
   })
 })
 
-// The account's first second factor ends its connections on the server (the
-// apps were approved from sessions that had proved only the password). The
-// list is read again, and the person is told, in the words the password
-// change uses. A later factor ends nothing, and says nothing.
+// A first second factor ends the connections only when the person ticks "Also
+// disconnect connected apps" on the form (S1: the change itself ends none). When
+// ticked, the list is read again and the person is told, in the words the
+// password change uses. A later factor ends nothing, and says nothing.
 describe('the first second factor', () => {
   const ENDED = 'Your connected apps were disconnected.'
+  const APPS = 'Also disconnect connected apps'
   function factorEndsTheList() {
-    vi.spyOn(api, 'post').mockImplementation(((url: string) => {
+    vi.spyOn(api, 'post').mockImplementation(((url: string, body?: { disconnect_apps?: boolean }) => {
       if (url === '/me/mfa/enroll') return Promise.resolve({ data: { secret: 'ABCD', qr_url: '', qr_data_url: '' } })
+      if (url === '/me/mfa/enroll/confirm') {
+        if (body?.disconnect_apps) list = []
+        return Promise.resolve({ data: { replaced: false, sessions_ended: 0, caller_restricted: false } })
+      }
       list = []
       return Promise.resolve({ data: undefined })
     }) as never)
   }
   const listReads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === '/me/connections').length
 
-  it('an authenticator app: the list is read again and the person is told', async () => {
+  it('an authenticator app, box ticked: the list is read again and the person is told', async () => {
     list = [conn()]
     factorEndsTheList()
     renderWithQuery(<AccountPage />)
@@ -277,29 +282,47 @@ describe('the first second factor', () => {
     const before = listReads()
 
     await userEvent.click(screen.getByRole('button', { name: 'Set up an authenticator app' }))
-    await userEvent.type(await screen.findByLabelText('Enter the six-digit code to finish'), '123456')
-    await userEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    const form = (await screen.findByLabelText('Enter the six-digit code to finish')).closest('form')!
+    await userEvent.type(within(form).getByLabelText('Enter the six-digit code to finish'), '123456')
+    await userEvent.click(within(form).getByRole('checkbox', { name: APPS }))
+    await userEvent.click(within(form).getByRole('button', { name: 'Finish setup' }))
 
     expect(await screen.findByText(ENDED)).toBeTruthy()
     await waitFor(() => expect(listReads()).toBeGreaterThan(before))
     await waitFor(async () => expect(within(await section()).queryByText('Claude')).toBeNull())
   })
 
-  it('a passkey: the list is read again and the person is told', async () => {
+  it('a passkey, box ticked: the list is read again and the person is told', async () => {
     const { addPasskey } = await import('@/api/passkeys')
-    vi.mocked(addPasskey).mockImplementation(async () => {
-      list = []
+    vi.mocked(addPasskey).mockImplementation(async (_name, opts) => {
+      if (opts?.disconnectApps) list = []
+      return { sessions_ended: 0 }
     })
     list = [conn()]
     renderWithQuery(<AccountPage />)
     await within(await section()).findByText('Claude')
     const before = listReads()
 
-    await userEvent.type(await screen.findByLabelText('Name this key'), 'Laptop')
-    await userEvent.click(screen.getByRole('button', { name: 'Add a passkey' }))
+    const form = (await screen.findByLabelText('Name this key')).closest('form')!
+    await userEvent.type(within(form).getByLabelText('Name this key'), 'Laptop')
+    await userEvent.click(within(form).getByRole('checkbox', { name: APPS }))
+    await userEvent.click(within(form).getByRole('button', { name: 'Add a passkey' }))
 
     expect(await screen.findByText(ENDED)).toBeTruthy()
     await waitFor(() => expect(listReads()).toBeGreaterThan(before))
+  })
+
+  it('box unticked: the change ends no apps, the list is not read to say so, and nothing is said', async () => {
+    list = [conn()]
+    factorEndsTheList()
+    renderWithQuery(<AccountPage />)
+    await within(await section()).findByText('Claude')
+    await userEvent.click(screen.getByRole('button', { name: 'Set up an authenticator app' }))
+    await userEvent.type(await screen.findByLabelText('Enter the six-digit code to finish'), '123456')
+    await userEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/me/mfa/enroll/confirm', { code: '123456' }))
+    expect(screen.queryByText(ENDED)).toBeNull()
+    expect(await within(await section()).findByText('Claude')).toBeTruthy()
   })
 
   it('with no apps, nothing is said', async () => {

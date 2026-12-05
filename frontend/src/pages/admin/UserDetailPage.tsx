@@ -408,7 +408,7 @@ export function UserDetailPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm font-medium text-fg-soft">Reset MFA</p>
-                    <p className="text-xs text-fg-faint">Clears the authenticator and every passkey, and signs them out everywhere — user re-enrols on next login.</p>
+                    <p className="text-xs text-fg-faint">Clears the authenticator and every passkey, and signs them out everywhere. If their role requires a second step, they set up a new one at their next sign-in; otherwise they sign in with a password.</p>
                   </div>
                   <Button
                     variant="outline"

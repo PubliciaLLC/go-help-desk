@@ -585,6 +585,11 @@ func (s *Server) meRouter() *chi.Mux {
 			// this one included, and leaves API keys alone. No step-up: a
 			// session that cannot prove itself must still be able to leave.
 			r.Post("/sessions/revoke", s.handleRevokeMySessions)
+			// The cleanup screen's end (S1). RequireMFA admits a restricted
+			// session (it has MFAPassed; it lacks a factor proof, which is what
+			// the gate is for), and refuses a half-signed-in one. No RecentAuth:
+			// a session that cannot prove itself must still be able to clean up.
+			r.Post("/sessions/end-unverified", s.handleEndUnverifiedSessions)
 		})
 	})
 
