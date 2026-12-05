@@ -3075,7 +3075,7 @@ Each can be overturned in one line.
 - Username/password with bcrypt hashing at **cost 12** (`user.ProductionBcryptCost`, #453). Releases up to 1.2 hashed at cost 10; a hash made at a lower cost is replaced at that account's next successful password sign-in, with a write conditional on the old hash so a password changed in between is never overwritten. The upgrade is best effort: a failure is logged and the sign-in still succeeds. While accounts are still on a lower cost, a wrong password for such an account spends the extra comparisons needed to cost as much as one at cost 12, so it takes as long to refuse as an address with no account. An account with no password (one that signs in only through SSO) or with a hash bcrypt cannot read is refused after the same comparison an unknown address gets, so a wrong password does not say which addresses belong to SSO-only accounts (#476). A hash at a higher cost than this one still takes longer to refuse; none is ever written. A password is 8 to 72 **bytes**, the same rule wherever one is set: first-run setup, admin create, admin reset, the account page and signup verification (`user.ValidatePassword`, #368). The upper bound is bcrypt's: it reads only the first 72 bytes and refuses to hash more. It counts bytes, not characters, so accented letters take 2 bytes each and most other non-Latin characters 3 or 4, and a 25-character passphrase in Chinese is already too long. A password over the limit is refused with a 400 that names it (`bad_request`, or `password_too_long` at signup verification). Sign-in applies no maximum, so a hash made elsewhere by a bcrypt that silently truncated still accepts its owner's full password: only the first 72 bytes are compared, as bcrypt always has. A missing or wrong **current** password on `PATCH /me/password` is `400 invalid_current_password`, not 401 (#555): the session is good, and the web client reads every 401 as an expired session and signs the person out. Wrong guesses are throttled per user with a budget the size of sign-in's, counted separately (key `change-password:<user id>`, failures only, same `AUTH_THROTTLE_DELAY` tarpit: the right password always works).
 - **Old hashes stop working after N days (#453).** Rehash at sign-in only reaches accounts that sign in, so a hash made below cost 12 is refused too once the grace period ends. `admin.KeyPasswordRehashStartedAt` (`password_rehash_started_at`) holds the moment 1.3.0 first ran against the database, written once by migration 000044 (`ON CONFLICT DO NOTHING`; a fresh install has no old hashes, so its date changes nothing). It is a settings row rather than an `instance_secrets` row: that table is for secrets (a name allowlist and at least 32 bytes), and a date is not one. It is a known key only because the migration test requires every seeded key to be one; `PATCH /admin/settings` refuses it with `readonly_setting`, it is auth-critical, and the settings dump leaves it out, so nobody can restart the clock. N is `password_rehash_grace_days` (Authentication page, default **30**, 1 to 365 enforced when saved; an unreadable or out-of-range stored value reads as 30). Sign-in only: `user.Service.VerifyPasswordForSignIn` returns `ErrPasswordResetRequired` for a **correct** password on a hash below the current cost once `started_at + N days` has passed, and the handler answers 403 `password_reset_required` (the reset link is sent, or the message says what to do instead; see below). A wrong password still answers 401 `invalid_credentials`, so a guesser learns nothing about the hash. The refusal spends the same bcrypt work as a wrong password on that hash (it burns the cost difference instead of the rehash), pinned by a work-counting test next to #475's. `VerifyPassword` (confirming the current password while changing it) never refuses, since changing the password is the cure. No deadline recorded, or one that cannot be read, means no refusal. **Every administrator is exempt** (rehashed at sign-in as before): administrators are who reset everyone else, setup does not reopen, and email may be off. An earlier version exempted only the last active administrator, which still locked out the others; Erik widened it. Staff and requesters are refused. The SAML restriction (`saml_required`, password sign-in limited to administrators) is checked first, so a non-administrator under SAML gets that refusal rather than a reset instruction. When the server can send email (`passwordResetAvailable()`), the refusal also sends the reset link, through the same code path as "Forgot password" (`requestPasswordReset`, see below), and the message says to check email; Erik's ruling of 2026-10-19, replacing "refuse and point at Forgot password". It is sent only after the password was verified and after the SAML check, so a wrong password or a SAML refusal sends nothing. It spends the same per-address budget as `POST /auth/forgot-password` (`forgotPasswordKey`), and the per-account limit applies when the worker sends. Over the budget, or if the queue insert fails, nothing is queued and the message says "We could not send a reset link just now. Try again in a minute, or ask an administrator." rather than claiming a mail was sent; the code stays `password_reset_required`. The work added to the request is one outbox insert; the mail is sent by the worker. When email is off nothing is sent and the message points at an administrator. The sign-in page shows the "Forgot password?" link in the email-on case (#451).
 - Available for all roles by default. With `saml_enabled` on, only administrators keep it (see SAML below).
-- **MFA** (optional toggle `mfa_enabled` in admin settings): a second factor is **either** a TOTP authenticator app (Google Authenticator, Authy, etc., enrolled by QR code) **or** a registered passkey (below). Admin can enforce MFA for specific roles (`mfa_enforced_roles`) or all users, and can require a passkey, instead of TOTP being enough, for specific roles (`passkey_required_roles`, an auth-critical setting; see "Passkey required for roles (#616 part c)"; a listed role is MFA-enforced as well, and the settings page shows its MFA box checked and disabled); an enforced user with no factor is sent to enrolment at sign-in, and right after verifying a self-service signup.
+- **MFA** (admin setting **Require a second step**, key `mfa_enabled`): a person who sets up a second factor is always asked for it at a password sign-in, whatever the setting says; the setting makes the ticked roles set one up. A second factor is **either** a TOTP authenticator app (Google Authenticator, Authy, etc., enrolled by QR code) **or** a registered passkey (below). Admin can enforce MFA for specific roles (`mfa_enforced_roles`) or all users, and can require a passkey, instead of TOTP being enough, for specific roles (`passkey_required_roles`, an auth-critical setting; see "Passkey required for roles (#616 part c)"; a listed role is MFA-enforced as well, and the settings page shows its MFA box checked and disabled); an enforced user with no factor is sent to enrolment at sign-in, and right after verifying a self-service signup.
 - **A half-signed-in session expires** (#452). After the password is accepted but before the second factor is done, the session is good for **5 minutes** when a code from an existing factor is owed (TOTP or passkey) and **15 minutes** for first-time enrolment, which takes longer (installing an app, scanning a code). The limit is chosen when the session is created (`auth.PendingDeadline`) and stored as `SessionData.PendingUntil`; saving a staged enrolment secret does not extend it. Past it, `SessionAuth` deletes the session row and the request carries no actor, so the route answers its usual 401 and the person signs in with their password again; a refused code is never checked, so it does not use up an MFA attempt. The cookie and row are also given that lifetime so an abandoned sign-in clears itself. A pending session with no `PendingUntil` (saved before this existed) counts as expired, so anyone mid-sign-in at upgrade signs in once more. A fully signed-in session is not affected. Enrolment stays outside `RequireMFA`, so the password is still a way in: the sole administrator can always sign in again and recover (`TestSoleAdministrator_CanSelfRecoverWithNoSecondFactor`).
 
 ### Forgot password (#451)
@@ -3181,10 +3181,8 @@ e.g. "Security key, added 3 March") and created/last-used timestamps.
   (the key blocks that step, and enrolment refuses a session that has not proved
   the factor the account already has), so who can recover depends on who is
   locked out.
-  **Who can be locked out:** any account, of any role, while sign-in MFA is on
-  server-wide, that holds no TOTP and whose registered key (or every one of its
-  keys) is refused. The sign-in asks for the key whenever MFA is on and a passkey
-  is the account's only factor (`handler_auth.go`), whether or not the account's
+  **Who can be locked out:** any account, of any role, that holds no TOTP and whose registered key (or every one of its
+  keys) is refused. The sign-in asks for the key whenever a passkey is the account's only factor (`handler_auth.go`), whether or not the account's
   role is one MFA is enforced for, so enforcement is not a condition. An account
   that also has a TOTP signs in with it and is not locked out, and an account
   with a second, unaffected key signs in with that one. **How each recovers:** a
@@ -3263,8 +3261,7 @@ also restricted at its next request while the account holds a factor (see
 
 **A first factor ends the sessions that did not prove a factor; a later add ends
 nothing; a replacement or removal ends the sessions that no longer prove a factor
-the account holds; the owner's two boxes decide the rest.** While `mfa_enabled` is
-on, the account's first second factor ends every other session that did not prove
+the account holds; the owner's two boxes decide the rest.** The account's first second factor ends every other session that did not prove
 a factor the account still holds, in the same transaction as the write. Single
 sign-on sessions stay. A later add ends no session and no connection. A
 replacement or removal ends the sessions tied to the factor that went, and every
@@ -3338,9 +3335,7 @@ the authenticator code, **then** register a key (the TOTP verify still answers
 204); and `mfa_enrollment_needed` is never sent, because enrolling TOTP would
 not satisfy the gate. `POST /auth/verify-email` carries `passkey_enrollment_needed`
 too. For every role not in the list the first three keep their meanings and the
-fourth is false. All false means no factor is owed. Each is also conditional
-on the instance setting `mfa_enabled`: with it off, an account that holds TOTP or
-passkeys owes nothing at login, and the descriptions above apply with it on. Two booleans keyed off
+fourth is false. All false means no factor is owed. These flags do not read the setting: an account that holds TOTP or a passkey is asked for it whatever `mfa_enabled` says. Only `mfa_enrollment_needed` and the passkey policy read the setting. Two booleans keyed off
 `u.MFAEnabled`, which is the TOTP column and not "this account has a second
 factor", cannot express the passkey-only account: on its second sign-in the
 server would say "you still need to enrol" and never "assert your passkey", and
@@ -3562,8 +3557,7 @@ unavailable: ...` with the reason) and carries on with no passkey service, and:
   passkey is only ever a second step after the password (there is no
   passwordless sign-in). While passkeys are off, a key cannot be checked, and
   accepting the password alone would let a stolen password take over exactly
-  the accounts that chose a stronger factor. So when the instance's MFA is on
-  and an account's only second factor is a passkey, `POST /auth/local/login`
+  the accounts that chose a stronger factor. So when an account's only second factor is a passkey, `POST /auth/local/login`
   answers `403 passkey_unavailable` ("Your passkey can't be used on this server
   right now. Ask an administrator to reset your sign-in factors."), creates no
   session and does not count as a failed attempt. An administrator's **Reset
@@ -3643,9 +3637,7 @@ carries it.
 
 `GetSession` returns what the load rule needs in the same row: `u.mfa_enabled`,
 `totp_fp` (`left(encode(sha256(convert_to(u.mfa_secret,'UTF8')),'hex'),16)`, when
-`mfa_enabled`), `passkey_ids` (the account's credential ids) and `instance_mfa`
-(the instance's `mfa_enabled` setting, true only when it holds JSON `true`; absent
-reads as off, as `admin.Service.MFAEnabled` reads it). The fingerprint is
+`mfa_enabled`), `passkey_ids` (the account's credential ids). The fingerprint is
 over the stored secret. If the secret is ever encrypted at rest, the fingerprint
 must then be taken over the plaintext, or every TOTP session is restricted once.
 
@@ -3654,7 +3646,7 @@ both at load and inside each change's transaction:
 
 ```
 Restricted(sd, a):
-  the instance's MFA setting is off, the account holds no factor,
+  the account holds no factor,
   or !MFAPassed, or ProvedWith is "sso"                               -> false
   !FactorVerified                                                     -> true   (passed MFA owing no factor)
   ProvedWith is ""                                                    -> false  (legacy: trusted at load)
@@ -3668,14 +3660,7 @@ account holds, or when it passed its second step without proving a factor while 
 account holds one. A single sign-on session is never restricted, because the
 identity provider's own assertion is its proof.
 
-**The instance setting.** The rule applies only while `mfa_enabled` is on. With it
-off, a password sign-in owes no second step (`auth.SecondStep`), so it is a full
-session like any other, whatever factors the account holds. Turning MFA on restricts
-the existing sessions at their next load, and turning it off again lifts the
-restriction. The factor changes read the setting under the same account lock as the
-rest of the rule, and a change that would restrict a session tied to the factor it
-moves deletes that session instead while the setting is off (cases 1 and 3 become
-cases 2 and 5): a restriction holds nothing then, and the caller keeps access.
+**The setting restricts and frees nothing.** The rule does not read `mfa_enabled`: a session that no longer proves a factor the account holds is restricted whatever the setting says, and turning the setting off does not lift a restriction.
 
 **At load,** `sessionstore.Get` sets `SessionData.CleanupOnly` from `Restricted` on
 every request and overwrites any stored value, as it does for role and epoch.
@@ -3763,9 +3748,9 @@ refuses the sessions box. The result column states the rule the code applies.
 
 | # | Change, and the caller's proof | Result |
 |---|---|---|
-| F | First factor (TOTP or passkey; the account had none) | While `mfa_enabled` is on, the ending rule: every other session that does not prove a factor the account keeps ends, SSO sessions excepted, in the write's own transaction. Nothing is restricted. The caller becomes `FactorVerified`, with `ProvedWith` the new factor. `sessions_ended` counts the sessions ended. With the setting off, nothing ends. |
+| F | First factor (TOTP or passkey; the account had none) | The ending rule: every other session that does not prove a factor the account keeps ends, SSO sessions excepted, in the write's own transaction. Nothing is restricted. The caller becomes `FactorVerified`, with `ProvedWith` the new factor. `sessions_ended` counts the sessions ended. |
 | A | Later add (nothing replaced) | Nothing ends and nothing is newly restricted. The apps box only. |
-| 1 | Replace TOTP; the caller proved `totp:<old>`, a passkey, or SSO | The ending rule. The sessions tied to the old fingerprint end, and so does every other session that no longer proves a factor the account keeps (SSO excepted). The caller keeps access: `totp:<new>` when it proved the old secret, unchanged otherwise. Nothing is restricted. With the setting off, the rule that predates World B applies: sessions saved before proofs were recorded and the tied sessions end, and the rest stay. |
+| 1 | Replace TOTP; the caller proved `totp:<old>`, a passkey, or SSO | The ending rule. The sessions tied to the old fingerprint end, and so does every other session that no longer proves a factor the account keeps (SSO excepted). The caller keeps access: `totp:<new>` when it proved the old secret, unchanged otherwise. Nothing is restricted. |
 | 3 | Remove passkey X; the caller proved X; another factor remains | The caller is restricted (`caller_restricted`): it is re-minted as `none`. The sessions tied to X end, and so does every other session that no longer proves a factor the account keeps (SSO excepted). The cleanup screen shows the variant "You removed the passkey this session signed in with." Verifying with a remaining factor lifts the restriction. |
 | 4 | Remove the last factor (the account keeps no TOTP and no passkey) | Under a role that requires a second factor (`MFARequiredFor`), the removal goes ahead. Every other session that is not SSO ends. The caller's row is replaced by one owing an enrolment (`mfa_enrollment_needed` or `passkey_enrollment_needed` in the answer), for the rest of its pending window; the web app opens the enrolment step. An SSO caller keeps its session, and the answer says a second step is needed at its next password sign-in. Otherwise the removal is allowed: every other session that is not SSO ends, the caller keeps its session, and the account is password-only. Only a passkey removal can reach this case, since no owner route removes TOTP. |
 | 4b | Remove the account's last passkey, under a role in `passkey_required_roles`, while an authenticator app remains | `409 last_passkey_required`, and nothing changes. The check comes before case 4. The policy is `passkeyRequiredFor`, the call sign-in makes, so it is suspended while passkeys are unavailable (#494). Where no role requires a passkey, the removal is allowed. With no authenticator app left, the removal is case 4, and the caller owes a passkey enrolment. |
@@ -3773,8 +3758,7 @@ refuses the sessions box. The result column states the rule the code applies.
 | 6 | A password-only caller on an account with a factor | Restricted at load (no `FactorVerified`), so `403 mfa_cleanup_required` at the gate. On an account that already has a factor, a single sign-on caller can change factors only when its sign-in proved one (otherwise `403 mfa_required`). An SSO session is never restricted. |
 | 7 | Sessions saved before proofs were recorded (`""`) | A `""` session is trusted at load while it is `FactorVerified`. At the person's first own replacement or removal, every other `""` session is deleted, once (the upgrade notes say so). A `""` caller that replaces TOTP becomes `totp:<new>`. A `""` caller that removes a passkey is re-minted as `none`, so it is restricted and may verify to escape. |
 
-**The ending rule.** While `mfa_enabled` is on, a first factor, a replacement and a
-removal end, in their own transaction under the account's row lock, every other
+**The ending rule.** A first factor, a replacement and a removal end, in their own transaction under the account's row lock, every other
 session that is neither SSO nor proving a factor the account holds after the write.
 A session proves a factor when `auth.ProvesFactor` says so: its `ProvedWith` names a
 passkey the account still has, or the current TOTP fingerprint. The invariant: after
@@ -8827,8 +8811,10 @@ console and for the emailed link). Re-enabling an account restores nothing.
 not: a person who already holds a connection keeps it until it is ended another
 way. An administrator who wants them all gone uses **Disconnect all
 connections** (Authentication → Connected apps across the help desk). A person removing **their own** passkey does not either, unless they
-tick the apps box: the sessions that proved that key are restricted or deleted, and
-the connections stay.
+tick the apps box: the sessions that proved that key end, and so does every other
+session that no longer proves a factor the account holds. The caller is restricted
+rather than ended when it proved that key and another factor remains. The connections
+stay.
 
 **The person's own recovery.**
 

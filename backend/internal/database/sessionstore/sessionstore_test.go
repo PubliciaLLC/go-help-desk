@@ -537,9 +537,9 @@ func addPasskey(t *testing.T, q *dbgen.Queries, id uuid.UUID, credID []byte) uui
 // Every session is restricted at load from the account's factors now, never
 // from what the cookie said. Each row names the proof the session carries and
 // the account state it loads against.
-// setInstanceMFA writes the instance's mfa_enabled setting. Restricted reads it
-// at load: with it off nothing is restricted (S1, B2).
-func setInstanceMFA(t *testing.T, q *dbgen.Queries, on bool) {
+// setMFASetting writes the instance's mfa_enabled setting. The setting plays
+// no part in restriction (World B): the rows marked instanceOff pin that.
+func setMFASetting(t *testing.T, q *dbgen.Queries, on bool) {
 	t.Helper()
 	v := []byte("false")
 	if on {
@@ -559,37 +559,27 @@ func TestStore_CleanupOnlyIsComputedAtLoad(t *testing.T) {
 		// change runs after the session is saved, and before it is loaded.
 		change func(t *testing.T, q *dbgen.Queries, id uuid.UUID)
 		want   bool
-		// instanceOff: the instance's MFA setting is off for this case (the
-		// default is on, which the rows above were written under).
+		// instanceOff: the instance's MFA setting is off for this case. The
+		// restriction must not depend on it (World B).
 		instanceOff bool
 	}{
 		{
-			name:        "instance MFA off: password-only session on an account with a factor is not restricted",
+			name:        "instance MFA off: password-only session on an account with a factor is restricted",
 			instanceOff: true,
 			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
 				setTOTP(t, q, id, secret)
 				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
 			},
-			want: false,
+			want: true,
 		},
 		{
-			name:        "instance MFA off: a session whose TOTP was replaced is not restricted",
+			name:        "instance MFA off: a session whose TOTP was replaced is restricted",
 			instanceOff: true,
 			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
 				fp := setTOTP(t, q, id, secret)
 				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
 			},
 			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) { setTOTP(t, q, id, newSecret) },
-			want:   false,
-		},
-		{
-			name:        "instance MFA turned on after the sign-in restricts the existing session at its next load",
-			instanceOff: true,
-			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
-				setTOTP(t, q, id, secret)
-				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
-			},
-			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) { setInstanceMFA(t, q, true) },
 			want:   true,
 		},
 		{
@@ -690,7 +680,7 @@ func TestStore_CleanupOnlyIsComputedAtLoad(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			st, q, cleanup := newStore(t)
 			defer cleanup()
-			setInstanceMFA(t, q, !tc.instanceOff)
+			setMFASetting(t, q, !tc.instanceOff)
 			id := seedUser(t, q)
 			sd := tc.setup(t, q, id)
 			value := saveSession(t, st, sd)
@@ -736,7 +726,6 @@ func TestStore_StoredCleanupOnlyIsOverwritten(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			st, q, cleanup := newStore(t)
 			defer cleanup()
-			setInstanceMFA(t, q, true)
 			id := seedUser(t, q)
 			sd := tc.setup(t, q, id)
 			sd.CleanupOnly = tc.stored

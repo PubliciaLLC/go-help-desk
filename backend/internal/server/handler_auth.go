@@ -121,7 +121,6 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	// The second-factor gate, after a valid password. What is owed is decided
 	// by auth.SecondStep, which also explains the TOTP-first order and the
 	// stranded refusal.
-	mfaEnabled := s.adminSvc.MFAEnabled(r.Context())
 	// The password was right, so prior failures for this address stop counting.
 	s.resetLoginLimit(r.Context(), loginKey)
 
@@ -137,7 +136,6 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	// session is written.
 	role := string(u.Role)
 	owed := auth.SecondStep(auth.SignInFacts{
-		MFAOn:           mfaEnabled,
 		Enforced:        s.adminSvc.MFARequiredFor(r.Context(), role),
 		PasskeyRequired: s.passkeyRequiredFor(r.Context(), role),
 		PasskeysUsable:  s.passkeysAvailable(),
@@ -617,7 +615,6 @@ func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, 
 			return "", err
 		}
 		owed := auth.SecondStep(auth.SignInFacts{
-			MFAOn:           true,
 			Enforced:        true,
 			PasskeyRequired: true,
 			PasskeysUsable:  true,

@@ -209,12 +209,13 @@ func TestPostUpgrade_ReportsFactorHoldersByRole(t *testing.T) {
 	type holders struct {
 		FactorHolders map[string]int `json:"factor_holders"`
 	}
+	// The administrator's session proves its own factor once it holds one, so
+	// it is not restricted by the factor the test gives it.
 	get := func() map[string]int {
-		res := h.doAsAdminSession(t, http.MethodGet, "/api/v1/admin/post-upgrade", nil)
-		defer res.Body.Close()
-		require.Equal(t, http.StatusOK, res.StatusCode)
+		res, body := verifiedSession(t, h, h.adminID, user.RoleAdmin).send(t, http.MethodGet, "/api/v1/admin/post-upgrade", nil)
+		require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 		var out holders
-		decodeJSON(t, res, &out)
+		require.NoError(t, json.Unmarshal(body, &out))
 		return out.FactorHolders
 	}
 	require.Equal(t, map[string]int{"admin": 0, "staff": 0, "user": 0}, get())

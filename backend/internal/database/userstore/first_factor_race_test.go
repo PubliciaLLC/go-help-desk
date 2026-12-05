@@ -58,7 +58,6 @@ func newFactorRig(t *testing.T) *factorRig {
 		users: userstore.NewWithDB(dbgen.New(db.SQL), db.SQL),
 		keys:  webauthnstore.NewWithDB(dbgen.New(db.SQL), db.SQL),
 	}
-	turnMFAOn(t, db.SQL)
 	r.userID = seedUserForClaim(t, r.users)
 	t.Cleanup(func() { deleteUser(t, db, r.userID) })
 	r.pre = insertSessionRow(t, db.SQL, r.userID, auth.SessionData{UserID: r.userID, Role: user.RoleStaff, MFAPassed: true, ProvedWith: "password"})

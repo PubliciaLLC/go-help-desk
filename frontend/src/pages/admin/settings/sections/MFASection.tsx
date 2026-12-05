@@ -6,32 +6,41 @@ import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 
 export function MFASection({ draft }: { draft: SettingsDraft }) {
   const { bool, setBool, strArr, toggleStrArr } = draft
-  // How many people hold a second step, by role (S1). Information, and the
-  // warning under the toggle while it is drafted off. An answer without the
+  // How many people hold a second step, by role (S1). Information: a holder is
+  // asked at every password sign-in whatever the toggle says (World B), and the
+  // turning-off line warns while the stored value is on and the draft is off. An answer without the
   // split counts as nobody holding one.
   const holders = useQuery({ queryKey: ['admin', 'post-upgrade'], queryFn: getPostUpgrade, retry: false })
   const admin = holders.data?.factor_holders?.admin ?? 0
   const staff = holders.data?.factor_holders?.staff ?? 0
   const requesters = holders.data?.factor_holders?.user ?? 0
   const total = admin + staff + requesters
+  // The stored value, not the draft: the turning-off line says what turning it off will do.
+  const storedOn = draft.stored?.mfa_enabled === true
   return (
     <Section title="Multi-factor authentication">
       <SettingRow
-        label="Enable MFA"
+        label="Require a second step"
         settingKey="mfa_enabled"
-        description="Ask for a second step at sign-in. On: people who have set up an authenticator app or a passkey are asked for it each time they sign in with a password, and the roles you tick below must set one up. Off: nobody is asked, including people who have set one up. Their factors are kept and asked for again when you turn this back on."
+        description="People who set up an authenticator app or a passkey are always asked for it when they sign in with a password. Turn this on to make the roles you tick below set one up before they can sign in. Single sign-on is not affected."
       >
         <Toggle checked={bool('mfa_enabled')} onChange={(v) => setBool('mfa_enabled', v)} />
       </SettingRow>
-      {!bool('mfa_enabled') && total > 0 && (
-        <div role="note" className="rounded-md border border-warning-border bg-warning-soft px-4 py-3 text-sm text-warning-fg-strong">
+      {total > 0 && (
+        <div className="px-4 py-3 text-sm text-fg-soft">
           <p>
-            {total} {total === 1 ? 'person has' : 'people have'} set up an authenticator app or a passkey. While this is
-            off they are not asked for it when they sign in.
+            {total} {total === 1 ? 'person has' : 'people have'} set up an authenticator app or a passkey. They are asked
+            for it at every password sign-in, whether this is on or off.
           </p>
           <p className="mt-1 text-xs" title={`Administrators ${admin}, staff ${staff}, requesters ${requesters}`}>
             Administrators {admin}, staff {staff}, requesters {requesters}
           </p>
+        </div>
+      )}
+      {storedOn && !bool('mfa_enabled') && (
+        <div role="note" className="rounded-md border border-warning-border bg-warning-soft px-4 py-3 text-sm text-warning-fg-strong">
+          Turning this off: people who have not set up a second step will no longer be made to. People who have one are
+          still asked for it.
         </div>
       )}
       {bool('mfa_enabled') && (

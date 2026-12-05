@@ -465,6 +465,9 @@ type factorChangeAnswer struct {
 	// owing, named as the sign-in answer names them. Omitted when nothing is owed.
 	MFAEnrollmentNeeded     bool `json:"mfa_enrollment_needed,omitempty"`
 	PasskeyEnrollmentNeeded bool `json:"passkey_enrollment_needed,omitempty"`
+	// Set for a single sign-on caller whose removal left the role without a
+	// factor: the caller owes nothing now, and its next password sign-in will.
+	SecondStepAtNextSignIn bool `json:"second_step_at_next_sign_in,omitempty"`
 }
 
 // boolQuery reads an optional boolean from a query string: absent is false, and
@@ -588,8 +591,9 @@ func (s *Server) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 	// The epoch moved (the sessions box): the caller is re-minted under it.
 	// Otherwise its cookie is left alone.
 	answer := factorChangeAnswer{
-		SessionsEnded:    res.SessionsEnded,
-		CallerRestricted: res.CallerRestricted,
+		SessionsEnded:          res.SessionsEnded,
+		CallerRestricted:       res.CallerRestricted,
+		SecondStepAtNextSignIn: res.SecondStepAtNextSignIn,
 	}
 	switch {
 	case res.EnrolRequired:

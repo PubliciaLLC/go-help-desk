@@ -470,6 +470,7 @@ function PasskeySection() {
         sessionsBox: f.sessions,
         appsEnded: f.apps && apps.list.length > 0,
         lastFactor: (passkeys.data ?? []).length === 1 && !user?.mfa_enabled,
+        secondStepAtNextSignIn: !!res.second_step_at_next_sign_in,
       })
     },
     onError: (err, { p, f }) => {
@@ -852,9 +853,6 @@ export function AccountPage() {
         <AppearanceSection />
         <EmailNotificationsSection />
         <PasswordSection />
-        <p className="text-sm text-fg-muted">
-          This help desk asks for your second step at sign-in only while an administrator has second steps turned on.
-        </p>
         <PasskeySection />
         <AuthenticatorSection />
         <SignOutEverywhereSection />
