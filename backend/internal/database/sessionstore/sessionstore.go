@@ -180,7 +180,6 @@ func (s *Store) New(r *http.Request, name string) (*sessions.Session, error) {
 			TOTP:            row.MfaEnabled,
 			TOTPFingerprint: row.TotpFp,
 			Passkeys:        row.PasskeyIds,
-			InstanceMFA:     row.InstanceMfa,
 		})
 		session.Values[auth.SessionDataKey] = sd
 	}

@@ -100,6 +100,14 @@ beforeEach(() => {
 
 afterEach(() => vi.clearAllMocks())
 
+describe('the account page, under the factor section', () => {
+  it('does not say the second step is asked for only while an administrator has it turned on', async () => {
+    renderWithQuery(<AccountPage />)
+    await screen.findByText('iPhone')
+    expect(screen.queryByText(/only while an administrator/)).toBeNull()
+  })
+})
+
 describe('the passkey list', () => {
   it('separates a key that syncs from one bound to a device', async () => {
     renderWithQuery(<AccountPage />)

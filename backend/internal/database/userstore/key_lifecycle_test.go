@@ -51,7 +51,6 @@ func newKeyFixture(t *testing.T) *keyFixture {
 		t: t, ctx: context.Background(), tx: tx, store: store,
 		svc: user.NewService(store, auth.KeyCeiling, user.WithAuditStore(auditstore.New(q)), user.WithBcryptCost(4)),
 	}
-	turnMFAOn(t, tx)
 	f.admin = f.person(user.RoleAdmin)
 	return f
 }

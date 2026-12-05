@@ -22,7 +22,7 @@ type SessionData struct {
 	// FactorVerified says this session proved a second factor: a TOTP code,
 	// a passkey, a factor it just enrolled, or an identity provider that
 	// asserted MFA. MFAPassed cannot answer that — it is also true when the
-	// login owed no second factor at all (MFA off, or optional for the role),
+	// login owed no second factor at all (the account held none, and the role does not require one),
 	// and a session like that must not be able to replace a factor the
 	// account has since gained (#333). Only adding or removing a factor reads
 	// it; every other route still gates on MFAPassed. Zero for sessions
@@ -268,14 +268,6 @@ type AccountFactors struct {
 	TOTP            bool
 	TOTPFingerprint string
 	Passkeys        []uuid.UUID
-
-	// InstanceMFA is the instance's mfa_enabled setting. Off (or absent), no
-	// sign-in owes a second step, so no session is restricted by the factors
-	// its account holds (S1 design: the rule applies only while MFA is on).
-	//
-	// Deprecated: World B (commit 2) deletes this field, with its clauses in
-	// Restricted and ProofLost. The setting restricts and frees nothing then.
-	InstanceMFA bool
 }
 
 // Any reports whether the account holds a second factor of either kind.
@@ -294,12 +286,11 @@ func TOTPFingerprint(secret string) string {
 // Restricted reports whether a signed-in session must be confined to the
 // cleanup screen: the account holds a factor the session did not prove now.
 // Only a session that passed MFA is ever restricted; an account with no
-// factor restricts nothing, an SSO sign-in is trusted as the identity
-// provider's own proof, and nothing is restricted while the instance's MFA
-// setting is off (no sign-in owes a second step then).
+// factor restricts nothing, and an SSO sign-in is trusted as the identity
+// provider's own proof. The instance's MFA setting plays no part (World B).
 func Restricted(sd SessionData, a AccountFactors) bool {
 	switch {
-	case !a.InstanceMFA, !a.Any(), !sd.MFAPassed, sd.ProvedWith == "sso":
+	case !a.Any(), !sd.MFAPassed, sd.ProvedWith == "sso":
 		return false
 	case !sd.FactorVerified:
 		return true
@@ -313,12 +304,12 @@ func Restricted(sd SessionData, a AccountFactors) bool {
 // MFAPassed test: a session that has not finished its second step is not
 // restricted by the load rule, but it must not write a factor on a proof the
 // account has replaced (see userstore's liveCaller). A session that verified
-// nothing, an SSO sign-in, a legacy session, and any account with no factor or
-// with the instance's MFA off, has no proof lost.
+// nothing, an SSO sign-in, a legacy session, and any account with no factor,
+// has no proof lost.
 func ProofLost(sd SessionData, a AccountFactors) bool {
 	p := sd.ProvedWith
 	switch {
-	case !a.InstanceMFA, !a.Any(), !sd.FactorVerified, p == "sso", p == "":
+	case !a.Any(), !sd.FactorVerified, p == "sso", p == "":
 		return false // p == "": legacy, trusted at load
 	case strings.HasPrefix(p, "passkey:"):
 		id, err := uuid.Parse(strings.TrimPrefix(p, "passkey:"))

@@ -61,15 +61,6 @@ func (f *keyFixture) sessionOf(owner user.User, sd auth.SessionData) string {
 	return insertSessionRow(f.t, f.tx, owner.ID, sd)
 }
 
-// turnMFAOn sets the instance's mfa_enabled setting on. The restriction rule
-// applies only while it is on (S1 design, B2); a fixture that tests restriction
-// turns it on, and the instance-off case is pinned separately.
-func turnMFAOn(t *testing.T, ex execer) {
-	t.Helper()
-	_, err := ex.ExecContext(context.Background(), `UPDATE settings SET value = 'true'::jsonb WHERE key = 'mfa_enabled'`)
-	require.NoError(t, err)
-}
-
 // insertSessionRow stores a session of the account carrying sd, under the
 // account's current epoch, as a sign-in would, and returns its id.
 func insertSessionRow(t *testing.T, ex execer, userID uuid.UUID, sd auth.SessionData) string {
@@ -715,9 +706,9 @@ func TestSetSessionMFA_FirstFactor_EndsEveryOtherUnprovenSessionKeepsSSO(t *test
 	require.Equal(t, epoch, f.epochOf(owner), "the first factor moves no epoch")
 }
 
-// With the instance's MFA setting off, a first factor ends nothing: nobody is
-// asked for a second step, so nothing is restricted and nothing is ended.
-func TestSetSessionMFA_FirstFactor_InstanceMFAOff_EndsNothing(t *testing.T) {
+// The instance's MFA setting is off: a first factor still ends the unproven
+// sessions. The setting plays no part in which sessions a change ends (World B).
+func TestSetSessionMFA_FirstFactor_SettingOff_StillEndsUnproven(t *testing.T) {
 	f := newKeyFixture(t)
 	turnMFAOff(t, f.tx)
 	owner := f.person(user.RoleStaff)
@@ -729,9 +720,9 @@ func TestSetSessionMFA_FirstFactor_InstanceMFAOff_EndsNothing(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, adopted)
-	require.Zero(t, res.SessionsEnded)
+	require.Equal(t, 1, res.SessionsEnded)
 	require.True(t, f.exists(caller))
-	require.True(t, f.exists(passwordOnly))
+	require.False(t, f.exists(passwordOnly))
 }
 
 // A factor-verified caller on an account that has lost every factor (its TOTP
@@ -935,7 +926,7 @@ func TestOwnFactorWrite_LeavesNoOtherSessionRestricted(t *testing.T) {
 			require.NoError(t, err)
 			creds, err := dbgen.New(f.tx).ListWebAuthnCredentialsByUser(f.ctx, owner.ID)
 			require.NoError(t, err)
-			after := auth.AccountFactors{TOTP: u.MfaEnabled, InstanceMFA: true}
+			after := auth.AccountFactors{TOTP: u.MfaEnabled}
 			if u.MfaEnabled {
 				after.TOTPFingerprint = auth.TOTPFingerprint(u.MfaSecret)
 			}
@@ -1064,9 +1055,9 @@ func TestCreateFromSession_FirstPasskey_EndsEveryOtherUnprovenSessionKeepsSSO(t 
 	require.Equal(t, epoch, f.epochOf(owner), "the first factor moves no epoch")
 }
 
-// With the instance's MFA setting off, a first passkey ends nothing (World A,
-// the commit-1 semantics; commit 2 makes the setting irrelevant).
-func TestCreateFromSession_FirstPasskey_InstanceMFAOff_EndsNothing(t *testing.T) {
+// The instance's MFA setting is off: a first passkey still ends the unproven
+// sessions. The setting plays no part in which sessions a change ends (World B).
+func TestCreateFromSession_FirstPasskey_SettingOff_StillEndsUnproven(t *testing.T) {
 	f := newKeyFixture(t)
 	turnMFAOff(t, f.tx)
 	owner := f.person(user.RoleStaff)
@@ -1077,9 +1068,9 @@ func TestCreateFromSession_FirstPasskey_InstanceMFAOff_EndsNothing(t *testing.T)
 	n, err := webauthnstore.New(dbgen.New(f.tx)).CreateFromSession(f.ctx, f.newCredential(owner), f.epochOf(owner), caller, true)
 
 	require.NoError(t, err)
-	require.Zero(t, n)
+	require.Equal(t, 1, n)
 	require.True(t, f.exists(caller))
-	require.True(t, f.exists(passwordOnly))
+	require.False(t, f.exists(passwordOnly))
 	require.Equal(t, 1, f.passkeys(owner))
 }
 
@@ -1288,70 +1279,15 @@ func TestCreateFromSession_LegitimateAddsGoIn(t *testing.T) {
 	}
 }
 
-// --- the instance setting off (S1 design, B2 and N-B1) -----------------------
+// --- the instance setting off (World B: the setting changes no session) -------
 
-// turnMFAOff sets the instance's mfa_enabled setting off. With it off a
-// restriction holds nothing (auth.Restricted is false), so a session tied to a
-// factor the owner removes or replaces must be deleted, not restricted.
+// turnMFAOff sets the instance's mfa_enabled setting off. The setting changes
+// nothing about which sessions a factor change ends: the tests that use it pin
+// that.
 func turnMFAOff(t *testing.T, ex execer) {
 	t.Helper()
 	_, err := ex.ExecContext(context.Background(), `UPDATE settings SET value = 'false'::jsonb WHERE key = 'mfa_enabled'`)
 	require.NoError(t, err)
-}
-
-// Case 3 with the instance setting off: the caller proved the key removed, and a
-// synced copy of the key is signed in elsewhere. The tied session is deleted,
-// because nothing would restrict it; the caller keeps access.
-func TestRemoveOwnPasskey_InstanceMFAOff_Case3DeletesTiedSessions(t *testing.T) {
-	f := newKeyFixture(t)
-	turnMFAOff(t, f.tx)
-	owner := f.person(user.RoleStaff)
-	f.seedAccount(owner, true)
-	key := f.addKey(owner)
-	caller := f.sessionOf(owner, verified(owner, "passkey:"+key.String()))
-	tied := f.sessionOf(owner, verified(owner, "passkey:"+key.String()))
-	other := f.sessionOf(owner, verified(owner, "totp:"+auth.TOTPFingerprint(oldSecret)))
-	epoch := f.epochOf(owner)
-
-	res, err := f.store.RemoveOwnPasskey(f.ctx, owner.ID, key, caller, epoch, false, false, user.FactorChangeEnds{})
-
-	require.NoError(t, err)
-	require.False(t, res.CallerRestricted, "with the setting off nothing is restricted")
-	require.Equal(t, 1, res.SessionsEnded, "the session tied to the removed key is deleted")
-	require.True(t, f.exists(caller))
-	require.False(t, f.exists(tied), "a tied session kept by restriction would keep full access")
-	require.True(t, f.exists(other))
-	after := f.auditAfter(owner, "passkey_removed")
-	require.NotNil(t, after)
-	require.EqualValues(t, 1, after["sessions_ended"])
-	require.Len(t, after, 4, "the payload is exactly the four keys the entry carries")
-}
-
-// Case 1 with the instance setting off: the caller proved the TOTP being
-// replaced, and a session signed in with that TOTP elsewhere. The tied session
-// is deleted; the caller keeps access.
-func TestSetSessionMFA_Replace_InstanceMFAOff_Case1DeletesTiedSessions(t *testing.T) {
-	f := newKeyFixture(t)
-	turnMFAOff(t, f.tx)
-	owner := f.person(user.RoleStaff)
-	fp := f.seedAccount(owner, true)
-	key := f.addKey(owner)
-	caller := f.sessionOf(owner, verified(owner, "totp:"+fp))
-	tied := f.sessionOf(owner, verified(owner, "totp:"+fp))
-	onKey := f.sessionOf(owner, verified(owner, "passkey:"+key.String()))
-
-	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", f.epochOf(owner), true, caller, user.FactorChangeEnds{})
-
-	require.NoError(t, err)
-	require.True(t, adopted)
-	require.Equal(t, 1, res.SessionsEnded, "the session tied to the replaced TOTP is deleted")
-	require.True(t, f.exists(caller))
-	require.False(t, f.exists(tied), "a tied session kept by restriction would keep full access")
-	require.True(t, f.exists(onKey))
-	after := f.auditAfter(owner, "mfa_replaced")
-	require.NotNil(t, after)
-	require.EqualValues(t, 1, after["sessions_ended"])
-	require.Len(t, after, 1, "the payload is the sessions_ended count alone")
 }
 
 // S-1: the owner's own password change is a write from a session, so the session
@@ -1484,4 +1420,54 @@ func TestCreateFromSession_FirstPasskey_NoEntryWhenNothingEnded(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, n)
 	require.Nil(t, f.auditAfter(owner, "sessions_revoked_by_owner"), "a first passkey that ended nothing wrote an entry")
+}
+
+// N-2: a half-signed-in caller (its second step not finished) whose proof is
+// already lost must be refused by liveCaller. It is not restricted by the load
+// rule (MFAPassed is false), and the ending rule never lists the caller's own
+// row, so nothing else stops it. Here it proved a TOTP the account no longer
+// holds, so the write it asks for must not go through.
+func TestLiveCaller_HalfSignedInWithLostProofIsStale(t *testing.T) {
+	f := newKeyFixture(t)
+	owner := f.person(user.RoleStaff)
+	f.seedAccount(owner, true)
+	retired := auth.TOTPFingerprint("RETIRED-TOTP-SECRET")
+	halfSigned := f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, FactorVerified: true, ProvedWith: "totp:" + retired})
+
+	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", f.epochOf(owner), true, halfSigned, user.FactorChangeEnds{})
+
+	require.ErrorIs(t, err, user.ErrSessionStale, "a half-signed-in session whose proof is lost must not write")
+	require.Equal(t, oldSecret, f.totpSecret(owner), "the refused replacement writes nothing")
+	require.True(t, f.exists(halfSigned), "the ending rule never lists the caller, so its row is still there")
+}
+
+// SF-4: the last factor goes under a role that requires one. A single sign-on
+// caller keeps its session and owes no enrolment now, but its next password
+// sign-in will ask for one, and the answer must say so. A password caller owes
+// the enrolment instead, so the fact is not set for it.
+func TestRemoveOwnPasskey_LastFactor_SSOCallerOwesASecondStepAtNextSignIn(t *testing.T) {
+	cases := []struct {
+		name       string
+		proved     func(key uuid.UUID) string
+		wantEnrol  bool
+		wantSecond bool
+	}{
+		{"sso caller keeps its session and is told of the next sign-in", func(uuid.UUID) string { return "sso" }, false, true},
+		{"passkey caller owes an enrolment now", func(key uuid.UUID) string { return "passkey:" + key.String() }, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newKeyFixture(t)
+			owner := f.person(user.RoleStaff)
+			f.seedAccount(owner, false)
+			key := f.addKey(owner)
+			caller := f.sessionOf(owner, verified(owner, tc.proved(key)))
+
+			res, err := f.store.RemoveOwnPasskey(f.ctx, owner.ID, key, caller, f.epochOf(owner), true, false, user.FactorChangeEnds{})
+
+			require.NoError(t, err)
+			require.Equal(t, tc.wantEnrol, res.EnrolRequired)
+			require.Equal(t, tc.wantSecond, res.SecondStepAtNextSignIn)
+		})
+	}
 }

@@ -4346,14 +4346,14 @@ paths:
         Checks a TOTP code against the secret staged in this session by POST /me/mfa/enroll. On success the
         secret becomes the account's TOTP factor, and this session counts as having passed its second factor.
         The caller keeps access and is given a new session cookie that proves the new secret.
-        Adding the account's first second factor ends nothing: other sessions stay signed in, and a session that
-        passed its second step without proving a factor is restricted (403 mfa_cleanup_required) until it verifies
-        with a factor the account has or is ended. A later add ends nothing and restricts nothing.
-        Replacing an authenticator app the account already has (replaced is true in the answer) is the one case
-        that can end sessions. A session that proved the old secret is restricted when the caller proved that same
-        secret, and deleted when the caller proved something else (a passkey, or single sign-on). A session that
-        records no proof at all is deleted. With disconnect_other_sessions true, every other session of the account
-        ends instead, and the account's security epoch moves on. disconnect_other_sessions on a first or later add
+        Adding the account's first second factor ends every other session that does not prove a factor the account
+        keeps, single sign-on sessions excepted, and a session with no recorded proof counts as not proving one.
+        Nothing is restricted: the caller keeps access. A later add ends nothing.
+        Replacing an authenticator app the account already has (replaced is true in the answer) ends the sessions
+        that proved the old secret, and every other session that no longer proves a factor the account keeps
+        (single sign-on sessions excepted). The caller keeps access: it is given a session cookie that proves the
+        new secret when it proved the old one, and is otherwise unchanged. With disconnect_other_sessions true, every
+        other session of the account ends instead, and the account's security epoch moves on. disconnect_other_sessions on a first or later add
         is refused with 400 bad_request before anything is written. disconnect_apps true disconnects the account's
         MCP connections in the same transaction (audited connections_revoked, connection_reason owner_factor_change),
         whatever the change.
@@ -4654,13 +4654,14 @@ paths:
         Removes one of the caller's passkeys. An id that belongs to another account answers the same 404 as an
         id that does not exist. A session that has only passed the password cannot remove a factor from an
         account that already has one: the answer is 403 mfa_required.
-        Which other sessions end is decided under the account's lock, from what each session proved. A session
-        that proved this key is restricted, not deleted, when the caller proved this same key and another factor
-        remains; the caller is then restricted too (caller_restricted true), and is re-issued as restricted, so its
-        next request is 403 mfa_cleanup_required. A session that proved this key is deleted when the caller proved
-        something else, or when the account would keep no factor. A session that records no proof at all is deleted.
-        Sessions that proved some other factor are untouched. disconnect_other_sessions true ends every other
-        session of the account instead, and moves the security epoch on. disconnect_apps true disconnects the
+        Which other sessions end is decided under the account's lock, from what each session proved. Every other
+        session that proved this key ends. So does every other session that no longer proves a factor the account
+        keeps after the removal (single sign-on sessions excepted; a session with no recorded proof counts as not
+        proving one). Sessions that prove a factor the account keeps are untouched. Only the caller is ever
+        restricted, never ended: when it proved this key and another factor remains, it is re-issued as restricted
+        (caller_restricted true), and its next request is 403 mfa_cleanup_required. Otherwise it keeps access.
+        disconnect_other_sessions true ends every other session of the account instead, and moves the security
+        epoch on. disconnect_apps true disconnects the
         account's MCP connections (connection_reason owner_factor_change).
         The removal, the session changes and a passkey_removed audit entry (naming the key by id, with the caller
         as the actor) are one transaction.
@@ -4699,7 +4700,9 @@ paths:
             The passkey was removed. Body: sessions_ended (session rows deleted), caller_restricted (true when the asking
             session was restricted; the answer then comes with a new session cookie that the next request sees as
             restricted), and mfa_enrollment_needed or passkey_enrollment_needed (true only when the removal left the
-            caller owing an enrolment; the answer then comes with a new session cookie that owes it).
+            caller owing an enrolment; the answer then comes with a new session cookie that owes it). A single sign-on
+            caller keeps its session and owes nothing now: second_step_at_next_sign_in is true when the removal took the
+            account's last factor under a role that requires a second step, so its next password sign-in will ask for one.
           content:
             application/json:
               schema:
@@ -4710,6 +4713,7 @@ paths:
                   caller_restricted: {type: boolean}
                   mfa_enrollment_needed: {type: boolean}
                   passkey_enrollment_needed: {type: boolean}
+                  second_step_at_next_sign_in: {type: boolean}
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -16065,7 +16069,7 @@ components:
             and raises nothing. Off on an install upgraded from 1.2 and on by default on a fresh install.
         mfa_enabled:
           type: boolean
-          description: Whether multi-factor authentication is on for the instance.
+          description: The setting Require a second step. It makes the roles ticked in mfa_enforced_roles set up a second factor. A person who holds a factor is asked for it at sign-in whatever this says.
         mfa_enforced_roles:
           type: array
           items:

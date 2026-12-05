@@ -3,14 +3,16 @@ package auth
 // SignInFacts is everything that decides what a sign-in still owes after the
 // first step (a password, or an identity provider).
 type SignInFacts struct {
-	// MFAOn is the instance toggle; Enforced is whether this role must have a
-	// second factor (admin.MFARequiredFor, which already includes the roles
-	// that must use a passkey).
-	MFAOn, Enforced bool
+	// Enforced is whether this role must have a second factor
+	// (admin.MFARequiredFor, which already includes the roles that must use a
+	// passkey and folds in the instance setting). An account that holds a
+	// factor is asked for it whatever the setting says (World B).
+	Enforced bool
 
 	// PasskeyRequired is this role's passkey requirement with availability
 	// already applied: false while passkeys cannot be used on this server
-	// (#494), so the policy is suspended rather than locking anyone out.
+	// (#494), so the policy is suspended rather than locking anyone out. It
+	// folds in the instance setting (admin.PasskeyRequiredFor).
 	PasskeyRequired bool
 
 	// PasskeysUsable is whether the server can check a passkey (#494).
@@ -68,17 +70,11 @@ func (o Owed) PasskeyHeld() bool {
 // SecondStep decides what a sign-in owes. It is the one table behind the
 // password login, signup verification, SAML and OIDC.
 func SecondStep(f SignInFacts) Owed {
-	if f.PasskeyRequired && f.MFAOn {
+	if f.PasskeyRequired {
 		return passkeyRequiredStep(f)
 	}
 	if f.SSO {
 		// An identity provider's sign-in counts as having passed MFA.
-		return Owed{}
-	}
-	// Deprecated: World B (commit 2) removes this branch. A holder is then asked
-	// for the factor whatever the setting says; until then, with the setting
-	// off, a sign-in owes nothing.
-	if !f.MFAOn {
 		return Owed{}
 	}
 

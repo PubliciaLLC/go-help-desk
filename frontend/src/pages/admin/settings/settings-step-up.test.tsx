@@ -69,8 +69,8 @@ describe('the session-only note', () => {
 describe('the lock on step-up settings', () => {
   it('marks the fields whose key the server lists, and only those', async () => {
     renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
-    await screen.findByText('Enable MFA')
-    expect(await within(row('Enable MFA')).findByRole('img', { name: LOCK })).toBeTruthy()
+    await screen.findByText('Require a second step')
+    expect(await within(row('Require a second step')).findByRole('img', { name: LOCK })).toBeTruthy()
     expect(within(row('Require passkeys for roles')).getByRole('img', { name: LOCK })).toBeTruthy()
     // Not in the list this test serves.
     expect(within(row('Require MFA for roles')).queryByRole('img', { name: LOCK })).toBeNull()
@@ -87,8 +87,8 @@ describe('the lock on step-up settings', () => {
   // A mouse user has nothing to hover but a small padlock: say what it means.
   it('explains itself to a pointer as well as to a screen reader', async () => {
     renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
-    await screen.findByText('Enable MFA')
-    const lock = await within(row('Enable MFA')).findByRole('img', { name: LOCK })
+    await screen.findByText('Require a second step')
+    const lock = await within(row('Require a second step')).findByRole('img', { name: LOCK })
     expect(lock.getAttribute('title')).toBe(LOCK)
     expect(lock.getAttribute('title')).toMatch(/15 minutes/)
   })
@@ -120,7 +120,7 @@ describe('the lock on step-up settings', () => {
 
   it('reads the policy once and keeps it', async () => {
     const client = renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
-    await screen.findByText('Enable MFA')
+    await screen.findByText('Require a second step')
     const reads = () => get.mock.calls.filter((c: unknown[]) => c[0] === '/admin/settings/policy').length
     expect(reads()).toBe(1)
     const q = client.getQueryCache().find({ queryKey: ['admin', 'settings', 'policy'] })
@@ -130,14 +130,14 @@ describe('the lock on step-up settings', () => {
   it('shows no lock, and does not fail, when the policy cannot be read', async () => {
     policy = new Error('boom')
     renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
-    await screen.findByText('Enable MFA')
+    await screen.findByText('Require a second step')
     expect(screen.queryByRole('img', { name: LOCK })).toBeNull()
   })
 
   it('shows no lock for a body that is not the policy', async () => {
     policy = []
     renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
-    await screen.findByText('Enable MFA')
+    await screen.findByText('Require a second step')
     expect(screen.queryByRole('img', { name: LOCK })).toBeNull()
   })
 })

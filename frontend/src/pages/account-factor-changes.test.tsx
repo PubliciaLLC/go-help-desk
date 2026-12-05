@@ -284,6 +284,17 @@ describe('removing a passkey: the dialog', () => {
     await userEvent.click(within(d).getByRole('button', { name: 'Remove' }))
     expect(await screen.findByText('You removed your last second factor. Signing in now needs only your password.')).toBeTruthy()
   })
+
+  it('removing the last factor as a single sign-on caller in a required role: says a second step is needed at the next password sign-in', async () => {
+    signedIn({ mfa_enabled: false })
+    vi.mocked(listPasskeys).mockResolvedValueOnce([KEY]).mockResolvedValue([])
+    vi.mocked(removePasskey).mockResolvedValue({ sessions_ended: 0, caller_restricted: false, second_step_at_next_sign_in: true })
+    renderWithQuery(<AccountPage />)
+    const d = await openRemove('iPhone')
+    await userEvent.click(within(d).getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText('Your role requires a second step when you sign in with a password. You can add one here.')).toBeTruthy()
+    expect(screen.queryByText('You removed your last second factor. Signing in now needs only your password.')).toBeNull()
+  })
 })
 
 describe('adding a passkey', () => {

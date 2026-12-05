@@ -3,11 +3,9 @@ package userstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,7 +14,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
@@ -56,32 +53,9 @@ func readSessions(ctx context.Context, q *dbgen.Queries, id uuid.UUID) ([]ownSes
 	return out, nil
 }
 
-// instanceMFAOn reads the instance's mfa_enabled setting the way the session
-// load does: no row, or a value that is not JSON true, is off. A read that
-// fails is an error, not off: the change is refused rather than decided on a
-// guess about which rule applies.
-//
-// Deprecated: World B (commit 2) deletes this read, with the setting-off branch
-// of endOnFactorChange. The setting no longer decides which sessions a change ends.
-func instanceMFAOn(ctx context.Context, q *dbgen.Queries) (bool, error) {
-	raw, err := q.GetSetting(ctx, admin.KeyMFAEnabled)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("reading the MFA setting: %w", err)
-	}
-	var on bool
-	if err := json.Unmarshal(raw, &on); err != nil {
-		return false, nil
-	}
-	return on, nil
-}
-
 // accountFactors is what the account holds now: whether it has TOTP and the
-// fingerprint of its secret, the ids of its passkeys, and whether the instance
-// has MFA on. Read after the account's row is locked, so it is the state a
-// write made after it will see.
+// fingerprint of its secret, and the ids of its passkeys. Read after the
+// account's row is locked, so it is the state a write made after it will see.
 func accountFactors(ctx context.Context, q *dbgen.Queries, id uuid.UUID) (auth.AccountFactors, error) {
 	u, err := q.GetUserByID(ctx, id)
 	if err != nil {
@@ -91,11 +65,7 @@ func accountFactors(ctx context.Context, q *dbgen.Queries, id uuid.UUID) (auth.A
 	if err != nil {
 		return auth.AccountFactors{}, fmt.Errorf("reading passkeys: %w", err)
 	}
-	on, err := instanceMFAOn(ctx, q)
-	if err != nil {
-		return auth.AccountFactors{}, err
-	}
-	a := auth.AccountFactors{TOTP: u.MfaEnabled, InstanceMFA: on}
+	a := auth.AccountFactors{TOTP: u.MfaEnabled}
 	if u.MfaEnabled {
 		a.TOTPFingerprint = auth.TOTPFingerprint(u.MfaSecret)
 	}
@@ -155,27 +125,17 @@ func ownOf(rows []ownSession, id string) (ownSession, bool) {
 // caller's own row is never listed, and a row that does not decode is not
 // decided (it stays).
 //
-// With the instance's MFA on, this is the ending rule of the S1 design: a
-// session ends unless it is SSO or proves a factor the account holds after the
-// write (auth.ProvesFactor). Nothing is restricted, so nothing is left behind.
-//
-// With the setting off, the rule is the one that predates World B: sessions
-// saved before the upgrade ("") and sessions tied to the factor that went
-// (tied) end, and the rest stay. Deprecated: removed by World B (commit 2),
-// with the setting's own branch; nothing is restricted while the setting is off.
-func endOnFactorChange(rows []ownSession, caller string, after auth.AccountFactors, tied func(proved string) bool) []string {
+// The ending rule of the S1 design: a session ends unless it is SSO or proves
+// a factor the account holds after the write (auth.ProvesFactor). Nothing is
+// restricted, so nothing is left behind. The instance's MFA setting plays no
+// part (World B).
+func endOnFactorChange(rows []ownSession, caller string, after auth.AccountFactors) []string {
 	var doomed []string
 	for _, r := range rows {
 		if r.id == caller || !r.ok {
 			continue
 		}
-		var end bool
-		if after.InstanceMFA {
-			end = r.sd.ProvedWith != "sso" && !auth.ProvesFactor(r.sd, after)
-		} else {
-			end = r.sd.ProvedWith == "" || tied(r.sd.ProvedWith)
-		}
-		if end {
+		if r.sd.ProvedWith != "sso" && !auth.ProvesFactor(r.sd, after) {
 			doomed = append(doomed, r.id)
 		}
 	}
@@ -186,22 +146,17 @@ func endOnFactorChange(rows []ownSession, caller string, after auth.AccountFacto
 // under the users-row lock the caller holds, after the key is written: every
 // other session that does not prove a factor the account holds now is deleted,
 // SSO and the caller's own session excepted (endOnFactorChange). The account's
-// factors are read after the write, so the new key is among them. With the
-// instance's MFA setting off it ends nothing (commit 1, World A).
+// factors are read after the write, so the new key is among them.
 func EndOthersOnFirstFactor(ctx context.Context, q *dbgen.Queries, userID uuid.UUID, callerSession string) (int, error) {
 	after, err := accountFactors(ctx, q, userID)
 	if err != nil {
 		return 0, err
 	}
-	if !after.InstanceMFA {
-		return 0, nil
-	}
 	rows, err := readSessions(ctx, q, userID)
 	if err != nil {
 		return 0, err
 	}
-	// A passkey never proves a factor tied to the TOTP, so no tied predicate.
-	n, err := deleteSessions(ctx, q, endOnFactorChange(rows, callerSession, after, func(string) bool { return false }))
+	n, err := deleteSessions(ctx, q, endOnFactorChange(rows, callerSession, after))
 	if err != nil {
 		return 0, err
 	}
@@ -357,6 +312,7 @@ func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID uuid.UUI
 		// no local factor.
 		enrol := roleRequiresMFA && !after.Any() && caller.sd.ProvedWith != "sso"
 		res.EnrolRequired = enrol
+		res.SecondStepAtNextSignIn = roleRequiresMFA && !after.Any() && !enrol
 		if _, err := q.DeleteWebAuthnCredential(ctx, dbgen.DeleteWebAuthnCredentialParams{ID: passkeyID, UserID: userID}); err != nil {
 			return fmt.Errorf("deleting passkey: %w", err)
 		}
@@ -371,7 +327,7 @@ func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID uuid.UUI
 			res.Epoch = epoch
 			doomed = others
 		} else {
-			doomed = endOnFactorChange(rows, callerSession, after, func(p string) bool { return p == tied })
+			doomed = endOnFactorChange(rows, callerSession, after)
 		}
 		n, err := deleteSessions(ctx, q, doomed)
 		if err != nil {
@@ -434,8 +390,8 @@ func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID uuid.UUI
 // ones. The caller keeps access. The ends.OtherSessions box ends every other
 // session by the epoch instead.
 //
-// A write to an account with no factor is the first factor: with the setting
-// on, the same rule ends the unproven sessions; with it off, nothing is ended.
+// A write to an account with no factor is the first factor: the same rule ends
+// the unproven sessions.
 // A later add (the account had a factor) ends nothing. The ends.OtherSessions
 // box is honoured only for a replacement: an add is refused by the handler.
 //
@@ -469,7 +425,7 @@ func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, 
 		if _, err := liveCaller(rows, callerSession, before); err != nil {
 			return err
 		}
-		after := auth.AccountFactors{TOTP: true, TOTPFingerprint: auth.TOTPFingerprint(secret), Passkeys: before.Passkeys, InstanceMFA: before.InstanceMFA}
+		after := auth.AccountFactors{TOTP: true, TOTPFingerprint: auth.TOTPFingerprint(secret), Passkeys: before.Passkeys}
 
 		if replace {
 			if err := q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: secret, MfaEnabled: true}); err != nil {
@@ -489,8 +445,7 @@ func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, 
 
 		// A replacement is a write over a TOTP the account already had. A later
 		// add (a passkey-verified caller adding the first TOTP) is not one. The
-		// first factor (the account had no factor) ends the unproven sessions
-		// when the setting is on; with it off nothing is ended.
+		// first factor (the account had no factor) ends the unproven sessions.
 		replacing := replace && before.TOTP
 		first := !before.Any()
 		res.Replaced = replacing
@@ -503,8 +458,8 @@ func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, 
 			}
 			res.Epoch = epoch
 			doomed = others
-		case replacing || (first && before.InstanceMFA):
-			doomed = endOnFactorChange(rows, callerSession, after, func(p string) bool { return strings.HasPrefix(p, "totp:") })
+		case replacing || first:
+			doomed = endOnFactorChange(rows, callerSession, after)
 		}
 		n, err := deleteSessions(ctx, q, doomed)
 		if err != nil {

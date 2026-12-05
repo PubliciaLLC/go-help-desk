@@ -8,7 +8,7 @@ import (
 )
 
 // CleanupRequiredMessage is the words of an mfa_cleanup_required refusal.
-const CleanupRequiredMessage = "The account's second step has changed, and this session has not proved it. Verify with a factor the account has now, or end this session."
+const CleanupRequiredMessage = "This session has not used the account's second step. Verify with it to carry on, or end the sessions that did not use it."
 
 // CleanupOnlyGate refuses a restricted session (Actor.CleanupOnly) every route
 // whose "METHOD path" is not in allow, with 403 mfa_cleanup_required. Any other

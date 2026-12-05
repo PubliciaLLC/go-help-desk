@@ -118,7 +118,9 @@ func TestAdminRemovePasskey_CredentialOfAnotherUserIsNotFoundAndNothingHappens(t
 	ctx := context.Background()
 	seedPasskeys(t, h, h.staffID)
 	theirs, _ := seedPasskeys(t, h, h.userID)
-	staff := staffPasswordLogin(t, h)
+	// The account holds keys, so its session must prove one (World B: a password
+	// sign-in is asked for the factor whatever the setting says).
+	staff := verifiedSession(t, h, h.staffID, user.RoleStaff)
 	s := loggedInAdmin(t, h)
 
 	res, body := s.send(t, http.MethodDelete, adminPasskeysPath(h.staffID)+"/"+theirs.String(), nil)

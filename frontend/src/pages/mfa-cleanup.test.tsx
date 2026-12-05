@@ -91,10 +91,10 @@ afterEach(() => {
 })
 
 describe('the words', () => {
-  it('says what changed and that this session second step is no longer valid', async () => {
+  it('says that this session has not used the account second step, and what to do', async () => {
     withUser()
     await open()
-    expect(screen.getByText("This session's second step is no longer valid.")).toBeTruthy()
+    expect(screen.getByText("This session has not used the account's second step. Verify with it to carry on, or end the sessions that did not use it.")).toBeTruthy()
     expect(screen.queryByText('You removed the passkey this session signed in with.')).toBeNull()
   })
 
@@ -330,11 +330,11 @@ describe('a session that is not restricted', () => {
   it.each([
     ['says false', false],
     ['leaves the flag out', undefined],
-  ])('when /me %s, is taken to the dashboard and not told its second step is invalid', async (_label, flag) => {
+  ])('when /me %s, is taken to the dashboard and not told it has not used its second step', async (_label, flag) => {
     withUser({ mfa_cleanup_required: flag })
     renderWithQuery(<MFACleanupPage />)
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/dashboard' }))
-    expect(screen.queryByText("This session's second step is no longer valid.")).toBeNull()
+    expect(screen.queryByText("This session has not used the account's second step. Verify with it to carry on, or end the sessions that did not use it.")).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Two-step sign-in has changed for this account' })).toBeNull()
   })
 

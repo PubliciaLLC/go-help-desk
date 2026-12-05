@@ -17,47 +17,50 @@ func TestSecondStep(t *testing.T) {
 		wantPasskeyOwed bool
 	}{
 		// The rows below are today's outcomes, with the passkey policy off.
-		{"mfa off", SignInFacts{HasTOTP: true, Passkeys: 1, PasskeysUsable: true, Enforced: true}, Owed{}, false},
-		{"totp", SignInFacts{MFAOn: true, HasTOTP: true, PasskeysUsable: true}, Owed{TOTP: true}, false},
-		{"totp wins over a passkey", SignInFacts{MFAOn: true, HasTOTP: true, Passkeys: 1, PasskeysUsable: true}, Owed{TOTP: true}, false},
-		{"passkey only", SignInFacts{MFAOn: true, Passkeys: 2, PasskeysUsable: true}, Owed{Passkey: true}, false},
-		{"passkey only, passkeys unavailable is stranded", SignInFacts{MFAOn: true, Passkeys: 1}, Owed{Passkey: true, Stranded: true}, false},
-		{"totp and passkey, passkeys unavailable uses totp", SignInFacts{MFAOn: true, HasTOTP: true, Passkeys: 1}, Owed{TOTP: true}, false},
-		{"enforced, no factor", SignInFacts{MFAOn: true, Enforced: true, PasskeysUsable: true}, Owed{Enrol: true}, false},
-		{"not enforced, no factor", SignInFacts{MFAOn: true, PasskeysUsable: true}, Owed{}, false},
-		{"sso owes nothing", SignInFacts{MFAOn: true, Enforced: true, HasTOTP: true, SSO: true, PasskeysUsable: true}, Owed{}, false},
-		{"sso with a passkey owes nothing without the policy", SignInFacts{MFAOn: true, Passkeys: 1, SSO: true, PasskeysUsable: true}, Owed{}, false},
+		{"holder is asked whatever the setting", SignInFacts{HasTOTP: true, PasskeysUsable: true}, Owed{TOTP: true}, false},
+		{"holder with a passkey and TOTP is asked whatever the setting", SignInFacts{HasTOTP: true, Passkeys: 1, PasskeysUsable: true, Enforced: true}, Owed{TOTP: true}, false},
+		{"passkey-only holder is asked whatever the setting", SignInFacts{Passkeys: 1, PasskeysUsable: true}, Owed{Passkey: true}, false},
+		{"passkey-only holder, passkeys unavailable, is stranded whatever the setting", SignInFacts{Passkeys: 1}, Owed{Passkey: true, Stranded: true}, false},
+		{"totp", SignInFacts{HasTOTP: true, PasskeysUsable: true}, Owed{TOTP: true}, false},
+		{"totp wins over a passkey", SignInFacts{HasTOTP: true, Passkeys: 1, PasskeysUsable: true}, Owed{TOTP: true}, false},
+		{"passkey only", SignInFacts{Passkeys: 2, PasskeysUsable: true}, Owed{Passkey: true}, false},
+		{"passkey only, passkeys unavailable is stranded", SignInFacts{Passkeys: 1}, Owed{Passkey: true, Stranded: true}, false},
+		{"totp and passkey, passkeys unavailable uses totp", SignInFacts{HasTOTP: true, Passkeys: 1}, Owed{TOTP: true}, false},
+		{"enforced, no factor", SignInFacts{Enforced: true, PasskeysUsable: true}, Owed{Enrol: true}, false},
+		{"not enforced, no factor", SignInFacts{PasskeysUsable: true}, Owed{}, false},
+		{"sso owes nothing", SignInFacts{Enforced: true, HasTOTP: true, SSO: true, PasskeysUsable: true}, Owed{}, false},
+		{"sso with a passkey owes nothing without the policy", SignInFacts{Passkeys: 1, SSO: true, PasskeysUsable: true}, Owed{}, false},
 
 		// The passkey policy.
 		{"required: passkey and totp owes the passkey only",
-			SignInFacts{MFAOn: true, Enforced: true, PasskeyRequired: true, PasskeysUsable: true, HasTOTP: true, Passkeys: 1},
+			SignInFacts{Enforced: true, PasskeyRequired: true, PasskeysUsable: true, HasTOTP: true, Passkeys: 1},
 			Owed{Passkey: true}, true},
 		{"required: passkey only",
-			SignInFacts{MFAOn: true, Enforced: true, PasskeyRequired: true, PasskeysUsable: true, Passkeys: 1},
+			SignInFacts{Enforced: true, PasskeyRequired: true, PasskeysUsable: true, Passkeys: 1},
 			Owed{Passkey: true}, true},
 		{"required: totp only verifies then enrols a key",
-			SignInFacts{MFAOn: true, Enforced: true, PasskeyRequired: true, PasskeysUsable: true, HasTOTP: true},
+			SignInFacts{Enforced: true, PasskeyRequired: true, PasskeysUsable: true, HasTOTP: true},
 			Owed{TOTP: true, PasskeyEnrol: true}, true},
 		{"required: totp only, sso already asserted a factor",
-			SignInFacts{MFAOn: true, Enforced: true, PasskeyRequired: true, PasskeysUsable: true, HasTOTP: true, SSO: true, SSOFactorProved: true},
+			SignInFacts{Enforced: true, PasskeyRequired: true, PasskeysUsable: true, HasTOTP: true, SSO: true, SSOFactorProved: true},
 			Owed{PasskeyEnrol: true}, true},
 		{"required: totp only, sso asserted no factor",
-			SignInFacts{MFAOn: true, Enforced: true, PasskeyRequired: true, PasskeysUsable: true, HasTOTP: true, SSO: true},
+			SignInFacts{Enforced: true, PasskeyRequired: true, PasskeysUsable: true, HasTOTP: true, SSO: true},
 			Owed{TOTP: true, PasskeyEnrol: true}, true},
 		{"required: no factor enrols a key and never TOTP",
-			SignInFacts{MFAOn: true, Enforced: true, PasskeyRequired: true, PasskeysUsable: true},
+			SignInFacts{Enforced: true, PasskeyRequired: true, PasskeysUsable: true},
 			Owed{PasskeyEnrol: true}, true},
 		{"required: sso, no factor",
-			SignInFacts{MFAOn: true, Enforced: true, PasskeyRequired: true, PasskeysUsable: true, SSO: true},
+			SignInFacts{Enforced: true, PasskeyRequired: true, PasskeysUsable: true, SSO: true},
 			Owed{PasskeyEnrol: true}, true},
 		{"required: sso, a registered key is used",
-			SignInFacts{MFAOn: true, Enforced: true, PasskeyRequired: true, PasskeysUsable: true, SSO: true, Passkeys: 1},
+			SignInFacts{Enforced: true, PasskeyRequired: true, PasskeysUsable: true, SSO: true, Passkeys: 1},
 			Owed{Passkey: true}, true},
 		{"required: sso passkey-grade assertion owes nothing",
-			SignInFacts{MFAOn: true, Enforced: true, PasskeyRequired: true, PasskeysUsable: true, SSO: true, SSOFactorProved: true, SSOPasskeyGrade: true},
+			SignInFacts{Enforced: true, PasskeyRequired: true, PasskeysUsable: true, SSO: true, SSOFactorProved: true, SSOPasskeyGrade: true},
 			Owed{}, false},
 		{"required: a passkey-grade claim from a password sign-in is not believed",
-			SignInFacts{MFAOn: true, Enforced: true, PasskeyRequired: true, PasskeysUsable: true, SSOPasskeyGrade: true},
+			SignInFacts{Enforced: true, PasskeyRequired: true, PasskeysUsable: true, SSOPasskeyGrade: true},
 			Owed{PasskeyEnrol: true}, true},
 	}
 	for _, tc := range cases {
@@ -96,7 +99,7 @@ func TestOwed_PasskeyHeld(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := tc.f
-			f.MFAOn, f.Enforced, f.PasskeysUsable = true, true, true
+			f.Enforced, f.PasskeysUsable = true, true
 			if got := SecondStep(f).PasskeyHeld(); got != tc.want {
 				t.Fatalf("PasskeyHeld() = %v, want %v", got, tc.want)
 			}

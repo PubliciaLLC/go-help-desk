@@ -56,6 +56,8 @@ export interface FactorOutcome {
   appsEnded: boolean
   /** This removal took the account's last factor, and no new one is owed. */
   lastFactor: boolean
+  /** With `lastFactor`, this session is single sign-on in a role that requires a second step: its next password sign-in will ask for one. */
+  secondStepAtNextSignIn?: boolean
 }
 
 /** The lines to show after a change, in order. */
@@ -75,7 +77,9 @@ export function factorOutcomeLines(o: FactorOutcome): string[] {
     }
   }
 
-  if (o.change === 'removed' && o.lastFactor) lines.push(LAST_FACTOR_REMOVED)
+  if (o.change === 'removed' && o.lastFactor) {
+    lines.push(o.secondStepAtNextSignIn ? SSO_LAST_FACTOR_LINE : LAST_FACTOR_REMOVED)
+  }
   if (o.appsEnded) lines.push('Your connected apps were disconnected.')
   return lines
 }

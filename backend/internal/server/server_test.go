@@ -2265,12 +2265,14 @@ func enrollMFA(t *testing.T, ctx context.Context, userSvc *user.Service, id uuid
 
 // ── MFA Enable vs Require ─────────────────────────────────────────────────────
 
-func TestLocalLogin_MFADisabled_NoPromptsEvenIfEnrolled(t *testing.T) {
+// World B: the setting being off does not excuse a holder. The account holds a
+// factor, so the password sign-in asks for it; nothing is owed to enrol.
+func TestLocalLogin_MFADisabled_HolderIsStillAskedForTheFactor(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
 
-	// User has MFA flag on but global MFA is disabled → no prompts.
+	// The account holds a factor while the global MFA setting is disabled.
 	enrollMFA(t, ctx, h.userSvc, h.staffID)
 
 	resp := h.doUnauth(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
@@ -2281,7 +2283,7 @@ func TestLocalLogin_MFADisabled_NoPromptsEvenIfEnrolled(t *testing.T) {
 
 	var body map[string]any
 	decodeJSON(t, resp, &body)
-	require.False(t, body["mfa_needed"].(bool))
+	require.True(t, body["mfa_needed"].(bool))
 	require.False(t, body["mfa_enrollment_needed"].(bool))
 }
 

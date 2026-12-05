@@ -213,7 +213,6 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	// TOTP authenticator, or a passkey for a role that must use one (#616c).
 	role := string(u.Role)
 	owed := auth.SecondStep(auth.SignInFacts{
-		MFAOn:           s.adminSvc.MFAEnabled(r.Context()),
 		Enforced:        s.adminSvc.MFARequiredFor(r.Context(), role),
 		PasskeyRequired: s.passkeyRequiredFor(r.Context(), role),
 		PasskeysUsable:  s.passkeysAvailable(),

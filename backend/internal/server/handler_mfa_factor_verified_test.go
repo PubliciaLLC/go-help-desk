@@ -100,11 +100,11 @@ func TestMFA_OptionalRole_AnOldSessionCannotReplaceTheFactorLater(t *testing.T) 
 	require.Equal(t, victimSecret, after.MFASecret)
 }
 
-// The session-shape half, apart from revocation: a session that owed nothing
-// at login and proved nothing must not be able to replace an existing factor.
-// MFA switched off instance-wide is the plainest way to get one — the owner
-// still has a TOTP, login asks for nothing, and MFAPassed is true. When MFA
-// is switched back on, whoever replaced the secret holds the account.
+// The session-shape half, apart from revocation: a session that proved nothing
+// must not be able to replace an existing factor. The owner still has a TOTP,
+// so a password sign-in is asked for it (World B, whatever the setting says),
+// and this session never answers that. When MFA is switched back on, whoever
+// replaced the secret would hold the account.
 func TestMFA_ASessionThatProvedNoFactorCannotReplaceOne(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -113,9 +113,13 @@ func TestMFA_ASessionThatProvedNoFactorCannotReplaceOne(t *testing.T) {
 	victimSecret := enrolTOTP(t, staffPasswordLogin(t, h))
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, false))
 
+	// The password sign-in proved no factor, and the account has a TOTP, so the
+	// factor guard (requireFactorOrFirstEnrolment) refuses the re-enrolment.
 	s := staffPasswordLogin(t, h)
 	res, body := s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll", nil)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
+	require.Contains(t, string(body), "this account already has a second factor",
+		"refused by something other than the factor guard")
 
 	after, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
@@ -227,9 +231,8 @@ func TestMFA_ConfirmReChecksEvenWhenTheSessionSurvives(t *testing.T) {
 
 // The add/remove-factor guard on its own. TOTP enrolment start also has the
 // service's re-enrol check behind the guard, so it cannot show the guard
-// alone; the passkey routes have nothing else. A session that owed nothing
-// at login (MFA off instance-wide) on an account with a TOTP must not be able
-// to start registering a passkey.
+// alone; the passkey routes have nothing else. A session that proved nothing
+// on an account with a TOTP must not be able to start registering a passkey.
 func TestPasskeys_ASessionThatProvedNoFactorCannotAddOne(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -238,13 +241,17 @@ func TestPasskeys_ASessionThatProvedNoFactorCannotAddOne(t *testing.T) {
 	enrolTOTP(t, staffPasswordLogin(t, h))
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, false))
 
-	// This session passes the cleanup gate (MFA is off, so nothing restricts
-	// it) and reaches the guard, which refuses it by the account's factor, not
-	// by the gate's own cleanup answer.
+	// The password sign-in proved no factor, and the account has a TOTP, so the
+	// factor guard (requireFactorOrFirstEnrolment) refuses the registration.
+	// The route sits outside RequireMFA, so no second-step gate is in front of
+	// it. mfa_required is the code both the guard and the gate use, so the
+	// message is what shows which one refused.
 	s := staffPasswordLogin(t, h)
 	res, body := s.send(t, http.MethodPost, "/api/v1/me/passkeys/register/start", nil)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
-	require.Contains(t, string(body), `"code":"mfa_required"`, "refused by something other than the factor guard")
+	require.Contains(t, string(body), `"code":"mfa_required"`)
+	require.Contains(t, string(body), "this account already has a second factor",
+		"refused by something other than the factor guard")
 }
 
 // Changing the password re-issues the session. It must carry FactorVerified

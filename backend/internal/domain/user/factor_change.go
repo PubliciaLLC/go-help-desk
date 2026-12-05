@@ -28,8 +28,12 @@ type FactorChangeResult struct {
 	// EnrolRequired says the removal took the account's last factor under a
 	// role that requires one, and the caller (not SSO) owes an enrolment. The
 	// caller's own row is gone; the handler mints it a new session owing one.
-	EnrolRequired      bool
-	ConnectionsRevoked int64
+	EnrolRequired bool
+	// SecondStepAtNextSignIn says the removal took the account's last factor
+	// under a role that requires one, and the caller is SSO, so it owes nothing
+	// now: its next password sign-in will ask for a second step.
+	SecondStepAtNextSignIn bool
+	ConnectionsRevoked     int64
 }
 
 // EndUnverifiedResult is what ending the restricted sessions did. SessionsEnded

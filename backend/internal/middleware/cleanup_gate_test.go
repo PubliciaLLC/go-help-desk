@@ -21,7 +21,7 @@ var gateStubAllow = []string{
 // the person reads.
 const (
 	cleanupCode    = "mfa_cleanup_required"
-	cleanupMessage = "The account's second step has changed, and this session has not proved it. Verify with a factor the account has now, or end this session."
+	cleanupMessage = "This session has not used the account's second step. Verify with it to carry on, or end the sessions that did not use it."
 )
 
 func TestCleanupOnlyGate_PassesEverythingWhenNotRestricted(t *testing.T) {

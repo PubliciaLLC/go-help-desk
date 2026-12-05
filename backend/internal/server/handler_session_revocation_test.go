@@ -88,11 +88,13 @@ func TestSessionRevocation(t *testing.T) {
 	t.Run("an MFA reset kills the session", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
-		ctx := context.Background()
-		enrollMFA(t, ctx, h.userSvc, h.staffID)
-		s := loggedIn(t, h)
+		secret := directTOTP(t, h)
+		s := staffPasswordLogin(t, h)
+		proveTOTP(t, s, secret)
+		res, _ := s.send(t, http.MethodGet, "/api/v1/me", nil)
+		require.Equal(t, http.StatusOK, res.StatusCode, "precondition: the session works")
 
-		res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
+		res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
 			map[string]any{"reset_mfa": true})
 		res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)

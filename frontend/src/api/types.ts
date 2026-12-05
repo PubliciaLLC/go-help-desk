@@ -1159,10 +1159,14 @@ export interface EnrollConfirmResult extends FactorChangeResult {
  * What a passkey removal answers. The two enrolment flags say the removal took
  * the account's last factor and this session now owes a new one, named as the
  * sign-in answer names them; they are absent when nothing is owed.
+ * `second_step_at_next_sign_in` is set when this session is single sign-on (so
+ * it keeps its session and owes nothing now) and the role requires a second
+ * step: the next password sign-in will ask for one.
  */
 export interface PasskeyRemoveResult extends FactorChangeResult {
   mfa_enrollment_needed?: boolean
   passkey_enrollment_needed?: boolean
+  second_step_at_next_sign_in?: boolean
 }
 
 /** What a first or later passkey answers: the other sessions a first factor ended. */

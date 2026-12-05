@@ -787,9 +787,6 @@ type Querier interface {
 	// The factors come back with the row, for the session store to compute
 	// Restricted at load. Read from the account the join found; a session with no
 	// user (the pre-login case) gets FALSE, an empty fingerprint and no passkeys.
-	// instance_mfa is the mfa_enabled setting: true only when it is the JSON true,
-	// so an absent row reads as off, as admin.Service.MFAEnabled reads it. The
-	// rule is restricted only while it is on.
 	// COALESCE keeps every column non-null, so a scan never fails on NULL.
 	GetSession(ctx context.Context, id string) (GetSessionRow, error)
 	GetSetting(ctx context.Context, key string) (json.RawMessage, error)

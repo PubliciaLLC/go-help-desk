@@ -2,12 +2,14 @@ package server_test
 
 import (
 	"context"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // #615: removing your own passkey ends your OTHER sessions, keeps the one you
@@ -139,11 +141,14 @@ func TestRemoveOwnPasskey_SucceedsAndIsAuditedEvenIfTheCallerHasDisconnected(t *
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	first, _ := seedPasskeys(t, h, h.staffID)
+	first, second := seedPasskeys(t, h, h.staffID)
 
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	h.sessionFor(t, h.staffID, user.RoleStaff)
+	// The caller proved the key that stays, so it is not restricted by the
+	// removal of the other one.
+	h.sessionCookieFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true,
+		FactorVerified: true, ProvedWith: "passkey:" + second.String()})
 	var caller string
 	require.NoError(t, h.tx.QueryRowContext(ctx, `SELECT id FROM sessions WHERE user_id = $1`, h.staffID).Scan(&caller))
 	_, err := h.userSvc.RemoveOwnPasskey(canceled, h.staffID, first, caller, 0, false, false, user.FactorChangeEnds{})

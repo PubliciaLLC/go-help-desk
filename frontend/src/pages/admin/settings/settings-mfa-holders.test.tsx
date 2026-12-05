@@ -5,10 +5,10 @@ import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 
-// S1, the Authentication page's count (section 6.2, commit 1): how many people
-// hold a second step, and what turning the setting off would do to them. The
-// count is information about the setting; the warning shows only while the
-// setting is drafted off and somebody holds a factor.
+// S1, the Authentication page's count (section 6.2, commit 2, World B): how
+// many people hold a second step. Shown whatever the setting says, because a
+// holder is asked at every password sign-in either way. The turning-off line
+// shows only when the stored value is on and the draft is off.
 
 vi.mock('@tanstack/react-router', () => ({
   useRouterState: () => ({ location: { pathname: '/admin/settings' } }),
@@ -19,8 +19,9 @@ vi.mock('@tanstack/react-router', () => ({
 
 import { AuthenticationSettingsPage } from './AuthenticationSettingsPage'
 
-const WARNING_MANY = 'people have set up an authenticator app or a passkey. While this is off they are not asked for it when they sign in.'
-const WARNING_ONE = 'person has set up an authenticator app or a passkey. While this is off they are not asked for it when they sign in.'
+const COUNT_MANY = 'people have set up an authenticator app or a passkey. They are asked for it at every password sign-in, whether this is on or off.'
+const COUNT_ONE = 'person has set up an authenticator app or a passkey. They are asked for it at every password sign-in, whether this is on or off.'
+const TURNING_OFF = 'Turning this off: people who have not set up a second step will no longer be made to. People who have one are still asked for it.'
 
 beforeEach(() => {
   useAuthStore.setState({
@@ -49,45 +50,51 @@ async function renderAuthentication(settings: Record<string, unknown>, holders: 
 }
 
 describe('the second-step count on the Authentication page', () => {
-  it('with the setting off and three holders, warns and gives the split by role', async () => {
+  it('with the setting off and three holders, says so and gives the split by role', async () => {
     await renderAuthentication({ mfa_enabled: false }, { admin: 1, staff: 1, user: 1 })
-    expect(await screen.findByText(`3 ${WARNING_MANY}`)).toBeTruthy()
+    expect(await screen.findByText(`3 ${COUNT_MANY}`)).toBeTruthy()
     expect(screen.getByText('Administrators 1, staff 1, requesters 1')).toBeTruthy()
   })
 
   it('a single holder is said in the singular', async () => {
     await renderAuthentication({ mfa_enabled: false }, { admin: 0, staff: 0, user: 1 })
-    expect(await screen.findByText(`1 ${WARNING_ONE}`)).toBeTruthy()
+    expect(await screen.findByText(`1 ${COUNT_ONE}`)).toBeTruthy()
   })
 
-  it('with the setting on, there is no warning', async () => {
+  it('with the setting on, the count is still shown', async () => {
     await renderAuthentication({ mfa_enabled: true }, { admin: 1, staff: 1, user: 1 })
-    await screen.findByText('Enable MFA')
-    expect(screen.queryByText(/While this is off/)).toBeNull()
+    expect(await screen.findByText(`3 ${COUNT_MANY}`)).toBeTruthy()
   })
 
-  it('with nobody holding a factor, there is no warning', async () => {
+  it('with nobody holding a second step, there is no count', async () => {
     await renderAuthentication({ mfa_enabled: false }, { admin: 0, staff: 0, user: 0 })
-    await screen.findByText('Enable MFA')
-    expect(screen.queryByText(/While this is off/)).toBeNull()
+    await screen.findByText('Require a second step')
+    expect(screen.queryByText(/whether this is on or off/)).toBeNull()
   })
 
-  it('an answer that carries no split is treated as nobody holding a factor', async () => {
+  it('an answer that carries no split is treated as nobody holding one', async () => {
     await renderAuthentication({ mfa_enabled: false }, undefined)
-    await screen.findByText('Enable MFA')
-    expect(screen.queryByText(/While this is off/)).toBeNull()
+    await screen.findByText('Require a second step')
+    expect(screen.queryByText(/whether this is on or off/)).toBeNull()
   })
 
-  it('follows the draft: turning the setting off on the page brings the warning up', async () => {
+  it('turning the setting off on the page, from stored on, brings the turning-off line up', async () => {
     await renderAuthentication({ mfa_enabled: true }, { admin: 0, staff: 0, user: 2 })
-    expect(screen.queryByText(/While this is off/)).toBeNull()
-    await userEvent.click(screen.getByRole('switch', { name: 'Enable MFA' }))
-    expect(await screen.findByText(`2 ${WARNING_MANY}`)).toBeTruthy()
+    expect(screen.queryByText(TURNING_OFF)).toBeNull()
+    await userEvent.click(screen.getByRole('switch', { name: 'Require a second step' }))
+    expect(await screen.findByText(TURNING_OFF)).toBeTruthy()
   })
 
-  it('says what the setting means in the description, with the holders kept', async () => {
+  it('with the setting stored off, the turning-off line is never shown', async () => {
+    await renderAuthentication({ mfa_enabled: false }, { admin: 0, staff: 0, user: 2 })
+    await screen.findByText('Require a second step')
+    expect(screen.queryByText(TURNING_OFF)).toBeNull()
+  })
+
+  it('says in the description that holders are always asked, and that SSO is not affected', async () => {
     await renderAuthentication({ mfa_enabled: false }, { admin: 0, staff: 0, user: 0 })
-    const row = (await screen.findByText('Enable MFA')).closest('div.flex')!.parentElement!
-    expect(within(row).getByText(/Their factors are kept and asked for again when you turn this back on\./)).toBeTruthy()
+    const row = (await screen.findByText('Require a second step')).closest('div.flex')!.parentElement!
+    expect(within(row).getByText(/Single sign-on is not affected\./)).toBeTruthy()
+    expect(within(row).getByText(/are always asked for it when they sign in with a password\./)).toBeTruthy()
   })
 })

@@ -15,12 +15,10 @@ func TestRestricted(t *testing.T) {
 	const fp = "0123456789abcdef"
 	const otherFP = "fedcba9876543210"
 
-	// Every factor set below is read with the instance's MFA setting on. The
-	// table runs each row again with it off, where nothing is restricted.
-	withKeyA := AccountFactors{InstanceMFA: true, Passkeys: []uuid.UUID{keyA}}
-	withTOTP := AccountFactors{InstanceMFA: true, TOTP: true, TOTPFingerprint: fp}
-	withBoth := AccountFactors{InstanceMFA: true, TOTP: true, TOTPFingerprint: fp, Passkeys: []uuid.UUID{keyA}}
-	none := AccountFactors{InstanceMFA: true}
+	withKeyA := AccountFactors{Passkeys: []uuid.UUID{keyA}}
+	withTOTP := AccountFactors{TOTP: true, TOTPFingerprint: fp}
+	withBoth := AccountFactors{TOTP: true, TOTPFingerprint: fp, Passkeys: []uuid.UUID{keyA}}
+	none := AccountFactors{}
 
 	// proven builds a session that passed MFA and proved a factor with the
 	// given ProvedWith. Only the fields Restricted reads are set.
@@ -61,10 +59,10 @@ func TestRestricted(t *testing.T) {
 
 		// Passkey proofs.
 		{"passkey still held", proven("passkey:" + keyA.String()), withKeyA, false},
-		{"passkey still held among others", proven("passkey:" + keyA.String()), AccountFactors{InstanceMFA: true, Passkeys: []uuid.UUID{keyB, keyA}}, false},
+		{"passkey still held among others", proven("passkey:" + keyA.String()), AccountFactors{Passkeys: []uuid.UUID{keyB, keyA}}, false},
 		{"passkey removed", proven("passkey:" + keyB.String()), withKeyA, true},
 		{"passkey removed, TOTP remains", proven("passkey:" + keyB.String()), withBoth, true},
-		{"passkey, nil Passkeys", proven("passkey:" + keyA.String()), AccountFactors{InstanceMFA: true, TOTP: true, TOTPFingerprint: fp}, true},
+		{"passkey, nil Passkeys", proven("passkey:" + keyA.String()), AccountFactors{TOTP: true, TOTPFingerprint: fp}, true},
 		{"passkey, malformed id", proven("passkey:not-a-uuid"), withKeyA, true},
 		{"passkey, empty id", proven("passkey:"), withKeyA, true},
 		{"passkey, id differs in the last digit", proven("passkey:11111111-1111-1111-1111-111111111112"), withKeyA, true},
@@ -74,9 +72,9 @@ func TestRestricted(t *testing.T) {
 		{"totp current, passkey also held", proven("totp:" + fp), withBoth, false},
 		{"totp, secret replaced", proven("totp:" + otherFP), withTOTP, true},
 		{"totp, TOTP removed", proven("totp:" + fp), withKeyA, true},
-		{"totp, TOTP off but fingerprint stale", proven("totp:" + fp), AccountFactors{InstanceMFA: true, TOTPFingerprint: fp, Passkeys: []uuid.UUID{keyA}}, true},
+		{"totp, TOTP off but fingerprint stale", proven("totp:" + fp), AccountFactors{TOTPFingerprint: fp, Passkeys: []uuid.UUID{keyA}}, true},
 		{"totp, empty fingerprint", proven("totp:"), withTOTP, true},
-		{"totp, empty fingerprint, account fingerprint empty too", proven("totp:"), AccountFactors{InstanceMFA: true, TOTP: true}, false},
+		{"totp, empty fingerprint, account fingerprint empty too", proven("totp:"), AccountFactors{TOTP: true}, false},
 
 		// Anything else is restricted: "none" is a withdrawn proof.
 		{"none", proven("none"), withBoth, true},
@@ -90,15 +88,6 @@ func TestRestricted(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Restricted(tc.sd, tc.a); got != tc.want {
 				t.Errorf("Restricted(%+v, %+v) = %v, want %v", tc.sd, tc.a, got, tc.want)
-			}
-		})
-		// B2: with the instance setting off, a sign-in owes no second step, so
-		// no session is restricted, whatever the account holds.
-		t.Run(tc.name+", instance MFA off", func(t *testing.T) {
-			off := tc.a
-			off.InstanceMFA = false
-			if got := Restricted(tc.sd, off); got {
-				t.Errorf("Restricted(%+v, instance off, %+v) = true, want false", tc.sd, off)
 			}
 		})
 	}
@@ -161,9 +150,9 @@ func TestProofLost(t *testing.T) {
 	const fp = "0123456789abcdef"
 	const otherFP = "fedcba9876543210"
 
-	withKeyA := AccountFactors{InstanceMFA: true, Passkeys: []uuid.UUID{keyA}}
-	withTOTP := AccountFactors{InstanceMFA: true, TOTP: true, TOTPFingerprint: fp}
-	none := AccountFactors{InstanceMFA: true}
+	withKeyA := AccountFactors{Passkeys: []uuid.UUID{keyA}}
+	withTOTP := AccountFactors{TOTP: true, TOTPFingerprint: fp}
+	none := AccountFactors{}
 
 	// verified builds a session that verified a factor and has not passed MFA:
 	// the half-signed-in shape the load rule leaves unrestricted.
@@ -180,7 +169,7 @@ func TestProofLost(t *testing.T) {
 		{"pending, totp still the account's", verified("totp:" + fp), withTOTP, false},
 		{"pending, totp replaced", verified("totp:" + otherFP), withTOTP, true},
 		{"pending, totp removed", verified("totp:" + fp), none, false},
-		{"pending, totp removed while a passkey remains", verified("totp:" + fp), AccountFactors{InstanceMFA: true, Passkeys: []uuid.UUID{keyA}}, true},
+		{"pending, totp removed while a passkey remains", verified("totp:" + fp), AccountFactors{Passkeys: []uuid.UUID{keyA}}, true},
 		{"pending, passkey still held", verified("passkey:" + keyA.String()), withKeyA, false},
 		{"pending, passkey gone", verified("passkey:" + keyB.String()), withKeyA, true},
 		{"pending, passkey id malformed", verified("passkey:not-a-uuid"), withKeyA, true},
@@ -189,7 +178,6 @@ func TestProofLost(t *testing.T) {
 		{"pending, sso", verified("sso"), withTOTP, false},
 		{"pending, not factor verified", SessionData{ProvedWith: "totp:" + otherFP}, withTOTP, false},
 		{"stale proof, account has no factor", verified("totp:" + fp), none, false},
-		{"stale proof, instance MFA off", verified("totp:" + otherFP), AccountFactors{TOTP: true, TOTPFingerprint: fp}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

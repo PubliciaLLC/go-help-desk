@@ -173,7 +173,7 @@ export function MFACleanupPage({ removedPasskey = false }: Props) {
         </CardHeader>
         <CardContent className="space-y-6">
           <div className="space-y-2 text-sm">
-            <p>This session&apos;s second step is no longer valid.</p>
+            <p>This session has not used the account&apos;s second step. Verify with it to carry on, or end the sessions that did not use it.</p>
             {removedPasskey && <p>You removed the passkey this session signed in with.</p>}
           </div>
 

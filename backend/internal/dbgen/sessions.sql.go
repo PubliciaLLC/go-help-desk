@@ -82,8 +82,7 @@ const getSession = `-- name: GetSession :one
 SELECT s.id, s.user_id, s.data, s.expires_at, s.created_at, s.updated_at, s.account_epoch, u.role AS user_role,
        COALESCE(u.mfa_enabled, FALSE) AS mfa_enabled,
        CAST(COALESCE(CASE WHEN u.mfa_enabled THEN left(encode(sha256(convert_to(u.mfa_secret,'UTF8')),'hex'),16) END, '') AS text) AS totp_fp,
-       ARRAY(SELECT c.id FROM webauthn_credentials c WHERE c.user_id = u.id)::uuid[] AS passkey_ids,
-       CAST(COALESCE((SELECT st.value = 'true'::jsonb FROM settings st WHERE st.key = 'mfa_enabled'), FALSE) AS boolean) AS instance_mfa
+       ARRAY(SELECT c.id FROM webauthn_credentials c WHERE c.user_id = u.id)::uuid[] AS passkey_ids
 FROM sessions s
 LEFT JOIN users u ON u.id = s.user_id
 WHERE s.id = $1
@@ -93,12 +92,11 @@ WHERE s.id = $1
 `
 
 type GetSessionRow struct {
-	Session     Session        `json:"session"`
-	UserRole    sql.NullString `json:"user_role"`
-	MfaEnabled  bool           `json:"mfa_enabled"`
-	TotpFp      string         `json:"totp_fp"`
-	PasskeyIds  []uuid.UUID    `json:"passkey_ids"`
-	InstanceMfa bool           `json:"instance_mfa"`
+	Session    Session        `json:"session"`
+	UserRole   sql.NullString `json:"user_role"`
+	MfaEnabled bool           `json:"mfa_enabled"`
+	TotpFp     string         `json:"totp_fp"`
+	PasskeyIds []uuid.UUID    `json:"passkey_ids"`
 }
 
 // Only unexpired rows: an expired session must behave exactly like a missing
@@ -147,9 +145,6 @@ type GetSessionRow struct {
 // The factors come back with the row, for the session store to compute
 // Restricted at load. Read from the account the join found; a session with no
 // user (the pre-login case) gets FALSE, an empty fingerprint and no passkeys.
-// instance_mfa is the mfa_enabled setting: true only when it is the JSON true,
-// so an absent row reads as off, as admin.Service.MFAEnabled reads it. The
-// rule is restricted only while it is on.
 // COALESCE keeps every column non-null, so a scan never fails on NULL.
 func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, error) {
 	row := q.db.QueryRowContext(ctx, getSession, id)
@@ -166,7 +161,6 @@ func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, err
 		&i.MfaEnabled,
 		&i.TotpFp,
 		pq.Array(&i.PasskeyIds),
-		&i.InstanceMfa,
 	)
 	return i, err
 }
