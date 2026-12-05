@@ -261,7 +261,9 @@ const STATES: {
     name: 'Account, connected apps',
     url: '/account',
     setup: (p, t) => mockAccount(p, t),
-    ready: (p) => expect(p.getByText('MCP Inspector')).toBeVisible(),
+    // Scoped to the section: the Sign out everywhere control lists the apps again
+    // in its own box (AppsBox, when the account holds a second factor).
+    ready: (p) => expect(p.locator('#connected-apps').getByText('MCP Inspector')).toBeVisible(),
   },
   {
     name: 'Account, Disconnect dialog',

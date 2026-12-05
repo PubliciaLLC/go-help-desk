@@ -35,8 +35,18 @@ export async function logout(): Promise<void> {
   await api.post('/auth/local/logout')
 }
 
-export async function verifyMFA(code: string): Promise<void> {
-  await api.post('/auth/local/mfa/verify', { code })
+export interface MFAVerifyAnswer {
+  /**
+   * A restricted session in a passkey-required role whose account holds no
+   * passkey: the code was right and the session owes a first passkey (S1).
+   * Absent on the usual 204.
+   */
+  passkey_enrollment_needed?: boolean
+}
+
+export async function verifyMFA(code: string): Promise<MFAVerifyAnswer> {
+  const res = await api.post<MFAVerifyAnswer | ''>('/auth/local/mfa/verify', { code })
+  return res.data || {}
 }
 
 export async function getMe(): Promise<User> {

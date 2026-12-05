@@ -1595,7 +1595,9 @@ func (s *Service) RemoveOwnPasskey(ctx context.Context, userID, passkeyID uuid.U
 // EndRestrictedSessions ends every session of the account that is restricted
 // now, the caller's included when it is (userstore.EndRestrictedSessions for the
 // rules). apps disconnects the connections in the same transaction.
-// ErrNoSecondFactor when the account holds no factor.
+// ErrNoSecondFactor when the account holds no factor;
+// ErrAppsBoxNeedsVerifiedCaller, nothing ended, when apps is set and the caller
+// is itself restricted.
 func (s *Service) EndRestrictedSessions(ctx context.Context, userID uuid.UUID, callerSession string, apps bool) (EndUnverifiedResult, error) {
 	ctx = context.WithoutCancel(ctx)
 	return s.store.EndRestrictedSessions(ctx, userID, callerSession, apps)

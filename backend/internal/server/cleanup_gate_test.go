@@ -90,8 +90,9 @@ func TestCleanupGate_RestrictedSessionSeesOnlyTheScreenAndTheVerify(t *testing.T
 	res, body := s.send(t, http.MethodGet, "/api/v1/tickets", nil)
 	refusedAsCleanup(t, res, body, "GET /tickets")
 
+	// The owner's connected apps are not on the allow-list (S1 WP1).
 	res, body = s.send(t, http.MethodGet, "/api/v1/me/connections", nil)
-	require.Equal(t, http.StatusOK, res.StatusCode, "the connections list is on the allow-list: body: %s", body)
+	refusedAsCleanup(t, res, body, "GET /me/connections")
 
 	res, body = s.send(t, http.MethodGet, "/api/v1/site", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode, "the site read is on the allow-list: body: %s", body)

@@ -510,7 +510,9 @@ func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, 
 //
 // disconnectApps is the owner's box: the connections go in the same
 // transaction. The sessions_revoked_by_owner entry is written here when any
-// session went.
+// session went. The box is refused (ErrAppsBoxNeedsVerifiedCaller, nothing
+// ends) when the caller's own session is restricted: the apps are for a caller
+// that has proved a factor the account holds.
 func (s *Store) EndRestrictedSessions(ctx context.Context, userID uuid.UUID, callerSession string, apps bool) (user.EndUnverifiedResult, error) {
 	var res user.EndUnverifiedResult
 	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
@@ -545,6 +547,13 @@ func (s *Store) EndRestrictedSessions(ctx context.Context, userID uuid.UUID, cal
 				}
 			}
 		}
+		// The apps box is for a caller that has proved a factor the account holds.
+		// Decided here, from the row read under the lock, not from the load-time
+		// CleanupOnly flag. Refused, not ignored: a person who ticked it must not be
+		// told the apps went.
+		if apps && res.CallerEnded {
+			return user.ErrAppsBoxNeedsVerifiedCaller
+		}
 		n, err := deleteSessions(ctx, q, doomed)
 		if err != nil {
 			return err
@@ -562,7 +571,7 @@ func (s *Store) EndRestrictedSessions(ctx context.Context, userID uuid.UUID, cal
 		}
 		return nil
 	})
-	if errors.Is(err, user.ErrNoSecondFactor) || errors.Is(err, user.ErrSessionStale) {
+	if errors.Is(err, user.ErrNoSecondFactor) || errors.Is(err, user.ErrSessionStale) || errors.Is(err, user.ErrAppsBoxNeedsVerifiedCaller) {
 		return user.EndUnverifiedResult{}, err
 	}
 	if err != nil {

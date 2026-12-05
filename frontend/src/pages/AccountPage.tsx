@@ -111,7 +111,7 @@ function StepUpPanel({ onCancel, onVerified }: { onCancel: () => void; onVerifie
   const hasCode = !!user?.mfa_enabled
   const hasPasskey = supported && (passkeys.data?.length ?? 0) > 0
 
-  async function prove(run: () => Promise<void>) {
+  async function prove(run: () => Promise<unknown>) {
     setError('')
     setBusy(true)
     try {

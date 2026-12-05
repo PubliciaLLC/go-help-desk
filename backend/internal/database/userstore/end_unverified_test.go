@@ -131,3 +131,61 @@ func TestEndRestrictedSessions_EndedCallerEndsNothing(t *testing.T) {
 	require.ErrorIs(t, err, user.ErrSessionStale)
 	require.True(t, r.exists(restricted), "a refused end ended a session")
 }
+
+// connections counts the account's connections (grants).
+func (r *endRig) connections() int {
+	r.t.Helper()
+	var n int
+	require.NoError(r.t, r.db.SQL.QueryRow(`SELECT count(*) FROM oauth_grants WHERE user_id = $1`, r.userID).Scan(&n))
+	return n
+}
+
+// auditCount counts the account's audit entries of one action.
+func (r *endRig) auditCount(action string) int {
+	r.t.Helper()
+	var n int
+	require.NoError(r.t, r.db.SQL.QueryRow(`SELECT count(*) FROM audit_log WHERE entity_id = $1 AND action = $2`, r.userID, action).Scan(&n))
+	return n
+}
+
+// The apps box from a restricted caller is refused under the lock, read from
+// the caller's own row: nothing ends, the connection stays, and no audit entry
+// says anything went.
+func TestEndRestrictedSessions_RestrictedCallerWithAppsBoxEndsNothing(t *testing.T) {
+	ctx := context.Background()
+	r := newEndRig(t, true)
+	caller := r.session(r.sd(""))
+	other := r.session(r.sd(""))
+	app, clientID := seedApp(t, ctx, r.db.SQL)
+	seedConnection(t, ctx, r.db.SQL, r.userID, app, clientID)
+
+	_, err := r.store.EndRestrictedSessions(ctx, r.userID, caller, true)
+
+	require.ErrorIs(t, err, user.ErrAppsBoxNeedsVerifiedCaller)
+	require.True(t, r.exists(caller), "a refused apps box ended the caller")
+	require.True(t, r.exists(other), "a refused apps box ended another session")
+	require.Equal(t, 1, r.connections(), "a refused apps box disconnected the apps")
+	require.Equal(t, 0, r.auditCount("sessions_revoked_by_owner"), "a refused end wrote an audit entry")
+	require.Equal(t, 0, r.auditCount("connections_revoked"), "a refused end wrote an audit entry")
+}
+
+// The apps box from a caller that has proved the account's factor is honoured:
+// the connection goes with the restricted session, and the caller stays.
+func TestEndRestrictedSessions_VerifiedCallerAppsBoxDisconnects(t *testing.T) {
+	ctx := context.Background()
+	r := newEndRig(t, true)
+	fp := auth.TOTPFingerprint("END-UNVERIFIED-SECRET")
+	caller := r.session(auth.SessionData{UserID: r.userID, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp})
+	other := r.session(r.sd(""))
+	app, clientID := seedApp(t, ctx, r.db.SQL)
+	seedConnection(t, ctx, r.db.SQL, r.userID, app, clientID)
+
+	res, err := r.store.EndRestrictedSessions(ctx, r.userID, caller, true)
+
+	require.NoError(t, err)
+	require.False(t, res.CallerEnded)
+	require.EqualValues(t, 1, res.ConnectionsRevoked)
+	require.True(t, r.exists(caller), "a verified caller was ended")
+	require.False(t, r.exists(other), "the restricted session survived")
+	require.Equal(t, 0, r.connections())
+}

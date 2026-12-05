@@ -221,15 +221,26 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusUnauthorized, "unauthorized", "not logged in")
 		return
 	}
-	// A restricted session in a role that requires a passkey may not lift the
-	// restriction with a code: the role asks for a passkey, and a code from the
-	// account's authenticator is not one. Only a passkey assertion (passkey/finish)
-	// restores access there. Refused before the attempt is spent or the code is
-	// checked, so nothing about the account is learned from it.
+	// A restricted session in a role that requires a passkey (S1). When the
+	// account holds a key, a code does not lift the restriction: the role asks
+	// for the key, and the cleanup screen offers it. Refused before the attempt
+	// is spent or the code is checked, so nothing about the account is learned
+	// from it. When it holds none, the code is checked as usual and, if right,
+	// leaves the session where a password-and-code sign-in in that role stands:
+	// owing a first passkey, which the enrolment routes then take.
+	owesKey := false
 	if a.CleanupOnly && s.passkeyRequiredFor(r.Context(), string(a.Role)) {
-		Error(w, http.StatusForbidden, "passkey_required",
-			"Your role requires a passkey. Verify with a passkey, or end the sessions that did not use MFA.")
-		return
+		n, err := s.passkeyStore.CountForUser(r.Context(), a.UserID)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if n > 0 {
+			Error(w, http.StatusForbidden, "passkey_required",
+				"Your role requires a passkey. Verify with a passkey, or end the sessions that did not use MFA. If you no longer have your passkey, ask an administrator to remove it.")
+			return
+		}
+		owesKey = true
 	}
 	var body struct {
 		Code string `json:"code"`
@@ -274,8 +285,17 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	prev, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
 	proved := "totp:" + auth.TOTPFingerprint(secret)
-	if err := s.writeSession(w, r, afterTOTPProof(prev, a, proved, time.Now())); err != nil {
+	now := time.Now()
+	sd := afterTOTPProof(prev, a, proved, now)
+	if owesKey {
+		sd = sd.OwingPasskeyAfterCode(now)
+	}
+	if err := s.writeSession(w, r, sd); err != nil {
 		handleError(w, err)
+		return
+	}
+	if owesKey {
+		JSON(w, http.StatusOK, map[string]bool{"passkey_enrollment_needed": true})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

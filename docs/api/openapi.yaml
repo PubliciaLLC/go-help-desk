@@ -838,7 +838,7 @@ paths:
   /api/v1/auth/local/mfa/verify:
     post:
       operationId: mfaVerify
-      summary: Complete sign-in with a TOTP code.
+      summary: Complete sign-in, or lift a restricted session, with a TOTP code.
       description: >-
         Checks a six-digit TOTP code for the signed-in account and, on success,
         rotates the session with the second factor marked as passed. Attempts are
@@ -847,6 +847,14 @@ paths:
         attempt is spent before the code is checked, so a correct code sent during
         a lock is refused. Reachable with a session only, not an API key or OAuth
         client (403 session_required).
+
+        Also the cleanup screen's verify (S1): a restricted session may call it.
+        In a role that requires a passkey, while passkeys are available: when the
+        account holds a passkey the code is refused 403 passkey_required before the
+        attempt is spent; when it holds none, a correct code answers 200
+        {passkey_enrollment_needed: true} and leaves the session half signed in,
+        owing a first passkey (POST /me/passkeys/register/start and /finish), within
+        15 minutes.
       tags: ['Authentication']
       x-ghd-handler: handleMFAVerify
       security:
@@ -865,6 +873,19 @@ paths:
                   type: string
                   description: The current TOTP code.
       responses:
+        '200':
+          description: >-
+            A correct code from a restricted session in a role that requires a
+            passkey, when the account holds no passkey. The session is half signed
+            in and owes a first passkey within 15 minutes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [passkey_enrollment_needed]
+                properties:
+                  passkey_enrollment_needed:
+                    type: boolean
         '204':
           $ref: '#/components/responses/NoContent'
         '400':
@@ -878,7 +899,13 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            session_required for a machine credential (from the handler), or
+            passkey_required for a restricted session in a passkey-required role
+            whose account holds a passkey (the code is not checked).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -3880,7 +3907,8 @@ paths:
         connections, newest first: the app's name (what it called itself; nobody has checked it), where it
         returns, whether it may write, and when it was connected, last used and expires. Nothing a token is made
         from is returned. An empty array when there are none. Works while connections are off: ending access is
-        never gated. An API key or OAuth client is refused with 403 session_required.
+        never gated. An API key or OAuth client is refused with 403 session_required. A restricted session (S1) is
+        refused 403 mfa_cleanup_required.
       tags: ['MCP connections']
       x-ghd-handler: handleListMyConnections
       security:
@@ -4959,9 +4987,10 @@ paths:
         expired, as sign-out everywhere does, and signed_out is true. An account with no second factor has no
         restricted session, so the answer is 409 no_second_factor and nothing ends.
         The body is optional. {"disconnect_apps": true} is the "Also disconnect connected apps" box: it disconnects
-        the account's MCP connections in the same transaction. Absent, an empty body or false leaves them. If any of
-        it fails, nothing ends, and the answer is 500 sessions_not_ended. The ending is audited as
-        sessions_revoked_by_owner with scope restricted.
+        the account's MCP connections in the same transaction. Absent, an empty body or false leaves them. The box is
+        honoured only for a caller that is not itself restricted; a restricted caller that sends it is refused
+        403 mfa_cleanup_required and nothing ends. If any of it fails, nothing ends, and the answer is
+        500 sessions_not_ended. The ending is audited as sessions_revoked_by_owner with scope restricted.
         Session only: refused to API keys, OAuth clients and MCP connections. It asks for no fresh proof, so a
         session that cannot prove itself can still leave, and the cleanup gate admits it.
       tags: ['Account']
@@ -5000,7 +5029,12 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            session_required (an API key or OAuth client), or mfa_cleanup_required (the apps box sent by a
+            restricted caller). Nothing ends.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '409':
           description: no_second_factor. The account holds no second factor, so nothing is restricted and nothing ends.
           content:

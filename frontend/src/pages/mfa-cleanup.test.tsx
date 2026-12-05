@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { renderWithQuery } from '@/test/render'
@@ -27,12 +27,14 @@ vi.mock('@/api/passkeys', () => ({
 }))
 vi.mock('@/api/endUnverified', () => ({ endUnverifiedSessions: vi.fn() }))
 vi.mock('@/api/connections', () => ({ listMyConnections: vi.fn().mockResolvedValue([]) }))
+vi.mock('@/lib/enrolNow', () => ({ openPasskeyEnrolAfterCode: vi.fn() }))
 
 import { MFACleanupPage } from './MFACleanupPage'
 import { getMe, verifyMFA, logout } from '@/api/auth'
 import { signInWithPasskey } from '@/api/passkeys'
 import { endUnverifiedSessions } from '@/api/endUnverified'
 import { listMyConnections } from '@/api/connections'
+import { openPasskeyEnrolAfterCode } from '@/lib/enrolNow'
 
 const BASE: User = {
   id: 'u-1',
@@ -138,7 +140,7 @@ describe('Choice 1: verify with the current second step', () => {
 
   it('on a correct code, refreshes the cached user and goes back to where the person was', async () => {
     withUser()
-    vi.mocked(verifyMFA).mockResolvedValue(undefined)
+    vi.mocked(verifyMFA).mockResolvedValue({})
     sessionStorage.setItem(RETURN_TO_KEY, '/tickets?page=2')
     await open()
     vi.mocked(getMe).mockResolvedValue({ ...BASE, mfa_cleanup_required: false })
@@ -153,7 +155,7 @@ describe('Choice 1: verify with the current second step', () => {
 
   it('on a correct code with nowhere to return to, goes to the dashboard', async () => {
     withUser()
-    vi.mocked(verifyMFA).mockResolvedValue(undefined)
+    vi.mocked(verifyMFA).mockResolvedValue({})
     await open()
     const user = userEvent.setup()
     await user.type(screen.getByLabelText('Verification code'), '123456')
@@ -184,6 +186,19 @@ describe('Choice 1: verify with the current second step', () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
+  it('a code that leaves a passkey owed opens the passkey registration step, not the dashboard', async () => {
+    withUser()
+    vi.mocked(verifyMFA).mockResolvedValue({ passkey_enrollment_needed: true })
+    await open()
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Verification code'), '123456')
+    await user.click(screen.getByRole('button', { name: 'Verify' }))
+    await waitFor(() => expect(openPasskeyEnrolAfterCode).toHaveBeenCalledTimes(1))
+    expect(getMe).toHaveBeenCalledTimes(1)
+    expect(navigate).not.toHaveBeenCalledWith({ to: '/dashboard' })
+    expect(navigate).not.toHaveBeenCalledWith({ href: expect.any(String) })
+  })
+
   it('a passkey that is used goes back to where the person was', async () => {
     withUser({ mfa_enabled: false, reauth_methods: ['password', 'passkey'] })
     vi.mocked(signInWithPasskey).mockResolvedValue(undefined)
@@ -208,59 +223,22 @@ describe('Choice 1: verify with the current second step', () => {
 })
 
 describe('Choice 2: end the sessions that did not use MFA', () => {
-  it('lists the connected apps, with Unnamed app for one with no name', async () => {
+  it('offers no apps box and reads no connections', async () => {
     withUser()
     vi.mocked(listMyConnections).mockResolvedValue([app('Claude', 'a1'), app('', 'a2')])
     await open()
-    const list = await screen.findByRole('list', { name: 'Connected apps' })
-    expect(within(list).getByText('Claude')).toBeTruthy()
-    expect(within(list).getByText('Unnamed app')).toBeTruthy()
-  })
-
-  it('hides the box and the list when there are no apps', async () => {
-    withUser()
-    vi.mocked(listMyConnections).mockResolvedValue([])
-    await open()
     expect(screen.queryByRole('checkbox', { name: 'Also disconnect connected apps' })).toBeNull()
     expect(screen.queryByRole('list', { name: 'Connected apps' })).toBeNull()
-  })
-
-  it('the box is unticked, and the helper text appears only when it is ticked', async () => {
-    withUser()
-    vi.mocked(listMyConnections).mockResolvedValue([app('Claude', 'a1')])
-    await open()
-    const box = await screen.findByRole('checkbox', { name: 'Also disconnect connected apps' })
-    expect((box as HTMLInputElement).checked).toBe(false)
-    expect(screen.queryByText(/If you don't recognise one/)).toBeNull()
+    expect(listMyConnections).not.toHaveBeenCalled()
     const user = userEvent.setup()
-    await user.click(box)
-    expect((box as HTMLInputElement).checked).toBe(true)
-    expect(screen.getByText("If you don't recognise one, or someone else may have used your account, tick this.")).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'End sessions that did not use MFA' }))
+    await waitFor(() => expect(endUnverifiedSessions).toHaveBeenCalledWith({}))
   })
 
   it('shows the note under the button', async () => {
     withUser()
     await open()
     expect(screen.getByText('This session too. You will sign in again.')).toBeTruthy()
-  })
-
-  it('sends no disconnect flag when the box is unticked', async () => {
-    withUser()
-    vi.mocked(listMyConnections).mockResolvedValue([app('Claude', 'a1')])
-    await open()
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'End sessions that did not use MFA' }))
-    await waitFor(() => expect(endUnverifiedSessions).toHaveBeenCalledWith({ disconnectApps: false }))
-  })
-
-  it('sends the disconnect flag when the box is ticked', async () => {
-    withUser()
-    vi.mocked(listMyConnections).mockResolvedValue([app('Claude', 'a1')])
-    await open()
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('checkbox', { name: 'Also disconnect connected apps' }))
-    await user.click(screen.getByRole('button', { name: 'End sessions that did not use MFA' }))
-    await waitFor(() => expect(endUnverifiedSessions).toHaveBeenCalledWith({ disconnectApps: true }))
   })
 
   it('when the caller was signed out, goes to the sign-in page', async () => {
@@ -308,14 +286,12 @@ describe('Sign out', () => {
 describe('keyboard and labels', () => {
   it('every control is reachable by Tab and has a name', async () => {
     withUser({ reauth_methods: ['password', 'totp', 'passkey'] })
-    vi.mocked(listMyConnections).mockResolvedValue([app('Claude', 'a1')])
     await open()
     const user = userEvent.setup()
     const expected = [
       screen.getByLabelText('Verification code'),
       screen.getByRole('button', { name: 'Verify' }),
       screen.getByRole('button', { name: 'Use a passkey' }),
-      await screen.findByRole('checkbox', { name: 'Also disconnect connected apps' }),
       screen.getByRole('button', { name: 'End sessions that did not use MFA' }),
       screen.getByRole('button', { name: 'Sign out' }),
     ]
@@ -364,7 +340,8 @@ describe('the ended-sessions notice', () => {
 })
 
 describe('a role that requires a passkey refuses the code (S1 verify escape)', () => {
-  const PK_MSG = 'Your role requires a passkey. Use a passkey to continue, or end the sessions that did not use MFA.'
+  const PK_MSG =
+    'Your role requires a passkey. Use a passkey to continue, or end the sessions that did not use MFA. If you no longer have your passkey, ask an administrator to remove it.'
 
   it('shows the passkey message after the 403 passkey_required, and no code, and does not navigate', async () => {
     withUser({ mfa_enabled: true, reauth_methods: ['password', 'totp', 'passkey'] })
