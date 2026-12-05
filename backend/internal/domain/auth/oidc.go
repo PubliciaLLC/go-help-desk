@@ -3,8 +3,10 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"time"
 
@@ -35,6 +37,17 @@ type OIDCConfig struct {
 type OIDCProvider struct {
 	Config   *oauth2.Config
 	Verifier *oidc.IDTokenVerifier
+
+	// fetchTimeout bounds the token exchange; zero means oidcFetchTimeout.
+	// A field so a test can shorten it, nothing else sets it.
+	fetchTimeout time.Duration
+}
+
+func (p *OIDCProvider) exchangeTimeout() time.Duration {
+	if p.fetchTimeout > 0 {
+		return p.fetchTimeout
+	}
+	return oidcFetchTimeout
 }
 
 // OIDCClaims contains the standard identity claims returned
@@ -53,9 +66,83 @@ type OIDCClaims struct {
 	FamilyName string `json:"family_name"`
 
 	PreferredUsername string `json:"preferred_username"`
+
+	// AMR lists how the provider authenticated the user (RFC 8176). Entra
+	// sends it in v2.0 ID tokens only when `amr` is added as an optional
+	// claim on the app registration.
+	AMR amrList `json:"amr"`
+
+	// AuthTime is when the provider authenticated the person, in seconds since
+	// the epoch (OIDC Core 2.). Zero when the provider does not send it, or
+	// sends something that is not a number: a sign-in never fails because of it.
+	AuthTime authTime `json:"auth_time"`
 }
 
-// oidcFetchTimeout bounds discovery, JWKS fetches and token exchange.
+// AuthenticatedAt is AuthTime as a time, zero when the provider sent none.
+func (c OIDCClaims) AuthenticatedAt() time.Time {
+	if c.AuthTime <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(int64(c.AuthTime), 0)
+}
+
+// authTime reads auth_time as the NumericDate it is (RFC 7519): any JSON
+// number, whole or not, truncated to seconds. Anything else (a string, null, an
+// array) reads as absent rather than as an error. Decoding it as int64 made a
+// token with "auth_time": 1700000000.5, which go-oidc itself accepts, fail every
+// sign-in from that provider with an internal error.
+type authTime int64
+
+func (t *authTime) UnmarshalJSON(b []byte) error {
+	*t = 0
+	// json.Number would also take the string "1700000000"; only a number is one.
+	if len(b) == 0 || (b[0] != '-' && (b[0] < '0' || b[0] > '9')) {
+		return nil
+	}
+	var f float64
+	err := json.Unmarshal(b, &f)
+	if err != nil || f <= 0 || f > math.MaxInt64/2 {
+		return nil
+	}
+	*t = authTime(f)
+	return nil
+}
+
+// amrList accepts amr as the array OIDC Core specifies or as a single string.
+// Before amr was read at all, a provider that sent a string broke nothing;
+// failing to decode one would turn every sign-in from it into a 500.
+type amrList []string
+
+func (l *amrList) UnmarshalJSON(b []byte) error {
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		*l = amrList{one}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return err
+	}
+	*l = many
+	return nil
+}
+
+// AssertedMFA reports whether the provider says the user completed a second
+// factor: "mfa" in amr, the RFC 8176 value Entra, Okta and others send. A
+// provider that sends no amr fails closed — the sign-in still succeeds, it
+// just does not count as having proved a factor.
+func (c OIDCClaims) AssertedMFA() bool {
+	for _, m := range c.AMR {
+		if m == "mfa" {
+			return true
+		}
+	}
+	return false
+}
+
+// oidcFetchTimeout bounds discovery, JWKS fetches and token exchange. Discovery
+// and the key fetch get it from the client NewOIDCProvider puts on its context;
+// the exchange runs on the caller's context, so Exchange sets it itself.
 const oidcFetchTimeout = 15 * time.Second
 
 // NewOIDCProvider initializes an OIDC provider using discovery.
@@ -66,8 +153,8 @@ func NewOIDCProvider(
 
 	// go-oidc uses http.DefaultClient unless one is in the context: no timeout
 	// at all. Discovery runs synchronously at startup, so a tarpit issuer hung
-	// the boot indefinitely, and every login's token exchange inherited the
-	// same client.
+	// the boot indefinitely. This context reaches discovery and the key set
+	// only; Exchange puts the same bound on its own.
 	//
 	// Not address-guarded, for the same reason as the SAML metadata fetch: a
 	// self-hosted IdP on a private network is a normal topology and refusing it
@@ -141,6 +228,21 @@ type AuthRequest struct {
 // refresh token, and this application neither stores nor uses one. Asking for
 // a standing grant we throw away is gratuitous.
 func (p *OIDCProvider) AuthorizationURL(state string) AuthRequest {
+	return p.authorizationURL(state)
+}
+
+// AuthorizationURLForReauth is AuthorizationURL for a sign-in that must prove
+// the person is here now (C-02): prompt=login makes the provider ask for
+// credentials and max_age=0 says no earlier authentication is recent enough.
+// Whether the provider honoured it is checked at the callback, from auth_time.
+func (p *OIDCProvider) AuthorizationURLForReauth(state string) AuthRequest {
+	return p.authorizationURL(state,
+		oauth2.SetAuthURLParam("prompt", "login"),
+		oauth2.SetAuthURLParam("max_age", "0"),
+	)
+}
+
+func (p *OIDCProvider) authorizationURL(state string, extra ...oauth2.AuthCodeOption) AuthRequest {
 
 	// uuid.New draws from crypto/rand; this matches how state is generated.
 	nonce := uuid.New().String()
@@ -151,8 +253,10 @@ func (p *OIDCProvider) AuthorizationURL(state string) AuthRequest {
 	return AuthRequest{
 		URL: p.Config.AuthCodeURL(
 			state,
-			oidc.Nonce(nonce),
-			oauth2.S256ChallengeOption(verifier),
+			append([]oauth2.AuthCodeOption{
+				oidc.Nonce(nonce),
+				oauth2.S256ChallengeOption(verifier),
+			}, extra...)...,
 		),
 		Nonce:    nonce,
 		Verifier: verifier,
@@ -166,6 +270,11 @@ func (p *OIDCProvider) Exchange(
 	code string,
 	verifier string,
 ) (*oauth2.Token, error) {
+
+	// The client rides on the context: oauth2 takes it from there, and with
+	// none it uses http.DefaultClient, which waits forever. Set here rather
+	// than at the call so no caller can forget it.
+	ctx = oidc.ClientContext(ctx, &http.Client{Timeout: p.exchangeTimeout()})
 
 	return p.Config.Exchange(
 		ctx,

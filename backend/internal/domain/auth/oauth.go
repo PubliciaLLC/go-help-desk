@@ -19,23 +19,60 @@ type OAuthClient struct {
 	Name         string    `json:"name"`
 	Scopes       []string  `json:"scopes"`
 	CreatedAt    time.Time `json:"created_at"`
+	// UserID is the client's service user: the identity it acts as. One per
+	// client, made with it, never shared and never a person's account.
+	UserID uuid.UUID `json:"user_id"`
+	// LastUsedAt is when the client last asked for a token, nil if it never
+	// has. Written by TouchOAuthClient at issuance, so an administrator can find an
+	// integration nobody uses before revoking it.
+	LastUsedAt *time.Time `json:"last_used_at"`
+}
+
+// ClientGroup is a group an OAuth client's service user belongs to: what the
+// admin page shows beside the client, because those groups are the client's
+// ticket scope.
+type ClientGroup struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
 }
 
 // Claims is the JWT payload issued for client credentials tokens.
 type Claims struct {
 	ClientID string   `json:"cid"`
 	Scopes   []string `json:"scopes"`
+	// SecretVersion names the client secret the token was issued under, so
+	// rotating the secret (#622) revokes every token issued before it. Empty on
+	// a token issued before the claim existed, which stays valid until it
+	// expires; refusing those would log every integration out on upgrade.
+	SecretVersion string `json:"sv,omitempty"`
 	jwt.RegisteredClaims
+}
+
+// SecretVersion identifies the client's current secret without a column for it:
+// a short prefix of the stored hash, which changes whenever the secret does. It
+// is a prefix on purpose, since the token carrying it is readable by whoever
+// holds it and the full hash must not be. A hash too short to be real yields
+// "", which is the "no version" a legacy token has, so it is never compared.
+func SecretVersion(c OAuthClient) string {
+	const n = 16
+	if len(c.HashedSecret) < n {
+		return ""
+	}
+	return c.HashedSecret[:n]
 }
 
 const accessTokenTTL = time.Hour
 
-// IssueAccessToken signs a short-lived JWT for the given client.
-func IssueAccessToken(client OAuthClient, jwtSecret string) (string, error) {
+// IssueAccessToken signs a short-lived JWT for the given client carrying
+// scopes, which the caller has already checked are a subset of the client's:
+// the token must not say more than the client may. Pass client.Scopes for the
+// whole of them.
+func IssueAccessToken(client OAuthClient, scopes []string, jwtSecret string) (string, error) {
 	now := time.Now()
 	claims := Claims{
-		ClientID: client.ClientID,
-		Scopes:   client.Scopes,
+		ClientID:      client.ClientID,
+		Scopes:        scopes,
+		SecretVersion: SecretVersion(client),
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   client.ID.String(),
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -71,7 +108,6 @@ func VerifyAccessToken(tokenString, jwtSecret string) (Claims, error) {
 // OAuthClientStore is the persistence interface for OAuth clients.
 type OAuthClientStore interface {
 	Create(ctx context.Context, c OAuthClient) error
-	GetByClientID(ctx context.Context, clientID string) (OAuthClient, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 	List(ctx context.Context) ([]OAuthClient, error)
 }

@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -23,6 +25,10 @@ func (s *Server) authRouter() *chi.Mux {
 	// so a leaked key could re-lock the account every fifteen minutes and the
 	// owner would never get in.
 	r.With(authmw.DenyMachineCredentials).Post("/local/mfa/verify", s.handleMFAVerify)
+	// The passkey half of the same gate. Both re-issue the session with
+	// MFAPassed true on success, so nothing downstream learns a new idea.
+	r.With(authmw.DenyMachineCredentials, s.requirePasskeys).Post("/local/passkey/start", s.handlePasskeyLoginStart)
+	r.With(authmw.DenyMachineCredentials, s.requirePasskeys).Post("/local/passkey/finish", s.handlePasskeyLoginFinish)
 
 	r.Post("/oauth/token", s.handleOAuthToken)
 	r.Get("/providers", s.handleAuthProviders)
@@ -40,7 +46,12 @@ func (s *Server) authRouter() *chi.Mux {
 	// Self-service signup (enabled/disabled via admin settings).
 	r.Get("/signup/status", s.handleSignupStatus)
 	r.Post("/signup", s.handleSignup)
+	r.Get("/verify-email", s.handleLookupVerification)
 	r.Post("/verify-email", s.handleVerifyEmail)
+
+	// Forgot password (#451). Both public: the person cannot sign in.
+	r.Post("/forgot-password", s.handleForgotPassword)
+	r.Post("/reset-password", s.handleResetPassword)
 
 	return r
 }
@@ -50,6 +61,10 @@ func (s *Server) ticketRouter() *chi.Mux {
 	r.Use(authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser))
 	r.Use(authmw.RequireMFA)
 	r.Use(authmw.RequireResource(auth.ResourceTickets))
+	// Who is asking, worked out once: requireTicketAccess and every handler below
+	// read it. After the checks that can refuse the request, so a refusal pays
+	// nothing for it.
+	r.Use(authmw.BuildViewer(s.buildViewer))
 
 	r.Get("/", s.handleListTickets)
 	r.Post("/", s.handleCreateTicket)
@@ -70,14 +85,37 @@ func (s *Server) ticketRouter() *chi.Mux {
 		r.Get("/replies", s.handleListReplies)
 
 		r.Post("/resolve", s.handleResolveTicket)
-		r.Post("/reopen", s.handleReopenTicket)
 		r.Post("/close", s.handleCloseTicket)
+		// Closed is terminal unless closed_reopen_policy lets the caller's
+		// role (#349); the service decides, on the locked row.
+		r.Post("/reopen", s.handleReopenTicket)
+		// The way forward from a Closed ticket in every mode (#349), for staff
+		// and admin and for a ticket's own requester. Who may is the service's
+		// rule, not a middleware's here.
+		r.Post("/follow-up", s.handleCreateFollowUp)
 
-		r.Post("/links", s.handleAddLink)
-		r.Delete("/links/{targetId}/{linkType}", s.handleRemoveLink)
-		r.Get("/links", s.handleListLinks)
+		// Links are staff data on every surface (1.3.0, DE-2): the page never
+		// showed a requester the linked tickets, and the ids of tickets they
+		// cannot open said staff had tied theirs to others. Staff and
+		// administrators only; the ticket-access check above still answers
+		// first, so a ticket out of reach is a 404 for a requester too.
+		r.Group(func(r chi.Router) {
+			r.Use(authmw.RequireRole(user.RoleAdmin, user.RoleStaff))
+			r.Post("/links", s.handleAddLink)
+			r.Delete("/links/{targetId}/{linkType}", s.handleRemoveLink)
+			r.Get("/links", s.handleListLinks)
+		})
 
-		r.Get("/history", s.handleListStatusHistory)
+		// The status timeline and the audit feed are history, which a requester
+		// does not get (Erik, 2026-10-15: requesters see the current state of
+		// the ticket and its conversation, not its history). Staff and
+		// administrators only, like tags and followers; the ticket-access check
+		// above still answers first, so a ticket out of reach is a 404.
+		r.Group(func(r chi.Router) {
+			r.Use(authmw.RequireRole(user.RoleAdmin, user.RoleStaff))
+			r.Get("/history", s.handleListStatusHistory)
+			r.Get("/audit", s.handleListTicketAudit)
+		})
 
 		// Tags are how staff mark a ticket for other staff — "fraud-suspect",
 		// "legal-hold", "difficult-customer". DESIGN.md gives them to Staff and
@@ -91,6 +129,19 @@ func (s *Server) ticketRouter() *chi.Mux {
 			r.Delete("/tags/{tagId}", s.handleRemoveTicketTag)
 		})
 
+		// Followers (#441). Staff and admin only. Following, and choosing who
+		// follows, is a person's act, so a machine credential may read the
+		// list but not change who follows.
+		r.Group(func(r chi.Router) {
+			r.Use(authmw.RequireRole(user.RoleAdmin, user.RoleStaff))
+			r.Get("/followers", s.handleListFollowers)
+			r.With(authmw.DenyMachineCredentials).Put("/follow", s.handleFollowTicket)
+			r.With(authmw.DenyMachineCredentials).Delete("/follow", s.handleUnfollowTicket)
+			// Adding and removing somebody else (#695): the same people-only rule.
+			r.With(authmw.DenyMachineCredentials).Put("/followers/{userId}", s.handleAddFollower)
+			r.With(authmw.DenyMachineCredentials).Delete("/followers/{userId}", s.handleRemoveFollower)
+		})
+
 		// Canned responses are for staff/admin composing replies, not the
 		// reporting user.
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff)).
@@ -100,10 +151,44 @@ func (s *Server) ticketRouter() *chi.Mux {
 		r.Post("/attachments", s.handleUploadAttachment)
 		r.Get("/attachments/{attachId}", s.handleDownloadAttachment)
 
+		// Asking a third party about a file again costs the operator's API
+		// allowance, which is why the lazy lookup on the list above is staff
+		// only. A control that spends it is the same decision, so it is gated
+		// the same way.
+		// Session only (C-18): the lookup is a person's decision to spend that
+		// allowance, not something a key at tickets:write should be able to
+		// loop.
+		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff), authmw.DenyMachineCredentials).
+			Post("/attachments/{attachId}/reputation", s.handleRecheckAttachmentReputation)
+
 		r.Get("/custom-fields", s.handleListTicketCustomFields)
 		r.Put("/custom-fields", s.handlePutTicketCustomFields)
 	})
 
+	return r
+}
+
+// connectRouter is the consent page's three routes, mounted at /api/v1/connect
+// . The handle is in the body of each, never in a path.
+//
+// Request and deny are public in the router's terms: an error request is read,
+// and a request cancelled, by whoever holds the browser's binding cookie, with
+// no sign-in. Their handlers refuse a key or an OAuth client themselves (a
+// middleware that refused a machine and let an absent actor through would be the
+// only one of its kind), and a pending request is shown to a full session only.
+// Approve makes a credential that outlives the session, so it is session-only
+// and asks for a fresh proof, like every route that does.
+func (s *Server) connectRouter() *chi.Mux {
+	r := chi.NewRouter()
+	r.Post("/request", s.handleConnectRequest)
+	r.Post("/deny", s.handleConnectDeny)
+	r.With(
+		authmw.RequireRole(user.RoleAdmin, user.RoleStaff, user.RoleUser),
+		authmw.DenyMachineCredentials,
+		authmw.RequireMFA,
+		authmw.RequirePasswordCurrent,
+		authmw.RequireRecentAuth(time.Now),
+	).Post("/approve", s.handleConnectApprove)
 	return r
 }
 
@@ -112,15 +197,56 @@ func (s *Server) adminRouter() *chi.Mux {
 	r.Use(authmw.RequireRole(user.RoleAdmin))
 	r.Use(authmw.RequireMFA)
 
+	// Who may call each route, and which ones ask for a fresh proof (C-02), is
+	// written once, in routePolicy (route_policy_test.go), and a test fails when
+	// a route and its row disagree. "always" rows carry RequireRecentAuth here;
+	// the "conditional" ones ask in their handler, for the bodies that need it.
+	//
+	// Keys can't write users (Erik, 2026-10-16). An API key or OAuth client may
+	// only READ users; every write needs a signed-in administrator. A key that
+	// could write a user could make itself a person: set a password and sign in
+	// as them, promote a requester it knows the password of, re-address an
+	// account so a reset link comes to it, and from that session mint
+	// credentials that outlive the key. Closing those one field at a time left
+	// a door open each time, so the rule is the route, not the field. Group
+	// membership and scope writes are user writes too: they grant ticket
+	// visibility to users.
 	r.Route("/users", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceUsers))
 		r.Get("/", s.handleListUsers)
-		r.Post("/", s.handleCreateUser)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/", s.handleCreateUser)
 		r.Get("/{id}", s.handleGetUser)
-		r.Patch("/{id}", s.handleUpdateUser)
-		r.Delete("/{id}", s.handleDeleteUser)
-		r.Post("/{id}/password", s.handleAdminResetPassword)
+		// Step-up here is conditional: handleUpdateUser asks for it when the
+		// body changes a role, an address, a second factor or re-enables.
+		r.With(authmw.DenyMachineCredentials).Patch("/{id}", s.handleUpdateUser)
+		r.With(authmw.DenyMachineCredentials).Delete("/{id}", s.handleDeleteUser)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/{id}/password", s.handleAdminResetPassword)
+		// One passkey at a time (#615). Not behind requirePasskeys: neither
+		// uses the ceremony service, and cleanup must work while passkeys are off.
+		// The list names a person's authenticators, which is not an
+		// integration's business, so it is session only like the delete.
+		r.With(authmw.DenyMachineCredentials).Get("/{id}/passkeys", s.handleAdminListPasskeys)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/passkeys/{credId}", s.handleAdminDeletePasskey)
+		// A person's connected apps. Session only, like the org-wide view
+		// below; the deletes end credentials, so they ask for a fresh proof.
+		r.With(authmw.DenyMachineCredentials).Get("/{id}/connections", s.handleListUserConnections)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/connections", s.handleDeleteUserConnections)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/connections/{grantId}", s.handleDeleteUserConnection)
 	})
+
+	// Every MCP connection there is. Session only: a key that could list them
+	// would map who has connected what, and one that could end them could end
+	// connections its own operator relies on. The deletes ask for a fresh proof.
+	r.With(authmw.DenyMachineCredentials).Get("/connections", s.handleListAllConnections)
+	r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/connections", s.handleDeleteAllConnections)
+
+	// The admin-wide audit view (#129). Administrators only (Erik, 2026-11-03):
+	// staff read the history of a ticket they can see, not the whole log. It
+	// was open to staff, narrowed to ticket entries in their scope (#331).
+	// A signed-in session needs no scope; a machine credential needs audit:read
+	// (#362), not tickets:read: for an admin's key the view covers every
+	// entity, MFA and password resets included.
+	r.With(authmw.RequireResource(auth.ResourceAudit)).Get("/audit", s.handleListAdminAudit)
 
 	r.Route("/groups", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceGroups))
@@ -130,10 +256,10 @@ func (s *Server) adminRouter() *chi.Mux {
 		r.Patch("/{id}", s.handleUpdateGroup)
 		r.Delete("/{id}", s.handleDeleteGroup)
 		r.Get("/{id}/members", s.handleListGroupMembers)
-		r.Post("/{id}/members", s.handleAddGroupMember)
-		r.Delete("/{id}/members/{userId}", s.handleRemoveGroupMember)
-		r.Post("/{id}/scopes", s.handleAddGroupScope)
-		r.Delete("/{id}/scopes", s.handleRemoveGroupScope)
+		r.With(authmw.DenyMachineCredentials).Post("/{id}/members", s.handleAddGroupMember)
+		r.With(authmw.DenyMachineCredentials).Delete("/{id}/members/{userId}", s.handleRemoveGroupMember)
+		r.With(authmw.DenyMachineCredentials).Post("/{id}/scopes", s.handleAddGroupScope)
+		r.With(authmw.DenyMachineCredentials).Delete("/{id}/scopes", s.handleRemoveGroupScope)
 		r.Get("/{id}/scopes", s.handleListGroupScopes)
 	})
 
@@ -185,6 +311,14 @@ func (s *Server) adminRouter() *chi.Mux {
 		r.Get("/", s.handleListFieldDefs)
 		r.Post("/", s.handleCreateFieldDef)
 		r.Patch("/{id}", s.handleUpdateFieldDef)
+
+		// Browser session only (Erik, 2026-11-05): the three calls the Custom
+		// Fields page added. /usage is the same rule by default, not a separate
+		// ruling. The routes above are machine-callable by decision, and
+		// routePolicy says which is which.
+		r.With(authmw.DenyMachineCredentials).Put("/order", s.handleReorderFieldDefs)
+		r.With(authmw.DenyMachineCredentials).Get("/{id}/assignments", s.handleListFieldPlacements)
+		r.With(authmw.DenyMachineCredentials).Get("/{id}/usage", s.handleFieldDefUsage)
 	})
 
 	r.Route("/sla/policies", func(r chi.Router) {
@@ -197,10 +331,15 @@ func (s *Server) adminRouter() *chi.Mux {
 
 	r.Route("/statuses", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceSettings))
+		// handleListStatuses and statusWithCount serve this mount and /statuses,
+		// and count by who is asking.
+		r.Use(authmw.BuildViewer(s.buildViewer))
 		r.Get("/", s.handleListStatuses)
-		r.Post("/", s.handleCreateStatus)
-		r.Patch("/{id}", s.handleUpdateStatus)
-		r.Delete("/{id}", s.handleDeleteStatus)
+		// The ticket workflow is instance configuration, and no key writes
+		// configuration (C-04, R-4): reading stays at settings:read.
+		r.With(authmw.DenyMachineCredentials).Post("/", s.handleCreateStatus)
+		r.With(authmw.DenyMachineCredentials).Patch("/{id}", s.handleUpdateStatus)
+		r.With(authmw.DenyMachineCredentials).Delete("/{id}", s.handleDeleteStatus)
 	})
 
 	// Admin-only, and deliberately not on the public /api/v1/site payload:
@@ -213,12 +352,30 @@ func (s *Server) adminRouter() *chi.Mux {
 		r.Get("/security-warnings", s.handleGetSecurityWarnings)
 	})
 
+	// What the post-upgrade wizard shows beside its settings. Admin-only like
+	// the rest of this router; the count is not secret but nobody else needs it.
+	r.Group(func(r chi.Router) {
+		r.Use(authmw.RequireResource(auth.ResourceSettings))
+		r.Get("/post-upgrade", s.handlePostUpgrade)
+	})
+
 	r.Route("/settings", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceSettings))
 		r.Get("/", s.handleGetSettings)
-		r.Patch("/", s.handleUpdateSettings)
-		r.Post("/logo", s.handleUploadLogo)
-		r.Delete("/logo", s.handleDeleteLogo)
+		// Which keys ask for a fresh proof and which the server keeps: what the
+		// settings page reads to draw its locks (C-04). Reading, like the dump.
+		r.Get("/policy", s.handleGetSettingsPolicy)
+		// No setting is machine-writable (C-04): the logo and the icon are
+		// instance appearance, and the logo upload writes site_logo_url, which
+		// the server keeps. The handler refuses a machine itself as well.
+		r.With(authmw.DenyMachineCredentials).Patch("/", s.handleUpdateSettings)
+		r.With(authmw.DenyMachineCredentials).Post("/logo", s.handleUploadLogo)
+		r.With(authmw.DenyMachineCredentials).Delete("/logo", s.handleDeleteLogo)
+		// The site icon (#708): beside the logo, under the same resource.
+		r.Get("/icon", s.handleGetSiteIcon)
+		r.With(authmw.DenyMachineCredentials).Post("/icon", s.handleUploadSiteIcon)
+		r.With(authmw.DenyMachineCredentials).Patch("/icon", s.handleUpdateSiteIcon)
+		r.With(authmw.DenyMachineCredentials).Delete("/icon", s.handleDeleteSiteIcon)
 	})
 
 	// Repointing the identity provider is a route to an administrator session:
@@ -231,19 +388,21 @@ func (s *Server) adminRouter() *chi.Mux {
 		r.Get("/", s.handleGetSAMLConfig)
 		// Writes only: reading the configuration is ordinary automation, and
 		// the handler already blanks the secrets. Changing it is the takeover.
-		r.With(authmw.DenyMachineCredentials).Put("/", s.handleSaveSAMLConfig)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Put("/", s.handleSaveSAMLConfig)
 	})
 
 	r.Route("/oidc", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceSettings))
 		r.Get("/", s.handleGetOIDCConfig)
-		r.With(authmw.DenyMachineCredentials).Put("/", s.handleSaveOIDCConfig)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Put("/", s.handleSaveOIDCConfig)
 	})
 
 	r.Route("/plugins", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourcePlugins))
 		r.Get("/", s.handleListPlugins)
-		r.Post("/", s.handleInstallPlugin)
+		// Installing is a standing change to what the server runs. Enabling and
+		// removing stay machine-writable for now (R-16, the owner's call).
+		r.With(authmw.DenyMachineCredentials).Post("/", s.handleInstallPlugin)
 		r.Patch("/{id}", s.handleUpdatePlugin)
 		r.Delete("/{id}", s.handleUninstallPlugin)
 	})
@@ -258,23 +417,66 @@ func (s *Server) adminRouter() *chi.Mux {
 	r.Route("/api-keys", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceCredentials))
 		r.Get("/", s.handleListAPIKeys)
-		r.Post("/", s.handleCreateAPIKey)
+		// Keys can't make keys (Erik, 2026-10-16): only a signed-in person
+		// creates an API key. A key that could would mint a successor before
+		// it expired, and that one another, so the lifetime limit would mean
+		// nothing and revoking the first would remove none of the rest. Listing
+		// and revoking stay open to a key. An OAuth client never gets this far:
+		// it is staff, and the role check above has already refused it.
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/", s.handleCreateAPIKey)
 		r.Delete("/{id}", s.handleDeleteAPIKey)
 	})
 
 	r.Route("/oauth-clients", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceCredentials))
 		r.Get("/", s.handleListOAuthClients)
-		r.Post("/", s.handleCreateOAuthClient)
-		r.Delete("/{id}", s.handleDeleteOAuthClient)
+		// An OAuth client is a credential like an API key: keys can't make
+		// keys (Erik, 2026-10-16). A client made by a leaked key would outlive
+		// it. Listing stays open. Rotating a secret mints a new one,
+		// so it is closed to a key for the same reason; these two are the only
+		// paths that make a secret.
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/", s.handleCreateOAuthClient)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/{id}/rotate-secret", s.handleRotateOAuthClientSecret)
+		// Deleting a client is a person's act (C-07): the client is the thing
+		// a machine authenticates with, and the one that deletes it should not
+		// be it.
+		r.With(authmw.DenyMachineCredentials).Delete("/{id}", s.handleDeleteOAuthClient)
 	})
 
 	r.Route("/webhooks", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceWebhooks))
 		r.Get("/", s.handleListWebhooks)
-		r.Post("/", s.handleCreateWebhook)
-		r.Patch("/{id}", s.handleUpdateWebhook)
+		// A webhook is a standing channel out of the instance, so making and
+		// repointing one is a person's act (B2): a key lists, reads the
+		// deliveries, redelivers and deletes. The handlers refuse a machine as
+		// well. Editing asks for a fresh proof in the handler, only when the
+		// address changes or a switched-off hook is turned back on.
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/", s.handleCreateWebhook)
+		r.With(authmw.DenyMachineCredentials).Patch("/{id}", s.handleUpdateWebhook)
 		r.Delete("/{id}", s.handleDeleteWebhook)
+		// A hook whose key died is paused; only a person lifts that (#450), and
+		// lifting it re-aims nothing but does re-open the channel, so it asks
+		// for a fresh proof. Turning a switched-off hook on through PATCH
+		// re-opens a channel the same way and asks the same (in the handler).
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/{id}/reapprove", s.handleReapproveWebhook)
+		r.Get("/{id}/deliveries", s.handleListWebhookDeliveries)
+		// A redelivery sends a ticket's content to the hook again, so the
+		// credential must be able to read tickets as well as write webhooks.
+		r.With(authmw.RequireScope(auth.Scope{Resource: auth.ResourceTickets, Action: auth.ActionRead})).
+			Post("/{id}/deliveries/{delivery}/redeliver", s.handleRedeliverWebhook)
+	})
+
+	// The mail the server sends from the operator's domain (#158). Session-only:
+	// a key that could edit the reset mail could point it at a link of its own.
+	r.Route("/email-templates", func(r chi.Router) {
+		r.Use(authmw.RequireResource(auth.ResourceSettings))
+		r.Use(authmw.DenyMachineCredentials)
+		r.Get("/", s.handleListEmailTemplates)
+		r.Get("/{name}", s.handleGetEmailTemplate)
+		r.With(authmw.RequireRecentAuth(time.Now)).Put("/{name}", s.handlePutEmailTemplate)
+		r.Delete("/{name}", s.handleRevertEmailTemplate)
+		r.Post("/{name}/preview", s.handlePreviewEmailTemplate)
+		r.Post("/{name}/test", s.handleTestEmailTemplate)
 	})
 
 	r.Route("/tags", func(r chi.Router) {
@@ -329,13 +531,86 @@ func (s *Server) meRouter() *chi.Mux {
 		// reachable by top-level navigation from any site — the session cookie
 		// is SameSite=Lax — so a single link could start enrolment for a
 		// logged-in victim.
-		r.Post("/mfa/enroll", s.handleMFAEnrollStart)
-		r.Post("/mfa/enroll/confirm", s.handleMFAEnrollConfirm)
+		//
+		// RequirePasswordCurrent on all of them: a session that owes the
+		// password change the console's unlock command imposed (#497) may do
+		// that and nothing else, enrolment included. The change itself is
+		// reachable without MFA (below), so this cannot strand anyone.
+		r.Group(func(r chi.Router) {
+			r.Use(authmw.RequirePasswordCurrent)
+			r.With(authmw.RequireRecentAuth(time.Now)).Post("/mfa/enroll", s.handleMFAEnrollStart)
+			r.With(authmw.RequireRecentAuth(time.Now)).Post("/mfa/enroll/confirm", s.handleMFAEnrollConfirm)
+
+			// Passkeys sit beside TOTP enrolment and inherit both placements
+			// deliberately: refused to machine credentials, because a key must
+			// not be able to add a way of becoming its owner; and outside
+			// RequireMFA, because somebody compelled to enrol has to be able to
+			// finish. The second is what lets a sole administrator with no
+			// working factor recover alone, pinned by
+			// TestSoleAdministrator_CanSelfRecoverWithNoSecondFactor.
+			//
+			// All but delete answer 503 while passkeys are unavailable (#494).
+			// Delete never touches the ceremony service, and a person should be
+			// able to remove a key from an account whatever BASE_URL is.
+			//
+			// Adding, replacing or removing a factor asks for a fresh proof
+			// (C-02): RequireRecentAuth sits here, outside RequireMFA, so that
+			// somebody who has just proved their password (which sets the
+			// proof) can still finish enrolling. Enrolling never refreshes the
+			// proof it was admitted on, or a stale session could enrol a
+			// factor, verify with it, and come out looking fresh.
+			r.With(s.requirePasskeys).Get("/passkeys", s.handleListPasskeys)
+			r.With(s.requirePasskeys, authmw.RequireRecentAuth(time.Now)).Post("/passkeys/register/start", s.handlePasskeyRegisterStart)
+			r.With(s.requirePasskeys, authmw.RequireRecentAuth(time.Now)).Post("/passkeys/register/finish", s.handlePasskeyRegisterFinish)
+			r.With(authmw.RequireRecentAuth(time.Now)).Delete("/passkeys/{id}", s.handleDeletePasskey)
+		})
+
+		r.With(authmw.RequireMFAOrPasswordChange).Patch("/password", s.handleChangePassword)
 
 		r.Group(func(r chi.Router) {
 			r.Use(authmw.RequireMFA)
-			r.Patch("/password", s.handleChangePassword)
+			// Staff only: a requester account is never sent staff mail. Refused
+			// to machine credentials with the rest of this group; a key has no
+			// inbox of its own to choose for.
+			r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff)).
+				Patch("/email-preferences", s.handleUpdateEmailPreferences)
+			// Every role, requesters included (#709): how the page looks is
+			// nobody's business but the person's. Refused to machine
+			// credentials with the rest of this group; a key has no screen.
+			r.Patch("/appearance", s.handleUpdateAppearance)
+			// Prove who you are again (C-02). Session only and behind
+			// RequireMFA: a half-signed-in session finishes signing in first.
+			r.Post("/reauth", s.handleReauth)
+			// Sign out everywhere: ends every session of this account,
+			// this one included, and leaves API keys alone. No step-up: a
+			// session that cannot prove itself must still be able to leave.
+			r.Post("/sessions/revoke", s.handleRevokeMySessions)
 		})
+	})
+
+	// Self-service API keys (#450). Refused to machine credentials, as the
+	// routes above are and for a stronger reason: a key that could mint keys
+	// outlives its own revocation. RequireMFA because a half-signed-in session
+	// must not be able to mint a long-lived credential. A requester cannot
+	// create a key, but may list and revoke any that is left to them (a key
+	// made before the owner's role became requester, or by an administrator
+	// for them): listing and revoking only ever remove access. Whether staff
+	// may create is decided by the setting inside the handler.
+	r.Group(func(r chi.Router) {
+		r.Use(authmw.DenyMachineCredentials)
+		r.Use(authmw.RequireMFA)
+		r.Get("/api-keys", s.handleListMyAPIKeys)
+		r.Delete("/api-keys/{id}", s.handleDeleteMyAPIKey)
+		// Connected apps: the person's own MCP connections. Session only for
+		// the reason the keys above are: an integration that could end connections
+		// could end the one it is running as. Not behind the switch: disconnecting
+		// works while connections are off.
+		r.Get("/connections", s.handleListMyConnections)
+		r.Delete("/connections", s.handleDeleteMyConnections)
+		r.Delete("/connections/{id}", s.handleDeleteMyConnection)
+		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff)).Get("/api-keys/scopes", s.handleListMyAPIKeyScopes)
+		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff), authmw.RequireRecentAuth(time.Now)).
+			Post("/api-keys", s.handleCreateMyAPIKey)
 	})
 
 	// Reading your own identity is left to machine credentials: an integration
@@ -343,6 +618,9 @@ func (s *Server) meRouter() *chi.Mux {
 	// nothing it could not already infer.
 	r.Group(func(r chi.Router) {
 		r.Use(authmw.RequireMFA)
+		// No BuildViewer: nothing here reads a viewer (meView keeps levelsOf), and
+		// the SPA calls this on every load, so an install would cost a settings
+		// read for nothing.
 		r.Get("/", s.handleGetMe)
 	})
 
@@ -352,31 +630,72 @@ func (s *Server) meRouter() *chi.Mux {
 // guestRouter is the whole surface a per-ticket token reaches.
 //
 // Mounted at /api/v1/guest, outside ticketRouter. Submission and re-request are
-// public and throttled; the other two require a token, which the middleware
+// public and throttled; the token routes require a token, which the middleware
 // resolves to exactly one ticket. There is no id parameter anywhere below, so
 // there is nothing for a guest to change in order to reach a different ticket.
+// All routes, public and token-based, are gated on guest_submission_enabled: when
+// off, the instance answers 404 to all guest routes rather than advertising
+// routes it will not serve, suspending existing links until the setting is on again (#424).
 func (s *Server) guestRouter() *chi.Mux {
 	r := chi.NewRouter()
+
+	// The door is fixed for the whole group, first: whatever credential header a
+	// request carries, nothing here acts as that credential.
+	r.Use(authmw.WithProvenanceVia(audit.ViaGuest))
 
 	// Public, gated on the instance setting inside the handler so that an
 	// instance with guest submission off answers 404 rather than advertising a
 	// route it will not serve.
 	r.Post("/tickets", s.handleGuestCreateTicket)
+	// The one public route that builds a viewer: the guest form's. Whatever
+	// credential the request carries, it is answered as the guest form. The
+	// handler builds it itself, after the 404 and the throttle.
+	r.Get("/fields", s.handleGuestFields)
 	r.Post("/resend", s.handleGuestResend)
 
+	// Reading accepts a closed ticket: closing stops rotating the link, it
+	// does not revoke it, so the last link sent reads the archive until it
+	// expires (#349).
 	r.Group(func(r chi.Router) {
-		r.Use(authmw.GuestAuth(s.resolveGuestToken))
+		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
 		r.Get("/ticket", s.handleGuestGetTicket)
+	})
+	// The one write that accepts a closed ticket (#349): a guest's follow-up. It
+	// resolves for a READ and requires Closed itself (handleGuestFollowUp), so
+	// it sits apart from the group below, whose rule is the opposite.
+	r.Group(func(r chi.Router) {
+		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
+		r.Post("/follow-up", s.handleGuestFollowUp)
+	})
+	// Every route that changes something resolves through the WRITE lookup,
+	// which refuses a closed ticket with the same 404 as a link that never
+	// existed. Grouped by middleware, like the tickets subtree, so a write
+	// route added here cannot forget it: the rule is "a route in this group
+	// writes", not a check each handler remembers (#349).
+	r.Group(func(r chi.Router) {
+		r.Use(authmw.GuestAuth(s.resolveGuestTokenForWrite, s.guestLevels))
 		r.Post("/replies", s.handleGuestAddReply)
+		r.Post("/attachments", s.handleGuestUploadAttachment)
 	})
 	return r
 }
 
 // resolveGuestToken hashes and looks up a raw token, returning the id of the
-// one ticket it names. Every failure is the same error; the middleware turns
-// all of them into the same 404.
+// one ticket it names, closed or not: for READ routes. Every failure is the
+// same error; the middleware turns all of them into the same 404.
 func (s *Server) resolveGuestToken(ctx context.Context, raw string) (string, error) {
 	t, err := s.tickets.TicketForGuestToken(ctx, raw)
+	if err != nil {
+		return "", err
+	}
+	return t.ID.String(), nil
+}
+
+// resolveGuestTokenForWrite is resolveGuestToken for the routes that change
+// something. A closed ticket fails here with the same error as a bad token, so
+// the refusal is the generic 404 and does not reveal that the ticket exists.
+func (s *Server) resolveGuestTokenForWrite(ctx context.Context, raw string) (string, error) {
+	t, err := s.tickets.TicketForGuestWrite(ctx, raw)
 	if err != nil {
 		return "", err
 	}

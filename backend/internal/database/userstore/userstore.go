@@ -6,22 +6,107 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Store implements user.Store.
-type Store struct{ q *dbgen.Queries }
+type Store struct {
+	q  *dbgen.Queries
+	db *sql.DB // nil: SetSessionMFA runs on q as it is; see database.InTx
+
+	// retryPause replaces the wait between lifecycleWrite attempts. Nil in
+	// production, which waits a jittered 10-50 ms; a test sets it to hold the
+	// next attempt until the transaction that killed the last one has
+	// finished, because a fixed delay cannot promise that on a loaded runner.
+	retryPause func(ctx context.Context) error
+}
 
 // New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store { return &Store{q: q} }
 
+// NewWithDB is New with db for SetSessionMFA to begin its transaction on.
+// Production uses it; the integration harness uses New, and see database.InTx
+// for what that does not exercise.
+func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
+
 func (s *Store) Create(ctx context.Context, u user.User) error {
-	return s.q.CreateUser(ctx, dbgen.CreateUserParams{
+	return create(ctx, s.q, u)
+}
+
+// CreateReleasingDeleted frees the address and creates the account in one
+// transaction, so a create that fails puts the old row back as it was. When
+// two callers want the same deleted address, the second one's release waits
+// for the first to commit, then matches nothing (the row's address has
+// changed), and its insert meets the first one's account: a unique violation
+// (or user.ErrEmailTaken, from the check for a live holder in another case)
+// for the caller to report as "taken", not a fault.
+func (s *Store) CreateReleasingDeleted(ctx context.Context, u user.User, samlCreatedOnly bool) ([]uuid.UUID, error) {
+	var released []uuid.UUID
+	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		ids, err := q.ReleaseDeletedUserEmail(ctx, dbgen.ReleaseDeletedUserEmailParams{
+			Email: u.Email, SamlCreatedOnly: samlCreatedOnly,
+		})
+		if err != nil {
+			return fmt.Errorf("releasing deleted address: %w", err)
+		}
+		released = ids // none: nothing deleted held it; the checks below say whether anything else does
+		// The unique index refuses an exact match only. A legacy row stored
+		// with other capitals is still a live holder of this address.
+		held, err := q.LiveUserHoldsEmail(ctx, u.Email)
+		if err != nil {
+			return fmt.Errorf("checking address: %w", err)
+		}
+		if held {
+			return user.ErrEmailTaken
+		}
+		return create(ctx, q, u)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return released, nil
+}
+
+// GetByEmailAnyState: see the GetUserByEmailAnyState query.
+func (s *Store) GetByEmailAnyState(ctx context.Context, email string) (user.User, error) {
+	row, err := s.q.GetUserByEmailAnyState(ctx, email)
+	if err != nil {
+		return user.User{}, wrapNotFound(err, "user by email", email)
+	}
+	return fromRow(row), nil
+}
+
+// RelinkSAMLSubject: see the RelinkSAMLSubject query.
+func (s *Store) RelinkSAMLSubject(ctx context.Context, id uuid.UUID, subject, displayName string) (user.User, bool, error) {
+	row, err := s.q.RelinkSAMLSubject(ctx, dbgen.RelinkSAMLSubjectParams{
+		ID: id, SamlSubject: subject,
+		DisplayName: sql.NullString{String: displayName, Valid: displayName != ""},
+	})
+	switch {
+	case err == nil:
+		return fromRow(row), true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return user.User{}, false, nil
+	}
+	return user.User{}, false, fmt.Errorf("relinking SAML subject: %w", err)
+}
+
+func create(ctx context.Context, q *dbgen.Queries, u user.User) error {
+	return q.CreateUser(ctx, dbgen.CreateUserParams{
 		ID:           u.ID,
 		Email:        u.Email,
 		DisplayName:  u.DisplayName,
@@ -44,12 +129,35 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (user.User, error) {
 	return fromRow(row), nil
 }
 
+func (s *Store) GetByIDs(ctx context.Context, ids []uuid.UUID) ([]user.User, error) {
+	rows, err := s.q.GetUsersByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("getting users by id: %w", err)
+	}
+	out := make([]user.User, len(rows))
+	for i, r := range rows {
+		out[i] = fromRow(r)
+	}
+	return out, nil
+}
+
 func (s *Store) GetByEmail(ctx context.Context, email string) (user.User, error) {
 	row, err := s.q.GetUserByEmail(ctx, email)
 	if err != nil {
 		return user.User{}, wrapNotFound(err, "user by email", email)
 	}
 	return fromRow(row), nil
+}
+
+// ServiceAccountName returns the display name (the OAuth client's name) of the
+// service account with this address, or ErrNotFound. GetByEmail never finds one;
+// this exists so go-help-desk unlock can refuse it by name (#497).
+func (s *Store) ServiceAccountName(ctx context.Context, email string) (string, error) {
+	name, err := s.q.GetServiceAccountNameByEmail(ctx, email)
+	if err != nil {
+		return "", wrapNotFound(err, "service account by email", email)
+	}
+	return name, nil
 }
 
 func (s *Store) GetBySAMLSubject(ctx context.Context, subject string) (user.User, error) {
@@ -72,7 +180,7 @@ func (s *Store) GetByOIDCSubject(ctx context.Context, subject string) (user.User
 }
 
 func (s *Store) Update(ctx context.Context, u user.User) error {
-	return s.q.UpdateUser(ctx, dbgen.UpdateUserParams{
+	err := s.q.UpdateUser(ctx, dbgen.UpdateUserParams{
 		ID:           u.ID,
 		Email:        u.Email,
 		DisplayName:  u.DisplayName,
@@ -84,6 +192,18 @@ func (s *Store) Update(ctx context.Context, u user.User) error {
 		OidcSubject:  u.OIDCSubject,
 		UpdatedAt:    time.Now(),
 	})
+	return inertViolation(err)
+}
+
+// inertViolation turns the database's refusal to give a service account a way
+// to sign in (users_service_account_inert) into user.ErrServiceAccount, so a
+// caller can answer it. Any other error, and nil, come back unchanged.
+func inertViolation(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23514" && pgErr.ConstraintName == "users_service_account_inert" {
+		return user.ErrServiceAccount
+	}
+	return err
 }
 
 func (s *Store) GetByIDAdmin(ctx context.Context, id uuid.UUID) (user.User, error) {
@@ -110,8 +230,110 @@ func (s *Store) Enable(ctx context.Context, id uuid.UUID) error {
 	return s.q.EnableUser(ctx, id)
 }
 
+// ClearMFA clears the TOTP columns only.
+//
+// Deprecated: nothing in the server calls it any more. Both reset paths need
+// the passkeys gone and the sessions ended in the same breath, which is
+// ClearFactors; clearing one factor of two is how "Reset MFA" left a
+// passkey-only account locked out (#307). Kept, not deleted, so this change
+// breaks nothing; remove it in a separate commit.
 func (s *Store) ClearMFA(ctx context.Context, id uuid.UUID) error {
-	return s.q.ClearMFA(ctx, id)
+	applied, _, err := s.lifecycleWrite(ctx, id, nil, user.ConnReasonMFAReset,
+		func(q *dbgen.Queries) (int64, int64, error) {
+			row, err := q.ClearMFA(ctx, id)
+			return 0, row.ConnectionsRevoked, err
+		}, nil, s.sweepConnections(ctx, id))
+	if err != nil {
+		return fmt.Errorf("clearing MFA for user %s: %w", id, err)
+	}
+	if !applied {
+		return fmt.Errorf("%w: user %s", ErrNotFound, id)
+	}
+	return nil
+}
+
+// ClearFactors removes the account's authenticator and every passkey and ends
+// every session it holds, in one statement, and reports how many passkeys were
+// removed. See the ClearFactors query for why it is one statement.
+//
+// It ends the account's MCP connections too: in that statement, with a
+// sweep and the connections_revoked audit entry in the same transaction. actorID
+// is who asked (nil for the server console), reason is what the entry says
+// (user.ConnReasonMFAReset, or user.ConnReasonUnlocked for the unlock command).
+func (s *Store) ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string) (int, error) {
+	var passkeys int
+	applied, _, err := s.lifecycleWrite(ctx, id, actorID, reason,
+		func(q *dbgen.Queries) (int64, int64, error) {
+			row, err := q.ClearFactors(ctx, id)
+			if err == nil && row.UsersCleared == 0 {
+				err = sql.ErrNoRows
+			}
+			passkeys = int(row.PasskeysRemoved)
+			return 0, row.ConnectionsRevoked, err
+		}, nil, s.sweepConnections(ctx, id))
+	if err != nil {
+		return 0, fmt.Errorf("clearing factors for user %s: %w", id, err)
+	}
+	if !applied {
+		return 0, fmt.Errorf("%w: user %s", ErrNotFound, id)
+	}
+	return passkeys, nil
+}
+
+// RemovePasskey removes one of the user's credentials and ends their sessions
+// (all but keepSessionID), in one statement. See the RemoveUserPasskey query.
+//
+// endConnections is an administrator removing another person's key: then it
+// is lifecycleWrite's transaction, taking the account's row first (ordering it
+// with an approval, since this statement does not update the row), with the
+// connection sweep and the connections_revoked entry naming actorID. A key that
+// is not the user's removes nothing and ends nothing. The owner's own removal
+// passes false and is the one statement as it always was.
+func (s *Store) RemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string, endConnections bool, actorID *uuid.UUID) error {
+	if !endConnections {
+		row, err := s.q.RemoveUserPasskey(ctx, dbgen.RemoveUserPasskeyParams{ID: passkeyID, UserID: userID, KeepSession: keepSessionID})
+		if err != nil {
+			return fmt.Errorf("removing passkey %s of user %s: %w", passkeyID, userID, err)
+		}
+		if row.PasskeysRemoved == 0 {
+			return webauthn.ErrNotFound
+		}
+		return nil
+	}
+	applied, _, err := s.lifecycleWrite(ctx, userID, actorID, user.ConnReasonPasskeyRemoved,
+		func(q *dbgen.Queries) (int64, int64, error) {
+			if err := q.LockUserForConnectionEnd(ctx, userID); err != nil {
+				return 0, 0, fmt.Errorf("locking the account: %w", err)
+			}
+			row, err := q.RemoveUserPasskey(ctx, dbgen.RemoveUserPasskeyParams{
+				ID: passkeyID, UserID: userID, KeepSession: keepSessionID, EndConnections: true,
+			})
+			if err == nil && row.PasskeysRemoved == 0 {
+				err = sql.ErrNoRows // not this user's key: nothing changed
+			}
+			return 0, row.ConnectionsRevoked, err
+		}, nil, s.sweepConnections(ctx, userID))
+	if err != nil {
+		return fmt.Errorf("removing passkey %s of user %s: %w", passkeyID, userID, err)
+	}
+	if !applied {
+		return webauthn.ErrNotFound
+	}
+	return nil
+}
+
+// ClaimMFAAttempt takes one attempt off the account's TOTP budget before the
+// code is checked, and reports the count and the lock afterwards.
+func (s *Store) ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (int, *time.Time, error) {
+	row, err := s.q.ClaimMFAAttempt(ctx, dbgen.ClaimMFAAttemptParams{
+		ID:          id,
+		MaxAttempts: int32(maxAttempts),
+		LockSeconds: int32(lockFor / time.Second),
+	})
+	if err != nil {
+		return 0, nil, fmt.Errorf("claiming MFA attempt: %w", err)
+	}
+	return int(row.MfaFailedAttempts), database.TimePtr(row.MfaLockedUntil), nil
 }
 
 // RecordMFAFailure counts a failed TOTP attempt and locks the account once the
@@ -141,14 +363,39 @@ func (s *Store) GetMFALock(ctx context.Context, id uuid.UUID) (int, *time.Time, 
 	return int(row.MfaFailedAttempts), database.TimePtr(row.MfaLockedUntil), nil
 }
 
-func (s *Store) AdminSetPassword(ctx context.Context, id uuid.UUID, hash string) error {
-	return s.q.AdminSetPassword(ctx, dbgen.AdminSetPasswordParams{ID: id, PasswordHash: hash})
+// AdminSetPassword stores hash as the account's password and ends its MCP
+// connections in the same statement, with a sweep and the
+// connections_revoked audit entry in the same transaction. actorID is who asked.
+//
+// revokeKeys ("also revoke API keys") deletes every key the account owns in
+// that transaction too, after the statement holds the account's row, with the
+// api_keys_revoked entry: a key insert that was waiting on the row (its owner
+// read FOR SHARE) committed before this delete's snapshot and goes with the
+// rest. It used to be a separate step after the reset, which a failure could
+// skip and a key minted in between could survive.
+func (s *Store) AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID, revokeKeys bool) error {
+	var sweepKeys func(q *dbgen.Queries) (int64, error)
+	if revokeKeys {
+		sweepKeys = func(q *dbgen.Queries) (int64, error) { return q.DeleteAllAPIKeysForUser(ctx, id) }
+	}
+	applied, _, err := s.lifecycleWrite(ctx, id, actorID, user.ConnReasonPasswordReset,
+		func(q *dbgen.Queries) (int64, int64, error) {
+			row, err := q.AdminSetPassword(ctx, dbgen.AdminSetPasswordParams{ID: id, PasswordHash: hash})
+			return 0, row.ConnectionsRevoked, err
+		}, sweepKeys, s.sweepConnections(ctx, id))
+	if err != nil {
+		return fmt.Errorf("setting password for user %s: %w", id, inertViolation(err))
+	}
+	if !applied {
+		return fmt.Errorf("%w: user %s", ErrNotFound, id)
+	}
+	return nil
 }
 
 func (s *Store) List(ctx context.Context, limit, offset int) ([]user.User, error) {
 	rows, err := s.q.ListUsers(ctx, dbgen.ListUsersParams{
-		Limit:  int32(limit),
-		Offset: int32(offset),
+		Limit:  pageInt32(limit),
+		Offset: pageInt32(offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listing users: %w", err)
@@ -160,13 +407,44 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]user.User, error
 	return out, nil
 }
 
-func (s *Store) ListAdmin(ctx context.Context, limit, offset int) ([]user.User, error) {
-	rows, err := s.q.ListUsersAdmin(ctx, dbgen.ListUsersAdminParams{
-		Limit:  int32(limit),
-		Offset: int32(offset),
+// likeEscaper makes %, _ and the escape character itself match literally in
+// an ILIKE pattern, so searching for "50%" finds "50%" rather than everyone.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func (s *Store) SearchAdmin(ctx context.Context, role, q string, serviceAccount *bool, limit, offset int) ([]user.User, int64, error) {
+	pattern := likeEscaper.Replace(q)
+	svc := sql.NullBool{}
+	if serviceAccount != nil {
+		svc = sql.NullBool{Bool: *serviceAccount, Valid: true}
+	}
+	rows, err := s.q.SearchUsersAdmin(ctx, dbgen.SearchUsersAdminParams{
+		Role:           role,
+		ServiceAccount: svc,
+		Q:              pattern,
+		PageLimit:      pageInt32(limit),
+		PageOffset:     pageInt32(offset),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("listing users (admin): %w", err)
+		return nil, 0, fmt.Errorf("searching users (admin): %w", err)
+	}
+	total, err := s.q.CountSearchUsersAdmin(ctx, dbgen.CountSearchUsersAdminParams{Role: role, Q: pattern, ServiceAccount: svc})
+	if err != nil {
+		return nil, 0, fmt.Errorf("counting users (admin): %w", err)
+	}
+	out := make([]user.User, len(rows))
+	for i, r := range rows {
+		out[i] = fromRow(r)
+	}
+	return out, total, nil
+}
+
+// LookupRequesters is the requester picker's search: up to ten accounts a
+// ticket can be filed for (not disabled, deleted or a service identity) whose
+// name or address contains q, by display name. One query.
+func (s *Store) LookupRequesters(ctx context.Context, q string) ([]user.User, error) {
+	rows, err := s.q.LookupRequesters(ctx, likeEscaper.Replace(q))
+	if err != nil {
+		return nil, fmt.Errorf("looking up requesters: %w", err)
 	}
 	out := make([]user.User, len(rows))
 	for i, r := range rows {
@@ -175,26 +453,517 @@ func (s *Store) ListAdmin(ctx context.Context, limit, offset int) ([]user.User, 
 	return out, nil
 }
 
+// LookupRequesterByID is LookupRequesters for one id: user.ErrNotFound for an
+// account that does not exist and for one the search would not have found.
+func (s *Store) LookupRequesterByID(ctx context.Context, id uuid.UUID) (user.User, error) {
+	row, err := s.q.LookupRequesterByID(ctx, id)
+	if err != nil {
+		return user.User{}, wrapNotFound(err, "requester", id.String())
+	}
+	return fromRow(row), nil
+}
+
+// LookupRequesterByEmail is LookupRequesterByID for a typed address, compared
+// ignoring case.
+func (s *Store) LookupRequesterByEmail(ctx context.Context, email string) (user.User, error) {
+	row, err := s.q.LookupRequesterByEmail(ctx, email)
+	if err != nil {
+		return user.User{}, wrapNotFound(err, "requester by email", email)
+	}
+	return fromRow(row), nil
+}
+
 func (s *Store) Count(ctx context.Context) (int64, error) {
 	return s.q.CountUsers(ctx)
 }
 
+// DisableUnlessLastAdmin, SoftDeleteUnlessLastAdmin and SetRoleUnlessLastAdmin
+// each do their check and their write in one statement, so two of them racing
+// cannot both decide they are allowed. Each reports whether it applied, and how
+// many API keys it deleted (C-03: a key outlives nothing its owner lost).
+// keepScopes is the ceiling of the NEW role: a key holding a scope outside it
+// goes, and with an empty list every key goes. actorID is who asked, for the
+// audit entry the store writes in the same transaction; nil for no signed-in
+// person.
+//
+// The deletion is the CTE in the statement plus a second DELETE in the same
+// transaction (see lifecycleWrite), and the entry is written in that transaction
+// too: it is all one change or none.
+func (s *Store) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonDisabled,
+		func(q *dbgen.Queries) (int64, int64, error) {
+			row, err := q.DisableUserUnlessLastAdmin(ctx, id)
+			return row.KeysRevoked, row.ConnectionsRevoked, err
+		},
+		func(q *dbgen.Queries) (int64, error) { return q.DeleteAllAPIKeysForUser(ctx, id) },
+		s.sweepConnections(ctx, id))
+}
+
+func (s *Store) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonDeleted,
+		func(q *dbgen.Queries) (int64, int64, error) {
+			row, err := q.SoftDeleteUserUnlessLastAdmin(ctx, id)
+			return row.KeysRevoked, row.ConnectionsRevoked, err
+		},
+		func(q *dbgen.Queries) (int64, error) { return q.DeleteAllAPIKeysForUser(ctx, id) },
+		s.sweepConnections(ctx, id))
+}
+
+func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (bool, int64, error) {
+	if keepScopes == nil {
+		// A NULL array makes cardinality() NULL, which is neither "empty" nor
+		// "not empty": the statement would delete nothing for a requester.
+		keepScopes = []string{}
+	}
+	// The role the account already holds changes nothing: the statement says so
+	// (role_changed), and then nothing of the connections is swept either.
+	var changed bool
+	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonRoleChange,
+		func(q *dbgen.Queries) (int64, int64, error) {
+			row, err := q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{
+				ID: id, Role: role, KeepScopes: keepScopes,
+			})
+			changed = row.RoleChanged
+			return row.KeysRevoked, row.ConnectionsRevoked, err
+		},
+		func(q *dbgen.Queries) (int64, error) {
+			return q.RevokeAPIKeysOutsideScopes(ctx, dbgen.RevokeAPIKeysOutsideScopesParams{
+				UserID: id, KeepScopes: keepScopes,
+			})
+		},
+		func(q *dbgen.Queries) (int64, error) {
+			if !changed {
+				return 0, nil
+			}
+			return q.DeleteUserConnections(ctx, id)
+		})
+}
+
+// sweepConnections is lifecycleWrite's step 3 for id's account.
+func (s *Store) sweepConnections(ctx context.Context, id uuid.UUID) func(q *dbgen.Queries) (int64, error) {
+	return func(q *dbgen.Queries) (int64, error) { return q.DeleteUserConnections(ctx, id) }
+}
+
+// lifecycleWrite runs one account change that ends what the account holds: its
+// API keys (the three statements above) and its MCP connections (those and the
+// recovery statements: password reset, MFA reset, unlock, the owner's own
+// password change, an administrator removing a passkey). Every one of them
+// reads its answer here, and every one ends the account's sessions in its own
+// statement, so an approval that queued behind it on the account's row finds
+// its session gone.
+//
+// It retries on a deadlock, for the same reason txrunner.InTx does, and this
+// is the side that needs it more. Each of these statements locks every
+// administrator row before touching the target; an assignment running at the
+// same time share-locks the assignee first and then writes an audit row whose
+// actor may be an administrator. When those two orders cross, Postgres kills
+// whichever transaction has waited longest — and that is this one, because it
+// starts by locking the whole administrator set and waits there. Without a
+// retry the assignment commits and the administrator gets "an internal error
+// occurred" for a disable that did nothing. A token spend on one of the
+// account's connections does not close a cycle with these (it takes the
+// connection's row and then its token or request rows, never the account's;
+// TestLifecycle_ConcurrentWithATokenSpend shows the end state, not a retry):
+// the retry is not what covers it.
+//
+// The attempts, the pause and which errors count (a deadlock or a
+// serialization failure) are dbretry's, shared with txrunner.InTx. One attempt
+// was not enough (#508): on a loaded CI runner the retry arrived before the
+// other transaction woke and was killed again, reproduced by delaying that
+// wake-up by under a second.
+//
+// One attempt is one transaction, and four steps in it:
+//
+//  1. first, the statement. It applied (a row came back) or it did not: "no
+//     row" is not an error, it is database/sql's ErrNoRows, and the
+//     transaction ends there having written nothing, so a refusal deleted
+//     nothing and wrote no entry.
+//  2. sweepKeys (nil when the statement holds no keys), a DELETE of the same
+//     keys with a snapshot of its own. The statement's CTE cannot see a key
+//     whose create was in flight when the statement began (see
+//     DisableUserUnlessLastAdmin); this one starts after the statement has the
+//     account's row, so after that create has committed.
+//  3. sweepConnections (always DeleteUserConnections), the same for the MCP
+//     connections: one approved while the statement waited for the row.
+//  4. the api_keys_revoked and connections_revoked audit entries, when the
+//     steps deleted anything, inserted here and not afterwards: an entry
+//     committed apart from the change it describes is not an audit trail. If
+//     one cannot be written the whole change is undone and the caller is told it
+//     failed, with the account, its keys and its connections as they were.
+//
+// reason is what both entries say. Safe to repeat: a transaction Postgres killed
+// for a deadlock changed nothing, and the retry starts it afresh. Without a
+// database handle (the integration harness, which runs everything in one
+// rolled-back transaction) the steps run on the Queries as they are, in the
+// caller's transaction.
+//
+// It returns whether the statement applied and how many keys it deleted.
+func (s *Store) lifecycleWrite(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string,
+	first func(q *dbgen.Queries) (keys, connections int64, err error),
+	sweepKeys, sweepConnections func(q *dbgen.Queries) (int64, error)) (bool, int64, error) {
+	var revoked int64
+	err := dbretry.Do(ctx, s.retryPause, func() error {
+		revoked = 0
+		return database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+			keys, conns, err := first(q)
+			if err != nil {
+				return err
+			}
+			if sweepKeys != nil {
+				m, err := sweepKeys(q)
+				if err != nil {
+					return fmt.Errorf("deleting the keys the statement could not see: %w", err)
+				}
+				keys += m
+			}
+			m, err := sweepConnections(q)
+			if err != nil {
+				return fmt.Errorf("deleting the connections the statement could not see: %w", err)
+			}
+			conns += m
+			if keys > 0 {
+				if err := auditstore.New(q).Create(ctx, audit.Entry{
+					ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
+					Action: "api_keys_revoked",
+					After:  map[string]any{"keys_revoked": keys, "key_revocation_reason": reason},
+				}); err != nil {
+					return fmt.Errorf("writing the key revocation entry: %w", err)
+				}
+			}
+			if conns > 0 {
+				if err := auditstore.New(q).Create(ctx, connection.UserRevokedEntry(time.Now(), actorID, id, conns, reason)); err != nil {
+					return fmt.Errorf("writing the connection revocation entry: %w", err)
+				}
+			}
+			revoked = keys // read only after a nil error: a killed attempt changed nothing
+			return nil
+		})
+	})
+	switch {
+	case err == nil:
+		return true, revoked, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, 0, nil
+	}
+	return false, 0, fmt.Errorf("account change: %w", inertViolation(err))
+}
+
+// CountOtherActiveAdmins counts the administrators this instance would still
+// have if the given user stopped being one.
+func (s *Store) CountOtherActiveAdmins(ctx context.Context, excluding uuid.UUID) (int64, error) {
+	return s.q.CountOtherActiveAdmins(ctx, excluding)
+}
+
+// ListActiveAdmins returns every administrator who is neither disabled nor
+// soft-deleted.
+func (s *Store) ListActiveAdmins(ctx context.Context) ([]user.User, error) {
+	rows, err := s.q.ListActiveAdmins(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing active admins: %w", err)
+	}
+	out := make([]user.User, len(rows))
+	for i, r := range rows {
+		out[i] = fromRow(r)
+	}
+	return out, nil
+}
+
+// EmailIsTaken reports whether any row holds this address, deleted rows
+// included — which is what the unique constraint covers.
+func (s *Store) EmailIsTaken(ctx context.Context, email string) (bool, error) {
+	taken, err := s.q.EmailIsTaken(ctx, email)
+	if err != nil {
+		return false, fmt.Errorf("checking address: %w", err)
+	}
+	return taken, nil
+}
+
+// SetPasswordHash, SetMFA and SyncFederated each write the one thing they
+// name, so a slow caller cannot write a stale copy of everything else back.
+//
+// disconnectApps is the owner's "Also disconnect connected apps" box: when
+// true the account's MCP connections go in the same statement, with the
+// connections_revoked entry in the same transaction (the owner is the actor);
+// when false nothing of them is touched.
+func (s *Store) SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, from user.PasswordProof, disconnectApps bool) (int64, error) {
+	sweep := s.sweepConnections(ctx, id)
+	if !disconnectApps {
+		sweep = func(*dbgen.Queries) (int64, error) { return 0, nil } // the box was not ticked: leave them
+	}
+	var epoch int64
+	applied, _, err := s.lifecycleWrite(ctx, id, &id, user.ConnReasonOwnerPassword,
+		func(q *dbgen.Queries) (int64, int64, error) {
+			row, err := q.SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{
+				ID: id, PasswordHash: hash, DisconnectApps: disconnectApps,
+				VerifiedHash: from.VerifiedHash, SessionEpoch: from.SessionEpoch,
+			})
+			epoch = row.SessionEpoch
+			return 0, row.ConnectionsRevoked, err
+		}, nil, sweep)
+	if err != nil {
+		return 0, fmt.Errorf("setting password: %w", inertViolation(err))
+	}
+	if applied {
+		return epoch, nil
+	}
+	// No row: say which of the three it was. Only the answer depends on this
+	// read; the statement's own WHERE is what refused.
+	u, err := s.GetByID(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if u.PasswordHash != from.VerifiedHash {
+		return 0, user.ErrCurrentPasswordChanged
+	}
+	return 0, user.ErrSessionStale
+}
+
+// RehashPassword swaps oldHash for newHash only while oldHash is still stored,
+// and reports whether it did. See the RehashUserPassword query.
+func (s *Store) RehashPassword(ctx context.Context, id uuid.UUID, oldHash, newHash string) (bool, error) {
+	n, err := s.q.RehashUserPassword(ctx, dbgen.RehashUserPasswordParams{ID: id, PasswordHash: oldHash, PasswordHash_2: newHash})
+	if err != nil {
+		return false, fmt.Errorf("rehashing password: %w", err)
+	}
+	return n == 1, nil
+}
+
+// CountBelowCost: see the CountUsersWithOldPasswordHash query.
+func (s *Store) CountBelowCost(ctx context.Context, cost int) (int, error) {
+	n, err := s.q.CountUsersWithOldPasswordHash(ctx, int32(cost))
+	if err != nil {
+		return 0, fmt.Errorf("counting old password hashes: %w", err)
+	}
+	return int(n), nil
+}
+
+func (s *Store) SetMFA(ctx context.Context, id uuid.UUID, secret string, enabled bool) error {
+	if err := s.q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: secret, MfaEnabled: enabled}); err != nil {
+		return fmt.Errorf("setting MFA: %w", inertViolation(err))
+	}
+	return nil
+}
+
+// SetSessionMFA writes secret as the account's TOTP for a session of the
+// security epoch given, once it has the user row (#617), and only while the
+// account still has that epoch: user.ErrSessionStale, nothing written, when a
+// recovery moved it or the account is gone.
+//
+// replace is a session that proved a factor: it may replace a TOTP. Otherwise
+// the secret is adopted only if the account holds no second factor, a TOTP
+// enrolment or a passkey; the passkey half of that question is asked here, in
+// a statement after the lock, and the TOTP half is the write's own WHERE
+// (#338). It reports whether the secret was written.
+func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, epoch int64, replace bool) (bool, error) {
+	var adopted bool
+	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		current, err := database.LockForFactorWrite(ctx, q, id, epoch)
+		if err != nil {
+			return err
+		}
+		if !current {
+			return user.ErrSessionStale
+		}
+		if replace {
+			adopted = true
+			return q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: secret, MfaEnabled: true})
+		}
+		passkeys, err := q.CountWebAuthnCredentialsForUser(ctx, id)
+		if err != nil {
+			return err
+		}
+		if passkeys > 0 {
+			return nil
+		}
+		n, err := q.SetFirstUserMFA(ctx, dbgen.SetFirstUserMFAParams{ID: id, MfaSecret: secret})
+		adopted = n == 1
+		return err
+	})
+	if errors.Is(err, user.ErrSessionStale) {
+		return false, err
+	}
+	if err != nil {
+		return false, fmt.Errorf("setting MFA: %w", inertViolation(err))
+	}
+	return adopted, nil
+}
+
+func (s *Store) SyncFederated(ctx context.Context, id uuid.UUID, email, displayName string) error {
+	err := s.q.SyncFederatedUser(ctx, dbgen.SyncFederatedUserParams{
+		ID: id, Email: email, DisplayName: displayName,
+	})
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return user.ErrEmailTaken
+		}
+		return fmt.Errorf("syncing federated user: %w", err)
+	}
+	return nil
+}
+
+// AdoptOIDCSubject binds an OIDC subject to an existing account. An empty
+// displayName leaves the stored name alone — an identity provider that stops
+// releasing the attribute must not blank it.
+func (s *Store) AdoptOIDCSubject(ctx context.Context, id uuid.UUID, subject, displayName string) (bool, error) {
+	name := sql.NullString{String: displayName, Valid: displayName != ""}
+	_, err := s.q.AdoptUserByOIDCSubject(ctx, dbgen.AdoptUserByOIDCSubjectParams{
+		ID: id, OidcSubject: subject, DisplayName: name,
+	})
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		// The row no longer meets the adoption rules. Refused, not broken.
+		return false, nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		// Another account already carries this subject. Same shape as the
+		// address collision: tell the caller which rule it hit.
+		return false, user.ErrAccountLinkRefused
+	}
+	return false, fmt.Errorf("adopting OIDC subject: %w", err)
+}
+
+// EnableMFAIfStillEnrolled turns the flag on without carrying a copy of the
+// secret, and reports whether a secret was still there to enable.
+func (s *Store) EnableMFAIfStillEnrolled(ctx context.Context, id uuid.UUID) (bool, error) {
+	_, err := s.q.EnableMFAIfStillEnrolled(ctx, id)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		// No secret on the row any more. Refused, not broken.
+		return false, nil
+	}
+	return false, fmt.Errorf("enabling MFA: %w", err)
+}
+
+// nullBool is NULL for an unset switch, which the statement reads as "leave it".
+func nullBool(b *bool) sql.NullBool {
+	if b == nil {
+		return sql.NullBool{}
+	}
+	return sql.NullBool{Bool: *b, Valid: true}
+}
+
+// SetEmailPreferences writes only the switches the patch names.
+func (s *Store) SetEmailPreferences(ctx context.Context, id uuid.UUID, p user.EmailPreferencesPatch) error {
+	if err := s.q.SetUserEmailPreferences(ctx, dbgen.SetUserEmailPreferencesParams{
+		ID: id, Assigned: nullBool(p.Assigned), Activity: nullBool(p.Activity), Grp: nullBool(p.Group),
+		Sla: nullBool(p.SLA),
+	}); err != nil {
+		return fmt.Errorf("setting email preferences: %w", err)
+	}
+	return nil
+}
+
+// SetTheme writes only the person's appearance choice (#709). It leaves
+// updated_at alone: the account did not change.
+func (s *Store) SetTheme(ctx context.Context, id uuid.UUID, t user.Theme) error {
+	n, err := s.q.SetUserTheme(ctx, dbgen.SetUserThemeParams{ID: id, Theme: string(t)})
+	if err != nil {
+		return fmt.Errorf("setting theme: %w", err)
+	}
+	// The statement skips deleted accounts, so no row means the account is
+	// gone or never existed, not that the write succeeded.
+	if n == 0 {
+		return fmt.Errorf("%w: user %s", ErrNotFound, id)
+	}
+	return nil
+}
+
+// UpdateProfile writes only the address and the name.
+func (s *Store) UpdateProfile(ctx context.Context, id uuid.UUID, email, displayName string) error {
+	n, err := s.q.UpdateUserProfile(ctx, dbgen.UpdateUserProfileParams{
+		ID: id, Email: email, DisplayName: displayName,
+	})
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return user.ErrEmailTaken
+		}
+		return fmt.Errorf("updating profile: %w", err)
+	}
+	// The statement skips deleted accounts, so no row means the account is
+	// gone or never existed, not that the write succeeded (#419).
+	if n == 0 {
+		return fmt.Errorf("%w: user %s", ErrNotFound, id)
+	}
+	return nil
+}
+
+// ListAssignableStaff is the staff directory (user.Service.ListStaffNames):
+// staff and administrators, disabled ones flagged not assignable, and anyone
+// who currently holds a ticket. Id and name only.
+func (s *Store) ListAssignableStaff(ctx context.Context) ([]user.AssignableStaff, error) {
+	rows, err := s.q.ListAssignableStaff(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing assignable staff: %w", err)
+	}
+	out := make([]user.AssignableStaff, len(rows))
+	for i, r := range rows {
+		out[i] = user.AssignableStaff{ID: r.ID, DisplayName: r.DisplayName, Assignable: r.Assignable.Bool}
+	}
+	return out, nil
+}
+
+// CountAll counts every user row, disabled and soft-deleted included.
+func (s *Store) CountAll(ctx context.Context) (int64, error) {
+	return s.q.CountAllUsers(ctx)
+}
+
+// FromRow is fromRow for a store that reads a user row as part of a larger
+// query (authstore's client-with-user lookup) and must not copy the mapping.
+func FromRow(r dbgen.User) user.User { return fromRow(r) }
+
 // fromRow converts a dbgen.User to domain user.User.
+// Unlock re-enables the account, clears its MFA lockout and installs hash as
+// its password, marked to be changed at the next sign-in. It is the account
+// half of /app/server unlock (#497); factors and sessions are ClearFactors'.
+// Deliberately not on user.Store: only the console command calls it.
+func (s *Store) Unlock(ctx context.Context, id uuid.UUID, hash string) error {
+	applied, _, err := s.lifecycleWrite(ctx, id, nil, user.ConnReasonUnlocked,
+		func(q *dbgen.Queries) (int64, int64, error) {
+			row, err := q.UnlockUser(ctx, dbgen.UnlockUserParams{ID: id, PasswordHash: hash})
+			return 0, row.ConnectionsRevoked, err
+		}, nil, s.sweepConnections(ctx, id))
+	if err != nil {
+		return fmt.Errorf("unlocking user %s: %w", id, err)
+	}
+	if !applied {
+		return fmt.Errorf("%w: user %s", ErrNotFound, id)
+	}
+	return nil
+}
+
 func fromRow(r dbgen.User) user.User {
 	return user.User{
-		ID:           r.ID,
-		Email:        r.Email,
-		DisplayName:  r.DisplayName,
-		Role:         user.Role(r.Role),
-		PasswordHash: r.PasswordHash,
-		MFASecret:    r.MfaSecret,
-		MFAEnabled:   r.MfaEnabled,
-		SAMLSubject:  r.SamlSubject,
-		OIDCSubject:  r.OidcSubject,
-		Disabled:     r.Disabled,
-		CreatedAt:    r.CreatedAt,
-		UpdatedAt:    r.UpdatedAt,
-		DeletedAt:    database.TimePtr(r.DeletedAt),
+		ID:                 r.ID,
+		Email:              r.Email,
+		DisplayName:        r.DisplayName,
+		Role:               user.Role(r.Role),
+		PasswordHash:       r.PasswordHash,
+		MFASecret:          r.MfaSecret,
+		MFAEnabled:         r.MfaEnabled,
+		SAMLSubject:        r.SamlSubject,
+		OIDCSubject:        r.OidcSubject,
+		Disabled:           r.Disabled,
+		ServiceAccount:     r.ServiceAccount,
+		MustChangePassword: r.MustChangePassword,
+		CreatedAt:          r.CreatedAt,
+		UpdatedAt:          r.UpdatedAt,
+		DeletedAt:          database.TimePtr(r.DeletedAt),
+
+		EmailNotifyAssigned: r.EmailNotifyAssigned,
+		EmailNotifyActivity: r.EmailNotifyActivity,
+		EmailNotifyGroup:    r.EmailNotifyGroup,
+		EmailNotifySLA:      r.EmailNotifySla,
+
+		Theme: user.Theme(r.Theme),
+
+		SessionEpoch: r.SessionEpoch,
 	}
 }
 
@@ -208,4 +977,21 @@ func wrapNotFound(err error, kind, id string) error {
 		return fmt.Errorf("%w: %s %s", ErrNotFound, kind, id)
 	}
 	return fmt.Errorf("getting %s %s: %w", kind, id, err)
+}
+
+// pageInt32 narrows a page bound to what the generated queries accept.
+//
+// sqlc emits int32 for LIMIT and OFFSET. Converting a Go int directly wraps
+// past MaxInt32: 2147483648 goes negative and Postgres answers "OFFSET must not
+// be negative" as a 500, and 4294967296 wraps to zero and silently serves the
+// first page. The HTTP handlers bound their own input, but a store takes any
+// int from any caller, and the conversion is the place the value stops fitting.
+func pageInt32(n int) int32 {
+	if n < 0 {
+		return 0
+	}
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(n)
 }

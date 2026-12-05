@@ -18,8 +18,7 @@ func (s *Server) handleAdminCreateTag(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if strings.TrimSpace(body.Name) == "" {
@@ -56,6 +55,10 @@ func (s *Server) handleAdminDeleteTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.tags.Delete(r.Context(), id); err != nil {
+		if errors.Is(err, tag.ErrNotFound) {
+			handleError(w, err)
+			return
+		}
 		Error(w, http.StatusInternalServerError, "delete_failed", err.Error())
 		return
 	}
@@ -70,6 +73,10 @@ func (s *Server) handleAdminRestoreTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.tags.Restore(r.Context(), id); err != nil {
+		if errors.Is(err, tag.ErrNotFound) {
+			handleError(w, err)
+			return
+		}
 		Error(w, http.StatusInternalServerError, "restore_failed", err.Error())
 		return
 	}
@@ -93,11 +100,7 @@ func (s *Server) handleListActiveTags(w http.ResponseWriter, r *http.Request) {
 
 // handleListTicketTags returns the tags on a ticket.
 func (s *Server) handleListTicketTags(w http.ResponseWriter, r *http.Request) {
-	ticketID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		Error(w, http.StatusBadRequest, "invalid_id", "invalid ticket id")
-		return
-	}
+	ticketID := ticketIDFrom(r)
 	tags, err := s.tags.ListForTicket(r.Context(), ticketID)
 	if err != nil {
 		Error(w, http.StatusInternalServerError, "list_failed", err.Error())
@@ -108,17 +111,12 @@ func (s *Server) handleListTicketTags(w http.ResponseWriter, r *http.Request) {
 
 // handleAddTicketTag adds a tag to a ticket by name, creating the tag if new.
 func (s *Server) handleAddTicketTag(w http.ResponseWriter, r *http.Request) {
-	ticketID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		Error(w, http.StatusBadRequest, "invalid_id", "invalid ticket id")
-		return
-	}
+	ticketID := ticketIDFrom(r)
 
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "invalid_body", err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -128,7 +126,7 @@ func (s *Server) handleAddTicketTag(w http.ResponseWriter, r *http.Request) {
 			Error(w, http.StatusForbidden, "tag_deleted", err.Error())
 			return
 		}
-		Error(w, http.StatusInternalServerError, "add_failed", err.Error())
+		handleError(w, err)
 		return
 	}
 	JSON(w, http.StatusCreated, t)
@@ -136,11 +134,7 @@ func (s *Server) handleAddTicketTag(w http.ResponseWriter, r *http.Request) {
 
 // handleRemoveTicketTag removes a tag from a ticket.
 func (s *Server) handleRemoveTicketTag(w http.ResponseWriter, r *http.Request) {
-	ticketID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		Error(w, http.StatusBadRequest, "invalid_id", "invalid ticket id")
-		return
-	}
+	ticketID := ticketIDFrom(r)
 	tagID, err := uuid.Parse(chi.URLParam(r, "tagId"))
 	if err != nil {
 		Error(w, http.StatusBadRequest, "invalid_id", "invalid tag id")

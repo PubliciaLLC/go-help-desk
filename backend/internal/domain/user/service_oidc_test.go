@@ -99,6 +99,15 @@ func TestUpsertOIDCUser(t *testing.T) {
 			wantCreates: 1,
 		},
 		{
+			name:        "bracketed address is stored bare on create",
+			subject:     "sub-brackets",
+			email:       "<new@test.local>",
+			displayName: "Bracketed",
+			wantEmail:   "new@test.local",
+			wantName:    "Bracketed",
+			wantCreates: 1,
+		},
+		{
 			name:        "email is lower-cased and trimmed on create",
 			subject:     "sub-normalise",
 			email:       "  MiXeD@Example.COM  ",
@@ -241,6 +250,95 @@ func TestUpsertOIDCUser(t *testing.T) {
 			wantCreates:   0,
 			wantUpdates:   0,
 		},
+		{
+			name:        "existing user sync stores the bare form of a bracketed address",
+			seed:        []user.User{existingBySubject},
+			subject:     "sub-sync",
+			email:       `<new@test.local>`,
+			displayName: "New Name",
+			wantEmail:   "new@test.local",
+			wantName:    "New Name",
+			wantSameID:  &existingBySubject.ID,
+			wantUpdates: 1,
+		},
+		{
+			name:        "existing user sync stores the bare form of a needlessly quoted address",
+			seed:        []user.User{existingBySubject},
+			subject:     "sub-sync",
+			email:       `"john"@test.local`,
+			displayName: "New Name",
+			wantEmail:   "john@test.local",
+			wantName:    "New Name",
+			wantSameID:  &existingBySubject.ID,
+			wantUpdates: 1,
+		},
+		{
+			name:        "existing user keeps stored email when IdP sends quoted address (space)",
+			seed:        []user.User{existingBySubject},
+			subject:     "sub-sync",
+			email:       `"a b"@example.com`,
+			displayName: "New Name",
+			wantEmail:   "old@example.com",
+			wantName:    "New Name",
+			wantSameID:  &existingBySubject.ID,
+			wantUpdates: 1,
+		},
+		{
+			name:        "existing user keeps stored email when IdP sends quoted address (leading space)",
+			seed:        []user.User{existingBySubject},
+			subject:     "sub-sync",
+			email:       `" a"@example.com`,
+			displayName: "New Name",
+			wantEmail:   "old@example.com",
+			wantName:    "New Name",
+			wantSameID:  &existingBySubject.ID,
+			wantUpdates: 1,
+		},
+		{
+			name:        "adopts an existing account when the address arrives in angle brackets",
+			seed:        []user.User{linkable},
+			subject:     "sub-link-brackets",
+			email:       "<linkme@example.com>",
+			displayName: "Link Me",
+			wantSameID:  &linkable.ID,
+			wantRole:    user.RoleUser,
+			wantSubject: "sub-link-brackets",
+			wantUpdates: 1,
+			wantCreates: 0,
+		},
+		{
+			name:        "adopts an existing account when the address arrives needlessly quoted",
+			seed:        []user.User{linkable},
+			subject:     "sub-link-quoted",
+			email:       `"linkme"@example.com`,
+			displayName: "Link Me",
+			wantSameID:  &linkable.ID,
+			wantRole:    user.RoleUser,
+			wantSubject: "sub-link-quoted",
+			wantUpdates: 1,
+			wantCreates: 0,
+		},
+		{
+			name:        "adopts an existing account when the address arrives in mixed case and brackets",
+			seed:        []user.User{linkable},
+			subject:     "sub-link-mixed",
+			email:       "<LinkMe@Example.com>",
+			displayName: "Link Me",
+			wantSameID:  &linkable.ID,
+			wantRole:    user.RoleUser,
+			wantSubject: "sub-link-mixed",
+			wantUpdates: 1,
+			wantCreates: 0,
+		},
+		{
+			name:        "unknown subject with an address that needs quotes is refused, not looked up",
+			subject:     "sub-bad-addr",
+			email:       `"john doe"@example.com`,
+			displayName: "John Doe",
+			wantErr:     true,
+			wantErrIs:   user.ErrValidation,
+			wantCreates: 0,
+		},
 	}
 
 	for _, tc := range cases {
@@ -252,7 +350,7 @@ func TestUpsertOIDCUser(t *testing.T) {
 			store.errGetByOIDC = tc.errGetByOIDC
 			store.errGetByEmail = tc.errGetByEmail
 
-			svc := user.NewService(store)
+			svc := user.NewService(store, testCeiling)
 
 			got, err := svc.UpsertOIDCUser(context.Background(), tc.subject, tc.email, tc.displayName)
 
@@ -309,7 +407,7 @@ func TestUpsertSAMLUser_RejectsDisabled(t *testing.T) {
 	u.Disabled = true
 	store.seed(u)
 
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	_, err := svc.UpsertSAMLUser(
 		context.Background(),
@@ -328,7 +426,7 @@ func TestUpsertSAMLUser_RejectsDisabled(t *testing.T) {
 // new account is created.
 func TestUpsertSAMLUser_DomainNotAllowed(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	_, err := svc.UpsertSAMLUser(
 		context.Background(),

@@ -17,7 +17,7 @@ func NewService(store Store) *Service { return &Service{store: store} }
 func (s *Service) Create(ctx context.Context, name, description string) (Group, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return Group{}, fmt.Errorf("group name is required")
+		return Group{}, fmt.Errorf("group name: %w", ErrValidation)
 	}
 	g := Group{ID: uuid.New(), Name: name, Description: description}
 	if err := s.store.Create(ctx, g); err != nil {
@@ -31,14 +31,11 @@ func (s *Service) GetByID(ctx context.Context, id uuid.UUID) (Group, error) {
 }
 
 func (s *Service) Update(ctx context.Context, g Group) error {
-	if strings.TrimSpace(g.Name) == "" {
-		return fmt.Errorf("group name is required")
+	g.Name = strings.TrimSpace(g.Name)
+	if g.Name == "" {
+		return fmt.Errorf("group name: %w", ErrValidation)
 	}
 	return s.store.Update(ctx, g)
-}
-
-func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
-	return s.store.Delete(ctx, id)
 }
 
 func (s *Service) List(ctx context.Context) ([]Group, error) {
@@ -53,12 +50,42 @@ func (s *Service) RemoveMember(ctx context.Context, groupID, userID uuid.UUID) e
 	return s.store.RemoveMember(ctx, groupID, userID)
 }
 
+// ListMailableMembers returns the members staff email can go to (#441).
+func (s *Service) ListMailableMembers(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error) {
+	return s.store.ListMailableMembers(ctx, groupID)
+}
+
 func (s *Service) ListMembers(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error) {
 	return s.store.ListMembers(ctx, groupID)
 }
 
 func (s *Service) ListGroupsForUser(ctx context.Context, userID uuid.UUID) ([]Group, error) {
 	return s.store.ListGroupsForUser(ctx, userID)
+}
+
+// StaffScope is what a user's group membership grants them: the groups they
+// belong to and the Category/Type pairs those groups cover, in one statement when
+// the store can (ScopeLoader), group by group when it cannot. It is the request
+// viewer's scope (DESIGN.md, "Groups & Scope").
+func (s *Service) StaffScope(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, []GroupScope, error) {
+	if l, ok := s.store.(ScopeLoader); ok {
+		return l.StaffScopeForUser(ctx, userID)
+	}
+	groups, err := s.store.ListGroupsForUser(ctx, userID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing groups for user: %w", err)
+	}
+	ids := make([]uuid.UUID, 0, len(groups))
+	var rules []GroupScope
+	for _, g := range groups {
+		ids = append(ids, g.ID)
+		rs, err := s.store.ListScopes(ctx, g.ID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("listing scopes for group %s: %w", g.ID, err)
+		}
+		rules = append(rules, rs...)
+	}
+	return ids, rules, nil
 }
 
 func (s *Service) AddScope(ctx context.Context, sc GroupScope) error {
