@@ -106,7 +106,7 @@ describe('adding a passkey to an account with an authenticator app', () => {
   it('asks for a code, verifies it, then adds the passkey', async () => {
     const user = userEvent.setup()
     vi.mocked(addPasskey).mockRejectedValueOnce(MFA_REQUIRED()).mockResolvedValue({ sessions_ended: 0 })
-    vi.mocked(verifyMFA).mockResolvedValue(undefined)
+    vi.mocked(verifyMFA).mockResolvedValue({})
     renderWithQuery(<AccountPage />)
     await screen.findByText('No passkeys yet.')
 

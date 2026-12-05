@@ -56,7 +56,7 @@ describe('403 mfa_cleanup_required', () => {
   it('does not send the cleanup screen to itself', async () => {
     at('/mfa-cleanup')
     refuse('mfa_cleanup_required')
-    await expect(api.get('/me/connections')).rejects.toMatchObject({ response: { status: 403 } })
+    await expect(api.get('/tickets')).rejects.toMatchObject({ response: { status: 403 } })
     expect(assigned).toBeUndefined()
     expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull()
   })

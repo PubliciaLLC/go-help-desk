@@ -36,6 +36,7 @@ func TestPasskeyRequiredRole_ARestrictedSessionCannotLiftWithTOTPAlone(t *testin
 	res, body = sx.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "a code alone lifted the restriction in a passkey-required role: %s", body)
 	require.Equal(t, "passkey_required", errCodeOf(t, body))
+	require.Contains(t, string(body), "If you no longer have your passkey, ask an administrator to remove it.")
 	res, body = sx.send(t, http.MethodGet, "/api/v1/tickets", nil)
 	refusedAsCleanup(t, res, body, "after a refused code")
 

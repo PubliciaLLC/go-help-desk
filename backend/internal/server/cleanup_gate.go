@@ -7,6 +7,9 @@ package server
 // Nothing here changes a factor: enrolment and passkey registration stay closed
 // to a restricted session.
 //
+// The owner's connected apps are not on it: a restricted session neither reads
+// nor disconnects them (S1).
+//
 // It is a function returning a fresh slice, not a package variable, so no
 // caller can widen it in place. Widening it changes TestCleanupOnlyAllow_IsPinned.
 func cleanupOnlyAllow() []string {
@@ -17,7 +20,6 @@ func cleanupOnlyAllow() []string {
 		"GET /api/v1/branding/*",
 		"GET /api/v1/setup/status",
 		"GET /api/v1/me",
-		"GET /api/v1/me/connections",
 		"POST /api/v1/me/sessions/end-unverified",
 		"POST /api/v1/auth/local/logout",
 		"POST /api/v1/auth/local/mfa/verify",

@@ -367,3 +367,21 @@ func (s SessionData) OwingEnrolment(passkey bool, now time.Time) SessionData {
 	}
 	return s
 }
+
+// OwingPasskeyAfterCode is the session a correct code leaves behind for a
+// restricted session whose role requires a passkey and whose account holds
+// none: the state a password-and-code sign-in in that role reaches. The code
+// is kept as the proved factor (FactorVerified, ProvedWith, ProvedAt), MFA is
+// not passed, and a first passkey is owed within the enrolment window, which
+// never outlasts the proof.
+func (s SessionData) OwingPasskeyAfterCode(now time.Time) SessionData {
+	s.MFAPassed = false
+	s.PasskeyOwed = true
+	s.PasskeyHeld = false
+	s.PendingPasskey = ""
+	s.PendingUntil = now.Add(MFAEnrolWindow)
+	if proofEnd := s.ProvedAt.Add(RecentAuthWindow); proofEnd.Before(s.PendingUntil) {
+		s.PendingUntil = proofEnd
+	}
+	return s
+}

@@ -213,6 +213,7 @@ type Store interface {
 		roleRequiresMFA, roleRequiresPasskey bool, ends FactorChangeEnds) (FactorChangeResult, error)
 	// EndRestrictedSessions ends every restricted session of the account (see
 	// userstore.EndRestrictedSessions). ErrNoSecondFactor, nothing ended, when
-	// the account holds no factor.
+	// the account holds no factor; ErrAppsBoxNeedsVerifiedCaller, nothing ended,
+	// when apps is set and the caller's own session is restricted.
 	EndRestrictedSessions(ctx context.Context, userID uuid.UUID, callerSession string, apps bool) (EndUnverifiedResult, error)
 }

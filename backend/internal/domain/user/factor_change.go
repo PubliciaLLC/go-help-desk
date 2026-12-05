@@ -55,4 +55,7 @@ var (
 	// ErrNoSecondFactor: the account holds no second factor, so there is no
 	// restriction to end sessions over (EndRestrictedSessions).
 	ErrNoSecondFactor = errors.New("the account has no second factor")
+	// ErrAppsBoxNeedsVerifiedCaller: end-unverified was asked to disconnect the
+	// account's apps by a session that is itself restricted. Nothing ends.
+	ErrAppsBoxNeedsVerifiedCaller = errors.New("a session that has not proved a current factor cannot disconnect apps")
 )

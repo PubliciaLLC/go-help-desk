@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { endedLine } from '@/lib/factorChangeCopy'
-import { useMyConnections } from '@/lib/useMyConnections'
+import { openPasskeyEnrolAfterCode } from '@/lib/enrolNow'
 import { takeReturnTo } from '@/lib/returnTo'
 import { useAuthStore } from '@/store/auth'
 
@@ -23,7 +23,7 @@ interface Props {
 }
 
 const PASSKEY_REQUIRED_MESSAGE =
-  'Your role requires a passkey. Use a passkey to continue, or end the sessions that did not use MFA.'
+  'Your role requires a passkey. Use a passkey to continue, or end the sessions that did not use MFA. If you no longer have your passkey, ask an administrator to remove it.'
 
 /**
  * The route's component: reads `?removedPasskey=` from the address and hands
@@ -43,13 +43,15 @@ export function MFACleanupRoute() {
  * Which factors to offer comes from GET /me: `mfa_enabled` is the authenticator
  * app, and a passkey is on the list `reauth_methods` carries when the account
  * has one.
+ *
+ * Disconnecting apps needs a verified session: the Account page offers it. A
+ * restricted session neither offers that nor reads the person's connections.
  */
 export function MFACleanupPage({ removedPasskey = false }: Props) {
   const navigate = useNavigate()
   const user = useAuthStore((s) => s.user)
   const setUser = useAuthStore((s) => s.setUser)
   const clear = useAuthStore((s) => s.clear)
-  const { list: apps } = useMyConnections()
 
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
@@ -58,7 +60,6 @@ export function MFACleanupPage({ removedPasskey = false }: Props) {
   // passkey (S1). The code field then has no use here, so it is taken away and
   // the passkey button is the way on. Only the server's answer sets it.
   const [passkeyOnly, setPasskeyOnly] = useState(false)
-  const [disconnect, setDisconnect] = useState(false)
   const [endError, setEndError] = useState('')
   const [endNotice, setEndNotice] = useState('')
 
@@ -103,7 +104,11 @@ export function MFACleanupPage({ removedPasskey = false }: Props) {
     setVerifyError('')
     setBusy(true)
     try {
-      await verifyMFA(code)
+      const answer = await verifyMFA(code)
+      if (answer.passkey_enrollment_needed) {
+        openPasskeyEnrolAfterCode()
+        return
+      }
       await afterProof()
     } catch (err) {
       if (extractErrorCode(err) === 'passkey_required') {
@@ -138,7 +143,7 @@ export function MFACleanupPage({ removedPasskey = false }: Props) {
     setEndNotice('')
     setBusy(true)
     try {
-      const res = await endUnverifiedSessions({ disconnectApps: disconnect })
+      const res = await endUnverifiedSessions({})
       if (res.signed_out) {
         clear()
         navigate({ to: '/login' })
@@ -214,28 +219,6 @@ export function MFACleanupPage({ removedPasskey = false }: Props) {
           )}
 
           <section aria-label="End sessions" className="space-y-3">
-            {apps.length > 0 && (
-              <div className="space-y-2">
-                <label className="flex items-start gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
-                    checked={disconnect}
-                    aria-describedby={disconnect ? 'cleanup-disconnect-help' : undefined}
-                    onChange={(e) => setDisconnect(e.target.checked)}
-                  />
-                  <span>Also disconnect connected apps</span>
-                </label>
-                <ul aria-label="Connected apps" className="list-inside list-disc text-sm text-fg-muted">
-                  {apps.map((a) => <li key={a.id}>{a.client_name || 'Unnamed app'}</li>)}
-                </ul>
-                {disconnect && (
-                  <p id="cleanup-disconnect-help" className="text-sm text-fg-muted">
-                    If you don&apos;t recognise one, or someone else may have used your account, tick this.
-                  </p>
-                )}
-              </div>
-            )}
             <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={endOthers}>
               End sessions that did not use MFA
             </Button>

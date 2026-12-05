@@ -3676,14 +3676,16 @@ nothing can widen it in place, and `TestCleanupOnlyAllow_IsPinned` pins it:
 
 | Purpose | Entries |
 |---|---|
-| The cleanup screen, and the shell it runs in | `GET /health`, `GET /api/v1/site`, `GET /api/v1/logo`, `GET /api/v1/branding/*`, `GET /api/v1/setup/status`, `GET /api/v1/me`, `GET /api/v1/me/connections` |
+| The cleanup screen, and the shell it runs in | `GET /health`, `GET /api/v1/site`, `GET /api/v1/logo`, `GET /api/v1/branding/*`, `GET /api/v1/setup/status`, `GET /api/v1/me` |
 | Ending | `POST /api/v1/me/sessions/end-unverified`, `POST /api/v1/auth/local/logout` |
 | Verifying: the one escape | `POST /api/v1/auth/local/mfa/verify`, `POST /api/v1/auth/local/passkey/start`, `POST /api/v1/auth/local/passkey/finish` |
 | The guest routes | the seven routes of the guest router, by exact path: `POST /api/v1/guest/tickets`, `GET /api/v1/guest/fields`, `POST /api/v1/guest/resend`, `GET /api/v1/guest/ticket`, `POST /api/v1/guest/follow-up`, `POST /api/v1/guest/replies`, `POST /api/v1/guest/attachments`. They never read the session, so a restricted browser's guest link works |
 
 Nothing on the list changes a factor. Enrolment and passkey registration stay closed
 to a restricted session, so it cannot add a factor to escape. A gap in the list
-gives a broken screen, never an open route. The guest routes are on the list
+gives a broken screen, never an open route. A restricted session in a passkey-required
+role with no passkey reaches registration only after its code has made it a half-signed-in
+session (the verify escape, below); the list itself is unchanged. The guest routes are on the list
 because they never use the session; the actor rate limit still counts a signed-in
 browser's guest writes against its owner's budget, as it does for every signed-in
 browser (`TestGuestWrites_CountAgainstTheSignedInAccountsBudget`).
@@ -3706,8 +3708,16 @@ now, and carry on. Nothing else is opened:
   the account's durable attempt budget before it checks (`ClaimMFAAttempt`, and
   `429` once locked). In a role that `passkey_required_roles` names (while passkeys
   are available), a restricted session's code is refused `403 passkey_required`
-  before the attempt is spent: a code alone does not lift a restriction there, and
-  only a passkey assertion does, because the role asks for the passkey. It re-mints through `afterTOTPProof` with `FactorVerified`,
+  before the attempt is spent when the account holds a passkey: the role asks for the
+  key, and the cleanup screen offers it. When the account holds none, the code is
+  checked as usual and, when right, leaves the session where a password-and-code
+  sign-in in that role stands (`SessionData.OwingPasskeyAfterCode`): `MFAPassed` false,
+  `FactorVerified`, `ProvedWith` `totp:<current fp>`, `ProvedAt` now, `PasskeyOwed`, and
+  the 15-minute enrolment window. The answer is `200 {"passkey_enrollment_needed": true}`.
+  That session is not restricted, so the gate no longer applies; `RequireMFA` refuses it
+  everything but the enrolment routes, and registering a key passes MFA. It can do less
+  than the same code gives a restricted session in any other role. It re-mints through
+  `afterTOTPProof` with `FactorVerified`,
   `ProvedWith` `totp:<current fp>` and `ProvedAt` set to now: a real proof (C-02).
   The epoch is unchanged. A code from the old secret fails, because the secret has
   changed.
@@ -3726,9 +3736,9 @@ screen offers two choices, and only the factors the account has. Verify with you
 current second step: the code field, and "Use a passkey", either of which returns
 the person to where they were on success, and which shows its error inline on a
 wrong code and the lock text on a `429`. Or end the sessions that did not use MFA:
-`POST /me/sessions/end-unverified`, with the unticked "Also disconnect connected
-apps" box and the note that this session too will sign in again. A sign-out link is
-always there. The copy lives in `frontend/src/lib/factorChangeCopy.ts`.
+`POST /me/sessions/end-unverified`, and the note that this session too will sign in
+again. The screen offers no apps box and does not list the apps: disconnecting them
+needs a verified session, so it is on the Account page. After a code that leaves a passkey owed, the screen opens the sign-in page's passkey step (`/login?sso_step=passkey_enroll`). A sign-out link is always there. The copy lives in `frontend/src/lib/factorChangeCopy.ts`.
 
 **Ending restricted sessions.** `POST /me/sessions/end-unverified`
 (`userstore.EndRestrictedSessions`) ends every session of the account that is
@@ -3738,8 +3748,11 @@ is ended too when it is restricted: its cookie is expired, and `signed_out` is t
 The route asks for no fresh proof, and it sits behind `RequireMFA`, which admits a
 restricted session because it has passed MFA. On an account with no second factor
 it answers `409 no_second_factor` and ends nothing. A failed transaction ends
-nothing and answers `500 sessions_not_ended`. The connections box, when ticked,
-ends the connections in the same transaction.
+nothing and answers `500 sessions_not_ended`. The apps box (`disconnect_apps`)
+ends the connections in the same transaction, for a caller that is not itself
+restricted. A restricted caller that sends it is refused `403 mfa_cleanup_required`
+and nothing ends; this is decided under the lock from the caller's row, not from the
+flag the request loaded with.
 
 **The cases.** "Tied" means the sessions other than the caller's whose `ProvedWith`
 names the credential that is changing. The caller's own proof decides what else
@@ -3807,8 +3820,9 @@ new proof has to be recorded. On a removal it is re-issued only when it has to c
 | `POST /me/mfa/enroll/confirm` | body `code`, `disconnect_other_sessions`, `disconnect_apps` | 200 `{replaced, sessions_ended, caller_restricted}`, and `caller_restricted` is always false here; 400 for the sessions box on an add; 401 `session_ended` from a stale session |
 | `POST /me/passkeys/register/finish` | query `name`, `disconnect_apps` | 200 `{sessions_ended}`; 400 for `disconnect_other_sessions` (any value), checked before the challenge is taken |
 | `DELETE /me/passkeys/{id}` | query `disconnect_other_sessions`, `disconnect_apps` | 200 `{sessions_ended, caller_restricted, mfa_enrollment_needed, passkey_enrollment_needed, second_step_at_next_sign_in}`; 401 `session_ended`; 404; 409 `last_passkey_required`, only while an authenticator app remains |
-| `POST /me/sessions/end-unverified` | body `disconnect_apps` (optional) | 200 `{sessions_ended, connections_ended, signed_out}`; 409 `no_second_factor`; 500 `sessions_not_ended` |
-| `POST /auth/local/mfa/verify`, `POST /auth/local/passkey/start` and `/finish` | unchanged | now also reachable by a restricted session |
+| `POST /me/sessions/end-unverified` | body `disconnect_apps` (optional) | 200 `{sessions_ended, connections_ended, signed_out}`; 403 `mfa_cleanup_required` when a restricted caller sends the apps box (nothing ends); 409 `no_second_factor`; 500 `sessions_not_ended` |
+| `POST /auth/local/mfa/verify` | a restricted session in a passkey-required role whose account holds no passkey gets `200 {passkey_enrollment_needed: true}` on a correct code, and the session owes a passkey; `403 passkey_required` when the account holds one | now also reachable by a restricted session |
+| `POST /auth/local/passkey/start` and `/finish` | unchanged | now also reachable by a restricted session |
 
 `sessions_ended` counts the other sessions the change ended. The answers carry no
 count of restricted sessions: a change ends the sessions it cannot leave standing,
@@ -3841,6 +3855,9 @@ administrator's reset ends every session anyway.
 - **The verify escape widens the allow-list by three sign-in endpoints.** A later
   change to those handlers is reachable by a restricted session. The pin test and the
   route walk must stay strict.
+- **A code in a passkey-required role with no passkey starts a 15-minute enrolment window.**
+  A person who then walks away is signed out when it ends, where the restricted session
+  would have lived on; they sign in again (owner question R1).
 - **An attacker holding a session can spend the owner's TOTP attempts** and lock TOTP
   verification for `MFALockDuration`. This is the property that already held (an alarm,
   not a denial of service). The owner can still use a passkey.
@@ -3852,8 +3869,6 @@ administrator's reset ends every session anyway.
   A legacy session whose factor an administrator replaced by a direct database edit
   would not be restricted. Administrator resets through the app end everything anyway.
 - **An allow-list gap** gives a broken screen, never a hole.
-- **A restricted intruder can disconnect the owner's apps** through the box. It is
-  audited (`connections_revoked`, `owner_factor_change`).
 - **The apps box and the sessions box are unticked by default.** Connections are not
   sessions, so they survive a restriction.
 - **Add and replace are two transactions:** the factor is written, and then the
@@ -3877,15 +3892,14 @@ administrator's reset ends every session anyway.
     refresh tokens and any unspent authorisation code, unless the owner ticks "Also
     disconnect connected apps". `/oauth/token` reads no session, so the restriction does
     not reach them;
-  - what a restricted intruder can still do: read `GET /me` and `GET /me/connections`;
-    end the owner's restricted sessions, its own included, from the cleanup screen;
-    disconnect every app of the owner with the apps box (audited as `connections_revoked`
-    with `owner_factor_change`, which names the owner as the actor); burn the
-    account's TOTP attempt budget, which locks TOTP sign-in for `MFALockDuration`; spend
-    the actor rate budget on guest routes; and sign out.
-  - what it cannot do: approve a connection, create an API key, change the password, or
-    add, replace or remove a factor, when the request starts after the change. The gate
-    refuses every such route to a restricted session.
+  - what a restricted intruder can still do: read `GET /me`; end the owner's restricted
+    sessions, its own included, from the cleanup screen; burn the account's TOTP attempt
+    budget, which locks TOTP sign-in for `MFALockDuration`; spend the actor rate budget
+    on guest routes; and sign out.
+  - what it cannot do: read or disconnect the owner's connected apps, approve a
+    connection, create an API key, change the password, or add, replace or remove a
+    factor, when the request starts after the change. The gate refuses every such route
+    to a restricted session.
   - the writes from a session that are checked under the account's lock are a passkey
     add (`CreateFromSession`) and the owner's own password change (`SetPasswordHash`).
     Each refuses with `401 session_ended`, and writes nothing, when the asking session

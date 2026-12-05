@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { api } from './client'
-import { changePassword, signup, login, verifyEmail, lookupVerification, requestPasswordReset, resetPassword } from './auth'
+import { changePassword, signup, login, verifyEmail, verifyMFA, lookupVerification, requestPasswordReset, resetPassword } from './auth'
 
 // auth.ts is mostly thin wrappers, and those are deliberately left alone —
 // asserting that api.post was called proves nothing. What is covered here is
@@ -117,5 +117,19 @@ describe('resetPassword', () => {
     await resetPassword('tok-1', 'a-long-passphrase')
 
     expect(post).toHaveBeenCalledWith('/auth/reset-password', { token: 'tok-1', password: 'a-long-passphrase' })
+  })
+})
+
+// S1 verify escape: a restricted session in a passkey-required role with no
+// passkey gets 200 with the flag; every other answer is 204 with no body.
+describe('verifyMFA', () => {
+  it('returns {} on 204, where the server sends no body', async () => {
+    vi.spyOn(api, 'post').mockResolvedValue({ data: '' })
+    await expect(verifyMFA('123456')).resolves.toEqual({})
+  })
+
+  it('returns the flag on 200 when a first passkey is owed', async () => {
+    vi.spyOn(api, 'post').mockResolvedValue({ data: { passkey_enrollment_needed: true } })
+    await expect(verifyMFA('123456')).resolves.toEqual({ passkey_enrollment_needed: true })
   })
 })

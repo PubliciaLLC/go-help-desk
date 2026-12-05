@@ -820,12 +820,15 @@ func TestEndRestrictedSessions_EndsWhatIsRestrictedOnly(t *testing.T) {
 	app, clientID := f.app()
 	f.connection(owner, app, clientID)
 
-	res, err := f.store.EndRestrictedSessions(f.ctx, owner.ID, caller, true)
+	// The caller is restricted, so the apps box is refused for it (WP1); this
+	// test pins the ending rule, so the box is unticked.
+	res, err := f.store.EndRestrictedSessions(f.ctx, owner.ID, caller, false)
 
 	require.NoError(t, err)
 	require.Equal(t, 3, res.SessionsEnded, "the caller, the stale TOTP session and the undecodable row")
 	require.True(t, res.CallerEnded)
-	require.EqualValues(t, 1, res.ConnectionsRevoked)
+	require.EqualValues(t, 0, res.ConnectionsRevoked, "the box was not ticked")
+	require.Equal(t, 1, f.heldBy(owner).grants, "the connection went without the box")
 	require.False(t, f.exists(caller))
 	require.False(t, f.exists(restricted))
 	require.False(t, f.exists(undecodable))

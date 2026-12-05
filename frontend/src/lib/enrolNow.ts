@@ -13,3 +13,15 @@ export function openEnrolNow(step: 'enrol_now' | 'enrol_now_passkey'): void {
   rememberReturnTo('/account')
   window.location.assign(`/login?sso_step=${step}`)
 }
+
+/**
+ * Sends a session that has just verified its code on the cleanup screen, and
+ * now owes a first passkey because its role requires one (S1), to the sign-in
+ * page's passkey registration step. The stored user is cleared, so the sign-in
+ * page does not treat the session as signed in. Where the person was is left as
+ * the cleanup screen found it, so registering returns them there.
+ */
+export function openPasskeyEnrolAfterCode(): void {
+  useAuthStore.getState().clear()
+  window.location.assign('/login?sso_step=passkey_enroll')
+}

@@ -102,7 +102,10 @@ func (s *Server) handleRevokeMySessions(w http.ResponseWriter, r *http.Request) 
 // kept and its cookie is not touched.
 //
 // {"disconnect_apps": true} also disconnects the connections, in the same
-// transaction. The body is optional, as sign-out-everywhere's is.
+// transaction, for a caller that is not itself restricted. A restricted caller
+// that sends it is refused 403 mfa_cleanup_required and nothing ends (decided
+// under the lock, from the caller's row). The body is optional, as
+// sign-out-everywhere's is.
 //
 // The account must hold a second factor: with none, nothing is restricted, so
 // the answer is 409 no_second_factor and nothing ends. A failed transaction
@@ -131,6 +134,14 @@ func (s *Server) handleEndUnverifiedSessions(w http.ResponseWriter, r *http.Requ
 		// The caller ended while the request was in flight: as every session
 		// that is gone, the answer is session_ended, not a server fault.
 		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again.")
+		return
+	case errors.Is(err, user.ErrAppsBoxNeedsVerifiedCaller):
+		// Same code as the gate on purpose: the web app's interceptor already sends
+		// a browser that gets it to the cleanup screen, which is right in the only
+		// web path that can reach it (a verified caller on the Account page that
+		// became restricted while the request was in flight).
+		Error(w, http.StatusForbidden, "mfa_cleanup_required",
+			"Verify with your second step before disconnecting connected apps. Nothing was ended.")
 		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "ending the sessions that did not prove a factor failed", "error", err)

@@ -31,7 +31,6 @@ func TestCleanupOnlyAllow_IsPinned(t *testing.T) {
 		"GET /api/v1/branding/*",
 		"GET /api/v1/setup/status",
 		"GET /api/v1/me",
-		"GET /api/v1/me/connections",
 		"POST /api/v1/me/sessions/end-unverified",
 		"POST /api/v1/auth/local/logout",
 		"POST /api/v1/auth/local/mfa/verify",

@@ -232,7 +232,41 @@ func TestEndUnverified_GateLetsARestrictedSessionThroughAndNothingBeside(t *test
 	res, body := s.send(t, http.MethodPost, endUnverifiedPath, map[string]any{"disconnect_apps": false})
 	require.Equal(t, http.StatusOK, res.StatusCode, "the screen's own route was refused: body: %s", body)
 
+	// The connections list is not on the screen's allow-list (S1 WP1): a
+	// restricted session neither reads nor disconnects the owner's apps.
+	s = restrictedStaffSession(t, h)
+	res, body = s.send(t, http.MethodGet, "/api/v1/me/connections", nil)
+	refusedAsCleanup(t, res, body, "GET /me/connections")
+
 	s = restrictedStaffSession(t, h)
 	res, body = s.send(t, http.MethodPost, "/api/v1/me/sessions/revoke", nil)
 	refusedAsCleanup(t, res, body, "POST /me/sessions/revoke")
+}
+
+// S1 WP1: the apps box from a restricted caller is refused 403
+// mfa_cleanup_required, and nothing ends: the connection stays, the other
+// restricted session stays alive, and the caller's cookie is not expired. The
+// caller's escape (the box unticked) still works.
+func TestEndUnverified_RestrictedCallerWithAppsBoxIs403AndEndsNothing(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyMFAEnabled, true))
+	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
+	caller := h.sessionCookieFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})
+	elsewhere := cookiesFrom(h.sessionCookieFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true}))
+
+	rr := postEndUnverified(t, h, caller, `{"disconnect_apps":true}`, "application/json")
+	require.Equal(t, http.StatusForbidden, rr.Code, "body: %s", rr.Body.String())
+	require.Equal(t, "mfa_cleanup_required", errCodeOf(t, rr.Body.Bytes()))
+	require.False(t, expiredSessionCookie(rr), "a refused end expired the caller's cookie")
+	require.Equal(t, 1, connectionCount(t, h, h.staffID), "a refused end disconnected the apps")
+	require.True(t, isRestricted(t, &session{h: h, jar: elsewhere}), "a refused end ended the other restricted session")
+
+	rr = postEndUnverified(t, h, caller, `{"disconnect_apps":false}`, "application/json")
+	require.Equal(t, http.StatusOK, rr.Code, "the box unticked is the escape: body: %s", rr.Body.String())
+	var got endUnverifiedAnswer
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+	require.True(t, got.SignedOut)
+	require.Equal(t, 1, connectionCount(t, h, h.staffID), "the unticked box disconnected the apps")
 }

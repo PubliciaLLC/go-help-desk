@@ -74,7 +74,7 @@ function Body({ onBusy }: { onBusy: (busy: boolean) => void }) {
 
   // Runs one way of proving it. A failure stays in the dialog; success answers
   // every request that was refused.
-  async function prove(run: () => Promise<void>) {
+  async function prove(run: () => Promise<unknown>) {
     setError('')
     setBusy(true)
     try {

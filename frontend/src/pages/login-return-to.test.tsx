@@ -97,7 +97,7 @@ describe('after a sign-in', () => {
 
   it('keeps it through the second-factor step and uses it when that finishes', async () => {
     vi.mocked(login).mockResolvedValue(answer({ mfa_needed: true }))
-    vi.mocked(verifyMFA).mockResolvedValue(undefined)
+    vi.mocked(verifyMFA).mockResolvedValue({})
     sessionStorage.setItem(RETURN_TO_KEY, '/connect?request=abc123')
     await signIn()
     await userEvent.type(await screen.findByLabelText('Verification code'), '123456')
