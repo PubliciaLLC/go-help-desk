@@ -4351,8 +4351,7 @@ paths:
         Nothing is restricted: the caller keeps access. A later add ends nothing.
         Replacing an authenticator app the account already has (replaced is true in the answer) ends the sessions
         that proved the old secret, and every other session that no longer proves a factor the account keeps
-        (single sign-on sessions excepted). The caller keeps access: it is given a session cookie that proves the
-        new secret when it proved the old one, and is otherwise unchanged. With disconnect_other_sessions true, every
+        (single sign-on sessions excepted). The caller keeps access: it is given a session cookie that proves the new secret. With disconnect_other_sessions true, every
         other session of the account ends instead, and the account's security epoch moves on. disconnect_other_sessions on a first or later add
         is refused with 400 bad_request before anything is written. disconnect_apps true disconnects the account's
         MCP connections in the same transaction (audited connections_revoked, connection_reason owner_factor_change),

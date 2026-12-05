@@ -13,7 +13,7 @@ import { MY_CONNECTIONS_KEY, useMyConnections } from '@/lib/useMyConnections'
 /**
  * The end-step control: ends every session that did not use a second factor
  * the account holds now. Its own apps box, unticked, is read when the button is
- * pressed. Used on the completion step and in Sign out everywhere, so the
+ * pressed. Used on the cleanup step and in Sign out everywhere, so the
  * action stays after the step is closed.
  */
 export function EndUnverifiedControl() {

@@ -3750,7 +3750,7 @@ refuses the sessions box. The result column states the rule the code applies.
 |---|---|---|
 | F | First factor (TOTP or passkey; the account had none) | The ending rule: every other session that does not prove a factor the account keeps ends, SSO sessions excepted, in the write's own transaction. Nothing is restricted. The caller becomes `FactorVerified`, with `ProvedWith` the new factor. `sessions_ended` counts the sessions ended. |
 | A | Later add (nothing replaced) | Nothing ends and nothing is newly restricted. The apps box only. |
-| 1 | Replace TOTP; the caller proved `totp:<old>`, a passkey, or SSO | The ending rule. The sessions tied to the old fingerprint end, and so does every other session that no longer proves a factor the account keeps (SSO excepted). The caller keeps access: `totp:<new>` when it proved the old secret, unchanged otherwise. Nothing is restricted. |
+| 1 | Replace TOTP; the caller proved `totp:<old>`, a passkey, or SSO | The ending rule. The sessions tied to the old fingerprint end, and so does every other session that no longer proves a factor the account keeps (SSO excepted). The caller keeps access, re-minted as `totp:<new>`. Nothing is restricted. |
 | 3 | Remove passkey X; the caller proved X; another factor remains | The caller is restricted (`caller_restricted`): it is re-minted as `none`. The sessions tied to X end, and so does every other session that no longer proves a factor the account keeps (SSO excepted). The cleanup screen shows the variant "You removed the passkey this session signed in with." Verifying with a remaining factor lifts the restriction. |
 | 4 | Remove the last factor (the account keeps no TOTP and no passkey) | Under a role that requires a second factor (`MFARequiredFor`), the removal goes ahead. Every other session that is not SSO ends. The caller's row is replaced by one owing an enrolment (`mfa_enrollment_needed` or `passkey_enrollment_needed` in the answer), for the rest of its pending window; the web app opens the enrolment step. An SSO caller keeps its session, and the answer says a second step is needed at its next password sign-in. Otherwise the removal is allowed: every other session that is not SSO ends, the caller keeps its session, and the account is password-only. Only a passkey removal can reach this case, since no owner route removes TOTP. |
 | 4b | Remove the account's last passkey, under a role in `passkey_required_roles`, while an authenticator app remains | `409 last_passkey_required`, and nothing changes. The check comes before case 4. The policy is `passkeyRequiredFor`, the call sign-in makes, so it is suspended while passkeys are unavailable (#494). Where no role requires a passkey, the removal is allowed. With no authenticator app left, the removal is case 4, and the caller owes a passkey enrolment. |
@@ -3779,8 +3779,7 @@ each lifts by verifying with a factor the account holds, or by ending:
 A session whose stored payload does not decode is left alone by a removal or a
 replacement (unless the sessions box ends every other session), and is not counted. `end-unverified` counts it as restricted and ends
 it. The caller's cookie is re-issued in every change that writes a factor, since the
-new proof has to be recorded. On a removal it is re-issued only when it has to
-change: the caller was restricted (case 3), or the sessions box moved the epoch.
+new proof has to be recorded. On a removal it is re-issued only when it has to change: the caller was restricted (case 3), the removal left it owing an enrolment (case 4), or the sessions box moved the epoch.
 
 **The boxes and their defaults.**
 - In the web app both are unticked. A request sends a flag only when its box is
@@ -3807,7 +3806,7 @@ change: the caller was restricted (case 3), or the sessions box moved the epoch.
 |---|---|---|
 | `POST /me/mfa/enroll/confirm` | body `code`, `disconnect_other_sessions`, `disconnect_apps` | 200 `{replaced, sessions_ended, caller_restricted}`, and `caller_restricted` is always false here; 400 for the sessions box on an add; 401 `session_ended` from a stale session |
 | `POST /me/passkeys/register/finish` | query `name`, `disconnect_apps` | 200 `{sessions_ended}`; 400 for `disconnect_other_sessions` (any value), checked before the challenge is taken |
-| `DELETE /me/passkeys/{id}` | query `disconnect_other_sessions`, `disconnect_apps` | 200 `{sessions_ended, caller_restricted, mfa_enrollment_needed, passkey_enrollment_needed}`; 401 `session_ended`; 404; 409 `last_passkey_required`, only while an authenticator app remains |
+| `DELETE /me/passkeys/{id}` | query `disconnect_other_sessions`, `disconnect_apps` | 200 `{sessions_ended, caller_restricted, mfa_enrollment_needed, passkey_enrollment_needed, second_step_at_next_sign_in}`; 401 `session_ended`; 404; 409 `last_passkey_required`, only while an authenticator app remains |
 | `POST /me/sessions/end-unverified` | body `disconnect_apps` (optional) | 200 `{sessions_ended, connections_ended, signed_out}`; 409 `no_second_factor`; 500 `sessions_not_ended` |
 | `POST /auth/local/mfa/verify`, `POST /auth/local/passkey/start` and `/finish` | unchanged | now also reachable by a restricted session |
 
