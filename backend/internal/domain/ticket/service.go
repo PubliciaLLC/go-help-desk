@@ -2550,21 +2550,17 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 	return t, nil
 }
 
-// Close transitions a ticket to Closed. Used by the auto-close scheduler and
-// admin overrides. It does NOT call CanTransitionStatus — the caller decides
-// whether this is authorised.
+// Close transitions a ticket to Closed for handleCloseTicket, which has
+// already checked capability.TicketClose. The auto-close scheduler does not
+// call it: it calls AutoClose, which shares the same body (close).
 //
-// It deliberately does NOT consult CanTransitionStatus: the auto-close
-// scheduler has no actor, and the authorisation decision belongs to the
-// caller. That is a recorded architecture decision and is pinned by
-// TestClose_BypassesTransitionRules.
+// Neither consults CanTransitionStatus: the scheduler has no actor, and for
+// Close the authorisation decision belongs to the caller. That is a recorded
+// architecture decision, pinned by TestClose_BypassesTransitionRules.
 //
-// actor is used for attribution only — the status-history row and the audit
-// entry — and never for authorisation, so the recorded decision is unchanged.
-// The scheduler passes SystemActor; handleCloseTicket passes the administrator
-// who pressed the button. Previously SystemActor was hardcoded, so a manual
-// close showed as "System" in the timeline and wrote no audit entry at all,
-// while DESIGN.md requires history to name whoever made the change.
+// actor is used for attribution only (the status-history row and the audit
+// entry), never for authorisation. AutoClose passes SystemActor;
+// handleCloseTicket passes the user who pressed the button.
 func (s *Service) Close(ctx context.Context, ticketID uuid.UUID, actor Actor) error {
 	_, err := s.close(ctx, ticketID, actor, nil)
 	return err

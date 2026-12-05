@@ -10132,6 +10132,8 @@ paths:
         user_id. scopes is required
         and must be a non-empty list of valid resource:action values.
         Audited in the same transaction (entity_type oauth_client, action oauth_client_created); the entry holds the name, scopes and service user id, never the secret.
+        From a session that a recovery of the administrator's own account ended while the
+        request was in flight the answer is 401 session_ended and no client is created.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
@@ -10238,6 +10240,8 @@ paths:
         Audited in the same transaction (entity_type oauth_client, action
         oauth_client_secret_rotated); the entry holds the name, scopes and service user id and
         credential_replaced true, never a secret or a hash.
+        From a session that a recovery of the administrator's own account ended while the
+        request was in flight the answer is 401 session_ended and the secret is not replaced.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
@@ -11160,7 +11164,7 @@ paths:
         revoke_api_keys, when true, also deletes every API key the account owns,
         in the same transaction as the password and the sessions (all or nothing),
         and records api_keys_revoked on the account's audit entries with
-        keys_revoked, the number removed. A key a request from one of the ended
+        keys_revoked, the number removed (no entry when there were none). A key a request from one of the ended
         sessions tries to create afterwards is refused (401 session_ended). It is false when omitted: a routine reset leaves keys alone.
         A person changing their own password (PATCH /me/password) never revokes keys,
         and neither does the server unlock or reset-factors console command.

@@ -1141,6 +1141,36 @@ func (q *Queries) LockUserForConnectionEnd(ctx context.Context, id uuid.UUID) er
 	return err
 }
 
+const lockUserForCredentialWrite = `-- name: LockUserForCredentialWrite :one
+SELECT session_epoch = $1::bigint AS current
+FROM users WHERE id = $2 AND deleted_at IS NULL FOR SHARE
+`
+
+type LockUserForCredentialWriteParams struct {
+	SessionEpoch int64     `json:"session_epoch"`
+	ID           uuid.UUID `json:"id"`
+}
+
+// The asking account's row, for a credential a session mints that is not a
+// factor of the account (an OAuth client, a rotated client secret), and
+// whether the account still has the security epoch of that session
+// (session_epoch). Read as the API key insert reads its creator (CreateAPIKey):
+// FOR SHARE. A recovery bumps the epoch in the UPDATE that changes the
+// account; a write that waited for it reads the row as the recovery committed
+// it (READ COMMITTED re-reads a row it waited for), finds itself not current
+// and writes nothing. Not FOR KEY SHARE, which an UPDATE of the epoch does not
+// wait for; not FOR UPDATE, which would hold up every audit entry naming the
+// account (its foreign key's KEY SHARE) for no order this write needs.
+//
+// Taken first in its transaction: user rows before credential rows, as
+// LockUserForFactorWrite. No row for a deleted account.
+func (q *Queries) LockUserForCredentialWrite(ctx context.Context, arg LockUserForCredentialWriteParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, lockUserForCredentialWrite, arg.SessionEpoch, arg.ID)
+	var current bool
+	err := row.Scan(&current)
+	return current, err
+}
+
 const lockUserForFactorWrite = `-- name: LockUserForFactorWrite :one
 SELECT session_epoch = $1::bigint AS current
 FROM users WHERE id = $2 AND deleted_at IS NULL FOR UPDATE

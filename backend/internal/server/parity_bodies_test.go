@@ -56,9 +56,9 @@ type parityBody struct {
 }
 
 // harnessSkips is every key the matrix does not send, and why. Nothing is skipped
-// without a line here (DESIGN H5.4: never silently), and TestParityHarness_EverySkipIsAKeyWithAReason
+// without a line here, and TestParityHarness_ReadingChecks/EverySkipIsARealKeyThatAnswers5xx
 // holds each to a real key. Each is a route whose answer in this harness is a 5xx
-// that says "not available", which the golden refuses by rule (H5.2: a 5xx row
+// that says "not available", which the golden refuses by rule (a 5xx row
 // fails); none is a fault of the route.
 var harnessSkips = map[string]string{
 	"GET /api/v1/auth/oidc/login":                                 paritySSOWhy,

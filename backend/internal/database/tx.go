@@ -71,3 +71,19 @@ func LockForFactorWrite(ctx context.Context, q *dbgen.Queries, id uuid.UUID, epo
 	}
 	return current, nil
 }
+
+// LockForCredentialWrite takes the account's row FOR SHARE for a credential a
+// session of that account mints, in the transaction q runs in, and reports
+// whether the account still has the security epoch of that session. False is
+// the session having ended (a recovery moved the epoch, or the account was
+// deleted): the caller writes nothing. See the LockUserForCredentialWrite query.
+func LockForCredentialWrite(ctx context.Context, q *dbgen.Queries, id uuid.UUID, epoch int64) (bool, error) {
+	current, err := q.LockUserForCredentialWrite(ctx, dbgen.LockUserForCredentialWriteParams{ID: id, SessionEpoch: epoch})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("locking account: %w", err)
+	}
+	return current, nil
+}

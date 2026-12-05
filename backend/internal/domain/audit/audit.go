@@ -291,7 +291,7 @@ var shownKeys = map[string]bool{
 	"owneruserid": true, "onbehalf": true, "scopes": true, "expiresat": true,
 	// How many keys an administrator's password reset revoked with it (#450),
 	// or a role change, a disable or a delete did (1.3.0, C-03), and why in the
-	// second case: role_change, disabled, deleted or upgrade, a fixed
+	// second case: role_change, disabled, deleted, password_reset or upgrade, a fixed
 	// vocabulary. Named key_revocation_reason and not "reason": a shown key is
 	// shown for every entity type, so a bare "reason" would publish whatever
 	// the next writer puts under it.
