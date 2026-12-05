@@ -18,8 +18,8 @@ type failingFirstMFA struct{ *fakeUserStore }
 
 var errFirstMFA = errors.New("connection refused")
 
-func (failingFirstMFA) SetSessionMFA(context.Context, uuid.UUID, string, int64, bool) (bool, error) {
-	return false, errFirstMFA
+func (failingFirstMFA) SetSessionMFA(context.Context, uuid.UUID, string, int64, bool, string, user.FactorChangeEnds) (bool, user.FactorChangeResult, error) {
+	return false, user.FactorChangeResult{}, errFirstMFA
 }
 
 // ConfirmMFAEnrollmentWith's refusals are sentinels (#421). The handler used

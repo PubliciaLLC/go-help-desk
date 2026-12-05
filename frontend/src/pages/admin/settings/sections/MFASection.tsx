@@ -1,18 +1,39 @@
+import { useQuery } from '@tanstack/react-query'
+import { getPostUpgrade } from '@/api/admin'
 import { Section } from '@/components/admin/Section'
 import { SettingRow, Toggle } from '@/pages/admin/settings/primitives'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 
 export function MFASection({ draft }: { draft: SettingsDraft }) {
   const { bool, setBool, strArr, toggleStrArr } = draft
+  // How many people hold a second step, by role (S1). Information, and the
+  // warning under the toggle while it is drafted off. An answer without the
+  // split counts as nobody holding one.
+  const holders = useQuery({ queryKey: ['admin', 'post-upgrade'], queryFn: getPostUpgrade, retry: false })
+  const admin = holders.data?.factor_holders?.admin ?? 0
+  const staff = holders.data?.factor_holders?.staff ?? 0
+  const requesters = holders.data?.factor_holders?.user ?? 0
+  const total = admin + staff + requesters
   return (
     <Section title="Multi-factor authentication">
       <SettingRow
         label="Enable MFA"
         settingKey="mfa_enabled"
-        description="Allow users to opt in to TOTP (Google Authenticator, Authy, 1Password). Users can enable MFA from their profile; enrolled users are prompted for a one-time code at each sign-in."
+        description="Ask for a second step at sign-in. On: people who have set up an authenticator app or a passkey are asked for it each time they sign in with a password, and the roles you tick below must set one up. Off: nobody is asked, including people who have set one up. Their factors are kept and asked for again when you turn this back on."
       >
         <Toggle checked={bool('mfa_enabled')} onChange={(v) => setBool('mfa_enabled', v)} />
       </SettingRow>
+      {!bool('mfa_enabled') && total > 0 && (
+        <div role="note" className="rounded-md border border-warning-border bg-warning-soft px-4 py-3 text-sm text-warning-fg-strong">
+          <p>
+            {total} {total === 1 ? 'person has' : 'people have'} set up an authenticator app or a passkey. While this is
+            off they are not asked for it when they sign in.
+          </p>
+          <p className="mt-1 text-xs" title={`Administrators ${admin}, staff ${staff}, requesters ${requesters}`}>
+            Administrators {admin}, staff {staff}, requesters {requesters}
+          </p>
+        </div>
+      )}
       {bool('mfa_enabled') && (
         <SettingRow
           label="Require MFA for roles"

@@ -180,7 +180,7 @@ describe('the order of the factor and the forced password change', () => {
     vi.mocked(login).mockResolvedValue(answer({ mfa_needed: true, passkey_enrollment_needed: true }))
     vi.mocked(verifyMFA).mockResolvedValue(undefined)
     vi.mocked(changePassword).mockResolvedValue(undefined)
-    vi.mocked(addPasskey).mockResolvedValue(undefined)
+    vi.mocked(addPasskey).mockResolvedValue({ sessions_ended: 0 })
     const user = await signIn()
 
     await user.type(await screen.findByLabelText(/verification code/i), '123456')
@@ -197,7 +197,7 @@ describe('the order of the factor and the forced password change', () => {
   it('in a passkey-required role with no factor: new password, then the key', async () => {
     vi.mocked(login).mockResolvedValue(answer({ passkey_enrollment_needed: true }))
     vi.mocked(changePassword).mockResolvedValue(undefined)
-    vi.mocked(addPasskey).mockResolvedValue(undefined)
+    vi.mocked(addPasskey).mockResolvedValue({ sessions_ended: 0 })
     const user = await signIn()
 
     await newPassword(user)

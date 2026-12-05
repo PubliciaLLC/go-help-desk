@@ -780,6 +780,8 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 		Why: "finish answers the challenge start opened, which a row cannot hold"}},
 
 	// ---- Routes whose object cannot be in the fixture.
+	"POST /api/v1/me/sessions/end-unverified": {{Class: "409:no_second_factor",
+		Why: "the account holds no second factor, so nothing is restricted and there is nothing to end (S1 WP4): a state check. The fixture's accounts hold none, and the matrix sends no body"}},
 	"POST /api/v1/setup": {{Class: "409:already_configured",
 		Why: "setup answers 409 once any user exists (H5.1: an object-state check, not a setting); the harness has users"}},
 	"PATCH /api/v1/admin/plugins/{id}": {{Class: "404:not_found",

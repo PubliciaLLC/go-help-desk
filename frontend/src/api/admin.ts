@@ -993,9 +993,18 @@ export interface AttachmentScanningWarning {
   stale_off: boolean
 }
 
-/** What the post-upgrade wizard needs that the settings dump does not carry. */
-export async function getPostUpgrade(): Promise<{ old_password_accounts: number }> {
-  const res = await api.get<{ old_password_accounts: number }>('/admin/post-upgrade')
+/**
+ * What the post-upgrade wizard needs that the settings dump does not carry, and
+ * what the Authentication settings page counts (S1): the accounts that hold an
+ * authenticator app or a passkey, by role. All three roles are always present.
+ */
+export interface PostUpgrade {
+  old_password_accounts: number
+  factor_holders: Record<'admin' | 'staff' | 'user', number>
+}
+
+export async function getPostUpgrade(): Promise<PostUpgrade> {
+  const res = await api.get<PostUpgrade>('/admin/post-upgrade')
   return res.data
 }
 

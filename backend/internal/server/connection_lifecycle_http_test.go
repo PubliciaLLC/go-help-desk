@@ -298,7 +298,7 @@ func TestOwnPasskeyRemoval_KeepsTheConnections(t *testing.T) {
 	access := h.connectFor(t, h.staffID, user.RoleStaff)
 
 	res, body := owner.send(t, http.MethodDelete, "/api/v1/me/passkeys/"+second.String(), nil)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
 	require.True(t, h.accessWorks(t, access), "removing your own key is not a recovery")
 	require.Empty(t, h.connectionsRevokedEntries(t, h.staffID))

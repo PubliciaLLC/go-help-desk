@@ -3257,17 +3257,27 @@ separate session fact, `FactorVerified`, set only by:
 Without this, a password-only session on an account where MFA was optional could
 replace the owner's factor at any time after they enrolled. A session written
 before `FactorVerified` existed reads it as false: such a user signs in again
-before changing factors.
+before changing factors. Since the restricted-session rules, such a session is
+also restricted at its next request while the account holds a factor (see
+*Restricted sessions and own factor changes*).
 
-**Adding a factor ends every other session,** as a password change does:
-finishing TOTP enrolment or passkey registration revokes the account's sessions
-and re-issues the current one, so a session opened with the password before the
-owner protected the account does not outlive that protection. The account's
-**first** second factor (added from a session that had proved none) also ends
-its MCP connections, in the same transaction (reason `factor_enrolled`, the
-owner as the actor); a later factor keeps them. The web app reads Connected
-apps again and says "Your connected apps were disconnected." when there were
-any. Enrolment confirm
+**A first factor ends the sessions that did not prove a factor; a later add ends
+nothing; a replacement or removal ends the sessions that no longer prove a factor
+the account holds; the owner's two boxes decide the rest.** While `mfa_enabled` is
+on, the account's first second factor ends every other session that did not prove
+a factor the account still holds, in the same transaction as the write. Single
+sign-on sessions stay. A later add ends no session and no connection. A
+replacement or removal ends the sessions tied to the factor that went, and every
+other session that no longer proves a factor the account holds. A session that
+passed its second step without proving a factor is restricted at its next request
+(403 `mfa_cleanup_required`) until it verifies with a factor the account has now,
+or is ended. The first factor ends such sessions rather than restricting them, so a
+restriction now comes from the one-time upgrade wave and from a removal that leaves
+the caller without the proof it signed in with.
+"Sign out my other sessions" ends every other session, and "Also disconnect
+connected apps" ends the connections, each only when ticked. Connections ended by
+the box carry reason `owner_factor_change`. The cases, the API and the audit
+entries are in *Restricted sessions and own factor changes*. Enrolment confirm
 re-runs the guard rather than trusting the check made when enrolment was staged
 ([#327](https://github.com/PubliciaLLC/go-help-desk/issues/327)).
 
@@ -3305,7 +3315,10 @@ an authenticator app, a passkey button when it has passkeys, posted to the same
 `/auth/local/mfa/verify` and `/auth/local/passkey/*` routes the login page uses,
 then it retries what the person was doing. No new route. A wrong code or refused
 key answers 401 on a live session, so the client does not treat
-`invalid_mfa_code` or `assertion_refused` as a lost session.
+`invalid_mfa_code` or `assertion_refused` as a lost session. A restricted session
+(its factor changed under it) is answered `403 mfa_cleanup_required` by the gate
+before this, and is sent to the cleanup screen instead; its verify routes are the
+one exception (*Restricted sessions and own factor changes*).
 
 **Signing in.** `POST /auth/local/passkey/start` and `/finish` sit beside
 `/auth/local/mfa/verify`, are refused to machine credentials, and need the
@@ -3337,18 +3350,30 @@ a TOTP enrolment or at least one registered passkey** (refusing the phishing-res
 
 **Losing a key.** The owner removes it from their own account page
 (`DELETE /me/passkeys/{id}`, behind the same factor guard) and registers a new
-one; that is the ordinary case. **Removing your own key ends your OTHER
-sessions and keeps this one**
-([#615](https://github.com/PubliciaLLC/go-help-desk/issues/615)), as a password
-change and a new factor do: the key may be the one somebody else is signed in
-with. The delete and the sessions ending are one statement (the same
-`RemoveUserPasskey` the administrator's removal uses, which is told which session
-to spare), so a failure between them cannot leave the key gone and the other
-sessions alive, and a credential that is not yours is a `404` that ends nothing.
-It writes a `passkey_removed` audit entry on the account with **the user as the
-actor** (the factor guard has already required that they proved a factor), naming
-the key by id and not its label; best effort and detached from the request, like
-the administrator's. **An administrator can remove ONE credential
+one; that is the ordinary case. **Removing your own key ends the sessions tied to
+it, and keeps the session that asks**
+([#615](https://github.com/PubliciaLLC/go-help-desk/issues/615)): the key may be
+the one somebody else is signed in with. What happens to each other session
+depends on what it proved. The sessions that proved this key are deleted. If the
+caller proved it and another factor remains, the caller is restricted instead
+(`caller_restricted`) and sees the cleanup screen; it verifies with the remaining
+factor to carry on. Every other session that no longer proves a factor the account
+holds is deleted too, and a session that proved a factor the account keeps stays,
+unless "Sign out my other sessions" is ticked (*Restricted sessions and own factor
+changes*). The removal, the session
+changes and a `passkey_removed` audit entry are one transaction, under the
+account's row lock (`userstore.RemoveOwnPasskey`), so a failure cannot leave the key
+gone with the sessions alive, and a credential that is not yours is a `404` that
+ends nothing. The audit entry names the key by id and not its label, with **the
+user as the actor** (the factor guard has already required that they proved a
+factor). A removal that would leave the account with no passkey under a role that
+requires one, while an authenticator app remains, is refused `409
+last_passkey_required`. A removal that leaves the account with no factor is
+allowed. Under a role that requires a second step, the caller is sent at once to set
+up a new factor: its session is re-issued owing an enrolment (`mfa_enrollment_needed`
+or `passkey_enrollment_needed` in the answer), and every other session that is not
+SSO ends. Only the 409 for the last passkey refuses, and a refused removal changes
+nothing. **An administrator can remove ONE credential
 for somebody else** ([#615](https://github.com/PubliciaLLC/go-help-desk/issues/615)):
 the user page lists the person's passkeys (`GET /admin/users/{id}/passkeys`, the
 same JSON as `/me/passkeys`) with a Remove on each
@@ -3360,7 +3385,8 @@ being available (#494), because a lost key has to be cleanable while they are of
   two. It ends the account's MCP connections and unspent approvals too, in the
   same statement (`connections_revoked`, `connection_reason`
   `passkey_removed_by_admin`, written in the same transaction); a person removing
-  their own passkey does not end theirs. The removal and the sessions ending are one statement, and the credential
+  their own passkey ends their connections only when they tick "Also disconnect
+  connected apps" (*Restricted sessions and own factor changes*). The removal and the sessions ending are one statement, and the credential
   is matched on its owner in that statement, so naming somebody else's key under
   this person's path is a `404` that removes nothing and ends nothing.
 - **Audited** as `passkey_removed_by_admin` on the account, naming the
@@ -3579,6 +3605,330 @@ above does claim, phishing-resistance, holds for every credential this accepts;
 what an operator cannot do is require a particular kind of authenticator. The
 `backup_eligible` flag is how to tell a synced credential from a hardware key
 afterwards. The signature counter check (part b) shipped in 1.3.0 (#645).
+
+### Restricted sessions and own factor changes
+
+When the account's second factor changes, a session that proved nothing about the
+new one must not keep full access on its password alone. This section is the
+rule set: which sessions are restricted, what a restricted session may still
+reach, what each change ends, and what the owner's two boxes do. It covers the
+owner's own changes only. An administrator's reset or removal is a different path
+(above), and it ends every session anyway.
+
+**Factor changes are web-session only.** Every route that adds, replaces or
+removes the caller's own factor sits under `DenyMachineCredentials` and is mapped
+to `AccountSecurity` in the capability table, so an API key, an OAuth client or an
+MCP connection is refused `403 session_required`. These are `GET /me/passkeys`,
+`POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm`, `POST /me/passkeys/register/start`,
+`POST /me/passkeys/register/finish`, `DELETE /me/passkeys/{id}` and
+`POST /me/sessions/end-unverified`. No MCP tool touches a factor, and a connection
+token exists only on the `/mcp` chain. The server enforces "session credentials
+only" and the origin checks. It cannot tell a browser from a script that holds the
+cookie, and this section does not claim it can. Administrator resets are
+session-only too (`POST` and `DELETE` under `/admin/users`). The server console's
+`reset-factors` and `unlock` are the operator's recovery tool, not the owner's.
+
+**What each session proved.** `auth.SessionData.ProvedWith` records the factor the
+session's holder last proved. Every re-mint copies it, and a password change
+carries it.
+
+| Value | Set when |
+|---|---|
+| `password` | a password sign-in (`handleLocalLogin`), and a signup |
+| `sso` | a single sign-on sign-in (`signInSSO`) |
+| `totp:<fp>` | a TOTP code at sign-in or at mid-session verify, or a TOTP enrolment. `fp` is `auth.TOTPFingerprint(secret)`: the first 16 hex characters of the SHA-256 of the stored secret |
+| `passkey:<credential id>` | a passkey assertion (`passkeyLoginSession`), or a passkey registration (`markPasskeyRegistrationSatisfiesMFA`) |
+| `none` | a proof withdrawn by case 3 or case 7: the session is re-minted as `none` and is restricted |
+| `""` | a session saved before the field existed |
+
+`GetSession` returns what the load rule needs in the same row: `u.mfa_enabled`,
+`totp_fp` (`left(encode(sha256(convert_to(u.mfa_secret,'UTF8')),'hex'),16)`, when
+`mfa_enabled`), `passkey_ids` (the account's credential ids) and `instance_mfa`
+(the instance's `mfa_enabled` setting, true only when it holds JSON `true`; absent
+reads as off, as `admin.Service.MFAEnabled` reads it). The fingerprint is
+over the stored secret. If the secret is ever encrypted at rest, the fingerprint
+must then be taken over the plaintext, or every TOTP session is restricted once.
+
+**The rule.** One pure function, `auth.Restricted(sd, AccountFactors)`, decides it,
+both at load and inside each change's transaction:
+
+```
+Restricted(sd, a):
+  the instance's MFA setting is off, the account holds no factor,
+  or !MFAPassed, or ProvedWith is "sso"                               -> false
+  !FactorVerified                                                     -> true   (passed MFA owing no factor)
+  ProvedWith is ""                                                    -> false  (legacy: trusted at load)
+  "passkey:X"                                                         -> X is no longer one of the account's passkeys
+  "totp:fp"                                                           -> no TOTP, or fp is not the current fingerprint
+  anything else ("none")                                              -> true
+```
+
+In words: a session is restricted when the factor it proved is no longer one the
+account holds, or when it passed its second step without proving a factor while the
+account holds one. A single sign-on session is never restricted, because the
+identity provider's own assertion is its proof.
+
+**The instance setting.** The rule applies only while `mfa_enabled` is on. With it
+off, a password sign-in owes no second step (`auth.SecondStep`), so it is a full
+session like any other, whatever factors the account holds. Turning MFA on restricts
+the existing sessions at their next load, and turning it off again lifts the
+restriction. The factor changes read the setting under the same account lock as the
+rest of the rule, and a change that would restrict a session tied to the factor it
+moves deletes that session instead while the setting is off (cases 1 and 3 become
+cases 2 and 5): a restriction holds nothing then, and the caller keeps access.
+
+**At load,** `sessionstore.Get` sets `SessionData.CleanupOnly` from `Restricted` on
+every request and overwrites any stored value, as it does for role and epoch.
+`SessionAuth` copies it to `Actor.CleanupOnly`. `GET /me` answers
+`mfa_cleanup_required: true` for such a session.
+
+**The gate.** `middleware.CleanupOnlyGate(cleanupOnlyAllow())` runs after the
+authenticators, before routing and before the role and second-factor checks, on the
+`/api` chain and on the `/mcp` chain. A restricted session may reach only what the
+list names, and anything else answers `403 mfa_cleanup_required`. The list holds
+exact paths, with one prefix, `/branding/*`. It is a function that returns a fresh slice, so
+nothing can widen it in place, and `TestCleanupOnlyAllow_IsPinned` pins it:
+
+| Purpose | Entries |
+|---|---|
+| The cleanup screen, and the shell it runs in | `GET /health`, `GET /api/v1/site`, `GET /api/v1/logo`, `GET /api/v1/branding/*`, `GET /api/v1/setup/status`, `GET /api/v1/me`, `GET /api/v1/me/connections` |
+| Ending | `POST /api/v1/me/sessions/end-unverified`, `POST /api/v1/auth/local/logout` |
+| Verifying: the one escape | `POST /api/v1/auth/local/mfa/verify`, `POST /api/v1/auth/local/passkey/start`, `POST /api/v1/auth/local/passkey/finish` |
+| The guest routes | the seven routes of the guest router, by exact path: `POST /api/v1/guest/tickets`, `GET /api/v1/guest/fields`, `POST /api/v1/guest/resend`, `GET /api/v1/guest/ticket`, `POST /api/v1/guest/follow-up`, `POST /api/v1/guest/replies`, `POST /api/v1/guest/attachments`. They never read the session, so a restricted browser's guest link works |
+
+Nothing on the list changes a factor. Enrolment and passkey registration stay closed
+to a restricted session, so it cannot add a factor to escape. A gap in the list
+gives a broken screen, never an open route. The guest routes are on the list
+because they never use the session; the actor rate limit still counts a signed-in
+browser's guest writes against its owner's budget, as it does for every signed-in
+browser (`TestGuestWrites_CountAgainstTheSignedInAccountsBudget`).
+`TestGuestRoutes_AnswerTheSameWhateverTheSessionCookie` runs each of the seven with a
+real guest token and a valid body, under a restricted session, a signed-in one and no
+cookie, and requires the same answers. `TestGuestHandlers_DoNotReadTheSession` refuses
+a guest handler that reads the session, in the source.
+
+**Which guest pages a restricted browser can use.** The guest link works. The public
+guest form does not: its category list is `GET /api/v1/categories`, which is a session
+route (`RequireResource`, which answers `401` to a caller with no session). That route
+is not on the list, so a restricted browser is sent to the cleanup screen when the
+form loads it. Listing the catalogue routes would open the signed-in viewer's
+catalogue to a restricted session, so they are not listed.
+
+**The verify escape.** A restricted session may prove a factor the account holds
+now, and carry on. Nothing else is opened:
+
+- **TOTP.** `handleMFAVerify` checks the code against the current secret. It spends
+  the account's durable attempt budget before it checks (`ClaimMFAAttempt`, and
+  `429` once locked). In a role that `passkey_required_roles` names (while passkeys
+  are available), a restricted session's code is refused `403 passkey_required`
+  before the attempt is spent: a code alone does not lift a restriction there, and
+  only a passkey assertion does, because the role asks for the passkey. It re-mints through `afterTOTPProof` with `FactorVerified`,
+  `ProvedWith` `totp:<current fp>` and `ProvedAt` set to now: a real proof (C-02).
+  The epoch is unchanged. A code from the old secret fails, because the secret has
+  changed.
+- **Passkey.** The start and finish steps check an assertion against the account's
+  existing credentials. `passkeyLoginSession` sets `ProvedWith` to
+  `passkey:<used>`, and `ProvedAt`. A challenge cannot be guessed, and it is staged
+  in the session and expires.
+
+The next load then clears the restriction by itself, because the factor now proved
+is current. A failed verification leaves the session restricted with every other
+route still refused.
+
+**The cleanup screen (web app).** The client sends a person to `/mfa-cleanup` on any
+`403 mfa_cleanup_required`, and when `GET /me` carries `mfa_cleanup_required`. The
+screen offers two choices, and only the factors the account has. Verify with your
+current second step: the code field, and "Use a passkey", either of which returns
+the person to where they were on success, and which shows its error inline on a
+wrong code and the lock text on a `429`. Or end the sessions that did not use MFA:
+`POST /me/sessions/end-unverified`, with the unticked "Also disconnect connected
+apps" box and the note that this session too will sign in again. A sign-out link is
+always there. The copy lives in `frontend/src/lib/factorChangeCopy.ts`.
+
+**Ending restricted sessions.** `POST /me/sessions/end-unverified`
+(`userstore.EndRestrictedSessions`) ends every session of the account that is
+restricted now, under the account's row lock. Verified sessions, single sign-on
+sessions and legacy sessions that verified a factor stay. The caller's own session
+is ended too when it is restricted: its cookie is expired, and `signed_out` is true.
+The route asks for no fresh proof, and it sits behind `RequireMFA`, which admits a
+restricted session because it has passed MFA. On an account with no second factor
+it answers `409 no_second_factor` and ends nothing. A failed transaction ends
+nothing and answers `500 sessions_not_ended`. The connections box, when ticked,
+ends the connections in the same transaction.
+
+**The cases.** "Tied" means the sessions other than the caller's whose `ProvedWith`
+names the credential that is changing. The caller's own proof decides what else
+ends. The two boxes apply to every case, and both are unticked by default. An add
+refuses the sessions box. The result column states the rule the code applies.
+
+| # | Change, and the caller's proof | Result |
+|---|---|---|
+| F | First factor (TOTP or passkey; the account had none) | While `mfa_enabled` is on, the ending rule: every other session that does not prove a factor the account keeps ends, SSO sessions excepted, in the write's own transaction. Nothing is restricted. The caller becomes `FactorVerified`, with `ProvedWith` the new factor. `sessions_ended` counts the sessions ended. With the setting off, nothing ends. |
+| A | Later add (nothing replaced) | Nothing ends and nothing is newly restricted. The apps box only. |
+| 1 | Replace TOTP; the caller proved `totp:<old>`, a passkey, or SSO | The ending rule. The sessions tied to the old fingerprint end, and so does every other session that no longer proves a factor the account keeps (SSO excepted). The caller keeps access: `totp:<new>` when it proved the old secret, unchanged otherwise. Nothing is restricted. With the setting off, the rule that predates World B applies: sessions saved before proofs were recorded and the tied sessions end, and the rest stay. |
+| 3 | Remove passkey X; the caller proved X; another factor remains | The caller is restricted (`caller_restricted`): it is re-minted as `none`. The sessions tied to X end, and so does every other session that no longer proves a factor the account keeps (SSO excepted). The cleanup screen shows the variant "You removed the passkey this session signed in with." Verifying with a remaining factor lifts the restriction. |
+| 4 | Remove the last factor (the account keeps no TOTP and no passkey) | Under a role that requires a second factor (`MFARequiredFor`), the removal goes ahead. Every other session that is not SSO ends. The caller's row is replaced by one owing an enrolment (`mfa_enrollment_needed` or `passkey_enrollment_needed` in the answer), for the rest of its pending window; the web app opens the enrolment step. An SSO caller keeps its session, and the answer says a second step is needed at its next password sign-in. Otherwise the removal is allowed: every other session that is not SSO ends, the caller keeps its session, and the account is password-only. Only a passkey removal can reach this case, since no owner route removes TOTP. |
+| 4b | Remove the account's last passkey, under a role in `passkey_required_roles`, while an authenticator app remains | `409 last_passkey_required`, and nothing changes. The check comes before case 4. The policy is `passkeyRequiredFor`, the call sign-in makes, so it is suspended while passkeys are unavailable (#494). Where no role requires a passkey, the removal is allowed. With no authenticator app left, the removal is case 4, and the caller owes a passkey enrolment. |
+| 5 | Remove passkey X; the caller proved something else (another passkey, TOTP, or SSO) | The sessions tied to X end, and so does every other session that no longer proves a factor the account keeps (SSO excepted). The caller keeps access. |
+| 6 | A password-only caller on an account with a factor | Restricted at load (no `FactorVerified`), so `403 mfa_cleanup_required` at the gate. On an account that already has a factor, a single sign-on caller can change factors only when its sign-in proved one (otherwise `403 mfa_required`). An SSO session is never restricted. |
+| 7 | Sessions saved before proofs were recorded (`""`) | A `""` session is trusted at load while it is `FactorVerified`. At the person's first own replacement or removal, every other `""` session is deleted, once (the upgrade notes say so). A `""` caller that replaces TOTP becomes `totp:<new>`. A `""` caller that removes a passkey is re-minted as `none`, so it is restricted and may verify to escape. |
+
+**The ending rule.** While `mfa_enabled` is on, a first factor, a replacement and a
+removal end, in their own transaction under the account's row lock, every other
+session that is neither SSO nor proving a factor the account holds after the write.
+A session proves a factor when `auth.ProvesFactor` says so: its `ProvedWith` names a
+passkey the account still has, or the current TOTP fingerprint. The invariant: after
+an owner's first factor, replacement or removal commits, no other session of the
+account is restricted, and none is freed. Only the caller can be left restricted
+(case 3), or owing an enrolment (case 4). A later add applies no rule.
+
+**What still restricts a session.** After the ending rule, the sources are these, and
+each lifts by verifying with a factor the account holds, or by ending:
+- the one-time upgrade wave: a browser signed in on a password before the upgrade, with
+  no recorded proof, and pre-upgrade single sign-on sessions with no recorded proof on
+  an account that holds a local factor (*Legacy sessions*);
+- the caller of a removal that leaves it without the proof it signed in with (case 3);
+- a passkey registration whose post-write lookup of the new credential failed. It keeps
+  the prior proof, and fails closed (`handler_passkeys.go`);
+- a direct database edit of a factor.
+
+A session whose stored payload does not decode is left alone by a removal or a
+replacement (unless the sessions box ends every other session), and is not counted. `end-unverified` counts it as restricted and ends
+it. The caller's cookie is re-issued in every change that writes a factor, since the
+new proof has to be recorded. On a removal it is re-issued only when it has to
+change: the caller was restricted (case 3), or the sessions box moved the epoch.
+
+**The boxes and their defaults.**
+- In the web app both are unticked. A request sends a flag only when its box is
+  ticked.
+- In the API an absent field, an empty body or `false` keeps. The same holds for
+  `PATCH /me/password` and sign-out everywhere.
+- "Sign out my other sessions" (`disconnect_other_sessions`, a query on passkey
+  removal) ends every other session of the account and moves the security epoch on.
+  The caller's session is then re-minted under the new epoch. On an add it is refused
+  with `400 bad_request`: `POST /me/mfa/enroll/confirm` refuses it when the change is
+  not a replacement, and `POST /me/passkeys/register/finish` refuses it always,
+  because adding a key ends no session. Both are checked before anything is written.
+- "Also disconnect connected apps" (`disconnect_apps`) deletes the account's MCP
+  connections and unspent approvals, in the same transaction as the change, for every
+  change except a passkey registration. A registration stores the key first, in its
+  own transaction, re-mints the session, and then disconnects in a transaction of its
+  own; if that last step fails the answer is `500`, the key stays and the connections
+  stay. The
+  connections entry carries reason `owner_factor_change`.
+
+**API.**
+
+| Route | Input | Answers |
+|---|---|---|
+| `POST /me/mfa/enroll/confirm` | body `code`, `disconnect_other_sessions`, `disconnect_apps` | 200 `{replaced, sessions_ended, caller_restricted}`, and `caller_restricted` is always false here; 400 for the sessions box on an add; 401 `session_ended` from a stale session |
+| `POST /me/passkeys/register/finish` | query `name`, `disconnect_apps` | 200 `{sessions_ended}`; 400 for `disconnect_other_sessions` (any value), checked before the challenge is taken |
+| `DELETE /me/passkeys/{id}` | query `disconnect_other_sessions`, `disconnect_apps` | 200 `{sessions_ended, caller_restricted, mfa_enrollment_needed, passkey_enrollment_needed}`; 401 `session_ended`; 404; 409 `last_passkey_required`, only while an authenticator app remains |
+| `POST /me/sessions/end-unverified` | body `disconnect_apps` (optional) | 200 `{sessions_ended, connections_ended, signed_out}`; 409 `no_second_factor`; 500 `sessions_not_ended` |
+| `POST /auth/local/mfa/verify`, `POST /auth/local/passkey/start` and `/finish` | unchanged | now also reachable by a restricted session |
+
+`sessions_ended` counts the other sessions the change ended. The answers carry no
+count of restricted sessions: a change ends the sessions it cannot leave standing,
+and restricts only the caller.
+
+**Audit.** Each entry is written in the change's transaction, and a refused change
+writes none. The one exception is the connections entry of a passkey registration's
+apps box, which is written by that box's own transaction (see above).
+- `passkey_removed` on the account, with the owner as the actor:
+  `{passkey_id, sessions_ended, caller_restricted, enrolment_required}`.
+- `mfa_replaced` on the account, for a replacement: `{sessions_ended}`.
+- `sessions_revoked_by_owner` on the account: `{scope, count, caller_ended}`, with
+  `scope` `other` when the sessions box ended sessions, `restricted` for
+  `end-unverified`, and `first_factor` for a first factor that ended sessions.
+- `connections_revoked` with reason `owner_factor_change` when the apps box ended
+  connections.
+
+A first factor writes `sessions_revoked_by_owner` with `scope: first_factor` when it
+ends at least one session, in the same transaction. A first factor that ends nothing
+writes no entry, and neither does a later add.
+
+**Legacy sessions.** A session written before `FactorVerified` existed reads it as
+false. It is restricted at its next request while the account holds a factor, which
+fails closed, as #333 already required a sign-in again. A session with
+`FactorVerified` and no `ProvedWith` is trusted at load until the person's first own
+replacement or removal, which deletes every other such session once (case 7). An
+administrator's reset ends every session anyway.
+
+**What could still go wrong (accepted).**
+- **The verify escape widens the allow-list by three sign-in endpoints.** A later
+  change to those handlers is reachable by a restricted session. The pin test and the
+  route walk must stay strict.
+- **An attacker holding a session can spend the owner's TOTP attempts** and lock TOTP
+  verification for `MFALockDuration`. This is the property that already held (an alarm,
+  not a denial of service). The owner can still use a passkey.
+- **Case 3 signs the caller out of full access.** The dialog warns, and the caller can
+  verify with another factor.
+- **The fingerprint is over the stored secret.** Encrypting it at rest later would
+  restrict every TOTP session once.
+- **Legacy `""` sessions** are trusted at load until the person's first own change.
+  A legacy session whose factor an administrator replaced by a direct database edit
+  would not be restricted. Administrator resets through the app end everything anyway.
+- **An allow-list gap** gives a broken screen, never a hole.
+- **A restricted intruder can disconnect the owner's apps** through the box. It is
+  audited (`connections_revoked`, `owner_factor_change`).
+- **The apps box and the sessions box are unticked by default.** Connections are not
+  sessions, so they survive a restriction.
+- **Add and replace are two transactions:** the factor is written, and then the
+  session is re-minted. A recovery that lands between them answers the re-mint
+  `401 session_ended`: the row the request loaded is gone, so no session is minted
+  (`mintSession` refuses a row that does not exist), and the factor the first write
+  made stands. (A recovery that lands before the write is refused with
+  `401 session_ended` and writes nothing.)
+- **The first factor moves no epoch (residual risk, Opus S4).** The first factor
+  deletes the unproven sessions by id, in its own transaction, but it moves no security
+  epoch and ends no connection. A request authenticated before the change and still in
+  flight when the owner enrols therefore completes after it, where the writer does not
+  check the session under the account's lock. An API key creation (`POST /me/api-keys`)
+  whose body arrived late is written. A connection approval (`POST /connect/.../approve`)
+  is refused: it checks under the account's lock that its session is still live
+  (`SessionLive`). The API key gap is accepted for now, not closed: the fix would be for
+  that writer to recheck `Restricted` under the account's lock, as the passkey add does
+  (`CreateFromSession`). Only requests that start after the change are restricted.
+  Two consequences follow and are accepted:
+  - connections an intruder approved earlier survive the owner's enrolment, with their
+    refresh tokens and any unspent authorisation code, unless the owner ticks "Also
+    disconnect connected apps". `/oauth/token` reads no session, so the restriction does
+    not reach them;
+  - what a restricted intruder can still do: read `GET /me` and `GET /me/connections`;
+    end the owner's restricted sessions, its own included, from the cleanup screen;
+    disconnect every app of the owner with the apps box (audited as `connections_revoked`
+    with `owner_factor_change`, which names the owner as the actor); burn the
+    account's TOTP attempt budget, which locks TOTP sign-in for `MFALockDuration`; spend
+    the actor rate budget on guest routes; and sign out.
+  - what it cannot do: approve a connection, create an API key, change the password, or
+    add, replace or remove a factor, when the request starts after the change. The gate
+    refuses every such route to a restricted session.
+  - the writes from a session that are checked under the account's lock are a passkey
+    add (`CreateFromSession`) and the owner's own password change (`SetPasswordHash`).
+    Each refuses with `401 session_ended`, and writes nothing, when the asking session
+    has ended or is restricted by then. For the passkey add that stops a held request
+    from adding a key that would lift the session's own restriction; for the password
+    change it stops a held `PATCH /me/password` from setting a password, and ending
+    every session of the owner, after the owner has ended the session that asked
+    (the first factor moves no epoch, so the epoch check alone does not refuse it).
+- **A first factor signs out the sessions that did not use a second step, a sign-in
+  still in progress included.** A pending session on another device is deleted, and
+  its owner signs in again. **Undoing a first factor is not an undo:** removing the
+  factor later does not bring the ended sessions back. **Two removals at once can sign
+  out the first remover:** the second, decided under the lock, may leave the first
+  remover's session without the proof it used. **A device-bound passkey** added as the
+  first factor signs the owner's other devices out; a device with no copy of the key
+  signs in again with a cross-device sign-in or another factor.
+- **Lock order** is the users row, then the session rows, then the credentials.
+- **Case 4b guards removal only; it does not repair an account.** An administrator who
+  adds a role to `passkey_required_roles` while an account holds no passkey changes
+  nothing for that account's current sessions (policy changes revoke nobody). Its next
+  sign-in owes a passkey enrolment, as today. The policy is read outside the account
+  lock, so a policy change landing mid-removal is decided by whichever value the
+  handler read.
+- **Attacker-made changes still give persistence.** The changes that remain open to a
+  session that holds only RecentAuth and the factor guard can outlive the owner's
+  action: API keys survive the owner's own changes. That is a separate finding.
 
 ### Passkey required for roles (#616 part c)
 
@@ -8346,14 +8696,18 @@ too:
 - the password reset by the emailed link;
 - an administrator removing one of the person's passkeys.
 
-Three more end the account's sessions and connections in one transaction of
-their own, under the account's row, and write the same entry: the person's own
-sign out everywhere with its box ticked (below), the account's **first** second
-factor being enrolled (a session opened with the password alone, before the
-owner protected the account, must not outlive that protection; a later factor
-ends the other sessions and keeps the connections), and a passkey sign-in
-refused as a suspected clone (the key's counter did not advance, so the key may
-have been copied).
+Three more end the account's connections in one transaction of their own, under
+the account's row, and write the same entry: the person's own sign out everywhere
+with its box ticked (below); the person's own factor change with its "Also
+disconnect connected apps" box ticked (the box is the only way a factor change
+ends connections: a first factor no longer ends them by itself, and the reason is
+`owner_factor_change`); and a passkey sign-in refused as a suspected clone (the
+key's counter did not advance, so the key may have been copied). Sign out
+everywhere and a suspected clone also end the sessions. A factor change ends
+sessions through its sessions box. A first factor, a replacement and a removal also
+delete, by id, the sessions that no longer prove a factor the account holds, and move
+no epoch of their own (*Restricted sessions and own factor changes* sets out the
+rule).
 
 Why connections all go, even though both scopes are open to every role:
 
@@ -8386,9 +8740,12 @@ the same statement** (a role change only when the role really changes), and so
 do the person's own password change (with or without its box), sign out
 everywhere (with or without its box: it ends every session anyway, so moving
 the epoch costs nothing and a session a request in flight re-mints after it is
-dead too), a suspected cloned key and the first second factor. The owner's later
-factor changes (a second authenticator or passkey, removing one of their own
-passkeys) do not: they keep the session they were made from. A session carries the epoch it was minted under: a sign-in reads it in
+dead too), a suspected cloned key, and a factor change of the owner's that ends
+sessions: a replacement of the authenticator app, or the removal of one of their
+own passkeys, with "Sign out my other sessions" ticked. Restricting a session moves
+nothing: it is a load-time rule, and the restricted session keeps its epoch. A
+first factor, a later add, and a replacement or removal without that box keep the
+session they were made from. A session carries the epoch it was minted under: a sign-in reads it in
 the same row read as the credential it checks (the password hash, the account an
 identity provider's assertion matched); every rewrite of a session (step-up,
 TOTP verification, enrolment, a passkey ceremony) copies it from the session it
@@ -8400,11 +8757,18 @@ that was in flight across it.** A request that was already past its
 authentication when the recovery committed still runs its handler; the writes in
 such a handler that matter are checked against the epoch at the write, one by
 one, and those are the ones listed in the next two paragraphs (the own password
-change, the first second factor's end of sessions, the factor writes, API key
+change, a factor change's end of sessions, the factor writes, API key
 creation, and OAuth client creation and secret rotation). Any other write such a request makes lands, as it would have a
 moment earlier. The epoch is
 internal: no response, cookie or entry shows it. It costs one column compared
 in the join the session read already makes.
+
+A re-mint that replaces a session (`sessionstore.Rotate`) is one transaction. It takes
+the account's row `FOR KEY SHARE` first, so it waits for a factor write that holds the
+row, then deletes the old session and inserts the new one. If the old session was
+already deleted by that write, the re-mint writes nothing and answers `401
+session_ended`. A restricted session therefore cannot re-mint itself back to full
+access on an account whose last factor it no longer holds.
 
 Two writes hand their caller a new session and so must not succeed from a stale
 one: the own password change writes only while the account still holds the hash
@@ -8412,9 +8776,9 @@ the current password was checked against and the epoch of the caller's session
 (a reset that landed meanwhile wins: `400 invalid_current_password`, nothing
 changed; a stale session: `401 session_ended`; that the two answers tell a
 stale request which kind of recovery happened is accepted: it learns nothing it
-can use, and its session is dead either way), and the first second factor ends
-the sessions and connections only from the account's current epoch (else
-`401 session_ended`, and nothing is ended a second time).
+can use, and its session is dead either way), and every factor change checks the
+epoch under the account's row before it writes anything (else `401 session_ended`,
+and nothing is ended a second time).
 
 The writes that add a way into the account are refused the same way from a
 session whose epoch the account no longer has, even when the request was
@@ -8454,14 +8818,17 @@ retry, not an error.
 cannot be written, or a commit that fails, undoes the change. The reasons are
 `role_change`, `disabled`, `deleted`, `password_reset`, `mfa_reset`, `unlocked`,
 `passkey_removed_by_admin`, `owner_password`, `owner_sign_out`,
-`passkey_suspect` and `factor_enrolled`. The actor is whoever asked (none for the
+`passkey_suspect` and `owner_factor_change` (the owner's own factor change with its
+apps box ticked; `factor_enrolled`, once written by a first factor, is no longer
+written, and the audit page still words it for older entries). The actor is whoever asked (none for the
 console and for the emailed link). Re-enabling an account restores nothing.
 
 **What does not end connections.** Tightening the instance's MFA policy does
 not: a person who already holds a connection keeps it until it is ended another
 way. An administrator who wants them all gone uses **Disconnect all
-connections** (Authentication → Connected apps across the help desk). A person removing **their own** passkey does not either: their
-other sessions end, their connections stay.
+connections** (Authentication → Connected apps across the help desk). A person removing **their own** passkey does not either, unless they
+tick the apps box: the sessions that proved that key are restricted or deleted, and
+the connections stay.
 
 **The person's own recovery.**
 

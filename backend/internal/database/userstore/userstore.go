@@ -18,7 +18,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -278,48 +277,6 @@ func (s *Store) ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UU
 		return 0, fmt.Errorf("%w: user %s", ErrNotFound, id)
 	}
 	return passkeys, nil
-}
-
-// RemovePasskey removes one of the user's credentials and ends their sessions
-// (all but keepSessionID), in one statement. See the RemoveUserPasskey query.
-//
-// endConnections is an administrator removing another person's key: then it
-// is lifecycleWrite's transaction, taking the account's row first (ordering it
-// with an approval, since this statement does not update the row), with the
-// connection sweep and the connections_revoked entry naming actorID. A key that
-// is not the user's removes nothing and ends nothing. The owner's own removal
-// passes false and is the one statement as it always was.
-func (s *Store) RemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, keepSessionID string, endConnections bool, actorID *uuid.UUID) error {
-	if !endConnections {
-		row, err := s.q.RemoveUserPasskey(ctx, dbgen.RemoveUserPasskeyParams{ID: passkeyID, UserID: userID, KeepSession: keepSessionID})
-		if err != nil {
-			return fmt.Errorf("removing passkey %s of user %s: %w", passkeyID, userID, err)
-		}
-		if row.PasskeysRemoved == 0 {
-			return webauthn.ErrNotFound
-		}
-		return nil
-	}
-	applied, _, err := s.lifecycleWrite(ctx, userID, actorID, user.ConnReasonPasskeyRemoved,
-		func(q *dbgen.Queries) (int64, int64, error) {
-			if err := q.LockUserForConnectionEnd(ctx, userID); err != nil {
-				return 0, 0, fmt.Errorf("locking the account: %w", err)
-			}
-			row, err := q.RemoveUserPasskey(ctx, dbgen.RemoveUserPasskeyParams{
-				ID: passkeyID, UserID: userID, KeepSession: keepSessionID, EndConnections: true,
-			})
-			if err == nil && row.PasskeysRemoved == 0 {
-				err = sql.ErrNoRows // not this user's key: nothing changed
-			}
-			return 0, row.ConnectionsRevoked, err
-		}, nil, s.sweepConnections(ctx, userID))
-	if err != nil {
-		return fmt.Errorf("removing passkey %s of user %s: %w", passkeyID, userID, err)
-	}
-	if !applied {
-		return webauthn.ErrNotFound
-	}
-	return nil
 }
 
 // ClaimMFAAttempt takes one attempt off the account's TOTP budget before the
@@ -693,6 +650,9 @@ func (s *Store) SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, 
 	var epoch int64
 	applied, _, err := s.lifecycleWrite(ctx, id, &id, user.ConnReasonOwnerPassword,
 		func(q *dbgen.Queries) (int64, int64, error) {
+			if err := passwordChangeMayWrite(ctx, q, id, from); err != nil {
+				return 0, 0, err
+			}
 			row, err := q.SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{
 				ID: id, PasswordHash: hash, DisconnectApps: disconnectApps,
 				VerifiedHash: from.VerifiedHash, SessionEpoch: from.SessionEpoch,
@@ -718,6 +678,36 @@ func (s *Store) SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, 
 	return 0, user.ErrSessionStale
 }
 
+// passwordChangeMayWrite is the check an own password change makes under the
+// account's row lock, before its statement writes. The hash and epoch the caller
+// proved are compared first, with the answers the statement's own refusal gives
+// (user.ErrCurrentPasswordChanged, then user.ErrSessionStale). Then the session
+// the change is made from must still be a live row of the account, as a passkey
+// add checks (CallerMayAddPasskey): the first factor moves no epoch, so a session
+// the owner ended by id while the request was in flight would otherwise still
+// pass. A deleted account answers sql.ErrNoRows, as the statement does.
+func passwordChangeMayWrite(ctx context.Context, q *dbgen.Queries, id uuid.UUID, from user.PasswordProof) error {
+	if err := q.LockUserForConnectionEnd(ctx, id); err != nil {
+		return fmt.Errorf("locking the account: %w", err)
+	}
+	u, err := q.GetUserByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if u.PasswordHash != from.VerifiedHash {
+		return user.ErrCurrentPasswordChanged
+	}
+	if u.SessionEpoch != from.SessionEpoch {
+		return user.ErrSessionStale
+	}
+	if u.ServiceAccount {
+		// A service account holds no session, and its own guard in the statement
+		// refuses the change (user.ErrServiceAccount): that answer is left to it.
+		return nil
+	}
+	return CallerMayAddPasskey(ctx, q, id, from.CallerSession)
+}
+
 // RehashPassword swaps oldHash for newHash only while oldHash is still stored,
 // and reports whether it did. See the RehashUserPassword query.
 func (s *Store) RehashPassword(ctx context.Context, id uuid.UUID, oldHash, newHash string) (bool, error) {
@@ -737,55 +727,25 @@ func (s *Store) CountBelowCost(ctx context.Context, cost int) (int, error) {
 	return int(n), nil
 }
 
+// FactorHoldersByRole: see the CountFactorHoldersByRole query. Every role is in
+// the map, zero included.
+func (s *Store) FactorHoldersByRole(ctx context.Context) (map[user.Role]int, error) {
+	rows, err := s.q.CountFactorHoldersByRole(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("counting factor holders: %w", err)
+	}
+	out := map[user.Role]int{user.RoleAdmin: 0, user.RoleStaff: 0, user.RoleUser: 0}
+	for _, r := range rows {
+		out[user.Role(r.Role)] = int(r.Holders)
+	}
+	return out, nil
+}
+
 func (s *Store) SetMFA(ctx context.Context, id uuid.UUID, secret string, enabled bool) error {
 	if err := s.q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: secret, MfaEnabled: enabled}); err != nil {
 		return fmt.Errorf("setting MFA: %w", inertViolation(err))
 	}
 	return nil
-}
-
-// SetSessionMFA writes secret as the account's TOTP for a session of the
-// security epoch given, once it has the user row (#617), and only while the
-// account still has that epoch: user.ErrSessionStale, nothing written, when a
-// recovery moved it or the account is gone.
-//
-// replace is a session that proved a factor: it may replace a TOTP. Otherwise
-// the secret is adopted only if the account holds no second factor, a TOTP
-// enrolment or a passkey; the passkey half of that question is asked here, in
-// a statement after the lock, and the TOTP half is the write's own WHERE
-// (#338). It reports whether the secret was written.
-func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, epoch int64, replace bool) (bool, error) {
-	var adopted bool
-	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
-		current, err := database.LockForFactorWrite(ctx, q, id, epoch)
-		if err != nil {
-			return err
-		}
-		if !current {
-			return user.ErrSessionStale
-		}
-		if replace {
-			adopted = true
-			return q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: secret, MfaEnabled: true})
-		}
-		passkeys, err := q.CountWebAuthnCredentialsForUser(ctx, id)
-		if err != nil {
-			return err
-		}
-		if passkeys > 0 {
-			return nil
-		}
-		n, err := q.SetFirstUserMFA(ctx, dbgen.SetFirstUserMFAParams{ID: id, MfaSecret: secret})
-		adopted = n == 1
-		return err
-	})
-	if errors.Is(err, user.ErrSessionStale) {
-		return false, err
-	}
-	if err != nil {
-		return false, fmt.Errorf("setting MFA: %w", inertViolation(err))
-	}
-	return adopted, nil
 }
 
 func (s *Store) SyncFederated(ctx context.Context, id uuid.UUID, email, displayName string) error {

@@ -42,6 +42,7 @@ const PERSON_REASONS: Record<string, string> = {
   passkey_removed_by_admin: 'an administrator removed a passkey',
   passkey_suspect: 'a passkey may have been copied',
   factor_enrolled: 'its owner added a first second factor',
+  owner_factor_change: 'its owner changed a second factor and disconnected them',
   admin: 'an administrator ended them',
   owner: 'its owner ended them',
 }

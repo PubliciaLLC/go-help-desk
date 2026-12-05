@@ -55,7 +55,8 @@ func TestPasskeyRemoval_AdminEndsConnectionsOwnDoesNot(t *testing.T) {
 	svc := user.NewService(store, testCeiling)
 
 	require.NoError(t, svc.AdminRemovePasskey(context.Background(), target.ID, uuid.New(), &actor))
-	require.NoError(t, svc.RemoveOwnPasskey(context.Background(), target.ID, uuid.New(), "my-session"))
+	_, err := svc.RemoveOwnPasskey(context.Background(), target.ID, uuid.New(), "my-session", 0, false, false, user.FactorChangeEnds{})
+	require.NoError(t, err)
 
 	require.Equal(t, []lifecycleCall{
 		{`RemovePasskey keep="" end=true`, &actor, ""},

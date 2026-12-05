@@ -1714,15 +1714,17 @@ func TestOpenAPISpec_JSONBodiesListTheDecodersRefusals(t *testing.T) {
 	}
 }
 
-// A request body is required on every operation but the four that read an
-// empty body as {} (decodeOptionalJSON): there, and only there, it is optional.
-func TestOpenAPISpec_RequestBodyIsRequiredExceptOnFourRoutes(t *testing.T) {
+// A request body is required on every operation but those whose handler reads
+// an empty body as {} (decodeOptionalJSON): there, and only there, it is
+// optional. The list below is every such operation.
+func TestOpenAPISpec_RequestBodyIsRequiredExceptOnBodyOptionalRoutes(t *testing.T) {
 	doc := loadSpec(t)
 	optional := map[string]bool{
-		"PATCH /api/v1/tickets/{id}":        true,
-		"POST /api/v1/tickets/{id}/resolve": true,
-		"POST /api/v1/guest/resend":         true,
-		"POST /api/v1/me/sessions/revoke":   true, // its "Also disconnect connected apps" box
+		"PATCH /api/v1/tickets/{id}":              true,
+		"POST /api/v1/tickets/{id}/resolve":       true,
+		"POST /api/v1/guest/resend":               true,
+		"POST /api/v1/me/sessions/revoke":         true, // its "Also disconnect connected apps" box
+		"POST /api/v1/me/sessions/end-unverified": true, // its "Also disconnect connected apps" box
 	}
 	for key, o := range doc.ops {
 		body, ok := o.op["requestBody"].(map[string]any)

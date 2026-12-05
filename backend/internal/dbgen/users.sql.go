@@ -96,6 +96,23 @@ func (q *Queries) AdoptUserByOIDCSubject(ctx context.Context, arg AdoptUserByOID
 	return id, err
 }
 
+const bumpSessionEpoch = `-- name: BumpSessionEpoch :one
+UPDATE users SET session_epoch = session_epoch + 1
+WHERE users.id = $1
+RETURNING session_epoch
+`
+
+// Moves the account's security epoch on, and nothing else. Used by a factor
+// change that signs out the owner's other sessions: the caller's own session is
+// kept and re-minted by the handler under the epoch returned here, the others
+// are deleted by id (DeleteSessionsByID) under the same lock.
+func (q *Queries) BumpSessionEpoch(ctx context.Context, id uuid.UUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, bumpSessionEpoch, id)
+	var session_epoch int64
+	err := row.Scan(&session_epoch)
+	return session_epoch, err
+}
+
 const claimMFAAttempt = `-- name: ClaimMFAAttempt :one
 UPDATE users
 SET mfa_failed_attempts = CASE
@@ -287,6 +304,45 @@ func (q *Queries) CountAllUsers(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countFactorHoldersByRole = `-- name: CountFactorHoldersByRole :many
+SELECT role, count(*) AS holders FROM users u
+WHERE u.deleted_at IS NULL AND NOT u.disabled AND NOT u.service_account
+  AND (u.mfa_enabled OR EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id))
+GROUP BY role
+`
+
+type CountFactorHoldersByRoleRow struct {
+	Role    string `json:"role"`
+	Holders int64  `json:"holders"`
+}
+
+// Accounts that hold a second factor, an authenticator app or a passkey, by
+// role: the count the settings page shows. Deleted, disabled and service
+// accounts are not counted. An administrator is counted, unlike the old-hash
+// count above: this is a number to show, not a reset to wait for.
+func (q *Queries) CountFactorHoldersByRole(ctx context.Context) ([]CountFactorHoldersByRoleRow, error) {
+	rows, err := q.db.QueryContext(ctx, countFactorHoldersByRole)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountFactorHoldersByRoleRow
+	for rows.Next() {
+		var i CountFactorHoldersByRoleRow
+		if err := rows.Scan(&i.Role, &i.Holders); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const countOtherActiveAdmins = `-- name: CountOtherActiveAdmins :one

@@ -226,6 +226,7 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		MFAPassed:   owed.Passed(),
 		PasskeyOwed: owed.PasskeyOwed(),
 		PasskeyHeld: owed.PasskeyHeld(),
+		ProvedWith:  "password",
 		// The person has just chosen the password, so this is a proof (C-02).
 		ProvedAt: now,
 	}

@@ -102,13 +102,16 @@ type Store interface {
 	// credential id and nothing else.
 	GetByCredentialID(ctx context.Context, credentialID []byte) (Credential, error)
 	// CreateFromSession is Create for a session of the security epoch given:
-	// it writes only while the account still has that epoch, and reports
-	// ErrSessionStale otherwise (a recovery landed while the request was in
-	// flight). firstOnly is a session that has not proved a second factor: it
+	// it writes only while the account still has that epoch, and only while
+	// callerSession is still a session that may make the change (not ended, and
+	// not restricted by the factors the account holds). It reports
+	// ErrSessionStale otherwise (a recovery, or an ended or restricted session,
+	// landed while the request was in flight). firstOnly is a session that has not proved a second factor: it
 	// writes only if the account holds none, and reports ErrAlreadyProtected
 	// otherwise. See the store for how the writers of a factor are ordered
-	// (#617).
-	CreateFromSession(ctx context.Context, c Credential, epoch int64, firstOnly bool) error
+	// (#617). The count is the sessions the write ended: a first factor ends the
+	// other sessions that did not prove a second step; any other write ends none.
+	CreateFromSession(ctx context.Context, c Credential, epoch int64, callerSession string, firstOnly bool) (sessionsEnded int, err error)
 	// CountForUser answers whether this account has a passkey, which is what
 	// lets one satisfy the instance's MFA requirement.
 	CountForUser(ctx context.Context, userID uuid.UUID) (int64, error)

@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import type { LoginResponse } from '@/api/auth'
+import { ENROL_NOW_LINE } from '@/lib/factorChangeCopy'
 
 // Login's fourth answer. An account holding passkeys and no authenticator app
 // has a second factor that is a key rather than a code, so the code screen is
@@ -29,6 +30,8 @@ vi.mock('@/api/auth', () => ({
 vi.mock('@/api/admin', () => ({ getSiteConfig: vi.fn().mockResolvedValue({}) }))
 vi.mock('@/api/passkeys', () => ({
   signInWithPasskey: vi.fn(),
+  addPasskey: vi.fn(),
+  browserSupportsPasskeys: () => true,
   wasCancelled: (e: unknown) => e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'AbortError'),
 }))
 vi.mock('@/hooks/useSiteBranding', () => ({ useSiteBranding: () => ({ name: 'Help Desk', logoURL: null }) }))
@@ -146,7 +149,7 @@ describe('the other three answers are unchanged', () => {
 describe('an account that must enrol at login', () => {
   it('signs in and goes to the dashboard once enrolment is confirmed', async () => {
     vi.mocked(login).mockResolvedValue(answer({ mfa_enrollment_needed: true }))
-    vi.mocked(enrollMFAConfirm).mockResolvedValue(undefined)
+    vi.mocked(enrollMFAConfirm).mockResolvedValue({ replaced: false, sessions_ended: 0, caller_restricted: false })
     const user = await signIn()
 
     await user.type(await screen.findByLabelText('Verification code'), '123456')
@@ -156,5 +159,34 @@ describe('an account that must enrol at login', () => {
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/dashboard' }))
     expect(getMe).toHaveBeenCalled()
+  })
+})
+
+// S1 (section 4.6): a removal that took the account's last factor sends the
+// person to the sign-in page's enrolment step, and says why there.
+describe('the enrolment a removed last factor owes', () => {
+  afterEach(() => window.history.replaceState({}, '', '/'))
+
+  it('?sso_step=enrol_now opens the authenticator enrolment with the line above it', async () => {
+    window.history.replaceState({}, '', '/login?sso_step=enrol_now')
+    vi.mocked(enrollMFAStart).mockResolvedValue({ secret: 'ABCD', qr_url: '', qr_data_url: '' })
+    renderWithQuery(<LoginPage />)
+    await screen.findByRole('heading', { name: /set up two-factor authentication/i })
+    expect(screen.getByText(ENROL_NOW_LINE)).toBeTruthy()
+    expect(screen.queryByLabelText(/^email/i)).toBeNull()
+  })
+
+  it('?sso_step=enrol_now_passkey opens the passkey registration with the line above it', async () => {
+    window.history.replaceState({}, '', '/login?sso_step=enrol_now_passkey')
+    renderWithQuery(<LoginPage />)
+    await screen.findByRole('heading', { name: /register a passkey/i })
+    expect(screen.getByText(ENROL_NOW_LINE)).toBeTruthy()
+  })
+
+  it('an ordinary sign-in page has no such line', async () => {
+    window.history.replaceState({}, '', '/login')
+    renderWithQuery(<LoginPage />)
+    await screen.findByLabelText(/^email/i)
+    expect(screen.queryByText(ENROL_NOW_LINE)).toBeNull()
   })
 })

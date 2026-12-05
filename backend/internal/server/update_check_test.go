@@ -7,9 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	"github.com/publiciallc/go-help-desk/backend/internal/updatecheck"
 	"github.com/publiciallc/go-help-desk/backend/internal/version"
 )
@@ -194,6 +197,51 @@ func TestPostUpgrade_CountsAccountsThatWouldNeedAReset(t *testing.T) {
 	res := h.doSession(t, h.session(t, asReporter), http.MethodGet, "/api/v1/admin/post-upgrade", nil)
 	res.Body.Close()
 	require.Equal(t, http.StatusForbidden, res.StatusCode)
+}
+
+// The settings page's count of accounts holding a factor, by role. All three
+// roles are always present, zero included, so the page can show "0" rather
+// than leaving a key out.
+func TestPostUpgrade_ReportsFactorHoldersByRole(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	type holders struct {
+		FactorHolders map[string]int `json:"factor_holders"`
+	}
+	get := func() map[string]int {
+		res := h.doAsAdminSession(t, http.MethodGet, "/api/v1/admin/post-upgrade", nil)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		var out holders
+		decodeJSON(t, res, &out)
+		return out.FactorHolders
+	}
+	require.Equal(t, map[string]int{"admin": 0, "staff": 0, "user": 0}, get())
+
+	_, err := h.tx.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = 'TOTPSECRET' WHERE id = $1`, h.staffID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"admin": 0, "staff": 1, "user": 0}, get())
+
+	requester := uuid.New()
+	require.NoError(t, h.userStore.Create(ctx, user.User{
+		ID: requester, Email: "passkey-" + requester.String() + "@test.local", DisplayName: "x",
+		Role: user.RoleUser, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}))
+	require.Equal(t, map[string]int{"admin": 0, "staff": 1, "user": 0}, get(), "a requester with no factor is not counted")
+	require.NoError(t, h.passkeyStore.Create(ctx, webauthn.Credential{
+		UserID: requester, CredentialID: []byte("cred-" + requester.String()),
+		PublicKey: []byte("cose"), Transports: []string{"usb"}, AAGUID: []byte("model"), Name: "a key",
+	}))
+	require.Equal(t, map[string]int{"admin": 0, "staff": 1, "user": 1}, get(), "a passkey alone is a factor")
+
+	_, err = h.tx.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = 'TOTPSECRET' WHERE id = $1`, h.adminID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"admin": 1, "staff": 1, "user": 1}, get(), "administrators hold factors too, and are counted")
+
+	_, err = h.tx.ExecContext(ctx, `UPDATE users SET disabled = true WHERE id = $1`, h.staffID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"admin": 1, "staff": 0, "user": 1}, get(), "a disabled account is not counted")
 }
 
 // Both new flags are booleans and nothing else. Without a check, "true", 1, an

@@ -70,10 +70,17 @@ function pathOf(config: { url?: string } | undefined): string {
   return end === -1 ? url : url.slice(0, end)
 }
 
+// DELETE /me/passkeys/{id} rotates the session when the removal restricts the
+// caller or the person ticks "sign out my other sessions" (the epoch moves), so
+// it is matched by method and shape, not by the exact list above.
+const PASSKEY_DELETE = /^\/me\/passkeys\/[^/]+$/
+
 function rotatesSession(config: { url?: string; method?: string } | undefined): boolean {
   const path = pathOf(config)
+  const method = (config?.method ?? 'get').toLowerCase()
+  if (method === 'delete' && PASSKEY_DELETE.test(path)) return true
   if (!ROTATING_PATHS.includes(path)) return false
-  return path !== '/me/password' || (config?.method ?? 'get').toLowerCase() === 'patch'
+  return path !== '/me/password' || method === 'patch'
 }
 
 function isProofCall(config: { url?: string } | undefined): boolean {
@@ -136,6 +143,18 @@ api.interceptors.response.use(
       if (await reauth.request()) {
         config._reauthRetried = true
         return api.request(config)
+      }
+      return Promise.reject(err)
+    }
+
+    // A restricted session (S1) may reach only the cleanup screen: any 403 that
+    // says so sends the browser there, and the address it was on is kept, so a
+    // successful verification goes back to it. The screen is never sent to
+    // itself. Every other 403 is left to its caller, as before.
+    if (err.response?.status === 403 && extractErrorCode(err) === 'mfa_cleanup_required') {
+      if (!window.location.pathname.startsWith('/mfa-cleanup')) {
+        rememberReturnTo(window.location.pathname + window.location.search)
+        window.location.href = '/mfa-cleanup'
       }
       return Promise.reject(err)
     }

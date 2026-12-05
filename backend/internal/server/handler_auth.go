@@ -157,6 +157,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		MFAPassed:   owed.Passed(),
 		PasskeyOwed: owed.PasskeyOwed(),
 		PasskeyHeld: owed.PasskeyHeld(),
+		ProvedWith:  "password",
 		// The password was just checked, so this is a proof (C-02), on the
 		// half-signed-in session too: that is what lets a person compelled to
 		// enrol do it, the pending window never outlasting the proof.
@@ -222,6 +223,16 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusUnauthorized, "unauthorized", "not logged in")
 		return
 	}
+	// A restricted session in a role that requires a passkey may not lift the
+	// restriction with a code: the role asks for a passkey, and a code from the
+	// account's authenticator is not one. Only a passkey assertion (passkey/finish)
+	// restores access there. Refused before the attempt is spent or the code is
+	// checked, so nothing about the account is learned from it.
+	if a.CleanupOnly && s.passkeyRequiredFor(r.Context(), string(a.Role)) {
+		Error(w, http.StatusForbidden, "passkey_required",
+			"Your role requires a passkey. Verify with a passkey, or end the sessions that did not use MFA.")
+		return
+	}
 	var body struct {
 		Code string `json:"code"`
 	}
@@ -250,7 +261,8 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.users.VerifyMFACode(r.Context(), a.UserID, body.Code); err != nil {
+	secret, err := s.users.VerifyMFACodeSecret(r.Context(), a.UserID, body.Code)
+	if err != nil {
 		Error(w, http.StatusUnauthorized, "invalid_mfa_code", "invalid TOTP code")
 		return
 	}
@@ -263,7 +275,8 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	// settings, so a policy change cannot alter a session that exists (#616c).
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	prev, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
-	if err := s.writeSession(w, r, afterTOTPProof(prev, a, time.Now())); err != nil {
+	proved := "totp:" + auth.TOTPFingerprint(secret)
+	if err := s.writeSession(w, r, afterTOTPProof(prev, a, proved, time.Now())); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -276,14 +289,18 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 // deadline it was given: a code does not buy more time to register the key
 // (#452), and a zero deadline would read as expired.
 //
+// proved is the ProvedWith for the secret the code was checked against
+// ("totp:" and its fingerprint).
+//
 // ProvedAt is carried and nothing here decides it: the two callers differ in
 // exactly that, which is the point of the split below.
-func afterTOTPFields(prev auth.SessionData, a *authmw.Actor) auth.SessionData {
+func afterTOTPFields(prev auth.SessionData, a *authmw.Actor, proved string) auth.SessionData {
 	sd := auth.SessionData{
 		UserID:         a.UserID,
 		Role:           a.Role,
 		MFAPassed:      !prev.PasskeyOwed,
 		FactorVerified: true,
+		ProvedWith:     proved,
 		PasskeyOwed:    prev.PasskeyOwed,
 		PasskeyHeld:    prev.PasskeyHeld,
 		ProvedAt:       prev.ProvedAt,
@@ -299,8 +316,8 @@ func afterTOTPFields(prev auth.SessionData, a *authmw.Actor) auth.SessionData {
 // afterTOTPProof is afterTOTPFields for a code from a factor the account
 // already had, at sign-in or mid-session (POST /auth/local/mfa/verify): the
 // person has just shown the second factor, so it is a proof (C-02).
-func afterTOTPProof(prev auth.SessionData, a *authmw.Actor, now time.Time) auth.SessionData {
-	sd := afterTOTPFields(prev, a)
+func afterTOTPProof(prev auth.SessionData, a *authmw.Actor, proved string, now time.Time) auth.SessionData {
+	sd := afterTOTPFields(prev, a, proved)
 	sd.ProvedAt = now
 	return sd
 }
@@ -310,8 +327,8 @@ func afterTOTPProof(prev auth.SessionData, a *authmw.Actor, now time.Time) auth.
 // (C-02): a borrowed session that enrols its own authenticator must not walk
 // away with a fresh proof, or the enrolment would be the way round the rule
 // that guards credentials.
-func afterTOTPEnrol(prev auth.SessionData, a *authmw.Actor) auth.SessionData {
-	return afterTOTPFields(prev, a)
+func afterTOTPEnrol(prev auth.SessionData, a *authmw.Actor, proved string) auth.SessionData {
+	return afterTOTPFields(prev, a, proved)
 }
 
 // GET /api/v1/auth/saml/login — starts a fresh SAML sign-in at the IdP.
@@ -588,6 +605,7 @@ func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, 
 		Role:           u.Role,
 		MFAPassed:      true,
 		FactorVerified: factorProved || passkeyGrade,
+		ProvedWith:     "sso",
 		ProvedAt:       auth.SSOProvedAt(asserted, now),
 	}
 	to := "/"
@@ -685,18 +703,30 @@ func firstNonEmpty(vals ...string) string {
 // sign-in, whose session is justified by a credential just checked, uses
 // startSession with the epoch read alongside that credential instead.
 func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData) error {
+	_, err := s.rotateSession(w, r, sd)
+	return err
+}
+
+// rotateSession is writeSession that also returns the id of the row it wrote.
+// The write deletes the row the request came in on, so a caller that goes on to
+// write under its session (a passkey add, after takePasskeyChallenge has
+// re-minted it) must use this id, not the request's.
+func (s *Server) rotateSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData) (string, error) {
 	// Ignore the decode error: Get always returns a usable session even when an
 	// existing cookie can't be decoded. We're replacing it anyway.
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	replaced, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
 	sd.Epoch = replaced.Epoch
-	return s.mintSession(w, r, session, sd)
+	if err := s.mintSession(w, r, session, sd); err != nil {
+		return "", err
+	}
+	return session.ID, nil
 }
 
 // startSession is writeSession for a session a credential has just justified:
 // a sign-in (password, identity provider, signup), or a change that ended
 // every session of the account and hands the caller a new one (the own
-// password change, the first second factor). epoch is the account's security
+// password change, or a factor change that moved the account's epoch). epoch is the account's security
 // epoch read in the same statement as that credential (the row the password
 // hash came from, the statement that made the change), never read again
 // afterwards: a recovery that commits between the two leaves this session
@@ -707,20 +737,37 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, sd auth.Se
 	return s.mintSession(w, r, session, sd)
 }
 
-// mintSession stores sd under a newly minted id, deleting the row the request's
-// session had. See writeSession.
-func (s *Server) mintSession(w http.ResponseWriter, r *http.Request, session *sessions.Session, sd auth.SessionData) error {
-
+// startFreshSession is startSession for a change that has already ended every
+// session of the account, the caller's own row included (an own password change
+// does). Nothing of the request's is left to replace, so a row that is gone is
+// not a refusal here: the new session is minted under the epoch the change
+// produced, and the old row, if it is still there, is deleted. The change itself
+// refused a caller whose row was gone before it wrote (userstore's
+// passwordChangeMayWrite), so the row the change ended is the one this request
+// loaded, and the new id is never the old one.
+func (s *Server) startFreshSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData, epoch int64) error {
+	session, _ := s.sessions.Get(r, auth.SessionName)
 	if session.ID != "" {
-		// Drop the row the incoming cookie pointed at, then clear the id so
-		// Save mints a new one. Deleting matters as much as rotating: left
-		// behind, the old id keeps working for whoever still holds it.
-		if err := s.sessions.Delete(r.Context(), session.ID); err != nil {
+		if _, err := s.sessions.Delete(r.Context(), session.ID); err != nil {
 			return fmt.Errorf("rotating session: %w", err)
 		}
 		session.ID = ""
 	}
+	sd.Epoch = epoch
+	return s.mintSession(w, r, session, sd)
+}
 
+// mintSession stores sd under a newly minted id, replacing the row the
+// request's session had. See writeSession.
+//
+// A request whose own row is already gone was ended while it was in flight (a
+// recovery, a sign-out, a factor change that ended it). Minting for it would
+// revive a session the owner ended, so it refuses (errSessionEnded, 401) and
+// writes nothing: the row the request had loaded is the one thing a re-mint
+// may replace. The check and the replacement are one transaction in the store
+// (Rotate), so a factor write that ends the row while this waits for the
+// account's lock is seen, not raced.
+func (s *Server) mintSession(w http.ResponseWriter, r *http.Request, session *sessions.Session, sd auth.SessionData) error {
 	session.Values[auth.SessionDataKey] = sd
 
 	// A half-signed-in session's row and cookie die with its deadline, so an
@@ -740,7 +787,17 @@ func (s *Server) mintSession(w http.ResponseWriter, r *http.Request, session *se
 		opts.MaxAge = int(auth.PreLoginWindow.Seconds())
 		session.Options = &opts
 	}
-	return session.Save(r, w)
+	if session.ID == "" {
+		return session.Save(r, w)
+	}
+	rotated, err := s.sessions.Rotate(r, w, session)
+	if err != nil {
+		return fmt.Errorf("rotating session: %w", err)
+	}
+	if !rotated {
+		return errSessionEnded
+	}
+	return nil
 }
 
 // handleAuthProviders returns the sign-in methods the login page can use now.

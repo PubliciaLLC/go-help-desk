@@ -95,7 +95,8 @@ func (s *Service) RevokeAllForUser(ctx context.Context, actorID, ownerID uuid.UU
 }
 
 // endReason checks the reason of EndSessionsAndConnections: the person signing
-// out everywhere, a key that may have been copied, the first second factor.
+// out everywhere, a key that may have been copied, or (pre-S1 only, see
+// ReasonFactorEnrolled) a first second factor.
 func endReason(reason string) error {
 	switch reason {
 	case ReasonOwnerSignOut, ReasonPasskeySuspect, ReasonFactorEnrolled:
@@ -125,10 +126,15 @@ type Ended struct {
 // The sessions end by the account's security epoch as well as by delete, so a
 // session minted afterwards by a request that was in flight is dead too. from
 // is the epoch of the session asking, when the caller is to be handed a new
-// session (the first second factor): the change is made only while the
+// session (pre-S1 only): the change is made only while the
 // account still has it, and ErrSessionEnded (nothing changed) when a recovery
 // came first. nil for a change that keeps no session (sign out everywhere, a
 // suspected clone).
+//
+// Deprecated: from is unused in production. Every caller passes nil since the
+// S1 change (no first factor ends sessions any more), so the ErrSessionEnded
+// branch is reached only by tests. Remove the parameter and the branch in a
+// separate commit.
 func (s *Service) EndSessionsAndConnections(ctx context.Context, actorID *uuid.UUID, ownerID uuid.UUID, reason string, from *int64) (Ended, error) {
 	if err := endReason(reason); err != nil {
 		return Ended{}, err
@@ -184,6 +190,15 @@ func (s *Service) revokeAllForUser(ctx context.Context, actorID *uuid.UUID, owne
 		return 0, err
 	}
 	return n, nil
+}
+
+// RevokeAllForFactorChange is the owner's "Also disconnect connected apps" box
+// on a change to their own factors when the change adds a passkey, which ends
+// no session. It deletes every connection ownerID holds, with the entry
+// (reason owner_factor_change, the owner as the actor), as RevokeAllForUser
+// does, and returns how many went.
+func (s *Service) RevokeAllForFactorChange(ctx context.Context, ownerID uuid.UUID) (int64, error) {
+	return s.revokeAllForUser(ctx, &ownerID, ownerID, user.ConnReasonOwnerFactorChange)
 }
 
 // RevokeAllForClient is "Disconnect everyone from this app": every connection

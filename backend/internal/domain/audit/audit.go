@@ -279,7 +279,14 @@ var shownKeys = map[string]bool{
 	// (#615, #616b): its id. Its label is free text the owner typed and is not
 	// written.
 	"passkeyid": true,
-	"osuser":    true, "host": true, "source": true,
+	// An owner's own factor change (S1): how many sessions it ended, whether
+	// the caller's own session was ended or restricted, the scope of the
+	// sessions a change ended ("other", "restricted" or "first_factor", a fixed
+	// vocabulary) and how many sessions that ended. Counts and flags only: the
+	// sessions' ids and what they proved are never written.
+	"sessionsended": true, "callerrestricted": true,
+	"callerended": true, "scope": true, "count": true, "enrolmentrequired": true,
+	"osuser": true, "host": true, "source": true,
 	// The priority change and SLA re-match (#443b): why the priority changed
 	// and what happened to the SLA (fixed enums), and the policy and record
 	// ids before and after.

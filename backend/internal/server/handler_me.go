@@ -57,6 +57,7 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		v.ReauthSSO = ""
 		v.NeedsBackupFactor = false
 	} else {
+		v.MFACleanupRequired = a.CleanupOnly
 		// MCP connections: for the Account page, which a key has none of.
 		on := s.connectionsEffective(r.Context())
 		v.ConnectionsEnabled = &on
@@ -122,6 +123,12 @@ type meUser struct {
 	// MCPURL is the address a person gives an assistant, present while
 	// connections are on: the issuer's /mcp, which is what a token is issued for.
 	MCPURL string `json:"mcp_url,omitempty"`
+	// MFACleanupRequired is true for a restricted session (S1): the account's
+	// second step changed, and this session has not proved a factor the
+	// account holds now, so every route but the cleanup screen's answers 403
+	// mfa_cleanup_required. Absent otherwise, so a client that does not know
+	// the field sees no change.
+	MFACleanupRequired bool `json:"mfa_cleanup_required,omitempty"`
 }
 
 // switchState is one email switch as it applies to this person: whether they
@@ -335,8 +342,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	// the other sessions must die — but signing yourself out of the tab you
 	// just used to do it is a bug, not security: the caller is given a new
 	// session under the epoch the change produced.
+	//
+	// The asking session's row is checked under the same lock (CallerSession): a
+	// session the owner ended while this request was in flight writes nothing.
 	epoch, err := s.users.SetPassword(r.Context(), a.UserID, next,
-		user.PasswordProof{VerifiedHash: verified, SessionEpoch: prev.Epoch}, body.DisconnectApps)
+		user.PasswordProof{VerifiedHash: verified, SessionEpoch: prev.Epoch, CallerSession: current.ID}, body.DisconnectApps)
 	switch {
 	case errors.Is(err, user.ErrCurrentPasswordChanged):
 		// 400 as for a wrong one (#555): the password typed is not the
@@ -357,6 +367,9 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		// for this role) the password is no more a proof here than at POST
 		// /me/reauth, and the earlier one is carried.
 		ProvedAt: provedByPassword(u, s.adminSvc.SAMLEnabled(r.Context()), prev.ProvedAt, time.Now()),
+		// Carried: the proof of the factor the session holds is not lost by
+		// changing the password (the restriction reads it at load).
+		ProvedWith: prev.ProvedWith,
 		// Carried, or a session that owes a passkey could change its password
 		// and then pass MFA with a TOTP code (#616c).
 		PasskeyOwed: owedPasskey,
@@ -370,7 +383,9 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !sd.MFAPassed {
 		sd.PendingUntil = prev.PendingUntil
 	}
-	if err := s.startSession(w, r, sd, epoch); err != nil {
+	// The change ended every session, this one included, so the new one is
+	// minted fresh (startFreshSession), not as a re-mint of a row that is gone.
+	if err := s.startFreshSession(w, r, sd, epoch); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -453,6 +468,11 @@ func (s *Server) handleMFAEnrollStart(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/v1/me/mfa/enroll/confirm
+//
+// Body: {"code", "disconnect_other_sessions", "disconnect_apps"}; both boxes are
+// optional and default to unticked. Answers 200 with what the change did (S1
+// cases F and 1, 2): the caller keeps access and is handed a session that
+// proves the new secret.
 func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) {
 	// Re-checked here, not just at /mfa/enroll: that call staged a secret at
 	// a moment the account happened to be unprotected, and this one decides
@@ -467,10 +487,28 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 	}
 	a := authmw.GetActor(r)
 	var body struct {
-		Code string `json:"code"`
+		Code                    string `json:"code"`
+		DisconnectOtherSessions bool   `json:"disconnect_other_sessions"`
+		DisconnectApps          bool   `json:"disconnect_apps"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
+	}
+	// Only a replacement of an authenticator the account already has may end
+	// other sessions. Refused before anything is written: a first factor, or a
+	// later add by a session that proved a passkey, ends none.
+	if body.DisconnectOtherSessions {
+		u, err := s.users.GetByID(r.Context(), a.UserID)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if !a.FactorVerified || !u.MFAEnabled {
+			Error(w, http.StatusBadRequest, "bad_request",
+				"signing out other sessions applies only when you replace your authenticator app. "+
+					"Adding a second factor ends no other sessions.")
+			return
+		}
 	}
 	// Same durable budget as verification, and spent the same way: before the
 	// code is checked, so concurrent attempts cannot all pass an unchanged
@@ -488,7 +526,11 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 
 	// sd.Epoch: the write is refused (401 session_ended, nothing written) when
 	// a recovery of the account landed after this request was authenticated.
-	if err := s.users.ConfirmMFAEnrollmentWith(r.Context(), a.UserID, sd.PendingMFASecret, body.Code, a.FactorVerified, sd.Epoch); err != nil {
+	// The replacement is a FactorVerified caller: allowReplace is what it proved.
+	ends := user.FactorChangeEnds{OtherSessions: body.DisconnectOtherSessions, Apps: body.DisconnectApps}
+	res, err := s.users.ConfirmMFAEnrollmentChange(r.Context(), a.UserID, sd.PendingMFASecret, body.Code,
+		a.FactorVerified, sd.Epoch, session.ID, ends)
+	if err != nil {
 		// Another confirm enrolled this account between the guard above and
 		// the write (#338): the same refusal the guard gives, not a bad code.
 		if errors.Is(err, user.ErrMFAAlreadyEnrolled) {
@@ -510,15 +552,19 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 		handleError(w, err)
 		return
 	}
-	// Successful enrollment satisfies this login's MFA challenge — flip the
-	// session so forced-enrollment users aren't locked out until they log out.
-	// Every other session ends: see writeSessionAfterNewFactor.
-	//
-	// Unless the sign-in owes a passkey (#616c): an authenticator proves a
-	// factor there, which lets a key be registered, but only the key passes.
-	if err := s.writeSessionAfterNewFactor(w, r, afterTOTPEnrol(sd, a), !a.FactorVerified); err != nil {
+	// The caller proved the secret it has just adopted, so it keeps access (C-02:
+	// an enrolment is not a fresh proof, and carries the earlier one). It is
+	// handed a new session under the epoch the change left: the same one unless
+	// the sessions box moved it.
+	proved := "totp:" + auth.TOTPFingerprint(sd.PendingMFASecret)
+	if err := s.startSession(w, r, afterTOTPEnrol(sd, a, proved), res.Epoch); err != nil {
 		handleError(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	replaced := res.Replaced
+	JSON(w, http.StatusOK, factorChangeAnswer{
+		Replaced:         &replaced,
+		SessionsEnded:    res.SessionsEnded,
+		CallerRestricted: res.CallerRestricted,
+	})
 }

@@ -77,6 +77,17 @@ describe('Reset MFA on the admin user page', () => {
     expect(await screen.findByRole('button', { name: 'Reset MFA' })).toBeTruthy()
   })
 
+  // S1: the page cannot see whether the role requires a second step, so the
+  // copy says it only when it does. It must not promise a set-up for everyone.
+  it('says the person sets up a new second step only where their role requires one', async () => {
+    mockApi(user({ mfa_enabled: true, passkey_count: 0 }))
+    renderWithQuery(<UserDetailPage />)
+
+    await screen.findByRole('button', { name: 'Reset MFA' })
+    expect(screen.queryByText(/user re-enrols on next login/)).toBeNull()
+    expect(screen.getByText(/If their role requires a second step, they set up a new one at their next sign-in/)).toBeTruthy()
+  })
+
   it('is not offered when there is nothing to reset', async () => {
     mockApi(user({ mfa_enabled: false, passkey_count: 0 }))
     renderWithQuery(<UserDetailPage />)

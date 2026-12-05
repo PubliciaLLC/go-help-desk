@@ -104,6 +104,10 @@ func TestEpoch_AFactorWriteFromASessionEndedInFlightWritesNothing(t *testing.T) 
 		written func(t *testing.T, h *harness) bool
 		// recovery is what lands in the gap.
 		recovery func(*testing.T, *harness) func()
+		// forward is the status of a run that is not recovered (S1: a TOTP
+		// confirm answers 200 with what it did; passkey register finish 200 with
+		// sessions_ended).
+		forward int
 	}{
 		{
 			name: "TOTP confirm, the first factor, across a password reset",
@@ -117,6 +121,7 @@ func TestEpoch_AFactorWriteFromASessionEndedInFlightWritesNothing(t *testing.T) 
 			},
 			written:  func(t *testing.T, h *harness) bool { on, _ := h.staffTOTP(t); return on },
 			recovery: recoverStaff,
+			forward:  http.StatusOK,
 		},
 		{
 			name: "TOTP confirm, replacing the factor, across an MFA reset",
@@ -130,6 +135,7 @@ func TestEpoch_AFactorWriteFromASessionEndedInFlightWritesNothing(t *testing.T) 
 			},
 			written:  func(t *testing.T, h *harness) bool { on, _ := h.staffTOTP(t); return on },
 			recovery: resetStaffMFA,
+			forward:  http.StatusOK,
 		},
 		{
 			name: "passkey registration, the first factor, across a password reset",
@@ -143,6 +149,7 @@ func TestEpoch_AFactorWriteFromASessionEndedInFlightWritesNothing(t *testing.T) 
 			},
 			written:  func(t *testing.T, h *harness) bool { return h.staffPasskeys(t) > 0 },
 			recovery: recoverStaff,
+			forward:  http.StatusOK,
 		},
 		{
 			name: "passkey registration, a later factor, across an MFA reset",
@@ -156,6 +163,7 @@ func TestEpoch_AFactorWriteFromASessionEndedInFlightWritesNothing(t *testing.T) 
 			},
 			written:  func(t *testing.T, h *harness) bool { return h.staffPasskeys(t) > 0 },
 			recovery: resetStaffMFA,
+			forward:  http.StatusOK,
 		},
 	}
 	for _, tc := range cases {
@@ -177,7 +185,7 @@ func TestEpoch_AFactorWriteFromASessionEndedInFlightWritesNothing(t *testing.T) 
 					}
 					res, body := tc.run(t, h, recovery)
 					if !inFlight {
-						require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+						require.Equal(t, tc.forward, res.StatusCode, "body: %s", body)
 						require.True(t, tc.written(t, h))
 						return
 					}

@@ -28,6 +28,7 @@ var searchSpellings = []string{
 	"status_id", "template_body", "template_html", "template_name", "template_subject", "totp_cleared",
 	"type_id", "url_changed", "url_host", "visible_on_new", "visible_to_guests",
 	"field_def_id", "value_set",
+	"sessions_ended", "caller_restricted", "caller_ended", "scope", "count", "enrolment_required",
 }
 
 // SearchableKeys is every Before/After key a free-text search may look inside,

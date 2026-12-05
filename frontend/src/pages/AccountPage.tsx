@@ -29,6 +29,15 @@ import { useAuthStore } from '@/store/auth'
 import { clearDismissedNotices } from '@/lib/noticeDismissal'
 import { forgetReturnTo } from '@/lib/returnTo'
 import { MY_CONNECTIONS_KEY, useMyConnections } from '@/lib/useMyConnections'
+import { useFactorChangeNotice } from '@/lib/useFactorChangeNotice'
+import { flagArgs } from '@/lib/factorFlags'
+import {
+  LAST_FACTOR_REQUIRED_HINT, OWN_PASSKEY_LINE, PASSWORD_ONLY_LINE, REPLACE_LINE, refusalCopy,
+} from '@/lib/factorChangeCopy'
+import { openMfaCleanup } from '@/lib/mfaCleanup'
+import { openEnrolNow } from '@/lib/enrolNow'
+import { AppsBox, SessionsBox } from '@/components/FactorBoxes'
+import { EndUnverifiedControl, FactorChangeNotice } from '@/components/FactorChangeNotice'
 
 // Everything a signed-in person can change about their own sign-in, in one
 // place. Before this existed there was nowhere to do any of it: enrolment
@@ -388,32 +397,19 @@ function PasskeyRow({ p, onRemove }: { p: Passkey; onRemove: (p: Passkey) => voi
   )
 }
 
-// The account's first second factor ends its connected apps on the server: they
-// were approved from sessions that had proved only the password. The list is
-// read again, and when it had apps the person is told, in the password
-// section's words. A later factor ends none.
-const APPS_ENDED = 'Your connected apps were disconnected.'
-
-function useFirstFactorEndsApps() {
-  const qc = useQueryClient()
-  const apps = useMyConnections()
-  const [ended, setEnded] = useState(false)
-  return {
-    ended,
-    /** After a factor was added; first: the account held none before it. */
-    added(first: boolean) {
-      setEnded(first && apps.list.length > 0)
-      void qc.invalidateQueries({ queryKey: MY_CONNECTIONS_KEY })
-    },
-  }
-}
+type Flags = { sessions: boolean; apps: boolean }
+const NO_FLAGS: Flags = { sessions: false, apps: false }
 
 function PasskeySection() {
   const qc = useQueryClient()
-  const firstFactor = useFirstFactorEndsApps()
+  const apps = useMyConnections()
+  const notice = useFactorChangeNotice()
   const [name, setName] = useState('')
+  const [addApps, setAddApps] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState<Passkey | null>(null)
+  const [flags, setFlags] = useState<Flags>(NO_FLAGS)
+  const [removeError, setRemoveError] = useState('')
   const supported = browserSupportsPasskeys()
   const stepUp = useStepUp()
   const user = useAuthStore((s) => s.user)
@@ -422,12 +418,18 @@ function PasskeySection() {
   const passkeys = useQuery({ queryKey: ['passkeys'], queryFn: listPasskeys, enabled: supported })
 
   const add = useMutation({
-    mutationFn: () => addPasskey(name.trim()),
-    onSuccess: () => {
+    mutationFn: () => addPasskey(name.trim(), ...flagArgs({ disconnectApps: addApps })),
+    onSuccess: (res) => {
       // The list as it was before this key: the account's first factor if it
-      // held no key and no authenticator.
-      firstFactor.added(!user?.mfa_enabled && (passkeys.data ?? []).length === 0)
+      // held no key and no authenticator. A first factor ends the sessions that
+      // did not use a second step; a later add ends none.
+      const first = !user?.mfa_enabled && (passkeys.data ?? []).length === 0
+      notice.show({
+        change: 'added', first, from: '', sessionsEnded: res.sessions_ended, sessionsBox: false, lastFactor: false,
+        appsEnded: addApps && apps.list.length > 0,
+      })
       setName('')
+      setAddApps(false)
       // A passkey is a way to confirm it is you: the notice has done its job.
       if (user?.needs_backup_factor) setUser({ ...user, needs_backup_factor: false })
       qc.invalidateQueries({ queryKey: ['passkeys'] })
@@ -443,10 +445,42 @@ function PasskeySection() {
   })
 
   const remove = useMutation({
-    mutationFn: (p: Passkey) => removePasskey(p.id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['passkeys'] }),
-    onError: (err, p) => {
-      if (stepUp.offer(err, () => remove.mutate(p))) return
+    mutationFn: ({ p, f }: { p: Passkey; f: Flags }) =>
+      removePasskey(p.id, ...flagArgs({ disconnectOtherSessions: f.sessions, disconnectApps: f.apps })),
+    onSuccess: (res, { p, f }) => {
+      void qc.invalidateQueries({ queryKey: ['passkeys'] })
+      setPending(null)
+      // The account's last factor went and this session's role requires one:
+      // the sign-in page asks for a new one, and says so.
+      if (res.mfa_enrollment_needed || res.passkey_enrollment_needed) {
+        openEnrolNow(res.mfa_enrollment_needed ? 'enrol_now' : 'enrol_now_passkey')
+        return
+      }
+      // This session was the one that signed in with the key, and is now left
+      // needing a factor: the cleanup screen says what to do.
+      if (res.caller_restricted) {
+        openMfaCleanup({ removedPasskey: true })
+        return
+      }
+      notice.show({
+        change: 'removed',
+        first: false,
+        from: `"${labelFor(p)}"`,
+        sessionsEnded: res.sessions_ended,
+        sessionsBox: f.sessions,
+        appsEnded: f.apps && apps.list.length > 0,
+        lastFactor: (passkeys.data ?? []).length === 1 && !user?.mfa_enabled,
+      })
+    },
+    onError: (err, { p, f }) => {
+      // A role's rule, refused: the dialog says so and stays open, nothing is removed.
+      const refusal = refusalCopy(extractErrorCode(err))
+      if (refusal) {
+        setRemoveError(refusal)
+        return
+      }
+      setPending(null)
+      if (stepUp.offer(err, () => remove.mutate({ p, f }))) return
       setError(extractError(err))
     },
   })
@@ -485,6 +519,12 @@ function PasskeySection() {
 
   const list = passkeys.data ?? []
 
+  function openRemove(p: Passkey) {
+    setFlags(NO_FLAGS)
+    setRemoveError('')
+    setPending(p)
+  }
+
   return (
     <Section
       icon={<KeyRoundIcon className="h-4 w-4" />}
@@ -498,7 +538,7 @@ function PasskeySection() {
       ) : (
         <ul className="divide-y">
           {list.map((p) => (
-            <PasskeyRow key={p.id} p={p} onRemove={setPending} />
+            <PasskeyRow key={p.id} p={p} onRemove={openRemove} />
           ))}
         </ul>
       )}
@@ -522,28 +562,52 @@ function PasskeySection() {
             placeholder="Work laptop"
           />
         </div>
+        {apps.list.length > 0 && (
+          <div className="w-full">
+            <AppsBox apps={apps.list} checked={addApps} onChange={setAddApps} />
+          </div>
+        )}
         <Button type="submit" disabled={add.isPending}>
           {add.isPending ? 'Waiting for your key…' : 'Add a passkey'}
         </Button>
       </form>
       <Notice kind="error">{error}</Notice>
-      {firstFactor.ended && <Notice kind="ok">{APPS_ENDED}</Notice>}
+      {notice.outcome && <FactorChangeNotice outcome={notice.outcome} />}
       {stepUp.panel}
 
       <ConfirmDialog
         open={pending !== null}
-        onOpenChange={(open) => !open && setPending(null)}
+        onOpenChange={(open) => {
+          if (!open) setPending(null)
+        }}
         title="Remove this passkey?"
         description={
-          pending
-            ? `"${labelFor(pending)}" will stop working for signing in. This cannot be undone.`
-            : undefined
+          pending ? (
+            <>
+              <p>{`"${labelFor(pending)}" will stop working for signing in. This cannot be undone.`}</p>
+              <p className="mt-2">
+                Other sessions that signed in with this passkey are signed out.
+              </p>
+              <p className="mt-2">{OWN_PASSKEY_LINE}</p>
+              <p className="mt-2">{PASSWORD_ONLY_LINE}</p>
+              {(passkeys.data ?? []).length === 1 && !user?.mfa_enabled && (
+                <p className="mt-2">{LAST_FACTOR_REQUIRED_HINT}</p>
+              )}
+              <div className="mt-3 space-y-3">
+                <SessionsBox checked={flags.sessions} onChange={(v) => setFlags({ ...flags, sessions: v })} />
+                {apps.list.length > 0 && (
+                  <AppsBox apps={apps.list} checked={flags.apps} onChange={(v) => setFlags({ ...flags, apps: v })} />
+                )}
+              </div>
+            </>
+          ) : undefined
         }
         confirmLabel="Remove"
         destructive
+        isPending={remove.isPending}
+        error={removeError || undefined}
         onConfirm={() => {
-          if (pending) remove.mutate(pending)
-          setPending(null)
+          if (pending) remove.mutate({ p: pending, f: flags })
         }}
       />
     </Section>
@@ -560,16 +624,33 @@ function AuthenticatorSection() {
   const [qr, setQR] = useState('')
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
+  const [sessions, setSessions] = useState(false)
+  const [apps, setApps] = useState(false)
   const stepUp = useStepUp()
   const qc = useQueryClient()
-  const firstFactor = useFirstFactorEndsApps()
+  const held = useMyConnections()
+  const notice = useFactorChangeNotice()
+  // An account with an app is replacing it: the form says so and offers the sessions box.
+  const replacing = !!user?.mfa_enabled
 
   const confirm = useMutation({
-    mutationFn: () => enrollMFAConfirm(code),
-    onSuccess: () => {
-      // This form is offered only to an account with no authenticator: it was
-      // the first factor unless the account holds a passkey.
-      firstFactor.added((qc.getQueryData<Passkey[]>(['passkeys']) ?? []).length === 0)
+    mutationFn: () => enrollMFAConfirm(code, ...flagArgs({ disconnectOtherSessions: sessions, disconnectApps: apps })),
+    onSuccess: (res) => {
+      if (res.caller_restricted) {
+        openMfaCleanup({ removedPasskey: false })
+        return
+      }
+      // The first factor is an app added to an account that holds no passkey either.
+      const passkeys = (qc.getQueryData<Passkey[]>(['passkeys']) ?? []).length
+      notice.show({
+        change: res.replaced ? 'replaced' : 'added',
+        first: !res.replaced && passkeys === 0,
+        from: 'your old authenticator app',
+        sessionsEnded: res.sessions_ended,
+        sessionsBox: sessions,
+        appsEnded: apps && held.list.length > 0,
+        lastFactor: false,
+      })
       setSecret('')
       setQR('')
       setCode('')
@@ -585,6 +666,9 @@ function AuthenticatorSection() {
       const { secret, qr_data_url } = await enrollMFAStart()
       setSecret(secret)
       setQR(qr_data_url)
+      // Each time the form opens, both boxes start unticked.
+      setSessions(false)
+      setApps(false)
     } catch (err) {
       if (!stepUp.offer(err, () => void start())) setError(extractError(err))
     } finally {
@@ -598,17 +682,12 @@ function AuthenticatorSection() {
       title="Authenticator app"
       description="A six-digit code from an app on your phone."
     >
-      {user?.mfa_enabled ? (
+      {user?.mfa_enabled && !secret ? (
         <div className="flex flex-wrap items-center gap-3">
           <Badge variant="success">Set up</Badge>
-          {/* There is deliberately no button here. Nothing in the API removes
-              an authenticator, because an account's second factor should not
-              be strippable by whoever is holding the session. An
-              administrator resets it with `/app/server reset-factors`. */}
-          <p className="text-xs text-fg-faint">
-            To replace it, ask an administrator to reset your second factor.
-          </p>
-          {firstFactor.ended && <Notice kind="ok">{APPS_ENDED}</Notice>}
+          <Button variant="outline" onClick={start} disabled={starting}>
+            {starting ? 'Starting…' : 'Replace authenticator app'}
+          </Button>
         </div>
       ) : secret ? (
         <form
@@ -619,6 +698,12 @@ function AuthenticatorSection() {
             confirm.mutate()
           }}
         >
+          {replacing && (
+            <>
+              <p className="text-sm text-fg-muted">{REPLACE_LINE}</p>
+              <p className="text-sm text-fg-muted">{PASSWORD_ONLY_LINE}</p>
+            </>
+          )}
           <p className="text-sm text-fg-muted">Scan this with your authenticator app:</p>
           {qr && <img src={qr} alt="Scan this code with your authenticator app" className="h-44 w-44" />}
           <p className="text-xs text-fg-faint">
@@ -637,8 +722,10 @@ function AuthenticatorSection() {
               required
             />
           </div>
+          {replacing && <SessionsBox checked={sessions} onChange={setSessions} />}
+          {held.list.length > 0 && <AppsBox apps={held.list} checked={apps} onChange={setApps} />}
           <Button type="submit" disabled={confirm.isPending}>
-            {confirm.isPending ? 'Checking…' : 'Finish setup'}
+            {confirm.isPending ? 'Checking…' : replacing ? 'Finish replacing' : 'Finish setup'}
           </Button>
         </form>
       ) : (
@@ -647,6 +734,7 @@ function AuthenticatorSection() {
         </Button>
       )}
       <Notice kind="error">{error}</Notice>
+      {notice.outcome && <FactorChangeNotice outcome={notice.outcome} />}
       {stepUp.panel}
     </Section>
   )
@@ -675,6 +763,10 @@ function SignOutEverywhereSection() {
   const apps = useMyConnections()
   const [disconnectApps, setDisconnectApps] = useState(true)
   const boxId = useId()
+  // The end-unverified action stays here after a factor change's step is closed.
+  // Offered only when the account holds a second factor to be unverified against.
+  const passkeys = useQuery({ queryKey: ['passkeys'], queryFn: listPasskeys, enabled: user !== null && browserSupportsPasskeys() })
+  const hasSecondFactor = !!user?.mfa_enabled || (passkeys.data?.length ?? 0) > 0
 
   const revoke = useMutation({
     mutationFn: () => (apps.involved ? revokeAllSessions({ disconnectApps }) : revokeAllSessions()),
@@ -693,6 +785,14 @@ function SignOutEverywhereSection() {
       title="Sign out everywhere"
       description="For a session you did not end, or a device you no longer have."
     >
+      {hasSecondFactor && (
+        <div className="mb-4 space-y-2">
+          <p className="text-xs text-fg-faint">
+            Ends every session that did not use a second factor the account holds now, including this one if it did not.
+          </p>
+          <EndUnverifiedControl />
+        </div>
+      )}
       <Button
         variant="outline"
         onClick={() => {
@@ -752,6 +852,9 @@ export function AccountPage() {
         <AppearanceSection />
         <EmailNotificationsSection />
         <PasswordSection />
+        <p className="text-sm text-fg-muted">
+          This help desk asks for your second step at sign-in only while an administrator has second steps turned on.
+        </p>
         <PasskeySection />
         <AuthenticatorSection />
         <SignOutEverywhereSection />

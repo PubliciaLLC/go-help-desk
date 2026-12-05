@@ -22,7 +22,7 @@ function serve(settings: Record<string, unknown> = {}, opts: { email?: boolean; 
     if (url === '/admin/security-warnings') {
       return Promise.resolve({ data: { insecure_secrets: [], email: { enabled: opts.email ?? true } } })
     }
-    if (url === '/admin/post-upgrade') return Promise.resolve({ data: { old_password_accounts: opts.old ?? 0 } })
+    if (url === '/admin/post-upgrade') return Promise.resolve({ data: { old_password_accounts: opts.old ?? 0, factor_holders: { admin: 0, staff: 0, user: 0 } } })
     return Promise.resolve({ data: {} })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   }) as any)

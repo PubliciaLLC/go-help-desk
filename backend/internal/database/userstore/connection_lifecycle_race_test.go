@@ -60,7 +60,7 @@ var lifecycleOps = []lifecycleOp{
 		if err != nil {
 			return err
 		}
-		_, err = e.svc.SetPassword(context.Background(), u.ID, "an-owner-chosen-passphrase", proofOf(current), true)
+		_, err = e.svc.SetPassword(context.Background(), u.ID, "an-owner-chosen-passphrase", proofFrom(e.t, e.db.SQL, current), true)
 		return err
 	}, ""},
 	{"emailed-link password reset", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {

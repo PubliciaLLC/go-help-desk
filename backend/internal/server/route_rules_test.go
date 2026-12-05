@@ -53,6 +53,7 @@ func TestRoutes_SessionOnlyRefuseAKeyHoldingEveryScope(t *testing.T) {
 		{http.MethodPatch, hooksPath + "/" + hook.String()},
 		{http.MethodPost, hooksPath + "/" + hook.String() + "/reapprove"},
 		{http.MethodPost, "/api/v1/me/sessions/revoke"},
+		{http.MethodPost, "/api/v1/me/sessions/end-unverified"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {

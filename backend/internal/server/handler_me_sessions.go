@@ -12,6 +12,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -88,6 +89,68 @@ func (s *Server) handleRevokeMySessions(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// POST /api/v1/me/sessions/end-unverified: the cleanup screen's "End sessions
+// that did not prove a factor" (S1).
+//
+// Ends every session of the account that is restricted now (the rules are
+// userstore.EndRestrictedSessions): a session whose factor proof the account no
+// longer has, and one that passed MFA without proving a factor. The caller's own
+// session is ended when it is one of them, and then its cookie is expired as
+// sign-out-everywhere does and the answer says signed_out. A verified caller is
+// kept and its cookie is not touched.
+//
+// {"disconnect_apps": true} also disconnects the connections, in the same
+// transaction. The body is optional, as sign-out-everywhere's is.
+//
+// The account must hold a second factor: with none, nothing is restricted, so
+// the answer is 409 no_second_factor and nothing ends. A failed transaction
+// ends nothing and answers 500 sessions_not_ended.
+//
+// It is session only (DenyMachineCredentials) and sits inside the RequireMFA
+// group, which admits a restricted session (it has MFAPassed but no factor
+// proof) and refuses a half-signed-in one. It asks for no RecentAuth: a session
+// that cannot prove itself must still be able to leave. The gate's allow-list
+// lets a restricted session through to it and nothing else.
+func (s *Server) handleEndUnverifiedSessions(w http.ResponseWriter, r *http.Request) {
+	a := authmw.GetActor(r)
+	var body struct {
+		DisconnectApps bool `json:"disconnect_apps"`
+	}
+	if !decodeOptionalJSON(w, r, &body) {
+		return
+	}
+	sess, _ := s.sessions.Get(r, auth.SessionName) // the session is the actor's; Get returns it even on a decode error
+	res, err := s.users.EndRestrictedSessions(r.Context(), a.UserID, sess.ID, body.DisconnectApps)
+	switch {
+	case errors.Is(err, user.ErrNoSecondFactor):
+		Error(w, http.StatusConflict, "no_second_factor", "This account has no second factor, so there is nothing to end.")
+		return
+	case errors.Is(err, user.ErrSessionStale):
+		// The caller ended while the request was in flight: as every session
+		// that is gone, the answer is session_ended, not a server fault.
+		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again.")
+		return
+	case err != nil:
+		slog.ErrorContext(r.Context(), "ending the sessions that did not prove a factor failed", "error", err)
+		Error(w, http.StatusInternalServerError, "sessions_not_ended",
+			"The sessions could not be ended, so nothing was ended. Try again.")
+		return
+	}
+	if res.CallerEnded {
+		// As sign-out-everywhere: the row is gone, so expiring the cookie spares
+		// the browser a 401. A failure is logged, not answered.
+		sess.Options = &sessions.Options{MaxAge: -1}
+		if err := sess.Save(r, w); err != nil {
+			slog.WarnContext(r.Context(), "expiring the session cookie after ending unverified sessions failed", "error", err)
+		}
+	}
+	JSON(w, http.StatusOK, map[string]any{
+		"sessions_ended":    res.SessionsEnded,
+		"connections_ended": res.ConnectionsRevoked,
+		"signed_out":        res.CallerEnded,
+	})
 }
 
 // endSessionsAndConnections ends every session and every MCP connection of the

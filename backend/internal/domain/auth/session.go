@@ -1,6 +1,10 @@
 package auth
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,6 +67,20 @@ type SessionData struct {
 	// ignores it and may enrol a new one, and a password alone must not then
 	// replace the password of an account that has a factor (#498).
 	PasswordChangeNeedsNoFactor bool
+
+	// ProvedWith names the factor the session's holder last proved, for
+	// Restricted: "password", "sso", "totp:<fp>" (fp is TOTPFingerprint of the
+	// account's secret at that moment), "passkey:<credential id>", or "none"
+	// once a proof is withdrawn. Empty for a session saved before it existed,
+	// which Restricted trusts at load. Set by the sign-in, verify and
+	// enrolment writers and carried on every re-mint; a gob field, so there is
+	// no migration.
+	ProvedWith string
+
+	// CleanupOnly is Restricted, computed at load by the session store from
+	// the account's current factors. It is never trusted from the cookie: the
+	// store overwrites it on every load, as it does Role and Epoch.
+	CleanupOnly bool
 
 	// ProvedAt is the last moment this session's holder proved who they are:
 	// a password, a code or passkey from a factor the account already had, a
@@ -243,4 +261,118 @@ func (s SessionData) PendingExpired(now time.Time) bool {
 		return false
 	}
 	return s.PendingUntil.IsZero() || now.After(s.PendingUntil)
+}
+
+// AccountFactors is what an account holds now, as read at load.
+type AccountFactors struct {
+	TOTP            bool
+	TOTPFingerprint string
+	Passkeys        []uuid.UUID
+
+	// InstanceMFA is the instance's mfa_enabled setting. Off (or absent), no
+	// sign-in owes a second step, so no session is restricted by the factors
+	// its account holds (S1 design: the rule applies only while MFA is on).
+	//
+	// Deprecated: World B (commit 2) deletes this field, with its clauses in
+	// Restricted and ProofLost. The setting restricts and frees nothing then.
+	InstanceMFA bool
+}
+
+// Any reports whether the account holds a second factor of either kind.
+func (a AccountFactors) Any() bool {
+	return a.TOTP || len(a.Passkeys) > 0
+}
+
+// TOTPFingerprint is the value a "totp:" ProvedWith carries: the first 16 hex
+// characters of the SHA-256 of the stored secret. It must match the SQL in
+// the GetSession query exactly (see totpfingerprint_db_test.go).
+func TOTPFingerprint(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// Restricted reports whether a signed-in session must be confined to the
+// cleanup screen: the account holds a factor the session did not prove now.
+// Only a session that passed MFA is ever restricted; an account with no
+// factor restricts nothing, an SSO sign-in is trusted as the identity
+// provider's own proof, and nothing is restricted while the instance's MFA
+// setting is off (no sign-in owes a second step then).
+func Restricted(sd SessionData, a AccountFactors) bool {
+	switch {
+	case !a.InstanceMFA, !a.Any(), !sd.MFAPassed, sd.ProvedWith == "sso":
+		return false
+	case !sd.FactorVerified:
+		return true
+	}
+	return ProofLost(sd, a)
+}
+
+// ProofLost reports whether a session's factor proof is one the account no
+// longer holds: the TOTP it verified has been replaced or removed, or the
+// passkey it used is gone. It is the staleness half of Restricted, without the
+// MFAPassed test: a session that has not finished its second step is not
+// restricted by the load rule, but it must not write a factor on a proof the
+// account has replaced (see userstore's liveCaller). A session that verified
+// nothing, an SSO sign-in, a legacy session, and any account with no factor or
+// with the instance's MFA off, has no proof lost.
+func ProofLost(sd SessionData, a AccountFactors) bool {
+	p := sd.ProvedWith
+	switch {
+	case !a.InstanceMFA, !a.Any(), !sd.FactorVerified, p == "sso", p == "":
+		return false // p == "": legacy, trusted at load
+	case strings.HasPrefix(p, "passkey:"):
+		id, err := uuid.Parse(strings.TrimPrefix(p, "passkey:"))
+		return err != nil || !slices.Contains(a.Passkeys, id)
+	case strings.HasPrefix(p, "totp:"):
+		// An empty fingerprint on a TOTP account matches "totp:" literally. That
+		// is unreachable (the SQL hash of an enabled secret is never empty), and
+		// it is pinned by the "totp, empty fingerprint..." rows of TestRestricted
+		// in restricted_test.go.
+		return !a.TOTP || strings.TrimPrefix(p, "totp:") != a.TOTPFingerprint
+	default:
+		return true // "none", and anything unknown
+	}
+}
+
+// ProvesFactor reports whether a session's proof names a factor the account
+// still holds: a passkey by id, or the TOTP secret's current fingerprint. A
+// session that did not verify a factor proves none, whatever ProvedWith says;
+// "password", "sso", "none" and anything unknown prove nothing here. This is
+// the per-session test the ending rule applies to every other session of the
+// account after a first factor, a replacement or a removal.
+func ProvesFactor(sd SessionData, a AccountFactors) bool {
+	if !sd.FactorVerified {
+		return false
+	}
+	p := sd.ProvedWith
+	switch {
+	case strings.HasPrefix(p, "passkey:"):
+		id, err := uuid.Parse(strings.TrimPrefix(p, "passkey:"))
+		return err == nil && slices.Contains(a.Passkeys, id)
+	case strings.HasPrefix(p, "totp:"):
+		return a.TOTP && strings.TrimPrefix(p, "totp:") == a.TOTPFingerprint
+	default:
+		return false
+	}
+}
+
+// OwingEnrolment returns the session a caller is left with when its own write
+// removed the account's last factor and the account must enrol one again: the
+// password was proved, no factor was, and the person has the enrolment window
+// to add one. passkey selects which factor is owed. The window never outlasts
+// the proof it rests on (the sign-in's rule, see PendingDeadline's caller), so
+// the enrol routes' RequireRecentAuth still holds throughout it.
+func (s SessionData) OwingEnrolment(passkey bool, now time.Time) SessionData {
+	s.MFAPassed = false
+	s.FactorVerified = false
+	s.PasskeyOwed = passkey
+	s.PasskeyHeld = false
+	s.ProvedWith = "none"
+	s.PendingMFASecret = ""
+	s.PendingPasskey = ""
+	s.PendingUntil = now.Add(MFAEnrolWindow)
+	if proofEnd := s.ProvedAt.Add(RecentAuthWindow); proofEnd.Before(s.PendingUntil) {
+		s.PendingUntil = proofEnd
+	}
+	return s
 }

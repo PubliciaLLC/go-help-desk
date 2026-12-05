@@ -63,7 +63,7 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 
 	t.Run("SetPasswordHash", func(t *testing.T) {
 		u := seed(t)
-		_, err := store.SetPasswordHash(ctx, u.ID, "$2a$10$replacement", proofOf(u), false)
+		_, err := store.SetPasswordHash(ctx, u.ID, "$2a$10$replacement", proofFrom(t, db.SQL, u), false)
 		require.NoError(t, err)
 
 		got, err := store.GetByIDAdmin(ctx, u.ID)

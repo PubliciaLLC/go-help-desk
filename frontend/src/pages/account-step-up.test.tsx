@@ -105,7 +105,7 @@ afterEach(() => vi.clearAllMocks())
 describe('adding a passkey to an account with an authenticator app', () => {
   it('asks for a code, verifies it, then adds the passkey', async () => {
     const user = userEvent.setup()
-    vi.mocked(addPasskey).mockRejectedValueOnce(MFA_REQUIRED()).mockResolvedValue(undefined)
+    vi.mocked(addPasskey).mockRejectedValueOnce(MFA_REQUIRED()).mockResolvedValue({ sessions_ended: 0 })
     vi.mocked(verifyMFA).mockResolvedValue(undefined)
     renderWithQuery(<AccountPage />)
     await screen.findByText('No passkeys yet.')
@@ -216,7 +216,7 @@ describe('an account whose only second factor is a passkey', () => {
 
   it('removing a passkey: verify, then remove the one that was chosen', async () => {
     const user = userEvent.setup()
-    vi.mocked(removePasskey).mockRejectedValueOnce(MFA_REQUIRED()).mockResolvedValue(undefined)
+    vi.mocked(removePasskey).mockRejectedValueOnce(MFA_REQUIRED()).mockResolvedValue({ sessions_ended: 0, caller_restricted: false })
     vi.mocked(signInWithPasskey).mockResolvedValue(undefined)
     renderWithQuery(<AccountPage />)
     await screen.findByText('iPhone')

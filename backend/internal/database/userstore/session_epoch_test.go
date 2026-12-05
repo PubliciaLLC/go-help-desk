@@ -36,6 +36,15 @@ func proofOf(u user.User) user.PasswordProof {
 	return user.PasswordProof{VerifiedHash: u.PasswordHash, SessionEpoch: u.SessionEpoch}
 }
 
+// proofFrom is proofOf for a change made from a session of u's: the session row
+// is the caller the change checks under the lock (PasswordProof.CallerSession).
+// The row is a legacy one, which Restricted trusts at load.
+func proofFrom(t *testing.T, ex execer, u user.User) user.PasswordProof {
+	t.Helper()
+	caller := insertSessionRow(t, ex, u.ID, verified(u, ""))
+	return user.PasswordProof{VerifiedHash: u.PasswordHash, SessionEpoch: u.SessionEpoch, CallerSession: caller}
+}
+
 // seedSessionAt is a session of owner's carrying epoch: what writeSession
 // leaves when it re-mints a session that was loaded with that epoch.
 func seedSessionAt(t *testing.T, ctx context.Context, ex execer, owner uuid.UUID, epoch int64) string {
@@ -232,7 +241,7 @@ func TestEpoch_AnOwnPasswordChangeWritesOnlyOverWhatItProved(t *testing.T) {
 		target := e.person(t)
 		current, err := e.store.GetByID(ctx, target.ID)
 		require.NoError(t, err)
-		epoch, err := e.store.SetPasswordHash(ctx, target.ID, "$2a$04$theownersnewhashtheownersnewhashtheownersnewhashthe", proofOf(current), false)
+		epoch, err := e.store.SetPasswordHash(ctx, target.ID, "$2a$04$theownersnewhashtheownersnewhashtheownersnewhashthe", proofFrom(t, e.db.SQL, current), false)
 		require.NoError(t, err)
 		require.Equal(t, current.SessionEpoch+1, epoch)
 	})

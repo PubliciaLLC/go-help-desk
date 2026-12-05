@@ -25,14 +25,14 @@ func TestProvedAt_PasskeyStepsHelperLevel(t *testing.T) {
 	}
 
 	t.Run("registering a passkey carries the earlier proof", func(t *testing.T) {
-		got := markPasskeyRegistrationSatisfiesMFA(prev)
+		got := markPasskeyRegistrationSatisfiesMFA(prev, uuid.New())
 		require.True(t, got.ProvedAt.Equal(stale), "a key added by a borrowed session is not a proof")
 		require.True(t, got.MFAPassed)
 	})
 
 	t.Run("an assertion from a passkey the account already had is a proof", func(t *testing.T) {
 		now := time.Now()
-		got := passkeyLoginSession(prev, &authmw.Actor{UserID: prev.UserID, Role: user.RoleAdmin}, now)
+		got := passkeyLoginSession(prev, &authmw.Actor{UserID: prev.UserID, Role: user.RoleAdmin}, now, uuid.New())
 		require.True(t, got.ProvedAt.Equal(now))
 		require.True(t, got.MFAPassed)
 		require.True(t, got.FactorVerified)

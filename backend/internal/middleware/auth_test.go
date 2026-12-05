@@ -550,3 +550,17 @@ func TestBearerAuth_UserRoleServiceUserIsServed(t *testing.T) {
 	require.Equal(t, user.RoleUser, a.Role)
 	require.True(t, a.Machine)
 }
+
+// The flag is computed by the session store at load; SessionAuth only carries
+// it to the actor, so a restricted session's actor is restricted and an
+// unrestricted one is not.
+func TestSessionAuth_CarriesCleanupOnlyToTheActor(t *testing.T) {
+	for _, restricted := range []bool{true, false} {
+		st := &stubStore{data: auth.SessionData{UserID: uuid.New(), Role: user.RoleStaff, MFAPassed: true, CleanupOnly: restricted}}
+		var got *Actor
+		h := SessionAuth(st)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = GetActor(r) }))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+		require.NotNil(t, got)
+		require.Equal(t, restricted, got.CleanupOnly)
+	}
+}

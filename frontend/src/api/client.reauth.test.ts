@@ -241,6 +241,7 @@ describe('401 after a proof', () => {
     ['post', '/me/passkeys/register/start'],
     ['post', '/me/passkeys/register/finish'],
     ['post', '/me/passkeys/register/finish?name=Laptop'],
+    ['delete', '/me/passkeys/0b6f1c2e-5d3a-4c7b-9e1f-2a8d4b6c7e90'],
   ]
 
   async function pollAcross(call: () => Promise<unknown>, pollUrl = '/tickets') {
@@ -284,6 +285,13 @@ describe('401 after a proof', () => {
   it('does not count a call that does not rotate the session', async () => {
     rotationAnswer = () => ({ status: 200 })
     const { poll } = await pollAcross(() => api.get('/me/password'))
+    await expect(poll).rejects.toBeDefined()
+    expect(assigned).toBe('/login')
+  })
+
+  it('does not count a passkey read or a delete of anything else as a rotation', async () => {
+    rotationAnswer = () => ({ status: 200 })
+    const { poll } = await pollAcross(() => api.get('/me/passkeys/0b6f1c2e-5d3a-4c7b-9e1f-2a8d4b6c7e90'))
     await expect(poll).rejects.toBeDefined()
     expect(assigned).toBe('/login')
   })

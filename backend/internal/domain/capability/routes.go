@@ -98,6 +98,7 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/me/passkeys/register/finish": {AccountSecurity},
 	"POST /api/v1/me/reauth":                   {AccountReauth},
 	"POST /api/v1/me/sessions/revoke":          {AccountSessionsRevoke},
+	"POST /api/v1/me/sessions/end-unverified":  {AccountSecurity},
 	"PATCH /api/v1/me/appearance":              {AccountAppearance},
 	"PATCH /api/v1/me/email-preferences":       {AccountEmailPreferences},
 	"GET /api/v1/me/connections":               {AccountConnections},

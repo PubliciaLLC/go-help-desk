@@ -137,6 +137,11 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	// then the connection token is tried: it is the last authenticator, only
 	// here and never on the /api chain (a connection token is an MCP-only
 	// credential), and it is inside the mcp_enabled gate below like the rest.
+	// The same gate as the /api chain, inside the authenticators (each wrap
+	// below runs before the ones inside it) and outside the role and MFA checks.
+	// Wrapping it outermost, after SessionAuth, would run it before any actor is
+	// set and admit everything.
+	chain = authmw.CleanupOnlyGate(cleanupOnlyAllow())(chain)
 	chain = s.mcpChallenge(chain)
 	chain = authmw.ConnectionAuth(s.connectionLookup, s.connectionsState, s.mcpAudience(), s.connectionUsed)(chain)
 	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser)(chain)
@@ -776,8 +781,15 @@ type SessionStore interface {
 	EndForUser(ctx context.Context, userID uuid.UUID) error
 
 	// Delete removes one session, which is how the id is rotated when a
-	// session gains authority.
-	Delete(ctx context.Context, id string) error
+	// session gains authority. It reports whether a row went: false when the
+	// session had already ended, and a re-mint must not revive it.
+	Delete(ctx context.Context, id string) (bool, error)
+
+	// Rotate gives a session that gains authority a new id and row, replacing
+	// the row it had, in one transaction. It reports false when that row had
+	// already ended: the session is not changed and no cookie is written, and
+	// the re-mint must not revive it.
+	Rotate(r *http.Request, w http.ResponseWriter, session *sessions.Session) (bool, error)
 
 	// SpendSAMLHandover makes the SAML library's hand-over cookie single-use.
 	// signedInput is the cookie's header.payload, never the whole cookie: the
@@ -890,6 +902,10 @@ func (s *Server) buildRouter() *chi.Mux {
 	r.Use(authmw.SessionAuth(s.sessions))
 	r.Use(authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook()))
 	r.Use(authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser))
+	// After the three credentials, so the actor is set, and before routing and
+	// before RequireMFA: a restricted session (S1) reaches only cleanupOnlyAllow,
+	// whatever its role and whatever routes it names.
+	r.Use(authmw.CleanupOnlyGate(cleanupOnlyAllow()))
 	// After the credentials, so it knows who is asking. This chain has no
 	// RequireMFA (the groups below choose their own), so ActorLimit itself skips
 	// a session that has not finished signing in.

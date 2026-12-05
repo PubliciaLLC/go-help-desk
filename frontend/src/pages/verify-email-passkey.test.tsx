@@ -33,7 +33,7 @@ import { addPasskey } from '@/api/passkeys'
 beforeEach(() => {
   vi.mocked(lookupVerification).mockResolvedValue({ email: 'dora@example.com' })
   vi.mocked(getMe).mockResolvedValue({ id: 'u1' } as never)
-  vi.mocked(addPasskey).mockResolvedValue(undefined)
+  vi.mocked(addPasskey).mockResolvedValue({ sessions_ended: 0 })
   window.history.replaceState({}, '', '/verify-email?token=tok-123')
 })
 afterEach(() => vi.clearAllMocks())

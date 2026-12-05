@@ -163,8 +163,14 @@ func TestStore_UnusableCookiesAllYieldAFreshSession(t *testing.T) {
 		sess := load(t, st, value)
 		require.False(t, sess.IsNew)
 
-		require.NoError(t, st.Delete(context.Background(), sess.ID))
+		existed, err := st.Delete(context.Background(), sess.ID)
+		require.NoError(t, err)
+		require.True(t, existed, "the row was there to delete")
 		require.True(t, load(t, st, value).IsNew, "a deleted session must not load")
+
+		existed, err = st.Delete(context.Background(), sess.ID)
+		require.NoError(t, err)
+		require.False(t, existed, "a second delete finds nothing: the session had already ended")
 	})
 }
 
@@ -500,4 +506,276 @@ func TestStore_SpendSAMLHandover_PurgesOnlyPastRetention(t *testing.T) {
 	second, err := st.SpendSAMLHandover(context.Background(), "recent")
 	require.NoError(t, err)
 	require.False(t, second, "recent row (23 hours) should still be present")
+}
+
+// setTOTP gives an account a TOTP secret (or removes it, with an empty one)
+// through the query the application uses, and returns the fingerprint.
+func setTOTP(t *testing.T, q *dbgen.Queries, id uuid.UUID, secret string) string {
+	t.Helper()
+	require.NoError(t, q.SetUserMFA(context.Background(), dbgen.SetUserMFAParams{
+		ID: id, MfaSecret: secret, MfaEnabled: secret != "",
+	}))
+	return auth.TOTPFingerprint(secret)
+}
+
+func addPasskey(t *testing.T, q *dbgen.Queries, id uuid.UUID, credID []byte) uuid.UUID {
+	t.Helper()
+	require.NoError(t, q.CreateWebAuthnCredential(context.Background(), dbgen.CreateWebAuthnCredentialParams{
+		UserID: id, CredentialID: credID, PublicKey: []byte("pk"), Transports: []string{}, Aaguid: []byte{}, Name: "key",
+	}))
+	creds, err := q.ListWebAuthnCredentialsByUser(context.Background(), id)
+	require.NoError(t, err)
+	for _, c := range creds {
+		if string(c.CredentialID) == string(credID) {
+			return c.ID
+		}
+	}
+	t.Fatalf("passkey %q not listed", credID)
+	return uuid.Nil
+}
+
+// Every session is restricted at load from the account's factors now, never
+// from what the cookie said. Each row names the proof the session carries and
+// the account state it loads against.
+// setInstanceMFA writes the instance's mfa_enabled setting. Restricted reads it
+// at load: with it off nothing is restricted (S1, B2).
+func setInstanceMFA(t *testing.T, q *dbgen.Queries, on bool) {
+	t.Helper()
+	v := []byte("false")
+	if on {
+		v = []byte("true")
+	}
+	require.NoError(t, q.SetSetting(context.Background(), dbgen.SetSettingParams{Key: "mfa_enabled", Value: v}))
+}
+
+func TestStore_CleanupOnlyIsComputedAtLoad(t *testing.T) {
+	const secret = "JBSWY3DPEHPK3PXP"
+	const newSecret = "KRSXG5CTMVRXEZLU"
+
+	cases := []struct {
+		name string
+		// setup gives the account its factors and returns the payload to save.
+		setup func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData
+		// change runs after the session is saved, and before it is loaded.
+		change func(t *testing.T, q *dbgen.Queries, id uuid.UUID)
+		want   bool
+		// instanceOff: the instance's MFA setting is off for this case (the
+		// default is on, which the rows above were written under).
+		instanceOff bool
+	}{
+		{
+			name:        "instance MFA off: password-only session on an account with a factor is not restricted",
+			instanceOff: true,
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
+			},
+			want: false,
+		},
+		{
+			name:        "instance MFA off: a session whose TOTP was replaced is not restricted",
+			instanceOff: true,
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				fp := setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
+			},
+			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) { setTOTP(t, q, id, newSecret) },
+			want:   false,
+		},
+		{
+			name:        "instance MFA turned on after the sign-in restricts the existing session at its next load",
+			instanceOff: true,
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
+			},
+			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) { setInstanceMFA(t, q, true) },
+			want:   true,
+		},
+		{
+			name: "sign-in still waiting for its code is not restricted",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: false, ProvedWith: "password"}
+			},
+			want: false,
+		},
+		{
+			name: "SSO session is not restricted",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "sso"}
+			},
+			want: false,
+		},
+		{
+			name: "verified TOTP session whose secret is still on the account",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				fp := setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
+			},
+			want: false,
+		},
+		{
+			name: "verified passkey session whose key is still on the account",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				key := addPasskey(t, q, id, []byte("key-a"))
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "passkey:" + key.String()}
+			},
+			want: false,
+		},
+		{
+			name: "account with no factor restricts nothing",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
+			},
+			want: false,
+		},
+		{
+			name: "legacy session with no ProvedWith, verified, is trusted",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true}
+			},
+			want: false,
+		},
+		{
+			name: "password-only session on an account with a factor is restricted",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
+			},
+			want: true,
+		},
+		{
+			name: "verified passkey session whose key was deleted, another remains",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				addPasskey(t, q, id, []byte("key-b"))
+				key := addPasskey(t, q, id, []byte("key-a"))
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "passkey:" + key.String()}
+			},
+			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) {
+				creds, err := q.ListWebAuthnCredentialsByUser(context.Background(), id)
+				require.NoError(t, err)
+				for _, c := range creds {
+					if string(c.CredentialID) == "key-a" {
+						_, err := q.DeleteWebAuthnCredential(context.Background(), dbgen.DeleteWebAuthnCredentialParams{ID: c.ID, UserID: id})
+						require.NoError(t, err)
+					}
+				}
+			},
+			want: true,
+		},
+		{
+			name: "verified TOTP session whose secret was replaced",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				fp := setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
+			},
+			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) { setTOTP(t, q, id, newSecret) },
+			want:   true,
+		},
+		{
+			name: "verified TOTP session after TOTP was disabled, a passkey remains",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				addPasskey(t, q, id, []byte("key-c"))
+				fp := setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
+			},
+			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) { setTOTP(t, q, id, "") },
+			want:   true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, q, cleanup := newStore(t)
+			defer cleanup()
+			setInstanceMFA(t, q, !tc.instanceOff)
+			id := seedUser(t, q)
+			sd := tc.setup(t, q, id)
+			value := saveSession(t, st, sd)
+			if tc.change != nil {
+				tc.change(t, q, id)
+			}
+			got, ok := load(t, st, value).Values[auth.SessionDataKey].(auth.SessionData)
+			require.True(t, ok)
+			require.Equal(t, tc.want, got.CleanupOnly)
+		})
+	}
+}
+
+// A stored CleanupOnly is a value the cookie carried, so it is recomputed on
+// every load in both directions, the way Role and Epoch are.
+func TestStore_StoredCleanupOnlyIsOverwritten(t *testing.T) {
+	cases := []struct {
+		name   string
+		stored bool
+		setup  func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData
+		want   bool
+	}{
+		{
+			name:   "stored true, account state says not restricted",
+			stored: true,
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				fp := setTOTP(t, q, id, "JBSWY3DPEHPK3PXP")
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
+			},
+			want: false,
+		},
+		{
+			name:   "stored false, account state says restricted",
+			stored: false,
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, "JBSWY3DPEHPK3PXP")
+				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
+			},
+			want: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, q, cleanup := newStore(t)
+			defer cleanup()
+			setInstanceMFA(t, q, true)
+			id := seedUser(t, q)
+			sd := tc.setup(t, q, id)
+			sd.CleanupOnly = tc.stored
+			value := saveSession(t, st, sd)
+			got, ok := load(t, st, value).Values[auth.SessionDataKey].(auth.SessionData)
+			require.True(t, ok)
+			require.Equal(t, tc.want, got.CleanupOnly)
+		})
+	}
+}
+
+// A pre-login session has no account, so no factor and no join row: the new
+// columns are NULL or empty there and must load as not restricted.
+func TestStore_CleanupOnlyFalseWithoutAUser(t *testing.T) {
+	st, _, cleanup := newStore(t)
+	defer cleanup()
+
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	sess, err := st.New(r, cookieName)
+	require.NoError(t, err)
+	sess.Values[auth.SessionDataKey] = auth.SessionData{MFAPassed: false}
+	require.NoError(t, st.Save(r, w, sess))
+
+	got, ok := load(t, st, w.Result().Cookies()[0].Value).Values[auth.SessionDataKey].(auth.SessionData)
+	require.True(t, ok)
+	require.False(t, got.CleanupOnly)
+}
+
+// saveSession writes a session with the given payload and returns its cookie value.
+func saveSession(t *testing.T, st *sessionstore.Store, sd auth.SessionData) string {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	sess, err := st.New(r, cookieName)
+	require.NoError(t, err)
+	sess.Values[auth.SessionDataKey] = sd
+	require.NoError(t, st.Save(r, w, sess))
+	cookies := w.Result().Cookies()
+	require.Len(t, cookies, 1)
+	return cookies[0].Value
 }

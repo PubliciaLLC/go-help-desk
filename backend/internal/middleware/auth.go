@@ -56,6 +56,9 @@ type Actor struct {
 	MustChangePassword bool
 	// PasswordChangeNeedsNoFactor: see auth.SessionData.
 	PasswordChangeNeedsNoFactor bool
+	// CleanupOnly: see auth.SessionData. Set by SessionAuth and nothing else;
+	// a machine credential is never a restricted session.
+	CleanupOnly bool
 	// ProvedAt: see auth.SessionData. Copied by SessionAuth and nothing else; a
 	// machine credential has none, and RequireRecentAuth refuses it by Machine.
 	ProvedAt time.Time
@@ -165,6 +168,7 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 				PasskeyOwed:    sd.PasskeyOwed,
 				PasskeyHeld:    sd.PasskeyHeld,
 				ProvedAt:       sd.ProvedAt,
+				CleanupOnly:    sd.CleanupOnly,
 
 				MustChangePassword:          sd.MustChangePassword,
 				PasswordChangeNeedsNoFactor: sd.PasswordChangeNeedsNoFactor,

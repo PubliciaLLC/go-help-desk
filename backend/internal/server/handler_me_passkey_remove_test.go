@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"net/http"
 	"testing"
 
@@ -30,29 +31,70 @@ func signedInWithKey(t *testing.T) (*harness, *session, uuid.UUID) {
 	return h, s, creds[1].ID
 }
 
-func TestDeleteOwnPasskey_EndsOtherSessionsKeepsThisOneAndAudits(t *testing.T) {
-	h, s, second := signedInWithKey(t)
-	ctx := context.Background()
-	other := staffPasswordLogin(t, h)
-	require.Equal(t, 2, sessionCount(t, h), "precondition: this session and another")
-
-	res, body := s.send(t, http.MethodDelete, "/api/v1/me/passkeys/"+second.String(), nil)
+// Case 3 (S1): the key this session signed in with is removed while another
+// factor remains. The caller is restricted, not signed out: it proved a key
+// that no longer exists. The other session that proved the same key no longer
+// proves anything the account holds, so it is ended. The answer and the audit
+// say so.
+func TestDeleteOwnPasskey_RemovesTheKeyThisSessionUsed(t *testing.T) {
+	h, s, key := cloneHarness(t, 0)
+	secret := directTOTP(t, h) // another factor remains
+	res, body := signInWithKey(t, h, s, key, 0)
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	keepLastCookies(s)
+	other := signedInWithSoftKey(t, h, key)
+	require.Equal(t, 2, sessionCount(t, h), "precondition: this session and another, both signed in with the key")
+	id := keyIDOf(t, h, key.CredentialID)
 
-	require.Equal(t, 1, sessionCount(t, h), "the other session survived the removal")
-	res, _ = other.send(t, http.MethodGet, "/api/v1/me", nil)
-	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
-	res, body = s.send(t, http.MethodGet, "/api/v1/me", nil)
-	require.Equal(t, http.StatusOK, res.StatusCode, "the session that removed the key was signed out; body: %s", body)
+	res, body = s.send(t, http.MethodDelete, "/api/v1/me/passkeys/"+id.String(), nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	require.JSONEq(t, `{"sessions_ended":1,"caller_restricted":true}`, string(body))
+	require.NotEmpty(t, res.Cookies(), "the caller was restricted, so its cookie is re-minted")
 
-	entries, err := h.auditStore.ListByEntity(ctx, "user", h.staffID, 10, 0)
+	require.Equal(t, 1, sessionCount(t, h), "the session that proved the removed key was not ended")
+	require.True(t, isRestricted(t, s), "the caller that removed the key is not restricted")
+	res, body = other.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the other session that proved the removed key survived; body: %s", body)
+
+	entries, err := h.auditStore.ListByEntity(context.Background(), "user", h.staffID, 10, 0)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	require.Equal(t, "passkey_removed", entries[0].Action)
-	require.NotNil(t, entries[0].ActorID, "the user is the actor of their own removal")
-	require.Equal(t, h.staffID, *entries[0].ActorID)
-	require.Equal(t, second.String(), entries[0].After["passkey_id"])
-	require.NotContains(t, entries[0].After, "name", "the key's label is free text and must not be written")
+	require.Equal(t, float64(1), entries[0].After["sessions_ended"])
+	require.Equal(t, true, entries[0].After["caller_restricted"])
+
+	proveTOTP(t, s, secret)
+	require.Equal(t, http.StatusOK, ticketsStatus(t, s), "the restricted caller could not escape by verifying the remaining factor")
+}
+
+// Case 5 (S1): another key is removed; the caller proved a different one. The
+// sessions that proved the removed key are deleted now, and the caller keeps
+// its access and its cookie.
+func TestDeleteOwnPasskey_RemovesAnotherKey(t *testing.T) {
+	h, s, key := cloneHarness(t, 0)
+	res, body := signInWithKey(t, h, s, key, 0)
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	keepLastCookies(s)
+	gone := addSoftKey(t, h)
+	tied := signedInWithSoftKey(t, h, gone)
+	require.Equal(t, 2, sessionCount(t, h), "precondition: this session and one that proved the other key")
+	id := keyIDOf(t, h, gone.CredentialID)
+
+	res, body = s.send(t, http.MethodDelete, "/api/v1/me/passkeys/"+id.String(), nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	require.JSONEq(t, `{"sessions_ended":1,"caller_restricted":false}`, string(body))
+	require.Empty(t, res.Cookies(), "the caller proved another key, so its cookie is untouched")
+
+	require.Equal(t, 1, sessionCount(t, h), "the session that proved the removed key survived")
+	res, _ = tied.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+	require.Equal(t, http.StatusOK, ticketsStatus(t, s), "the caller lost access it should keep")
+
+	entries, err := h.auditStore.ListByEntity(context.Background(), "user", h.staffID, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "passkey_removed", entries[0].Action)
+	require.Equal(t, float64(1), entries[0].After["sessions_ended"])
 }
 
 // A removal that removes nothing ends nothing and records nothing.
@@ -101,7 +143,11 @@ func TestRemoveOwnPasskey_SucceedsAndIsAuditedEvenIfTheCallerHasDisconnected(t *
 
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	require.NoError(t, h.userSvc.RemoveOwnPasskey(canceled, h.staffID, first, "current-session"))
+	h.sessionFor(t, h.staffID, user.RoleStaff)
+	var caller string
+	require.NoError(t, h.tx.QueryRowContext(ctx, `SELECT id FROM sessions WHERE user_id = $1`, h.staffID).Scan(&caller))
+	_, err := h.userSvc.RemoveOwnPasskey(canceled, h.staffID, first, caller, 0, false, false, user.FactorChangeEnds{})
+	require.NoError(t, err)
 
 	n, err := h.passkeyStore.CountForUser(ctx, h.staffID)
 	require.NoError(t, err)

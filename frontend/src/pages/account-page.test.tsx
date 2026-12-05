@@ -143,7 +143,7 @@ describe('the passkey list', () => {
 describe('adding a passkey', () => {
   it('registers it under the name that was typed, and reloads the list', async () => {
     const user = userEvent.setup()
-    vi.mocked(addPasskey).mockResolvedValue(undefined)
+    vi.mocked(addPasskey).mockResolvedValue({ sessions_ended: 0 })
     renderWithQuery(<AccountPage />)
     await screen.findByText('iPhone')
 
@@ -184,7 +184,7 @@ describe('adding a passkey', () => {
 describe('removing a passkey', () => {
   it('asks first, names the key, and only then removes it', async () => {
     const user = userEvent.setup()
-    vi.mocked(removePasskey).mockResolvedValue(undefined)
+    vi.mocked(removePasskey).mockResolvedValue({ sessions_ended: 0, caller_restricted: false })
     renderWithQuery(<AccountPage />)
     await screen.findByText('iPhone')
 
@@ -240,7 +240,7 @@ describe('the authenticator app section', () => {
       qr_url: 'otpauth://x',
       qr_data_url: 'data:image/png;base64,AAAA',
     })
-    vi.mocked(enrollMFAConfirm).mockResolvedValue(undefined)
+    vi.mocked(enrollMFAConfirm).mockResolvedValue({ replaced: false, sessions_ended: 0, caller_restricted: false })
     renderWithQuery(<AccountPage />)
     await screen.findByText('iPhone')
 
@@ -256,7 +256,7 @@ describe('the authenticator app section', () => {
     await waitFor(() => expect(useAuthStore.getState().user?.mfa_enabled).toBe(true))
   })
 
-  it('offers no way to remove one, because the API has none', async () => {
+  it('offers no way to remove one, and offers to replace it', async () => {
     signedIn(true)
     renderWithQuery(<AccountPage />)
     await screen.findByText('iPhone')
@@ -265,10 +265,9 @@ describe('the authenticator app section', () => {
     // buttons, and a page-wide query would be answered by those.
     const totp = screen.getByRole('heading', { name: 'Authenticator app' }).closest('section')!
     expect(within(totp).getByText('Set up')).toBeTruthy()
-    // A button here would be a button that cannot work. Stripping a second
-    // factor is deliberately not something a session can do to its own
-    // account; an administrator runs `/app/server reset-factors`.
+    // Stripping a second factor is still not something a session can do to its
+    // own account. Replacing one is (S1): it is offered, and proved first.
     expect(within(totp).queryByRole('button', { name: /remove|disable|turn off/i })).toBeNull()
-    expect(within(totp).getByText(/ask an administrator to reset your second factor/i)).toBeTruthy()
+    expect(within(totp).getByRole('button', { name: 'Replace authenticator app' })).toBeTruthy()
   })
 })

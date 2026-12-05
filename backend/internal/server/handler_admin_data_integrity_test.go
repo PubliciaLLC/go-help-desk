@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -18,6 +19,31 @@ import (
 // applied.
 
 const adminAPI = "/api/v1/admin"
+
+// verifiedSession is a signed-in session for an account that proved the factor
+// the account has now: a session that signs in password-only on an account with
+// a second factor is restricted to the cleanup screen (S1), so a test that
+// needs the account's own routes must set the session up after the factor
+// exists. The proof is the TOTP fingerprint when the account has an
+// authenticator, else its first passkey, else (no factor) the password alone.
+func verifiedSession(t *testing.T, h *harness, id uuid.UUID, role user.Role) *session {
+	t.Helper()
+	ctx := context.Background()
+	u, err := h.userSvc.GetByID(ctx, id)
+	require.NoError(t, err)
+	sd := auth.SessionData{UserID: id, Role: role, MFAPassed: true}
+	creds, err := h.passkeyStore.ListByUser(ctx, id)
+	require.NoError(t, err)
+	switch {
+	case u.MFAEnabled:
+		sd.FactorVerified, sd.ProvedWith = true, "totp:"+auth.TOTPFingerprint(u.MFASecret)
+	case len(creds) > 0:
+		sd.FactorVerified, sd.ProvedWith = true, "passkey:"+creds[0].ID.String()
+	default:
+		sd.ProvedWith = "password"
+	}
+	return &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, sd))}
+}
 
 func assignmentCount(t *testing.T, h *harness, scope customfield.ScopeType, id uuid.UUID) int {
 	t.Helper()
@@ -205,8 +231,8 @@ func TestPatchUser_LastAdminRefusalClearsNothingFirst(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	requireSoleAdministrator(t, h)
-	s := loggedInAdmin(t, h)
 	enrollMFA(t, ctx, h.userSvc, h.adminID)
+	s := verifiedSession(t, h, h.adminID, user.RoleAdmin)
 
 	for _, body := range []map[string]any{
 		{"reset_mfa": true, "role": "user"},

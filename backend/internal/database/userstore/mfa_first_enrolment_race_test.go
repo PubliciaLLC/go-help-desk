@@ -37,6 +37,7 @@ func TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins(t *testing.T) {
 	store := userstore.New(dbgen.New(db.SQL))
 	svc := user.NewService(store, auth.KeyCeiling)
 	id := seedUserForClaim(t, store)
+	pw := insertSessionRow(t, db.SQL, id, auth.SessionData{UserID: id, Role: user.RoleStaff, MFAPassed: true, ProvedWith: "password"})
 
 	const confirms = 20
 	secrets := make([]string, confirms)
@@ -61,7 +62,7 @@ func TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			err := svc.ConfirmMFAEnrollmentWith(context.Background(), id, secrets[i], codes[i], false, 0)
+			_, err := svc.ConfirmMFAEnrollmentChange(context.Background(), id, secrets[i], codes[i], false, 0, pw, user.FactorChangeEnds{})
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -99,17 +100,22 @@ func TestConfirmMFAEnrollment_RotationStillReplacesTheSecret(t *testing.T) {
 	id := seedUserForClaim(t, store)
 
 	// allowReplace=true is what the handler passes for a session that proved
-	// the current factor.
-	enrol := func() string {
+	// the current factor: the second confirm is made by one that proved the
+	// first secret.
+	enrol := func(caller string, allowReplace bool) string {
 		key, err := totp.Generate(totp.GenerateOpts{Issuer: "test", AccountName: "rotate@test.local"})
 		require.NoError(t, err)
 		code, err := totp.GenerateCode(key.Secret(), time.Now())
 		require.NoError(t, err)
-		require.NoError(t, svc.ConfirmMFAEnrollmentWith(context.Background(), id, key.Secret(), code, true, 0))
+		_, err = svc.ConfirmMFAEnrollmentChange(context.Background(), id, key.Secret(), code, allowReplace, 0, caller, user.FactorChangeEnds{})
+		require.NoError(t, err)
 		return key.Secret()
 	}
-	enrol()
-	second := enrol()
+	pw := insertSessionRow(t, db.SQL, id, auth.SessionData{UserID: id, Role: user.RoleStaff, MFAPassed: true, ProvedWith: "password"})
+	first := enrol(pw, false)
+	proved := insertSessionRow(t, db.SQL, id, auth.SessionData{UserID: id, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true,
+		ProvedWith: "totp:" + auth.TOTPFingerprint(first)})
+	second := enrol(proved, true)
 
 	u, err := store.GetByID(context.Background(), id)
 	require.NoError(t, err)
@@ -133,11 +139,15 @@ func TestConfirmFirstMFAEnrollment_RefusedOnceAnAccountHasATOTP(t *testing.T) {
 		require.NoError(t, err)
 		return key.Secret(), code
 	}
+	pw := insertSessionRow(t, db.SQL, id, auth.SessionData{UserID: id, Role: user.RoleStaff, MFAPassed: true, ProvedWith: "password"})
 	first, code := newCode()
-	require.NoError(t, svc.ConfirmMFAEnrollmentWith(context.Background(), id, first, code, false, 0))
+	_, err := svc.ConfirmMFAEnrollmentChange(context.Background(), id, first, code, false, 0, pw, user.FactorChangeEnds{})
+	require.NoError(t, err)
+	proved := insertSessionRow(t, db.SQL, id, auth.SessionData{UserID: id, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true,
+		ProvedWith: "totp:" + auth.TOTPFingerprint(first)})
 
 	late, code := newCode()
-	err := svc.ConfirmMFAEnrollmentWith(context.Background(), id, late, code, false, 0)
+	_, err = svc.ConfirmMFAEnrollmentChange(context.Background(), id, late, code, false, 0, proved, user.FactorChangeEnds{})
 	require.ErrorIs(t, err, user.ErrMFAAlreadyEnrolled)
 
 	u, err := store.GetByID(context.Background(), id)

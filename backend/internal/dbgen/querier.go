@@ -73,6 +73,11 @@ type Querier interface {
 	// not exist matches nothing here: CategoryExists and CTIIsCoherent refuse
 	// those.
 	ArchivedCTINode(ctx context.Context, arg ArchivedCTINodeParams) (string, error)
+	// Moves the account's security epoch on, and nothing else. Used by a factor
+	// change that signs out the owner's other sessions: the caller's own session is
+	// kept and re-minted by the handler under the epoch returned here, the others
+	// are deleted by id (DeleteSessionsByID) under the same lock.
+	BumpSessionEpoch(ctx context.Context, id uuid.UUID) (int64, error)
 	// Whether a category/type/item triple exists and hangs together: the type
 	// belongs to the category, and the item belongs to the type.
 	//
@@ -196,6 +201,11 @@ type Querier interface {
 	CountAuditLog(ctx context.Context, arg CountAuditLogParams) (int64, error)
 	CountCustomFieldValues(ctx context.Context, fieldDefID uuid.UUID) (int64, error)
 	CountCustomFieldValuesByValue(ctx context.Context, fieldDefID uuid.UUID) ([]CountCustomFieldValuesByValueRow, error)
+	// Accounts that hold a second factor, an authenticator app or a passkey, by
+	// role: the count the settings page shows. Deleted, disabled and service
+	// accounts are not counted. An administrator is counted, unlike the old-hash
+	// count above: this is a number to show, not a reset to wait for.
+	CountFactorHoldersByRole(ctx context.Context) ([]CountFactorHoldersByRoleRow, error)
 	CountGrantsForUserClient(ctx context.Context, arg CountGrantsForUserClientParams) (int64, error)
 	// Only what a guest uploaded: staff and reporter files do not count toward the
 	// guest cap (#445).
@@ -471,7 +481,12 @@ type Querier interface {
 	DeletePendingRegistration(ctx context.Context, id uuid.UUID) error
 	DeletePlugin(ctx context.Context, id string) error
 	DeleteSLAPolicy(ctx context.Context, id uuid.UUID) (int64, error)
-	DeleteSession(ctx context.Context, id string) error
+	// Reports how many rows went: a re-mint that finds its own row already gone
+	// (ended while the request was in flight) must refuse rather than mint.
+	DeleteSession(ctx context.Context, id string) (int64, error)
+	// Deletes the listed sessions and reports how many went. The store passes only
+	// ids it read for the account under the lock.
+	DeleteSessionsByID(ctx context.Context, ids []string) (int64, error)
 	// Every session a user holds. Used for disable, role change, password change
 	// and MFA reset — the events after which a cookie minted under the old state
 	// must stop working.
@@ -769,6 +784,13 @@ type Querier interface {
 	// carries the epoch it was minted under, so those rows do not load: a stale
 	// session is exactly a missing one. One more column compared in a join this
 	// read already makes.
+	// The factors come back with the row, for the session store to compute
+	// Restricted at load. Read from the account the join found; a session with no
+	// user (the pre-login case) gets FALSE, an empty fingerprint and no passkeys.
+	// instance_mfa is the mfa_enabled setting: true only when it is the JSON true,
+	// so an absent row reads as off, as admin.Service.MFAEnabled reads it. The
+	// rule is restricted only while it is on.
+	// COALESCE keeps every column non-null, so a scan never fails on NULL.
 	GetSession(ctx context.Context, id string) (GetSessionRow, error)
 	GetSetting(ctx context.Context, key string) (json.RawMessage, error)
 	// The request viewer reads the few settings it needs in one statement
@@ -1119,6 +1141,13 @@ type Querier interface {
 	// predecessor's started_at, so ties are broken by superseded_at, current row
 	// first. A NULL started_at is the ticket's creation.
 	ListSLARecordsForTicket(ctx context.Context, ticketID uuid.UUID) ([]SlaRecord, error)
+	// Every session row a user holds, locked, with its payload, so the store can
+	// decide which of them a factor change ends or restricts by what each one
+	// proved. Taken after the account's row (the lock order is users, then session
+	// rows, then credentials): a session minted by a request that committed
+	// before the lock is in the list, and one minted after waits for the lock and
+	// is refused by its epoch.
+	ListSessionsOfUserForUpdate(ctx context.Context, userID uuid.NullUUID) ([]ListSessionsOfUserForUpdateRow, error)
 	ListSettings(ctx context.Context) ([]Setting, error)
 	ListSiteIconFileSizes(ctx context.Context) ([]ListSiteIconFileSizesRow, error)
 	// The category/type pairs the caller's groups cover, for ListTicketsFiltered's
@@ -1320,6 +1349,11 @@ type Querier interface {
 	// every other transaction's foreign-key insert naming this person
 	// (audit_log.actor_id among others) until the approval commits.
 	LockUserForGrant(ctx context.Context, id uuid.UUID) (LockUserForGrantRow, error)
+	// Takes the account's row FOR KEY SHARE for a session rotation. It conflicts
+	// with the FOR UPDATE a factor write holds, so a rotation queued behind such a
+	// write runs after it, and finds its own row gone if the write ended it
+	// (sessionstore.Rotate). A rotation that finds no account returns no row.
+	LockUserForKeyShare(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LookupConnectionToken(ctx context.Context, tokenHash string) (LookupConnectionTokenRow, error)
 	// The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
 	// disabled or service account is not an account to file for, so the address is
@@ -1443,14 +1477,18 @@ type Querier interface {
 	RemoveGroupScope(ctx context.Context, arg RemoveGroupScopeParams) (int64, error)
 	RemoveTicketFollower(ctx context.Context, arg RemoveTicketFollowerParams) (int64, error)
 	RemoveTicketTag(ctx context.Context, arg RemoveTicketTagParams) error
-	// Removes ONE credential of a user, and ends the user's sessions with it, as one
-	// statement (#615, D1: always, not only when it was the last factor; the key is
-	// presumed lost or compromised).
+	// Removes ONE credential of a user, and, when end_sessions is set, ends the
+	// user's sessions and bumps the account's security epoch, as one statement
+	// (#615, D1: the key is presumed lost or compromised).
 	//
-	// keep_session is the one session to leave alone: the owner's own, when they
-	// remove their own key (they just proved a factor there, and signing yourself
-	// out of the tab you used is a bug, not security). An administrator removing
-	// somebody else's key passes '', which no session id is, so every session ends.
+	// The owner's own removal does not call this query. It goes through
+	// userstore.RemoveOwnPasskey, which decides under the account's lock which
+	// sessions go, by what each one proved, and deletes the credential with
+	// DeleteWebAuthnCredential; a statement that ended all of them could not keep
+	// the caller's session or leave the sessions that proved another factor alone.
+	// So in production end_sessions is always true: the administrator's removal
+	// (userstore.RemovePasskey) ends every session of the person, as it always has.
+	// The false case is exercised only by TestQueries_RemoveUserPasskeyFlagsGateEachEffect.
 	//
 	// The credential is matched on its owner as well as its id, in the statement:
 	// an id is not an authorisation, and a credential that is not this user's is
@@ -1459,8 +1497,7 @@ type Querier interface {
 	// user out.
 	//
 	// One statement, like ClearFactors, so that a failure between the two cannot
-	// leave the key gone and its sessions alive, or the other way round. The
-	// sessions matter because one may carry MFAPassed from the key just removed.
+	// leave the key gone and its sessions alive, or the other way round.
 	//
 	// end_connections: an ADMINISTRATOR removing another person's key is a
 	// recovery, like the MFA reset, so the person's MCP connections and unspent
@@ -1468,6 +1505,9 @@ type Querier interface {
 	// is not theirs ends nothing). The owner removing their own passes false and
 	// keeps their connections: that is not recovery. The store locks the account's
 	// row first and sweeps after (RemovePasskey in userstore).
+	//
+	// session_epoch is the account's epoch after the statement: the new one when
+	// end_sessions bumped it, otherwise the current one.
 	RemoveUserPasskey(ctx context.Context, arg RemoveUserPasskeyParams) (RemoveUserPasskeyRow, error)
 	// Position n (from 1) becomes the field's number. Only rows whose number
 	// changes are written.
