@@ -1444,26 +1444,34 @@ func TestLiveCaller_HalfSignedInWithLostProofIsStale(t *testing.T) {
 // SF-4: the last factor goes under a role that requires one. A single sign-on
 // caller keeps its session and owes no enrolment now, but its next password
 // sign-in will ask for one, and the answer must say so. A password caller owes
-// the enrolment instead, so the fact is not set for it.
+// the enrolment instead, so the fact is not set for it. The fact is set only
+// when the role requires a second step, and only when no factor is left.
 func TestRemoveOwnPasskey_LastFactor_SSOCallerOwesASecondStepAtNextSignIn(t *testing.T) {
+	sso := func(uuid.UUID) string { return "sso" }
+	passkey := func(key uuid.UUID) string { return "passkey:" + key.String() }
 	cases := []struct {
-		name       string
-		proved     func(key uuid.UUID) string
-		wantEnrol  bool
-		wantSecond bool
+		name            string
+		roleRequiresMFA bool
+		totpLeft        bool
+		proved          func(key uuid.UUID) string
+		wantEnrol       bool
+		wantSecond      bool
 	}{
-		{"sso caller keeps its session and is told of the next sign-in", func(uuid.UUID) string { return "sso" }, false, true},
-		{"passkey caller owes an enrolment now", func(key uuid.UUID) string { return "passkey:" + key.String() }, true, false},
+		{"sso caller under a requiring role is told of the next sign-in", true, false, sso, false, true},
+		{"sso caller under a role that does not require one owes nothing", false, false, sso, false, false},
+		{"sso caller with an authenticator app left owes nothing", true, true, sso, false, false},
+		{"passkey caller under a requiring role owes an enrolment now", true, false, passkey, true, false},
+		{"passkey caller under a role that does not require one owes nothing", false, false, passkey, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newKeyFixture(t)
 			owner := f.person(user.RoleStaff)
-			f.seedAccount(owner, false)
+			f.seedAccount(owner, tc.totpLeft)
 			key := f.addKey(owner)
 			caller := f.sessionOf(owner, verified(owner, tc.proved(key)))
 
-			res, err := f.store.RemoveOwnPasskey(f.ctx, owner.ID, key, caller, f.epochOf(owner), true, false, user.FactorChangeEnds{})
+			res, err := f.store.RemoveOwnPasskey(f.ctx, owner.ID, key, caller, f.epochOf(owner), tc.roleRequiresMFA, false, user.FactorChangeEnds{})
 
 			require.NoError(t, err)
 			require.Equal(t, tc.wantEnrol, res.EnrolRequired)

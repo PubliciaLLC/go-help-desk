@@ -528,6 +528,22 @@ func TestDeleteOwnPasskey_LastFactorUnderAnEnforcedRole_CallerMustEnrol(t *testi
 	require.Equal(t, 1, sessionCount(t, h), "a session other than the caller's survived the last factor's removal")
 }
 
+// SF-4 over HTTP: a single sign-on caller that removes the last factor under an
+// enforced role keeps its session, and the answer says its next password sign-in
+// will ask for a second step. The field is the only thing that tells the page
+// which sentence to show, so the JSON is pinned here, not only in the store.
+func TestDeleteOwnPasskey_LastFactorSSOCaller_AnswerSaysSecondStepAtNextSignIn(t *testing.T) {
+	_, s, id := enrolNowHarness(t)
+	rewrite(t, s, func(sd *auth.SessionData) { sd.ProvedWith = "sso" })
+
+	res, body := s.send(t, http.MethodDelete, "/api/v1/me/passkeys/"+id.String(), nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	require.JSONEq(t, `{"sessions_ended":0,"caller_restricted":false,"second_step_at_next_sign_in":true}`, string(body))
+
+	res, body = s.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "the SSO caller lost its session; body: %s", body)
+}
+
 // The enrolment window the caller is left with ends when its proof does: a
 // proof 14 minutes old leaves one minute.
 func TestDeleteOwnPasskey_LastFactor_EnrolNowWindowEndsWithTheProof(t *testing.T) {
