@@ -662,6 +662,23 @@ WHERE id = $1 AND deleted_at IS NULL AND NOT mfa_enabled;
 SELECT session_epoch = sqlc.arg(session_epoch)::bigint AS current
 FROM users WHERE id = sqlc.arg(id) AND deleted_at IS NULL FOR UPDATE;
 
+-- name: LockUserForCredentialWrite :one
+-- The asking account's row, for a credential a session mints that is not a
+-- factor of the account (an OAuth client, a rotated client secret), and
+-- whether the account still has the security epoch of that session
+-- (session_epoch). Read as the API key insert reads its creator (CreateAPIKey):
+-- FOR SHARE. A recovery bumps the epoch in the UPDATE that changes the
+-- account; a write that waited for it reads the row as the recovery committed
+-- it (READ COMMITTED re-reads a row it waited for), finds itself not current
+-- and writes nothing. Not FOR KEY SHARE, which an UPDATE of the epoch does not
+-- wait for; not FOR UPDATE, which would hold up every audit entry naming the
+-- account (its foreign key's KEY SHARE) for no order this write needs.
+--
+-- Taken first in its transaction: user rows before credential rows, as
+-- LockUserForFactorWrite. No row for a deleted account.
+SELECT session_epoch = sqlc.arg(session_epoch)::bigint AS current
+FROM users WHERE id = sqlc.arg(id) AND deleted_at IS NULL FOR SHARE;
+
 -- name: ClearMFA :one
 -- :execrows, not :exec: an UPDATE matching zero rows still reports no error,
 -- so a nonexistent id looked like a successful clear. Service.ResetMFA writes

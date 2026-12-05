@@ -306,6 +306,23 @@ func beyondLimit(years int, expiresAt *time.Time, now time.Time) bool {
 	return expiresAt == nil || expiresAt.After(now.AddDate(years, 0, 0))
 }
 
+// askingEpoch is the security epoch of the session this request came with, for
+// a write that hands out a way in and must not land after a recovery of the
+// account (401 session_ended). Only session routes call it, each behind
+// DenyMachineCredentials; the authentication middleware has already loaded
+// this session, so the registry returns it. Were it missing, the epoch reads 0:
+// that fails closed for an account a recovery has touched (its epoch is above
+// 0) and lets through one that never was (0 equals 0), so it is not a refusal
+// for every account.
+func (s *Server) askingEpoch(r *http.Request) int64 {
+	current, _ := s.sessions.Get(r, auth.SessionName)
+	if current == nil {
+		return 0
+	}
+	asking, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
+	return asking.Epoch
+}
+
 // issueAPIKey stores a validated key for owner, audits it, and answers 201 with
 // the raw token, which is shown once and never again. name is the one
 // validateCredentialName returned.
@@ -331,9 +348,7 @@ func (s *Server) issueAPIKey(w http.ResponseWriter, r *http.Request, owner owner
 	// session asking: a recovery of it that landed after this request was
 	// authenticated refuses the key (401 session_ended, nothing written), or
 	// the key would outlive the recovery its session did not.
-	current, _ := s.sessions.Get(r, auth.SessionName)
-	asking, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
-	if err := s.authStore.CreateAPIKeyFromSession(r.Context(), key, owner.role, asking.Epoch); err != nil {
+	if err := s.authStore.CreateAPIKeyFromSession(r.Context(), key, owner.role, s.askingEpoch(r)); err != nil {
 		keyCreateError(w, err)
 		return
 	}
@@ -548,7 +563,11 @@ func (s *Server) handleCreateOAuthClient(w http.ResponseWriter, r *http.Request)
 		CreatedAt:    time.Now(),
 		UserID:       uuid.New(), // its service user, created in the same statement
 	}
-	if err := s.authStore.CreateOAuthClientAudited(r.Context(), client, oauthClientCreatedEntry(authmw.GetActor(r).UserID, client)); err != nil {
+	// Only while the administrator's account still has the security epoch of
+	// the session asking (askingEpoch): theirs, not the service user's, which
+	// is made in the same statement.
+	actor := authmw.GetActor(r).UserID
+	if err := s.authStore.CreateOAuthClientFromSession(r.Context(), client, oauthClientCreatedEntry(actor, client), actor, s.askingEpoch(r)); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -579,7 +598,9 @@ func (s *Server) handleRotateOAuthClientSecret(w http.ResponseWriter, r *http.Re
 	}
 	actor := authmw.GetActor(r).UserID
 	var clientID string
-	if err := s.authStore.RotateOAuthClientSecretAudited(r.Context(), id, hashed, func(before auth.OAuthClient) audit.Entry {
+	// Only while the administrator's account still has the security epoch of
+	// the session asking (askingEpoch), checked before the client is read.
+	if err := s.authStore.RotateOAuthClientSecretFromSession(r.Context(), id, hashed, actor, s.askingEpoch(r), func(before auth.OAuthClient) audit.Entry {
 		clientID = before.ClientID
 		return oauthClientRotatedEntry(actor, before)
 	}); err != nil {

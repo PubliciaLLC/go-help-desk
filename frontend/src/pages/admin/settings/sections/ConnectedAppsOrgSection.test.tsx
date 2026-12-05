@@ -50,6 +50,9 @@ describe('ConnectedAppsOrgSection', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Disconnect all connections' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/ends all 1 connection of every app/)).toBeTruthy()
+    // The unscoped delete writes one all_connections_revoked entry, not one per connection.
+    expect(within(dialog).getByText(/recorded in the audit log as one entry/)).toBeTruthy()
+    expect(within(dialog).queryByText(/Each is recorded/)).toBeNull()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect all' }))
     await waitFor(() => expect(del).toHaveBeenCalledTimes(1))
     // The unscoped call: a missing ?client= is what the server reads as every app.

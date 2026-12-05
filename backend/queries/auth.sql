@@ -21,6 +21,17 @@
 --     request is in flight refuses the key, which would otherwise outlive the
 --     recovery its session did not. NULL: no session made it (a test's seed).
 --
+-- Lock order: the creator's row, then the owner's. The creator's EXISTS does
+-- not refer to the owner, so the planner makes it the statement's one-time
+-- filter, run before the owner is scanned (EXPLAIN shows it). With the owner a
+-- staff member, or the creator themself, that is the lifecycle statements'
+-- order (every administrator by id, then the target): they queue, and never
+-- cycle. An owner who is another administrator can sort below the creator and
+-- cross them; no route issues that key (cannot_issue_for_administrator), and
+-- the store runs the statement again if one is ever killed (dbretry), as it
+-- would after a change of plan. Do not lock the two rows in id order: a staff
+-- owner whose id sorts below the creator's would then cycle with a disable.
+--
 -- 0 rows: refused (the caller re-reads the owner and the creator to say why).
 --
 -- The other order, a disable, delete or role change that STARTS while this

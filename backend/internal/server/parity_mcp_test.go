@@ -869,7 +869,7 @@ func TestParityMatrix_MCPToolsListPerCaller(t *testing.T) {
 			require.Equal(t, wantClass, r.Class, "%s in %s", c.ID, profile)
 			require.Len(t, r.Tools, wantN, "%s in %s lists %v", c.ID, profile, r.Tools)
 			if wantClass == "ok" {
-				// An empty list is [] on the wire, not null (R.9.2).
+				// An empty list is [] on the wire, not null.
 				var res parityResult
 				e.savepointed(func() { res = m.rpc(c, "tools/list", map[string]any{}) })
 				if wantN == 0 {

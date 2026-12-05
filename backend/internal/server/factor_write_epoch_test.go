@@ -251,6 +251,84 @@ func TestEpoch_AKeyMintedFromASessionEndedInFlightIsNotWritten(t *testing.T) {
 	}
 }
 
+// An OAuth client, and a rotated secret, minted from a session that a recovery
+// of the administrator's account ended in flight is not written either: the
+// client is a credential that outlives the session the same way a key does.
+func TestEpoch_AnOAuthClientSecretMintedFromASessionEndedInFlightIsNotWritten(t *testing.T) {
+	cases := []struct {
+		name   string
+		rotate bool
+	}{
+		{"POST /admin/oauth-clients", false},
+		{"POST /admin/oauth-clients/{id}/rotate-secret", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, inFlight := range []bool{false, true} {
+				name := "forward"
+				if inFlight {
+					name = "recovery in flight"
+				}
+				t.Run(name, func(t *testing.T) {
+					h, cleanup := newHarness(t)
+					defer cleanup()
+					ctx := context.Background()
+					reset := func() {
+						require.NoError(t, h.userSvc.AdminSetPassword(ctx, h.adminID, "the-owner-recovered-it", nil))
+					}
+					reset() // the epoch is not 0 from here on
+
+					path := "/api/v1/admin/oauth-clients"
+					body := map[string]any{"name": "in flight", "scopes": []string{"tickets:read"}}
+					var fixture auth.OAuthClient
+					if tc.rotate {
+						id := uuid.New()
+						fixture = auth.OAuthClient{ID: id, ClientID: id.String()[:16], HashedSecret: "fixture-hash", Name: "fixture",
+							Scopes: []string{"tickets:read"}, CreatedAt: time.Now(), UserID: uuid.New()}
+						require.NoError(t, h.authStore.CreateOAuthClient(ctx, fixture))
+						path += "/" + id.String() + "/rotate-secret"
+						body = map[string]any{}
+					}
+					s := h.sessionFor(t, h.adminID, user.RoleAdmin)
+					if inFlight {
+						h.srv.AfterSessionLoadForTest(reset)
+					}
+					res, raw := s.send(t, http.MethodPost, path, body)
+
+					clients, err := h.authStore.ListOAuthClients(ctx)
+					require.NoError(t, err)
+					var inFlightClients int
+					var secret string
+					for _, c := range clients {
+						if c.Name == "in flight" {
+							inFlightClients++
+						}
+						if tc.rotate && c.ID == fixture.ID {
+							secret = c.HashedSecret
+						}
+					}
+					if !inFlight {
+						if tc.rotate {
+							require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", raw)
+							require.NotEqual(t, fixture.HashedSecret, secret, "the secret was not replaced")
+						} else {
+							require.Equal(t, http.StatusCreated, res.StatusCode, "body: %s", raw)
+							require.Equal(t, 1, inFlightClients)
+						}
+						return
+					}
+					requireEnded(t, res, raw)
+					if tc.rotate {
+						require.Equal(t, fixture.HashedSecret, secret, "the secret was replaced after the recovery")
+					} else {
+						require.Zero(t, inFlightClients, "the client was written after the recovery")
+					}
+				})
+			}
+		})
+	}
+}
+
 // racingKeys runs before just ahead of the key insert: the latest a recovery
 // can land and still be in the request's way.
 type racingKeys struct {

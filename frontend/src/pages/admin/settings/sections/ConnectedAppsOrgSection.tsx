@@ -174,7 +174,7 @@ export function ConnectedAppsOrgSection() {
         open={confirmAll}
         onOpenChange={(open) => { if (!open && !endAll.isPending) { setConfirmAll(false); endAll.reset() } }}
         title="Disconnect all connections?"
-        description={`This ends all ${total} ${total === 1 ? 'connection' : 'connections'} of every app and every person, right away. Each person has to approve each app again to reconnect it. Each is recorded in the audit log with you as the actor.`}
+        description={`This ends all ${total} ${total === 1 ? 'connection' : 'connections'} of every app and every person, right away. Each person has to approve each app again to reconnect it. It is recorded in the audit log as one entry, with the count and you as the actor.`}
         confirmLabel="Disconnect all"
         isPending={endAll.isPending}
         error={endAll.isError ? extractError(endAll.error) : undefined}

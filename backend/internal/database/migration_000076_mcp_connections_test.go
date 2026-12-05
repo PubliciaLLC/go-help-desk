@@ -277,6 +277,10 @@ func TestMigration076_MCPConnections(t *testing.T) {
 		account, session := epochs()
 		require.False(t, account, "users.session_epoch is gone")
 		require.False(t, session, "sessions.account_epoch is gone")
+		// The down runs again cleanly: every statement in it is guarded, the
+		// session delete included, so an operator who re-runs a rollback is
+		// not stopped by a column the first run already dropped.
+		execMigrationFile(t, ctx, tx, migration076Down, nil)
 		execMigrationFile(t, ctx, tx, migration076Up, nil)
 		for _, table := range tables {
 			require.True(t, exists(table), "%s is back", table)
@@ -286,4 +290,48 @@ func TestMigration076_MCPConnections(t *testing.T) {
 		require.True(t, account && session, "the epoch columns are back")
 		must(insertClient, uuid.New(), "ghd_pc_"+hex32, hex64, nil, uris, nil, nil)
 	})
+}
+
+// The down migration must find sessions and users the way its DELETE does,
+// through the whole search_path. A schema named after the role sits ahead of
+// public on the default path; the tables are in public. The guard used to
+// look in current_schema() (the role's schema), found nothing, and skipped
+// the delete, so an ended session survived the rollback.
+func TestMigration076_DownFindsSessionsThroughSearchPath(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	tx, err := db.SQL.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+
+	var role string
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT quote_ident(current_user)`).Scan(&role))
+	_, err = tx.ExecContext(ctx, `CREATE SCHEMA `+role)
+	require.NoError(t, err)
+	var current string
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&current))
+	require.NotEqual(t, "public", current, "the role's schema is first on the path")
+
+	owner := uuid.New()
+	_, err = tx.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role, session_epoch) VALUES ($1, 'path@example.com', 'P', 'user', 3)`, owner)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, user_id, data, expires_at, account_epoch) VALUES ('ended', $1, '\x00', now() + interval '1 hour', 2)`, owner)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, user_id, data, expires_at, account_epoch) VALUES ('current', $1, '\x00', now() + interval '1 hour', 3)`, owner)
+	require.NoError(t, err)
+
+	execMigrationFile(t, ctx, tx, migration076Down, nil)
+
+	var left []string
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM public.sessions ORDER BY id`)
+	require.NoError(t, err)
+	for rows.Next() {
+		var id string
+		require.NoError(t, rows.Scan(&id))
+		left = append(left, id)
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	require.Equal(t, []string{"current"}, left, "the ended session is deleted even when the role's schema is first on the path")
 }

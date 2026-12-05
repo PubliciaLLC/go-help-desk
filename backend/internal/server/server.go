@@ -58,23 +58,26 @@ import (
 // that the HTTP tests cannot run without Postgres. That is true, but the cost
 // and the benefit were both measured before deciding:
 //
-//   - The handlers call 140 distinct methods across the eleven services, so
-//     the change is ~140 interface declarations plus ~140 fake methods to get
-//     a database-free harness.
-//   - The pain it was meant to relieve is gone. The suite took 209s in CI
-//     when the finding was written; it takes ~15s now, and the cause was
-//     bcrypt at production cost (#68), not the coupling. Locally it is 5s
-//     against an ephemeral container that takes 15s to start (#67).
+//   - When #73 was decided the handlers called 140 distinct methods across
+//     eleven services, so the change meant ~140 interface declarations plus
+//     ~140 fake methods. Both have grown since (fourteen services and about
+//     260 methods called from this package at 1.3.0), which makes the trade
+//     worse, not better.
+//   - The pain it was meant to relieve was bcrypt at production cost (#68),
+//     not the coupling: the suite went from 209s to ~15s in CI when that was
+//     fixed (#67, #68). It has grown with the parity matrix since, and the
+//     cost is test count, not coupling.
 //   - CLAUDE.md is explicit: "Do not mock the DB. Mocks hide the bugs that
 //     matter most." These tests earn that rule — they have caught a missing
 //     claim producing a 500, unique-index behaviour, and foreign-key
 //     violations that service-level fakes would have sailed past.
 //
-// The three fields below that ARE interfaces — OAuthClientLookup,
-// AuthStoreIface, APIKeyAuthFunc — exist for a different reason: they are
-// narrow contracts consumed across a package boundary, not seams introduced
-// for testing. That is the distinction, and it is why eleven concrete services
-// sitting beside three interfaces is not an unfinished refactor.
+// The fields that ARE interfaces (the stores and lookups: AuthStoreIface,
+// OAuthClientLookup, APIKeyAuthFunc, SessionStore, audit.Store and the
+// like) exist for a different reason: they are narrow contracts consumed
+// across a package boundary, not seams introduced for testing. That is the
+// distinction, and it is why concrete services beside interface-typed
+// stores is not an unfinished refactor.
 //
 // Revisit if the services grow behaviour worth testing at the HTTP layer
 // without a database, or if the integration suite becomes slow again.
@@ -219,9 +222,17 @@ type AuthStoreIface interface {
 	CreateOAuthClient(ctx context.Context, c auth.OAuthClient) error
 	DeleteOAuthClient(ctx context.Context, id uuid.UUID) error
 	// The *Audited writes put an audit entry in the same transaction as the
-	// change. The handlers use these; the plain ones above and below are for
-	// fixtures and for paths with nothing to audit.
+	// change. The handlers use the *FromSession writes and DeleteOAuthClientAudited
+	// (the two *Audited writes below are for the store's tests: no handler calls
+	// them); the plain ones above and below are for fixtures and for paths with
+	// nothing to audit.
 	CreateOAuthClientAudited(ctx context.Context, c auth.OAuthClient, entry audit.Entry) error
+	// CreateOAuthClientFromSession and RotateOAuthClientSecretFromSession are
+	// the audited writes made from a session of the given security epoch, by
+	// actor: refused with user.ErrSessionStale, nothing written, when that
+	// account no longer has the epoch (a recovery landed in flight).
+	CreateOAuthClientFromSession(ctx context.Context, c auth.OAuthClient, entry audit.Entry, actor uuid.UUID, epoch int64) error
+	RotateOAuthClientSecretFromSession(ctx context.Context, id uuid.UUID, newHash string, actor uuid.UUID, epoch int64, entry func(before auth.OAuthClient) audit.Entry) error
 	DeleteOAuthClientAudited(ctx context.Context, id uuid.UUID, entry func(before auth.OAuthClient) audit.Entry) error
 	RotateOAuthClientSecretAudited(ctx context.Context, id uuid.UUID, newHash string, entry func(before auth.OAuthClient) audit.Entry) error
 	ListOAuthClients(ctx context.Context) ([]auth.OAuthClient, error)

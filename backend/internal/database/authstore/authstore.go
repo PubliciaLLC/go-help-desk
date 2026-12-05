@@ -117,7 +117,7 @@ func (s *Store) CreateAPIKeyFromSession(ctx context.Context, k auth.APIKey, owne
 }
 
 func (s *Store) createAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role, creatorEpoch sql.NullInt64) error {
-	n, err := s.q.CreateAPIKey(ctx, dbgen.CreateAPIKeyParams{
+	params := dbgen.CreateAPIKeyParams{
 		ID:           k.ID,
 		Name:         k.Name,
 		HashedToken:  k.HashedToken,
@@ -128,6 +128,20 @@ func (s *Store) createAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.
 		CreatedBy:    database.NullUUID(k.CreatedBy),
 		Role:         string(ownerRole),
 		CreatorEpoch: creatorEpoch,
+	}
+	// One statement, run again when Postgres kills it to break a lock cycle
+	// (dbretry has the rules). The lock order is at CreateAPIKey in
+	// queries/auth.sql: no route is known to close a cycle with it, so this is
+	// insurance, and TestCreateAPIKeyFromSession_SurvivesADeadlock stages the
+	// cycle it insures against. A killed statement wrote nothing, so the next
+	// attempt starts clean. On a q bound to the caller's transaction, a kill has
+	// aborted that transaction and the next attempt fails with it, as it would
+	// have without the retry.
+	var n int64
+	err := dbretry.Do(ctx, nil, func() error {
+		var err error
+		n, err = s.q.CreateAPIKey(ctx, params)
+		return err
 	})
 	if err != nil {
 		return err
@@ -386,11 +400,55 @@ func (s *Store) DeleteOAuthClient(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
+// asker is the session a write is made from: its account and the security
+// epoch the session was minted under. nil: no session made it (a fixture).
+type asker struct {
+	id    uuid.UUID
+	epoch int64
+}
+
+// stillCurrent takes the asking account's row, first in the transaction, and
+// refuses with user.ErrSessionStale when a recovery of the account moved its
+// epoch, or deleted it, after the request was authenticated. nil asks nothing.
+func (a *asker) stillCurrent(ctx context.Context, q *dbgen.Queries) error {
+	if a == nil {
+		return nil
+	}
+	current, err := database.LockForCredentialWrite(ctx, q, a.id, a.epoch)
+	if err != nil {
+		return err
+	}
+	if !current {
+		return fmt.Errorf("account %s: %w", a.id, user.ErrSessionStale)
+	}
+	return nil
+}
+
 // CreateOAuthClientAudited is CreateOAuthClient with its audit entry, in one
 // transaction: the client, its service user and the entry exist together or
 // not at all. The entry is built by the caller and must not carry the secret.
+// No session made it: a fixture. A client a signed-in administrator asks for is
+// CreateOAuthClientFromSession.
 func (s *Store) CreateOAuthClientAudited(ctx context.Context, c auth.OAuthClient, entry audit.Entry) error {
+	return s.createOAuthClientAudited(ctx, c, entry, nil)
+}
+
+// CreateOAuthClientFromSession is CreateOAuthClientAudited for a client made
+// from a session of the security epoch given, by actor: written only while the
+// actor's account still has that epoch (its row read FOR SHARE first, in the
+// same transaction), and user.ErrSessionStale, nothing written, when a
+// recovery of that account landed while the request was in flight. The epoch
+// is the actor's, never the service user's: the client is made by the one and
+// acts as the other.
+func (s *Store) CreateOAuthClientFromSession(ctx context.Context, c auth.OAuthClient, entry audit.Entry, actor uuid.UUID, epoch int64) error {
+	return s.createOAuthClientAudited(ctx, c, entry, &asker{id: actor, epoch: epoch})
+}
+
+func (s *Store) createOAuthClientAudited(ctx context.Context, c auth.OAuthClient, entry audit.Entry, from *asker) error {
 	return s.inTx(ctx, "OAuth client", func(q *dbgen.Queries) error {
+		if err := from.stillCurrent(ctx, q); err != nil {
+			return err
+		}
 		if err := s.with(q).CreateOAuthClient(ctx, c); err != nil {
 			return err
 		}
@@ -427,7 +485,22 @@ func (s *Store) DeleteOAuthClientAudited(ctx context.Context, id uuid.UUID, entr
 // client that is not there is auth.ErrNotFound and writes no entry. The new
 // secret is replaced at once, with no overlap (#622, D15).
 func (s *Store) RotateOAuthClientSecretAudited(ctx context.Context, id uuid.UUID, newHash string, entry func(before auth.OAuthClient) audit.Entry) error {
+	return s.rotateOAuthClientSecretAudited(ctx, id, newHash, entry, nil)
+}
+
+// RotateOAuthClientSecretFromSession is RotateOAuthClientSecretAudited from a
+// session of the security epoch given, by actor, refused as
+// CreateOAuthClientFromSession is. The epoch is checked before the client is
+// read: a stale session is told so whether or not the client exists.
+func (s *Store) RotateOAuthClientSecretFromSession(ctx context.Context, id uuid.UUID, newHash string, actor uuid.UUID, epoch int64, entry func(before auth.OAuthClient) audit.Entry) error {
+	return s.rotateOAuthClientSecretAudited(ctx, id, newHash, entry, &asker{id: actor, epoch: epoch})
+}
+
+func (s *Store) rotateOAuthClientSecretAudited(ctx context.Context, id uuid.UUID, newHash string, entry func(before auth.OAuthClient) audit.Entry, from *asker) error {
 	return s.inTx(ctx, "OAuth client secret rotation", func(q *dbgen.Queries) error {
+		if err := from.stillCurrent(ctx, q); err != nil {
+			return err
+		}
 		r, err := q.GetOAuthClientForUpdate(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("OAuth client %s: %w", id, auth.ErrNotFound)

@@ -1780,8 +1780,8 @@ did.
 | **Role** | `staff` or `user`, set by an administrator on the Users page; the actor's role is the stored one. Never `admin` (CHECK, and a 409 `service_account` before it). |
 | **Signs in** | Never. Password login, SSO adoption by address, password reset, passkeys and MFA enrolment all refuse it, and no session for one loads. The login lookups (`GetUserByEmail` and the two subject lookups) do not return it; the session lookup skips it. |
 | **Seen** | Listed on **Admin → Users** with `service_account: true` and `auth_type: "service"` (the page shows a "Service" badge and a filter for it). It can be renamed, given groups, disabled and set to staff or user, and nothing else: `PATCH /admin/users/{id}` answers `409 service_account` to a body carrying `email`, a `role` of `admin`, or `reset_mfa: true`, and applies none of it (a `reset_mfa: false` asks for nothing and is accepted; a `role` of `staff` or `user` is accepted, Q2 on #434). The page never sent the refused ones; the server now refuses them too. Renaming it renames its OAuth client in the same statement, so the two names cannot drift. The password route (`POST /admin/users/{id}/password`), MFA reset and API keys issued on its behalf are refused as well. Disabling it stops its client on the next request, and enabling it again restores it. It **cannot be deleted on its own**: `DELETE /admin/users/{id}` answers `409 service_account` with "This is the service account for OAuth client <name>. Delete the client instead.", because a client left listed with a dead user is worse than a refusal. It is left out of assignee pickers (`GET /staff`), assignment (`IsAssignableUser`, so round-robin skips it) and the plain user list. |
-| **Scopes** | A client may be created only with scopes its service user's role can use. The user is made `staff`, so `POST /admin/oauth-clients` answers `400 invalid_scope` for anything beyond `auth.ScopesForRole("staff")` (for example `audit:read`, `settings:*`, `users:*`, `credentials:*`), exactly as a key owned by staff is refused (#450), and the picker on the OAuth clients page offers only the staff scopes. That list includes `requester_search:read`, which is never implied and has to be ticked on purpose. Checked at creation only: a client that already holds a wider scope, or whose user is later changed to `user`, keeps it, and the role check at request time still refuses what the role cannot reach. |
-| **Rotating the secret** | `POST /admin/oauth-clients/{id}/rotate-secret` (#622, a signed-in administrator; refused to keys and clients) replaces the secret at once. There is no grace period with two valid secrets: the usual reason to rotate is a leak. The answer carries `{id, client_id, client_secret}`; the secret is shown once, and the `client_id` and service user do not change. Every access token issued under the old secret is refused: tokens carry an `sv` claim, the first 16 hex characters of the stored hash, and `BearerAuth` compares it with the client's current hash. A token with no `sv` (issued before the claim existed) is still accepted until it expires, at most an hour. Audited in the same transaction as `oauth_client_secret_rotated`, with the name, scopes and service user id and `credential_replaced: true`; no secret and no hash is written. |
+| **Scopes** | A client may be created only with scopes its service user's role can use. The user is made `staff`, so `POST /admin/oauth-clients` answers `400 invalid_scope` for anything beyond `auth.ScopesForRole("staff")` (for example `audit:read`, `settings:*`, `users:*`, `credentials:*`), exactly as a key owned by staff is refused (#450), and the picker on the OAuth clients page offers only the staff scopes. That list includes `requester_search:read`, which is never implied and has to be ticked on purpose. Checked at creation only: a client that already holds a wider scope, or whose user is later changed to `user`, keeps it, and the role check at request time still refuses what the role cannot reach. From a session that a recovery of the administrator's account ended while the request was in flight, `POST /admin/oauth-clients` answers `401 session_ended` and creates nothing. |
+| **Rotating the secret** | `POST /admin/oauth-clients/{id}/rotate-secret` (#622, a signed-in administrator; refused to keys and clients) replaces the secret at once. There is no grace period with two valid secrets: the usual reason to rotate is a leak. The answer carries `{id, client_id, client_secret}`; the secret is shown once, and the `client_id` and service user do not change. Every access token issued under the old secret is refused: tokens carry an `sv` claim, the first 16 hex characters of the stored hash, and `BearerAuth` compares it with the client's current hash. A token with no `sv` (issued before the claim existed) is still accepted until it expires, at most an hour. Audited in the same transaction as `oauth_client_secret_rotated`, with the name, scopes and service user id and `credential_replaced: true`; no secret and no hash is written. From a session that a recovery of the administrator's account ended while the request was in flight, it is `401 session_ended` and nothing is written (the secret is not replaced). |
 | **Token** | `POST /auth/oauth/token` takes form encoding or JSON, client authentication by HTTP Basic or in the body, an optional `scope` that must be a subset of the client's, answers with `no-store`, and refuses a client whose service user is disabled or deleted at issuance (1.3.0 hardening; API hardening → OAuth token endpoint). Each issuance records `last_used_at`. A service user set to `user` is valid and acts as a requester: that is how a requester's integration works, and `BearerAuth` does not refuse it (unlike an API key, which a requester never owns). |
 | **Writes** | Under its scopes, a client creates tickets and replies **as its user**. The audit trail and authorship show the client's name. |
 | **Mail** | Never. A service user's address is made up (`oauth-<client id>@service-account.invalid`, which can never receive mail), and requester mail is not queued for a ticket it reported. Staff notifications go out as normal. |
@@ -3120,8 +3120,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 
 ### Passkeys (WebAuthn)
 
-A second factor alongside TOTP (introduced in #302), and later an alternative
-to the password itself. TOTP does not change and does not go away; an instance that upgrades
+A second factor alongside TOTP (introduced in #302). TOTP does not change and does not go away; an instance that upgrades
 into this notices nothing until somebody registers a key. Passwordless sign-in
 is **not built** (see the end of this section): a passkey is asserted after the
 password, never instead of it.
@@ -6296,15 +6295,16 @@ one is a permission decision with one switch and no per-user exceptions.
   revoked on someone's behalf alike (`entity_type` `api_key`; actions
   `api_key_issued` and `api_key_revoked`; the entry carries the owner's id,
   `on_behalf`, the scopes and the expiry, and never the key's name, which is
-  free text). A revoke-on-reset is a different entry: `entity_type` `user` (the
-  account whose keys went), action `api_keys_revoked`, with `keys_revoked`, the
-  count. The write is best effort and detached from the request with
+  free text). The write is best effort and detached from the request with
   `context.WithoutCancel`, like `user.Service.ResetMFA`: an audit entry here does
   not gate anything, and hanging up after the key is written cannot suppress it
-  (`TestAPIKeyAudit_IsWrittenEvenIfTheRequestWasCancelled`).
+  (`TestAPIKeyAudit_IsWrittenEvenIfTheRequestWasCancelled`). A revoke-on-reset is
+  a different entry: `entity_type` `user` (the account whose keys went), action
+  `api_keys_revoked`, with `keys_revoked`, the count, written in the reset's own
+  transaction (see *An administrator's password reset can revoke the person's keys*).
 - **Every OAuth client and webhook change is audited, in the same transaction
   as the change.** Unlike the key entries above, these are not best effort:
-  `authstore`'s `*Audited` writes (`CreateOAuthClientAudited`,
+  `authstore`'s `*Audited` writes (`CreateOAuthClientFromSession`,
   `DeleteOAuthClientAudited`, `CreateWebhookAudited`, `UpdateWebhookAudited`,
   `DeleteWebhookAudited`) write the entry on the change's own transaction, as
   the custom-field store does, so a change that cannot be recorded does not
@@ -6318,7 +6318,12 @@ one is a permission decision with one switch and no per-user exceptions.
   `webhook_created`, `webhook_updated`, `webhook_deleted` and
   `webhook_reapproved` (`POST /admin/webhooks/{id}/reapprove`, session only); the
   actor is the signed-in administrator, or for a webhook changed with an API key,
-  the key's owner. An OAuth client has no update route, so it has no update action beyond the secret rotation.
+  the key's owner. An OAuth client has no update route, so it has no update action beyond the secret rotation. From a session that a
+  recovery of the administrator's account ended while the request was in
+  flight, creating a client and rotating its secret answer `401 session_ended`
+  and write nothing: both are checked against the administrator's security
+  epoch under the lock they write under (*Sessions and the security epoch*). No recovery of an administrator
+  promises to remove the clients they made.
   Renaming its service user (`PATCH /admin/users/{id}`) renames the client too,
   and that rename is **not audited**: `handleUpdateUser` writes no audit entry,
   so this is a gap in editing users and not something this entry type covers.
@@ -6373,7 +6378,8 @@ one is a permission decision with one switch and no per-user exceptions.
   in the same transaction, after that statement holds the account's row (so a
   key whose insert was waiting on the row goes too), and records
   `api_keys_revoked` on the account's audit entries with `keys_revoked`, the
-  count, and `key_revocation_reason` `password_reset`, in that transaction. All
+  count (no entry when the account held no key), and `key_revocation_reason`
+  `password_reset`, in that transaction. All
   or nothing: a revoke that fails undoes the reset (`500 internal_error`). It is
   detached from the request (`context.WithoutCancel`). A key a request in flight
   from the account's old session tries to create afterwards is refused by its own
@@ -6913,8 +6919,9 @@ change cannot apply without it. Approved by the owner (2026-11-26), replacing
   destroys data the moment the wiring is forgotten.
 - **Audited** as `api_keys_revoked` on the account (`entity_type` `user`),
   `keys_revoked` the count and `key_revocation_reason` one of `role_change`,
-  `disabled`, `deleted`, `upgrade` (not a bare `reason`: a shown key is shown for
-  every entity type); written only when the count is above zero. The entry is
+  `disabled`, `deleted`, `password_reset` (an administrator's reset with *Also
+  revoke this person's API keys*), `upgrade` (not a bare `reason`: a shown key is
+  shown for every entity type); written only when the count is above zero. The entry is
   written **in the same transaction** as the change and the deletions (by
   the store, with the actor), so it cannot be lost to a failure after the fact:
   if the entry cannot be written the whole change is undone, the account and
@@ -8238,7 +8245,7 @@ first write from `/mcp` may come up to five minutes after connecting.
 9. `Provenance`;
 10. `BuildViewer`, then the handler.
 
-A connection spends the person's **machine** bucket, `user:<id>:machine`,
+A connection spends the person's **machine** bucket, `actor:user:<id>:machine`,
 which it shares with the person's API keys and which is separate from their
 session's. Twenty connections do not give twenty budgets, and a token the chain
 refused spends nothing.
@@ -8393,8 +8400,8 @@ that was in flight across it.** A request that was already past its
 authentication when the recovery committed still runs its handler; the writes in
 such a handler that matter are checked against the epoch at the write, one by
 one, and those are the ones listed in the next two paragraphs (the own password
-change, the first second factor's end of sessions, the factor writes and API key
-creation). Any other write such a request makes lands, as it would have a
+change, the first second factor's end of sessions, the factor writes, API key
+creation, and OAuth client creation and secret rotation). Any other write such a request makes lands, as it would have a
 moment earlier. The epoch is
 internal: no response, cookie or entry shows it. It costs one column compared
 in the join the session read already makes.
@@ -8413,15 +8420,33 @@ The writes that add a way into the account are refused the same way from a
 session whose epoch the account no longer has, even when the request was
 authenticated before the recovery and reaches its write after it: confirming a
 TOTP (the first or a replacement), registering a passkey (the first or a later
-one), and creating an API key (on `/me/api-keys`, and on `/admin/api-keys` for
-anyone, judged on the creator's account). Each compares the session's epoch
-with the account's under the lock it writes under (the factor writes take the
-account's row `FOR UPDATE`; the key insert reads the creator's row
-`FOR SHARE`), so a recovery holding the row is waited for and wins:
+one), creating an API key (on `/me/api-keys`, and on `/admin/api-keys` for
+anyone, judged on the creator's account), and creating an OAuth client and
+rotating a client's secret (`/admin/oauth-clients`, judged on the acting
+administrator's account, not on the client's service user). Each compares the
+session's epoch with the account's under the lock it writes under (the factor
+writes take the account's row `FOR UPDATE`; the key insert and the OAuth client
+writes read the asking account's row `FOR SHARE`), so a recovery holding the row is waited for and wins:
 `401 session_ended`, and nothing is written. Without it the session died with
 the recovery and the factor or key it wrote stayed: after an administrator's
 MFA reset, a request in flight could put its sender's own factor on the account
 the owner just recovered.
+
+**Lock order.** These writes take the asking account's row before any other row
+they lock, and user rows before credential rows. The lifecycle statements take
+every administrator's row in id order, then the target's. The key insert takes
+its creator's row and then its owner's, which is the same order whenever the
+owner is staff or the creator. A key for another administrator, which no route
+issues, could cross it; the insert is retried on a deadlock, as the lifecycle
+statements and the audited credential writes are.
+The audited OAuth client writes can
+also cross a lifecycle statement, in a cycle of three: a create or rotation
+holds the asking administrator's row `FOR SHARE` and waits for the client's
+row, a delete of that client holds the row and waits for a `FOR KEY SHARE` on
+its own actor's row (the audit entry's foreign key), and a lifecycle statement
+holds that actor's row `FOR UPDATE` and waits for the first administrator's.
+Each of these writes is retried on a deadlock (`inTx`), so the outcome is a
+retry, not an error.
 
 **What is written.** The entry `connections_revoked` (entity `user`, with
 `connections_revoked` and `connection_reason`) is written by the store in the
@@ -8435,7 +8460,7 @@ console and for the emailed link). Re-enabling an account restores nothing.
 **What does not end connections.** Tightening the instance's MFA policy does
 not: a person who already holds a connection keeps it until it is ended another
 way. An administrator who wants them all gone uses **Disconnect all
-connections**. A person removing **their own** passkey does not either: their
+connections** (Authentication → Connected apps across the help desk). A person removing **their own** passkey does not either: their
 other sessions end, their connections stay.
 
 **The person's own recovery.**
@@ -8515,6 +8540,12 @@ hardening section's, with these additions.
     `DELETE /api/v1/admin/connections?client=<id>`, which is session only and
     step-up. It answers `{"revoked": n}` and writes one audit entry per
     connection, `connection_reason` `admin_app`, in the same transaction.
+  - **Disconnect all connections** (shown while any connection exists) asks
+    "Disconnect all connections?", naming the count, and calls
+    `DELETE /api/v1/admin/connections` with no `client`, which is session only
+    and step-up. It answers `{"revoked": n}` and writes **one**
+    `all_connections_revoked` entry (entity `oauth_connections`,
+    `connections_revoked` the count) in the same transaction.
   - This is how an administrator stops a malicious app that calls itself
     "Claude". The allow-list then stops it coming back.
 
@@ -8545,7 +8576,7 @@ hardening section's, with these additions.
 |---|---|---|---|---|
 | `connection_approved` | `oauth_grant` | Allow | `client_name`, `redirect_host`, `redirect_kind` (`web` or `loopback`), `scopes`, `owner_user_id` | same transaction |
 | `connection_revoked` | `oauth_grant` | every single-connection revocation | the same, plus `connection_reason`: `owner`, `owner_sign_out`, `admin`, `admin_app`, `client`, `refresh_reused`, `code_replayed`, `replaced`; the redirect host is the one the connection was approved for | same transaction |
-| `connections_revoked` | `user` | every change under *Connections die with the owner's authority*, the owner's password change or sign-out-everywhere with the box ticked, Disconnect all | `connections_revoked`, `connection_reason` | same transaction as the change |
+| `connections_revoked` | `user` | every change under *Connections die with the owner's authority*, the owner's password change or sign-out-everywhere with the box ticked, a person's **Disconnect all apps** (their Account page, or an administrator's on their user page) | `connections_revoked`, `connection_reason` | same transaction as the change |
 | `all_connections_revoked` | `oauth_connections` | Disconnect all connections | `connections_revoked` | same transaction |
 
 **Not audited:**
@@ -9367,7 +9398,7 @@ Eleven twins, each tool once.
 MCP tool and variant, except the five routes whose answer in the harness is a
 5xx "not available" (no mail server, no reputation provider, plugin upload and
 uninstall not built), each listed with its reason in `harnessSkips` and held to a
-real key by `TestParityHarness_EverySkipIsAKeyWithAReason`; the six
+real key that answers 5xx by `TestParityHarness_ReadingChecks/EverySkipIsARealKeyThatAnswers5xx`; the six
 single-sign-on routes run only in `sso_on`. The callers are **49**: no credential, a guest token, a requester
 session and a second requester's session sent the first one's ticket (`req@other`), an OAuth client whose service user
 has the user role, a staff session in scope and out of scope, a staff key with
