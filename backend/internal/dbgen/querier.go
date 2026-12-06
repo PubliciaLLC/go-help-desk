@@ -895,6 +895,10 @@ type Querier interface {
 	// "before". FOR UPDATE so two edits cannot both claim the same before.
 	GetWebhookConfigForUpdate(ctx context.Context, id uuid.UUID) (WebhookConfig, error)
 	GetWebhookDeliveryEvent(ctx context.Context, arg GetWebhookDeliveryEventParams) (json.RawMessage, error)
+	// The start-time seal (atreststore) reads the stored webhook secrets under a row
+	// lock, so no write lands between the read and the sealed value. A hook with no
+	// secret has nothing to seal and is left out.
+	GetWebhookSecretsForUpdate(ctx context.Context) ([]GetWebhookSecretsForUpdateRow, error)
 	GrantByTokenAndClient(ctx context.Context, arg GrantByTokenAndClientParams) (uuid.UUID, error)
 	// Pending and error requests alike. 0 rows (the rate_limited page): this
 	// origin holds max_per_origin_client live unapproved requests for this client,
@@ -1772,6 +1776,9 @@ type Querier interface {
 	// Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
 	// row from an earlier read. updated_at is left alone; the account did not change.
 	SetUserTheme(ctx context.Context, arg SetUserThemeParams) (int64, error)
+	// Stores the sealed secret of one hook. Only atreststore writes it, under the
+	// hook's row lock.
+	SetWebhookSecret(ctx context.Context, arg SetWebhookSecretParams) (int64, error)
 	// A tag that is already deleted keeps its original deleted_at but still counts
 	// as found, so only an unknown id reports zero rows.
 	SoftDeleteTag(ctx context.Context, id uuid.UUID) (int64, error)

@@ -435,6 +435,41 @@ func (q *Queries) GetWebhookConfigForUpdate(ctx context.Context, id uuid.UUID) (
 	return i, err
 }
 
+const getWebhookSecretsForUpdate = `-- name: GetWebhookSecretsForUpdate :many
+SELECT id, secret FROM webhook_configs WHERE secret <> '' ORDER BY id FOR UPDATE
+`
+
+type GetWebhookSecretsForUpdateRow struct {
+	ID     uuid.UUID `json:"id"`
+	Secret string    `json:"secret"`
+}
+
+// The start-time seal (atreststore) reads the stored webhook secrets under a row
+// lock, so no write lands between the read and the sealed value. A hook with no
+// secret has nothing to seal and is left out.
+func (q *Queries) GetWebhookSecretsForUpdate(ctx context.Context) ([]GetWebhookSecretsForUpdateRow, error) {
+	rows, err := q.db.QueryContext(ctx, getWebhookSecretsForUpdate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetWebhookSecretsForUpdateRow
+	for rows.Next() {
+		var i GetWebhookSecretsForUpdateRow
+		if err := rows.Scan(&i.ID, &i.Secret); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAPIKeysByUser = `-- name: ListAPIKeysByUser :many
 SELECT id, name, hashed_token, user_id, scopes, last_used_at, expires_at, created_at, created_by FROM api_keys WHERE user_id = $1 ORDER BY created_at DESC
 `
@@ -831,6 +866,25 @@ type SetOAuthClientSecretParams struct {
 // (GetOAuthClientForUpdate), so the entry it writes describes this write.
 func (q *Queries) SetOAuthClientSecret(ctx context.Context, arg SetOAuthClientSecretParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setOAuthClientSecret, arg.ID, arg.HashedSecret)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setWebhookSecret = `-- name: SetWebhookSecret :execrows
+UPDATE webhook_configs SET secret = $2 WHERE id = $1
+`
+
+type SetWebhookSecretParams struct {
+	ID     uuid.UUID `json:"id"`
+	Secret string    `json:"secret"`
+}
+
+// Stores the sealed secret of one hook. Only atreststore writes it, under the
+// hook's row lock.
+func (q *Queries) SetWebhookSecret(ctx context.Context, arg SetWebhookSecretParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setWebhookSecret, arg.ID, arg.Secret)
 	if err != nil {
 		return 0, err
 	}

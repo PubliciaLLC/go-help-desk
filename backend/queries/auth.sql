@@ -257,3 +257,14 @@ UPDATE oauth_clients SET hashed_secret = $2 WHERE id = $1;
 -- The hook as it is while its change is written, for the audit entry's
 -- "before". FOR UPDATE so two edits cannot both claim the same before.
 SELECT * FROM webhook_configs WHERE id = $1 FOR UPDATE;
+
+-- name: GetWebhookSecretsForUpdate :many
+-- The start-time seal (atreststore) reads the stored webhook secrets under a row
+-- lock, so no write lands between the read and the sealed value. A hook with no
+-- secret has nothing to seal and is left out.
+SELECT id, secret FROM webhook_configs WHERE secret <> '' ORDER BY id FOR UPDATE;
+
+-- name: SetWebhookSecret :execrows
+-- Stores the sealed secret of one hook. Only atreststore writes it, under the
+-- hook's row lock.
+UPDATE webhook_configs SET secret = $2 WHERE id = $1;

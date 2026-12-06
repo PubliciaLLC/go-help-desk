@@ -12069,6 +12069,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            webhook_secret_unreadable. The stored signing secret of this hook cannot be
+            read (it was sealed under another SESSION_SECRET, or its row was damaged), so the
+            hook is paused. An edit that does not send a secret is refused, and nothing is
+            written. Send secret (a new one, or an empty string to send unsigned) to replace
+            it and lift the pause.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':

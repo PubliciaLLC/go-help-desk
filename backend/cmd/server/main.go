@@ -285,7 +285,7 @@ func run() error {
 	aStore := adminstore.NewWithDB(q, sqlDB).WithKey(atKey)
 	auStore := auditstore.New(q)
 	slStore := slastore.New(q)
-	authStore := authstore.NewWithDB(q, sqlDB)
+	authStore := authstore.NewWithDB(q, sqlDB).WithKey(atKey)
 	cfStore := customfieldstore.New(q, sqlDB)
 	regStore := registrationstore.New(q)
 	crStore := cannedresponsestore.New(q)

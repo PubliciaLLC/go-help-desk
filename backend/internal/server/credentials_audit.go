@@ -139,7 +139,8 @@ func webhookDeletedEntry(actor uuid.UUID, wh authstore.WebhookConfig) audit.Entr
 func webhookUpdatedEntry(actor uuid.UUID, before, after authstore.WebhookConfig) *audit.Entry {
 	b, a := webhookState(before), webhookState(after)
 	urlChanged := before.URL != after.URL
-	sigChanged := before.Secret != after.Secret
+	// An unreadable secret is "" in before, so clearing it is seen by its flag.
+	sigChanged := before.Secret != after.Secret || before.SecretUnreadable
 	if !urlChanged && !sigChanged && mapsEqual(b, a) {
 		return nil
 	}

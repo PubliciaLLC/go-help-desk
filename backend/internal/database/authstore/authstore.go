@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
@@ -29,6 +31,17 @@ type Store struct {
 	db *sql.DB
 	// now is the application clock, the one APIKeyAuth judges expiry by.
 	now func() time.Time
+	// key seals the webhook signing secrets. nil: a secret cannot be written,
+	// and a sealed one reads as unreadable.
+	key *atrest.Key
+}
+
+// WithKey returns a Store that seals webhook signing secrets under k and opens
+// them. The key is never stored.
+func (s *Store) WithKey(k *atrest.Key) *Store {
+	c := *s
+	c.key = k
+	return &c
 }
 
 // New returns a Store backed by the given Queries. Its audited writes
@@ -551,12 +564,15 @@ type WebhookDelivery struct {
 
 // WebhookConfig is the persisted record for an outbound webhook.
 type WebhookConfig struct {
-	ID        uuid.UUID `json:"id"`
-	URL       string    `json:"url"`
-	Events    []string  `json:"events"`
-	Secret    string    `json:"-"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"created_at"`
+	ID     uuid.UUID `json:"id"`
+	URL    string    `json:"url"`
+	Events []string  `json:"events"`
+	Secret string    `json:"-"`
+	// SecretUnreadable is set when the stored secret is sealed and does not open
+	// under this store's key. Secret is then "" and the hook is Paused.
+	SecretUnreadable bool      `json:"-"`
+	Enabled          bool      `json:"enabled"`
+	CreatedAt        time.Time `json:"created_at"`
 
 	// PayloadFormat is one of notify.Formats: "raw" (default; today's full
 	// event payload) or a chat/ITSM shape ("slack", "teams", "discord",
@@ -584,6 +600,10 @@ type WebhookConfig struct {
 	Filter notification.WebhookFilter `json:"filter"`
 }
 
+// SecretUnreadableReason is what the admin page and the API say about a hook
+// whose stored signing secret cannot be read.
+const SecretUnreadableReason = "Its signing secret cannot be read; set a new one"
+
 // defaultPayloadFormat is "raw": the column is NOT NULL with no useful
 // zero value, and the Go zero value for WebhookConfig.PayloadFormat is "" —
 // which the CHECK constraint rejects outright. Defaulting it here, not only
@@ -591,9 +611,35 @@ type WebhookConfig struct {
 // tests included) keeps working without having to learn about it.
 const defaultPayloadFormat = "raw"
 
+// webhookSecretLocation is the associated data a signing secret is sealed
+// with: the row it lives in, so a value moved to another hook does not open.
+// atreststore seals plaintext under the same location.
+func webhookSecretLocation(id uuid.UUID) string {
+	return "webhook_configs.secret/" + id.String()
+}
+
+// sealSecret returns the stored form of a signing secret. The empty string
+// stays empty: an unsigned hook has no secret to seal. A secret with no key is
+// refused, never stored in clear.
+func (s *Store) sealSecret(id uuid.UUID, secret string) (string, error) {
+	if secret == "" {
+		return "", nil
+	}
+	if s.key == nil {
+		return "", fmt.Errorf("webhook %s: %w", id, admin.ErrSecretKeyMissing)
+	}
+	sealed, err := s.key.Seal(webhookSecretLocation(id), secret)
+	if err != nil {
+		return "", fmt.Errorf("sealing secret of webhook %s: %w", id, err)
+	}
+	return sealed, nil
+}
+
 // webhookFromRow decodes a row. The filter column is a CHECK-constrained
-// object, so an error here means a row written outside this application.
-func webhookFromRow(r dbgen.WebhookConfig) (WebhookConfig, error) {
+// object, so an error here means a row written outside this application. A
+// secret that does not open reads as unset, and the hook is paused: it is never
+// sent unsigned, nor signed with a key the server does not have.
+func (s *Store) webhookFromRow(r dbgen.WebhookConfig) (WebhookConfig, error) {
 	var filter notification.WebhookFilter
 	if err := json.Unmarshal(r.TicketFilter, &filter); err != nil {
 		return WebhookConfig{}, fmt.Errorf("decoding filter of webhook %s: %w", r.ID, err)
@@ -601,6 +647,13 @@ func webhookFromRow(r dbgen.WebhookConfig) (WebhookConfig, error) {
 	wh := WebhookConfig{ID: r.ID, URL: r.Url, Events: r.Events, Secret: r.Secret,
 		Enabled: r.Enabled, CreatedAt: r.CreatedAt, PayloadFormat: r.PayloadFormat,
 		Filter: filter, APIKeyID: database.UUIDPtr(r.ApiKeyID)}
+	plain, err := atrest.Reveal(s.key, webhookSecretLocation(r.ID), r.Secret)
+	if err != nil {
+		wh.Secret, wh.SecretUnreadable = "", true
+		wh.Paused, wh.PausedReason = true, SecretUnreadableReason
+	} else {
+		wh.Secret = plain
+	}
 	if r.LastDeliveryAt.Valid {
 		wh.LastDelivery = &WebhookDelivery{At: r.LastDeliveryAt.Time.UTC(),
 			Status: int(r.LastDeliveryStatus), Error: r.LastDeliveryError}
@@ -626,11 +679,15 @@ func (s *Store) CreateWebhook(ctx context.Context, wh WebhookConfig) error {
 	if err != nil {
 		return err
 	}
+	secret, err := s.sealSecret(wh.ID, wh.Secret)
+	if err != nil {
+		return err
+	}
 	return s.q.CreateWebhookConfig(ctx, dbgen.CreateWebhookConfigParams{
 		ID:            wh.ID,
 		Url:           wh.URL,
 		Events:        wh.Events,
-		Secret:        wh.Secret,
+		Secret:        secret,
 		Enabled:       wh.Enabled,
 		CreatedAt:     wh.CreatedAt,
 		PayloadFormat: format,
@@ -647,7 +704,7 @@ func (s *Store) GetWebhook(ctx context.Context, id uuid.UUID) (WebhookConfig, er
 		}
 		return WebhookConfig{}, fmt.Errorf("getting webhook %s: %w", id, err)
 	}
-	wh, err := webhookFromRow(r)
+	wh, err := s.webhookFromRow(r)
 	if err != nil {
 		return WebhookConfig{}, err
 	}
@@ -665,9 +722,15 @@ func (s *Store) GetWebhook(ctx context.Context, id uuid.UUID) (WebhookConfig, er
 // "paused" drop label in WebhooksPage.tsx.
 const PausedReason = "Its API key, or that key's owner, is no longer active"
 
+// markPaused adds the key pause. An unreadable secret keeps its own reason,
+// which is the one the administrator has to act on.
 func markPaused(wh *WebhookConfig, paused map[uuid.UUID]bool) {
-	if paused[wh.ID] {
-		wh.Paused, wh.PausedReason = true, PausedReason
+	if !paused[wh.ID] {
+		return
+	}
+	wh.Paused = true
+	if !wh.SecretUnreadable {
+		wh.PausedReason = PausedReason
 	}
 }
 
@@ -706,6 +769,10 @@ func (s *Store) UpdateWebhook(ctx context.Context, wh WebhookConfig) error {
 	if err != nil {
 		return err
 	}
+	secret, err := s.sealSecret(wh.ID, wh.Secret)
+	if err != nil {
+		return err
+	}
 	// Delivery history describes a target, like the latest result the update
 	// query already clears when the URL changes (#448).
 	before, err := s.q.GetWebhookConfig(ctx, wh.ID)
@@ -719,7 +786,7 @@ func (s *Store) UpdateWebhook(ctx context.Context, wh WebhookConfig) error {
 		ID:            wh.ID,
 		Url:           wh.URL,
 		Events:        wh.Events,
-		Secret:        wh.Secret,
+		Secret:        secret,
 		Enabled:       wh.Enabled,
 		PayloadFormat: format,
 		TicketFilter:  filter,
@@ -833,7 +900,7 @@ func (s *Store) lockWebhook(ctx context.Context, id uuid.UUID) (WebhookConfig, e
 	if err != nil {
 		return WebhookConfig{}, fmt.Errorf("getting webhook %s: %w", id, err)
 	}
-	return webhookFromRow(r)
+	return s.webhookFromRow(r)
 }
 
 func (s *Store) ListEnabledWebhooks(ctx context.Context) ([]WebhookConfig, error) {
@@ -847,7 +914,7 @@ func (s *Store) ListEnabledWebhooks(ctx context.Context) ([]WebhookConfig, error
 	}
 	out := make([]WebhookConfig, len(rows))
 	for i, r := range rows {
-		wh, err := webhookFromRow(r)
+		wh, err := s.webhookFromRow(r)
 		if err != nil {
 			return nil, fmt.Errorf("listing enabled webhooks: %w", err)
 		}
@@ -873,7 +940,7 @@ func (s *Store) ListWebhooks(ctx context.Context) ([]WebhookConfig, error) {
 	}
 	out := make([]WebhookConfig, len(rows))
 	for i, r := range rows {
-		wh, err := webhookFromRow(r)
+		wh, err := s.webhookFromRow(r)
 		if err != nil {
 			return nil, fmt.Errorf("listing webhooks: %w", err)
 		}
