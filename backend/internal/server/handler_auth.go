@@ -58,6 +58,10 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	// second per core. MFA is off by default, so on most instances that was
 	// the whole of the online defence.
 	//
+	// Those rules hold for an account that may use a password. A SAML-only
+	// account (saml_enabled, not an administrator) is a wrong password in every
+	// respect: counted, tarpitted and refused over budget (S-19).
+	//
 	// So an account over its budget waits before the password is checked.
 	// Measured, that costs a serial attacker about twenty times and costs one
 	// with a couple of hundred parallel connections nothing — a request that
@@ -69,14 +73,8 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 
 	s.tarpitIfExceeded(r.Context(), loginKey)
 
-	u, err := s.users.VerifyPasswordForSignIn(r.Context(), body.Email, body.Password)
+	u, err := s.users.VerifyPasswordForSignIn(r.Context(), body.Email, body.Password, s.adminSvc.SAMLEnabled(r.Context()))
 	if errors.Is(err, user.ErrPasswordResetRequired) {
-		// The SAML restriction first: a non-administrator under SAML cannot use a
-		// password at all, so telling them to reset one would be wrong.
-		if !user.IsLocalAuthAllowed(u, s.adminSvc.SAMLEnabled(r.Context())) {
-			Error(w, http.StatusForbidden, "saml_required", "local login is disabled; use SAML")
-			return
-		}
 		// The password was right, so this is not a failed guess: it is not
 		// counted, and it does not reset the counter either. It costs the same
 		// as a wrong password (see VerifyPasswordForSignIn).
@@ -103,6 +101,12 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusForbidden, "password_reset_required", passwordResetRequiredMessage(resetByEmail, queued))
 		return
 	}
+	if errors.Is(err, user.ErrLocalAuthNotAllowed) {
+		// The right password for an account that must use SAML. It is answered
+		// and counted exactly as a wrong one (S-19); this log is for operators,
+		// who otherwise cannot tell "forgot password" from "must use SAML".
+		slog.InfoContext(r.Context(), "password sign-in refused: the account must use SAML", "user_id", u.ID)
+	}
 	if err != nil {
 		// Only failures are counted, and the refusal happens here rather than
 		// before the check, so a legitimate user is never held out.
@@ -110,11 +114,6 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		Error(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
-		return
-	}
-
-	if !user.IsLocalAuthAllowed(u, s.adminSvc.SAMLEnabled(r.Context())) {
-		Error(w, http.StatusForbidden, "saml_required", "local login is disabled; use SAML")
 		return
 	}
 

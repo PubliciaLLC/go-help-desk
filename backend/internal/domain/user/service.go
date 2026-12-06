@@ -117,6 +117,13 @@ func (s *Service) compareAgainstDummyHash(plain string) {
 // period has ended (#453). The caller tells the person to reset their password.
 var ErrPasswordResetRequired = errors.New("password reset required")
 
+// ErrLocalAuthNotAllowed is what VerifyPasswordForSignIn returns for a correct
+// password on an account that must sign in by SAML (saml_enabled, not an
+// administrator). The caller answers it exactly as a wrong password: a right
+// password must not be told apart from a wrong one for an account that cannot
+// use it (S-19). The account is returned with it, for the caller's log only.
+var ErrLocalAuthNotAllowed = errors.New("password sign-in is not allowed for this account")
+
 // PasswordExpiry supplies the date after which an old hash is refused. The
 // admin settings service implements it; this package cannot import that one.
 type PasswordExpiry interface {
@@ -544,19 +551,21 @@ func (s *Service) GetByEmail(ctx context.Context, email string) (User, error) {
 // It never refuses on the age of the hash: it is also how a signed-in person
 // proves their current password while changing it, and changing it is the cure.
 func (s *Service) VerifyPassword(ctx context.Context, email, plain string) (User, error) {
-	return s.verifyPassword(ctx, email, plain, false)
+	return s.verifyPassword(ctx, email, plain, false, false)
 }
 
-// VerifyPasswordForSignIn is VerifyPassword for the sign-in form. After the
-// grace period a correct password on a hash below the current cost returns
+// VerifyPasswordForSignIn is VerifyPassword for the sign-in form. With
+// samlEnabled, a non-administrator's correct password returns
+// ErrLocalAuthNotAllowed, spending what a wrong password spends (S-19). After
+// the grace period a correct password on a hash below the current cost returns
 // ErrPasswordResetRequired instead of upgrading the hash (#453), unless the
-// account is an administrator. The account is returned with the error so the
-// caller can apply its own sign-in rules (SAML) before telling anyone to reset.
-func (s *Service) VerifyPasswordForSignIn(ctx context.Context, email, plain string) (User, error) {
-	return s.verifyPassword(ctx, email, plain, true)
+// account is an administrator. The account is returned with either error for
+// the caller's log.
+func (s *Service) VerifyPasswordForSignIn(ctx context.Context, email, plain string, samlEnabled bool) (User, error) {
+	return s.verifyPassword(ctx, email, plain, true, samlEnabled)
 }
 
-func (s *Service) verifyPassword(ctx context.Context, email, plain string, enforceExpiry bool) (User, error) {
+func (s *Service) verifyPassword(ctx context.Context, email, plain string, enforceExpiry, samlEnabled bool) (User, error) {
 	u, err := s.store.GetByEmail(ctx, strings.ToLower(strings.TrimSpace(email)))
 	if err != nil {
 		// Spend the same work on a miss as on a hit. Returning here without
@@ -573,6 +582,15 @@ func (s *Service) verifyPassword(ctx context.Context, email, plain string, enfor
 	if err := s.compare([]byte(u.PasswordHash), []byte(plain)); err != nil {
 		s.burnCostDifference(u.PasswordHash, plain)
 		return User{}, fmt.Errorf("invalid credentials")
+	}
+	if enforceExpiry && !IsLocalAuthAllowed(u, samlEnabled) {
+		// The right password for an account that must use SAML. It is spent like
+		// a wrong password on this hash, in place of the rehash or the reset
+		// refusal below, so neither the answer nor its timing says the password
+		// was right (S-19). VerifyPassword never applies this rule: a signed-in
+		// person proving their password is not an anonymous sign-in.
+		s.burnCostDifference(u.PasswordHash, plain)
+		return u, ErrLocalAuthNotAllowed
 	}
 	if enforceExpiry && s.resetRequired(ctx, u) {
 		// Only reached with the right password, so it tells nobody anything

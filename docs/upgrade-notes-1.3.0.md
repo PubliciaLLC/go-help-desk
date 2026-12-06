@@ -469,7 +469,7 @@ Passwords are now stored more strongly (bcrypt cost 12; earlier releases used 10
 
 - **Clock:** starts when 1.3.0 first runs against the database (migration 000044 records it once).
 - **N:** Admin → System → Authentication → Passwords, default 30, 1 to 365. Changing it moves the deadline for everyone.
-- **Exempt:** all administrators, so an instance cannot lock itself out. They are upgraded at their next sign-in like everyone else. Staff and requesters are refused. When SAML restricts password sign-in to administrators, others get the SAML refusal instead.
+- **Exempt:** all administrators, so an instance cannot lock itself out. They are upgraded at their next sign-in like everyone else. Staff and requesters are refused. When SAML restricts password sign-in to administrators, others get `401 invalid_credentials`, as for a wrong password (see *Require SAML: a right password no longer says it is right* under Security).
 - **How people reset:** "Forgot password?" on the sign-in page (see *Forgot Password by Email (#451)* under New features; it needs email), or an administrator sets a new password for them. With email off only the administrator route works.
 - **What to check:** people who sign in rarely (seasonal staff, requesters) are the ones affected. Tell them, or have an administrator reset them, before day 30.
 - **API clients:** sign-in with an old hash after the deadline answers 403 `password_reset_required` instead of 200, and, when the server can send email, mails the person a reset link (limited per address like "Forgot password"). New installs are unaffected.
@@ -669,6 +669,10 @@ An API key could delete another administrator's key if it knew the id. That has 
 https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-c9h9-j35r-w33m
 
 Now an API key lists and revokes **only itself**: not its owner's other keys and not anyone else's (any other id answers `404`). An administrator signed in through the browser lists and revokes **every** key, so `GET /admin/api-keys` for a browser session now returns all keys instead of the caller's own, and each entry carries `owner_name` and `owner_email`. A script that used one key to list or revoke the others now needs a browser session.
+
+### Require SAML: a right password no longer says it is right (S-19)
+
+Under "Require SAML for staff and users", a staff member or requester who typed the right password used to get `403 saml_required`, and that answer was not counted. It told anyone who knew the address that the password was right, without limit. Now it is answered exactly as a wrong password: `401 invalid_credentials` with the same body, counted against the address's sign-in budget and tarpitted, and the server logs it at info with the account id. Scripts that matched `saml_required` from `POST /auth/local/login` must stop doing so. OIDC still redirects a refused sign-in with `saml_required`, and administrators are unaffected.
 
 ### Antivirus: a reply cut off mid-way is no longer read as clean
 
