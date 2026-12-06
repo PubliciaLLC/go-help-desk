@@ -20,3 +20,8 @@ SELECT key, value FROM settings ORDER BY key;
 -- The request viewer reads the few settings it needs in one statement
 -- (admin.Service.Snapshot). Keys with no row are simply absent from the result.
 SELECT key, value FROM settings WHERE key = ANY(sqlc.arg('keys')::text[]);
+
+-- name: GetSecretSettingsForUpdate :many
+-- The start-time seal (atreststore) reads the stored secret settings under a
+-- row lock, so no write lands between the read and the sealed value.
+SELECT key, value FROM settings WHERE key = ANY(sqlc.arg('keys')::text[]) ORDER BY key FOR UPDATE;

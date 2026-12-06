@@ -1,17 +1,19 @@
 // Package atreststore is the start-time guard for secrets at rest. At each start
 // it checks that this process's SESSION_SECRET opens the stored secrets, using
 // the secret_key_check row, and refuses to start when it does not and something
-// would be lost by carrying on.
+// would be lost by carrying on. It also seals any secret still stored in clear.
 package atreststore
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 )
 
 const (
@@ -22,30 +24,91 @@ const (
 	canaryLocation = "secret_key_check/canary"
 )
 
-// Report says what a start did to the check row.
+// Report says what a start did to the check row and to the stored secrets.
 type Report struct {
-	KeyID   string // the key this start runs under
-	Created bool   // the check row did not exist and was written
-	Rekeyed bool   // the row named another key, and no stored value was sealed under it
+	KeyID      string   // the key this start runs under
+	Created    bool     // the check row did not exist and was written
+	Rekeyed    bool     // the row named another key, and no stored value was sealed under it
+	Sealed     int      // legacy plaintext secrets this start sealed
+	Unreadable []string // locations of secrets sealed under this key that do not open
 }
 
-// location is one place secrets are stored. query returns the stored text of
-// each row there; a value that is not a text envelope is ignored.
+// valueKind says what a stored secret holds.
+type valueKind int
+
+const (
+	unset     valueKind = iota // the empty string: nothing to seal
+	sealed                     // an envelope: check it opens
+	plaintext                  // legacy text: seal it
+)
+
+// storedValue is one secret as the database holds it. id names its row within
+// the location. env is the envelope when the value is sealed, and plain is the
+// text to seal when it is legacy plaintext.
+type storedValue struct {
+	id    string
+	kind  valueKind
+	env   string
+	plain string
+}
+
+// location is one kind of stored secret. Its values are sealed with the
+// associated data prefix+id, which binds each value to its row. list reads the
+// values under a row lock; write stores a sealed value for one row.
 type location struct {
-	name  string
-	query string
+	prefix string
+	list   func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
+	write  func(ctx context.Context, q *dbgen.Queries, id, env string) error
+}
+
+// settingsLocations is the write-only settings (admin.SecretKeys). A setting is
+// sealed as the JSON text of its value, as adminstore writes it.
+func settingsLocations() []location {
+	keys := admin.SecretKeys()
+	return []location{{
+		prefix: "settings/",
+		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
+			rows, err := q.GetSecretSettingsForUpdate(ctx, keys)
+			if err != nil {
+				return nil, fmt.Errorf("reading stored settings: %w", err)
+			}
+			out := make([]storedValue, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, classify(r.Key, []byte(r.Value)))
+			}
+			return out, nil
+		},
+		write: func(ctx context.Context, q *dbgen.Queries, id, env string) error {
+			raw, err := json.Marshal(env)
+			if err != nil {
+				return fmt.Errorf("encoding sealed setting: %w", err)
+			}
+			return q.SetSetting(ctx, dbgen.SetSettingParams{Key: id, Value: raw})
+		},
+	}}
+}
+
+// classify says what a stored setting holds.
+func classify(id string, raw []byte) storedValue {
+	if env, ok := atrest.EnvelopeIn(raw); ok {
+		return storedValue{id: id, kind: sealed, env: env}
+	}
+	if atrest.IsEmptyJSONString(raw) {
+		return storedValue{id: id, kind: unset}
+	}
+	return storedValue{id: id, kind: plaintext, plain: string(raw)}
 }
 
 // Open checks the check row against key and, when nothing would be lost,
-// brings the row up to date. It runs in one transaction under an advisory lock.
-// It refuses, and writes nothing, when the row does not open under key, or when
-// a stored value is sealed under another key.
+// brings the row up to date. It then seals every legacy plaintext secret. It
+// runs in one transaction under an advisory lock. It refuses, and writes
+// nothing, when the row does not open under key, or when a stored value is
+// sealed under another key.
 func Open(ctx context.Context, db *sql.DB, key *atrest.Key) (Report, error) {
-	return open(ctx, db, key, nil)
+	return open(ctx, db, key, settingsLocations())
 }
 
-// open is Open with the stored locations to scan. Locations are added as each
-// kind of secret starts to be sealed.
+// open is Open with the locations to check and seal.
 func open(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location) (Report, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -65,40 +128,71 @@ func open(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location) (Re
 		return Report{}, fmt.Errorf("reading secret key check: %w", err)
 	}
 
-	if hasRow && stored.KeyID == key.ID() {
-		if err := checkCanary(key, stored.Canary); err != nil {
+	if !hasRow || stored.KeyID != key.ID() {
+		foreign, found, err := foreignKeyID(ctx, q, key.ID(), locs)
+		if err != nil {
 			return Report{}, err
 		}
-		return rep, commit(tx)
-	}
-
-	foreign, found, err := foreignKeyID(ctx, tx, key.ID(), locs)
-	if err != nil {
+		if found {
+			named := foreign
+			if hasRow {
+				named = stored.KeyID
+			}
+			return Report{}, mismatchError(named, key.ID())
+		}
+		canary, err := key.Seal(canaryLocation, canaryPlain)
+		if err != nil {
+			return Report{}, fmt.Errorf("sealing key check canary: %w", err)
+		}
+		if hasRow {
+			err = q.RekeySecretKeyCheck(ctx, dbgen.RekeySecretKeyCheckParams{KeyID: key.ID(), Canary: canary})
+			rep.Rekeyed = true
+		} else {
+			err = q.InsertSecretKeyCheck(ctx, dbgen.InsertSecretKeyCheckParams{KeyID: key.ID(), Canary: canary})
+			rep.Created = true
+		}
+		if err != nil {
+			return Report{}, fmt.Errorf("writing secret key check: %w", err)
+		}
+	} else if err := checkCanary(key, stored.Canary); err != nil {
 		return Report{}, err
 	}
-	if found {
-		named := foreign
-		if hasRow {
-			named = stored.KeyID
-		}
-		return Report{}, mismatchError(named, key.ID())
-	}
 
-	canary, err := key.Seal(canaryLocation, canaryPlain)
-	if err != nil {
-		return Report{}, fmt.Errorf("sealing key check canary: %w", err)
-	}
-	if hasRow {
-		err = q.RekeySecretKeyCheck(ctx, dbgen.RekeySecretKeyCheckParams{KeyID: key.ID(), Canary: canary})
-		rep.Rekeyed = true
-	} else {
-		err = q.InsertSecretKeyCheck(ctx, dbgen.InsertSecretKeyCheckParams{KeyID: key.ID(), Canary: canary})
-		rep.Created = true
-	}
-	if err != nil {
-		return Report{}, fmt.Errorf("writing secret key check: %w", err)
+	if err := sealLocations(ctx, q, key, locs, &rep); err != nil {
+		return Report{}, err
 	}
 	return rep, commit(tx)
+}
+
+// sealLocations seals each legacy plaintext secret under key and records each
+// sealed value under key that does not open. Values sealed under another key
+// never reach here: the foreign check refused the start first.
+func sealLocations(ctx context.Context, q *dbgen.Queries, key *atrest.Key, locs []location, rep *Report) error {
+	for _, l := range locs {
+		vals, err := l.list(ctx, q)
+		if err != nil {
+			return err
+		}
+		for _, v := range vals {
+			loc := l.prefix + v.id
+			switch v.kind {
+			case sealed:
+				if _, err := key.Open(loc, v.env); err != nil {
+					rep.Unreadable = append(rep.Unreadable, loc)
+				}
+			case plaintext:
+				env, err := key.Seal(loc, v.plain)
+				if err != nil {
+					return fmt.Errorf("sealing %s: %w", loc, err)
+				}
+				if err := l.write(ctx, q, v.id, env); err != nil {
+					return fmt.Errorf("storing sealed %s: %w", loc, err)
+				}
+				rep.Sealed++
+			}
+		}
+	}
+	return nil
 }
 
 func commit(tx *sql.Tx) error {
@@ -124,41 +218,22 @@ func checkCanary(key *atrest.Key, canary string) error {
 // foreignKeyID returns the key id of the first stored value sealed under a key
 // other than current. Values that are not v1 envelopes are not counted: they are
 // unreadable, not sealed under another key, and must not block a start forever.
-func foreignKeyID(ctx context.Context, tx *sql.Tx, current string, locs []location) (string, bool, error) {
+func foreignKeyID(ctx context.Context, q *dbgen.Queries, current string, locs []location) (string, bool, error) {
 	for _, l := range locs {
-		vals, err := storedValues(ctx, tx, l.query)
+		vals, err := l.list(ctx, q)
 		if err != nil {
-			return "", false, fmt.Errorf("reading stored %s: %w", l.name, err)
+			return "", false, err
 		}
 		for _, v := range vals {
-			if id, ok := atrest.KeyIDOf(v); ok && id != current {
+			if v.kind != sealed {
+				continue
+			}
+			if id, ok := atrest.KeyIDOf(v.env); ok && id != current {
 				return id, true, nil
 			}
 		}
 	}
 	return "", false, nil
-}
-
-func storedValues(ctx context.Context, tx *sql.Tx, query string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var v sql.NullString
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		if v.Valid {
-			out = append(out, v.String)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 // mismatchError names the two key ids, never a secret. It is the message an

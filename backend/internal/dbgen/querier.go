@@ -748,6 +748,9 @@ type Querier interface {
 	// to find an attachment of the same field above or below a new one.
 	GetScopeChain(ctx context.Context, arg GetScopeChainParams) (GetScopeChainRow, error)
 	GetSecretKeyCheck(ctx context.Context) (GetSecretKeyCheckRow, error)
+	// The start-time seal (atreststore) reads the stored secret settings under a
+	// row lock, so no write lands between the read and the sealed value.
+	GetSecretSettingsForUpdate(ctx context.Context, keys []string) ([]Setting, error)
 	// Only for go-help-desk unlock (#497), which must say WHY it refuses a service
 	// account rather than report "no such account" (GetUserByEmail below hides
 	// them on purpose). Returns the display name, which is the OAuth client's.

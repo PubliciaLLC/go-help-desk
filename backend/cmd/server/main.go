@@ -251,6 +251,13 @@ func run() error {
 	if atRep.Rekeyed {
 		slog.Warn("stored secrets key changed; no stored secrets were affected", "key_id", atRep.KeyID)
 	}
+	if atRep.Sealed > 0 {
+		slog.Info("secrets at rest: stored secrets sealed", "count", atRep.Sealed)
+	}
+	if len(atRep.Unreadable) > 0 {
+		slog.Warn("secrets at rest: stored secrets cannot be read and read as unset",
+			"count", len(atRep.Unreadable), "locations", atRep.Unreadable)
+	}
 
 	// ── JWT Secret ─────────────────────────────────────────────────────────────
 	// Resolve the JWT signing key. If cfg.JWTSecret is 32+ bytes, use it as-is.
@@ -275,7 +282,7 @@ func run() error {
 	tStore := ticketstore.NewWithDB(q, sqlDB)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
-	aStore := adminstore.NewWithDB(q, sqlDB)
+	aStore := adminstore.NewWithDB(q, sqlDB).WithKey(atKey)
 	auStore := auditstore.New(q)
 	slStore := slastore.New(q)
 	authStore := authstore.NewWithDB(q, sqlDB)

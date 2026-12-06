@@ -692,6 +692,13 @@ func SecretKeys() []string {
 	return keysWhere(func(p SettingPolicy) bool { return p.Dump == DumpFlag })
 }
 
+// IsSecretKey reports whether key is a write-only setting, which the database
+// stores sealed at rest (see SecretKeys).
+func IsSecretKey(key string) bool {
+	p, ok := Policy(key)
+	return ok && p.Dump == DumpFlag
+}
+
 // The five values KeyAttachmentReputationRefresh takes.
 //
 // Constants rather than literals for the same reason as the infected-handling

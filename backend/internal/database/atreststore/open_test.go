@@ -19,13 +19,6 @@ const (
 	secretB = "fedcba9876543210fedcba9876543210-second-session-secret"
 )
 
-// testLocations stands in for the production location list, which is empty
-// until the settings location lands. It lets the refusal path see a sealed
-// value in the settings table.
-var testLocations = []location{
-	{name: "settings", query: `SELECT value #>> '{}' FROM settings WHERE key = 'oidc_client_secret'`},
-}
-
 func mustKey(t *testing.T, secret string) *atrest.Key {
 	t.Helper()
 	k, err := atrest.DeriveKey(secret)
@@ -49,13 +42,33 @@ func snapshot(t *testing.T, db *testutil.DB) string {
 // secret looks once the key that sealed it is the one that matters.
 func seedSealedSetting(t *testing.T, db *testutil.DB, k *atrest.Key, plaintext string) {
 	t.Helper()
-	sealed, err := k.Seal("settings/oidc_client_secret", plaintext)
+	text, err := json.Marshal(plaintext)
+	require.NoError(t, err)
+	sealed, err := k.Seal("settings/oidc_client_secret", string(text))
 	require.NoError(t, err)
 	raw, err := json.Marshal(sealed)
 	require.NoError(t, err)
 	_, err = db.SQL.Exec(`INSERT INTO settings (key, value) VALUES ('oidc_client_secret', $1::jsonb)
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, string(raw))
 	require.NoError(t, err)
+}
+
+// seedPlainSetting writes a settings row as it was before the seal existed.
+func seedPlainSetting(t *testing.T, db *testutil.DB, key, plaintext string) {
+	t.Helper()
+	raw, err := json.Marshal(plaintext)
+	require.NoError(t, err)
+	_, err = db.SQL.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2::jsonb)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, key, string(raw))
+	require.NoError(t, err)
+}
+
+// storedSetting returns the stored JSON string of a settings row.
+func storedSetting(t *testing.T, db *testutil.DB, key string) string {
+	t.Helper()
+	var v string
+	require.NoError(t, db.SQL.QueryRow(`SELECT value #>> '{}' FROM settings WHERE key = $1`, key).Scan(&v))
+	return v
 }
 
 func TestOpen_FirstStartWritesCanary(t *testing.T) {
@@ -76,6 +89,83 @@ func TestOpen_FirstStartWritesCanary(t *testing.T) {
 	got, err := key.Open(canaryLocation, canary)
 	require.NoError(t, err)
 	require.Equal(t, canaryPlain, got)
+}
+
+// The first start seals every legacy plaintext secret it finds, in the same
+// transaction as the canary, and says how many it sealed.
+func TestOpen_FirstStartWritesCanaryAndSealsEveryLocation(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	key := mustKey(t, secretA)
+	seedPlainSetting(t, db, "oidc_client_secret", "client-secret")
+	seedPlainSetting(t, db, "saml_key_pem", "key-pem")
+	seedPlainSetting(t, db, "site_name", "Acme Desk")
+
+	rep, err := Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+	require.True(t, rep.Created)
+	require.Equal(t, 2, rep.Sealed)
+	require.Empty(t, rep.Unreadable)
+
+	for _, c := range []struct{ setting, want string }{
+		{"oidc_client_secret", `"client-secret"`},
+		{"saml_key_pem", `"key-pem"`},
+	} {
+		stored := storedSetting(t, db, c.setting)
+		require.True(t, atrest.IsSealed(stored), "%s is sealed", c.setting)
+		got, err := key.Open("settings/"+c.setting, stored)
+		require.NoError(t, err, c.setting)
+		require.JSONEq(t, c.want, got, "the sealed text is the setting's JSON")
+	}
+	require.Equal(t, "Acme Desk", storedSetting(t, db, "site_name"), "a plain setting stays plain")
+}
+
+// A plaintext secret written after the first start is sealed at the next start.
+func TestOpen_PlaintextWrittenLaterIsSealedAtNextStart(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	key := mustKey(t, secretA)
+
+	_, err := Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+	seedPlainSetting(t, db, "oidc_client_secret", "client-secret")
+
+	rep, err := Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+	require.Equal(t, 1, rep.Sealed)
+	require.True(t, atrest.IsSealed(storedSetting(t, db, "oidc_client_secret")))
+
+	rep, err = Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+	require.Equal(t, 0, rep.Sealed, "a second start has nothing left to seal")
+}
+
+// A sealed value under this key that does not open at its location is counted
+// as unreadable, by location, and does not stop the start.
+func TestOpen_ReportCountsUnreadableAndPlaintext(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	key := mustKey(t, secretA)
+	_, err := Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+
+	seedSealedSetting(t, db, key, "client-secret")
+	moved, err := key.Seal("settings/some_other_key", "moved-value")
+	require.NoError(t, err)
+	raw, err := json.Marshal(moved)
+	require.NoError(t, err)
+	_, err = db.SQL.Exec(`INSERT INTO settings (key, value) VALUES ('saml_key_pem', $1::jsonb)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, string(raw))
+	require.NoError(t, err)
+	seedPlainSetting(t, db, "attachment_vt_api_key", "vt-plain")
+
+	rep, err := Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+	require.Equal(t, 1, rep.Sealed, "the plaintext one is sealed")
+	require.Equal(t, []string{"settings/saml_key_pem"}, rep.Unreadable)
 }
 
 func TestOpen_SecondStartIsANoOp(t *testing.T) {
@@ -101,12 +191,12 @@ func TestOpen_WrongKeyRefusesAndWritesNothing(t *testing.T) {
 	ctx := context.Background()
 	keyA, keyB := mustKey(t, secretA), mustKey(t, secretB)
 
-	_, err := open(ctx, db.SQL, keyA, testLocations)
+	_, err := open(ctx, db.SQL, keyA, settingsLocations())
 	require.NoError(t, err)
 	seedSealedSetting(t, db, keyA, "client-secret")
 	before := snapshot(t, db)
 
-	_, err = open(ctx, db.SQL, keyB, testLocations)
+	_, err = open(ctx, db.SQL, keyB, settingsLocations())
 	require.Error(t, err)
 	require.Equal(t, before, snapshot(t, db), "a refused start changes nothing")
 }
@@ -221,7 +311,7 @@ func TestOpen_NoCheckRowButForeignSealedValueRefuses(t *testing.T) {
 	seedSealedSetting(t, db, keyA, "client-secret")
 	before := snapshot(t, db)
 
-	_, err := open(ctx, db.SQL, keyB, testLocations)
+	_, err := open(ctx, db.SQL, keyB, settingsLocations())
 	require.Error(t, err)
 	require.Equal(t, before, snapshot(t, db))
 }
@@ -232,11 +322,11 @@ func TestOpen_RefusalMessageNamesTheCommandsAndNoSecret(t *testing.T) {
 	ctx := context.Background()
 	keyA, keyB := mustKey(t, secretA), mustKey(t, secretB)
 
-	_, err := open(ctx, db.SQL, keyA, testLocations)
+	_, err := open(ctx, db.SQL, keyA, settingsLocations())
 	require.NoError(t, err)
 	seedSealedSetting(t, db, keyA, "client-secret")
 
-	_, err = open(ctx, db.SQL, keyB, testLocations)
+	_, err = open(ctx, db.SQL, keyB, settingsLocations())
 	require.Error(t, err)
 	msg := err.Error()
 	for _, want := range []string{
