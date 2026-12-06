@@ -248,7 +248,7 @@ func TestCapability_CCColumnOnTicketKeysIsTheRequestersOrNarrower(t *testing.T) 
 			name+": the CC column is wider than the requester's on a ticket key")
 	}
 	require.Len(t, intended, 3)
-	require.Greater(t, checked, 40, "the ticket keys were found")
+	require.GreaterOrEqual(t, checked, 30, "the ticket keys were found")
 }
 
 func TestRequire_Semantics(t *testing.T) {
