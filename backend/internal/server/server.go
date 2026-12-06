@@ -21,6 +21,7 @@ import (
 	"github.com/gorilla/sessions"
 	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
@@ -364,6 +365,12 @@ type Server struct {
 	// private or loopback address with TRUSTED_PROXIES empty and BASE_URL a real
 	// host (the security warning trusted_proxies_unset). Per process.
 	trustedProxiesUnset atomic.Bool
+
+	// secretsAtRest is what this process's start found about the stored secrets
+	// (the secrets_at_rest security warning). Set once by main, before the
+	// listener, and nil in a server that was not started that way (tests). Per
+	// process: each replica reports the state it started with.
+	secretsAtRest atomic.Pointer[atreststore.Report]
 
 	// rateStore is where every limiter above counts. See WithRateLimitStore.
 	rateStore ratelimit.Store

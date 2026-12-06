@@ -553,6 +553,9 @@ func run() error {
 		server.WithConnections(connectionSvc),
 	)
 
+	// What the start found about the stored secrets, for the security warnings.
+	srv.SetSecretsAtRest(atRep)
+
 	srv.InitSAML(ctx)
 	if err := srv.InitOIDC(ctx); err != nil {
 		slog.Warn("OIDC initialization failed at startup", "error", err)
