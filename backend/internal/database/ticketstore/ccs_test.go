@@ -34,8 +34,9 @@ func ccRow(ticketID uuid.UUID, email string, f ccFlags) ticketstore.CC {
 		AddedBy: by, CanReply: f.canReply, StaffGrant: f.staff}
 }
 
-// newCCTicket creates a ticket for the CC and token tests. It has no guest
-// address and no reporter: the store does not need them.
+// newCCTicket creates a guest-submitted ticket for the CC and token tests. A
+// ticket needs a reporter or a guest address (ticket_reporter_or_guest), and
+// the store does not otherwise care which.
 func newCCTicket(t *testing.T, q *dbgen.Queries) (*ticketstore.Store, ticket.Ticket) {
 	t.Helper()
 	ctx := context.Background()
@@ -44,10 +45,12 @@ func newCCTicket(t *testing.T, q *dbgen.Queries) (*ticketstore.Store, ticket.Tic
 	require.NoError(t, categorystore.New(q).CreateCategory(ctx, cat))
 	st, err := ts.GetStatusByName(ctx, ticket.StatusNameNew)
 	require.NoError(t, err)
+	guest := "guest-" + uuid.NewString()[:8] + "@example.test"
 	tk := ticket.Ticket{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
 		ID: uuid.New(), TrackingNumber: ticket.TrackingNumber("CC-" + uuid.NewString()[:8]),
 		Subject: "CC", Description: "CC", CategoryID: cat.ID, Priority: ticket.PriorityLow,
-		StatusID: st.ID, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+		StatusID: st.ID, GuestEmail: &guest, GuestName: "Ada",
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
 	require.NoError(t, ts.Create(ctx, tk))
 	return ts, tk
