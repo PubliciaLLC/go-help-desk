@@ -134,8 +134,11 @@ func (s *Scanner) Ping(ctx context.Context) error {
 	if _, err := conn.Write([]byte("zPING\x00")); err != nil {
 		return fmt.Errorf("pinging scanner: %w", err)
 	}
+	// With z-commands clamd ends every reply with NUL, so a reply without one
+	// is not a reply, whatever its text. Any read error, before or after some
+	// text, is a failed ping.
 	reply, err := bufio.NewReader(conn).ReadString(0)
-	if err != nil && reply == "" {
+	if err != nil {
 		return fmt.Errorf("reading ping response: %w", err)
 	}
 	// Exact match, not a prefix: a daemon that answers anything else is not
@@ -149,8 +152,9 @@ func (s *Scanner) Ping(ctx context.Context) error {
 // Scan streams data to clamd and reports what it found, or that it could not
 // look.
 //
-// Every error path returns Unavailable. None returns Clean. That is the whole
-// contract: Clean is reachable only by a completed scan that found nothing.
+// Every error path returns Unavailable, including a read that fails after some
+// of the reply has arrived. None returns Clean. That is the whole contract:
+// Clean is reachable only by a completed scan that found nothing.
 func (s *Scanner) Scan(ctx context.Context, data []byte) Result {
 	if !s.Configured() {
 		return Result{Verdict: Unavailable, Reason: ErrNotConfigured}
@@ -200,8 +204,12 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) Result {
 	// half ends in "OK" and the suffix test below would have called an
 	// infected file Clean. The delimiter is what makes the reply a reply
 	// rather than a guess about packet boundaries.
+	// With z-commands clamd ends every reply with NUL, so a reply without one
+	// is not a reply. Any read error, before or after some of the text, is
+	// unavailable, and the policy decides: required refuses with 503,
+	// permissive accepts with a WARN.
 	reply, err := bufio.NewReader(conn).ReadString(0)
-	if err != nil && reply == "" {
+	if err != nil {
 		return unavailable("reading verdict", err)
 	}
 	reply = strings.TrimRight(reply, "\x00\n")
