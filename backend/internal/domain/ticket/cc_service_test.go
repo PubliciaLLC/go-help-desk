@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -312,16 +311,19 @@ func TestAddCCs_LinkedAccountUnderNewAddressIsAlreadyThere(t *testing.T) {
 		AddedBy: "requester", CanReply: true,
 	}}
 
+	// Staff adding the account under its new address reach the row it already
+	// has: no second row, and the staff grant goes onto that row.
 	out, err := env.add(env.staff(), false, "now@external.example")
 	require.NoError(t, err)
-	assert.False(t, out[0].Changed, "the account already has a row on the ticket")
+	assert.True(t, out[0].Changed, "the staff grant is new on the existing row")
 	out, err = env.add(env.requester(), false, "now@external.example")
 	require.NoError(t, err)
-	assert.False(t, out[0].Changed)
+	assert.False(t, out[0].Changed, "the requester side changes nothing")
 
 	rows := env.rows(t)
 	require.Len(t, rows, 1, "no second row for the same account")
 	assert.Equal(t, "then@external.example", rows[0].Email)
+	assert.True(t, rows[0].StaffGrant)
 }
 
 func TestAddCCs_CapCountsNewRows(t *testing.T) {
