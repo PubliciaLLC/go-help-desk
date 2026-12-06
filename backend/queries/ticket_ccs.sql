@@ -1,10 +1,13 @@
 -- name: InsertTicketCC :execrows
 -- The requester's add (§2.7a). An address already on the ticket changes
 -- nothing, so a requester can never raise can_reply or staff_grant. Returns 1
--- when the row was inserted, 0 when the address was already there.
+-- when the row was inserted, 0 when it was already there. The conflict has no
+-- target on purpose: an account already linked on the ticket under another
+-- address hits ticket_ccs_ticket_user, not (ticket_id, email), and that is also
+-- "already there", not an error.
 INSERT INTO ticket_ccs (id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
-ON CONFLICT (ticket_id, email) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- name: UpsertTicketCC :execrows
 -- The staff add only (§2.7a, T3). Adds an address to a ticket, or raises the
@@ -13,6 +16,12 @@ ON CONFLICT (ticket_id, email) DO NOTHING;
 -- never changed here. Returns 1 when the row was inserted or a flag went up, 0
 -- when nothing changed, so the caller knows whether to audit (cc_access_changed)
 -- and answer with a write.
+-- Precondition, for the caller and not enforced here: the conflict target is
+-- (ticket_id, email) only, so an insert for an account already linked on the
+-- ticket under another address raises ticket_ccs_ticket_user (23505). The
+-- caller, under the ticket lock, first resolves an account's existing row by
+-- user_id and upserts by that row's address. Pinned by the WP-8 test
+-- TestAddCCs_LinkedAccountUnderNewAddressIsAlreadyThere.
 INSERT INTO ticket_ccs (id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 ON CONFLICT (ticket_id, email) DO UPDATE

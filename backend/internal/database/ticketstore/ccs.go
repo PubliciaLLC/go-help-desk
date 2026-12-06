@@ -32,7 +32,9 @@ type CC struct {
 
 // InsertCC is the requester's add. It inserts the address when the ticket has
 // no row for it, and otherwise changes nothing: a requester can never raise a
-// row's can_reply or staff_grant. The result says whether a row was inserted.
+// row's can_reply or staff_grant. An account already linked on the ticket under
+// another address is also already there: the add changes nothing and does not
+// fail. The result says whether a row was inserted.
 func (s *Store) InsertCC(ctx context.Context, c CC) (bool, error) {
 	n, err := s.q.InsertTicketCC(ctx, dbgen.InsertTicketCCParams{
 		ID:            c.ID,
@@ -57,6 +59,11 @@ func (s *Store) InsertCC(ctx context.Context, c CC) (bool, error) {
 // new, and a re-add never links the row to an account or rewrites who added it.
 // The result says whether anything changed, so the caller knows whether to
 // audit the change. A requester's add goes through InsertCC, not here.
+//
+// Precondition: the caller, under the ticket lock, must resolve an account that
+// is already linked on the ticket to that account's existing row (by user_id)
+// and pass that row's address. Upserting a new address for a linked account
+// fails with a unique violation on ticket_ccs_ticket_user.
 func (s *Store) UpsertCC(ctx context.Context, c CC) (bool, error) {
 	n, err := s.q.UpsertTicketCC(ctx, dbgen.UpsertTicketCCParams{
 		ID:            c.ID,

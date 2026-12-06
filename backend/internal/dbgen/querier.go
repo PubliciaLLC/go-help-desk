@@ -924,7 +924,10 @@ type Querier interface {
 	InsertSLARecord(ctx context.Context, arg InsertSLARecordParams) error
 	// The requester's add (§2.7a). An address already on the ticket changes
 	// nothing, so a requester can never raise can_reply or staff_grant. Returns 1
-	// when the row was inserted, 0 when the address was already there.
+	// when the row was inserted, 0 when it was already there. The conflict has no
+	// target on purpose: an account already linked on the ticket under another
+	// address hits ticket_ccs_ticket_user, not (ticket_id, email), and that is also
+	// "already there", not an error.
 	InsertTicketCC(ctx context.Context, arg InsertTicketCCParams) (int64, error)
 	// The token lives ttl_seconds, or until its connection ends if that is sooner.
 	// Returns the seconds it has left, the token response's expires_in.
@@ -2050,6 +2053,12 @@ type Querier interface {
 	// never changed here. Returns 1 when the row was inserted or a flag went up, 0
 	// when nothing changed, so the caller knows whether to audit (cc_access_changed)
 	// and answer with a write.
+	// Precondition, for the caller and not enforced here: the conflict target is
+	// (ticket_id, email) only, so an insert for an account already linked on the
+	// ticket under another address raises ticket_ccs_ticket_user (23505). The
+	// caller, under the ticket lock, first resolves an account's existing row by
+	// user_id and upserts by that row's address. Pinned by the WP-8 test
+	// TestAddCCs_LinkedAccountUnderNewAddressIsAlreadyThere.
 	UpsertTicketCC(ctx context.Context, arg UpsertTicketCCParams) (int64, error)
 	// One row per delivery; each attempt updates it. attempts counts them here
 	// rather than trusting the caller, so two replicas cannot disagree.

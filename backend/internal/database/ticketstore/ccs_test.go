@@ -373,38 +373,94 @@ func TestCCStore_RequesterInsertNeverRaisesAnExistingRow(t *testing.T) {
 	require.True(t, changed, "a new address is inserted")
 }
 
-// The upsert fills the row once. A later add, even with an account in hand,
-// never links the row or rewrites who added it (conversion trust, O1 and O7).
-func TestCCStore_ReAddNeverRelinksOrRewritesWho(t *testing.T) {
+// An account already linked on the ticket under one address is already there
+// under another. The requester's add changes nothing and does not fail: the
+// unique index on the linked account is a second reason the row is present,
+// and it must not surface as an error (the requester would get a 500).
+func TestCCStore_InsertCCLinkedAccountUnderNewAddressIsAlreadyThere(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	t.Cleanup(closeDB)
 	ctx := context.Background()
 	ts, tk := newCCTicket(t, db.Queries)
-	const email = "relink@example.test"
-	adder := uuid.New()
-	other := uuid.New()
-	for _, id := range []uuid.UUID{adder, other} {
-		_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'U', 'user')`,
-			id, "u-"+id.String()+"@example.test")
-		require.NoError(t, err)
-	}
-
-	first := ccRow(tk.ID, email, ccFlags{canReply: true})
-	first.AddedByUserID = uuid.NullUUID{UUID: adder, Valid: true}
-	_, err := ts.UpsertCC(ctx, first)
+	user := uuid.New()
+	_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'U', 'user')`,
+		user, "u-"+user.String()+"@example.test")
 	require.NoError(t, err)
 
-	again := ccRow(tk.ID, email, ccFlags{canReply: true})
-	again.UserID = uuid.NullUUID{UUID: other, Valid: true}
-	again.AddedByUserID = uuid.NullUUID{UUID: other, Valid: true}
-	_, err = ts.UpsertCC(ctx, again)
+	old := ccRow(tk.ID, "old@example.test", ccFlags{canReply: true})
+	old.UserID = uuid.NullUUID{UUID: user, Valid: true}
+	changed, err := ts.InsertCC(ctx, old)
 	require.NoError(t, err)
+	require.True(t, changed)
+
+	moved := ccRow(tk.ID, "new@example.test", ccFlags{canReply: true})
+	moved.UserID = uuid.NullUUID{UUID: user, Valid: true}
+	changed, err = ts.InsertCC(ctx, moved)
+	require.NoError(t, err, "a linked account under a new address is not a constraint error")
+	require.False(t, changed, "the account is already on the ticket")
 
 	rows, err := ts.ListCCs(ctx, tk.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	require.False(t, rows[0].UserID.Valid, "a re-add does not link an email-only row to an account")
-	require.Equal(t, uuid.NullUUID{UUID: adder, Valid: true}, rows[0].AddedByUserID, "who added it is fixed by the first insert")
+	require.Equal(t, "old@example.test", rows[0].Email, "the existing row is unchanged")
+}
+
+// The upsert fills the row once. A later add, even with an account in hand,
+// never links the row or rewrites who added it (conversion trust, O1 and O7).
+// The re-add must raise a flag for the SET list to run: a no-op re-add would
+// pass even if the SET list relinked the row.
+func TestCCStore_ReAddNeverRelinksOrRewritesWho(t *testing.T) {
+	cases := []struct {
+		name         string
+		first, again ccFlags
+		wantChanged  bool
+	}{
+		{
+			name:  "a raising staff re-add does not link or rewrite who",
+			first: ccFlags{canReply: false, staff: true}, again: ccFlags{canReply: true, staff: true},
+			wantChanged: true,
+		},
+		{
+			name:  "a no-op re-add does not link or rewrite who",
+			first: ccFlags{canReply: true, staff: false}, again: ccFlags{canReply: true, staff: false},
+			wantChanged: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, closeDB := testutil.NewIsolatedDB(t)
+			t.Cleanup(closeDB)
+			ctx := context.Background()
+			ts, tk := newCCTicket(t, db.Queries)
+			const email = "relink@example.test"
+			adder := uuid.New()
+			other := uuid.New()
+			for _, id := range []uuid.UUID{adder, other} {
+				_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'U', 'user')`,
+					id, "u-"+id.String()+"@example.test")
+				require.NoError(t, err)
+			}
+
+			first := ccRow(tk.ID, email, tc.first)
+			first.AddedByUserID = uuid.NullUUID{UUID: adder, Valid: true}
+			_, err := ts.UpsertCC(ctx, first)
+			require.NoError(t, err)
+
+			again := ccRow(tk.ID, email, tc.again)
+			again.UserID = uuid.NullUUID{UUID: other, Valid: true}
+			again.AddedByUserID = uuid.NullUUID{UUID: other, Valid: true}
+			changed, err := ts.UpsertCC(ctx, again)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantChanged, changed)
+
+			rows, err := ts.ListCCs(ctx, tk.ID)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.False(t, rows[0].UserID.Valid, "a re-add does not link an email-only row to an account")
+			require.Equal(t, uuid.NullUUID{UUID: adder, Valid: true}, rows[0].AddedByUserID, "who added it is fixed by the first insert")
+			require.Equal(t, tc.again, flagsOf(t, ts, tk.ID, email), "the flags still go up")
+		})
+	}
 }
 
 // Removing a CC row revokes its link at once: its token is deleted with it.
