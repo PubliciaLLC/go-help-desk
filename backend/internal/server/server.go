@@ -403,9 +403,14 @@ type Server struct {
 	// passkeys is nil when BASE_URL cannot be a relying-party id (#494);
 	// passkeysAvailable is the only way to ask, and every route that would
 	// reach the service sits behind requirePasskeys.
-	passkeys        *webauthn.Service
-	passkeysReason  string
-	passkeyStore    webauthn.Store
+	passkeys       *webauthn.Service
+	passkeysReason string
+	passkeyStore   webauthn.Store
+	// bg counts the background writes handlers start (a passkey sign-in
+	// records its key's last use off the response path). Nothing reads it in
+	// production; tests wait on it so a write cannot outlive the request that
+	// started it (WaitBackgroundForTest).
+	bg              sync.WaitGroup
 	groups          *group.Service
 	tags            *tag.Service
 	allowProbe      *chi.Mux // every route flat, for the Allow header of a 405 (see buildAllowProbe)

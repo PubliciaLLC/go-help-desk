@@ -47,8 +47,12 @@ func signInWithKey(t *testing.T, h *harness, s *session, key *testutil.SoftKey, 
 	require.NoError(t, json.Unmarshal(body, &opts))
 
 	handle := [16]byte(h.staffID)
-	return s.send(t, http.MethodPost, "/api/v1/auth/local/passkey/finish",
+	res, body = s.send(t, http.MethodPost, "/api/v1/auth/local/passkey/finish",
 		json.RawMessage(key.Assert(t, opts.PublicKey.Challenge, handle[:], counter)))
+	// A sign-in records the key's last use in the background, on the harness's
+	// one connection. Wait for it here, so no test query can meet it.
+	h.srv.WaitBackgroundForTest()
+	return res, body
 }
 
 // keepLastCookies does what a browser does with two Set-Cookie headers for one

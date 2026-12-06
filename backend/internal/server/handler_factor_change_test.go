@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -107,50 +106,24 @@ func auditAfter(t *testing.T, h *harness, action string) map[string]any {
 	return nil
 }
 
-// retryWhileBusy runs a read until it stops failing with "conn busy". A passkey
-// sign-in records the key's last use on a background goroutine that shares the
-// test's single transaction connection, so a read made right after the sign-in
-// can meet it. Any other error, or still busy after the last try, fails the test.
-func retryWhileBusy(t *testing.T, read func() error) {
-	t.Helper()
-	var err error
-	for i := 0; i < 50; i++ {
-		err = read()
-		if err == nil || !strings.Contains(err.Error(), "conn busy") {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	require.NoError(t, err)
-}
-
 func passkeysOnAccount(t *testing.T, h *harness) int64 {
 	t.Helper()
-	var n int64
-	retryWhileBusy(t, func() error {
-		var err error
-		n, err = h.passkeyStore.CountForUser(context.Background(), h.staffID)
-		return err
-	})
+	n, err := h.passkeyStore.CountForUser(context.Background(), h.staffID)
+	require.NoError(t, err)
 	return n
 }
 
 // keyIDOf is the row id of the staff account's passkey with this credential id.
 func keyIDOf(t *testing.T, h *harness, credID []byte) uuid.UUID {
 	t.Helper()
+	creds, err := h.passkeyStore.ListByUser(context.Background(), h.staffID)
+	require.NoError(t, err)
 	var found uuid.UUID
-	retryWhileBusy(t, func() error {
-		creds, err := h.passkeyStore.ListByUser(context.Background(), h.staffID)
-		if err != nil {
-			return err
+	for _, c := range creds {
+		if bytes.Equal(c.CredentialID, credID) {
+			found = c.ID
 		}
-		for _, c := range creds {
-			if bytes.Equal(c.CredentialID, credID) {
-				found = c.ID
-			}
-		}
-		return nil
-	})
+	}
 	require.NotEqual(t, uuid.Nil, found, "the key is not on the account")
 	return found
 }
