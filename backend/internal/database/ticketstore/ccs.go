@@ -13,22 +13,12 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
-// CC is one row of ticket_ccs: an address copied on a ticket (1.3.0). A linked
-// row (UserID valid) belongs to an account; an email-only row has none yet.
+// CC is one row of ticket_ccs: an address copied on a ticket (1.3.0). It is the
+// domain's CCRecord, so the store and the domain cannot disagree on its shape.
 //
 // The two flags are facts about the row, not the tier. The tier is computed
 // from them and the linked account's current role (§2.7a), so it is not stored.
-type CC struct {
-	ID            uuid.UUID
-	TicketID      uuid.UUID
-	Email         string
-	UserID        uuid.NullUUID
-	AddedBy       string // "requester" or "staff"
-	CanReply      bool
-	StaffGrant    bool
-	AddedByUserID uuid.NullUUID
-	CreatedAt     time.Time
-}
+type CC = ticket.CCRecord
 
 // InsertCC is the requester's add. It inserts the address when the ticket has
 // no row for it, and otherwise changes nothing: a requester can never raise a
@@ -115,6 +105,16 @@ func (s *Store) DeleteCC(ctx context.Context, ticketID, ccID uuid.UUID) (bool, e
 	n, err := s.q.DeleteTicketCC(ctx, dbgen.DeleteTicketCCParams{TicketID: ticketID, ID: ccID})
 	if err != nil {
 		return false, fmt.Errorf("deleting ticket CC: %w", err)
+	}
+	return n > 0, nil
+}
+
+// ClearCCOptOut removes an address's opt-out on a ticket, reporting whether one
+// was there. A staff add does it, and the domain decides when.
+func (s *Store) ClearCCOptOut(ctx context.Context, ticketID uuid.UUID, email string) (bool, error) {
+	n, err := s.q.DeleteTicketCCOptOut(ctx, dbgen.DeleteTicketCCOptOutParams{TicketID: ticketID, Email: email})
+	if err != nil {
+		return false, fmt.Errorf("clearing CC opt-out: %w", err)
 	}
 	return n > 0, nil
 }

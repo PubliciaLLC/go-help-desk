@@ -514,6 +514,9 @@ type Querier interface {
 	DeleteStatus(ctx context.Context, id uuid.UUID) error
 	// The row's guest tokens go with it (cascade on the composite foreign key).
 	DeleteTicketCC(ctx context.Context, arg DeleteTicketCCParams) (int64, error)
+	// A staff add clears the opt-out of the address it adds (§2.2). Returns 1 when
+	// one was there.
+	DeleteTicketCCOptOut(ctx context.Context, arg DeleteTicketCCOptOutParams) (int64, error)
 	DeleteTicketLink(ctx context.Context, arg DeleteTicketLinkParams) (int64, error)
 	// As DeleteCategory: the type's own and its items' field assignments go in the
 	// same statement.

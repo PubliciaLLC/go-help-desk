@@ -85,6 +85,10 @@ type Service struct {
 	// (#625 item 8). A function because this package does not import
 	// customfield; the server wires it. Nil copies nothing.
 	copyValues FollowUpValueCopier
+
+	// cc is what adding and removing copy recipients reads and spends. Set by
+	// SetCCDeps; the zero value means no limits and no lookups.
+	cc CCDeps
 }
 
 // FollowUpValueCopier copies the custom field values of from to its follow-up to,

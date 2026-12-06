@@ -59,6 +59,25 @@ func (q *Queries) DeleteTicketCC(ctx context.Context, arg DeleteTicketCCParams) 
 	return result.RowsAffected()
 }
 
+const deleteTicketCCOptOut = `-- name: DeleteTicketCCOptOut :execrows
+DELETE FROM ticket_cc_optouts WHERE ticket_id = $1 AND email = $2
+`
+
+type DeleteTicketCCOptOutParams struct {
+	TicketID uuid.UUID `json:"ticket_id"`
+	Email    string    `json:"email"`
+}
+
+// A staff add clears the opt-out of the address it adds (§2.2). Returns 1 when
+// one was there.
+func (q *Queries) DeleteTicketCCOptOut(ctx context.Context, arg DeleteTicketCCOptOutParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteTicketCCOptOut, arg.TicketID, arg.Email)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getLinkedTicketCC = `-- name: GetLinkedTicketCC :one
 SELECT c.id, c.added_by, c.can_reply, c.staff_grant
 FROM ticket_ccs c

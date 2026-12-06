@@ -51,6 +51,11 @@ INSERT INTO ticket_cc_optouts (ticket_id, email)
 VALUES ($1, $2)
 ON CONFLICT DO NOTHING;
 
+-- name: DeleteTicketCCOptOut :execrows
+-- A staff add clears the opt-out of the address it adds (§2.2). Returns 1 when
+-- one was there.
+DELETE FROM ticket_cc_optouts WHERE ticket_id = $1 AND email = $2;
+
 -- name: TicketCCOptedOut :one
 SELECT EXISTS (SELECT 1 FROM ticket_cc_optouts WHERE ticket_id = $1 AND email = $2);
 

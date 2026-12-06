@@ -103,6 +103,20 @@ type Store interface {
 	// there is one and the account is live, enabled and not a service account.
 	// Access reads it, and only after CanView has said no.
 	LinkedCCFor(ctx context.Context, ticketID, userID uuid.UUID) (LinkedCC, bool, error)
+	// Copy recipients (cc_service.go). On Store for the same reason as the
+	// guest tokens: an add is one transaction with its audit entries.
+	// InsertCC is the requester's add and changes nothing that exists;
+	// UpsertCC is the staff add, monotone, and reports whether a flag went up.
+	InsertCC(ctx context.Context, c CCRecord) (bool, error)
+	UpsertCC(ctx context.Context, c CCRecord) (bool, error)
+	ListCCs(ctx context.Context, ticketID uuid.UUID) ([]CCRecord, error)
+	CountCCs(ctx context.Context, ticketID uuid.UUID) (int, error)
+	DeleteCC(ctx context.Context, ticketID, ccID uuid.UUID) (bool, error)
+	AddCCOptOut(ctx context.Context, ticketID uuid.UUID, email string) error
+	IsCCOptedOut(ctx context.Context, ticketID uuid.UUID, email string) (bool, error)
+	// ClearCCOptOut removes an address's opt-out on a ticket, reporting whether
+	// one was there. A staff add does it.
+	ClearCCOptOut(ctx context.Context, ticketID uuid.UUID, email string) (bool, error)
 	// TicketByGuestToken answers only the guest's own link: a CC's token is
 	// ErrGuestTokenNotFound here. WP-10 replaces it with the principal-aware lookup.
 	TicketByGuestToken(ctx context.Context, hash string) (Ticket, error)
