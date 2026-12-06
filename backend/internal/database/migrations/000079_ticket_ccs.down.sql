@@ -9,6 +9,8 @@ DROP INDEX IF EXISTS idx_guest_access_tokens_cc;
 ALTER TABLE guest_access_tokens DROP COLUMN IF EXISTS revoked_at;
 ALTER TABLE guest_access_tokens DROP COLUMN IF EXISTS cc_id;
 
+DROP INDEX IF EXISTS attachments_cc_id;
+DROP INDEX IF EXISTS ticket_replies_cc_id;
 ALTER TABLE password_reset_tokens DROP COLUMN IF EXISTS sent_to;
 ALTER TABLE attachments DROP COLUMN IF EXISTS cc_email;
 ALTER TABLE attachments DROP COLUMN IF EXISTS cc_id;

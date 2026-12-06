@@ -59,6 +59,43 @@ func (q *Queries) DeleteTicketCC(ctx context.Context, arg DeleteTicketCCParams) 
 	return result.RowsAffected()
 }
 
+const insertTicketCC = `-- name: InsertTicketCC :execrows
+INSERT INTO ticket_ccs (id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+ON CONFLICT (ticket_id, email) DO NOTHING
+`
+
+type InsertTicketCCParams struct {
+	ID            uuid.UUID     `json:"id"`
+	TicketID      uuid.UUID     `json:"ticket_id"`
+	Email         string        `json:"email"`
+	UserID        uuid.NullUUID `json:"user_id"`
+	AddedBy       string        `json:"added_by"`
+	CanReply      bool          `json:"can_reply"`
+	StaffGrant    bool          `json:"staff_grant"`
+	AddedByUserID uuid.NullUUID `json:"added_by_user_id"`
+}
+
+// The requester's add (§2.7a). An address already on the ticket changes
+// nothing, so a requester can never raise can_reply or staff_grant. Returns 1
+// when the row was inserted, 0 when the address was already there.
+func (q *Queries) InsertTicketCC(ctx context.Context, arg InsertTicketCCParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertTicketCC,
+		arg.ID,
+		arg.TicketID,
+		arg.Email,
+		arg.UserID,
+		arg.AddedBy,
+		arg.CanReply,
+		arg.StaffGrant,
+		arg.AddedByUserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const listTicketCCs = `-- name: ListTicketCCs :many
 SELECT id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at
 FROM ticket_ccs
@@ -136,11 +173,12 @@ type UpsertTicketCCParams struct {
 	AddedByUserID uuid.NullUUID `json:"added_by_user_id"`
 }
 
-// Adds an address to a ticket, or raises the flags of the row it already has
-// (§2.7a, T3). Monotone: can_reply and staff_grant only ever go up. added_by,
-// user_id and created_at are fixed by the first insert and never changed here.
-// Returns 1 when the row was inserted or a flag went up, 0 when nothing changed,
-// so the caller knows whether to audit (cc_access_changed) and answer with a write.
+// The staff add only (§2.7a, T3). Adds an address to a ticket, or raises the
+// flags of the row it already has. Monotone: can_reply and staff_grant only
+// ever go up. added_by, user_id and created_at are fixed by the first insert and
+// never changed here. Returns 1 when the row was inserted or a flag went up, 0
+// when nothing changed, so the caller knows whether to audit (cc_access_changed)
+// and answer with a write.
 func (q *Queries) UpsertTicketCC(ctx context.Context, arg UpsertTicketCCParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, upsertTicketCC,
 		arg.ID,

@@ -51,5 +51,9 @@ ALTER TABLE ticket_replies ADD COLUMN cc_id UUID NULL REFERENCES ticket_ccs(id) 
                            ADD COLUMN by_cc BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE attachments    ADD COLUMN cc_id UUID NULL REFERENCES ticket_ccs(id) ON DELETE SET NULL,
                            ADD COLUMN cc_email TEXT NULL;
+-- Removing a CC row looks up both columns. Partial indexes keep that lookup
+-- off a full scan of either table.
+CREATE INDEX ticket_replies_cc_id ON ticket_replies(cc_id) WHERE cc_id IS NOT NULL;
+CREATE INDEX attachments_cc_id    ON attachments(cc_id)    WHERE cc_id IS NOT NULL;
 -- NULL for links sent before this migration: they convert nothing.
 ALTER TABLE password_reset_tokens ADD COLUMN sent_to TEXT NULL;

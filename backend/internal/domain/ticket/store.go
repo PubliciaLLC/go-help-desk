@@ -99,6 +99,8 @@ type Store interface {
 	//
 	// Only hashes cross this boundary. The raw token exists in one email.
 	CreateGuestToken(ctx context.Context, id, ticketID uuid.UUID, hash string, expiresAt time.Time) error
+	// TicketByGuestToken answers only the guest's own link: a CC's token is
+	// ErrGuestTokenNotFound here. WP-10 replaces it with the principal-aware lookup.
 	TicketByGuestToken(ctx context.Context, hash string) (Ticket, error)
 	TouchGuestToken(ctx context.Context, hash string) error
 	// DeleteExpiredGuestTokens removes every token past its expiry and reports

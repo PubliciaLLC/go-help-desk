@@ -30,11 +30,33 @@ type CC struct {
 	CreatedAt     time.Time
 }
 
-// UpsertCC adds an address to a ticket, or raises the flags of the row it
-// already has. The flags only ever go up: an add never clears can_reply or
-// staff_grant, and the store enforces that in SQL, not in the caller. c.ID and
-// the other insert-only fields apply only when the row is new. The result says
-// whether anything changed, so the caller knows whether to audit the change.
+// InsertCC is the requester's add. It inserts the address when the ticket has
+// no row for it, and otherwise changes nothing: a requester can never raise a
+// row's can_reply or staff_grant. The result says whether a row was inserted.
+func (s *Store) InsertCC(ctx context.Context, c CC) (bool, error) {
+	n, err := s.q.InsertTicketCC(ctx, dbgen.InsertTicketCCParams{
+		ID:            c.ID,
+		TicketID:      c.TicketID,
+		Email:         c.Email,
+		UserID:        c.UserID,
+		AddedBy:       c.AddedBy,
+		CanReply:      c.CanReply,
+		StaffGrant:    c.StaffGrant,
+		AddedByUserID: c.AddedByUserID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("adding ticket CC: %w", err)
+	}
+	return n > 0, nil
+}
+
+// UpsertCC is the staff add. It adds an address to a ticket, or raises the
+// flags of the row it already has. The flags only ever go up: an add never
+// clears can_reply or staff_grant, and the store enforces that in SQL, not in
+// the caller. c.ID and the other insert-only fields apply only when the row is
+// new, and a re-add never links the row to an account or rewrites who added it.
+// The result says whether anything changed, so the caller knows whether to
+// audit the change. A requester's add goes through InsertCC, not here.
 func (s *Store) UpsertCC(ctx context.Context, c CC) (bool, error) {
 	n, err := s.q.UpsertTicketCC(ctx, dbgen.UpsertTicketCCParams{
 		ID:            c.ID,

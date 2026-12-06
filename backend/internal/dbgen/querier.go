@@ -922,6 +922,10 @@ type Querier interface {
 	// (#670) are carried like the breach stamps, so a crossing already announced is
 	// not announced again.
 	InsertSLARecord(ctx context.Context, arg InsertSLARecordParams) error
+	// The requester's add (§2.7a). An address already on the ticket changes
+	// nothing, so a requester can never raise can_reply or staff_grant. Returns 1
+	// when the row was inserted, 0 when the address was already there.
+	InsertTicketCC(ctx context.Context, arg InsertTicketCCParams) (int64, error)
 	// The token lives ttl_seconds, or until its connection ends if that is sooner.
 	// Returns the seconds it has left, the token response's expires_in.
 	InsertToken(ctx context.Context, arg InsertTokenParams) (int32, error)
@@ -2040,11 +2044,12 @@ type Querier interface {
 	UpsertSession(ctx context.Context, arg UpsertSessionParams) error
 	UpsertSiteIcon(ctx context.Context, arg UpsertSiteIconParams) error
 	UpsertSiteIconFile(ctx context.Context, arg UpsertSiteIconFileParams) error
-	// Adds an address to a ticket, or raises the flags of the row it already has
-	// (§2.7a, T3). Monotone: can_reply and staff_grant only ever go up. added_by,
-	// user_id and created_at are fixed by the first insert and never changed here.
-	// Returns 1 when the row was inserted or a flag went up, 0 when nothing changed,
-	// so the caller knows whether to audit (cc_access_changed) and answer with a write.
+	// The staff add only (§2.7a, T3). Adds an address to a ticket, or raises the
+	// flags of the row it already has. Monotone: can_reply and staff_grant only
+	// ever go up. added_by, user_id and created_at are fixed by the first insert and
+	// never changed here. Returns 1 when the row was inserted or a flag went up, 0
+	// when nothing changed, so the caller knows whether to audit (cc_access_changed)
+	// and answer with a write.
 	UpsertTicketCC(ctx context.Context, arg UpsertTicketCCParams) (int64, error)
 	// One row per delivery; each attempt updates it. attempts counts them here
 	// rather than trusting the caller, so two replicas cannot disagree.

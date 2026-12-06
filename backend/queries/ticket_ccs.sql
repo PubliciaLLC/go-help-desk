@@ -1,9 +1,18 @@
+-- name: InsertTicketCC :execrows
+-- The requester's add (§2.7a). An address already on the ticket changes
+-- nothing, so a requester can never raise can_reply or staff_grant. Returns 1
+-- when the row was inserted, 0 when the address was already there.
+INSERT INTO ticket_ccs (id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+ON CONFLICT (ticket_id, email) DO NOTHING;
+
 -- name: UpsertTicketCC :execrows
--- Adds an address to a ticket, or raises the flags of the row it already has
--- (§2.7a, T3). Monotone: can_reply and staff_grant only ever go up. added_by,
--- user_id and created_at are fixed by the first insert and never changed here.
--- Returns 1 when the row was inserted or a flag went up, 0 when nothing changed,
--- so the caller knows whether to audit (cc_access_changed) and answer with a write.
+-- The staff add only (§2.7a, T3). Adds an address to a ticket, or raises the
+-- flags of the row it already has. Monotone: can_reply and staff_grant only
+-- ever go up. added_by, user_id and created_at are fixed by the first insert and
+-- never changed here. Returns 1 when the row was inserted or a flag went up, 0
+-- when nothing changed, so the caller knows whether to audit (cc_access_changed)
+-- and answer with a write.
 INSERT INTO ticket_ccs (id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 ON CONFLICT (ticket_id, email) DO UPDATE
