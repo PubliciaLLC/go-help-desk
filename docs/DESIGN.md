@@ -3821,7 +3821,7 @@ new proof has to be recorded. On a removal it is re-issued only when it has to c
 | `POST /me/passkeys/register/finish` | query `name`, `disconnect_apps` | 200 `{sessions_ended}`; 400 for `disconnect_other_sessions` (any value), checked before the challenge is taken |
 | `DELETE /me/passkeys/{id}` | query `disconnect_other_sessions`, `disconnect_apps` | 200 `{sessions_ended, caller_restricted, mfa_enrollment_needed, passkey_enrollment_needed, second_step_at_next_sign_in}`; 401 `session_ended`; 404; 409 `last_passkey_required`, only while an authenticator app remains |
 | `POST /me/sessions/end-unverified` | body `disconnect_apps` (optional) | 200 `{sessions_ended, connections_ended, signed_out}`; 403 `mfa_cleanup_required` when a restricted caller sends the apps box (nothing ends); 409 `no_second_factor`; 500 `sessions_not_ended` |
-| `POST /auth/local/mfa/verify` | a restricted session in a passkey-required role whose account holds no passkey gets `200 {passkey_enrollment_needed: true}` on a correct code, and the session owes a passkey; `403 passkey_required` when the account holds one | now also reachable by a restricted session |
+| `POST /auth/local/mfa/verify` | body `code` | 204 on a correct code; for a restricted session in a passkey-required role whose account holds no passkey, 200 `{passkey_enrollment_needed: true}` on a correct code, and the session owes a passkey; 403 `passkey_required` when the account holds one. Now also reachable by a restricted session |
 | `POST /auth/local/passkey/start` and `/finish` | unchanged | now also reachable by a restricted session |
 
 `sessions_ended` counts the other sessions the change ended. The answers carry no
@@ -3857,10 +3857,13 @@ administrator's reset ends every session anyway.
   route walk must stay strict.
 - **A code in a passkey-required role with no passkey starts a 15-minute enrolment window.**
   A person who then walks away is signed out when it ends, where the restricted session
-  would have lived on; they sign in again (owner question R1).
+  would have lived on; they sign in again. The owner accepted a 15-minute window.
 - **An attacker holding a session can spend the owner's TOTP attempts** and lock TOTP
   verification for `MFALockDuration`. This is the property that already held (an alarm,
-  not a denial of service). The owner can still use a passkey.
+  not a denial of service). The owner can still use a passkey, except in a passkey-required
+  role whose account holds no passkey yet: there the restricted session's code path (the
+  verify escape) spends the attempts as it does for any TOTP-only sign-in, and the owner
+  has no passkey to fall back on for `MFALockDuration`.
 - **Case 3 signs the caller out of full access.** The dialog warns, and the caller can
   verify with another factor.
 - **The fingerprint is over the stored secret.** Encrypting it at rest later would
@@ -3956,8 +3959,12 @@ upgrade leaves it (migration 000066), every path behaves as before.
   satisfy the gate.
 - **The session fact is `PasskeyOwed`,** set only when a sign-in creates the
   session (password login, signup verification, SAML, OIDC), from the role's
-  policy at that moment. Existing sessions are untouched: a policy change applies
-  at the next sign-in and ends nobody's session, as `mfa_enforced_roles` behaves.
+  policy at that moment. Existing sessions are untouched by a policy change, which
+  applies at the next sign-in and ends nobody's session, as `mfa_enforced_roles`
+  behaves. Two writes set it on an existing session, both from the caller's own
+  action: `OwingEnrolment` (its factor change removed the account's last factor) and
+  `OwingPasskeyAfterCode` (a restricted session's correct code in a passkey-required
+  role with no passkey). Each sets it from the role's policy as it stands then.
   A session saved before the field existed decodes it false. TOTP verification
   and TOTP enrolment confirm leave `MFAPassed` as it was (`MFAPassed = !PasskeyOwed`)
   and set `FactorVerified`, which is what lets a key be registered (#333, #617),
