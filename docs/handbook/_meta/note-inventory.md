@@ -51,33 +51,33 @@ Review records in `_meta/reviews/` are not listed here.
 | moc-decisions | 95-decisions | home | A1; A5 | Opus; Haiku | moc | draft |
 | moc-rebuild | 99-rebuild | home | A1; L1 | Opus | moc | draft |
 | glossary |  | moc-overview | A4 | Haiku | glossary | draft |
-| product-and-scope | 00-overview | moc-overview | B3 | Opus | note | planned |
-| personas-and-roles | 00-overview | moc-overview | B3 | Opus | note | planned |
-| system-context | 10-architecture | moc-architecture | B1 | Opus | note | planned |
-| runtime-and-processes | 10-architecture | moc-architecture | B1 | Opus | note | planned |
-| request-lifecycle | 10-architecture | moc-architecture | B1 | Opus | note | planned |
-| layering-and-dependencies | 10-architecture | moc-architecture | B1 | Opus | note | planned |
-| transactions-and-atomic | 10-architecture | moc-architecture | B2 | Opus | note | planned |
-| events-and-outbox | 10-architecture | moc-architecture | B2 | Opus | note | planned |
-| errors-and-envelope | 10-architecture | moc-architecture | B2 | Opus | note | planned |
-| configuration-loading | 10-architecture | moc-architecture | B2 | Opus | note | planned |
-| background-jobs | 10-architecture | moc-architecture | B2 | Opus | note | planned |
-| erd-overview | 20-data-model | moc-data-model | B4 | Opus | note | planned |
-| schema-conventions | 20-data-model | moc-data-model | B4 | Opus | note | planned |
-| migration-history | 20-data-model | moc-data-model | B4 | Opus | note | planned |
-| data-identity-and-sessions | 20-data-model | moc-data-model | C1 | Haiku | table-group | planned |
-| data-credentials | 20-data-model | moc-data-model | C2 | Haiku | table-group | planned |
-| data-mcp-connections | 20-data-model | moc-data-model | C2 | Haiku | table-group | planned |
-| data-catalogue-and-groups | 20-data-model | moc-data-model | C3 | Haiku | table-group | planned |
-| data-tickets | 20-data-model | moc-data-model | C4 | Haiku | table-group | planned |
-| data-custom-fields | 20-data-model | moc-data-model | C5 | Haiku | table-group | planned |
-| data-attachments | 20-data-model | moc-data-model | C5 | Haiku | table-group | planned |
-| data-sla | 20-data-model | moc-data-model | C6 | Haiku | table-group | planned |
-| data-notifications | 20-data-model | moc-data-model | C6 | Haiku | table-group | planned |
-| data-audit | 20-data-model | moc-data-model | C7 | Haiku | table-group | planned |
-| data-instance-and-misc | 20-data-model | moc-data-model | C7 | Haiku | table-group | planned |
-| settings-keys | 20-data-model | moc-data-model | C8 | Haiku | note | planned |
-| search-and-indexes | 20-data-model | moc-data-model | C9 | Haiku | note | planned |
+| product-and-scope | 00-overview | moc-overview | B3 | Opus | note | draft |
+| personas-and-roles | 00-overview | moc-overview | B3 | Opus | note | draft |
+| system-context | 10-architecture | moc-architecture | B1 | Opus | note | draft |
+| runtime-and-processes | 10-architecture | moc-architecture | B1 | Opus | note | draft |
+| request-lifecycle | 10-architecture | moc-architecture | B1 | Opus | note | draft |
+| layering-and-dependencies | 10-architecture | moc-architecture | B1 | Opus | note | draft |
+| transactions-and-atomic | 10-architecture | moc-architecture | B2 | Opus | note | draft |
+| events-and-outbox | 10-architecture | moc-architecture | B2 | Opus | note | draft |
+| errors-and-envelope | 10-architecture | moc-architecture | B2 | Opus | note | draft |
+| configuration-loading | 10-architecture | moc-architecture | B2 | Opus | note | draft |
+| background-jobs | 10-architecture | moc-architecture | B2 | Opus | note | draft |
+| erd-overview | 20-data-model | moc-data-model | B4 | Opus | note | draft |
+| schema-conventions | 20-data-model | moc-data-model | B4 | Opus | note | draft |
+| migration-history | 20-data-model | moc-data-model | B4 | Opus | note | draft |
+| data-identity-and-sessions | 20-data-model | moc-data-model | C1 | Haiku | table-group | draft |
+| data-credentials | 20-data-model | moc-data-model | C2 | Haiku | table-group | draft |
+| data-mcp-connections | 20-data-model | moc-data-model | C2 | Haiku | table-group | draft |
+| data-catalogue-and-groups | 20-data-model | moc-data-model | C3 | Haiku | table-group | draft |
+| data-tickets | 20-data-model | moc-data-model | C4 | Haiku | table-group | draft |
+| data-custom-fields | 20-data-model | moc-data-model | C5 | Haiku | table-group | draft |
+| data-attachments | 20-data-model | moc-data-model | C5 | Haiku | table-group | draft |
+| data-sla | 20-data-model | moc-data-model | C6 | Haiku | table-group | draft |
+| data-notifications | 20-data-model | moc-data-model | C6 | Haiku | table-group | draft |
+| data-audit | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
+| data-instance-and-misc | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
+| settings-keys | 20-data-model | moc-data-model | C8 | Haiku | note | draft |
+| search-and-indexes | 20-data-model | moc-data-model | C9 | Haiku | note | draft |
 | cti-classification | 30-features/tickets | moc-features | D1 | Haiku | chapter | planned |
 | cti-linked-groups | 30-features/catalogue | moc-features | D2 | Haiku | chapter | planned |
 | groups-and-scope | 30-features/catalogue | moc-features | D2 | Haiku | chapter | planned |
@@ -130,9 +130,9 @@ Review records in `_meta/reviews/` are not listed here.
 | dashboard | 30-features/insight | moc-features | D29 | Haiku | chapter | planned |
 | kpi-reports | 30-features/insight | moc-features | D29 | Haiku | chapter | planned |
 | guest-access | 30-features/guest | moc-features | D30 | Haiku | chapter | planned |
-| threat-model | 40-security | moc-security | B3 | Opus | note | planned |
-| authn-overview | 40-security | moc-security | B3 | Opus | note | planned |
-| accepted-risks | 40-security | moc-security | B3; E3 | Opus; Haiku | note | planned |
+| threat-model | 40-security | moc-security | B3 | Opus | note | draft |
+| authn-overview | 40-security | moc-security | B3 | Opus | note | draft |
+| accepted-risks | 40-security | moc-security | B3; E3 | Opus; Haiku | note | draft |
 | request-policy | 40-security | moc-security | E1 | Haiku | note | planned |
 | fresh-proof-reauth | 40-security | moc-security | E1 | Haiku | note | planned |
 | credential-lifecycle | 40-security | moc-security | E1 | Haiku | note | planned |

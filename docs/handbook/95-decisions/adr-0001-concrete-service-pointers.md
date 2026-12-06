@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
 reviewed_by: ""
 code_sources:
   - backend/internal/server/server.go
@@ -23,7 +23,7 @@ aliases: [ADR-0001, concrete service pointers]
 
 The HTTP server in `backend/internal/server` needs its domain services. Raised earlier as an architecture finding (#73), the proposal was to put interfaces between `Server` and each service so that HTTP tests could run without Postgres. The code comment above `Server.ProtectMCP` records the measurements that led to keeping concrete types. The comment's reasons: the handlers call a large number of service methods, so an interface per service means a long list of interface declarations and fake methods; the slow-test problem was bcrypt cost at production settings (#68), not coupling; and the project rule is not to mock the database, because service-level fakes hide the bugs that matter (missing claims, unique-index behaviour, foreign-key violations). (src: backend/internal/server/server.go#Server.ProtectMCP)
 
-The comment's counts were true when it was written and are not true at this commit. See Consequences.
+The comment's counts were true when it was written. Commit bb366a97 (#721) rewrote them; at 886631b1 they match the code (fourteen services, about 260 methods); see Consequences.
 
 ## Decision
 
@@ -34,10 +34,9 @@ The comment's counts were true when it was written and are not true at this comm
 - Handlers call services directly. A new HTTP test needs Postgres, as the project's testing rules already require.
 - Changing a service's method set changes `Server` callers in the same package with no interface to update.
 - The struct also holds `setup *setupstore.Store`, a concrete store that is not a `*Service`. It is not counted in the 14 service pointers above. (src: backend/internal/server/server.go#Server)
-- The comment names three fields that are interfaces: `oauthClientStore OAuthClientLookup` and `authStore AuthStoreIface` are interfaces, and `apiKeyLookup authmw.APIKeyAuthFunc` is a function type (`func(ctx, hashed) (auth.APIKey, user.User, error)`) that the comment counts with them. The struct also holds other interface-typed fields, not named by the comment: `passkeyStore webauthn.Store`, `emailTemplates emailtemplate.Store`, `templateMailer TemplateMailer`, `siteIcons siteicon.Store`, `sessions SessionStore`, `webhookRedeliverer WebhookRedeliverer`, `rateStore ratelimit.Store`, `plugins plugin.Registry`, `auditStore audit.Store`, `repStore reputation.Store` and `emailHealth notification.HealthReader`. Each is a store, registry or narrow contract at a package boundary, which fits the comment's reason, but the comment's "three" is out of date. The list is not claimed to be complete.
-- The comment's counts are out of date at this commit: it says eleven services and about 140 methods. The struct has 14 concrete `*X.Service` pointer fields (`connections`, `users`, `tickets`, `registration`, `passwordReset`, `categories`, `passkeys`, `groups`, `tags`, `adminSvc`, `customFields`, `slaPolicies`, `cannedResponses`, `reports`). A grep of non-test files in `backend/internal/server` finds 255 distinct `s.<service>.<Method>(` call pairs. That grep is a text match and was not checked against the compiler.
+- The comment no longer names a count of interface fields. It describes them as "the fields that ARE interfaces (the stores and lookups)" and lists `AuthStoreIface`, `OAuthClientLookup`, `APIKeyAuthFunc`, `SessionStore` and `audit.Store`. The struct has more interface-typed fields than that list, among them `passkeyStore webauthn.Store`, `emailTemplates emailtemplate.Store`, `templateMailer TemplateMailer`, `siteIcons siteicon.Store`, `rateStore ratelimit.Store`, `plugins plugin.Registry`, `repStore reputation.Store`, `emailHealth notification.HealthReader` and `webhookRedeliverer WebhookRedeliverer`. Each is a store, registry or narrow contract at a package boundary, which fits the comment's reason. The list is not claimed to be complete. (src: backend/internal/server/server.go#Server)
+- The comment's counts match the code at 886631b1: it says fourteen services and about 260 methods. The struct has 14 concrete `*X.Service` pointer fields (`connections`, `users`, `tickets`, `registration`, `passwordReset`, `categories`, `passkeys`, `groups`, `tags`, `adminSvc`, `customFields`, `slaPolicies`, `cannedResponses`, `reports`). A grep of non-test files in `backend/internal/server` finds 258 distinct `s.<service>.<Method>(` call pairs at 886631b1 (255 at the pinned sha e732b69b). That grep is a text match and was not checked against the compiler.
 
-> [!question] The comment above `Server.ProtectMCP` gives "eleven services", "140 distinct methods" and "three fields that ARE interfaces". The code has 14 service pointers and more interface fields than three. Either the comment is updated, or the owner accepts the stale counts. This ADR does not decide which.
 
 ## Code that enforces it
 
@@ -49,7 +48,7 @@ No test pins this choice. The server package's tests run against a real database
 
 ## Do not "fix"
 
-Do not add interfaces for the `*Service` fields so that HTTP tests can run without Postgres, and do not replace the database in handler tests with service fakes. Both are the change the comment rejected. Do not "clean up" the three named interface fields by making them concrete either: they cross a package boundary.
+Do not add interfaces for the `*Service` fields so that HTTP tests can run without Postgres, and do not replace the database in handler tests with service fakes. Both are the change the comment rejected. Do not "clean up" the interface-typed fields by making them concrete either: they cross a package boundary.
 
 ## What would reverse it
 
