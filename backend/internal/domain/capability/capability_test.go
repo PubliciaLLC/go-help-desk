@@ -175,8 +175,11 @@ func TestPersonaOf(t *testing.T) {
 		{"requester machine", viewer.Viewer{Kind: viewer.Requester, Machine: true}, capability.PartyNone, capability.Requester},
 		{"requester copied", viewer.Viewer{Kind: viewer.Requester}, capability.PartyCC, capability.CC},
 		{"staff", viewer.Viewer{Kind: viewer.Staff}, capability.PartyNone, capability.Staff},
-		{"staff who is also copied stays staff", viewer.Viewer{Kind: viewer.Staff}, capability.PartyCC, capability.Staff},
+		// M4, a deliberate flip: a staff viewer copied on this ticket reads the CC
+		// column. Access passes PartyCC only when the staff member is out of scope.
+		{"staff copied reads the CC column", viewer.Viewer{Kind: viewer.Staff}, capability.PartyCC, capability.CC},
 		{"admin", viewer.Viewer{Kind: viewer.Admin}, capability.PartyNone, capability.Admin},
+		{"admin copied stays admin", viewer.Viewer{Kind: viewer.Admin}, capability.PartyCC, capability.Admin},
 		{"a guest is not promoted by a party", viewer.Viewer{Kind: viewer.Guest}, capability.PartyCC, capability.Guest},
 		{"unknown kind", viewer.Viewer{Kind: viewer.Kind(99)}, capability.PartyNone, capability.Anonymous},
 	}
@@ -185,6 +188,67 @@ func TestPersonaOf(t *testing.T) {
 			require.Equal(t, tc.want, capability.PersonaOf(tc.v, tc.party))
 		})
 	}
+}
+
+// Off a ticket a CC is a requester (design §0): on these ten rows the CC column
+// is the requester's cell, whole, so the CC reads what the requester reads.
+func TestCapability_CCEqualsRequesterOffTicket(t *testing.T) {
+	caps := []capability.Cap{
+		capability.FieldsForm,
+		capability.FieldsValuesAtCreate,
+		capability.TicketCreate,
+		capability.TicketCreateType,
+		capability.TicketCreateItem,
+		capability.TicketCreatePriority,
+		capability.TicketCreateOnBehalf,
+		capability.TicketCreatePhone,
+		capability.TicketReopenClosed,
+		capability.AccountAPIKeysListRevoke,
+	}
+	for _, c := range caps {
+		req, ok := capability.Lookup(c, capability.Requester)
+		require.True(t, ok, string(c))
+		cc, ok := capability.Lookup(c, capability.CC)
+		require.True(t, ok, string(c))
+		require.Equal(t, req, cc, string(c))
+	}
+}
+
+// On a ticket's own keys the CC column is the requester's cell or narrower. The
+// three differences the design keeps on purpose are pinned by name: a CC may not
+// follow up a Closed ticket, and may reply and attach where a requester may do
+// so only as the reporter. Any other difference fails, so a wrong cell cannot go
+// live unnoticed when the CC persona starts to read the table.
+func TestCapability_CCColumnOnTicketKeysIsTheRequestersOrNarrower(t *testing.T) {
+	intended := map[capability.Cap]capability.Cell{
+		capability.TicketFollowUp:    capability.Refused,
+		capability.TicketAttach:      capability.Yes,
+		capability.TicketReplyPublic: capability.Yes,
+	}
+	checked := 0
+	for _, c := range capability.Caps() {
+		name := string(c)
+		if !strings.HasPrefix(name, "ticket.") && !strings.HasPrefix(name, "fields.values.") {
+			continue
+		}
+		checked++
+		req, ok := capability.Lookup(c, capability.Requester)
+		require.True(t, ok, name)
+		cc, ok := capability.Lookup(c, capability.CC)
+		require.True(t, ok, name)
+		if want, ok := intended[c]; ok {
+			require.Equal(t, capability.Own, req.Cell, name+": the requester is the reporter only")
+			require.Equal(t, want, cc.Cell, name)
+			continue
+		}
+		if cc == req {
+			continue
+		}
+		require.Contains(t, []capability.Cell{capability.Refused, capability.NoSuchDoor}, cc.Cell,
+			name+": the CC column is wider than the requester's on a ticket key")
+	}
+	require.Len(t, intended, 3)
+	require.Greater(t, checked, 40, "the ticket keys were found")
 }
 
 func TestRequire_Semantics(t *testing.T) {
