@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-	"time"
 
-	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
@@ -90,8 +88,7 @@ func TestPasskeyRegister_ASessionThatProvedAFactorMayAddAnother(t *testing.T) {
 	secret := enrolTOTP(t, staffPasswordLogin(t, h))
 
 	s := staffPasswordLogin(t, h)
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
+	code := freshTOTPCode(t, s.h, secret)
 	res, body := s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 

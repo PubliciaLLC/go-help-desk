@@ -59,6 +59,10 @@ type Service struct {
 	// same way webauthn.Service takes one, so this stays an explicit
 	// dependency rather than a hidden one.
 	log *slog.Logger
+
+	// now is the clock the TOTP checks read; time.Now outside tests (S-21).
+	// See SetClock in export_test.go.
+	now func() time.Time
 }
 
 // KeyCeiling is the scopes an API key owned by a role may hold: what the role
@@ -78,7 +82,7 @@ func NewService(store Store, ceiling KeyCeiling, opts ...Option) *Service {
 	if ceiling == nil {
 		panic("user.NewService: a key ceiling is required")
 	}
-	s := &Service{store: store, ceiling: ceiling, hashCost: ProductionBcryptCost, compare: bcrypt.CompareHashAndPassword, log: slog.Default()}
+	s := &Service{store: store, ceiling: ceiling, hashCost: ProductionBcryptCost, compare: bcrypt.CompareHashAndPassword, log: slog.Default(), now: time.Now}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -718,6 +722,11 @@ var (
 	ErrMFAInvalidCode = errors.New("invalid TOTP code")
 )
 
+// ErrMFACodeUsed: the code is right but its time step is at or before the last
+// one this account accepted (S-21), or the account's TOTP changed after it was
+// read. It is answered as a wrong code and still spends an attempt.
+var ErrMFACodeUsed = errors.New("this code has already been used")
+
 // EnrollMFA generates a new TOTP secret for a user and stores it.
 //
 // allowReenroll must be true to re-enrol an account that already has MFA
@@ -768,7 +777,8 @@ func (s *Service) ConfirmMFAEnrollmentChange(ctx context.Context, userID uuid.UU
 	if pendingSecret == "" {
 		return FactorChangeResult{}, ErrMFANotStarted
 	}
-	if !totp.Validate(code, pendingSecret) {
+	step, ok := matchTOTPStep(code, pendingSecret, s.now())
+	if !ok {
 		return FactorChangeResult{}, ErrMFAInvalidCode
 	}
 	if _, err := s.store.GetByID(ctx, userID); err != nil {
@@ -776,7 +786,7 @@ func (s *Service) ConfirmMFAEnrollmentChange(ctx context.Context, userID uuid.UU
 	}
 	// Only the secret and the flag: the same reason as SetPassword. This read
 	// the row, validated a code, and wrote everything back.
-	adopted, res, err := s.store.SetSessionMFA(ctx, userID, pendingSecret, epoch, allowReplace, callerSession, ends)
+	adopted, res, err := s.store.SetSessionMFA(ctx, userID, pendingSecret, step, epoch, allowReplace, callerSession, ends)
 	if err != nil {
 		return FactorChangeResult{}, err
 	}
@@ -882,8 +892,14 @@ func (s *Service) VerifyMFACode(ctx context.Context, userID uuid.UUID, code stri
 	return err
 }
 
-// VerifyMFACodeSecret is VerifyMFACode, and returns the secret the code was
-// checked against, so the caller can record which factor the code proved.
+// VerifyMFACodeSecret checks a sign-in or step-up TOTP code and returns the
+// secret the code was checked against, so the caller can record which factor
+// the code proved.
+//
+// A code is accepted once (S-21): the step it matched is recorded with the
+// attempt count cleared, in one statement, by AcceptTOTPStep. A code whose
+// step is at or before the last accepted one gets ErrMFACodeUsed. Callers must
+// not call ClearMFAFailures after this: it has done that already.
 func (s *Service) VerifyMFACodeSecret(ctx context.Context, userID uuid.UUID, code string) (string, error) {
 	u, err := s.store.GetByID(ctx, userID)
 	if err != nil {
@@ -892,8 +908,16 @@ func (s *Service) VerifyMFACodeSecret(ctx context.Context, userID uuid.UUID, cod
 	if !u.MFAEnabled {
 		return "", fmt.Errorf("MFA is not enabled")
 	}
-	if !totp.Validate(code, u.MFASecret) {
-		return "", fmt.Errorf("invalid TOTP code")
+	step, ok := matchTOTPStep(code, u.MFASecret, s.now())
+	if !ok {
+		return "", ErrMFAInvalidCode
+	}
+	accepted, err := s.store.AcceptTOTPStep(ctx, userID, u.MFASecret, step)
+	if err != nil {
+		return "", fmt.Errorf("accepting TOTP code: %w", err)
+	}
+	if !accepted {
+		return "", ErrMFACodeUsed
 	}
 	return u.MFASecret, nil
 }

@@ -26,11 +26,11 @@ func TestFactorWrite_QueuedBehindAnMFAResetWritesNothing(t *testing.T) {
 		written func(r *factorRig) bool
 	}{
 		{"TOTP, first", func(r *factorRig) error {
-			_, _, err := r.users.SetSessionMFA(context.Background(), r.userID, "LATESECRET", 0, false, "", user.FactorChangeEnds{})
+			_, _, err := r.users.SetSessionMFA(context.Background(), r.userID, "LATESECRET", 0, 0, false, "", user.FactorChangeEnds{})
 			return err
 		}, user.ErrSessionStale, totpOn},
 		{"TOTP, replacing", func(r *factorRig) error {
-			_, _, err := r.users.SetSessionMFA(context.Background(), r.userID, "LATESECRET", 0, true, "", user.FactorChangeEnds{})
+			_, _, err := r.users.SetSessionMFA(context.Background(), r.userID, "LATESECRET", 0, 0, true, "", user.FactorChangeEnds{})
 			return err
 		}, user.ErrSessionStale, totpOn},
 		{"passkey, first", func(r *factorRig) error {
@@ -71,12 +71,12 @@ func TestFactorWrite_FromTheCurrentEpochIsWritten(t *testing.T) {
 	require.NoError(t, r.holder.Commit())
 
 	pw := insertSessionRow(t, r.db.SQL, r.userID, auth.SessionData{UserID: r.userID, Role: user.RoleStaff, MFAPassed: true, ProvedWith: "password"})
-	adopted, _, err := r.users.SetSessionMFA(ctx, r.userID, "NOWSECRET", 1, false, pw, user.FactorChangeEnds{})
+	adopted, _, err := r.users.SetSessionMFA(ctx, r.userID, "NOWSECRET", 0, 1, false, pw, user.FactorChangeEnds{})
 	require.NoError(t, err)
 	require.True(t, adopted)
 	proved := insertSessionRow(t, r.db.SQL, r.userID, auth.SessionData{UserID: r.userID, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true,
 		ProvedWith: "totp:" + auth.TOTPFingerprint("NOWSECRET")})
-	adopted, _, err = r.users.SetSessionMFA(ctx, r.userID, "NEXTSECRET", 1, true, proved, user.FactorChangeEnds{})
+	adopted, _, err = r.users.SetSessionMFA(ctx, r.userID, "NEXTSECRET", 0, 1, true, proved, user.FactorChangeEnds{})
 	require.NoError(t, err)
 	require.True(t, adopted)
 	require.True(t, totpOn(r))

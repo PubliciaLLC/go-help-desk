@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
@@ -88,8 +87,7 @@ func TestProvedAt_SetBySignIn(t *testing.T) {
 		require.False(t, afterPassword.MFAPassed)
 		time.Sleep(5 * time.Millisecond)
 
-		code, err := totp.GenerateCode(secret, time.Now())
-		require.NoError(t, err)
+		code := freshTOTPCode(t, s.h, secret)
 		res, body := s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 		require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 		afterCode := sessionFrom(t, h, s.jar)
@@ -136,8 +134,7 @@ func TestReauth_MFAVerifyMidSessionRefreshesProvedAt(t *testing.T) {
 	s, stale := h.staleSessionFor(t, auth.SessionData{
 		UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true,
 	})
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
+	code := freshTOTPCode(t, s.h, secret)
 	res, body := s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 

@@ -103,7 +103,7 @@ func TestServiceUser_WritesThatGiveAWayInAreRefused(t *testing.T) {
 		{"set MFA", func(st *userstore.Store, u user.User, _ *sql.Tx) error { return st.SetMFA(ctx, u.ID, "SECRET", true) }},
 		{"first MFA", func(st *userstore.Store, u user.User, tx *sql.Tx) error {
 			caller := insertSessionRow(t, tx, u.ID, auth.SessionData{UserID: u.ID, Role: u.Role, MFAPassed: true, ProvedWith: "password"})
-			_, _, err := st.SetSessionMFA(ctx, u.ID, "SECRET", u.SessionEpoch, false, caller, user.FactorChangeEnds{})
+			_, _, err := st.SetSessionMFA(ctx, u.ID, "SECRET", 0, u.SessionEpoch, false, caller, user.FactorChangeEnds{})
 			return err
 		}},
 		{"promote to admin", func(st *userstore.Store, u user.User, _ *sql.Tx) error {

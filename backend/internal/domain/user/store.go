@@ -22,6 +22,12 @@ type Store interface {
 	ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (attempts int, lockedUntil *time.Time, err error)
 	RecordMFAFailure(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (attempts int, lockedUntil *time.Time, err error)
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
+	// AcceptTOTPStep records step as the last TOTP step the account accepted
+	// and clears the attempt count, in one statement, only while the account
+	// still holds secret and step is after the last one recorded (S-21). It
+	// reports whether it did; false means the code was used already, or the
+	// secret changed after it was read.
+	AcceptTOTPStep(ctx context.Context, id uuid.UUID, secret string, step int64) (bool, error)
 	GetMFALock(ctx context.Context, id uuid.UUID) (attempts int, lockedUntil *time.Time, err error)
 
 	// CountAll counts every row, including disabled and soft-deleted
@@ -74,12 +80,13 @@ type Store interface {
 	// session's epoch. replace says the session proved a factor and may
 	// replace a TOTP; otherwise the secret is adopted only if the account
 	// holds no second factor when the row is written, neither a TOTP (#338)
-	// nor a passkey (#617). It reports whether the secret was written.
+	// nor a passkey (#617). It reports whether the secret was written. step is
+	// the TOTP step the confirming code matched (S-21), written with the secret.
 	//
 	// callerSession and ends are the owner's change (see FactorChangeEnds): the
 	// caller's proof decides which sessions end or are restricted, under the
 	// lock. The replacement's sessions are decided here, not by the caller.
-	SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, epoch int64, replace bool, callerSession string, ends FactorChangeEnds) (bool, FactorChangeResult, error)
+	SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, step int64, epoch int64, replace bool, callerSession string, ends FactorChangeEnds) (bool, FactorChangeResult, error)
 	// EnableMFAIfStillEnrolled turns the flag on using the secret already on
 	// the row, so a caller that read, validated a code, and then wrote does
 	// not carry a copy of the secret across that gap. False means there was

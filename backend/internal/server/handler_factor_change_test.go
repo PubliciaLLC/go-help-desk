@@ -43,8 +43,7 @@ func directTOTP(t *testing.T, h *harness) string {
 // proveTOTP proves the account's TOTP in s, as a second step does.
 func proveTOTP(t *testing.T, s *session, secret string) {
 	t.Helper()
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
+	code := freshTOTPCode(t, s.h, secret)
 	res, body := s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 }

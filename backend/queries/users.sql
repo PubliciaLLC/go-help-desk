@@ -184,11 +184,12 @@ SET password_hash = $3
 WHERE id = $1 AND password_hash = $2 AND deleted_at IS NULL;
 
 -- name: SetUserMFA :exec
--- Writes only the TOTP secret and whether it is enabled. Same reason: the
--- enrolment confirmation read the whole row, checked a code, and wrote every
--- column back over whatever had happened in between.
+-- Writes only the TOTP secret, whether it is enabled, and the step the code
+-- that confirmed it matched (S-21). Same reason: the enrolment confirmation
+-- read the whole row, checked a code, and wrote every column back over
+-- whatever had happened in between.
 UPDATE users
-SET mfa_secret = $2, mfa_enabled = $3, updated_at = now()
+SET mfa_secret = $2, mfa_enabled = $3, totp_last_step = $4, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL;
 
 -- name: SyncFederatedUser :exec
@@ -630,9 +631,10 @@ UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1;
 -- only the last held the account. Under READ COMMITTED a second UPDATE waits
 -- on the first's row lock and re-evaluates this WHERE against the committed
 -- row, so exactly one confirm matches. Zero rows means somebody else enrolled
--- first. Rotation of an existing secret uses SetUserMFA.
+-- first. Rotation of an existing secret uses SetUserMFA. The step is the one
+-- the confirming code matched (S-21).
 UPDATE users
-SET mfa_secret = $2, mfa_enabled = true, updated_at = now()
+SET mfa_secret = $2, mfa_enabled = true, totp_last_step = sqlc.arg(totp_last_step)::bigint, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL AND NOT mfa_enabled;
 
 -- name: LockUserForFactorWrite :one
@@ -690,7 +692,7 @@ FROM users WHERE id = sqlc.arg(id) AND deleted_at IS NULL FOR SHARE;
 -- Ends the account's MCP connections like the other recovery statements,
 -- and returns how many, with no row when nothing matched.
 WITH upd AS (
-    UPDATE users SET mfa_secret = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+    UPDATE users SET mfa_secret = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = $1
     RETURNING users.id
 ), ended AS (
@@ -733,7 +735,7 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+    SET mfa_secret = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (
@@ -797,6 +799,27 @@ WITH connections AS (
     DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1 RETURNING r.id
 )
 SELECT (SELECT count(*) FROM connections)::bigint AS connections_revoked;
+
+-- name: AcceptTOTPStep :execrows
+-- Accepts a TOTP code (S-21): records the step it matched as the last one and
+-- clears the attempt count (NIST SP 800-63B, as ClearMFAFailures), in one
+-- statement, and only while (a) the account still holds the secret the code
+-- was checked against, enabled, and (b) the step is after the last accepted
+-- one. Zero rows: the code was used already, or an MFA reset or rotation
+-- landed after the row was read. Two requests with one code both claim an
+-- attempt, both validate, and both reach this UPDATE: the second waits on the
+-- first's row lock and, under READ COMMITTED, re-evaluates this WHERE against
+-- the committed row, so exactly one matches.
+UPDATE users
+SET totp_last_step = sqlc.arg(step)::bigint,
+    mfa_failed_attempts = 0,
+    mfa_locked_until = NULL,
+    updated_at = now()
+WHERE id = sqlc.arg(id)
+  AND deleted_at IS NULL
+  AND mfa_enabled
+  AND mfa_secret = sqlc.arg(secret)
+  AND (totp_last_step IS NULL OR totp_last_step < sqlc.arg(step)::bigint);
 
 -- name: ClaimMFAAttempt :one
 -- Takes one attempt off the account's TOTP budget, and reports what is left.
