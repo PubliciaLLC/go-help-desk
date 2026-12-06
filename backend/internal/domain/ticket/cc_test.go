@@ -403,3 +403,20 @@ func TestCCMailSet_Table(t *testing.T) {
 		})
 	}
 }
+
+func TestCCTier_String(t *testing.T) {
+	cases := []struct {
+		tier ticket.CCTier
+		want string
+	}{
+		{ticket.CCRead, "read"},
+		{ticket.CCReply, "reply"},
+		{ticket.CCReplyNotes, "reply_notes"},
+		{ticket.CCTier(9), "CCTier(9)"},
+	}
+	for _, tc := range cases {
+		if got := tc.tier.String(); got != tc.want {
+			t.Errorf("CCTier(%d).String() = %q, want %q", int(tc.tier), got, tc.want)
+		}
+	}
+}
