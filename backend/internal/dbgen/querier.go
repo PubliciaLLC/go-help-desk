@@ -1461,6 +1461,7 @@ type Querier interface {
 	// hashing wins, and zero rows means exactly that. updated_at is left alone;
 	// the account did not change.
 	RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) (int64, error)
+	RekeySecretKeyCheck(ctx context.Context, arg RekeySecretKeyCheckParams) error
 	// Frees an address held by a deleted account, so a new account can have it:
 	// the old row's address becomes 'deleted-<id>@invalid' (a reserved top-level
 	// domain: it cannot receive mail) and its SAML and OIDC subjects are cleared.

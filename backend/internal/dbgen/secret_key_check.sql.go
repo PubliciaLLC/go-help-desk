@@ -50,3 +50,19 @@ func (q *Queries) InsertSecretKeyCheck(ctx context.Context, arg InsertSecretKeyC
 	_, err := q.db.ExecContext(ctx, insertSecretKeyCheck, arg.KeyID, arg.Canary)
 	return err
 }
+
+const rekeySecretKeyCheck = `-- name: RekeySecretKeyCheck :exec
+UPDATE secret_key_check
+SET key_id = $1, canary = $2
+WHERE id = true
+`
+
+type RekeySecretKeyCheckParams struct {
+	KeyID  string `json:"key_id"`
+	Canary string `json:"canary"`
+}
+
+func (q *Queries) RekeySecretKeyCheck(ctx context.Context, arg RekeySecretKeyCheckParams) error {
+	_, err := q.db.ExecContext(ctx, rekeySecretKeyCheck, arg.KeyID, arg.Canary)
+	return err
+}

@@ -41,7 +41,7 @@ func newUnlockFixture(t *testing.T) *unlockFixture {
 	t.Setenv("SESSION_SECRET", "0123456789abcdef0123456789abcdef")
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
 
-	pool, err := database.New(context.Background(), dsn)
+	pool, err := database.New(context.Background(), dsn, "go-help-desk-test")
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	sqlDB := stdlib.OpenDBFromPool(pool)

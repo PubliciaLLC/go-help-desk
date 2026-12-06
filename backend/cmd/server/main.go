@@ -16,9 +16,11 @@ import (
 
 	"github.com/gorilla/sessions"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/cannedresponsestore"
@@ -222,7 +224,7 @@ func run() error {
 	}
 	slog.Info(migrated.String(), "from", migrated.From, "to", migrated.To)
 
-	pool, err := database.New(ctx, cfg.DatabaseURL)
+	pool, err := database.New(ctx, cfg.DatabaseURL, "go-help-desk")
 	if err != nil {
 		return fmt.Errorf("connecting to database: %w", err)
 	}
@@ -231,6 +233,24 @@ func run() error {
 	// sqlc requires a database/sql-compatible interface; wrap the pgxpool.
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	q := dbgen.New(sqlDB)
+
+	// ── Secrets at rest ────────────────────────────────────────────────────────
+	// Before any store or listener: a SESSION_SECRET that does not open the
+	// stored secrets stops the start, and changes nothing (see atreststore).
+	atKey, err := atrest.DeriveKey(cfg.SessionSecret)
+	if err != nil {
+		return fmt.Errorf("deriving secrets key: %w", err)
+	}
+	atRep, err := atreststore.Open(ctx, sqlDB, atKey)
+	if err != nil {
+		return fmt.Errorf("checking secrets at rest: %w", err)
+	}
+	if atRep.Created {
+		slog.Info("secrets at rest: key check written", "key_id", atRep.KeyID)
+	}
+	if atRep.Rekeyed {
+		slog.Warn("stored secrets key changed; no stored secrets were affected", "key_id", atRep.KeyID)
+	}
 
 	// ── JWT Secret ─────────────────────────────────────────────────────────────
 	// Resolve the JWT signing key. If cfg.JWTSecret is 32+ bytes, use it as-is.

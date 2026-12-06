@@ -34,7 +34,7 @@ func TestResetFactors_AFailureEndingSessionsLeavesTheFactorsInPlace(t *testing.T
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
 	ctx := context.Background()
 
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
 	require.NoError(t, err)
 	defer pool.Close()
 	sqlDB := stdlib.OpenDBFromPool(pool)
