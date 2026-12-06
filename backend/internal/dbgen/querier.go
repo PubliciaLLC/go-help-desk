@@ -747,6 +747,7 @@ type Querier interface {
 	// and everywhere for a node that does not exist. Read with ListAssignmentsForFieldDef
 	// to find an attachment of the same field above or below a new one.
 	GetScopeChain(ctx context.Context, arg GetScopeChainParams) (GetScopeChainRow, error)
+	GetSecretKeyCheck(ctx context.Context) (GetSecretKeyCheckRow, error)
 	// Only for go-help-desk unlock (#497), which must say WHY it refuses a service
 	// account rather than report "no such account" (GetUserByEmail below hides
 	// them on purpose). Returns the display name, which is the OAuth client's.
@@ -914,6 +915,7 @@ type Querier interface {
 	// (#670) are carried like the breach stamps, so a crossing already announced is
 	// not announced again.
 	InsertSLARecord(ctx context.Context, arg InsertSLARecordParams) error
+	InsertSecretKeyCheck(ctx context.Context, arg InsertSecretKeyCheckParams) error
 	// The token lives ttl_seconds, or until its connection ends if that is sooner.
 	// Returns the seconds it has left, the token response's expires_in.
 	InsertToken(ctx context.Context, arg InsertTokenParams) (int32, error)

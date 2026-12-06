@@ -274,6 +274,14 @@ type RateLimitCounter struct {
 	Count       int32     `json:"count"`
 }
 
+type SecretKeyCheck struct {
+	ID        bool         `json:"id"`
+	KeyID     string       `json:"key_id"`
+	Canary    string       `json:"canary"`
+	CreatedAt time.Time    `json:"created_at"`
+	RotatedAt sql.NullTime `json:"rotated_at"`
+}
+
 type Session struct {
 	ID           string        `json:"id"`
 	UserID       uuid.NullUUID `json:"user_id"`
@@ -461,6 +469,7 @@ type User struct {
 	EmailNotifySla      bool          `json:"email_notify_sla"`
 	Theme               string        `json:"theme"`
 	SessionEpoch        int64         `json:"session_epoch"`
+	MfaFp               string        `json:"mfa_fp"`
 	TotpLastStep        sql.NullInt64 `json:"totp_last_step"`
 }
 
