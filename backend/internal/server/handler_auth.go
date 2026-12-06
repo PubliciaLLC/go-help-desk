@@ -281,8 +281,12 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 			"That code has already been used. Wait for your authenticator app to show a new code, then enter it.")
 		return
 	}
-	if err != nil {
+	if errors.Is(err, user.ErrMFAInvalidCode) || errors.Is(err, user.ErrMFANotEnabled) {
 		Error(w, http.StatusUnauthorized, "invalid_mfa_code", "invalid TOTP code")
+		return
+	}
+	if err != nil {
+		handleError(w, err)
 		return
 	}
 	// Read from the session the sign-in created: whether this sign-in must end
