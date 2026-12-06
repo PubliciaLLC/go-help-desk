@@ -670,6 +670,10 @@ https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-c9h9-j35r-w
 
 Now an API key lists and revokes **only itself**: not its owner's other keys and not anyone else's (any other id answers `404`). An administrator signed in through the browser lists and revokes **every** key, so `GET /admin/api-keys` for a browser session now returns all keys instead of the caller's own, and each entry carries `owner_name` and `owner_email`. A script that used one key to list or revoke the others now needs a browser session.
 
+### Antivirus: a reply cut off mid-way is no longer read as clean
+
+A clamd reply that ended before its NUL terminator, because the connection dropped or the upload was cancelled part-way, could be read by its text. A cut-off `stream: OK` was taken as clean, and a cut-off `FOUND` as infected. Such a reply is now *unavailable*, and the scan policy decides. Under `required` the upload is refused with `503` and can be retried. Under `permissive` it is accepted with a WARN, as any scan that could not finish is. A healthy scanner is unaffected: clamd always sends the terminator.
+
 ### MCP: Requests From Another Origin Are Refused (#460)
 
 *Since the API hardening, the same check covers `/api/` as well and 403s name both origins: see *First: `BASE_URL` must be exactly the address people type* above.*

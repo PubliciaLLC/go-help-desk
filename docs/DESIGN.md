@@ -5430,6 +5430,8 @@ accident:
 | `required` | Refused with `503` and `Retry-After`. **Default wherever an address is configured.** |
 | `permissive` | Accepted, with a warning logged. |
 
+A reply counts only when it ends in clamd's NUL terminator. A read that fails, before or after some of the reply has arrived, is *unavailable* and goes to the policy. Before the fix recorded in the 1.3.0 upgrade notes, a reply cut off after the text `OK` was taken as clean.
+
 `required` is the default because configuring a scanner and then accepting
 files it could not check is not a position anyone holds deliberately. It is
 also what makes the first few minutes of a fresh `docker compose up` safe:
