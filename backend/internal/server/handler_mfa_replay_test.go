@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
@@ -20,22 +21,82 @@ import (
 
 const verifyPath = "/api/v1/auth/local/mfa/verify"
 
+// mfaFailedAttempts is the durable attempt count of the account (the budget
+// that ClaimMFAAttempt spends and a correct code clears).
+func mfaFailedAttempts(t *testing.T, h *harness, id uuid.UUID) int {
+	t.Helper()
+	var n int
+	var err error
+	const q = `SELECT mfa_failed_attempts FROM users WHERE id = $1`
+	if h.tx != nil {
+		err = h.tx.QueryRowContext(context.Background(), q, id).Scan(&n)
+	} else {
+		err = h.sqlDB.QueryRowContext(context.Background(), q, id).Scan(&n)
+	}
+	require.NoError(t, err)
+	return n
+}
+
+// The four states a code is verified in. Each returns a fresh session for the
+// staff account in that state; the first and second sessions of a case are
+// both built by setup.
 func TestMFAVerify_ACodeIsAcceptedOnce(t *testing.T) {
-	h, cleanup := newHarness(t)
-	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
-	code := totpCodeFor(t, h, h.staffID)
+	cases := []struct {
+		name      string
+		setup     func(t *testing.T, h *harness) *session
+		wantFirst int
+	}{
+		{
+			name: "sign-in half session",
+			setup: func(t *testing.T, h *harness) *session {
+				s, _ := loginAs(t, h, "staff@test.local")
+				return s
+			},
+			wantFirst: http.StatusNoContent,
+		},
+		{
+			name: "S1 restricted session",
+			setup: func(t *testing.T, h *harness) *session {
+				return restrictedStaffSession(t, h)
+			},
+			wantFirst: http.StatusNoContent,
+		},
+		{
+			name: "passkey-required role owing a key",
+			setup: func(t *testing.T, h *harness) *session {
+				requirePasskeysFor(t, h, "staff")
+				return restrictedStaffSession(t, h)
+			},
+			wantFirst: http.StatusOK,
+		},
+		{
+			name: "step-up on a full session",
+			setup: func(t *testing.T, h *harness) *session {
+				sd := auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true}
+				return &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, sd))}
+			},
+			wantFirst: http.StatusNoContent,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+			code := totpCodeFor(t, h, h.staffID)
 
-	first, _ := loginAs(t, h, "staff@test.local")
-	res, body := first.send(t, http.MethodPost, verifyPath, map[string]any{"code": code})
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+			first := tc.setup(t, h)
+			res, body := first.send(t, http.MethodPost, verifyPath, map[string]any{"code": code})
+			require.Equal(t, tc.wantFirst, res.StatusCode, "body: %s", body)
 
-	second, _ := loginAs(t, h, "staff@test.local")
-	res, body = second.send(t, http.MethodPost, verifyPath, map[string]any{"code": code})
-	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "body: %s", body)
-	require.Contains(t, string(body), "invalid_mfa_code")
-	require.Contains(t, string(body), "already been used")
-	requireMFARefused(t, second)
+			second := tc.setup(t, h)
+			res, body = second.send(t, http.MethodPost, verifyPath, map[string]any{"code": code})
+			require.Equal(t, http.StatusUnauthorized, res.StatusCode, "body: %s", body)
+			require.Contains(t, string(body), "invalid_mfa_code")
+			require.Contains(t, string(body), "already been used")
+			require.Equal(t, 1, mfaFailedAttempts(t, h, h.staffID), "a refused replay spends one attempt")
+		})
+	}
 }
 
 // enrolFirstFactor runs first enrolment through the routes, in a session that
