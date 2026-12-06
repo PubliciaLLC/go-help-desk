@@ -621,7 +621,7 @@ func (q *Queries) DeleteTicketLink(ctx context.Context, arg DeleteTicketLinkPara
 }
 
 const getAttachmentByID = `-- name: GetAttachmentByID :one
-SELECT id, ticket_id, filename, mime_type, size_bytes, storage_path, created_at, detected_mime, sha256, virus_name, content_mismatch, uploaded_by_guest FROM attachments WHERE id = $1
+SELECT id, ticket_id, filename, mime_type, size_bytes, storage_path, created_at, detected_mime, sha256, virus_name, content_mismatch, uploaded_by_guest, cc_id, cc_email FROM attachments WHERE id = $1
 `
 
 func (q *Queries) GetAttachmentByID(ctx context.Context, id uuid.UUID) (Attachment, error) {
@@ -640,6 +640,8 @@ func (q *Queries) GetAttachmentByID(ctx context.Context, id uuid.UUID) (Attachme
 		&i.VirusName,
 		&i.ContentMismatch,
 		&i.UploadedByGuest,
+		&i.CcID,
+		&i.CcEmail,
 	)
 	return i, err
 }
@@ -1619,7 +1621,7 @@ func (q *Queries) KPIPeriod(ctx context.Context, arg KPIPeriodParams) (KPIPeriod
 }
 
 const listAttachments = `-- name: ListAttachments :many
-SELECT id, ticket_id, filename, mime_type, size_bytes, storage_path, created_at, detected_mime, sha256, virus_name, content_mismatch, uploaded_by_guest FROM attachments WHERE ticket_id = $1 ORDER BY created_at ASC
+SELECT id, ticket_id, filename, mime_type, size_bytes, storage_path, created_at, detected_mime, sha256, virus_name, content_mismatch, uploaded_by_guest, cc_id, cc_email FROM attachments WHERE ticket_id = $1 ORDER BY created_at ASC
 `
 
 func (q *Queries) ListAttachments(ctx context.Context, ticketID uuid.UUID) ([]Attachment, error) {
@@ -1644,6 +1646,8 @@ func (q *Queries) ListAttachments(ctx context.Context, ticketID uuid.UUID) ([]At
 			&i.VirusName,
 			&i.ContentMismatch,
 			&i.UploadedByGuest,
+			&i.CcID,
+			&i.CcEmail,
 		); err != nil {
 			return nil, err
 		}
@@ -1690,7 +1694,7 @@ func (q *Queries) ListQuarantinedTicketIDs(ctx context.Context, ticketIds []uuid
 }
 
 const listReplies = `-- name: ListReplies :many
-SELECT r.id, r.ticket_id, r.author_id, r.body, r.internal, r.created_at, r.notify_customer, r.body_format, r.body_tsv, u.display_name AS author_display_name
+SELECT r.id, r.ticket_id, r.author_id, r.body, r.internal, r.created_at, r.notify_customer, r.body_format, r.body_tsv, r.cc_id, r.cc_email, r.by_cc, u.display_name AS author_display_name
 FROM ticket_replies r
 LEFT JOIN users u ON u.id = r.author_id
 WHERE r.ticket_id = $1
@@ -1707,6 +1711,9 @@ type ListRepliesRow struct {
 	NotifyCustomer    bool           `json:"notify_customer"`
 	BodyFormat        string         `json:"body_format"`
 	BodyTsv           interface{}    `json:"body_tsv"`
+	CcID              uuid.NullUUID  `json:"cc_id"`
+	CcEmail           sql.NullString `json:"cc_email"`
+	ByCc              bool           `json:"by_cc"`
 	AuthorDisplayName sql.NullString `json:"author_display_name"`
 }
 
@@ -1739,6 +1746,9 @@ func (q *Queries) ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ListRe
 			&i.NotifyCustomer,
 			&i.BodyFormat,
 			&i.BodyTsv,
+			&i.CcID,
+			&i.CcEmail,
+			&i.ByCc,
 			&i.AuthorDisplayName,
 		); err != nil {
 			return nil, err

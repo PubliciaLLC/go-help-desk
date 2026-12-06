@@ -38,6 +38,8 @@ type Attachment struct {
 	VirusName       sql.NullString `json:"virus_name"`
 	ContentMismatch sql.NullBool   `json:"content_mismatch"`
 	UploadedByGuest bool           `json:"uploaded_by_guest"`
+	CcID            uuid.NullUUID  `json:"cc_id"`
+	CcEmail         sql.NullString `json:"cc_email"`
 }
 
 type AttachmentReputation struct {
@@ -134,12 +136,14 @@ type GroupScope struct {
 }
 
 type GuestAccessToken struct {
-	ID         uuid.UUID    `json:"id"`
-	TicketID   uuid.UUID    `json:"ticket_id"`
-	TokenHash  string       `json:"token_hash"`
-	ExpiresAt  time.Time    `json:"expires_at"`
-	CreatedAt  time.Time    `json:"created_at"`
-	LastUsedAt sql.NullTime `json:"last_used_at"`
+	ID         uuid.UUID     `json:"id"`
+	TicketID   uuid.UUID     `json:"ticket_id"`
+	TokenHash  string        `json:"token_hash"`
+	ExpiresAt  time.Time     `json:"expires_at"`
+	CreatedAt  time.Time     `json:"created_at"`
+	LastUsedAt sql.NullTime  `json:"last_used_at"`
+	CcID       uuid.NullUUID `json:"cc_id"`
+	RevokedAt  sql.NullTime  `json:"revoked_at"`
 }
 
 type InstanceSecret struct {
@@ -237,10 +241,11 @@ type OauthToken struct {
 }
 
 type PasswordResetToken struct {
-	UserID    uuid.UUID `json:"user_id"`
-	TokenHash string    `json:"token_hash"`
-	ExpiresAt time.Time `json:"expires_at"`
-	CreatedAt time.Time `json:"created_at"`
+	UserID    uuid.UUID      `json:"user_id"`
+	TokenHash string         `json:"token_hash"`
+	ExpiresAt time.Time      `json:"expires_at"`
+	CreatedAt time.Time      `json:"created_at"`
+	SentTo    sql.NullString `json:"sent_to"`
 }
 
 type PendingRegistration struct {
@@ -382,6 +387,24 @@ type Ticket struct {
 	SourceChannel             string         `json:"source_channel"`
 }
 
+type TicketCc struct {
+	ID            uuid.UUID     `json:"id"`
+	TicketID      uuid.UUID     `json:"ticket_id"`
+	Email         string        `json:"email"`
+	UserID        uuid.NullUUID `json:"user_id"`
+	AddedBy       string        `json:"added_by"`
+	CanReply      bool          `json:"can_reply"`
+	StaffGrant    bool          `json:"staff_grant"`
+	AddedByUserID uuid.NullUUID `json:"added_by_user_id"`
+	CreatedAt     time.Time     `json:"created_at"`
+}
+
+type TicketCcOptout struct {
+	TicketID  uuid.UUID `json:"ticket_id"`
+	Email     string    `json:"email"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type TicketCustomFieldValue struct {
 	TicketID   uuid.UUID `json:"ticket_id"`
 	FieldDefID uuid.UUID `json:"field_def_id"`
@@ -403,15 +426,18 @@ type TicketLink struct {
 }
 
 type TicketReply struct {
-	ID             uuid.UUID     `json:"id"`
-	TicketID       uuid.UUID     `json:"ticket_id"`
-	AuthorID       uuid.NullUUID `json:"author_id"`
-	Body           string        `json:"body"`
-	Internal       bool          `json:"internal"`
-	CreatedAt      time.Time     `json:"created_at"`
-	NotifyCustomer bool          `json:"notify_customer"`
-	BodyFormat     string        `json:"body_format"`
-	BodyTsv        interface{}   `json:"body_tsv"`
+	ID             uuid.UUID      `json:"id"`
+	TicketID       uuid.UUID      `json:"ticket_id"`
+	AuthorID       uuid.NullUUID  `json:"author_id"`
+	Body           string         `json:"body"`
+	Internal       bool           `json:"internal"`
+	CreatedAt      time.Time      `json:"created_at"`
+	NotifyCustomer bool           `json:"notify_customer"`
+	BodyFormat     string         `json:"body_format"`
+	BodyTsv        interface{}    `json:"body_tsv"`
+	CcID           uuid.NullUUID  `json:"cc_id"`
+	CcEmail        sql.NullString `json:"cc_email"`
+	ByCc           bool           `json:"by_cc"`
 }
 
 type TicketStatusHistory struct {
