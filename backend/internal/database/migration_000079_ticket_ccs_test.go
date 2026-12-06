@@ -245,3 +245,52 @@ func TestMigration000079_OptOutSurvivesUserSoftDelete(t *testing.T) {
 	require.Equal(t, 1, c.count(`SELECT count(*) FROM ticket_cc_optouts WHERE ticket_id = $1`, ticket),
 		"the opt-out survives a hard delete")
 }
+
+// Removing a CC row deletes its link tokens. The composite foreign key does it
+// with ON DELETE CASCADE; a SET NULL on cc_id would leave a working guest link.
+func TestMigration000079_DeletingACCRowDeletesItsToken(t *testing.T) {
+	c, done := openCCTx(t)
+	defer done()
+	ticket := c.newTicket()
+	cc := c.newCC(ticket, nil, "gone@example.com", "requester", true, false)
+	token := uuid.New()
+	c.must(`INSERT INTO guest_access_tokens (id, ticket_id, token_hash, expires_at, cc_id)
+		VALUES ($1, $2, $3, now() + interval '1 day', $4)`, token, ticket, strings.Repeat("7", 64), cc)
+
+	c.must(`DELETE FROM ticket_ccs WHERE id = $1`, cc)
+	require.Zero(t, c.count(`SELECT count(*) FROM guest_access_tokens WHERE id = $1`, token),
+		"the removed CC's token goes with the row: it must not survive as a guest link")
+}
+
+// Removing a CC row keeps what the CC wrote. The reply and the file stay with
+// their side (by_cc) and their address; only the link to the row is cleared.
+func TestMigration000079_DeletingACCRowKeepsItsRepliesAndFiles(t *testing.T) {
+	c, done := openCCTx(t)
+	defer done()
+	ticket := c.newTicket()
+	cc := c.newCC(ticket, nil, "writer@example.com", "requester", true, false)
+	reply := uuid.New()
+	c.must(`INSERT INTO ticket_replies (id, ticket_id, body, body_format, cc_id, cc_email, by_cc)
+		VALUES ($1, $2, 'from the CC', 'plain', $3, 'writer@example.com', true)`, reply, ticket, cc)
+	file := uuid.New()
+	c.must(`INSERT INTO attachments (id, ticket_id, filename, mime_type, size_bytes, storage_path, cc_id, cc_email)
+		VALUES ($1, $2, 'a.txt', 'text/plain', 1, 'p', $3, 'writer@example.com')`, file, ticket, cc)
+
+	c.must(`DELETE FROM ticket_ccs WHERE id = $1`, cc)
+	require.Equal(t, 1, c.count(`SELECT count(*) FROM ticket_replies WHERE id = $1 AND by_cc AND cc_email = 'writer@example.com' AND cc_id IS NULL`, reply),
+		"a removed CC's reply stays, on the CC side, with its address")
+	require.Equal(t, 1, c.count(`SELECT count(*) FROM attachments WHERE id = $1 AND cc_email = 'writer@example.com' AND cc_id IS NULL`, file),
+		"a removed CC's file stays, with its address")
+}
+
+// The two cc_id columns are looked up on every CC removal. Without an index
+// each removal scans ticket_replies and attachments in full.
+func TestMigration000079_CCReferencesAreIndexed(t *testing.T) {
+	c, done := openCCTx(t)
+	defer done()
+	for _, table := range []string{"ticket_replies", "attachments"} {
+		require.Equal(t, 1, c.count(`SELECT count(*) FROM pg_indexes
+			WHERE tablename = $1 AND indexdef LIKE '%(cc_id)%' AND indexdef LIKE '%WHERE%cc_id IS NOT NULL%'`, table),
+			"%s.cc_id has a partial index", table)
+	}
+}

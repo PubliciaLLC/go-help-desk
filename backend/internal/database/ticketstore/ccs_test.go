@@ -347,3 +347,119 @@ func TestGuestToken_SweepDeletesRevokedPastExpiry(t *testing.T) {
 		`SELECT count(*) FROM guest_access_tokens WHERE token_hash = 'new-revoked'`).Scan(&left))
 	require.Equal(t, 1, left)
 }
+
+// The requester's add cannot raise a row: it is an insert, and an address that
+// is already on the ticket changes nothing.
+func TestCCStore_RequesterInsertNeverRaisesAnExistingRow(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	t.Cleanup(closeDB)
+	ctx := context.Background()
+	ts, tk := newCCTicket(t, db.Queries)
+	const email = "cc@example.test"
+
+	staff := ccRow(tk.ID, email, ccFlags{canReply: false, staff: true})
+	_, err := ts.UpsertCC(ctx, staff)
+	require.NoError(t, err)
+
+	requester := ccRow(tk.ID, email, ccFlags{canReply: true, staff: false})
+	changed, err := ts.InsertCC(ctx, requester)
+	require.NoError(t, err)
+	require.False(t, changed, "a requester re-add of a staff read-only CC changes nothing")
+	require.Equal(t, ccFlags{canReply: false, staff: true}, flagsOf(t, ts, tk.ID, email))
+
+	fresh := ccRow(tk.ID, "new@example.test", ccFlags{canReply: true})
+	changed, err = ts.InsertCC(ctx, fresh)
+	require.NoError(t, err)
+	require.True(t, changed, "a new address is inserted")
+}
+
+// The upsert fills the row once. A later add, even with an account in hand,
+// never links the row or rewrites who added it (conversion trust, O1 and O7).
+func TestCCStore_ReAddNeverRelinksOrRewritesWho(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	t.Cleanup(closeDB)
+	ctx := context.Background()
+	ts, tk := newCCTicket(t, db.Queries)
+	const email = "relink@example.test"
+	adder := uuid.New()
+	other := uuid.New()
+	for _, id := range []uuid.UUID{adder, other} {
+		_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'U', 'user')`,
+			id, "u-"+id.String()+"@example.test")
+		require.NoError(t, err)
+	}
+
+	first := ccRow(tk.ID, email, ccFlags{canReply: true})
+	first.AddedByUserID = uuid.NullUUID{UUID: adder, Valid: true}
+	_, err := ts.UpsertCC(ctx, first)
+	require.NoError(t, err)
+
+	again := ccRow(tk.ID, email, ccFlags{canReply: true})
+	again.UserID = uuid.NullUUID{UUID: other, Valid: true}
+	again.AddedByUserID = uuid.NullUUID{UUID: other, Valid: true}
+	_, err = ts.UpsertCC(ctx, again)
+	require.NoError(t, err)
+
+	rows, err := ts.ListCCs(ctx, tk.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.False(t, rows[0].UserID.Valid, "a re-add does not link an email-only row to an account")
+	require.Equal(t, uuid.NullUUID{UUID: adder, Valid: true}, rows[0].AddedByUserID, "who added it is fixed by the first insert")
+}
+
+// Removing a CC row revokes its link at once: its token is deleted with it.
+func TestCCStore_DeleteCCRemovesItsLinkToken(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	t.Cleanup(closeDB)
+	ctx := context.Background()
+	ts, tk := newCCTicket(t, db.Queries)
+	cc := ccRow(tk.ID, "gone@example.test", ccFlags{canReply: true})
+	_, err := ts.UpsertCC(ctx, cc)
+	require.NoError(t, err)
+	require.NoError(t, ts.CreateCCGuestToken(ctx, uuid.New(), tk.ID, cc.ID, "gone-link", time.Now().Add(time.Hour)))
+
+	removed, err := ts.DeleteCC(ctx, tk.ID, cc.ID)
+	require.NoError(t, err)
+	require.True(t, removed)
+	_, _, err = ts.TicketAndCCByGuestToken(ctx, "gone-link")
+	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "a removed CC's link does not resolve")
+}
+
+// A CC row is removed only from the ticket it is on.
+func TestCCStore_DeleteCCIsScopedToItsTicket(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	t.Cleanup(closeDB)
+	ctx := context.Background()
+	ts, tk := newCCTicket(t, db.Queries)
+	_, other := newCCTicket(t, db.Queries)
+	cc := ccRow(tk.ID, "scoped@example.test", ccFlags{canReply: true})
+	_, err := ts.UpsertCC(ctx, cc)
+	require.NoError(t, err)
+
+	removed, err := ts.DeleteCC(ctx, other.ID, cc.ID)
+	require.NoError(t, err)
+	require.False(t, removed, "a CC id alone does not remove a row from another ticket")
+	rows, err := ts.ListCCs(ctx, tk.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+}
+
+// The guest's lookup answers only for the guest's own link. A CC's token,
+// reaching it, is refused rather than taken for the guest's link (fail closed).
+func TestGuestToken_TheGuestLookupRefusesACCToken(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	t.Cleanup(closeDB)
+	ctx := context.Background()
+	ts, tk := newCCTicket(t, db.Queries)
+	cc := ccRow(tk.ID, "cc@example.test", ccFlags{canReply: true})
+	_, err := ts.UpsertCC(ctx, cc)
+	require.NoError(t, err)
+	exp := time.Now().Add(time.Hour)
+	require.NoError(t, ts.CreateGuestToken(ctx, uuid.New(), tk.ID, "guest", exp))
+	require.NoError(t, ts.CreateCCGuestToken(ctx, uuid.New(), tk.ID, cc.ID, "cc-link", exp))
+
+	_, err = ts.TicketByGuestToken(ctx, "cc-link")
+	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "a CC's link is not the guest's link")
+	_, err = ts.TicketByGuestToken(ctx, "guest")
+	require.NoError(t, err, "the guest's own link still resolves")
+}
