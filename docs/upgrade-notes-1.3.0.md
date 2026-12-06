@@ -291,7 +291,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH` and no idempotency key on creates.
 
-#### Migrations in this release (000072 to 000076)
+#### Migrations in this release (000072 to 000077)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -300,7 +300,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 
 - **000076 `mcp_connections`**: four new tables (`oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests`, `oauth_tokens`) for MCP connections (*MCP connections*, below), with their indexes and constraints, and two columns on existing tables: `users.session_epoch` and `sessions.account_epoch` (the security epoch, `bigint NOT NULL DEFAULT 0`; see *MCP connections*). Adding them is a catalogue change (a constant default, no table rewrite) that briefly takes an exclusive lock on `users` and on `sessions`; nothing is back-filled. The down first deletes every session whose epoch is not its account's (a session a recovery ended, which only the epoch kept dead), then drops the two columns and the four tables, which ends every connection and forgets every registered app; the settings rows (`mcp_connections_enabled`, `mcp_connection_redirect_hosts`) are left, as 000052 and 000067 leave theirs. **It comes after 000072 to 000075 and must never be applied before them** (the runner never applies a version below the one a database is already at). While it was unreleased it was edited in place (the `oauth_grants.redirect_uri` column and its checks, and the two epoch columns, were added): **a database that ran an earlier build's 000076 must be recreated or restored**, and the test suite refuses one.
 
-**The newest migration in 1.3.0 is 000076** (the startup log says `database migrated from 21 to 76`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+- **000077 `secrets_at_rest`**: adds the single-row table `secret_key_check` (the canary that proves the key) and `users.mfa_fp`, the TOTP fingerprint, backfilled over the plaintext secret so no TOTP session is restricted by the upgrade. The up does not seal anything itself: the first start seals the stored secrets under `SESSION_SECRET` (see *Secrets at rest*). **The down refuses while anything is sealed**; run `server unseal-secrets --confirm` with the 1.3.0 image first.
+
+**The newest migration in 1.3.0 is 000077** (the startup log says `database migrated from 21 to 77`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -547,6 +549,17 @@ These affect scripts and integrations that call the API. Four can make a request
 - **`POST /api/v1/tickets/{id}/resolve` with a body that is not valid JSON is `400`.** Before, it resolved the ticket and dropped the notes. An empty body still resolves with no notes.
 - **`GET /api/v1/auth/verify-email?token=` is `422 token_invalid` for an address that has since gained an account.** Before, it answered 200 and only the POST refused.
 - **`GET /api/v1/categories` (and its `/types` and `/items` children) is `403` for a half-signed-in session.** A session that still owes a second factor or a password change used to read the category list as if it were signed in; it now gets `403 mfa_required` or `403 password_change_required`, like every other route. Fully signed-in callers and anonymous guests (while guest submission is on) are unchanged. API keys and OAuth tokens now need `tickets:read` for these three routes (see the API hardening section above).
+
+### Secrets at rest: back up `SESSION_SECRET`, and changing it now needs a command (new in 1.3.0)
+
+1.3.0 stores the secrets the server must hold in clear sealed under a key derived from `SESSION_SECRET`: webhook signing secrets, the SAML key, the OIDC client secret, the reputation keys and TOTP secrets. Migration 000077 adds the guard, and the first start seals the values already stored.
+
+- **Back up `SESSION_SECRET` apart from the database.** A database backup now holds only ciphertext. A restore needs the same `SESSION_SECRET`.
+- **Changing `SESSION_SECRET` needs a command once a secret is stored.** A changed value already signed every session out. Now a server started with a different value refuses to start, names the two key ids, and writes nothing. To change it on purpose, stop every replica, run `server rotate-secrets --confirm` with `SESSION_SECRET` set to the new value and `SESSION_SECRET_PREVIOUS` to the old one, then start the replicas with the new value and remove `SESSION_SECRET_PREVIOUS`. The command refuses while a server is connected to the database. Without `--confirm` it only reports what it would change.
+- **If the old value is lost, run `server adopt-secrets-key`.** It lists what it would discard, then discards only what cannot be read. A webhook whose secret is lost is disabled and must get a new secret. SAML, OIDC and the reputation keys are cleared or switched off, and the feature notes say how to restore each one. TOTP enrolments are cleared, and those people enrol again. The audit log keeps the counts and the ids, never a value.
+- **If you sign everyone out during an incident by changing `SESSION_SECRET`,** use the per-account controls, or `server rotate-secrets`, which keeps the stored secrets readable.
+- **A fresh install, or one with no secrets stored,** is not affected by a changed `SESSION_SECRET`: the server re-keys its check and writes a warning to the log.
+- **Keep old replicas stopped during the upgrade.** An old binary that reads a sealed value would use the envelope text as the secret.
 
 ### Webhook receivers (#448)
 
@@ -1087,6 +1100,10 @@ The following variables are now honoured when set in `docker/.env`. They are aut
 - **Description**: How long a login, or a wrong-current-password guess on `PATCH /me/password`, waits before checking the password, for accounts that have spent their failed-attempt budget. Bounds online guessing to the server's bcrypt throughput (roughly 10–15 guesses/second/core). Must be a positive duration (e.g., `1s`, `500ms`, `1m`); cannot be zero at startup.
 - **Impact**: A legitimate user who exhausts the budget still succeeds — their correct password is always honoured, just after the delay.
 
+#### `SESSION_SECRET_PREVIOUS` (secrets at rest; command line only)
+
+Read only by `server rotate-secrets` and `server unseal-secrets`, and never by the server. Set it in the environment of the one command you run, not in `.env`, and remove it once the replicas run on the new `SESSION_SECRET`. See *Secrets at rest*.
+
 ### Retiring and Deleting Custom-Field Options (#603)
 
 A select field's options used to be a list you could only replace. A ticket that held an option you removed kept the value, but the value was no longer in the list. 1.3.0 separates "stop offering this" from "delete this".
@@ -1557,14 +1574,14 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 76`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database migrated from 21 to 77`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
 - `database schema at 76, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
 ## Upgrade steps
 
-1. **Check `BASE_URL`, then take a database backup.** `BASE_URL` must be exactly the address people type in the browser, or every browser write is refused, sign-in included (see *API hardening* at the top of Breaking changes). Have every administrator who signs in only through single sign-on add an authenticator app or a passkey **before** you upgrade, and run the pre-upgrade key query from *Keys follow their owner*. Stop every 1.2 replica before the first 1.3.0 one starts. **Take a database backup.** If the server generates its JWT signing key (`JWT_SECRET` unset, shorter than 32 bytes, or an example value), the key is stored in the database, so every backup contains it: protect backups accordingly.
+1. **Check `BASE_URL`, then take a database backup, and keep `SESSION_SECRET` safe apart from it** (see *Secrets at rest*). `BASE_URL` must be exactly the address people type in the browser, or every browser write is refused, sign-in included (see *API hardening* at the top of Breaking changes). Have every administrator who signs in only through single sign-on add an authenticator app or a passkey **before** you upgrade, and run the pre-upgrade key query from *Keys follow their owner*. Stop every 1.2 replica before the first 1.3.0 one starts. **Take a database backup.** If the server generates its JWT signing key (`JWT_SECRET` unset, shorter than 32 bytes, or an example value), the key is stored in the database, so every backup contains it: protect backups accordingly.
 2. **Check your scripts and receivers against Breaking changes.** In particular: any POST with a JSON body that does not send `Content-Type: application/json`, any misspelt field; any cookie-jar script that runs more than 15 minutes (call `POST /api/v1/me/reauth` first); anything that uses an API key to change settings, statuses, the logo, plugins, OAuth clients or webhooks; any webhook receiver that should verify the V2 signature and then require it; anything that uses an API key to create keys or OAuth clients, write users or groups, set passwords or change emails; any key-creating script that sends no `expires_at`; any raw-JSON webhook receiver that reads more than ids; any SMTP setup that sends a password without TLS or sets `SMTP_USER` against a server with no AUTH; any script that files or reclassifies tickets into an archived category, type or item; any script that creates tickets in a category with a required custom field, or attaches one field at more than one level of a category; any requester-role script that edits custom fields, reads links, or reads `assignee_user_id` or `author_id`; any MCP client that reads `subject` or any other string as plain text, sends an argument a tool does not declare, or passes `source_channel`; any script that sends an unknown `scope` to `GET /tickets`; any requester-role script that sets `priority` on `POST /tickets`; any MCP client that reads `description` from `list_tickets` rows (send `include_description: true`) or sends `limit: 0` or a wrong-typed argument.
 3. **Staff email:** on an upgraded install, staff email starts switched off for everyone (migration 000052); turn it on under Admin → System → Email → Notifications when ready. SLA alert mail and SLA webhook events also start off (migration 000067): turn on **SLA alerts** under Admin → System → Email → Notifications when your receivers and staff are ready (see *SLA Breach and At-Risk Alerts (#670)*).
 4. **Restart on 1.3.0** (`docker compose up -d` from the `docker/` directory). Migrations run automatically at start-up, in number order.
@@ -1605,6 +1622,7 @@ Migrations are forward-only as far as the server is concerned: it never runs one
 
 Each `down` migration undoes its `up`. These are dropped or deleted, and cannot be brought back except from the backup you take first:
 
+- **Nothing from secrets at rest (000077).** Once unsealed, every secret is plaintext again. The down drops `secret_key_check` and `users.mfa_fp`, which hold no data a 1.2.0 install uses.
 - **Passkeys** (`webauthn_credentials`, 000029) and **guest links** (`guest_access_tokens`, 000022). People re-register their passkeys; a guest needs a new link.
 - **The notification queue** (`notification_outbox`, 000031): any mail or webhook delivery still waiting is gone.
 - **Webhook delivery history** (000037), each hook's **payload format** (Slack, Teams, Discord, Jira, 000026), its **ticket filter** (000038) and its last-delivery status (000034). Hooks go back to plain JSON.
@@ -1655,6 +1673,7 @@ git checkout v1.3.0
 cd docker
 ```
 
+0. **Unseal the stored secrets, with every replica stopped.** Only needed if any secret is sealed; an install that never stored a secret has none, and the down runs without it. With the 1.3.0 image and `SESSION_SECRET` set to the value in use, run `server unseal-secrets --confirm`. It writes every secret back as plaintext and deletes the check row. It refuses, and lists the values, if any cannot be opened: unsealing part of them would leave a rollback running with silently broken secrets. Without this step the 000077 down refuses, and says so.
 1. **Stop the app and take a backup.** Do not skip this: the steps below delete data.
 
    ```sh

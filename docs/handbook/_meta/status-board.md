@@ -56,6 +56,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[adr-0002-close-skips-transition-check]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[adr-0003-atomic-takes-audit-store]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[adr-0004-attachments-download-only]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
+| [[adr-0031-secrets-sealed-under-session-secret]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[moc-decisions]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[moc-rebuild]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[adr-candidates]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |

@@ -3637,10 +3637,12 @@ carries it.
 | `""` | a session saved before the field existed |
 
 `GetSession` returns what the load rule needs in the same row: `u.mfa_enabled`,
-`totp_fp` (`left(encode(sha256(convert_to(u.mfa_secret,'UTF8')),'hex'),16)`, when
-`mfa_enabled`), `passkey_ids` (the account's credential ids). The fingerprint is
-over the stored secret. If the secret is ever encrypted at rest, the fingerprint
-must then be taken over the plaintext, or every TOTP session is restricted once.
+`totp_fp` (`u.mfa_fp`, when `mfa_enabled`), `passkey_ids` (the account's credential
+ids). The fingerprint is over the plaintext secret and is stored in `users.mfa_fp`
+(1.3.0). The secret itself is sealed at rest (see Secrets at rest), so SQL cannot
+compute the fingerprint from the stored value. Migration 000077 backfills the column
+over the plaintext, and every writer sets it in the same statement as the sealed
+secret, so no TOTP session is restricted by the upgrade or by sealing.
 
 **The rule.** One pure function, `auth.Restricted(sd, AccountFactors)`, decides it,
 both at load and inside each change's transaction:
@@ -3867,8 +3869,8 @@ administrator's reset ends every session anyway.
   has no passkey to fall back on for `MFALockDuration`.
 - **Case 3 signs the caller out of full access.** The dialog warns, and the caller can
   verify with another factor.
-- **The fingerprint is over the stored secret.** Encrypting it at rest later would
-  restrict every TOTP session once.
+- **The fingerprint is over the plaintext secret.** It is stored in `users.mfa_fp`,
+  so sealing the secret at rest (1.3.0) does not restrict every TOTP session once.
 - **Legacy `""` sessions** are trusted at load until the person's first own change.
   A legacy session whose factor an administrator replaced by a direct database edit
   would not be restricted. Administrator resets through the app end everything anyway.
@@ -4057,6 +4059,14 @@ on a passkey-grade assertion, otherwise a passkey step follows the SSO.
 
 ### SAML (Optional, Off by Default)
 
+**Recovery (1.3.0).** The SP private key (`saml_key_pem`) is sealed at rest and also
+signs the SAML hand-over cookie. If `SESSION_SECRET` is lost and the old key is
+adopted with `server adopt-secrets-key`, the key is cleared and SAML stops loading.
+With "Require SAML" on, the standing `saml_required_not_loaded` warning shows, and
+administrators keep password sign-in. The fix is `PUT /admin/saml` with
+`regenerate_cert`. The SP certificate then changes, so the IdP must be given the new
+SP metadata. The certificate itself is public and is not sealed.
+
 - Configured under **Admin → System → Authentication** with the IdP's metadata, given as a URL the server fetches or as the metadata XML pasted or uploaded on the settings page (readable after saving: it is public data), and a service-provider certificate and key, which the server generates (see **The service-provider certificate and key are generated** below; the key is write-only and never shown). The IdP registers this instance from `GET /api/v1/auth/saml/metadata`. Sign-in starts at `GET /api/v1/auth/saml/login`, which always opens a new request at the IdP (even when the browser still holds a hand-over cookie) and accepts no return address. It returns to `POST /api/v1/auth/saml/acs`, then always to `GET /api/v1/auth/saml/complete` ([#390](https://github.com/PubliciaLLC/go-help-desk/issues/390); pinned by `TestSAMLLogin_RedirectsToTheIdP`, `TestSAMLLogin_IgnoresReturnToParameters` and `TestSAMLLogin_StartsFreshEvenWithAHandoverCookie`). IdP-initiated sign-in is not accepted. The login page shows a **Sign in with SAML** button, a plain link to `GET /api/v1/auth/saml/login`, when `GET /auth/providers` reports SAML enabled (the middleware is loaded, whatever `saml_enabled` says) ([#393](https://github.com/PubliciaLLC/go-help-desk/issues/393), [#421](https://github.com/PubliciaLLC/go-help-desk/issues/421)).
 - **SAML runs whenever the IdP metadata (a URL or XML), the certificate and the key are all set**; otherwise its routes answer `503 saml_not_configured`. There is no on/off switch for SAML itself: **"Save SAML config" (`PUT /admin/saml`) is what switches SAML on**. The settings page therefore **always shows the SAML form** (IdP metadata, the service-provider certificate section, and "Save SAML config"), whatever `saml_enabled` says. It also always shows the two values the administrator gives the identity provider: the **Entity ID** (`<BASE_URL>/api/v1/auth/saml/metadata`, the SP metadata URL) and the **ACS URL** (`<BASE_URL>/api/v1/auth/saml/acs`), each with a copy button. `GET /admin/saml` returns both, built from the server's base URL: `sp_metadata_url` and `sp_acs_url`. The toggle is a separate posture, labelled "Require SAML for staff and users" (see `saml_enabled` below); it is saved by the page's own Save, not by "Save SAML config".
 - **The service-provider certificate and key are generated; an administrator never runs `openssl`.** SAML needs a certificate and private key of this instance: the certificate is published in the SP metadata as both the signing and the encryption key, and the key decrypts encrypted assertions (an IdP such as Microsoft Entra ID encrypts to the certificate's RSA key) and signs the SAML library's own cookies (the hand-over `token` and the request-tracking cookie). AuthnRequests are **not** signed, and nothing here changes that. Before this, an administrator had to create the pair and upload both halves, and SAML did not load without them.
@@ -4158,6 +4168,12 @@ the server-side session and is cleared on use.
 The request-tracking cookie is `SameSite=None; Secure` when the base URL is https, because the IdP returns the browser with a cross-site POST, and a cookie with any other SameSite value would be withheld from it. Over http (development) it carries no SameSite attribute: browsers refuse `None` without `Secure`, and explicit `Lax` would be withheld from the POST. The hand-over cookie (`token`) is `SameSite=Lax`, because it is only read on the top-level GET to `/complete` that the ACS redirects to ([#399](https://github.com/PubliciaLLC/go-help-desk/issues/399); pinned by `TestNewSAMLMiddleware_TrackingCookieIsSameSiteNoneOverHTTPS`, `TestNewSAMLMiddleware_TrackingCookieHasNoSameSiteOverHTTP` and `TestNewSAMLMiddleware_HandoverCookieIsSameSiteLax`). The whole sign-in (login, a signed assertion from a fake IdP, the ACS, `/complete`, and a refused replay) is covered by `TestSAMLSignIn_EndToEndWithASignedAssertion`.
 
 ### OIDC (Optional, Off by Default)
+
+**Recovery (1.3.0).** The client secret (`oidc_client_secret`) is sealed at rest. If
+it cannot be opened, OIDC reads as not configured and the sign-in button is gone, so
+OIDC-only users cannot sign in, and an OIDC-only administrator uses `server unlock`.
+After a lost key is adopted, generate a new client secret at the IdP and save it with
+`PUT /api/v1/admin/oidc`.
 
 - Configured under **Admin → System → Authentication** (`PUT /api/v1/admin/oidc`, refused to machine credentials; `GET` blanks the secret): `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret` (write-only; a blank secret on save keeps the stored one) and `oidc_redirect_url`. `PUT /admin/oidc` takes no redirect URL: the stored value is kept, or `{BASE_URL}/api/v1/auth/oidc/callback` is filled in when there is none, and that is what the identity provider must allow. The provider is found by OIDC discovery from the issuer URL and reloaded without a restart. Enabling it with a blank issuer, client id or secret is refused (`400`).
 - Sign-in is the authorization-code flow with PKCE (S256), a `state` and a nonce, scopes `openid profile email`. `GET /api/v1/auth/oidc/login` redirects to the provider; `GET /api/v1/auth/oidc/callback` finishes it and redirects to `/`. A refused callback redirects to `/login?error=<code>`, as SAML does, so the login page can say why. A missing or mismatched `state` is `invalid_state`, and a missing session is `invalid_session`. The routes answer `503 oidc_not_configured` while no provider is loaded. The login page shows a **Sign in with OIDC** button when `GET /auth/providers` reports it enabled, which means the provider is loaded. `GET /admin/oidc` and `GET /admin/saml` carry two facts: `configured` (the saved settings are complete) and `live` (the provider is loaded now), so "saved, not working" is `configured: true, live: false` (#421).
@@ -6290,8 +6306,10 @@ the last 15 minutes. Both are in API hardening below.
 
 **The generated JWT signing key is stored unencrypted in `instance_secrets`,
 on purpose (#454).** When `JWT_SECRET` is unset or under 32 bytes, the server
-generates a random 32-byte key once and keeps it in that table. Do not
-"fix" this by encrypting it:
+generates a random 32-byte key once and keeps it in that table. The reason is
+that the server regenerates the key silently when it cannot read it, and its
+tokens last one hour. The other stored secrets are sealed under `SESSION_SECRET`
+(see Secrets at rest below), but do not "fix" this key the same way:
 
 - It sits in the same database as session tokens, which are more sensitive: a
   reader of this table could already act as any signed-in user.
@@ -6307,6 +6325,80 @@ token signed with it would prove nothing. `SESSION_SECRET` has no such fallback
 and is still flagged, not discarded. A long `JWT_SECRET` that merely looks like a
 placeholder without being an exact example is used (it is the key), so it is
 flagged in the admin warnings like `SESSION_SECRET`.
+
+#### Secrets at rest (1.3.0)
+
+Every secret the server must hold in clear is stored sealed (AES-256-GCM) under a
+key derived from `SESSION_SECRET`, and each value is bound to its row. The sealed
+set is: webhook signing secrets (`webhook_configs.secret`); the seven write-only
+setting secrets (`saml_key_pem`, `oidc_client_secret`, the reputation keys and the
+two deprecated ones, which are `secret(...)` rows like the rest); and TOTP secrets
+(`users.mfa_secret`). The TOTP fingerprint is kept in `users.mfa_fp` over the
+plaintext, so a session proved by TOTP is not restricted by sealing (see
+Restricted sessions). Not sealed, and why: the JWT key above; `SMTP_PASSWORD` and
+the other environment-only values (never stored); passkeys (public keys); API keys,
+tokens and codes (already SHA-256, ADR-0008); the SAML certificate (public);
+webhook URLs (AR-38: for Slack, Teams and Discord the URL is the credential, and a
+random nonce would break the SQL match on `url`); and the staged values in
+`sessions.data` (AR-39). The decision record is ADR-0031.
+
+- **Key.** HKDF-SHA256 of `SESSION_SECRET` with the label `ghd secrets at rest v1`,
+  32 bytes. The key id is a separate HKDF output (`ghd secrets key id v1`), 16 hex
+  characters, published in every envelope. Nothing in the database can open a
+  value, so a copy of the database alone is useless. The key needs `SESSION_SECRET`
+  at least 32 bytes long, as the session keys do.
+- **Envelope.** `enc:v1:<key id>:<base64url(nonce || ciphertext || tag)>`, with a
+  random 12-byte nonce per seal. The associated data is the envelope header and the
+  row location (`settings/<key>`, `webhook_configs.secret/<id>`,
+  `users.mfa_secret/<id>`), so an edited value, or one copied to another row or
+  setting, does not open. A value with no `enc:v1:` prefix is legacy plaintext: it
+  is accepted on read and sealed at the next start. The empty string stays empty,
+  because "unset" is `""` in four places.
+- **Guard.** Migration 000077 adds the single-row `secret_key_check` table, holding
+  a canary sealed under the current key and the key id. Every start runs one
+  transaction under an advisory lock, before any listener opens:
+  - no check row: write the canary, seal all legacy plaintext, start;
+  - check row under this key and the canary opens: seal any plaintext left, start;
+  - check row under another key, and no stored value sealed under that key: re-key
+    the canary, log a WARN, start (there is nothing to lose);
+  - check row under another key, with a value sealed under it, or a canary that
+    does not open: **refuse to start**. Nothing is written. The message names the
+    two key ids and the commands below, never a secret.
+- **Changing `SESSION_SECRET`.** It already signs every session out, because the
+  cookie keys change. Once any secret is stored it also needs `server rotate-secrets`,
+  or the server will not start. Back up `SESSION_SECRET` separately from the
+  database: a `pg_dump` holds ciphertext, and a restore needs the same value.
+- **While running.** A value that cannot be opened reads as unset. An unreadable
+  setting reads as unset, so OIDC and SAML show as not configured. An unreadable
+  webhook secret pauses the hook (reason: "Its signing secret cannot be read; set a
+  new one"), so nothing is sent unsigned or with the wrong key. An unreadable TOTP
+  secret fails verification closed. `GET /admin/security-warnings` reports
+  `secrets_at_rest` (`key_id`, `sealed`, `plaintext`, `unreadable`,
+  `unreadable_totp_accounts`) from the report each replica took at its own start,
+  and the banner shows a line only when something is unreadable or plaintext
+  remains. Secrets stay write-only: no response carries a secret or a ciphertext.
+- **Commands.** All three refuse while another connection named `go-help-desk` is
+  open to the database (the fence), so stop every replica first. None takes a
+  `--force`.
+  - `server rotate-secrets [--confirm]`: with `SESSION_SECRET` set to the new value
+    and `SESSION_SECRET_PREVIOUS` to the old one, re-seals every value and the canary
+    in one transaction. It is idempotent, and a failure rolls back, so a rerun
+    completes. Without `--confirm` it only reports what it would change. Start the
+    replicas with the new value, then remove `SESSION_SECRET_PREVIOUS`. Only the
+    commands read `SESSION_SECRET_PREVIOUS`; the server never does.
+  - `server adopt-secrets-key [--confirm]`: for a lost old key. It lists what it
+    would discard, then discards only the values that do not open under the current
+    key. Webhook secrets are cleared and the hook disabled. The SAML key and the OIDC
+    client secret are cleared. Reputation keys are cleared and their providers
+    switched off. TOTP secrets are cleared with their fingerprints, and those users
+    enrol again. It refuses when the current key already opens the canary. The audit
+    entry holds counts and ids, never values.
+  - `server unseal-secrets [--confirm]`: the rollback path. It writes every value back
+    as plaintext and deletes the check row. It refuses, listing the values, if any
+    cannot be opened. The down migration of 000077 refuses while anything is sealed,
+    so run this first.
+- **Recovery** for each feature, and the lost-key consequences, are in the SAML and
+  OIDC sections, and in the upgrade notes for 1.3.0.
 
 **An unwritable `ATTACHMENT_DIR` disables uploads and nothing else (#458).**
 The directory is probed (a scratch file is created and removed) at startup,
@@ -7494,8 +7586,23 @@ Rulings this package makes on machine access:
   on the caller, who may call them does not); webhook list, deliveries, redelivery and
   delete.
 
+**Write-only secrets are sealed at rest (1.3.0).** The seven `secret(...)` keys are
+stored as envelopes under the at-rest key, and `GET /admin/settings` still shows
+only `<key>_set`. A value that cannot be opened reads as unset: the dump shows
+`<key>_set: false`, and the feature it serves reads as not configured. The
+mechanism, the start guard and the commands are in Secrets at rest.
+
 #### Webhooks (C-08, DE-7, C-15)
 
+- **The signing secret is sealed at rest (1.3.0).** It is stored as an envelope
+  bound to its hook's id, and the API still returns no secret. A secret that cannot
+  be opened (after a lost `SESSION_SECRET`, or a row edited by hand) pauses the hook
+  with the reason "Its signing secret cannot be read; set a new one". The dispatcher
+  never sends a paused hook, so nothing goes out unsigned or with the wrong key.
+  `PATCH /admin/webhooks/{id}` on such a hook answers `409 webhook_secret_unreadable`
+  unless the body carries a `secret` (an empty string sends unsigned from then on,
+  and a new value re-signs). Adopting a lost key disables the hook and clears the
+  secret (see Secrets at rest).
 - **Creating a hook and re-pointing one are session-only, with step-up**
   (owner decision, 2026-11-26). A hook is a standing channel that sends ticket
   data out and outlives the session or key that made it; a key that could make

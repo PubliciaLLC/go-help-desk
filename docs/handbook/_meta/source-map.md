@@ -12,6 +12,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 
 | code path | notes |
 |---|---|
+<<<<<<< HEAD
 | `backend/Dockerfile` | [[runtime-and-processes]] |
 | `backend/cmd/server/**` | [[runtime-and-processes]] |
 | `backend/cmd/server/auditretention.go` | [[background-jobs]], [[data-audit]] |
@@ -107,6 +108,12 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/admin/**` | [[data-instance-and-misc]], [[settings-keys]] |
 | `backend/internal/domain/attachment/**` | [[data-attachments]] |
 | `backend/internal/domain/audit/**` | [[data-audit]] |
+=======
+| `backend/internal/atrest/atrest.go` | [[adr-0031-secrets-sealed-under-session-secret]] |
+| `backend/internal/database/atreststore/open.go` | [[adr-0031-secrets-sealed-under-session-secret]] |
+| `backend/internal/database/migrations/000077_secrets_at_rest.up.sql` | [[adr-0031-secrets-sealed-under-session-secret]] |
+| `backend/internal/database/txrunner/txrunner.go` | [[adr-0003-atomic-takes-audit-store]] |
+>>>>>>> 47fe9a89 (docs(atrest): secrets at rest in DESIGN, upgrade notes and ADR-0031 (WP9))
 | `backend/internal/domain/audit/audit.go` | [[adr-0003-atomic-takes-audit-store]] |
 | `backend/internal/domain/auth/**` | [[authn-overview]] |
 | `backend/internal/domain/auth/apikey.go` | [[data-credentials]], [[data-identity-and-sessions]] |
