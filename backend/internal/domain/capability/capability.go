@@ -137,9 +137,12 @@ type Refusal struct {
 func (r Refusal) Error() string { return "capability " + string(r.Cap) + ": " + r.Err.Error() }
 func (r Refusal) Unwrap() error { return r.Err }
 
-// PersonaOf is the table column a viewer reads. Only a requester can be a CC,
-// and only on the ticket the party was answered for; Anonymous is the answer for
-// a kind nobody defined, so a forgotten case reads the least.
+// PersonaOf is the table column a viewer reads. A requester or a staff member
+// reads the CC column when the party was answered for their ticket as a CC: the
+// party is passed only when access chose the CC persona, so a staff member in
+// scope is never given it. An administrator is always Admin, and a guest is not
+// promoted by a party. Anonymous is the answer for a kind nobody defined, so a
+// forgotten case reads the least.
 func PersonaOf(v viewer.Viewer, party Party) Persona {
 	switch v.Kind {
 	case viewer.Guest:
@@ -150,6 +153,9 @@ func PersonaOf(v viewer.Viewer, party Party) Persona {
 		}
 		return Requester
 	case viewer.Staff:
+		if party == PartyCC {
+			return CC
+		}
 		return Staff
 	case viewer.Admin:
 		return Admin
