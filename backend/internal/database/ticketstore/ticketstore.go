@@ -1276,14 +1276,8 @@ func (s *Store) CreateGuestToken(ctx context.Context, id, ticketID uuid.UUID, ha
 // token does not resolve, so the caller has one case to answer and cannot leak
 // which one it was.
 func (s *Store) TicketByGuestToken(ctx context.Context, hash string) (ticket.Ticket, error) {
-	row, err := s.q.GetTicketByGuestToken(ctx, hash)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ticket.Ticket{}, ticket.ErrGuestTokenNotFound
-		}
-		return ticket.Ticket{}, fmt.Errorf("resolving guest token: %w", err)
-	}
-	return fromRow(ticketRow(row)), nil
+	t, _, err := s.TicketAndCCByGuestToken(ctx, hash)
+	return t, err
 }
 
 func (s *Store) TouchGuestToken(ctx context.Context, hash string) error {

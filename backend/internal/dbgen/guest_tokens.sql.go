@@ -13,6 +13,31 @@ import (
 	uuid "github.com/google/uuid"
 )
 
+const createCCGuestAccessToken = `-- name: CreateCCGuestAccessToken :exec
+INSERT INTO guest_access_tokens (id, ticket_id, cc_id, token_hash, expires_at, created_at)
+VALUES ($1, $2, $3, $4, $5, now())
+`
+
+type CreateCCGuestAccessTokenParams struct {
+	ID        uuid.UUID     `json:"id"`
+	TicketID  uuid.UUID     `json:"ticket_id"`
+	CcID      uuid.NullUUID `json:"cc_id"`
+	TokenHash string        `json:"token_hash"`
+	ExpiresAt time.Time     `json:"expires_at"`
+}
+
+// A CC's own link: the same token table, with the row it belongs to.
+func (q *Queries) CreateCCGuestAccessToken(ctx context.Context, arg CreateCCGuestAccessTokenParams) error {
+	_, err := q.db.ExecContext(ctx, createCCGuestAccessToken,
+		arg.ID,
+		arg.TicketID,
+		arg.CcID,
+		arg.TokenHash,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
 const createGuestAccessToken = `-- name: CreateGuestAccessToken :exec
 INSERT INTO guest_access_tokens (id, ticket_id, token_hash, expires_at, created_at)
 VALUES ($1, $2, $3, $4, now())
@@ -32,6 +57,16 @@ func (q *Queries) CreateGuestAccessToken(ctx context.Context, arg CreateGuestAcc
 		arg.TokenHash,
 		arg.ExpiresAt,
 	)
+	return err
+}
+
+const deleteCCGuestAccessTokens = `-- name: DeleteCCGuestAccessTokens :exec
+DELETE FROM guest_access_tokens WHERE cc_id = $1
+`
+
+// Rotation of ONE CC's link. Other CCs and the guest keep theirs.
+func (q *Queries) DeleteCCGuestAccessTokens(ctx context.Context, ccID uuid.NullUUID) error {
+	_, err := q.db.ExecContext(ctx, deleteCCGuestAccessTokens, ccID)
 	return err
 }
 
@@ -69,12 +104,14 @@ func (q *Queries) DeleteExpiredGuestAccessTokens(ctx context.Context, batchSize 
 }
 
 const deleteGuestAccessTokensForTicket = `-- name: DeleteGuestAccessTokensForTicket :exec
-DELETE FROM guest_access_tokens WHERE ticket_id = $1
+DELETE FROM guest_access_tokens WHERE ticket_id = $1 AND cc_id IS NULL
 `
 
-// Rotation: remove what the ticket has, then insert a replacement in the same
-// transaction. Used only for a ticket that is not Closed — closing no longer
-// revokes (#349), and a Closed ticket's links are added to, never replaced.
+// Rotation of the GUEST's link: remove the guest's tokens on the ticket, then
+// insert a replacement in the same transaction. The cc_id IS NULL term keeps
+// the CC links, which rotate per principal (M5). Used only for a ticket that
+// is not Closed: closing no longer revokes (#349), and a Closed ticket's links
+// are added to, never replaced.
 func (q *Queries) DeleteGuestAccessTokensForTicket(ctx context.Context, ticketID uuid.UUID) error {
 	_, err := q.db.ExecContext(ctx, deleteGuestAccessTokensForTicket, ticketID)
 	return err
@@ -86,11 +123,12 @@ SELECT t.id, t.tracking_number, t.subject, t.description, t.category_id, t.type_
        t.reporter_user_id, t.guest_email, t.resolution_notes, t.resolved_at,
        t.closed_at, t.created_at, t.updated_at, t.guest_name, t.guest_phone,
        t.pending_since, t.sla_paused_seconds, t.reopen_count, t.last_reopened_at, t.paused_seconds_at_last_reopen,
-       t.description_format, t.source_channel
+       t.description_format, t.source_channel, g.cc_id
 FROM guest_access_tokens g
 JOIN tickets t ON t.id = g.ticket_id
 WHERE g.token_hash = $1
   AND g.expires_at > clock_timestamp()
+  AND g.revoked_at IS NULL
 `
 
 type GetTicketByGuestTokenRow struct {
@@ -121,6 +159,7 @@ type GetTicketByGuestTokenRow struct {
 	PausedSecondsAtLastReopen int64          `json:"paused_seconds_at_last_reopen"`
 	DescriptionFormat         string         `json:"description_format"`
 	SourceChannel             string         `json:"source_channel"`
+	CcID                      uuid.NullUUID  `json:"cc_id"`
 }
 
 // Resolves a raw token's hash to the ticket it names, in one round trip.
@@ -136,9 +175,14 @@ type GetTicketByGuestTokenRow struct {
 // it expires. Whether a link may WRITE is decided by the caller from the
 // ticket's status (ticket.Service.TicketForGuestWrite), so the one query serves
 // both and the write refusal is the same "not found" as any bad link.
+// A revoked token (its CC was converted to an account) resolves to nothing,
+// the same as a missing one.
+//
+// cc_id is NULL for the guest's link and names the CC row for a CC's link. It
+// is returned so the caller can tell the principals apart; the ticket columns
+// are the same list GetTicketByID selects.
 // The explicit column list, not sqlc.embed: tickets carries a search_vector
-// that no caller wants and that has no Go type worth naming. This is the same
-// list GetTicketByID selects, so both map through one row shape.
+// that no caller wants and that has no Go type worth naming.
 func (q *Queries) GetTicketByGuestToken(ctx context.Context, tokenHash string) (GetTicketByGuestTokenRow, error) {
 	row := q.db.QueryRowContext(ctx, getTicketByGuestToken, tokenHash)
 	var i GetTicketByGuestTokenRow
@@ -170,6 +214,7 @@ func (q *Queries) GetTicketByGuestToken(ctx context.Context, tokenHash string) (
 		&i.PausedSecondsAtLastReopen,
 		&i.DescriptionFormat,
 		&i.SourceChannel,
+		&i.CcID,
 	)
 	return i, err
 }

@@ -16,6 +16,7 @@ import (
 type Querier interface {
 	AddGroupMember(ctx context.Context, arg AddGroupMemberParams) error
 	AddGroupScope(ctx context.Context, arg AddGroupScopeParams) error
+	AddTicketCCOptOut(ctx context.Context, arg AddTicketCCOptOutParams) error
 	// Rows affected is 1 for a new follower and 0 for one already following, which
 	// is how the service tells a change worth an audit entry from a repeat.
 	AddTicketFollower(ctx context.Context, arg AddTicketFollowerParams) (int64, error)
@@ -234,6 +235,10 @@ type Querier interface {
 	// transition mentions it. Counting first turns a raw foreign-key 500 into an
 	// explanation the administrator can act on.
 	CountStatusHistoryByStatus(ctx context.Context, toStatusID uuid.UUID) (int64, error)
+	// Read under the ticket row lock (GetTicketByIDForUpdate in the same
+	// transaction). Without the lock two adds at the last slot both count one
+	// fewer than the cap and both insert.
+	CountTicketCCs(ctx context.Context, ticketID uuid.UUID) (int64, error)
 	// tickets.category_id is ON DELETE RESTRICT. Counting first turns the raw
 	// foreign-key 500 into a 409 that says how many tickets are in the way (#418).
 	CountTicketsByCategory(ctx context.Context, categoryID uuid.UUID) (int64, error)
@@ -339,6 +344,8 @@ type Querier interface {
 	// audit.Provenance). All NULL when the write carried none, and NULL together or
 	// not at all for the credential (audit_log_credential_pair_check).
 	CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error
+	// A CC's own link: the same token table, with the row it belongs to.
+	CreateCCGuestAccessToken(ctx context.Context, arg CreateCCGuestAccessTokenParams) error
 	CreateCannedResponse(ctx context.Context, arg CreateCannedResponseParams) (CannedResponse, error)
 	CreateCategory(ctx context.Context, arg CreateCategoryParams) error
 	// ── Assignments ───────────────────────────────────────────────────────────────
@@ -405,6 +412,8 @@ type Querier interface {
 	// table is estimated at about one row (measured at default planner settings).
 	// The CTE is evaluated once, whatever the plan.
 	DeleteAuditLogBatch(ctx context.Context, arg DeleteAuditLogBatchParams) (int64, error)
+	// Rotation of ONE CC's link. Other CCs and the guest keep theirs.
+	DeleteCCGuestAccessTokens(ctx context.Context, ccID uuid.NullUUID) error
 	DeleteCannedResponse(ctx context.Context, id uuid.UUID) (int64, error)
 	// Takes the custom-field assignments of the category, of its types and of
 	// their items with it (#419). custom_field_assignments.scope_id has no foreign
@@ -467,9 +476,11 @@ type Querier interface {
 	// "Also disconnect my older connections to this app".
 	DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrantsForUserClientParams) ([]DeleteGrantsForUserClientRow, error)
 	DeleteGroup(ctx context.Context, id uuid.UUID) (int64, error)
-	// Rotation: remove what the ticket has, then insert a replacement in the same
-	// transaction. Used only for a ticket that is not Closed — closing no longer
-	// revokes (#349), and a Closed ticket's links are added to, never replaced.
+	// Rotation of the GUEST's link: remove the guest's tokens on the ticket, then
+	// insert a replacement in the same transaction. The cc_id IS NULL term keeps
+	// the CC links, which rotate per principal (M5). Used only for a ticket that
+	// is not Closed: closing no longer revokes (#349), and a Closed ticket's links
+	// are added to, never replaced.
 	DeleteGuestAccessTokensForTicket(ctx context.Context, ticketID uuid.UUID) error
 	// As DeleteCategory: the item's field assignments go in the same statement.
 	DeleteItem(ctx context.Context, arg DeleteItemParams) (int64, error)
@@ -498,6 +509,8 @@ type Querier interface {
 	// this database (whose clock sets spent_at).
 	DeleteStaleSAMLHandovers(ctx context.Context) error
 	DeleteStatus(ctx context.Context, id uuid.UUID) error
+	// The row's guest tokens go with it (cascade on the composite foreign key).
+	DeleteTicketCC(ctx context.Context, arg DeleteTicketCCParams) (int64, error)
 	DeleteTicketLink(ctx context.Context, arg DeleteTicketLinkParams) (int64, error)
 	// As DeleteCategory: the type's own and its items' field assignments go in the
 	// same statement.
@@ -813,9 +826,14 @@ type Querier interface {
 	// it expires. Whether a link may WRITE is decided by the caller from the
 	// ticket's status (ticket.Service.TicketForGuestWrite), so the one query serves
 	// both and the write refusal is the same "not found" as any bad link.
+	// A revoked token (its CC was converted to an account) resolves to nothing,
+	// the same as a missing one.
+	//
+	// cc_id is NULL for the guest's link and names the CC row for a CC's link. It
+	// is returned so the caller can tell the principals apart; the ticket columns
+	// are the same list GetTicketByID selects.
 	// The explicit column list, not sqlc.embed: tickets carries a search_vector
-	// that no caller wants and that has no Go type worth naming. This is the same
-	// list GetTicketByID selects, so both map through one row shape.
+	// that no caller wants and that has no Go type worth naming.
 	GetTicketByGuestToken(ctx context.Context, tokenHash string) (GetTicketByGuestTokenRow, error)
 	GetTicketByID(ctx context.Context, id uuid.UUID) (GetTicketByIDRow, error)
 	// The same row as GetTicketByID, with a write lock held until the transaction
@@ -1151,6 +1169,7 @@ type Querier interface {
 	// scoped visibility. type_id NULL means the whole category.
 	ListStaffScopeRows(ctx context.Context, userID uuid.UUID) ([]ListStaffScopeRowsRow, error)
 	ListStatuses(ctx context.Context) ([]Status, error)
+	ListTicketCCs(ctx context.Context, ticketID uuid.UUID) ([]TicketCc, error)
 	// The list staff see on the ticket. Soft-deleted accounts are left out: there
 	// is nobody to show. A disabled account is shown, because the row is still
 	// there and following resumes if it is re-enabled.
@@ -1849,6 +1868,7 @@ type Querier interface {
 	// clock; replicas whose clocks differ by a second differ by a second in when a
 	// window ends, which no limit here is sensitive to.
 	TakeRateLimit(ctx context.Context, arg TakeRateLimitParams) (TakeRateLimitRow, error)
+	TicketCCOptedOut(ctx context.Context, arg TicketCCOptedOutParams) (bool, error)
 	// Per local day in tz from from_day to to_day, both included, the tickets
 	// created and the tickets resolved (the dashboard's trend, #675, and the KPI
 	// volume card, #131, DESIGN.md "Volume trend" and "KPI reports"). One row per
@@ -2020,6 +2040,12 @@ type Querier interface {
 	UpsertSession(ctx context.Context, arg UpsertSessionParams) error
 	UpsertSiteIcon(ctx context.Context, arg UpsertSiteIconParams) error
 	UpsertSiteIconFile(ctx context.Context, arg UpsertSiteIconFileParams) error
+	// Adds an address to a ticket, or raises the flags of the row it already has
+	// (§2.7a, T3). Monotone: can_reply and staff_grant only ever go up. added_by,
+	// user_id and created_at are fixed by the first insert and never changed here.
+	// Returns 1 when the row was inserted or a flag went up, 0 when nothing changed,
+	// so the caller knows whether to audit (cc_access_changed) and answer with a write.
+	UpsertTicketCC(ctx context.Context, arg UpsertTicketCCParams) (int64, error)
 	// One row per delivery; each attempt updates it. attempts counts them here
 	// rather than trusting the caller, so two replicas cannot disagree.
 	UpsertWebhookDelivery(ctx context.Context, arg UpsertWebhookDeliveryParams) error

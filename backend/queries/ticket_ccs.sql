@@ -1,0 +1,37 @@
+-- name: UpsertTicketCC :execrows
+-- Adds an address to a ticket, or raises the flags of the row it already has
+-- (§2.7a, T3). Monotone: can_reply and staff_grant only ever go up. added_by,
+-- user_id and created_at are fixed by the first insert and never changed here.
+-- Returns 1 when the row was inserted or a flag went up, 0 when nothing changed,
+-- so the caller knows whether to audit (cc_access_changed) and answer with a write.
+INSERT INTO ticket_ccs (id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+ON CONFLICT (ticket_id, email) DO UPDATE
+SET can_reply   = ticket_ccs.can_reply OR EXCLUDED.can_reply,
+    staff_grant = ticket_ccs.staff_grant OR EXCLUDED.staff_grant
+WHERE (ticket_ccs.can_reply OR EXCLUDED.can_reply) <> ticket_ccs.can_reply
+   OR (ticket_ccs.staff_grant OR EXCLUDED.staff_grant) <> ticket_ccs.staff_grant;
+
+-- name: ListTicketCCs :many
+SELECT id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at
+FROM ticket_ccs
+WHERE ticket_id = $1
+ORDER BY created_at, id;
+
+-- name: CountTicketCCs :one
+-- Read under the ticket row lock (GetTicketByIDForUpdate in the same
+-- transaction). Without the lock two adds at the last slot both count one
+-- fewer than the cap and both insert.
+SELECT count(*) FROM ticket_ccs WHERE ticket_id = $1;
+
+-- name: DeleteTicketCC :execrows
+-- The row's guest tokens go with it (cascade on the composite foreign key).
+DELETE FROM ticket_ccs WHERE ticket_id = $1 AND id = $2;
+
+-- name: AddTicketCCOptOut :exec
+INSERT INTO ticket_cc_optouts (ticket_id, email)
+VALUES ($1, $2)
+ON CONFLICT DO NOTHING;
+
+-- name: TicketCCOptedOut :one
+SELECT EXISTS (SELECT 1 FROM ticket_cc_optouts WHERE ticket_id = $1 AND email = $2);
