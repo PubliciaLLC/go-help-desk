@@ -48,6 +48,40 @@ describe('the secrets at rest warning', () => {
     expect(text).toContain('SESSION_SECRET')
   })
 
+  it('does not blame a different SESSION_SECRET or offer adopt-secrets-key to a running server', async () => {
+    mockWarnings({
+      key_id: '0123456789abcdef',
+      plaintext: 0,
+      unreadable: ['settings/oidc_client_secret'],
+      unreadable_totp_accounts: 0,
+    })
+    renderWithQuery(<InsecureConfigBanner isAdmin />)
+
+    const text = (await screen.findByRole('region', { name: 'Server notices' })).textContent ?? ''
+    // The running server reads these under its own key, so the cause is not a
+    // SESSION_SECRET mismatch that the operator can fix by putting it back.
+    expect(text).not.toContain('sealed under a different SESSION_SECRET')
+    expect(text).not.toContain('Put back')
+    // adopt-secrets-key refuses while the key opens the check row, so it is
+    // advice for a refused start only, never for this banner.
+    expect(text).not.toContain('adopt-secrets-key')
+  })
+
+  it('says how to fix an unreadable setting: set it again', async () => {
+    mockWarnings({
+      key_id: '0123456789abcdef',
+      plaintext: 0,
+      unreadable: ['settings/oidc_client_secret'],
+      unreadable_totp_accounts: 0,
+    })
+    renderWithQuery(<InsecureConfigBanner isAdmin />)
+
+    const text = (await screen.findByRole('region', { name: 'Server notices' })).textContent ?? ''
+    expect(text).toContain('not open with this instance')
+    expect(text).toContain('set each listed value again')
+    expect(text).toContain('until the server restarts')
+  })
+
   it('says how many authenticator-app secrets cannot be read and what happens to those accounts', async () => {
     mockWarnings({
       key_id: '0123456789abcdef',

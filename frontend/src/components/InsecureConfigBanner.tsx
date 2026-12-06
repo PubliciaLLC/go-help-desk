@@ -192,8 +192,8 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
         <>
           <p className="font-semibold">{title}</p>
           <p className="mt-1 [overflow-wrap:anywhere]">
-            {n} stored {plural('secret was', 'secrets were', n)} sealed under a different SESSION_SECRET and
-            cannot be opened with this instance&apos;s SESSION_SECRET: {unreadableSecrets.map((loc, i) => (
+            {n} stored {plural('secret does', 'secrets do', n)} not open with this instance&apos;s SESSION_SECRET
+            (the value is damaged, was moved from another row, or was written under another key): {unreadableSecrets.map((loc, i) => (
               <span key={loc}>
                 {i > 0 && ', '}
                 <code className={CODE}>{loc}</code>
@@ -210,8 +210,8 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
             </p>
           )}
           <p className="mt-1">
-            Put back the SESSION_SECRET this instance used, then restart. If it is lost, run{' '}
-            <code className={CODE}>server adopt-secrets-key</code>, which lists what it would discard first.
+            To fix it, set each listed value again (a setting in the admin settings, or a new signing secret for a
+            webhook), or reset the listed accounts&apos; sign-in factors. This notice stays until the server restarts.
           </p>
         </>
       ),
