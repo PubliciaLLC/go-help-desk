@@ -123,6 +123,47 @@ func webhookLocations() []location {
 	}}
 }
 
+// usersLocations is the TOTP secret of each account. The secret is sealed with
+// the account's id as its location. Its fingerprint is not touched: it was
+// taken over the plaintext when the secret was written.
+func usersLocations() []location {
+	return []location{{
+		prefix: "users.mfa_secret/",
+		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
+			rows, err := q.GetUserMFASecretsForUpdate(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("reading stored TOTP secrets: %w", err)
+			}
+			out := make([]storedValue, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, classifyText(r.ID.String(), r.MfaSecret))
+			}
+			return out, nil
+		},
+		write: func(ctx context.Context, q *dbgen.Queries, id, env string) error {
+			uid, err := uuid.Parse(id)
+			if err != nil {
+				return fmt.Errorf("parsing user id: %w", err)
+			}
+			n, err := q.SetUserMFASecret(ctx, dbgen.SetUserMFASecretParams{ID: uid, MfaSecret: env})
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return fmt.Errorf("user %s was not updated", id)
+			}
+			return nil
+		},
+	}}
+}
+
+// allLocations is every stored secret the start seals and checks.
+func allLocations() []location {
+	locs := settingsLocations()
+	locs = append(locs, webhookLocations()...)
+	return append(locs, usersLocations()...)
+}
+
 // classifyText says what a stored text secret holds.
 func classifyText(id, stored string) storedValue {
 	switch {
@@ -152,7 +193,7 @@ func classify(id string, raw []byte) storedValue {
 // nothing, when the row does not open under key, or when a stored value is
 // sealed under another key.
 func Open(ctx context.Context, db *sql.DB, key *atrest.Key) (Report, error) {
-	return open(ctx, db, key, append(settingsLocations(), webhookLocations()...))
+	return open(ctx, db, key, allLocations())
 }
 
 // open is Open with the locations to check and seal.

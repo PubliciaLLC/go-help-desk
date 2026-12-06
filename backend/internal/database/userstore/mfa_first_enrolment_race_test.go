@@ -34,7 +34,7 @@ func TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	svc := user.NewService(store, auth.KeyCeiling)
 	id := seedUserForClaim(t, store)
 	pw := insertSessionRow(t, db.SQL, id, auth.SessionData{UserID: id, Role: user.RoleStaff, MFAPassed: true, ProvedWith: "password"})
@@ -95,7 +95,7 @@ func TestConfirmMFAEnrollment_RotationStillReplacesTheSecret(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	svc := user.NewService(store, auth.KeyCeiling)
 	id := seedUserForClaim(t, store)
 
@@ -128,7 +128,7 @@ func TestConfirmFirstMFAEnrollment_RefusedOnceAnAccountHasATOTP(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	svc := user.NewService(store, auth.KeyCeiling)
 	id := seedUserForClaim(t, store)
 

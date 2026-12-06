@@ -166,7 +166,7 @@ func TestUsersServiceAccountInert_RefusesAWayInOrAdmin(t *testing.T) {
 		{"plain reporting service user", "user", "", true},
 		{"admin role", "admin", "", false},
 		{"password", "staff", "password_hash = 'x'", false},
-		{"TOTP secret", "staff", "mfa_secret = 'S'", false},
+		{"TOTP secret", "staff", "mfa_secret = 'S', mfa_fp = 'S-FP'", false},
 		{"TOTP enabled", "staff", "mfa_enabled = TRUE", false},
 		{"SAML subject", "staff", "saml_subject = 's'", false},
 		{"OIDC subject", "staff", "oidc_subject = 's'", false},

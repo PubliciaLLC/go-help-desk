@@ -306,7 +306,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	}
 
 	// Stores
-	uStore := userstore.New(q)
+	uStore := userstore.New(q).WithKey(harnessAtRestKey(t))
 	tStore := ticketstore.New(q).WithReplyLimits(ticketstore.DefaultReplyCap, harnessReplyTimeout)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
@@ -2092,7 +2092,7 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 
 	ctx := context.Background()
 
-	uStore := userstore.New(q)
+	uStore := userstore.New(q).WithKey(harnessAtRestKey(t))
 	tStore := ticketstore.New(q)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)

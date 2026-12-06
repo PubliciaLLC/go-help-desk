@@ -40,7 +40,7 @@ func TestResetFactors_AFailureEndingSessionsLeavesTheFactorsInPlace(t *testing.T
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
-	users := userstore.New(q)
+	users := userstore.New(q).WithKey(testAtRestKey())
 	passkeys := webauthnstore.New(q)
 
 	email := "half-reset-" + uuid.NewString() + "@test.local"

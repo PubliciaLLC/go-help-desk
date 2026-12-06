@@ -1,9 +1,11 @@
 package database_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/gob"
 	"encoding/hex"
 	"os"
 	"strings"
@@ -15,7 +17,13 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
@@ -173,4 +181,59 @@ func openTestSQL(t *testing.T, dsn string) *sql.DB {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	return db
+}
+
+// AR-34: a TOTP-proved session stays unrestricted across the upgrade and the
+// start that seals the secret. The fingerprint is backfilled over the
+// plaintext at 77, so the load that follows still matches the proof the
+// session carried at 76, and sealing does not change it.
+func TestMigration077_TOTPSessionStaysUnrestrictedAcrossUpgradeAndSealing(t *testing.T) {
+	ctx := context.Background()
+	dsn := scratchDatabase(t)
+	src, err := iofs.New(database.MigrationFiles(), ".")
+	require.NoError(t, err)
+	m, err := migrate.NewWithSourceInstance("iofs", src, database.MigrateURL(dsn))
+	require.NoError(t, err)
+	require.NoError(t, m.Migrate(76))
+	_, _ = m.Close()
+
+	db := openTestSQL(t, dsn)
+	const secret = "JBSWY3DPEHPK3PXP"
+	userID := uuid.New()
+	_, err = db.Exec(`INSERT INTO users (id, email, display_name, role, mfa_secret, mfa_enabled)
+		VALUES ($1, 'proved@example.com', 'P', 'user', $2, true)`, userID, secret)
+	require.NoError(t, err)
+
+	// The session a sign-in wrote at 76: it proved the authenticator.
+	gob.Register(auth.SessionData{})
+	sd := auth.SessionData{
+		UserID: userID, Role: user.RoleUser, MFAPassed: true, FactorVerified: true,
+		ProvedWith: "totp:" + auth.TOTPFingerprint(secret),
+	}
+	var buf bytes.Buffer
+	require.NoError(t, gob.NewEncoder(&buf).Encode(map[any]any{auth.SessionDataKey: sd}))
+	sessionID := "ar34-" + uuid.NewString()
+	_, err = db.Exec(`INSERT INTO sessions (id, user_id, data, expires_at, account_epoch)
+		SELECT $1, id, $3, now() + interval '1 hour', session_epoch FROM users WHERE id = $2`, sessionID, userID, buf.Bytes())
+	require.NoError(t, err)
+
+	_, err = database.MigrateReport(ctx, database.MigrateURL(dsn))
+	require.NoError(t, err)
+
+	key, err := atrest.DeriveKey("0123456789abcdef0123456789abcdef-ar34-session-test")
+	require.NoError(t, err)
+	_, err = atreststore.Open(ctx, db, key)
+	require.NoError(t, err)
+	var stored string
+	require.NoError(t, db.QueryRow(`SELECT mfa_secret FROM users WHERE id = $1`, userID).Scan(&stored))
+	require.True(t, atrest.IsSealed(stored), "the start sealed the secret, so the load below runs over a sealed value")
+
+	row, err := dbgen.New(db).GetSession(ctx, sessionID)
+	require.NoError(t, err)
+	loaded, err := sessionstore.DecodeData(row.Session.Data)
+	require.NoError(t, err)
+	restricted := auth.Restricted(loaded, auth.AccountFactors{
+		TOTP: row.MfaEnabled, TOTPFingerprint: row.TotpFp, Passkeys: row.PasskeyIds,
+	})
+	require.False(t, restricted, "a TOTP-proved session is not restricted by the upgrade or the seal")
 }

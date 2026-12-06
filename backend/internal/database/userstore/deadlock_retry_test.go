@@ -36,7 +36,7 @@ import (
 func TestGuardedWrite_SurvivesADeadlock(t *testing.T) {
 	db, closeDB := freshDatabase(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	// Two administrators, so the last-admin guard itself allows the write —
@@ -142,7 +142,7 @@ func TestGuardedWrite_SurvivesTwoDeadlocks(t *testing.T) {
 	// guarded statement, which waits for them. A deferred close would run first
 	// and, on any failure, hang there instead of reporting it.
 	t.Cleanup(closeDB)
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	adminA := seedAdmin(t, store)

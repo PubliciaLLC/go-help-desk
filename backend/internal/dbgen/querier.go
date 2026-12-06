@@ -886,6 +886,8 @@ type Querier interface {
 	GetUserByIDAdmin(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserByOIDCSubject(ctx context.Context, oidcSubject string) (User, error)
 	GetUserBySAMLSubject(ctx context.Context, samlSubject string) (User, error)
+	// Every stored TOTP secret, under a row lock, for the start-time seal.
+	GetUserMFASecretsForUpdate(ctx context.Context) ([]GetUserMFASecretsForUpdateRow, error)
 	GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]User, error)
 	// The assertion arrives carrying a credential id and nothing else, so this is
 	// the lookup sign-in depends on. The unique index on credential_id serves it.
@@ -1708,11 +1710,15 @@ type Querier interface {
 	// from an earlier read, and must not be the way a choice made a moment ago is
 	// put back. updated_at is left alone; the account itself did not change.
 	SetUserEmailPreferences(ctx context.Context, arg SetUserEmailPreferencesParams) error
-	// Writes only the TOTP secret, whether it is enabled, and the step the code
-	// that confirmed it matched (S-21). Same reason: the enrolment confirmation
-	// read the whole row, checked a code, and wrote every column back over
-	// whatever had happened in between.
+	// Writes only the TOTP secret, its fingerprint, whether it is enabled, and the
+	// step the code that confirmed it matched (S-21). Same reason: the enrolment
+	// confirmation read the whole row, checked a code, and wrote every column back
+	// over whatever had happened in between.
 	SetUserMFA(ctx context.Context, arg SetUserMFAParams) error
+	// Replaces only the stored secret, with the sealed value of the same plaintext.
+	// The start-time seal (atreststore) uses it: it must not touch the fingerprint,
+	// which was taken over the plaintext, nor the account's timestamps.
+	SetUserMFASecret(ctx context.Context, arg SetUserMFASecretParams) (int64, error)
 	// Writes only the password hash.
 	//
 	// SetPassword used to read the whole row, spend 45 to 66 milliseconds on

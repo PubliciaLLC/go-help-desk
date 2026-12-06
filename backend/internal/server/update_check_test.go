@@ -220,7 +220,7 @@ func TestPostUpgrade_ReportsFactorHoldersByRole(t *testing.T) {
 	}
 	require.Equal(t, map[string]int{"admin": 0, "staff": 0, "user": 0}, get())
 
-	_, err := h.tx.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = 'TOTPSECRET' WHERE id = $1`, h.staffID)
+	_, err := h.tx.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = 'TOTPSECRET', mfa_fp = left(encode(sha256(convert_to('TOTPSECRET','UTF8')),'hex'),16) WHERE id = $1`, h.staffID)
 	require.NoError(t, err)
 	require.Equal(t, map[string]int{"admin": 0, "staff": 1, "user": 0}, get())
 
@@ -236,7 +236,7 @@ func TestPostUpgrade_ReportsFactorHoldersByRole(t *testing.T) {
 	}))
 	require.Equal(t, map[string]int{"admin": 0, "staff": 1, "user": 1}, get(), "a passkey alone is a factor")
 
-	_, err = h.tx.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = 'TOTPSECRET' WHERE id = $1`, h.adminID)
+	_, err = h.tx.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = 'TOTPSECRET', mfa_fp = left(encode(sha256(convert_to('TOTPSECRET','UTF8')),'hex'),16) WHERE id = $1`, h.adminID)
 	require.NoError(t, err)
 	require.Equal(t, map[string]int{"admin": 1, "staff": 1, "user": 1}, get(), "administrators hold factors too, and are counted")
 

@@ -399,7 +399,7 @@ func (s *Store) GetWithUser(ctx context.Context, clientID string) (auth.OAuthCli
 		CreatedAt:    c.CreatedAt,
 		UserID:       c.UserID,
 		LastUsedAt:   database.TimePtr(c.LastUsedAt),
-	}, userstore.FromRow(r.User), nil
+	}, userstore.FromRow(s.key, r.User), nil
 }
 
 func (s *Store) DeleteOAuthClient(ctx context.Context, id uuid.UUID) error {

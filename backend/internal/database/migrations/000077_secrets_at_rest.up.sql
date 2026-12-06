@@ -18,3 +18,6 @@ CREATE TABLE secret_key_check (
 ALTER TABLE users ADD COLUMN mfa_fp text NOT NULL DEFAULT '';
 UPDATE users SET mfa_fp = left(encode(sha256(convert_to(mfa_secret,'UTF8')),'hex'),16)
 WHERE mfa_secret <> '';
+-- A clear that forgets the fingerprint, or a secret written without one, fails
+-- here rather than leaving a session to compare against a stale value.
+ALTER TABLE users ADD CONSTRAINT users_mfa_fp_matches_secret CHECK ((mfa_secret = '') = (mfa_fp = ''));

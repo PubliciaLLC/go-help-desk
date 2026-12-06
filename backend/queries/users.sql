@@ -10,9 +10,10 @@ INSERT INTO users (
     saml_subject,
     oidc_subject,
     created_at,
-    updated_at
+    updated_at,
+    mfa_fp
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: GetUserByID :one
 SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL;
@@ -66,7 +67,8 @@ SET email = $2, display_name = $3, role = $4, password_hash = $5,
     mfa_enabled = $7,
     saml_subject = $8,
     oidc_subject = $9,
-    updated_at = $10
+    updated_at = $10,
+    mfa_fp = $11
 WHERE id = $1 AND deleted_at IS NULL;
 
 -- name: SoftDeleteUser :exec
@@ -184,13 +186,23 @@ SET password_hash = $3
 WHERE id = $1 AND password_hash = $2 AND deleted_at IS NULL;
 
 -- name: SetUserMFA :exec
--- Writes only the TOTP secret, whether it is enabled, and the step the code
--- that confirmed it matched (S-21). Same reason: the enrolment confirmation
--- read the whole row, checked a code, and wrote every column back over
--- whatever had happened in between.
+-- Writes only the TOTP secret, its fingerprint, whether it is enabled, and the
+-- step the code that confirmed it matched (S-21). Same reason: the enrolment
+-- confirmation read the whole row, checked a code, and wrote every column back
+-- over whatever had happened in between.
 UPDATE users
-SET mfa_secret = $2, mfa_enabled = $3, totp_last_step = $4, updated_at = now()
+SET mfa_secret = $2, mfa_enabled = $3, mfa_fp = $4, totp_last_step = $5, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL;
+
+-- name: SetUserMFASecret :execrows
+-- Replaces only the stored secret, with the sealed value of the same plaintext.
+-- The start-time seal (atreststore) uses it: it must not touch the fingerprint,
+-- which was taken over the plaintext, nor the account's timestamps.
+UPDATE users SET mfa_secret = $2 WHERE id = $1 AND mfa_secret <> '';
+
+-- name: GetUserMFASecretsForUpdate :many
+-- Every stored TOTP secret, under a row lock, for the start-time seal.
+SELECT id, mfa_secret FROM users WHERE mfa_secret <> '' ORDER BY id FOR UPDATE;
 
 -- name: SyncFederatedUser :exec
 -- What a federated login is allowed to change about an account it recognises:
@@ -634,7 +646,7 @@ UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1;
 -- first. Rotation of an existing secret uses SetUserMFA. The step is the one
 -- the confirming code matched (S-21).
 UPDATE users
-SET mfa_secret = $2, mfa_enabled = true, totp_last_step = sqlc.arg(totp_last_step)::bigint, updated_at = now()
+SET mfa_secret = $2, mfa_fp = $3, mfa_enabled = true, totp_last_step = sqlc.arg(totp_last_step)::bigint, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL AND NOT mfa_enabled;
 
 -- name: LockUserForFactorWrite :one
@@ -692,7 +704,7 @@ FROM users WHERE id = sqlc.arg(id) AND deleted_at IS NULL FOR SHARE;
 -- Ends the account's MCP connections like the other recovery statements,
 -- and returns how many, with no row when nothing matched.
 WITH upd AS (
-    UPDATE users SET mfa_secret = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
+    UPDATE users SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = $1
     RETURNING users.id
 ), ended AS (
@@ -735,7 +747,7 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
+    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (

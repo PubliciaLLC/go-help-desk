@@ -47,7 +47,7 @@ func newUnlockFixture(t *testing.T) *unlockFixture {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	q := dbgen.New(sqlDB)
-	return &unlockFixture{sqlDB: sqlDB, q: q, users: userstore.New(q)}
+	return &unlockFixture{sqlDB: sqlDB, q: q, users: userstore.New(q).WithKey(testAtRestKey())}
 }
 
 // lockedOutAdmin is every kind of locked out at once: disabled, a lost

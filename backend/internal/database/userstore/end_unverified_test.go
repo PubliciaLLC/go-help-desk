@@ -31,10 +31,10 @@ func newEndRig(t *testing.T, factor bool) *endRig {
 	t.Helper()
 	db, closeDB := testutil.NewIsolatedDB(t)
 	t.Cleanup(closeDB)
-	r := &endRig{t: t, db: db, store: userstore.NewWithDB(dbgen.New(db.SQL), db.SQL)}
+	r := &endRig{t: t, db: db, store: userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(testAtRestKey())}
 	r.userID = seedUserForClaim(t, r.store)
 	if factor {
-		_, err := db.SQL.Exec(`UPDATE users SET mfa_enabled = true, mfa_secret = 'END-UNVERIFIED-SECRET' WHERE id = $1`, r.userID)
+		_, err := db.SQL.Exec(`UPDATE users SET mfa_enabled = true, mfa_secret = 'END-UNVERIFIED-SECRET', mfa_fp = left(encode(sha256(convert_to('END-UNVERIFIED-SECRET','UTF8')),'hex'),16) WHERE id = $1`, r.userID)
 		require.NoError(t, err)
 	}
 	return r

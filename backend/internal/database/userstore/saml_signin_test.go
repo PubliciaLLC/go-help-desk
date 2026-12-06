@@ -47,7 +47,7 @@ func newSAMLEnv(t *testing.T) *samlEnv {
 	t.Cleanup(closeDB)
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	t.Cleanup(rollback)
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	au := auditstore.New(q)
 	e := &samlEnv{
 		ctx:   context.Background(),
@@ -65,7 +65,7 @@ func newCommittedSAMLEnv(t *testing.T) *samlEnv {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	t.Cleanup(closeDB)
 	q := dbgen.New(db.SQL)
-	store := userstore.NewWithDB(q, db.SQL)
+	store := userstore.NewWithDB(q, db.SQL).WithKey(testAtRestKey())
 	au := auditstore.New(q)
 	e := &samlEnv{
 		ctx:   context.Background(),

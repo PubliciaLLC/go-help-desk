@@ -1,37 +1,48 @@
 package auth_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
-// The Go fingerprint and the expression GetSession computes in SQL must agree
-// byte for byte, or a session minted from one would never match the other and
-// every TOTP session would be restricted at load.
-func TestTOTPFingerprint_MatchesSQL(t *testing.T) {
+// The fingerprint column is written in Go, from the plaintext, in the same
+// statement that seals the secret. Sessions compare it with the fingerprint
+// a "totp:" ProvedWith carries, so the two must agree byte for byte.
+func TestTOTPFingerprint_ColumnMatchesGo(t *testing.T) {
 	db, cleanup := testutil.NewIsolatedDB(t)
 	defer cleanup()
+	ctx := context.Background()
+	key, err := atrest.DeriveKey("fedcba9876543210fedcba9876543210-fingerprint-column")
+	require.NoError(t, err)
+	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(key)
 
 	secrets := []string{
 		"JBSWY3DPEHPK3PXP",
-		"",
 		"ünïcödé secret",
 		"a-much-longer-base32-looking-secret-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
 	}
 	for _, secret := range secrets {
 		t.Run(secret, func(t *testing.T) {
+			id := uuid.New()
+			now := time.Now()
+			require.NoError(t, store.Create(ctx, user.User{
+				ID: id, Email: id.String() + "@test.local", DisplayName: "f", Role: user.RoleUser, CreatedAt: now, UpdatedAt: now,
+			}))
+			require.NoError(t, store.SetMFA(ctx, id, secret, true))
 			var got string
-			err := db.SQL.QueryRow(
-				`SELECT left(encode(sha256(convert_to($1::text,'UTF8')),'hex'),16)`, secret,
-			).Scan(&got)
-			if err != nil {
-				t.Fatalf("sql fingerprint: %v", err)
-			}
-			if want := auth.TOTPFingerprint(secret); got != want {
-				t.Errorf("TOTPFingerprint(%q) = %q, SQL gives %q", secret, want, got)
-			}
+			require.NoError(t, db.SQL.QueryRow(`SELECT mfa_fp FROM users WHERE id = $1`, id).Scan(&got))
+			require.Equal(t, auth.TOTPFingerprint(secret), got)
 		})
 	}
 }

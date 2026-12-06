@@ -44,7 +44,7 @@ func TestResetFactors_ClearsEveryFactorAndNothingElse(t *testing.T) {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
-	users := userstore.New(q)
+	users := userstore.New(q).WithKey(testAtRestKey())
 	passkeys := webauthnstore.New(q)
 
 	email := "locked-out-" + uuid.NewString() + "@test.local"
@@ -110,7 +110,7 @@ func TestResetFactors_RevokesTheSessionsOpenedUnderTheOldFactor(t *testing.T) {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
-	users := userstore.New(q)
+	users := userstore.New(q).WithKey(testAtRestKey())
 
 	email := "stolen-cookie-" + uuid.NewString() + "@test.local"
 	u := user.User{
@@ -179,7 +179,7 @@ func TestResetFactors_WritesAnAuditEntryWithNoActorButNamingTheProcess(t *testin
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
-	users := userstore.New(q)
+	users := userstore.New(q).WithKey(testAtRestKey())
 	auStore := auditstore.New(q)
 
 	email := "audited-" + uuid.NewString() + "@test.local"

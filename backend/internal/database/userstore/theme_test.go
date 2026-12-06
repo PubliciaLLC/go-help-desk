@@ -21,7 +21,7 @@ func TestTheme_DefaultsToDevice(t *testing.T) {
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 
 	id := seedStaff(t, store)
 	got, err := store.GetByID(context.Background(), id)
@@ -36,7 +36,7 @@ func TestTheme_SetWritesOnlyTheTheme(t *testing.T) {
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	id := seedStaff(t, store)
@@ -60,7 +60,7 @@ func TestTheme_DatabaseRefusesAnUnknownValue(t *testing.T) {
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 
 	id := seedStaff(t, store)
 	require.Error(t, store.SetTheme(context.Background(), id, user.Theme("auto")))
@@ -73,7 +73,7 @@ func TestTheme_SetOnAMissingAccountIsNotFound(t *testing.T) {
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	id := seedStaff(t, store)
@@ -92,7 +92,7 @@ func TestTheme_AWholeRowUpdateLeavesItAlone(t *testing.T) {
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	id := seedStaff(t, store)

@@ -18,7 +18,7 @@ func TestEmailPreferences_DefaultToOn(t *testing.T) {
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 
 	id := seedStaff(t, store)
 	got, err := store.GetByID(context.Background(), id)
@@ -35,7 +35,7 @@ func TestEmailPreferences_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	id := seedStaff(t, store)
@@ -77,7 +77,7 @@ func TestEmailPreferences_AWholeRowUpdateLeavesThemAlone(t *testing.T) {
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	id := seedStaff(t, store)
@@ -102,7 +102,7 @@ func TestEmailPreferences_SLADefaultsToOnAndPatchesAlone(t *testing.T) {
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	id := seedStaff(t, store)
