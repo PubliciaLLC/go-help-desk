@@ -96,6 +96,11 @@ type fakeStore struct {
 
 	// deletedUsers are accounts UserExists reports gone.
 	deletedUsers map[uuid.UUID]bool
+
+	// ccLinks are the copy rows LinkedCCFor finds, by ticket and account.
+	ccLinks     map[ccLinkKey]ticket.LinkedCC
+	ccLinkCalls int
+	errLinkedCC error
 }
 
 func newFakeStore() *fakeStore {
@@ -103,10 +108,25 @@ func newFakeStore() *fakeStore {
 		tickets: make(map[uuid.UUID]ticket.Ticket),
 		replies: make(map[uuid.UUID][]ticket.Reply),
 		links:   make(map[uuid.UUID][]ticket.TicketLink),
+		ccLinks: make(map[ccLinkKey]ticket.LinkedCC),
 	}
 }
 
 func (f *fakeStore) seed(t ticket.Ticket) { f.tickets[t.ID] = t }
+
+// ccLinkKey names one account's copy row on one ticket.
+type ccLinkKey struct{ ticketID, userID uuid.UUID }
+
+// LinkedCCFor answers from ccLinks and counts the call, so a test can assert
+// that Access did not ask for a copy row it had no need of.
+func (f *fakeStore) LinkedCCFor(_ context.Context, ticketID, userID uuid.UUID) (ticket.LinkedCC, bool, error) {
+	f.ccLinkCalls++
+	if f.errLinkedCC != nil {
+		return ticket.LinkedCC{}, false, f.errLinkedCC
+	}
+	l, ok := f.ccLinks[ccLinkKey{ticketID, userID}]
+	return l, ok, nil
+}
 
 // ── SLA records (the re-match's four store methods) ──────────────────────────
 
