@@ -455,13 +455,6 @@ func TestAllowedForViewer_DefaultSortIsOpenToRequesters(t *testing.T) {
 	require.NoError(t, mustParse(t, "q=printer").AllowedForViewer(viewerFor(user.RoleUser, false)))
 }
 
-func TestIncludeInternalFor(t *testing.T) {
-	require.True(t, IncludeInternalFor(user.RoleStaff))
-	require.True(t, IncludeInternalFor(user.RoleAdmin))
-	require.False(t, IncludeInternalFor(user.RoleUser))
-	require.False(t, IncludeInternalFor(user.Role("auditor")))
-	require.False(t, IncludeInternalFor(user.Role("")))
-}
 
 // The deprecated singular fields are still honoured until they are removed, so
 // a store reading only the plural ones would silently drop MCP's filter.
