@@ -727,6 +727,10 @@ var (
 // read. It is answered as a wrong code and still spends an attempt.
 var ErrMFACodeUsed = errors.New("this code has already been used")
 
+// ErrMFANotEnabled: the account has no MFA, so there is no code to check. The
+// HTTP boundary answers it as a wrong code, as it always has.
+var ErrMFANotEnabled = errors.New("MFA is not enabled")
+
 // EnrollMFA generates a new TOTP secret for a user and stores it.
 //
 // allowReenroll must be true to re-enrol an account that already has MFA
@@ -906,7 +910,7 @@ func (s *Service) VerifyMFACodeSecret(ctx context.Context, userID uuid.UUID, cod
 		return "", err
 	}
 	if !u.MFAEnabled {
-		return "", fmt.Errorf("MFA is not enabled")
+		return "", ErrMFANotEnabled
 	}
 	step, ok := matchTOTPStep(code, u.MFASecret, s.now())
 	if !ok {

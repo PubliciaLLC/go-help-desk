@@ -2,7 +2,9 @@ package server_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -35,6 +37,21 @@ func mfaFailedAttempts(t *testing.T, h *harness, id uuid.UUID) int {
 	}
 	require.NoError(t, err)
 	return n
+}
+
+// mfaLastStepSet reports whether the account has a recorded TOTP step.
+func mfaLastStepSet(t *testing.T, h *harness, id uuid.UUID) bool {
+	t.Helper()
+	var step sql.NullInt64
+	var err error
+	const q = `SELECT totp_last_step FROM users WHERE id = $1`
+	if h.tx != nil {
+		err = h.tx.QueryRowContext(context.Background(), q, id).Scan(&step)
+	} else {
+		err = h.sqlDB.QueryRowContext(context.Background(), q, id).Scan(&step)
+	}
+	require.NoError(t, err)
+	return step.Valid
 }
 
 // The four states a code is verified in. Each returns a fresh session for the
@@ -141,6 +158,8 @@ func TestMFAVerify_AfterResetMFANewEnrolmentWorks(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
 	require.NoError(t, h.userSvc.ResetMFA(ctx, h.staffID, nil))
+	// The enrolment below would overwrite a stale step, so pin the reset itself.
+	require.False(t, mfaLastStepSet(t, h, h.staffID), "a reset forgets the last accepted step")
 	confirmed := enrolFirstFactor(t, h)
 	u, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
@@ -151,4 +170,30 @@ func TestMFAVerify_AfterResetMFANewEnrolmentWorks(t *testing.T) {
 	s2, _ := loginAs(t, h, "staff@test.local")
 	res, body = s2.send(t, http.MethodPost, verifyPath, map[string]any{"code": later})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+}
+
+// failAcceptTOTP wraps the real store and fails only the write that records a
+// right code's time step: a database outage at the point of acceptance.
+type failAcceptTOTP struct{ user.Store }
+
+func (failAcceptTOTP) AcceptTOTPStep(context.Context, uuid.UUID, string, int64) (bool, error) {
+	return false, errors.New("connection refused")
+}
+
+// A database error from the step write is a fault: 500 internal_error, logged,
+// and not answered as a wrong code. The cause stays out of the body.
+func TestMFAVerify_AStorageFaultIsA500NotAWrongCode(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	code := totpCodeFor(t, h, h.staffID)
+
+	s, _ := loginAs(t, h, "staff@test.local")
+	h.srv.SetUsersForTest(user.NewService(failAcceptTOTP{h.userStore}, auth.KeyCeiling))
+
+	res, body := s.send(t, http.MethodPost, verifyPath, map[string]any{"code": code})
+	require.Equal(t, http.StatusInternalServerError, res.StatusCode, "body: %s", body)
+	require.Contains(t, string(body), "internal_error")
+	require.NotContains(t, string(body), "invalid_mfa_code")
+	require.NotContains(t, string(body), "connection refused", "the cause is for the log")
 }

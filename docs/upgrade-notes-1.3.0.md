@@ -706,7 +706,7 @@ Every MCP route (`/mcp`, `/mcp/sse`, `/mcp/message` and anything else under `/mc
 
 ### A TOTP code is accepted once (S-21)
 
-A correct authenticator code is now accepted once per account. Migration 000078 adds `users.totp_last_step`, a nullable column with no default, so no rows are rewritten. It records the time step of the last code the account accepted. A code whose step is at or before that one is refused with `401 invalid_mfa_code` and the message "That code has already been used. Wait for your authenticator app to show a new code, then enter it." The refusal spends an attempt, as a wrong code does. The browser behaves as before; only the message differs.
+A correct authenticator code is now accepted once per account. Migration 000077 adds `users.totp_last_step`, a nullable column with no default, so no rows are rewritten. It records the time step of the last code the account accepted. A code whose step is at or before that one is refused with `401 invalid_mfa_code` and the message "That code has already been used. Wait for your authenticator app to show a new code, then enter it." The refusal spends an attempt, as a wrong code does. The browser behaves as before; only the message differs.
 
 What you will notice: a code used once cannot be used again within its 30-second window, so signing in on two browsers at the same moment, or confirming an enrolment and then signing in with the same code, asks for the next code. Reset MFA clears the recorded step. The down migration drops the column, after which a code accepted just before the rollback can be used once more inside its window.
 

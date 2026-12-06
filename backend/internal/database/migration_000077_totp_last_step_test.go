@@ -11,16 +11,16 @@ import (
 )
 
 const (
-	migration078Up   = "migrations/000078_totp_last_step.up.sql"
-	migration078Down = "migrations/000078_totp_last_step.down.sql"
+	migration077Up   = "migrations/000077_totp_last_step.up.sql"
+	migration077Down = "migrations/000077_totp_last_step.down.sql"
 )
 
-// Migration 000078 adds users.totp_last_step (S-21): a nullable bigint with no
+// Migration 000077 adds users.totp_last_step (S-21): a nullable bigint with no
 // default, so an existing account reads NULL (no code accepted yet). The down
 // migration removes it, and the up migration can run again after it.
 //
 // Run in a database of its own, in a transaction that is rolled back.
-func TestMigration078_TOTPLastStep(t *testing.T) {
+func TestMigration077_TOTPLastStep(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
@@ -52,12 +52,12 @@ func TestMigration078_TOTPLastStep(t *testing.T) {
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT totp_last_step FROM users WHERE id = $1`, userID).Scan(&step))
 	require.Nil(t, step, "a new account has no last step")
 
-	execMigrationFile(t, ctx, tx, migration078Down, nil)
+	execMigrationFile(t, ctx, tx, migration077Down, nil)
 	exists, _, _ = column()
 	require.False(t, exists, "the down migration removes the column")
 
-	execMigrationFile(t, ctx, tx, migration078Down, nil) // IF EXISTS: a repeat is harmless
-	execMigrationFile(t, ctx, tx, migration078Up, nil)
+	execMigrationFile(t, ctx, tx, migration077Down, nil) // IF EXISTS: a repeat is harmless
+	execMigrationFile(t, ctx, tx, migration077Up, nil)
 	exists, dataType, nullable = column()
 	require.True(t, exists, "the up migration adds the column again")
 	require.Equal(t, "bigint", dataType)
