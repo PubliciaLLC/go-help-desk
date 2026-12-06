@@ -40,6 +40,11 @@ type FirstAdmin struct {
 	//: the caller sets it when BASE_URL is one an assistant can be sent to.
 	// False leaves the switch off, which is also what no row means.
 	MCPConnections bool
+	// CCSwitches is whether a fresh install with email configured starts with
+	// copy recipients on: the ticket switch and the guest one (1.3.0). False
+	// writes neither, so both stay absent (off), because turning either on
+	// without email is refused.
+	CCSwitches bool
 }
 
 // Store is the setup store.
@@ -86,7 +91,7 @@ func (s *Store) Run(ctx context.Context, in FirstAdmin) error {
 		}
 
 		// The same encoding admin.Service.SetBool writes.
-		for key, v := range map[string]bool{
+		written := map[string]bool{
 			admin.KeyUpdateCheckEnabled: in.UpdateCheck,
 			// The 1.3.0 question was asked on this screen, so the post-upgrade
 			// wizard must not ask it again.
@@ -94,7 +99,12 @@ func (s *Store) Run(ctx context.Context, in FirstAdmin) error {
 			// On for a fresh install when BASE_URL allows it; an upgrade has no
 			// setup and no row, which reads as off.
 			admin.KeyMCPConnectionsEnabled: in.MCPConnections,
-		} {
+		}
+		if in.CCSwitches {
+			written[admin.KeyTicketCCEnabled] = true
+			written[admin.KeyGuestCCEnabled] = true
+		}
+		for key, v := range written {
 			if err := q.SetSetting(ctx, dbgen.SetSettingParams{Key: key, Value: []byte(strconv.FormatBool(v))}); err != nil {
 				return fmt.Errorf("writing setting %q: %w", key, err)
 			}

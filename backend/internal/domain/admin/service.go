@@ -351,6 +351,87 @@ func (s *Service) GuestAttachmentUploadsPerHour(ctx context.Context) int {
 	return v
 }
 
+// GuestCCEnabled reports whether guests may be copy recipients while guest
+// submission is off (1.3.0). Absent reads as off, so an upgrade changes nothing.
+func (s *Service) GuestCCEnabled(ctx context.Context) bool {
+	v, _ := s.GetBool(ctx, KeyGuestCCEnabled)
+	return v
+}
+
+// TicketCCEnabled is the master switch for copy recipients of every kind.
+// Absent reads as off.
+func (s *Service) TicketCCEnabled(ctx context.Context) bool {
+	v, _ := s.GetBool(ctx, KeyTicketCCEnabled)
+	return v
+}
+
+// GuestPosition is what a guest may do on the help desk, derived from the two
+// guest switches in one place. See PositionOf.
+func (s *Service) GuestPosition(ctx context.Context) GuestPosition {
+	return PositionOf(s.GuestSubmissionEnabled(ctx), s.GuestCCEnabled(ctx))
+}
+
+// GuestCCLinksAllowed reports whether a guest-held CC link may be used at all:
+// guest submission implies CC links, and so does copy recipients only.
+func (s *Service) GuestCCLinksAllowed(ctx context.Context) bool {
+	return s.GuestPosition(ctx) != GuestPositionOff
+}
+
+// TicketCCMaxPerTicket is the most CCs one ticket may hold, 1 to 25, 10 by
+// default. Unset, unreadable or out of range reads as the default.
+func (s *Service) TicketCCMaxPerTicket(ctx context.Context) int {
+	v, err := s.GetInt(ctx, KeyTicketCCMaxPerTicket)
+	if err != nil || !ValidTicketCCMaxPerTicket(v) {
+		return TicketCCMaxPerTicketDefault
+	}
+	return v
+}
+
+// TicketCCAddsPerHour is how many CCs one person may add in an hour, 1 to 50,
+// 10 by default, with the same fallback.
+func (s *Service) TicketCCAddsPerHour(ctx context.Context) int {
+	v, err := s.GetInt(ctx, KeyTicketCCAddsPerHour)
+	if err != nil || !ValidTicketCCAddsPerHour(v) {
+		return TicketCCAddsPerHourDefault
+	}
+	return v
+}
+
+// TicketCCNewPerAddressPerDay is how many times a requester may copy one new
+// address across the help desk in a day, 1 to 20, 3 by default, with the same
+// fallback.
+func (s *Service) TicketCCNewPerAddressPerDay(ctx context.Context) int {
+	v, err := s.GetInt(ctx, KeyTicketCCNewPerAddressPerDay)
+	if err != nil || !ValidTicketCCNewPerAddressPerDay(v) {
+		return TicketCCNewPerAddressPerDayDefault
+	}
+	return v
+}
+
+// GuestPosition is the one answer to "what may a guest do here" (1.3.0). Guest
+// submission implies CC links; copy recipients only is the position where guests
+// may be copied and use their links but may not file tickets.
+type GuestPosition string
+
+const (
+	GuestPositionOff        GuestPosition = "off"
+	GuestPositionCopyOnly   GuestPosition = "copy_recipients_only"
+	GuestPositionSubmission GuestPosition = "guest_submission"
+)
+
+// PositionOf derives the guest position from the two switches. It is the only
+// place that reads the pair: every caller asks for the position, not the switches.
+func PositionOf(submission, guestCC bool) GuestPosition {
+	switch {
+	case submission:
+		return GuestPositionSubmission
+	case guestCC:
+		return GuestPositionCopyOnly
+	default:
+		return GuestPositionOff
+	}
+}
+
 // TicketPrefix returns the configured tracking-number prefix, falling back to
 // the default when unset or invalid.
 func (s *Service) TicketPrefix(ctx context.Context) string {

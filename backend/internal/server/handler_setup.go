@@ -128,6 +128,9 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		CategoryName:   strings.TrimSpace(body.Category),
 		UpdateCheck:    body.UpdateCheck,
 		MCPConnections: usable,
+		// Copy recipients are on for a fresh install only where they can be
+		// mailed (1.3.0, N3).
+		CCSwitches: s.cfg.EmailEnabled(),
 	})
 	if errors.Is(err, setupstore.ErrAlreadyConfigured) {
 		Error(w, http.StatusConflict, "already_configured", "setup has already been completed")
