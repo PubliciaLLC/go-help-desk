@@ -56,9 +56,10 @@ var staffOnlyRoutes = []string{
 
 // copyReadRoutes are what a copy recipient may read on a ticket.
 var copyReadRoutes = map[string]bool{
-	"GET /api/v1/tickets/{id}":             true,
-	"GET /api/v1/tickets/{id}/replies":     true,
-	"GET /api/v1/tickets/{id}/attachments": true,
+	"GET /api/v1/tickets/{id}/":              true,
+	"GET /api/v1/tickets/{id}/replies":       true,
+	"GET /api/v1/tickets/{id}/attachments":   true,
+	"GET /api/v1/tickets/{id}/custom-fields": true,
 }
 
 // TestCCPersona_StaffIsAUserCC walks every route under /tickets/{id} as a staff
@@ -79,7 +80,13 @@ func TestCCPersona_StaffIsAUserCC(t *testing.T) {
 		path = pathParam.ReplaceAllString(path, uuid.NewString())
 		rest := strings.TrimPrefix(pattern, "/api/v1/tickets/{id}")
 		t.Run(route, func(t *testing.T) {
-			resp := h.do(t, method, path, nil)
+			// A PATCH with an empty body changes nothing, so it is sent a change a
+			// requester is not allowed to make.
+			var body any
+			if method == http.MethodPatch {
+				body = map[string]any{"priority": "high"}
+			}
+			resp := h.do(t, method, path, body)
 			switch {
 			case copyReadRoutes[route]:
 				require.Equal(t, http.StatusOK, resp.StatusCode, "a copy may read this")
@@ -138,10 +145,14 @@ func TestMCP_StaffCCCannotAssignOrSetStatusOrPostNote(t *testing.T) {
 	for _, tr := range mcpTransports {
 		t.Run(tr.name, func(t *testing.T) {
 			c := tr.open(t, h, h.apiKey)
+			// The read tools answer a copy as they answer a requester.
 			mcpJSON(t, c, "get_ticket", map[string]any{"id": id})
+			mcpRefused(t, c, "create_follow_up", map[string]any{"ticket_id": id})
 			mcpRefused(t, c, "assign_ticket", map[string]any{"ticket_id": id, "assignee_user_id": h.staffID.String()})
 			mcpRefused(t, c, "update_ticket_status", map[string]any{"ticket_id": id, "status_id": statusIDNamed(t, h, ticket.StatusNameResolved).String()})
 			mcpRefused(t, c, "add_reply", map[string]any{"ticket_id": id, "body": "a staff note", "internal": true})
+			_, isErr := mcpToolText(t, c.call(t, "list_attachments", map[string]any{"ticket_id": id}))
+			require.False(t, isErr, "a copy may list the attachments, as a requester may")
 		})
 	}
 }

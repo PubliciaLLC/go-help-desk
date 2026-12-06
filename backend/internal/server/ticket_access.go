@@ -8,7 +8,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 // ticketIDKey is the request-context key under which requireTicketAccess
@@ -75,17 +78,29 @@ func (s *Server) requireTicketAccess(next http.Handler) http.Handler {
 			return
 		}
 
-		ok, err := s.canViewTicket(r, t)
+		ctx := r.Context()
+		acc, err := s.tickets.Access(ctx, authmw.GetViewer(r), t)
 		if err != nil {
 			handleError(w, err)
 			return
 		}
-		if !ok {
+		if !acc.Open {
 			ticketNotFound(w, ticket.CanonicalIdentifier(raw))
 			return
 		}
+		if acc.Persona == capability.CC {
+			// A copy recipient reaches the ticket as a requester (P1): the viewer
+			// and the actor for the rest of the request say so, and every
+			// staff-only rule below reads them.
+			ctx = authmw.WithViewer(ctx, s.tickets.CopyViewer(ctx, authmw.GetViewer(r), acc))
+			if a := authmw.GetActor(r); a != nil {
+				asRequester := *a
+				asRequester.Role = user.RoleUser
+				ctx = authmw.WithActor(ctx, &asRequester)
+			}
+		}
 
-		ctx := context.WithValue(r.Context(), ticketIDKey{}, t.ID)
+		ctx = context.WithValue(ctx, ticketIDKey{}, t.ID)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, ticketKey{}, t)))
 	})
 }

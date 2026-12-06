@@ -97,6 +97,13 @@ func GetActor(r *http.Request) *Actor {
 	return v
 }
 
+// WithActor returns ctx carrying a as the request's actor. It is for a layer that
+// acts for the caller in a narrower role: a copy recipient's request is a user
+// role on the ticket, whatever the account's role (P1).
+func WithActor(ctx context.Context, a *Actor) context.Context {
+	return context.WithValue(ctx, actorKey, a)
+}
+
 func setActor(r *http.Request, a *Actor) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), actorKey, a))
 }

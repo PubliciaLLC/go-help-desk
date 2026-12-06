@@ -59,6 +59,44 @@ func (q *Queries) DeleteTicketCC(ctx context.Context, arg DeleteTicketCCParams) 
 	return result.RowsAffected()
 }
 
+const getLinkedTicketCC = `-- name: GetLinkedTicketCC :one
+SELECT c.id, c.added_by, c.can_reply, c.staff_grant
+FROM ticket_ccs c
+JOIN users u ON u.id = c.user_id
+WHERE c.ticket_id = $1
+  AND c.user_id = $2
+  AND u.deleted_at IS NULL
+  AND NOT u.disabled
+  AND NOT u.service_account
+`
+
+type GetLinkedTicketCCParams struct {
+	TicketID uuid.UUID     `json:"ticket_id"`
+	UserID   uuid.NullUUID `json:"user_id"`
+}
+
+type GetLinkedTicketCCRow struct {
+	ID         uuid.UUID `json:"id"`
+	AddedBy    string    `json:"added_by"`
+	CanReply   bool      `json:"can_reply"`
+	StaffGrant bool      `json:"staff_grant"`
+}
+
+// The copy row on a ticket that names an account, for Access. The account must
+// be live, enabled and not a service account: a deleted or disabled account's
+// row is inert and copies nobody (S16). No row is sql.ErrNoRows.
+func (q *Queries) GetLinkedTicketCC(ctx context.Context, arg GetLinkedTicketCCParams) (GetLinkedTicketCCRow, error) {
+	row := q.db.QueryRowContext(ctx, getLinkedTicketCC, arg.TicketID, arg.UserID)
+	var i GetLinkedTicketCCRow
+	err := row.Scan(
+		&i.ID,
+		&i.AddedBy,
+		&i.CanReply,
+		&i.StaffGrant,
+	)
+	return i, err
+}
+
 const insertTicketCC = `-- name: InsertTicketCC :execrows
 INSERT INTO ticket_ccs (id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())

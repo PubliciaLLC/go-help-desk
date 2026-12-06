@@ -515,6 +515,7 @@ func (n Snapshot) GuestSubmissionEnabled(ctx context.Context) bool {
 func (n Snapshot) GuestsShowTypes(ctx context.Context) bool { return n.bool(ctx, KeyGuestsShowTypes) }
 func (n Snapshot) GuestsShowItems(ctx context.Context) bool { return n.bool(ctx, KeyGuestsShowItems) }
 func (n Snapshot) UsersShowItems(ctx context.Context) bool  { return n.bool(ctx, KeyUsersShowItems) }
+func (n Snapshot) TicketCCEnabled(ctx context.Context) bool { return n.bool(ctx, KeyTicketCCEnabled) }
 
 // TicketScopeEnforced is Service.TicketScopeEnforced from the snapshot: no row
 // is off, and a stored value that does not parse is on.

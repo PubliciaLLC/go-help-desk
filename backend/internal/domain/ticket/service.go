@@ -70,6 +70,10 @@ type Service struct {
 	// Nil means no account address can be found.
 	userEmail func(context.Context, uuid.UUID) (string, error)
 
+	// copyLevels is the catalogue a copy recipient sees, read as a requester's
+	// (the copy is a requester on the ticket). Nil keeps the viewer's own levels.
+	copyLevels func(context.Context, catalogue.Who) catalogue.Levels
+
 	// copyValues carries a closed ticket's custom field values to its follow-up
 	// (#625 item 8). A function because this package does not import
 	// customfield; the server wires it. Nil copies nothing.
@@ -118,6 +122,13 @@ func (s *Service) ReplyRecipient(ctx context.Context, t Ticket, author Actor) st
 		}
 	}
 	return ""
+}
+
+// SetCopyLevels wires the catalogue a copy recipient sees: the requester's, not
+// the staff member's own. Called once at start-up, before the service takes
+// requests.
+func (s *Service) SetCopyLevels(levels func(context.Context, catalogue.Who) catalogue.Levels) {
+	s.copyLevels = levels
 }
 
 // SetClosedReopenPolicy wires the source of the closed_reopen_policy setting

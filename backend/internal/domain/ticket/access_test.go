@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
@@ -153,7 +154,8 @@ func TestAccess_NoCCQueryForReporterOrStaffInScope(t *testing.T) {
 		v    viewer.Viewer
 	}{
 		{"reporter", viewer.Viewer{Kind: viewer.Requester, UserID: f.reporter, TicketCCEnabled: true}},
-		{"staff in scope", viewer.Viewer{Kind: viewer.Staff, UserID: uuid.New(), Scope: viewer.Scope{Enforced: true}, TicketCCEnabled: true}},
+		{"staff in scope", viewer.Viewer{Kind: viewer.Staff, UserID: uuid.New(),
+			Scope: viewer.Scope{Enforced: true, Scopes: []viewer.ScopeRule{{CategoryID: f.t.CategoryID}}}, TicketCCEnabled: true}},
 		{"staff, scope not enforced", viewer.Viewer{Kind: viewer.Staff, UserID: uuid.New(), TicketCCEnabled: true}},
 		{"admin", viewer.Viewer{Kind: viewer.Admin, UserID: uuid.New(), TicketCCEnabled: true}},
 	}
@@ -197,4 +199,26 @@ func TestAsCopy_IsRequesterShaped(t *testing.T) {
 	require.Equal(t, v.Scopes, shaped.Scopes, "credential scopes are unchanged")
 	require.Equal(t, v.Via, shaped.Via)
 	require.Equal(t, v.Machine, shaped.Machine)
+}
+
+// TestCopyViewer_CarriesTheRequesterLevels: a copy sees the catalogue a
+// requester sees, not the staff member's own; any other persona keeps its own.
+func TestCopyViewer_CarriesTheRequesterLevels(t *testing.T) {
+	f := newAccessFixture(t)
+	f.h.svc.SetCopyLevels(func(_ context.Context, who catalogue.Who) catalogue.Levels {
+		require.Equal(t, catalogue.Requester, who)
+		return catalogue.Levels{Types: true}
+	})
+	staffLevels := catalogue.Levels{Types: true, Items: true}
+	v := outOfScope(f.copied)
+	v.Levels = staffLevels
+
+	cc, err := f.h.svc.Access(context.Background(), v, f.t)
+	require.NoError(t, err)
+	require.Equal(t, catalogue.Levels{Types: true}, f.h.svc.CopyViewer(context.Background(), v, cc).Levels)
+
+	own, err := f.h.svc.Access(context.Background(), viewer.Viewer{Kind: viewer.Admin, UserID: uuid.New()}, f.t)
+	require.NoError(t, err)
+	admin := viewer.Viewer{Kind: viewer.Admin, Levels: staffLevels}
+	require.Equal(t, staffLevels, f.h.svc.CopyViewer(context.Background(), admin, own).Levels)
 }

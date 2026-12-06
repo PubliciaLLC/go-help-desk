@@ -99,6 +99,10 @@ type Store interface {
 	//
 	// Only hashes cross this boundary. The raw token exists in one email.
 	CreateGuestToken(ctx context.Context, id, ticketID uuid.UUID, hash string, expiresAt time.Time) error
+	// LinkedCCFor is the copy row on a ticket that names the account userID, when
+	// there is one and the account is live, enabled and not a service account.
+	// Access reads it, and only after CanView has said no.
+	LinkedCCFor(ctx context.Context, ticketID, userID uuid.UUID) (LinkedCC, bool, error)
 	// TicketByGuestToken answers only the guest's own link: a CC's token is
 	// ErrGuestTokenNotFound here. WP-10 replaces it with the principal-aware lookup.
 	TicketByGuestToken(ctx context.Context, hash string) (Ticket, error)

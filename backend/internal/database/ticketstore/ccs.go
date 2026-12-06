@@ -138,6 +138,31 @@ func (s *Store) IsCCOptedOut(ctx context.Context, ticketID uuid.UUID, email stri
 	return out, nil
 }
 
+// LinkedCCFor is the copy row on a ticket that names the account userID, when
+// the account is live, enabled and not a service account. It reports false for
+// no such row, which is not an error.
+func (s *Store) LinkedCCFor(ctx context.Context, ticketID, userID uuid.UUID) (ticket.LinkedCC, bool, error) {
+	r, err := s.q.GetLinkedTicketCC(ctx, dbgen.GetLinkedTicketCCParams{
+		TicketID: ticketID,
+		UserID:   uuid.NullUUID{UUID: userID, Valid: true},
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return ticket.LinkedCC{}, false, nil
+	}
+	if err != nil {
+		return ticket.LinkedCC{}, false, fmt.Errorf("reading the linked ticket CC: %w", err)
+	}
+	return ticket.LinkedCC{
+		ID: r.ID,
+		Row: ticket.CCRow{
+			Linked:     true,
+			AddedBy:    ticket.CCAddedBy(r.AddedBy),
+			CanReply:   r.CanReply,
+			StaffGrant: r.StaffGrant,
+		},
+	}, true, nil
+}
+
 // CreateCCGuestToken stores the hash of a CC's own link. The raw token is
 // never stored, as for the guest's link.
 func (s *Store) CreateCCGuestToken(ctx context.Context, id, ticketID, ccID uuid.UUID, hash string, expiresAt time.Time) error {

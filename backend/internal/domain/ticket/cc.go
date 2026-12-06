@@ -61,6 +61,14 @@ type CCRow struct {
 	StaffGrant bool
 }
 
+// LinkedCC is the copy row on a ticket that names an account, with the facts
+// its tier is computed from. It is found only for a live, enabled account that
+// is not a service account (S16): a deleted or disabled account's row is inert.
+type LinkedCC struct {
+	ID  uuid.UUID
+	Row CCRow
+}
+
 // EffectiveCCAccess is the tier of a copy row for a viewer of the given kind.
 //
 // The base tier is CCReply when the row may reply, else CCRead. A staff grant

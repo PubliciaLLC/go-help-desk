@@ -86,6 +86,14 @@ type Scope struct {
 	Scopes   []ScopeRule // field name kept from ticket.StaffScope
 }
 
+// CCParty is set on the viewer of a request that reaches a ticket as a copy
+// recipient: RowID is the ticket_ccs row it reaches the ticket by. Access sets
+// it, and requireTicketAccess and MCP's resolve install the viewer with it, so
+// the viewer is a requester whatever role the account holds (P1).
+type CCParty struct {
+	RowID uuid.UUID
+}
+
 // Viewer is the caller of one request.
 type Viewer struct {
 	Kind          Kind
@@ -98,6 +106,11 @@ type Viewer struct {
 	CredentialID  uuid.UUID
 	Machine       bool // acting through a key, an OAuth client or a token, not a web session
 	Scopes        []string
+	// CC is set when the request reaches its ticket as a copy recipient.
+	CC *CCParty
+	// TicketCCEnabled is the ticket_cc_enabled switch as the viewer was built.
+	// A copy row reaches nothing while it is off.
+	TicketCCEnabled bool
 }
 
 // IsStaff reports whether the caller is staff or an administrator.

@@ -638,6 +638,11 @@ func New(
 	// because the server already holds both halves and every ticket route — REST
 	// and MCP, which shares this service — reaches the service through it.
 	tickets.SetClosedReopenPolicy(adminSvc.ClosedReopenPolicy)
+	// A copy recipient sees the catalogue a requester sees, whatever the account's
+	// role (P1): the levels for a copy are the requester's, read here.
+	tickets.SetCopyLevels(func(ctx context.Context, who catalogue.Who) catalogue.Levels {
+		return catalogue.VisibleLevels(ctx, adminSvc, who)
+	})
 	// Same reasoning: REST and MCP both ask the ticket service who a reply is
 	// mailed to (#442), and it needs the user lookup the server already holds.
 	// A follow-up carries its original's custom field values (#625 item 8). Run by

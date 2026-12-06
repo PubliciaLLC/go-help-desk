@@ -53,3 +53,16 @@ ON CONFLICT DO NOTHING;
 
 -- name: TicketCCOptedOut :one
 SELECT EXISTS (SELECT 1 FROM ticket_cc_optouts WHERE ticket_id = $1 AND email = $2);
+
+-- name: GetLinkedTicketCC :one
+-- The copy row on a ticket that names an account, for Access. The account must
+-- be live, enabled and not a service account: a deleted or disabled account's
+-- row is inert and copies nobody (S16). No row is sql.ErrNoRows.
+SELECT c.id, c.added_by, c.can_reply, c.staff_grant
+FROM ticket_ccs c
+JOIN users u ON u.id = c.user_id
+WHERE c.ticket_id = $1
+  AND c.user_id = $2
+  AND u.deleted_at IS NULL
+  AND NOT u.disabled
+  AND NOT u.service_account;

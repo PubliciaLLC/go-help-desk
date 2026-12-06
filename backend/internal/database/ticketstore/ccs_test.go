@@ -519,3 +519,58 @@ func TestGuestToken_TheGuestLookupRefusesACCToken(t *testing.T) {
 	_, err = ts.TicketByGuestToken(ctx, "guest")
 	require.NoError(t, err, "the guest's own link still resolves")
 }
+
+// TestLinkedCCFor_InertUnlessTheAccountIsLive: the copy row an account reaches a
+// ticket by is found only while the account is live, enabled and not a service
+// account (S16). A disabled, deleted or service account's row copies nobody.
+func TestLinkedCCFor_InertUnlessTheAccountIsLive(t *testing.T) {
+	cases := []struct {
+		name      string
+		mutate    string // SQL on the user row, "" for none
+		wantFound bool
+	}{
+		{name: "a live account is found", wantFound: true},
+		{name: "a disabled account is inert", mutate: `UPDATE users SET disabled = true WHERE id = $1`},
+		{name: "a deleted account is inert", mutate: `UPDATE users SET deleted_at = now() WHERE id = $1`},
+		{name: "a service account is inert", mutate: `UPDATE users SET service_account = true WHERE id = $1`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, closeDB := testutil.NewIsolatedDB(t)
+			t.Cleanup(closeDB)
+			ctx := context.Background()
+			ts, tk := newCCTicket(t, db.Queries)
+			acct := uuid.New()
+			_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, 'U', 'user')`,
+				acct, "cc-"+acct.String()+"@example.test")
+			require.NoError(t, err)
+			if tc.mutate != "" {
+				_, err := db.SQL.ExecContext(ctx, tc.mutate, acct)
+				require.NoError(t, err)
+			}
+			row := ccRow(tk.ID, "cc-"+acct.String()+"@example.test", ccFlags{canReply: true})
+			row.UserID = uuid.NullUUID{UUID: acct, Valid: true}
+			_, err = ts.InsertCC(ctx, row)
+			require.NoError(t, err)
+
+			got, found, err := ts.LinkedCCFor(ctx, tk.ID, acct)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantFound, found)
+			if tc.wantFound {
+				require.Equal(t, row.ID, got.ID)
+				require.True(t, got.Row.Linked)
+				require.True(t, got.Row.CanReply)
+				require.False(t, got.Row.StaffGrant)
+			}
+		})
+	}
+
+	t.Run("no row for the account is not an error", func(t *testing.T) {
+		db, closeDB := testutil.NewIsolatedDB(t)
+		t.Cleanup(closeDB)
+		ts, tk := newCCTicket(t, db.Queries)
+		_, found, err := ts.LinkedCCFor(context.Background(), tk.ID, uuid.New())
+		require.NoError(t, err)
+		require.False(t, found)
+	})
+}

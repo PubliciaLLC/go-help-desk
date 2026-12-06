@@ -323,29 +323,38 @@ func viewerOf(ctx context.Context) viewer.Viewer {
 // caller may not open are the same refusal (notFoundFor), or the tool would be
 // an oracle for which tracking numbers are real; the error returned is the
 // result to give the caller, or a fault for storeErr.
-func (s *Server) resolveTicket(ctx context.Context, v viewer.Viewer, op string, args map[string]any, arg string) (ticket.Ticket, *mcpgo.CallToolResult, error) {
+//
+// The viewer returned is the one the ticket is reached by: a staff member copied
+// on the ticket out of their scope comes back as a requester, with the copy row
+// attached (P1). Every tool reads that viewer after the lookup, not the caller's.
+func (s *Server) resolveTicket(ctx context.Context, v viewer.Viewer, op string, args map[string]any, arg string) (ticket.Ticket, viewer.Viewer, *mcpgo.CallToolResult, error) {
 	raw := str(args, arg)
 	if strings.TrimSpace(raw) == "" {
 		res, rerr := errResult(arg + " is required")
-		return ticket.Ticket{}, res, rerr
+		return ticket.Ticket{}, v, res, rerr
 	}
 	// Echoed in "not found: ticket ...", which is plain server text, so what is
 	// echoed is bounded: no tracking number or UUID is longer.
 	if len(strings.TrimSpace(raw)) > maxIdentifier {
 		res, rerr := errResult("invalid " + arg)
-		return ticket.Ticket{}, res, rerr
+		return ticket.Ticket{}, v, res, rerr
 	}
 	ident := ticket.CanonicalIdentifier(raw)
 	t, err := s.tickets.ByIdentifier(ctx, ident)
 	if err != nil {
 		res, rerr := ticketLookupErr(ctx, op, ident, err)
-		return ticket.Ticket{}, res, rerr
+		return ticket.Ticket{}, v, res, rerr
 	}
-	if !ticket.CanView(t, v) {
+	acc, err := s.tickets.Access(ctx, v, t)
+	if err != nil {
+		res, rerr := storeErr(ctx, op, err)
+		return ticket.Ticket{}, v, res, rerr
+	}
+	if !acc.Open {
 		res, rerr := errResult(notFoundFor(ident))
-		return ticket.Ticket{}, res, rerr
+		return ticket.Ticket{}, v, res, rerr
 	}
-	return t, nil, nil
+	return t, s.tickets.CopyViewer(ctx, v, acc), nil, nil
 }
 
 // maxIdentifier is the longest ticket identifier a tool takes (a UUID is 36,
@@ -950,7 +959,7 @@ func (s *Server) handleGetTicket(ctx context.Context, req mcpgo.CallToolRequest)
 		return errResult(err.Error())
 	}
 	v := viewerOf(ctx)
-	t, refused, err := s.resolveTicket(ctx, v, "get ticket", args, "id")
+	t, v, refused, err := s.resolveTicket(ctx, v, "get ticket", args, "id")
 	if refused != nil || err != nil {
 		return refused, err
 	}
@@ -995,9 +1004,12 @@ func (s *Server) handleListAttachments(ctx context.Context, req mcpgo.CallToolRe
 	if err := capability.Require(v, capability.TicketAttachmentsRead); err != nil {
 		return storeErr(ctx, "list attachments", err)
 	}
-	t, refused, err := s.resolveTicket(ctx, v, "list attachments", req.GetArguments(), "ticket_id")
+	t, v, refused, err := s.resolveTicket(ctx, v, "list attachments", req.GetArguments(), "ticket_id")
 	if refused != nil || err != nil {
 		return refused, err
+	}
+	if err := capability.Require(v, capability.TicketAttachmentsRead); err != nil {
+		return storeErr(ctx, "list attachments", err)
 	}
 	atts, err := s.tickets.ListAttachments(ctx, t.ID)
 	if err != nil {
@@ -1275,7 +1287,7 @@ func (s *Server) handleAddReply(ctx context.Context, req mcpgo.CallToolRequest) 
 		return errResult(err.Error())
 	}
 	v := viewerOf(ctx)
-	t, refused, err := s.resolveTicket(ctx, v, "add reply", args, "ticket_id")
+	t, v, refused, err := s.resolveTicket(ctx, v, "add reply", args, "ticket_id")
 	if refused != nil || err != nil {
 		return refused, err
 	}
@@ -1521,14 +1533,21 @@ func (s *Server) handleAssignTicket(ctx context.Context, req mcpgo.CallToolReque
 	if err := capability.Require(v, capability.TicketAssign); err != nil {
 		return storeErr(ctx, "assign ticket", err)
 	}
-	actor, ok := ticket.ActorOf(v)
-	if !ok {
+	if _, ok := ticket.ActorOf(v); !ok {
 		return errResult(noUserIdentityMessage)
 	}
 	args := req.GetArguments()
-	existing, refused, err := s.resolveTicket(ctx, v, "assign ticket", args, "ticket_id")
+	existing, v, refused, err := s.resolveTicket(ctx, v, "assign ticket", args, "ticket_id")
 	if refused != nil || err != nil {
 		return refused, err
+	}
+	// The table again, as the viewer the ticket is reached by: a copy is a requester.
+	if err := capability.Require(v, capability.TicketAssign); err != nil {
+		return storeErr(ctx, "assign ticket", err)
+	}
+	actor, ok := ticket.ActorOf(v)
+	if !ok {
+		return errResult(noUserIdentityMessage)
 	}
 	tid := existing.ID
 
@@ -1586,8 +1605,7 @@ func (s *Server) handleUpdateTicketStatus(ctx context.Context, req mcpgo.CallToo
 	if err := capability.Require(v, capability.TicketStatus); err != nil {
 		return storeErr(ctx, "update ticket status", err)
 	}
-	actor, ok := ticket.ActorOf(v)
-	if !ok {
+	if _, ok := ticket.ActorOf(v); !ok {
 		return errResult(noUserIdentityMessage)
 	}
 	args := req.GetArguments()
@@ -1595,9 +1613,16 @@ func (s *Server) handleUpdateTicketStatus(ctx context.Context, req mcpgo.CallToo
 	if err != nil {
 		return errResult("invalid status_id")
 	}
-	existing, refused, err := s.resolveTicket(ctx, v, "update ticket status", args, "ticket_id")
+	existing, v, refused, err := s.resolveTicket(ctx, v, "update ticket status", args, "ticket_id")
 	if refused != nil || err != nil {
 		return refused, err
+	}
+	if err := capability.Require(v, capability.TicketStatus); err != nil {
+		return storeErr(ctx, "update ticket status", err)
+	}
+	actor, ok := ticket.ActorOf(v)
+	if !ok {
+		return errResult(noUserIdentityMessage)
 	}
 
 	// UpdateStatus enforces which transitions the role may make; passing the
@@ -1618,7 +1643,7 @@ func (s *Server) handleCreateFollowUp(ctx context.Context, req mcpgo.CallToolReq
 		return errResult(noActorMessage)
 	}
 	v := viewerOf(ctx)
-	orig, refused, err := s.resolveTicket(ctx, v, "create follow-up", req.GetArguments(), "ticket_id")
+	orig, v, refused, err := s.resolveTicket(ctx, v, "create follow-up", req.GetArguments(), "ticket_id")
 	if refused != nil || err != nil {
 		return refused, err
 	}

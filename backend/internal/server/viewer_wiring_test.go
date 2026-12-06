@@ -54,6 +54,10 @@ var (
 		filepath.FromSlash("../middleware/viewer.go"):    "BuildViewer, the request's builder, and WithViewer itself",
 		filepath.FromSlash("../middleware/guestauth.go"): "GuestAuth",
 		filepath.FromSlash("../mcp/server.go"):           "requestActor: the request's viewer onto the context the tools read, door set to mcp",
+		// A copy recipient reaches the ticket as a requester (P1): the gate
+		// replaces the viewer for the rest of the request, from Access. Nothing
+		// else in the server does.
+		filepath.FromSlash("../server/ticket_access.go"): "requireTicketAccess: a copy's viewer, from ticket.Service.CopyViewer",
 	}
 )
 

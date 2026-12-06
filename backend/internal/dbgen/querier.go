@@ -707,6 +707,10 @@ type Querier interface {
 	// transaction that holds the ticket's row lock, when a ticket with no current
 	// record gets one back, so the new clock resumes where the last one ran.
 	GetLatestSupersededSLARecord(ctx context.Context, ticketID uuid.UUID) (SlaRecord, error)
+	// The copy row on a ticket that names an account, for Access. The account must
+	// be live, enabled and not a service account: a deleted or disabled account's
+	// row is inert and copies nobody (S16). No row is sql.ErrNoRows.
+	GetLinkedTicketCC(ctx context.Context, arg GetLinkedTicketCCParams) (GetLinkedTicketCCRow, error)
 	GetMFALock(ctx context.Context, id uuid.UUID) (GetMFALockRow, error)
 	// The client as it is while its delete is written, for the audit entry that
 	// says what was removed. FOR UPDATE so a concurrent delete waits, and the entry
