@@ -269,13 +269,20 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A right code whose time step was already accepted (S-21) is refused with
+	// the same status and code as a wrong one: the code stays invalid_mfa_code,
+	// because a 401 on a held session sends the browser to sign-in
+	// (REFUSED_PROOF in the client). Only the message says why. The refusal
+	// spent the attempt. A right code clears the count inside
+	// VerifyMFACodeSecret, in the statement that records its step.
 	secret, err := s.users.VerifyMFACodeSecret(r.Context(), a.UserID, body.Code)
-	if err != nil {
-		Error(w, http.StatusUnauthorized, "invalid_mfa_code", "invalid TOTP code")
+	if errors.Is(err, user.ErrMFACodeUsed) {
+		Error(w, http.StatusUnauthorized, "invalid_mfa_code",
+			"That code has already been used. Wait for your authenticator app to show a new code, then enter it.")
 		return
 	}
-	if err := s.users.ClearMFAFailures(r.Context(), a.UserID); err != nil {
-		handleError(w, err)
+	if err != nil {
+		Error(w, http.StatusUnauthorized, "invalid_mfa_code", "invalid TOTP code")
 		return
 	}
 	// Read from the session the sign-in created: whether this sign-in must end

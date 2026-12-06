@@ -136,8 +136,7 @@ func TestMFA_ProvingTheFactorAllowsRotation(t *testing.T) {
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, false))
 
 	s := staffPasswordLogin(t, h)
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
+	code := freshTOTPCode(t, s.h, secret)
 	res, body := s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 

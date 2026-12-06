@@ -27,8 +27,7 @@ func TestStaleProof_HalfSignedInSessionCannotReplaceAfterOwnerReplaces(t *testin
 
 	att, got := loginAs(t, h, "staff@test.local")
 	require.True(t, got.MFANeeded, "the attacker's sign-in owes a second step")
-	code, err := totp.GenerateCode(old, time.Now())
-	require.NoError(t, err)
+	code := freshTOTPCode(t, att.h, old)
 	res, body := att.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 	require.NotEqual(t, http.StatusOK, ticketsStatus(t, att), "precondition: the session still owes a passkey")
@@ -43,7 +42,7 @@ func TestStaleProof_HalfSignedInSessionCannotReplaceAfterOwnerReplaces(t *testin
 
 	res, body = att.send(t, http.MethodPost, "/api/v1/me/mfa/enroll", nil)
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "a stale proof staged an enrolment: %s", body)
-	code, err = totp.GenerateCode(fresh, time.Now())
+	code, err := totp.GenerateCode(fresh, time.Now())
 	require.NoError(t, err)
 	res, body = att.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm", map[string]any{"code": code})
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "a stale proof wrote the factor: %s", body)

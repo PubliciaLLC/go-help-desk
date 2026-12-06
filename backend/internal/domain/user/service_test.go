@@ -37,6 +37,9 @@ type lifecycleCall struct {
 type fakeUserStore struct {
 	mfaFailures map[uuid.UUID]int
 	mfaLocks    map[uuid.UUID]*time.Time
+	// lastStep is the TOTP step each account last accepted (S-21), nil for
+	// none: the users.totp_last_step column.
+	lastStep map[uuid.UUID]*int64
 	// passkeys is how many each user holds; the fake has no passkey table, and
 	// the only question asked of it is whether ClearFactors took them.
 	passkeys map[uuid.UUID]int
@@ -91,6 +94,7 @@ func newFakeUserStore() *fakeUserStore {
 		bySAML:      make(map[string]user.User),
 		byOIDC:      make(map[string]user.User),
 		mfaFailures: make(map[uuid.UUID]int),
+		lastStep:    make(map[uuid.UUID]*int64),
 		mfaLocks:    make(map[uuid.UUID]*time.Time),
 		passkeys:    make(map[uuid.UUID]int),
 	}
@@ -393,10 +397,31 @@ func (f *fakeUserStore) SetMFA(_ context.Context, id uuid.UUID, secret string, e
 	u.MFASecret, u.MFAEnabled = secret, enabled
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
+	delete(f.lastStep, id)
 	return nil
 }
 
-func (f *fakeUserStore) SetSessionMFA(_ context.Context, id uuid.UUID, secret string, epoch int64, replace bool, _ string, _ user.FactorChangeEnds) (bool, user.FactorChangeResult, error) {
+// AcceptTOTPStep has the query's conditions: the account is enabled and still
+// holds secret, and step is after the last one recorded. It clears the
+// attempt count as the query does.
+func (f *fakeUserStore) AcceptTOTPStep(_ context.Context, id uuid.UUID, secret string, step int64) (bool, error) {
+	u, ok := f.byID[id]
+	if !ok {
+		return false, errFakeNotFound
+	}
+	if !u.MFAEnabled || u.MFASecret != secret {
+		return false, nil
+	}
+	if last := f.lastStep[id]; last != nil && *last >= step {
+		return false, nil
+	}
+	f.lastStep[id] = &step
+	delete(f.mfaFailures, id)
+	delete(f.mfaLocks, id)
+	return true, nil
+}
+
+func (f *fakeUserStore) SetSessionMFA(_ context.Context, id uuid.UUID, secret string, step int64, epoch int64, replace bool, _ string, _ user.FactorChangeEnds) (bool, user.FactorChangeResult, error) {
 	u, ok := f.byID[id]
 	if !ok {
 		return false, user.FactorChangeResult{}, errFakeNotFound
@@ -410,6 +435,7 @@ func (f *fakeUserStore) SetSessionMFA(_ context.Context, id uuid.UUID, secret st
 	u.MFASecret, u.MFAEnabled = secret, true
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
+	f.lastStep[id] = &step
 	return true, user.FactorChangeResult{Epoch: epoch}, nil
 }
 
@@ -550,6 +576,7 @@ func (f *fakeUserStore) ClearFactors(_ context.Context, id uuid.UUID, actorID *u
 	}
 	u.MFAEnabled = false
 	u.MFASecret = ""
+	delete(f.lastStep, id)
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
 	n := f.passkeys[id]
@@ -588,6 +615,7 @@ func (f *fakeUserStore) ClearMFA(_ context.Context, id uuid.UUID) error {
 	}
 	u.MFAEnabled = false
 	u.MFASecret = ""
+	delete(f.lastStep, id)
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
 	return nil

@@ -14,6 +14,16 @@ import (
 )
 
 type Querier interface {
+	// Accepts a TOTP code (S-21): records the step it matched as the last one and
+	// clears the attempt count (NIST SP 800-63B, as ClearMFAFailures), in one
+	// statement, and only while (a) the account still holds the secret the code
+	// was checked against, enabled, and (b) the step is after the last accepted
+	// one. Zero rows: the code was used already, or an MFA reset or rotation
+	// landed after the row was read. Two requests with one code both claim an
+	// attempt, both validate, and both reach this UPDATE: the second waits on the
+	// first's row lock and, under READ COMMITTED, re-evaluates this WHERE against
+	// the committed row, so exactly one matches.
+	AcceptTOTPStep(ctx context.Context, arg AcceptTOTPStepParams) (int64, error)
 	AddGroupMember(ctx context.Context, arg AddGroupMemberParams) error
 	AddGroupScope(ctx context.Context, arg AddGroupScopeParams) error
 	// Rows affected is 1 for a new follower and 0 for one already following, which
@@ -1592,7 +1602,8 @@ type Querier interface {
 	// only the last held the account. Under READ COMMITTED a second UPDATE waits
 	// on the first's row lock and re-evaluates this WHERE against the committed
 	// row, so exactly one confirm matches. Zero rows means somebody else enrolled
-	// first. Rotation of an existing secret uses SetUserMFA.
+	// first. Rotation of an existing secret uses SetUserMFA. The step is the one
+	// the confirming code matched (S-21).
 	SetFirstUserMFA(ctx context.Context, arg SetFirstUserMFAParams) (int64, error)
 	// Replaces the client's secret hash (#622). The caller holds the row's lock
 	// (GetOAuthClientForUpdate), so the entry it writes describes this write.
@@ -1687,9 +1698,10 @@ type Querier interface {
 	// from an earlier read, and must not be the way a choice made a moment ago is
 	// put back. updated_at is left alone; the account itself did not change.
 	SetUserEmailPreferences(ctx context.Context, arg SetUserEmailPreferencesParams) error
-	// Writes only the TOTP secret and whether it is enabled. Same reason: the
-	// enrolment confirmation read the whole row, checked a code, and wrote every
-	// column back over whatever had happened in between.
+	// Writes only the TOTP secret, whether it is enabled, and the step the code
+	// that confirmed it matched (S-21). Same reason: the enrolment confirmation
+	// read the whole row, checked a code, and wrote every column back over
+	// whatever had happened in between.
 	SetUserMFA(ctx context.Context, arg SetUserMFAParams) error
 	// Writes only the password hash.
 	//

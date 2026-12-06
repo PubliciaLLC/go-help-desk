@@ -2263,6 +2263,35 @@ func enrollMFA(t *testing.T, ctx context.Context, userSvc *user.Service, id uuid
 	require.NoError(t, userSvc.ConfirmMFAEnrollment(ctx, id, code))
 }
 
+// freshTOTPCode returns a code for secret that the account has not used yet
+// (S-21): the current step, unless the account last accepted that step or a
+// later one, in which case the next step. A test that needs a third code in
+// one window fails here instead of being given one: restructure the test.
+func freshTOTPCode(t *testing.T, h *harness, secret string) string {
+	t.Helper()
+	var last sql.NullInt64
+	var err error
+	if h.tx != nil {
+		err = h.tx.QueryRowContext(context.Background(),
+			`SELECT totp_last_step FROM users WHERE mfa_secret = $1 AND deleted_at IS NULL LIMIT 1`, secret).Scan(&last)
+	} else {
+		err = h.sqlDB.QueryRowContext(context.Background(),
+			`SELECT totp_last_step FROM users WHERE mfa_secret = $1 AND deleted_at IS NULL LIMIT 1`, secret).Scan(&last)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("reading the last TOTP step: %v", err)
+	}
+	now := time.Now().Unix() / 30
+	step := now
+	if last.Valid && last.Int64 >= now {
+		step = last.Int64 + 1
+	}
+	require.LessOrEqual(t, step, now+1, "a third code in one window: the test must be restructured")
+	code, err := totp.GenerateCode(secret, time.Unix(step*30, 0))
+	require.NoError(t, err)
+	return code
+}
+
 // ── MFA Enable vs Require ─────────────────────────────────────────────────────
 
 // World B: the setting being off does not excuse a holder. The account holds a

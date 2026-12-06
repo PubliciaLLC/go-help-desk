@@ -896,8 +896,9 @@ paths:
         '401':
           description: >-
             Either no session (unauthorized, from the auth middleware)
-            or a code that does not match (invalid_mfa_code, application/json,
-            from the handler).
+            or a code that does not match, or one whose time step an accepted code
+            for this account already used (invalid_mfa_code in both cases; the message
+            differs). Either spends an attempt (application/json, from the handler).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -4398,6 +4399,8 @@ paths:
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
         again, gives it a new one.
+        The step of the confirming code is recorded, so the same code is then refused by
+        POST /auth/local/mfa/verify.
       tags: ['Account']
       x-ghd-handler: handleMFAEnrollConfirm
       security:

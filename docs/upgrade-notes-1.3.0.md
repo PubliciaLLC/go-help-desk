@@ -704,6 +704,12 @@ Every MCP route (`/mcp`, `/mcp/sse`, `/mcp/message` and anything else under `/mc
 - **Backup implications**: If the server generates its JWT signing key (`JWT_SECRET` unset, shorter than 32 bytes, or an example value), the key is stored in the database, so every backup contains it: protect backups accordingly. Restoring a backup onto another instance carries the key with it (tokens remain valid there).
 - **Rotation**: To rotate the key, delete the row from `instance_secrets` and restart. All OAuth tokens issued with the old key become invalid.
 
+### A TOTP code is accepted once (S-21)
+
+A correct authenticator code is now accepted once per account. Migration 000078 adds `users.totp_last_step`, a nullable column with no default, so no rows are rewritten. It records the time step of the last code the account accepted. A code whose step is at or before that one is refused with `401 invalid_mfa_code` and the message "That code has already been used. Wait for your authenticator app to show a new code, then enter it." The refusal spends an attempt, as a wrong code does. The browser behaves as before; only the message differs.
+
+What you will notice: a code used once cannot be used again within its 30-second window, so signing in on two browsers at the same moment, or confirming an enrolment and then signing in with the same code, asks for the next code. Reset MFA clears the recorded step. The down migration drops the column, after which a code accepted just before the rollback can be used once more inside its window.
+
 ## New features
 
 ### Staff and Administrators Can File a Ticket for a Requester (#444)

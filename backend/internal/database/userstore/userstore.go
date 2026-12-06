@@ -312,6 +312,18 @@ func (s *Store) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
 	return s.q.ClearMFAFailures(ctx, id)
 }
 
+// AcceptTOTPStep records step as the account's last accepted TOTP step and
+// clears the attempt count, in one statement (S-21). It reports whether it
+// did: false when the step is not after the last one, or the secret is no
+// longer the account's.
+func (s *Store) AcceptTOTPStep(ctx context.Context, id uuid.UUID, secret string, step int64) (bool, error) {
+	n, err := s.q.AcceptTOTPStep(ctx, dbgen.AcceptTOTPStepParams{ID: id, Secret: secret, Step: step})
+	if err != nil {
+		return false, fmt.Errorf("accepting TOTP step: %w", err)
+	}
+	return n == 1, nil
+}
+
 func (s *Store) GetMFALock(ctx context.Context, id uuid.UUID) (int, *time.Time, error) {
 	row, err := s.q.GetMFALock(ctx, id)
 	if err != nil {
@@ -742,7 +754,7 @@ func (s *Store) FactorHoldersByRole(ctx context.Context) (map[user.Role]int, err
 }
 
 func (s *Store) SetMFA(ctx context.Context, id uuid.UUID, secret string, enabled bool) error {
-	if err := s.q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: secret, MfaEnabled: enabled}); err != nil {
+	if err := s.q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: secret, MfaEnabled: enabled, TotpLastStep: sql.NullInt64{}}); err != nil {
 		return fmt.Errorf("setting MFA: %w", inertViolation(err))
 	}
 	return nil
