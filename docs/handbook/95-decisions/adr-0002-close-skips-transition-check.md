@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/service.go
@@ -25,7 +25,7 @@ aliases: [ADR-0002, Close skips transition check]
 
 Ticket status changes are checked by `CanTransitionStatus`. It refuses any status change by a requester, and it refuses setting Closed unless the actor is an administrator. (src: backend/internal/domain/ticket/ticket.go#CanTransitionStatus)
 
-`Service.Close` closes a ticket. It is called by the administrator's close route, and the auto-close sweep does not call it: the sweep goes through `Service.AutoClose`, which calls the unexported `close`. Both `Close` and `close` close a ticket from any status and do not consult the transition rule. `close` returns without error and changes nothing for a ticket that is already Closed, and for one that fails the caller's eligibility test (the auto-close sweep's test). (src: backend/internal/domain/ticket/service.go#Service.Close) (src: backend/internal/domain/ticket/service.go#Service.close)
+`Service.Close` closes a ticket. It is called by the administrator's close route, and the auto-close sweep does not call it: the sweep goes through `Service.AutoClose`, which calls the unexported `close` with `SystemActor` and a re-check predicate that re-reads the row under its lock. Both `Close` and `close` close a ticket from any status and do not consult the transition rule. `close` returns without error and changes nothing for a ticket that is already Closed, and for one that fails the caller's eligibility test (the auto-close sweep's test). (src: backend/internal/domain/ticket/service.go#Service.Close) (src: backend/internal/domain/ticket/service.go#Service.close)
 
 The code comment says the reason is that "the auto-close scheduler has no actor, and the authorisation decision belongs to the caller". That reason is weaker than it reads, see Consequences.
 
@@ -40,7 +40,7 @@ The code comment says the reason is that "the auto-close scheduler has no actor,
 - The reason in the comment does not hold as written. `ticket.SystemActor` carries the administrator role (`Role: user.RoleAdmin`), so `CanTransitionStatus` would allow the sweep's close. The sweep is not refused by the rule; it is simply not asked. The real argument is that the caller decides, which the comment also says.
 - A new caller that forgets the capability check bypasses the administrator rule. No domain test would catch that.
 
-> [!question] Two things disagree with the code. (1) The comment on `Service.Close` says it is "Used by the auto-close scheduler"; the scheduler calls `AutoClose`, not `Close`. (2) The comment says the sweep "has no actor", but `SystemActor` is an administrator, so the stated reason does not block calling the rule. The decision stands on "the caller decides", which is what the tests pin. This ADR does not decide whether either comment changes.
+> [!question] The comment on `Service.Close` says the scheduler "has no actor", but `SystemActor` is an administrator (`Role: user.RoleAdmin`), so the stated reason does not block calling the rule. The decision stands on "the caller decides", which is what the tests pin. This ADR does not decide whether the comment changes. (The comment at the pinned sha said `Close` was "used by the auto-close scheduler"; at 886631b1 it says the scheduler calls `AutoClose` instead, so that part is resolved.)
 
 ## Code that enforces it
 
