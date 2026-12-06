@@ -249,6 +249,31 @@ func TestCCStore_ListDeleteAndOptOut(t *testing.T) {
 	require.True(t, out)
 }
 
+// A staff add clears an opt-out, and says whether there was one to clear. The
+// answer is what the audit trail of the add reads, so a second clear is false.
+func TestCCStore_ClearOptOutReportsWhatWasThere(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	t.Cleanup(closeDB)
+	ctx := context.Background()
+	ts, tk := newCCTicket(t, db.Queries)
+	const email = "back@example.test"
+
+	cleared, err := ts.ClearCCOptOut(ctx, tk.ID, email)
+	require.NoError(t, err)
+	require.False(t, cleared, "no opt-out to clear")
+
+	require.NoError(t, ts.AddCCOptOut(ctx, tk.ID, email))
+	cleared, err = ts.ClearCCOptOut(ctx, tk.ID, email)
+	require.NoError(t, err)
+	require.True(t, cleared)
+	out, err := ts.IsCCOptedOut(ctx, tk.ID, email)
+	require.NoError(t, err)
+	require.False(t, out, "the opt-out is gone")
+	cleared, err = ts.ClearCCOptOut(ctx, tk.ID, email)
+	require.NoError(t, err)
+	require.False(t, cleared, "clearing twice finds nothing")
+}
+
 // A CC's link is a guest token with cc_id set. Rotation is per principal.
 
 func TestGuestToken_RotatingTheGuestsLinkLeavesCCLinks(t *testing.T) {
