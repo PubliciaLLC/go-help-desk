@@ -900,7 +900,7 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '403':
           description: >-
-            session_required for a machine credential (from the handler), or
+            session_required for a machine credential (from the middleware), or
             passkey_required for a restricted session in a passkey-required role
             whose account holds a passkey (the code is not checked).
           content:
@@ -5030,8 +5030,9 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            session_required (an API key or OAuth client), or mfa_cleanup_required (the apps box sent by a
-            restricted caller). Nothing ends.
+            session_required (an API key or OAuth client), mfa_required or password_change_required (a session
+            that has not finished signing in), or mfa_cleanup_required (the apps box sent by a restricted caller).
+            Nothing ends.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -17129,7 +17130,7 @@ components:
         operation marked x-ghd-step-up, when the session's last proof of identity
         is more than 15 minutes old), `mfa_cleanup_required` (a restricted
         session: the account's second factor changed after this session proved
-        one, so the session may reach only GET /me, GET /me/connections, the
+        one, so the session may reach only GET /me, the
         end-unverified route, sign-out and the three verify routes under
         /auth/local; the answer is given before the role and second-factor
         checks). Every route may also answer

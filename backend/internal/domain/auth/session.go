@@ -34,8 +34,10 @@ type SessionData struct {
 	// a factor here (FactorVerified) but does not pass MFA (#616c).
 	//
 	// Set only when a sign-in creates the session, from the role's policy at
-	// that moment; nothing sets it on a session that already exists, so a
-	// policy change applies at the next sign-in and revokes nobody. A session
+	// that moment, or by OwingEnrolment and OwingPasskeyAfterCode on a session
+	// that already exists (the caller's own factor change or code leaves it
+	// owing a key). A policy change alone applies at the next sign-in and
+	// revokes nobody. A session
 	// saved before this field existed decodes it false. Carried through every
 	// rewrite of a pending session (TOTP verify, TOTP enrolment, a password
 	// change) and cleared only when a passkey sets MFAPassed.
@@ -156,7 +158,9 @@ type SessionData struct {
 	// where the session is born (PendingDeadline), and nothing downstream has to
 	// know which kind of pending session it is looking at.
 	//
-	// Not refreshed on later saves. Zero when MFAPassed is true or the session
+	// Not refreshed on later saves, except that OwingEnrolment and
+	// OwingPasskeyAfterCode set it afresh when they leave a session owing a
+	// passkey. Zero when MFAPassed is true or the session
 	// is pre-login (UserID is nil); zero on a pending session means it was
 	// saved before this field existed, and PendingExpired treats that as expired.
 	PendingUntil time.Time
