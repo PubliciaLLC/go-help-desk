@@ -187,6 +187,10 @@ type Querier interface {
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
 	// prior failed attempts once the user authenticates successfully.
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
+	// Adoption, for an account whose TOTP secret cannot be opened. The secret and its
+	// fingerprint go together (users_mfa_fp_matches keeps them matched). The epoch
+	// bump refuses the account's sessions from now on, as the other factor clears do.
+	ClearUnreadableMFA(ctx context.Context, id uuid.UUID) (int64, error)
 	ClientFirstSeen(ctx context.Context, clientID uuid.UUID) (bool, error)
 	// Every key the account holds, expired ones included: what the cap counts.
 	CountAPIKeysByUser(ctx context.Context, userID uuid.UUID) (int64, error)
@@ -491,6 +495,7 @@ type Querier interface {
 	DeletePendingRegistration(ctx context.Context, id uuid.UUID) error
 	DeletePlugin(ctx context.Context, id string) error
 	DeleteSLAPolicy(ctx context.Context, id uuid.UUID) (int64, error)
+	DeleteSecretKeyCheck(ctx context.Context) error
 	// Reports how many rows went: a re-mint that finds its own row already gone
 	// (ended while the request was in flight) must refuse rather than mint.
 	DeleteSession(ctx context.Context, id string) (int64, error)
@@ -527,6 +532,9 @@ type Querier interface {
 	DeleteWebAuthnCredential(ctx context.Context, arg DeleteWebAuthnCredentialParams) (uuid.UUID, error)
 	DeleteWebhookConfig(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteWebhookDeliveries(ctx context.Context, webhookID uuid.UUID) error
+	// Adoption, for a hook whose signing secret cannot be opened. The secret is
+	// cleared and the hook disabled, so it is never sent unsigned.
+	DisableUnreadableWebhook(ctx context.Context, id uuid.UUID) (int64, error)
 	DisableUser(ctx context.Context, id uuid.UUID) error
 	// Disables a user, refusing if that would leave the instance with no active
 	// administrator. Returns the id and how many keys went when it applied,
@@ -1577,6 +1585,9 @@ type Querier interface {
 	// whose delivery has finally failed, so it does not sit for the 30 days failed
 	// rows are kept (#448).
 	RewriteNotificationEvent(ctx context.Context, arg RewriteNotificationEventParams) error
+	// The canary under the new key, and the time of the rotation. Only a rotation
+	// sets rotated_at; an adoption rekeys with RekeySecretKeyCheck.
+	RotateSecretKeyCheck(ctx context.Context, arg RotateSecretKeyCheckParams) error
 	SearchActiveTags(ctx context.Context, name string) ([]Tag, error)
 	// The admin-wide audit view (#129), administrators only. Every filter is
 	// optional; see audit.Filter.

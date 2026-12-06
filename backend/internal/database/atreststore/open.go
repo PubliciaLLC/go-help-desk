@@ -57,10 +57,24 @@ type storedValue struct {
 // location is one kind of stored secret. Its values are sealed with the
 // associated data prefix+id, which binds each value to its row. list reads the
 // values under a row lock; write stores a sealed value for one row.
+//
+// restore stores a plaintext value back, for unseal. discard clears a value that
+// cannot be opened, and whatever depends on it, for adopt.
 type location struct {
-	prefix string
-	list   func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
-	write  func(ctx context.Context, q *dbgen.Queries, id, env string) error
+	prefix  string
+	list    func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
+	write   func(ctx context.Context, q *dbgen.Queries, id, env string) error
+	restore func(ctx context.Context, q *dbgen.Queries, id, plain string) error
+	discard func(ctx context.Context, q *dbgen.Queries, id string) error
+}
+
+// settingFlags names the enabled flag of each reputation provider whose key is
+// a secret. Adoption clears a key and switches its provider off with it: a
+// provider is never enabled with no key (service.go, the settings endpoint).
+var settingFlags = map[string]string{
+	admin.KeyAttachmentReputationVirusTotalKey:   admin.KeyAttachmentReputationVirusTotalEnabled,
+	admin.KeyAttachmentReputationMetaDefenderKey: admin.KeyAttachmentReputationMetaDefenderEnabled,
+	admin.KeyAttachmentReputationPolySwarmKey:    admin.KeyAttachmentReputationPolySwarmEnabled,
 }
 
 // settingsLocations is the write-only settings (admin.SecretKeys). A setting is
@@ -87,6 +101,19 @@ func settingsLocations() []location {
 			}
 			return q.SetSetting(ctx, dbgen.SetSettingParams{Key: id, Value: raw})
 		},
+		// plain is the setting's JSON text, as it was sealed.
+		restore: func(ctx context.Context, q *dbgen.Queries, id, plain string) error {
+			return q.SetSetting(ctx, dbgen.SetSettingParams{Key: id, Value: []byte(plain)})
+		},
+		discard: func(ctx context.Context, q *dbgen.Queries, id string) error {
+			if err := q.SetSetting(ctx, dbgen.SetSettingParams{Key: id, Value: []byte(`""`)}); err != nil {
+				return err
+			}
+			if flag, ok := settingFlags[id]; ok {
+				return q.SetSetting(ctx, dbgen.SetSettingParams{Key: flag, Value: []byte("false")})
+			}
+			return nil
+		},
 	}}
 }
 
@@ -107,11 +134,17 @@ func webhookLocations() []location {
 			return out, nil
 		},
 		write: func(ctx context.Context, q *dbgen.Queries, id, env string) error {
+			return setWebhookSecret(ctx, q, id, env)
+		},
+		restore: func(ctx context.Context, q *dbgen.Queries, id, plain string) error {
+			return setWebhookSecret(ctx, q, id, plain)
+		},
+		discard: func(ctx context.Context, q *dbgen.Queries, id string) error {
 			uid, err := uuid.Parse(id)
 			if err != nil {
 				return fmt.Errorf("parsing webhook id: %w", err)
 			}
-			n, err := q.SetWebhookSecret(ctx, dbgen.SetWebhookSecretParams{ID: uid, Secret: env})
+			n, err := q.DisableUnreadableWebhook(ctx, uid)
 			if err != nil {
 				return err
 			}
@@ -121,6 +154,22 @@ func webhookLocations() []location {
 			return nil
 		},
 	}}
+}
+
+// setWebhookSecret stores the secret column of one hook, sealed or plain.
+func setWebhookSecret(ctx context.Context, q *dbgen.Queries, id, value string) error {
+	uid, err := uuid.Parse(id)
+	if err != nil {
+		return fmt.Errorf("parsing webhook id: %w", err)
+	}
+	n, err := q.SetWebhookSecret(ctx, dbgen.SetWebhookSecretParams{ID: uid, Secret: value})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("webhook %s was not updated", id)
+	}
+	return nil
 }
 
 // usersLocations is the TOTP secret of each account. The secret is sealed with
@@ -141,11 +190,17 @@ func usersLocations() []location {
 			return out, nil
 		},
 		write: func(ctx context.Context, q *dbgen.Queries, id, env string) error {
+			return setUserMFASecret(ctx, q, id, env)
+		},
+		restore: func(ctx context.Context, q *dbgen.Queries, id, plain string) error {
+			return setUserMFASecret(ctx, q, id, plain)
+		},
+		discard: func(ctx context.Context, q *dbgen.Queries, id string) error {
 			uid, err := uuid.Parse(id)
 			if err != nil {
 				return fmt.Errorf("parsing user id: %w", err)
 			}
-			n, err := q.SetUserMFASecret(ctx, dbgen.SetUserMFASecretParams{ID: uid, MfaSecret: env})
+			n, err := q.ClearUnreadableMFA(ctx, uid)
 			if err != nil {
 				return err
 			}
@@ -155,6 +210,23 @@ func usersLocations() []location {
 			return nil
 		},
 	}}
+}
+
+// setUserMFASecret stores the TOTP secret of one account, sealed or plain. The
+// fingerprint is not touched: it was taken over the plaintext.
+func setUserMFASecret(ctx context.Context, q *dbgen.Queries, id, value string) error {
+	uid, err := uuid.Parse(id)
+	if err != nil {
+		return fmt.Errorf("parsing user id: %w", err)
+	}
+	n, err := q.SetUserMFASecret(ctx, dbgen.SetUserMFASecretParams{ID: uid, MfaSecret: value})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("user %s was not updated", id)
+	}
+	return nil
 }
 
 // allLocations is every stored secret the start seals and checks.

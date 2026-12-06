@@ -268,3 +268,8 @@ SELECT id, secret FROM webhook_configs WHERE secret <> '' ORDER BY id FOR UPDATE
 -- Stores the sealed secret of one hook. Only atreststore writes it, under the
 -- hook's row lock.
 UPDATE webhook_configs SET secret = $2 WHERE id = $1;
+
+-- name: DisableUnreadableWebhook :execrows
+-- Adoption, for a hook whose signing secret cannot be opened. The secret is
+-- cleared and the hook disabled, so it is never sent unsigned.
+UPDATE webhook_configs SET secret = '', enabled = false WHERE id = $1 AND secret <> '';

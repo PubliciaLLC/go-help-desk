@@ -11,3 +11,13 @@ VALUES ($1, $2);
 UPDATE secret_key_check
 SET key_id = $1, canary = $2
 WHERE id = true;
+
+-- name: RotateSecretKeyCheck :exec
+-- The canary under the new key, and the time of the rotation. Only a rotation
+-- sets rotated_at; an adoption rekeys with RekeySecretKeyCheck.
+UPDATE secret_key_check
+SET key_id = $1, canary = $2, rotated_at = clock_timestamp()
+WHERE id = true;
+
+-- name: DeleteSecretKeyCheck :exec
+DELETE FROM secret_key_check WHERE id = true;

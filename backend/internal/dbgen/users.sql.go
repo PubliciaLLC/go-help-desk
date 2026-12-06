@@ -319,6 +319,23 @@ func (q *Queries) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const clearUnreadableMFA = `-- name: ClearUnreadableMFA :execrows
+UPDATE users
+SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+WHERE id = $1 AND mfa_secret <> ''
+`
+
+// Adoption, for an account whose TOTP secret cannot be opened. The secret and its
+// fingerprint go together (users_mfa_fp_matches keeps them matched). The epoch
+// bump refuses the account's sessions from now on, as the other factor clears do.
+func (q *Queries) ClearUnreadableMFA(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearUnreadableMFA, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const countAllUsers = `-- name: CountAllUsers :one
 SELECT COUNT(*) FROM users
 `

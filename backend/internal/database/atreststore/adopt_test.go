@@ -1,0 +1,118 @@
+package atreststore
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
+)
+
+// The key that sealed the database is lost: the check row and the secrets are
+// under lost, and the operator adopts current.
+func TestAdopt_DiscardsOnlyUnreadable(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	lost, current := mustKey(t, secretA), mustKey(t, secretB)
+	_, err := Open(ctx, db.SQL, lost)
+	require.NoError(t, err)
+
+	// Unreadable under current: sealed under lost.
+	seedSealedNamed(t, db, lost, "oidc_client_secret", "client-secret")
+	seedSealedNamed(t, db, lost, "attachment_reputation_virustotal_key", "vt-key")
+	seedRawSetting(t, db, "attachment_reputation_virustotal_enabled", "true")
+	hookLost, userLost := uuid.New(), uuid.New()
+	sealedHook, err := lost.Seal("webhook_configs.secret/"+hookLost.String(), "lost-signing-secret")
+	require.NoError(t, err)
+	insertWebhookSecret(t, db, hookLost, sealedHook)
+	sealedTOTP, err := lost.Seal("users.mfa_secret/"+userLost.String(), "JBSWY3DPEHPK3PXP")
+	require.NoError(t, err)
+	insertSealedTOTP(t, db, userLost, sealedTOTP, "JBSWY3DPEHPK3PXP")
+
+	// Readable under current: must be left alone.
+	seedSealedNamed(t, db, current, "saml_key_pem", "key-pem")
+	hookNow, userNow := uuid.New(), uuid.New()
+	sealedHookNow, err := current.Seal("webhook_configs.secret/"+hookNow.String(), "current-signing-secret")
+	require.NoError(t, err)
+	insertWebhookSecret(t, db, hookNow, sealedHookNow)
+	sealedTOTPNow, err := current.Seal("users.mfa_secret/"+userNow.String(), "KRSXG5CTMVRXEZLU")
+	require.NoError(t, err)
+	insertSealedTOTP(t, db, userNow, sealedTOTPNow, "KRSXG5CTMVRXEZLU")
+	seedPlainSetting(t, db, "site_name", "Acme Desk")
+	samlBefore := storedSetting(t, db, "saml_key_pem")
+
+	rep, err := Adopt(ctx, db.SQL, current, true)
+	require.NoError(t, err)
+	require.True(t, rep.Applied)
+	require.ElementsMatch(t, []string{
+		"settings/oidc_client_secret",
+		"settings/attachment_reputation_virustotal_key",
+		"webhook_configs.secret/" + hookLost.String(),
+		"users.mfa_secret/" + userLost.String(),
+	}, rep.Discarded)
+	require.Equal(t, 0, rep.Sealed)
+
+	require.Equal(t, "", storedSetting(t, db, "oidc_client_secret"), "cleared")
+	require.Equal(t, "", storedSetting(t, db, "attachment_reputation_virustotal_key"), "cleared")
+	// A provider with no key is switched off, so it is never "enabled with no key".
+	var vtEnabled string
+	require.NoError(t, db.SQL.QueryRow(`SELECT value::text FROM settings WHERE key = 'attachment_reputation_virustotal_enabled'`).Scan(&vtEnabled))
+	require.Equal(t, "false", vtEnabled)
+
+	enabled, secret := webhookRow(t, db, hookLost)
+	require.False(t, enabled, "a hook whose secret is lost is disabled")
+	require.Equal(t, "", secret, "and never sent unsigned")
+	enabledNow, secretNow := webhookRow(t, db, hookNow)
+	require.True(t, enabledNow)
+	require.Equal(t, sealedHookNow, secretNow)
+
+	mfa, fp := storedTOTPSecret(t, db, userLost)
+	require.Equal(t, "", mfa)
+	require.Equal(t, "", fp, "the fingerprint is cleared with the secret")
+	var mfaEnabled bool
+	require.NoError(t, db.SQL.QueryRow(`SELECT mfa_enabled FROM users WHERE id = $1`, userLost).Scan(&mfaEnabled))
+	require.False(t, mfaEnabled)
+	mfaNow, _ := storedTOTPSecret(t, db, userNow)
+	require.Equal(t, sealedTOTPNow, mfaNow)
+
+	require.Equal(t, samlBefore, storedSetting(t, db, "saml_key_pem"), "readable secrets are not touched")
+	require.Equal(t, "Acme Desk", storedSetting(t, db, "site_name"))
+
+	_, err = Open(ctx, db.SQL, current)
+	require.NoError(t, err, "after adoption the current key starts the server cleanly")
+}
+
+func TestAdopt_RefusesWhenKeyAlreadyOpens(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	key := mustKey(t, secretA)
+	_, err := Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+	seedSealedSetting(t, db, key, "client-secret")
+	before := storedSecrets(t, db)
+
+	_, err = Adopt(ctx, db.SQL, key, true)
+	require.ErrorIs(t, err, ErrNothingToAdopt)
+	require.Equal(t, before, storedSecrets(t, db))
+}
+
+func TestAdopt_WithoutConfirmListsAndChangesNothing(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	lost, current := mustKey(t, secretA), mustKey(t, secretB)
+	_, err := Open(ctx, db.SQL, lost)
+	require.NoError(t, err)
+	seedSealedSetting(t, db, lost, "client-secret")
+	before := storedSecrets(t, db)
+
+	rep, err := Adopt(ctx, db.SQL, current, false)
+	require.NoError(t, err)
+	require.False(t, rep.Applied)
+	require.Equal(t, []string{"settings/oidc_client_secret"}, rep.Discarded)
+	require.Equal(t, before, storedSecrets(t, db))
+}

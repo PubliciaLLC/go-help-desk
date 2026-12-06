@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
 	"syscall"
 	"time"
 
@@ -96,6 +97,15 @@ func main() {
 		code := prepareReplySearchCommand(ctx, os.Args[2:], os.Stdout)
 		stop()
 		os.Exit(code)
+	}
+	if len(os.Args) > 1 && slices.Contains(secretsSubcommands, os.Args[1]) {
+		// Operator commands on the secrets at rest: one run, then exit, so a
+		// refused or failed change never starts a server (see secrets.go).
+		if err := secretsCommand(context.Background(), os.Args[1], os.Args[2:], os.Stdout); err != nil {
+			slog.Error(os.Args[1], "error", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "unlock" {
 		var email string

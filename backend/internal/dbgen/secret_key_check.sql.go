@@ -11,6 +11,15 @@ import (
 	"time"
 )
 
+const deleteSecretKeyCheck = `-- name: DeleteSecretKeyCheck :exec
+DELETE FROM secret_key_check WHERE id = true
+`
+
+func (q *Queries) DeleteSecretKeyCheck(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteSecretKeyCheck)
+	return err
+}
+
 const getSecretKeyCheck = `-- name: GetSecretKeyCheck :one
 SELECT key_id, canary, created_at, rotated_at
 FROM secret_key_check
@@ -64,5 +73,23 @@ type RekeySecretKeyCheckParams struct {
 
 func (q *Queries) RekeySecretKeyCheck(ctx context.Context, arg RekeySecretKeyCheckParams) error {
 	_, err := q.db.ExecContext(ctx, rekeySecretKeyCheck, arg.KeyID, arg.Canary)
+	return err
+}
+
+const rotateSecretKeyCheck = `-- name: RotateSecretKeyCheck :exec
+UPDATE secret_key_check
+SET key_id = $1, canary = $2, rotated_at = clock_timestamp()
+WHERE id = true
+`
+
+type RotateSecretKeyCheckParams struct {
+	KeyID  string `json:"key_id"`
+	Canary string `json:"canary"`
+}
+
+// The canary under the new key, and the time of the rotation. Only a rotation
+// sets rotated_at; an adoption rekeys with RekeySecretKeyCheck.
+func (q *Queries) RotateSecretKeyCheck(ctx context.Context, arg RotateSecretKeyCheckParams) error {
+	_, err := q.db.ExecContext(ctx, rotateSecretKeyCheck, arg.KeyID, arg.Canary)
 	return err
 }

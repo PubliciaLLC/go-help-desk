@@ -271,6 +271,20 @@ func (q *Queries) DeleteWebhookConfig(ctx context.Context, id uuid.UUID) (int64,
 	return result.RowsAffected()
 }
 
+const disableUnreadableWebhook = `-- name: DisableUnreadableWebhook :execrows
+UPDATE webhook_configs SET secret = '', enabled = false WHERE id = $1 AND secret <> ''
+`
+
+// Adoption, for a hook whose signing secret cannot be opened. The secret is
+// cleared and the hook disabled, so it is never sent unsigned.
+func (q *Queries) DisableUnreadableWebhook(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, disableUnreadableWebhook, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getAPIKeyByHash = `-- name: GetAPIKeyByHash :one
 SELECT id, name, hashed_token, user_id, scopes, last_used_at, expires_at, created_at, created_by FROM api_keys WHERE hashed_token = $1
 `

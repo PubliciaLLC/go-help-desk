@@ -204,6 +204,14 @@ UPDATE users SET mfa_secret = $2 WHERE id = $1 AND mfa_secret <> '';
 -- Every stored TOTP secret, under a row lock, for the start-time seal.
 SELECT id, mfa_secret FROM users WHERE mfa_secret <> '' ORDER BY id FOR UPDATE;
 
+-- name: ClearUnreadableMFA :execrows
+-- Adoption, for an account whose TOTP secret cannot be opened. The secret and its
+-- fingerprint go together (users_mfa_fp_matches keeps them matched). The epoch
+-- bump refuses the account's sessions from now on, as the other factor clears do.
+UPDATE users
+SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+WHERE id = $1 AND mfa_secret <> '';
+
 -- name: SyncFederatedUser :exec
 -- What a federated login is allowed to change about an account it recognises:
 -- the address, the name, and nothing else.

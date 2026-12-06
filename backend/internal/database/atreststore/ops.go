@@ -1,0 +1,110 @@
+package atreststore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+)
+
+// The operator commands below change every stored secret, so each runs in one
+// transaction under the start lock, after a fence that refuses while a server
+// is connected (see begin).
+
+var (
+	// ErrServerConnected means a server is connected to this database. Its
+	// process holds the old key in memory and would write under it after a
+	// rotation or adoption, so the command stops.
+	ErrServerConnected = errors.New("a server is connected to this database: stop every replica first; nothing was changed")
+	// ErrNeitherKey means the key the check row names is neither the old key
+	// given nor the new one, or the old key does not open the canary.
+	ErrNeitherKey = errors.New("neither SESSION_SECRET nor SESSION_SECRET_PREVIOUS opens the stored secrets; nothing was changed")
+	// ErrNothingToAdopt means the current key already opens the canary.
+	ErrNothingToAdopt = errors.New("the current SESSION_SECRET already opens the stored secrets: nothing to adopt")
+	// ErrUnreadableSecrets means a stored secret does not open under the key
+	// given. Unseal refuses rather than restore half the values.
+	ErrUnreadableSecrets = errors.New("stored secrets cannot be opened with this SESSION_SECRET; nothing was changed")
+	// ErrNoCheck means the database has no secret key check to work from.
+	ErrNoCheck = errors.New("there is no secret key check: start the server once with the current SESSION_SECRET first")
+)
+
+// RotateReport says what a rotation did, or would do when it is not applied.
+type RotateReport struct {
+	Current    bool           // the check row already names the new key: nothing to do
+	Applied    bool           // committed; false for a dry run
+	Rotated    int            // sealed under the old key, now under the new
+	Sealed     int            // legacy plaintext, now sealed under the new key
+	Unreadable []string       // left as they are: they open under neither key
+	ByLocation map[string]int // values written, by location prefix
+}
+
+// AdoptReport says which unreadable values adoption cleared, or would clear.
+type AdoptReport struct {
+	Applied   bool
+	Discarded []string // locations of the values cleared, which name ids, never values
+	Sealed    int      // legacy plaintext sealed under the current key
+}
+
+// UnsealReport says how many values were written back as plaintext.
+type UnsealReport struct {
+	Applied  bool
+	Unsealed int
+}
+
+// serverAppName is the application_name every server connection carries
+// (cmd/server/main.go). The fence counts connections that carry it.
+const serverAppName = "go-help-desk"
+
+// begin opens a transaction, takes the start lock and runs the fence. The
+// caller commits or rolls back. The fence matters: a server connected under the
+// old key would write under it after the commit, and those values would be
+// stranded.
+func begin(ctx context.Context, db *sql.DB) (*sql.Tx, *dbgen.Queries, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("beginning secrets command: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockKey); err != nil {
+		_ = tx.Rollback()
+		return nil, nil, fmt.Errorf("locking secrets: %w", err)
+	}
+	var n int
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND application_name = $1 AND pid <> pg_backend_pid()`,
+		serverAppName).Scan(&n)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, nil, fmt.Errorf("checking for a connected server: %w", err)
+	}
+	if n > 0 {
+		_ = tx.Rollback()
+		return nil, nil, fmt.Errorf("%w (%d connection(s))", ErrServerConnected, n)
+	}
+	return tx, dbgen.New(tx), nil
+}
+
+// record writes the audit entry for a secrets command, inside its transaction,
+// so an entry never describes a change that did not commit. The entity is the
+// instance, which has no row. After holds counts and ids, never a value.
+func record(ctx context.Context, q *dbgen.Queries, action string, after map[string]any) error {
+	err := auditstore.New(q).Create(ctx, audit.Entry{
+		ID:         uuid.New(),
+		EntityType: "secrets",
+		EntityID:   uuid.Nil,
+		Action:     action,
+		After:      after,
+		CreatedAt:  time.Now(),
+		Via:        audit.ViaCLI,
+	})
+	if err != nil {
+		return fmt.Errorf("writing the %s audit entry: %w", action, err)
+	}
+	return nil
+}
