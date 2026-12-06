@@ -17,6 +17,12 @@
 #   ./scripts/screenshots.sh                    build, seed and capture into a new output directory
 #   ./scripts/screenshots.sh --publish DIR      also copy the shots this run wrote into DIR/screenshots/
 #                                               (DIR is a checkout of the web branch)
+#   ./scripts/screenshots.sh --vault            also import the shots into this checkout's docs/handbook
+#                                               (assets/screenshots). Full runs only, from a clean product
+#                                               tree, Inter font only. The vault copy is never optimised:
+#                                               it is byte-identical to the PNGs the rig captured. The
+#                                               import runs before optimise, so --publish still gets the
+#                                               optimised files.
 #   ./scripts/screenshots.sh --only 05,12       capture only these shots (seeding is always full)
 #   ./scripts/screenshots.sh --keep             leave the database behind afterwards
 #   ./scripts/screenshots.sh --help
@@ -30,8 +36,9 @@
 # What a run writes:
 #   $SHOTS_OUT: default is a new directory under TMPDIR, printed at the start and
 #     kept, so it can be published later. It holds png/, manifest.txt (the shots
-#     this run wrote), seed.json (mode 0600: it holds the seeded passwords),
-#     report.txt and the logs.
+#     this run wrote), source.txt (the product commit built and whether the
+#     product tree was clean), seed.json (mode 0600: it holds the seeded
+#     passwords), report.txt and the logs.
 #   ${XDG_CACHE_HOME:-~/.cache}/ghd-shots/inter-4.1/: the Inter TTFs and
 #     fonts.conf, kept between runs.
 #   frontend/node_modules, only if missing. frontend/dist and
@@ -112,6 +119,20 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 step() { printf '==> %s\n' "$*"; }
 
+# The product code this run builds: the newest commit that changed backend/ or
+# frontend/ (not frontend/scripts, the rig, which a docs branch may change), and
+# whether those paths are clean. Sets src_sha and src_clean (yes or no).
+product_state() {
+  src_sha="$(git -C "$root" log -1 --format=%H -- backend frontend ':(exclude)frontend/scripts')" \
+    || die "$root is not a git checkout"
+  [[ "$src_sha" =~ ^[0-9a-f]{40}$ ]] || die "no commit changes backend/ or frontend/ in $root"
+  if [ -z "$(git -C "$root" status --porcelain -- backend frontend ':(exclude)frontend/scripts')" ]; then
+    src_clean=yes
+  else
+    src_clean=no
+  fi
+}
+
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
   awk 'NR <= 2 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
   exit 0
@@ -122,10 +143,12 @@ fi
 publish=""
 keep="${SHOTS_KEEP:-0}"
 only=""
+vault=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --publish) [ $# -ge 2 ] || die "--publish needs a directory"; publish="$2"; shift 2 ;;
     --publish=*) publish="${1#--publish=}"; shift ;;
+    --vault) vault=1; shift ;;
     --keep) keep=1; shift ;;
     --only) [ $# -ge 2 ] || die "--only needs a list such as 05,12"; only="$2"; shift 2 ;;
     --only=*) only="${1#--only=}"; shift ;;
@@ -135,6 +158,14 @@ done
 
 if [ -n "$only" ] && ! [[ "$only" =~ ^[0-9A-Za-z]+(,[0-9A-Za-z]+)*$ ]]; then
   die "--only takes a comma-separated list of shot ids, such as 05,12: got '$only'"
+fi
+
+# Refused before anything is built or started, so a wrong invocation costs nothing.
+if [ "$vault" = 1 ]; then
+  [ -z "$only" ] || die "--vault imports every shot of a full run; --only would leave the vault without shots that its notes reference. Drop --only."
+  [ -d "$root/docs/handbook" ] || die "--vault: $root/docs/handbook is not a directory; run this from the checkout that holds the handbook vault"
+  product_state
+  [ "$src_clean" = yes ] || die "--vault needs a clean product tree: backend/ or frontend/ (not frontend/scripts) has uncommitted changes, so the shots would not match a commit. Commit or stash them first."
 fi
 
 if [ -n "$publish" ]; then
@@ -696,6 +727,15 @@ sys.stdout.write(text)
 PY
 }
 
+# --vault: the handbookcheck import copies the run's manifest files into the
+# vault, checks every note's image reference against them and refuses before
+# writing anything if one is missing. It runs before --publish, so a refusal
+# stops the web copy too.
+import_vault() {
+  step "importing the shots into $root/docs/handbook/assets/screenshots"
+  go -C "$root/tools/handbookcheck" run . -root "$root/docs/handbook" -repo "$root" -import-shots "$out"
+}
+
 # --publish copies exactly the files the manifest lists. It refuses to copy
 # anything if the manifest is missing or empty, or names a file that is not
 # there, so a stale PNG from an earlier run cannot reach the web branch.
@@ -732,8 +772,14 @@ main() {
   if [ -n "$only" ]; then validate_only; fi
 
   setup_font
-  if [ -n "$publish" ] && [ "$font_family" != Inter ] && [ "$allow_fallback_font" != 1 ]; then
-    die "Inter could not be fetched, so this run would use $font_family, and the images would not match the set. Refusing --publish. For a preview only, set SHOTS_ALLOW_FALLBACK_FONT=1."
+  if [ "$font_family" != Inter ]; then
+    # The vault takes no override: its images are the reference set.
+    if [ "$vault" = 1 ]; then
+      die "Inter could not be fetched, so this run would use $font_family, and the images would not match the set. Refusing --vault; there is no override for it."
+    fi
+    if [ -n "$publish" ] && [ "$allow_fallback_font" != 1 ]; then
+      die "Inter could not be fetched, so this run would use $font_family, and the images would not match the set. Refusing --publish. For a preview only, set SHOTS_ALLOW_FALLBACK_FONT=1."
+    fi
   fi
 
   if [ -n "$out_given" ]; then
@@ -748,8 +794,10 @@ main() {
 
   # Each run starts from a clean record, so seed.json, the logs, the manifest
   # and the report describe this run only. PNGs are kept when --only is given.
-  rm -f "$out/seed.json" "$out/history.json" "$out/capture.log" "$out/seed.log" "$out/report.txt" "$out/manifest.txt" "$out/build.log"
+  rm -f "$out/seed.json" "$out/history.json" "$out/capture.log" "$out/seed.log" "$out/report.txt" "$out/manifest.txt" "$out/build.log" "$out/source.txt"
   if [ -z "$only" ]; then rm -f "$out/png"/*.png; fi
+  product_state
+  printf 'sha %s\ncaptured %s\nclean %s\n' "$src_sha" "$(date -u +%F)" "$src_clean" > "$out/source.txt"
 
   if [ -z "$password" ]; then password="$(run_secret)"; fi
   session_secret="$(run_secret)"
@@ -769,6 +817,9 @@ main() {
   backdate
   capture extras
   merge_manifest
+  # The vault import comes before optimise: the vault copy is byte-identical to
+  # what the rig captured and is never optimised. --publish gets the optimised PNGs.
+  if [ "$vault" = 1 ]; then run_logged "$out/import.log" import_vault; fi
   optimise
   report
   if [ -n "$publish" ]; then publish_pngs; fi

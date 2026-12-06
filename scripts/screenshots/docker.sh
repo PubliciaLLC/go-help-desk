@@ -6,11 +6,15 @@
 #   scripts/screenshots/docker.sh                    full run
 #   scripts/screenshots/docker.sh --only 05,12       some shots
 #   scripts/screenshots/docker.sh --publish DIR      also copy the shots into DIR/screenshots/
+#   scripts/screenshots/docker.sh --vault            import the shots into this checkout's
+#                                                    docs/handbook/assets/screenshots
 #   scripts/screenshots/docker.sh --help
 #
 # --publish is the one argument this script reads: DIR is taken relative to the
 # directory you run this from, may be anywhere on the host (it is mounted into
-# the container at /publish), and the script inside is told /publish.
+# the container at /publish), and the script inside is told /publish. --vault
+# needs no translation: the checkout is mounted read-write at its own path, so
+# the import writes into the vault of this checkout.
 #
 # This targets Docker Desktop on macOS, where files the container creates in the
 # mounted checkout and output directory belong to you. On a Linux host the
