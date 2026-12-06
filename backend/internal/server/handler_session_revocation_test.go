@@ -41,7 +41,7 @@ func TestSessionRevocation(t *testing.T) {
 		defer cleanup()
 		s := loggedIn(t, h)
 
-		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
+		res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
 			map[string]any{"disabled": true})
 		res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)
@@ -56,7 +56,7 @@ func TestSessionRevocation(t *testing.T) {
 		defer cleanup()
 		s := loggedIn(t, h)
 
-		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
+		res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
 			map[string]any{"role": string(user.RoleUser)})
 		res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)
@@ -72,7 +72,7 @@ func TestSessionRevocation(t *testing.T) {
 		defer cleanup()
 		s := loggedIn(t, h)
 
-		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
+		res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
 			map[string]any{"display_name": "Renamed Person"})
 		res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)
@@ -88,11 +88,13 @@ func TestSessionRevocation(t *testing.T) {
 	t.Run("an MFA reset kills the session", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
-		ctx := context.Background()
-		enrollMFA(t, ctx, h.userSvc, h.staffID)
-		s := loggedIn(t, h)
+		secret := directTOTP(t, h)
+		s := staffPasswordLogin(t, h)
+		proveTOTP(t, s, secret)
+		res, _ := s.send(t, http.MethodGet, "/api/v1/me", nil)
+		require.Equal(t, http.StatusOK, res.StatusCode, "precondition: the session works")
 
-		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
+		res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
 			map[string]any{"reset_mfa": true})
 		res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)
@@ -114,7 +116,7 @@ func TestSessionRevocation(t *testing.T) {
 		defer cleanup()
 		s := loggedIn(t, h)
 
-		res := h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/users/"+h.staffID.String(), nil)
+		res := h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/users/"+h.staffID.String(), nil)
 		res.Body.Close()
 		require.Equal(t, http.StatusNoContent, res.StatusCode)
 
@@ -128,7 +130,7 @@ func TestSessionRevocation(t *testing.T) {
 		defer cleanup()
 		s := loggedIn(t, h)
 
-		res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/users/"+h.staffID.String()+"/password",
+		res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/users/"+h.staffID.String()+"/password",
 			map[string]any{"new_password": "a-brand-new-password"})
 		res.Body.Close()
 		require.Equal(t, http.StatusNoContent, res.StatusCode)
@@ -174,7 +176,7 @@ func TestChangePassword_KeepsTheCallerSignedIn(t *testing.T) {
 	elsewhere := loggedIn(t, h) // a second, independent login
 
 	res, body := caller.send(t, http.MethodPatch, "/api/v1/me/password",
-		map[string]any{"password": "a-much-better-password"})
+		map[string]any{"current_password": "password", "new_password": "a-much-better-password"})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
 	res, _ = caller.send(t, http.MethodGet, "/api/v1/me", nil)

@@ -2,11 +2,13 @@ package sessionstore_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/gob"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,8 +163,14 @@ func TestStore_UnusableCookiesAllYieldAFreshSession(t *testing.T) {
 		sess := load(t, st, value)
 		require.False(t, sess.IsNew)
 
-		require.NoError(t, st.Delete(context.Background(), sess.ID))
+		existed, err := st.Delete(context.Background(), sess.ID)
+		require.NoError(t, err)
+		require.True(t, existed, "the row was there to delete")
 		require.True(t, load(t, st, value).IsNew, "a deleted session must not load")
+
+		existed, err = st.Delete(context.Background(), sess.ID)
+		require.NoError(t, err)
+		require.False(t, existed, "a second delete finds nothing: the session had already ended")
 	})
 }
 
@@ -298,6 +306,24 @@ func TestStore_SoftDeletedUsersSessionDoesNotLoad(t *testing.T) {
 		"a soft-deleted user's session must not load")
 }
 
+// A service user (an OAuth client's identity) never signs in, so no session
+// for one may load, even a forged or leftover one (#420). Nothing writes such
+// a session; this is the lookup refusing to depend on that staying true.
+func TestStore_ServiceUsersSessionDoesNotLoad(t *testing.T) {
+	st, q, tx, cleanup := newStoreWithLifetime(t, 3600)
+	defer cleanup()
+
+	id := seedUser(t, q)
+	value := saveNew(t, st, id)
+	require.False(t, load(t, st, value).IsNew, "it loads while the user is an ordinary one")
+
+	_, err := tx.ExecContext(context.Background(), `UPDATE users SET service_account = TRUE WHERE id = $1`, id)
+	require.NoError(t, err)
+
+	require.True(t, load(t, st, value).IsNew,
+		"a service user's session must not load")
+}
+
 // Re-enabling restores it — a lookup that refused every session with a user
 // would pass the two tests above.
 func TestStore_ReEnabledUsersSessionLoadsAgain(t *testing.T) {
@@ -376,4 +402,369 @@ func TestStore_ExpiredSessionDoesNotLoadInsideALongTransaction(t *testing.T) {
 	_, err := q.GetSession(context.Background(), sessionID)
 	require.ErrorIs(t, err, sql.ErrNoRows,
 		"an expired session must stop loading however long the reading transaction has been open")
+}
+
+// TestStore_SpendSAMLHandover_FirstUseOnly tests that spending a SAML hand-over
+// cookie returns true on first use and false on subsequent uses.
+func TestStore_SpendSAMLHandover_FirstUseOnly(t *testing.T) {
+	st, _, cleanup := newStore(t)
+	defer cleanup()
+
+	// First spend returns true
+	first, err := st.SpendSAMLHandover(context.Background(), "a")
+	require.NoError(t, err)
+	require.True(t, first, "first spend of a token must return true")
+
+	// Second spend of same token returns false
+	second, err := st.SpendSAMLHandover(context.Background(), "a")
+	require.NoError(t, err)
+	require.False(t, second, "second spend of same token must return false")
+
+	// Different token returns true
+	third, err := st.SpendSAMLHandover(context.Background(), "b")
+	require.NoError(t, err)
+	require.True(t, third, "spend of a different token must return true")
+}
+
+// TestStore_SpendSAMLHandover_ConcurrentSpendsExactlyOneWins tests that when
+// multiple goroutines attempt to spend the same cookie concurrently, exactly
+// one succeeds (the primary key ensures atomicity).
+func TestStore_SpendSAMLHandover_ConcurrentSpendsExactlyOneWins(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	q := dbgen.New(db.SQL)
+	st := sessionstore.New(q, hashKey, blockKey, nil)
+
+	token := uuid.NewString()
+	// Registered first so a failed assertion below still cleans up.
+	t.Cleanup(func() {
+		sum := sha256.Sum256([]byte(token))
+		_, _ = db.SQL.Exec("DELETE FROM spent_saml_handovers WHERE token_hash = $1", sum[:])
+	})
+	numGoroutines := 20
+	results := make(chan bool, numGoroutines)
+	var wg sync.WaitGroup
+
+	for i := 0; i < numGoroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			first, err := st.SpendSAMLHandover(context.Background(), token)
+			// t.Errorf, not require: FailNow must not run off the test goroutine.
+			if err != nil {
+				t.Errorf("SpendSAMLHandover: %v", err)
+			}
+			results <- first
+		}()
+	}
+
+	wg.Wait()
+	close(results)
+
+	trueCount := 0
+	for result := range results {
+		if result {
+			trueCount++
+		}
+	}
+
+	require.Equal(t, 1, trueCount, "exactly one concurrent spend must succeed")
+}
+
+// TestStore_SpendSAMLHandover_PurgesOnlyPastRetention tests that the retention
+// purge only deletes rows older than a day, not newer ones.
+func TestStore_SpendSAMLHandover_PurgesOnlyPastRetention(t *testing.T) {
+	st, _, tx, cleanup := newStoreWithLifetime(t, 3600)
+	defer cleanup()
+
+	// Insert old row (25 hours ago) and recent row (23 hours ago) directly
+	oldSum := sha256.Sum256([]byte("old"))
+	recentSum := sha256.Sum256([]byte("recent"))
+
+	_, err := tx.ExecContext(context.Background(),
+		"INSERT INTO spent_saml_handovers (token_hash, spent_at) VALUES ($1, clock_timestamp() - interval '25 hours')",
+		oldSum[:])
+	require.NoError(t, err)
+
+	_, err = tx.ExecContext(context.Background(),
+		"INSERT INTO spent_saml_handovers (token_hash, spent_at) VALUES ($1, clock_timestamp() - interval '23 hours')",
+		recentSum[:])
+	require.NoError(t, err)
+
+	// Call SpendSAMLHandover to trigger the purge
+	_, err = st.SpendSAMLHandover(context.Background(), "trigger")
+	require.NoError(t, err)
+
+	// Old row should be gone
+	var oldCount int
+	err = tx.QueryRowContext(context.Background(),
+		"SELECT COUNT(*) FROM spent_saml_handovers WHERE token_hash = $1", oldSum[:]).Scan(&oldCount)
+	require.NoError(t, err)
+	require.Equal(t, 0, oldCount, "old row (25 hours) should be purged")
+
+	// Recent row should still be there
+	second, err := st.SpendSAMLHandover(context.Background(), "recent")
+	require.NoError(t, err)
+	require.False(t, second, "recent row (23 hours) should still be present")
+}
+
+// setTOTP gives an account a TOTP secret (or removes it, with an empty one)
+// through the query the application uses, and returns the fingerprint.
+func setTOTP(t *testing.T, q *dbgen.Queries, id uuid.UUID, secret string) string {
+	t.Helper()
+	require.NoError(t, q.SetUserMFA(context.Background(), dbgen.SetUserMFAParams{
+		ID: id, MfaSecret: secret, MfaEnabled: secret != "",
+	}))
+	return auth.TOTPFingerprint(secret)
+}
+
+func addPasskey(t *testing.T, q *dbgen.Queries, id uuid.UUID, credID []byte) uuid.UUID {
+	t.Helper()
+	require.NoError(t, q.CreateWebAuthnCredential(context.Background(), dbgen.CreateWebAuthnCredentialParams{
+		UserID: id, CredentialID: credID, PublicKey: []byte("pk"), Transports: []string{}, Aaguid: []byte{}, Name: "key",
+	}))
+	creds, err := q.ListWebAuthnCredentialsByUser(context.Background(), id)
+	require.NoError(t, err)
+	for _, c := range creds {
+		if string(c.CredentialID) == string(credID) {
+			return c.ID
+		}
+	}
+	t.Fatalf("passkey %q not listed", credID)
+	return uuid.Nil
+}
+
+// Every session is restricted at load from the account's factors now, never
+// from what the cookie said. Each row names the proof the session carries and
+// the account state it loads against.
+// setMFASetting writes the instance's mfa_enabled setting. The setting plays
+// no part in restriction (World B): the rows marked instanceOff pin that.
+func setMFASetting(t *testing.T, q *dbgen.Queries, on bool) {
+	t.Helper()
+	v := []byte("false")
+	if on {
+		v = []byte("true")
+	}
+	require.NoError(t, q.SetSetting(context.Background(), dbgen.SetSettingParams{Key: "mfa_enabled", Value: v}))
+}
+
+func TestStore_CleanupOnlyIsComputedAtLoad(t *testing.T) {
+	const secret = "JBSWY3DPEHPK3PXP"
+	const newSecret = "KRSXG5CTMVRXEZLU"
+
+	cases := []struct {
+		name string
+		// setup gives the account its factors and returns the payload to save.
+		setup func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData
+		// change runs after the session is saved, and before it is loaded.
+		change func(t *testing.T, q *dbgen.Queries, id uuid.UUID)
+		want   bool
+		// instanceOff: the instance's MFA setting is off for this case. The
+		// restriction must not depend on it (World B).
+		instanceOff bool
+	}{
+		{
+			name:        "instance MFA off: password-only session on an account with a factor is restricted",
+			instanceOff: true,
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
+			},
+			want: true,
+		},
+		{
+			name:        "instance MFA off: a session whose TOTP was replaced is restricted",
+			instanceOff: true,
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				fp := setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
+			},
+			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) { setTOTP(t, q, id, newSecret) },
+			want:   true,
+		},
+		{
+			name: "sign-in still waiting for its code is not restricted",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: false, ProvedWith: "password"}
+			},
+			want: false,
+		},
+		{
+			name: "SSO session is not restricted",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "sso"}
+			},
+			want: false,
+		},
+		{
+			name: "verified TOTP session whose secret is still on the account",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				fp := setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
+			},
+			want: false,
+		},
+		{
+			name: "verified passkey session whose key is still on the account",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				key := addPasskey(t, q, id, []byte("key-a"))
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "passkey:" + key.String()}
+			},
+			want: false,
+		},
+		{
+			name: "account with no factor restricts nothing",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
+			},
+			want: false,
+		},
+		{
+			name: "legacy session with no ProvedWith, verified, is trusted",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true}
+			},
+			want: false,
+		},
+		{
+			name: "password-only session on an account with a factor is restricted",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
+			},
+			want: true,
+		},
+		{
+			name: "verified passkey session whose key was deleted, another remains",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				addPasskey(t, q, id, []byte("key-b"))
+				key := addPasskey(t, q, id, []byte("key-a"))
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "passkey:" + key.String()}
+			},
+			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) {
+				creds, err := q.ListWebAuthnCredentialsByUser(context.Background(), id)
+				require.NoError(t, err)
+				for _, c := range creds {
+					if string(c.CredentialID) == "key-a" {
+						_, err := q.DeleteWebAuthnCredential(context.Background(), dbgen.DeleteWebAuthnCredentialParams{ID: c.ID, UserID: id})
+						require.NoError(t, err)
+					}
+				}
+			},
+			want: true,
+		},
+		{
+			name: "verified TOTP session whose secret was replaced",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				fp := setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
+			},
+			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) { setTOTP(t, q, id, newSecret) },
+			want:   true,
+		},
+		{
+			name: "verified TOTP session after TOTP was disabled, a passkey remains",
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				addPasskey(t, q, id, []byte("key-c"))
+				fp := setTOTP(t, q, id, secret)
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
+			},
+			change: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) { setTOTP(t, q, id, "") },
+			want:   true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, q, cleanup := newStore(t)
+			defer cleanup()
+			setMFASetting(t, q, !tc.instanceOff)
+			id := seedUser(t, q)
+			sd := tc.setup(t, q, id)
+			value := saveSession(t, st, sd)
+			if tc.change != nil {
+				tc.change(t, q, id)
+			}
+			got, ok := load(t, st, value).Values[auth.SessionDataKey].(auth.SessionData)
+			require.True(t, ok)
+			require.Equal(t, tc.want, got.CleanupOnly)
+		})
+	}
+}
+
+// A stored CleanupOnly is a value the cookie carried, so it is recomputed on
+// every load in both directions, the way Role and Epoch are.
+func TestStore_StoredCleanupOnlyIsOverwritten(t *testing.T) {
+	cases := []struct {
+		name   string
+		stored bool
+		setup  func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData
+		want   bool
+	}{
+		{
+			name:   "stored true, account state says not restricted",
+			stored: true,
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				fp := setTOTP(t, q, id, "JBSWY3DPEHPK3PXP")
+				return auth.SessionData{UserID: id, MFAPassed: true, FactorVerified: true, ProvedWith: "totp:" + fp}
+			},
+			want: false,
+		},
+		{
+			name:   "stored false, account state says restricted",
+			stored: false,
+			setup: func(t *testing.T, q *dbgen.Queries, id uuid.UUID) auth.SessionData {
+				setTOTP(t, q, id, "JBSWY3DPEHPK3PXP")
+				return auth.SessionData{UserID: id, MFAPassed: true, ProvedWith: "password"}
+			},
+			want: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, q, cleanup := newStore(t)
+			defer cleanup()
+			id := seedUser(t, q)
+			sd := tc.setup(t, q, id)
+			sd.CleanupOnly = tc.stored
+			value := saveSession(t, st, sd)
+			got, ok := load(t, st, value).Values[auth.SessionDataKey].(auth.SessionData)
+			require.True(t, ok)
+			require.Equal(t, tc.want, got.CleanupOnly)
+		})
+	}
+}
+
+// A pre-login session has no account, so no factor and no join row: the new
+// columns are NULL or empty there and must load as not restricted.
+func TestStore_CleanupOnlyFalseWithoutAUser(t *testing.T) {
+	st, _, cleanup := newStore(t)
+	defer cleanup()
+
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	sess, err := st.New(r, cookieName)
+	require.NoError(t, err)
+	sess.Values[auth.SessionDataKey] = auth.SessionData{MFAPassed: false}
+	require.NoError(t, st.Save(r, w, sess))
+
+	got, ok := load(t, st, w.Result().Cookies()[0].Value).Values[auth.SessionDataKey].(auth.SessionData)
+	require.True(t, ok)
+	require.False(t, got.CleanupOnly)
+}
+
+// saveSession writes a session with the given payload and returns its cookie value.
+func saveSession(t *testing.T, st *sessionstore.Store, sd auth.SessionData) string {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	sess, err := st.New(r, cookieName)
+	require.NoError(t, err)
+	sess.Values[auth.SessionDataKey] = sd
+	require.NoError(t, st.Save(r, w, sess))
+	cookies := w.Result().Cookies()
+	require.Len(t, cookies, 1)
+	return cookies[0].Value
 }

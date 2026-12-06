@@ -1,24 +1,33 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 
-	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/registration"
 )
 
 // GET /api/v1/auth/signup/status — public; tells the frontend whether to show signup.
+//
+// open_registration is what Register will do, not the setting: a non-empty
+// domain list overrides open registration (registration.isEmailDomainAllowed),
+// so the setting alone claimed "anyone may sign up" for an instance that only
+// admitted listed domains (#421). restricted_by_domain_list is that override,
+// reported so the admin page can say why. Who may sign up is unchanged.
 func (s *Server) handleSignupStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	restricted := len(s.adminSvc.AllowedEmailDomains(ctx)) > 0
 	JSON(w, http.StatusOK, map[string]any{
-		"enabled":           s.adminSvc.SelfSignupEnabled(ctx),
-		"open_registration": s.adminSvc.OpenRegistrationEnabled(ctx),
-		"saml_enabled":      s.adminSvc.SAMLEnabled(ctx),
+		"enabled":                   s.adminSvc.SelfSignupEnabled(ctx),
+		"open_registration":         s.adminSvc.OpenRegistrationEnabled(ctx) && !restricted,
+		"restricted_by_domain_list": restricted,
+		"saml_enabled":              s.adminSvc.SAMLEnabled(ctx),
 	})
 }
 
@@ -35,27 +44,38 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	// weaknesses are acceptable here — signup abuse is spam, not credential
 	// guessing, and a shared bucket behind a proxy throttles registrations
 	// rather than locking anyone out of their own account.
-	if !s.loginLimiter.Allow("signup:" + authmw.ClientAddr(r)) {
-		tooManyAttempts(w, time.Minute)
+	if !allowOrRefuse(ctx, w, s.loginLimiter, "signup:"+authmw.ClientAddr(r)) {
 		return
 	}
 
 	var body struct {
-		Email       string `json:"email"`
-		DisplayName string `json:"display_name"`
-		Password    string `json:"password"`
+		Email string `json:"email"`
+		// accepted and ignored since 1.3.0: no password (#360) and no display
+		// name (#374) are taken here, both are chosen on the verification
+		// page. An older client still sends them, and the documentation
+		// promises they are ignored, so they are declared rather than refused.
+		Password    json.RawMessage `json:"password"`
+		DisplayName json.RawMessage `json:"display_name"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
 	allowedDomains := s.adminSvc.AllowedEmailDomains(ctx)
 	openReg := s.adminSvc.OpenRegistrationEnabled(ctx)
 
-	err := s.registration.Register(ctx, body.Email, body.DisplayName, body.Password, allowedDomains, openReg)
+	err := s.registration.Register(ctx, body.Email, allowedDomains, openReg)
 	if err != nil {
 		switch {
+		case errors.Is(err, registration.ErrAlreadyRegistered):
+			// Deliberately the same answer as a successful registration. The
+			// person is not told whether the address is taken — that would
+			// make this endpoint a way to find out who has an account here —
+			// and no verification email is sent, so nobody follows a link
+			// that cannot work. Somebody who genuinely has an account and has
+			// forgotten will reach for the login page, which is where the
+			// answer belongs.
+			signupAccepted(w)
 		case errors.Is(err, registration.ErrDomainNotAllowed):
 			Error(w, http.StatusUnprocessableEntity, "domain_not_allowed", "your email domain is not permitted")
 		case errors.Is(err, registration.ErrOpenRegistrationRequired):
@@ -66,51 +86,161 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	signupAccepted(w)
+}
+
+// signupAccepted is the one answer this endpoint gives whether or not the
+// address could be registered.
+//
+// Identical on purpose. Anything that distinguished them would make signing
+// up a way to find out who already has an account here.
+func signupAccepted(w http.ResponseWriter) {
 	JSON(w, http.StatusAccepted, map[string]string{
 		"message": "Check your email to complete registration.",
 	})
 }
 
-// POST /api/v1/auth/verify-email — exchange a token for an active session.
-func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Token string `json:"token"`
+// GET /api/v1/auth/verify-email?token= — what a verification link is for,
+// without using it (#370): the address, and nothing else. The page shows it,
+// gives a password manager the address, and says a dead link is dead before a
+// password is typed. The token is the only key, and whoever holds it was
+// mailed exactly this address.
+func (s *Server) handleLookupVerification(w http.ResponseWriter, r *http.Request) {
+	// The same budget as the POST and the other anonymous routes, per address:
+	// the token is the only key, so a guess is worth counting.
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+authmw.ClientAddr(r)) {
+		return
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	token := r.URL.Query().Get("token")
+	if !validLinkToken(token) {
+		Error(w, http.StatusUnprocessableEntity, "token_invalid", "invalid verification token")
+		return
+	}
+	pr, err := s.registration.Lookup(r.Context(), token)
+	if isVerificationVerdict(err) {
+		verificationRefused(w, err)
+		return
+	}
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, map[string]string{"email": pr.Email})
+}
+
+// validLinkToken is the shape of a link's token: 64 hex characters (a link
+// mailed since 1.3.0) or a UUID (one mailed before). Anything else cannot be a
+// link, and is refused before a lookup.
+func validLinkToken(t string) bool {
+	if _, err := uuid.Parse(t); err == nil {
+		return true
+	}
+	if len(t) != 64 {
+		return false
+	}
+	for i := 0; i < len(t); i++ {
+		c := t[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// isVerificationVerdict reports whether err is a verdict on the link: unknown,
+// used or replaced, expired, or an address that has gained an account since the
+// link was mailed. Only a verdict is a 422; anything else is a fault and a 500,
+// on the lookup and the POST alike (#373). One list for both, so they cannot
+// drift apart.
+func isVerificationVerdict(err error) bool {
+	return errors.Is(err, registration.ErrNotFound) || errors.Is(err, registration.ErrTokenExpired) ||
+		errors.Is(err, registration.ErrAlreadyRegistered)
+}
+
+// verificationRefused answers a verdict on a link (see isVerificationVerdict).
+// The lookup and the verification answer a verdict the same way.
+func verificationRefused(w http.ResponseWriter, err error) {
+	if errors.Is(err, registration.ErrTokenExpired) {
+		Error(w, http.StatusUnprocessableEntity, "token_expired", "verification link has expired")
+		return
+	}
+	Error(w, http.StatusUnprocessableEntity, "token_invalid", "invalid or already used verification token")
+}
+
+// POST /api/v1/auth/verify-email — exchange a token, and the display name and
+// password the account will have, for an active session.
+func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+authmw.ClientAddr(r)) {
+		return
+	}
+	var body struct {
+		Token       string `json:"token"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
+	}
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
-	tokenID, err := uuid.Parse(body.Token)
-	if err != nil {
+	if !validLinkToken(body.Token) {
 		Error(w, http.StatusUnprocessableEntity, "token_invalid", "invalid verification token")
 		return
 	}
 
-	u, err := s.registration.Verify(r.Context(), tokenID)
+	u, err := s.registration.Verify(r.Context(), body.Token, body.DisplayName, body.Password)
 	if err != nil {
-		if errors.Is(err, registration.ErrTokenExpired) {
-			Error(w, http.StatusUnprocessableEntity, "token_expired", "verification link has expired")
+		if errors.Is(err, registration.ErrDisplayNameRequired) {
+			Error(w, http.StatusBadRequest, "display_name_required", err.Error())
 			return
 		}
-		Error(w, http.StatusUnprocessableEntity, "token_invalid", "invalid or already used verification token")
+		if errors.Is(err, registration.ErrPasswordTooShort) {
+			Error(w, http.StatusBadRequest, "password_too_short", err.Error())
+			return
+		}
+		if errors.Is(err, registration.ErrPasswordTooLong) {
+			Error(w, http.StatusBadRequest, "password_too_long", err.Error())
+			return
+		}
+		if isVerificationVerdict(err) {
+			verificationRefused(w, err)
+			return
+		}
+		handleError(w, err)
 		return
 	}
 
-	mfaEnabled := s.adminSvc.MFAEnabled(r.Context())
-	mfaEnrollmentNeeded := mfaEnabled && s.adminSvc.MFARequiredFor(r.Context(), string(u.Role))
+	// A new account has no factor yet, so only an enrolment can be owed: a
+	// TOTP authenticator, or a passkey for a role that must use one (#616c).
+	role := string(u.Role)
+	owed := auth.SecondStep(auth.SignInFacts{
+		Enforced:        s.adminSvc.MFARequiredFor(r.Context(), role),
+		PasskeyRequired: s.passkeyRequiredFor(r.Context(), role),
+		PasskeysUsable:  s.passkeysAvailable(),
+	})
 
-	if err := s.writeSession(w, r, auth.SessionData{
-		UserID:    u.ID,
-		Role:      u.Role,
-		MFAPassed: !mfaEnrollmentNeeded,
-	}); err != nil {
+	now := time.Now()
+	sd := auth.SessionData{
+		UserID:      u.ID,
+		Role:        u.Role,
+		MFAPassed:   owed.Passed(),
+		PasskeyOwed: owed.PasskeyOwed(),
+		PasskeyHeld: owed.PasskeyHeld(),
+		ProvedWith:  "password",
+		// The person has just chosen the password, so this is a proof (C-02).
+		ProvedAt: now,
+	}
+	if !sd.MFAPassed {
+		sd.PendingUntil = auth.PendingDeadline(now, true)
+	}
+
+	if err := s.startSession(w, r, sd, u.SessionEpoch); err != nil {
 		handleError(w, err)
 		return
 	}
 
 	JSON(w, http.StatusOK, map[string]any{
-		"user":                  u,
-		"mfa_enrollment_needed": mfaEnrollmentNeeded,
+		"user":                      u,
+		"mfa_enrollment_needed":     owed.Enrol,
+		"passkey_enrollment_needed": owed.PasskeyEnrol,
 	})
 }

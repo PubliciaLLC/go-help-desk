@@ -6,7 +6,9 @@ package dbgen
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"time"
 
 	uuid "github.com/google/uuid"
 )
@@ -14,24 +16,328 @@ import (
 type Querier interface {
 	AddGroupMember(ctx context.Context, arg AddGroupMemberParams) error
 	AddGroupScope(ctx context.Context, arg AddGroupScopeParams) error
+	// Rows affected is 1 for a new follower and 0 for one already following, which
+	// is how the service tells a change worth an audit entry from a repeat.
+	AddTicketFollower(ctx context.Context, arg AddTicketFollowerParams) (int64, error)
 	AddTicketTag(ctx context.Context, arg AddTicketTagParams) error
-	AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) error
-	ClearMFA(ctx context.Context, id uuid.UUID) error
+	// Returns a row only when an account matched, for the same reason as ClearMFA
+	// above: a nonexistent id reported success (204, no error) and still wrote an
+	// audit entry. Ends the account's MCP connections in the same statement.
+	AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (AdminSetPasswordRow, error)
+	// Binds an OIDC subject to a local account found by email address, and
+	// reports whether it applied.
+	//
+	// The conditions are the adoption rules, asked at the write rather than by
+	// the caller: the account is live, it is not an administrator, it does not
+	// federate via SAML, and it is not already bound to a different OIDC
+	// subject. Adoption hands an account to whoever the identity provider says
+	// owns that address, so every one of them matters.
+	//
+	// One statement, because this used to be a read, a check in Go, and a write
+	// of the whole row. That carried role, password hash and MFA state from the
+	// read back over anything an administrator changed in between, and the checks
+	// themselves were answered from the same stale copy: an account promoted
+	// between the read and the write was adopted anyway, as an administrator.
+	//
+	// The Go-side check still runs first, because it is what tells the person
+	// WHICH rule refused them. This one is what binds.
+	AdoptUserByOIDCSubject(ctx context.Context, arg AdoptUserByOIDCSubjectParams) (uuid.UUID, error)
+	AnyAttachmentExists(ctx context.Context) (bool, error)
+	AnyCategoryExists(ctx context.Context) (bool, error)
+	// ── Usage ─────────────────────────────────────────────────────────────────────
+	AnyCustomFieldValue(ctx context.Context, fieldDefID uuid.UUID) (bool, error)
+	// Every row, disabled and deleted accounts included: setup never reopens (see
+	// CountAllUsers).
+	AnyUserExists(ctx context.Context) (bool, error)
+	ApproveAuthorizationRequest(ctx context.Context, arg ApproveAuthorizationRequestParams) (int64, error)
+	// Second statement of the approval transaction, after LockUserForGrant: the
+	// session the approval was made from still exists and is this person's. The
+	// middleware checked it before the handler ran, but a change that ends the
+	// account's connections may have committed while the approval waited for the
+	// row: every such change ends the account's sessions in its own transaction,
+	// so a session gone here is a recovery or a sign-out that came first, and the
+	// approval must make nothing. A plain read: the row lock above orders this
+	// against every such change.
+	//
+	// And the session's epoch is the account's (see GetSession in sessions.sql):
+	// a session written while such a change waited, or minted after it by a
+	// request in flight across it, still exists but is stale, and approves nothing.
+	ApprovingSessionLive(ctx context.Context, arg ApprovingSessionLiveParams) (bool, error)
+	// Which level of a classification being NEWLY picked is archived: 'category',
+	// 'type', 'item', or '' when none is. Highest level first, so a ticket aimed at
+	// an archived category is told about the category, not the type under it.
+	//
+	// A NULL argument means "not being picked" and is skipped; the caller passes
+	// only the levels that differ from what the ticket already holds, because a
+	// ticket already sitting in an archived node keeps it (#421). An id that does
+	// not exist matches nothing here: CategoryExists and CTIIsCoherent refuse
+	// those.
+	ArchivedCTINode(ctx context.Context, arg ArchivedCTINodeParams) (string, error)
+	// Moves the account's security epoch on, and nothing else. Used by a factor
+	// change that signs out the owner's other sessions: the caller's own session is
+	// kept and re-minted by the handler under the epoch returned here, the others
+	// are deleted by id (DeleteSessionsByID) under the same lock.
+	BumpSessionEpoch(ctx context.Context, id uuid.UUID) (int64, error)
+	// Whether a category/type/item triple exists and hangs together: the type
+	// belongs to the category, and the item belongs to the type.
+	//
+	// One question rather than three, because the foreign keys are the only thing
+	// that was asking and they speak at the INSERT — after the tracking number
+	// has been taken. Verified: five refused creates advanced the sequence by
+	// five. REST checked that the type belonged to the category; MCP checked
+	// neither; nobody checked the item at all, and there is no composite key for
+	// item-to-type, so a ticket could carry a type and an item that do not go
+	// together and then be routed on that.
+	CTIIsCoherent(ctx context.Context, arg CTIIsCoherentParams) (sql.NullBool, error)
+	// Whether a category id is real. Checked before a tracking number is taken,
+	// because the foreign key only speaks at the INSERT — by which point the
+	// number is gone and the sequence has a permanent gap. Staff and MCP were
+	// never validated here; only a reporting user's category was checked, and
+	// that check is about whether the category is OPEN to them, not whether it
+	// exists.
+	CategoryExists(ctx context.Context, id uuid.UUID) (bool, error)
+	// Takes one attempt off the account's TOTP budget, and reports what is left.
+	//
+	// Called BEFORE the code is checked, which is the whole point. The previous
+	// order was read the lock, check the code, then count a failure -- three
+	// statements, and every request that started before the first UPDATE landed
+	// read "not locked" and went on to verify. Measured against the real server:
+	// forty parallel wrong codes, thirty-six of them verified, limit five. An
+	// attacker holding the password -- the exact case MFA exists for -- got a few
+	// hundred guesses per window instead of five.
+	//
+	// One UPDATE has no such window. Concurrent updates of one row serialise in
+	// Postgres and each re-reads the row it is updating, so forty requests take
+	// the numbers one to forty and the caller refuses everything past the budget.
+	//
+	// Three cases, in the order the CASE tests them:
+	//
+	//   locked and still locked   the count keeps rising and the deadline does
+	//                             NOT move, so an attacker hammering a locked
+	//                             account cannot hold the owner out forever by
+	//                             pushing the lock further away.
+	//   locked and expired        the window is over: back to one, lock cleared.
+	//                             Without this the count stays at the maximum and
+	//                             the next single attempt re-locks immediately.
+	//   not locked                count it, and lock once the budget is spent.
+	ClaimMFAAttempt(ctx context.Context, arg ClaimMFAAttemptParams) (ClaimMFAAttemptRow, error)
+	// Takes up to page_limit due rows for this worker. SKIP LOCKED lets several
+	// replicas claim at once without two taking the same row; the lease
+	// (claimed_until) returns a row to the pool if its worker dies mid-send.
+	// attempts counts the claim, so a row that crashes its worker every time
+	// still runs out of attempts.
+	//
+	// The page is a MATERIALIZED CTE, not `id IN (SELECT ... LIMIT n)`: with the
+	// subquery inline a nested-loop semi join re-runs it per row of the table, and
+	// each re-run skips the rows already updated and takes the next n, so one claim
+	// can lease every due row and count an attempt against each. The bad plan is
+	// chosen when the table is estimated at about one row, which is the outbox's
+	// usual state (measured at default planner settings).
+	ClaimNotifications(ctx context.Context, arg ClaimNotificationsParams) ([]ClaimNotificationsRow, error)
+	// Anything over a day old (an approved request keeps its row that long: a code
+	// presented again is how a replay is told from an unknown code), and a request
+	// nobody approved once it has expired.
+	CleanupAuthorizationRequests(ctx context.Context) (int64, error)
+	CleanupGrants(ctx context.Context) (int64, error)
+	CleanupPublicClients(ctx context.Context) (int64, error)
+	CleanupTokens(ctx context.Context) (int64, error)
+	// Clears EVERY second factor an account holds and ends every session it has
+	// open, as one statement. Returns how many users matched (0 or 1) and how many
+	// passkeys went.
+	//
+	// One statement so that it is all or nothing. reset-factors used to run three
+	// (delete the passkeys, clear the TOTP columns, delete the sessions), and a
+	// failure between the second and the third left an account with no factor and
+	// its MFAPassed=true sessions alive -- the state the session revocation exists
+	// to prevent (#307 item 4). A data-modifying CTE shares the statement's
+	// snapshot and commits or rolls back with it, which a transaction would give
+	// but without the plumbing; the ...UnlessLastAdmin statements are the same
+	// shape for the same reason.
+	//
+	// Passkeys as well as TOTP, because "Reset MFA" cleared only the TOTP columns:
+	// on a passkey-only account the administrator got a success and the person
+	// stayed locked out by the key they had lost (#307 item 2).
+	//
+	// Sessions are ended here and not only by the caller for the reason the
+	// reset-factors command spells out: a surviving session carries MFAPassed=true
+	// from the factor just cleared, and could register a factor of its own.
+	//
+	// Works on a disabled or deleted account, like ClearMFA before it.
+	ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFactorsRow, error)
+	// :execrows, not :exec: an UPDATE matching zero rows still reports no error,
+	// so a nonexistent id looked like a successful clear. Service.ResetMFA writes
+	// an audit entry once this returns without error, and #306's own adversarial
+	// review caught that: a nonexistent target got a permanent, falsely-attributed
+	// audit row for an account that never existed. The caller checks rows
+	// affected and reports ErrNotFound when it is zero.
+	//
+	// Ends the account's MCP connections like the other recovery statements,
+	// and returns how many, with no row when nothing matched.
+	ClearMFA(ctx context.Context, id uuid.UUID) (ClearMFARow, error)
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
 	// prior failed attempts once the user authenticates successfully.
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
+	ClientFirstSeen(ctx context.Context, clientID uuid.UUID) (bool, error)
+	// Every key the account holds, expired ones included: what the cap counts.
+	CountAPIKeysByUser(ctx context.Context, userID uuid.UUID) (int64, error)
+	// Every row, including disabled and soft-deleted accounts.
+	//
+	// This is what gates /setup, and the filtered count above is why it had to
+	// exist. Soft-delete or disable every account -- which an administrator can do
+	// to their own, sole, admin account, since nothing stops them -- and the
+	// filtered count returns zero, /setup/status answers {"needed": true}, and
+	// anyone on the internet can POST /setup and be handed an administrator over
+	// the existing data: every ticket, every customer, every attachment.
+	//
+	// "Setup is permanently blocked once complete" is what the design says. A
+	// count of live accounts cannot express "permanently"; a count of rows can,
+	// because nothing in this system hard-deletes a user.
+	CountAllUsers(ctx context.Context) (int64, error)
+	// Same filters as SearchAuditLog, but BOUNDED: it counts at most count_cap
+	// matches and stops, so the cost is that of finding count_cap rows, not of
+	// scanning a table nobody prunes (#331). The caller asks for the cap plus one
+	// and reads "more than the cap" off the result; an answer at or under the cap
+	// is exact.
+	CountAuditLog(ctx context.Context, arg CountAuditLogParams) (int64, error)
+	CountCustomFieldValues(ctx context.Context, fieldDefID uuid.UUID) (int64, error)
+	CountCustomFieldValuesByValue(ctx context.Context, fieldDefID uuid.UUID) ([]CountCustomFieldValuesByValueRow, error)
+	// Accounts that hold a second factor, an authenticator app or a passkey, by
+	// role: the count the settings page shows. Deleted, disabled and service
+	// accounts are not counted. An administrator is counted, unlike the old-hash
+	// count above: this is a number to show, not a reset to wait for.
+	CountFactorHoldersByRole(ctx context.Context) ([]CountFactorHoldersByRoleRow, error)
+	CountGrantsForUserClient(ctx context.Context, arg CountGrantsForUserClientParams) (int64, error)
+	// Only what a guest uploaded: staff and reporter files do not count toward the
+	// guest cap (#445).
+	CountGuestAttachments(ctx context.Context, ticketID uuid.UUID) (int64, error)
+	// How many administrators this instance would still have if $1 stopped being
+	// one.
+	//
+	// Nothing stopped an administrator disabling, demoting or deleting their own
+	// sole admin account: all three answered 200 or 204, the next request was 401,
+	// and setup does not reopen (HasUsers counts every row, deliberately). The
+	// instance was then left with no way in at all short of editing the database.
+	CountOtherActiveAdmins(ctx context.Context, id uuid.UUID) (int64, error)
+	// Deleting a category cascades to its SLA policies, and sla_records.policy_id
+	// is ON DELETE RESTRICT, so a record left behind by a ticket that has since
+	// moved to another category still blocks the delete (#418).
+	CountSLARecordsByCategory(ctx context.Context, categoryID uuid.NullUUID) (int64, error)
+	// sla_records.policy_id is ON DELETE RESTRICT: a record's targets and breach
+	// stamps only mean something against the policy that set them. Counting first
+	// turns the raw foreign-key 500 into a refusal naming how many tickets depend
+	// on the policy (#261) -- the same reason CountStatusHistoryByStatus exists.
+	CountSLARecordsByPolicy(ctx context.Context, policyID uuid.UUID) (int64, error)
+	CountSearchUsersAdmin(ctx context.Context, arg CountSearchUsersAdminParams) (int64, error)
 	// Rows in ticket_status_history that reference a status, in either direction.
 	// ticket_status_history has foreign keys to statuses with no ON DELETE action,
 	// so a status with zero CURRENT tickets can still be undeletable because a past
 	// transition mentions it. Counting first turns a raw foreign-key 500 into an
 	// explanation the administrator can act on.
 	CountStatusHistoryByStatus(ctx context.Context, toStatusID uuid.UUID) (int64, error)
+	// tickets.category_id is ON DELETE RESTRICT. Counting first turns the raw
+	// foreign-key 500 into a 409 that says how many tickets are in the way (#418).
+	CountTicketsByCategory(ctx context.Context, categoryID uuid.UUID) (int64, error)
+	CountTicketsByItem(ctx context.Context, itemID uuid.NullUUID) (int64, error)
 	CountTicketsByStatus(ctx context.Context, statusID uuid.UUID) (int64, error)
-	CountTicketsByStatusForAssignee(ctx context.Context, arg CountTicketsByStatusForAssigneeParams) (int64, error)
-	CountTicketsByStatusForReporter(ctx context.Context, arg CountTicketsByStatusForReporterParams) (int64, error)
+	// A ticket that holds an item also holds that item's type, so this covers
+	// the type's items too.
+	CountTicketsByType(ctx context.Context, typeID uuid.NullUUID) (int64, error)
+	// How many tickets ListTicketsFiltered would return for the same parameters,
+	// without paging: the dashboard's counts (#675). It is that query with the select
+	// list replaced by count(*) and everything from ORDER BY to the end removed,
+	// the same reply_hits CTE, SLA lateral and WHERE, so the store fills both from
+	// one function. The two are held equal by TestSQL_DashboardQueriesShareTheListRule
+	// (comments and whitespace aside): change one, copy the change to the other.
+	// Single values are NULL-means-absent and arrays are cardinality(...) = 0, so
+	// one prepared statement serves every combination. The store always passes a
+	// non-nil array.
+	//
+	// The SLA bucket joins the CURRENT record only and is computed only when the
+	// filter or the sort asks for it (the first condition in the lateral is a
+	// parameter-only test, so the planner evaluates it once, not per ticket). It is
+	// a lateral join and not a correlated subquery because the planner can hash
+	// join it: as a subquery, sorting by SLA took 1 s at 200k instead of 0.25 s. It
+	// reproduces sla.StatusFor, the live read the list indicator shows, NOT the
+	// breach stamps: StatusFor never reads them, and a target met on time keeps
+	// its frozen reading. Per target, with elapsed as sla.ElapsedFrom has it
+	// (the clock stops at pending_since or at the instant the target was met):
+	//   a met target with a frozen reading  -> that reading
+	//   anything else                       -> LEAST(COALESCE(pending_since, at), at)
+	//                                          - start - pause, with at = the met
+	//                                          instant, or now while outstanding
+	// 0 = a target at or past 100% (red), 1 = otherwise one at or past 80%
+	// (amber, exactly target_min * 48 seconds), 2 = everything else. This is the
+	// third copy of the formula, after sla.ElapsedFrom and ListSLABreachCandidates;
+	// TestListFiltered_SLAAgreesWithStatusFor holds it to the first.
+	CountTicketsFiltered(ctx context.Context, arg CountTicketsFilteredParams) (int64, error)
+	// The counts a caller's status list is made of, one grouped statement each
+	// (ticket.Service.StatusesWithCounts). A status nobody holds has no row.
+	CountTicketsPerStatus(ctx context.Context) ([]CountTicketsPerStatusRow, error)
+	// By ASSIGNMENT, not by what the caller may see: a staff member is counted the
+	// tickets assigned to them or to a group they belong to, which under scope
+	// enforcement can be fewer than they may open. That is the rule (DESIGN,
+	// Statuses). The groups are read here, from group_members, so the count is one
+	// statement and the service needs no group lookup.
+	CountTicketsPerStatusForAssignee(ctx context.Context, userID uuid.UUID) ([]CountTicketsPerStatusForAssigneeRow, error)
+	CountTicketsPerStatusForReporter(ctx context.Context, reporterUserID uuid.NullUUID) ([]CountTicketsPerStatusForReporterRow, error)
 	CountUsers(ctx context.Context) (int64, error)
-	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) error
+	// Accounts that would have to reset their password once the grace period
+	// ends (#453): enabled, not an administrator (every administrator is exempt),
+	// not a service account, and holding a bcrypt hash made below cost $1. An
+	// empty hash (SSO-only) or one bcrypt cannot read does not match the pattern
+	// and is not counted; the CASE keeps the cast from running on it.
+	CountUsersWithOldPasswordHash(ctx context.Context, dollar_1 int32) (int64, error)
+	// Whether this account has a passkey at all.
+	//
+	// This is what makes MFARequiredFor satisfiable by a passkey rather than only
+	// by TOTP, and it is a count rather than an EXISTS because the same question
+	// is asked when deciding whether removing one leaves the account with none.
+	CountWebAuthnCredentialsForUser(ctx context.Context, userID uuid.UUID) (int64, error)
+	// The owner must still be able to hold a key, and still be who the caller
+	// checked the scopes against, when the key is written: the owner's row is read
+	// FOR SHARE, which waits for a concurrent disable, delete or role change (each
+	// an UPDATE of that row) and then sees its result, so a key cannot slip in
+	// beside the statement that deleted the others.
+	//
+	//   * role = $9 is the role the scopes were checked against (WithinRole). A
+	//     demotion that lands between that check and this insert leaves a key the
+	//     new role could not have been issued; the caller is told the role changed
+	//     and asks again.
+	//   * NOT service_account: a service user (an OAuth client's identity) has its
+	//     own credential and never holds a key.
+	//   * At most 25 keys per account (C-13), expired ones included; the count can
+	//     be passed by creates at the same instant, accepted as a tidiness cap.
+	//
+	//   * creator_epoch, when given, is the security epoch of the session the key
+	//     is made from, and the creator's row (created_by) must still have it,
+	//     read FOR SHARE like the owner's: a recovery of the creator's account
+	//     (each an UPDATE of that row, bumping the epoch) that lands while the
+	//     request is in flight refuses the key, which would otherwise outlive the
+	//     recovery its session did not. NULL: no session made it (a test's seed).
+	//
+	// Lock order: the creator's row, then the owner's. The creator's EXISTS does
+	// not refer to the owner, so the planner makes it the statement's one-time
+	// filter, run before the owner is scanned (EXPLAIN shows it). With the owner a
+	// staff member, or the creator themself, that is the lifecycle statements'
+	// order (every administrator by id, then the target): they queue, and never
+	// cycle. An owner who is another administrator can sort below the creator and
+	// cross them; no route issues that key (cannot_issue_for_administrator), and
+	// the store runs the statement again if one is ever killed (dbretry), as it
+	// would after a change of plan. Do not lock the two rows in id order: a staff
+	// owner whose id sorts below the creator's would then cycle with a disable.
+	//
+	// 0 rows: refused (the caller re-reads the owner and the creator to say why).
+	//
+	// The other order, a disable, delete or role change that STARTS while this
+	// statement is mid-flight, is not covered by this lock: that statement took its
+	// snapshot before this key committed, so its own DELETE does not see it. It is
+	// covered by the lifecycle statements (users.sql), which delete again, in a
+	// second statement of the same transaction, once they hold the owner's row.
+	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error)
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
+	// via, credential_kind and credential_id are where the write came from (see
+	// audit.Provenance). All NULL when the write carried none, and NULL together or
+	// not at all for the credential (audit_log_credential_pair_check).
 	CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error
 	CreateCannedResponse(ctx context.Context, arg CreateCannedResponseParams) (CannedResponse, error)
 	CreateCategory(ctx context.Context, arg CreateCategoryParams) error
@@ -42,10 +348,20 @@ type Querier interface {
 	CreateGroup(ctx context.Context, arg CreateGroupParams) error
 	CreateGuestAccessToken(ctx context.Context, arg CreateGuestAccessTokenParams) error
 	CreateItem(ctx context.Context, arg CreateItemParams) error
+	// Creates the client AND its service user (#420) as one statement, so a
+	// failure on either leaves neither: a client with no user cannot act, and a
+	// user with no client is an orphan nobody can see the reason for.
+	//
+	// The user is named after the client, staff, with no password, no factor and
+	// no SSO identity (the users_service_account_inert constraint insists). Its
+	// address is made from the client's id: it only has to be unique, and
+	// ".invalid" (RFC 2606) can never receive mail. The oauth_clients foreign key
+	// is checked at the end of the statement, so inserting both here is fine.
 	CreateOAuthClient(ctx context.Context, arg CreateOAuthClientParams) error
 	CreatePlugin(ctx context.Context, arg CreatePluginParams) error
 	// author_id is NULL for a reply written by a guest, who has no account. That is
 	// the only way it is NULL: every other path passes the acting user.
+	// body_format has no column default (migration 000055), so every writer names it.
 	CreateReply(ctx context.Context, arg CreateReplyParams) error
 	CreateSLAPolicy(ctx context.Context, arg CreateSLAPolicyParams) error
 	CreateSLARecord(ctx context.Context, arg CreateSLARecordParams) error
@@ -53,38 +369,279 @@ type Querier interface {
 	CreateStatusHistoryEntry(ctx context.Context, arg CreateStatusHistoryEntryParams) error
 	CreateTag(ctx context.Context, name string) (Tag, error)
 	CreateTicket(ctx context.Context, arg CreateTicketParams) error
+	// follow_up is true only for the link the follow-up action writes (#625); it is
+	// what a requester's one-follow-up cap counts.
 	CreateTicketLink(ctx context.Context, arg CreateTicketLinkParams) error
 	CreateType(ctx context.Context, arg CreateTypeParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) error
+	// Records a credential after its registration ceremony has been verified.
+	//
+	// Nothing calls this until the attestation has been checked: the design's rule
+	// is that a staged challenge never reaches the account until the person has
+	// proved they hold the key, which is why TOTP grew GenerateMFASecret and
+	// ConfirmMFAEnrollmentWith in place of the older EnrollMFA.
+	CreateWebAuthnCredential(ctx context.Context, arg CreateWebAuthnCredentialParams) error
 	CreateWebhookConfig(ctx context.Context, arg CreateWebhookConfigParams) error
-	DeleteAPIKey(ctx context.Context, id uuid.UUID) error
+	DeleteAPIKey(ctx context.Context, id uuid.UUID) (int64, error)
+	// The self-service revoke (#450): the owner is part of the statement, so a key
+	// that is somebody else's deletes nothing and is indistinguishable from one
+	// that does not exist.
+	DeleteAPIKeyForUser(ctx context.Context, arg DeleteAPIKeyForUserParams) (int64, error)
+	// Every key a user owns, for an administrator's password reset that asks to
+	// revoke them too (#450). Returns how many, which the audit entry records.
+	DeleteAllAPIKeysForUser(ctx context.Context, userID uuid.UUID) (int64, error)
+	DeleteAllGrants(ctx context.Context) (int64, error)
 	DeleteAttachment(ctx context.Context, id uuid.UUID) error
-	DeleteCannedResponse(ctx context.Context, id uuid.UUID) error
-	DeleteCategory(ctx context.Context, id uuid.UUID) error
-	DeleteCustomFieldAssignment(ctx context.Context, id uuid.UUID) error
+	// The retention sweep's hard delete, one batch (#629). No archive table — see
+	// audit.Store's own comment on DeleteOlderThan for why. Oldest first, so the
+	// created_at index serves it; SKIP LOCKED so a row someone else holds is left
+	// for the next sweep and not waited on.
+	//
+	// The batch is a MATERIALIZED CTE, not `id IN (SELECT ... LIMIT n)`. With the
+	// subquery inline, a nested-loop semi join re-runs it for every row of
+	// audit_log, and each re-run skips the rows this statement has already deleted
+	// and takes the next n: one batch then deletes every expired row, not n. Which
+	// plan wins follows the table statistics, and the bad one is chosen when the
+	// table is estimated at about one row (measured at default planner settings).
+	// The CTE is evaluated once, whatever the plan.
+	DeleteAuditLogBatch(ctx context.Context, arg DeleteAuditLogBatchParams) (int64, error)
+	DeleteCannedResponse(ctx context.Context, id uuid.UUID) (int64, error)
+	// Takes the custom-field assignments of the category, of its types and of
+	// their items with it (#419). custom_field_assignments.scope_id has no foreign
+	// key, so they were left pointing at nothing. One statement, so the assignments
+	// and the node go together or not at all: if the delete is refused (a ticket
+	// arrived meanwhile), the assignments stay.
+	//
+	// Each assignment taken is audited as custom_field_detached in the same statement
+	// (#603), so the entries and the delete also go together or not at all. Names are
+	// read from the statement's snapshot, which is how the entry can say where the
+	// field was attached after the node is gone. sqlc.narg(actor_id) is the
+	// administrator; NULL when there is none. via, credential_kind and credential_id
+	// are the write's audit.Provenance, filled by categorystore from the context
+	// (this is the one audit insert that is not auditstore's); NULL when there is none.
+	// The path text matches GetAssignmentScopePath.
+	DeleteCategory(ctx context.Context, arg DeleteCategoryParams) (int64, error)
+	// Deny: a pending request only (an error request is dismissed by following its
+	// link, and is left to expire). Returns what the redirect needs.
+	DeleteConnectRequest(ctx context.Context, arg DeleteConnectRequestParams) (DeleteConnectRequestRow, error)
+	DeleteCustomFieldAssignment(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteCustomFieldValue(ctx context.Context, arg DeleteCustomFieldValueParams) error
+	DeleteEmailTemplateOverride(ctx context.Context, name string) error
+	// Housekeeping, not a security control: an expired token already resolves to
+	// nothing (GetTicketByGuestToken filters on expiry), so this only stops the
+	// table growing, by one row per mail sent on a closed ticket among others.
+	// clock_timestamp() for the same reason as the lookup: one clock decides a
+	// token's lifetime. One batch, oldest first so idx_guest_access_tokens_expires_at
+	// serves it; SKIP LOCKED so a row someone else holds is left for the next sweep
+	// and not waited on.
+	//
+	// The batch is a MATERIALIZED CTE, not `id IN (SELECT ... LIMIT n)`: with the
+	// subquery inline a nested-loop semi join re-runs it per row of the table, and
+	// each re-run skips the rows already deleted and takes the next n, so one batch
+	// can delete every expired token. The CTE is evaluated once, whatever the plan.
+	// The bad plan is chosen when the table is estimated at about one row (measured
+	// at default planner settings).
+	DeleteExpiredGuestAccessTokens(ctx context.Context, batchSize int32) (int64, error)
+	// Removes up to batch rows whose window has ended. A bounded batch, called in a
+	// loop, so that clearing a backlog (a burst of attempts on made-up email
+	// addresses) is many short statements and not one that holds locks and writes a
+	// huge amount of WAL at once. The window_end index serves it.
+	//
+	// The outer WHERE repeats the expiry test on purpose. The subquery picks keys
+	// from a snapshot, and a request can reopen one (TakeRateLimit replaces its
+	// window) before this statement reaches the row; matching on the key alone then
+	// deleted the live window and the key's budget started again from nothing. With
+	// the test here the row is re-read after the lock wait, and a reopened one no
+	// longer matches.
+	DeleteExpiredRateLimits(ctx context.Context, arg DeleteExpiredRateLimitsParams) (int64, error)
 	DeleteExpiredSessions(ctx context.Context) (int64, error)
-	DeleteGroup(ctx context.Context, id uuid.UUID) error
-	// Rotation and revocation are the same operation: remove what the ticket has.
-	// Rotation then inserts a replacement in the same transaction; revocation
-	// does not.
+	DeleteFailedNotificationsBefore(ctx context.Context, failedAt sql.NullTime) (int64, error)
+	DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow, error)
+	DeleteGrantForUser(ctx context.Context, arg DeleteGrantForUserParams) (DeleteGrantForUserRow, error)
+	DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID) ([]DeleteGrantsForClientRow, error)
+	// Every connection of one person and their approvals whose code is unspent.
+	// Only after LockUserForConnectionEnd in the same transaction (the store runs
+	// both): an approval holding the account's row has an insert this statement
+	// cannot see, so it waits for the row first, and its snapshot then has it.
+	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeleteGrantsForUserRow, error)
+	// "Also disconnect my older connections to this app".
+	DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrantsForUserClientParams) ([]DeleteGrantsForUserClientRow, error)
+	DeleteGroup(ctx context.Context, id uuid.UUID) (int64, error)
+	// Rotation: remove what the ticket has, then insert a replacement in the same
+	// transaction. Used only for a ticket that is not Closed — closing no longer
+	// revokes (#349), and a Closed ticket's links are added to, never replaced.
 	DeleteGuestAccessTokensForTicket(ctx context.Context, ticketID uuid.UUID) error
-	DeleteItem(ctx context.Context, id uuid.UUID) error
-	DeleteOAuthClient(ctx context.Context, id uuid.UUID) error
+	// As DeleteCategory: the item's field assignments go in the same statement.
+	DeleteItem(ctx context.Context, arg DeleteItemParams) (int64, error)
+	DeleteNotification(ctx context.Context, id uuid.UUID) error
+	// Deletes the client and soft-deletes its service user in one statement, still
+	// reporting rows affected so an unknown id stays a 404 (#431). The user is
+	// kept, not removed: tickets and replies it wrote keep their author's name.
+	DeleteOAuthClient(ctx context.Context, id uuid.UUID) (int64, error)
 	DeletePendingRegistration(ctx context.Context, id uuid.UUID) error
 	DeletePlugin(ctx context.Context, id string) error
-	DeleteSLAPolicy(ctx context.Context, id uuid.UUID) error
-	DeleteSession(ctx context.Context, id string) error
+	DeleteSLAPolicy(ctx context.Context, id uuid.UUID) (int64, error)
+	// Reports how many rows went: a re-mint that finds its own row already gone
+	// (ended while the request was in flight) must refuse rather than mint.
+	DeleteSession(ctx context.Context, id string) (int64, error)
+	// Deletes the listed sessions and reports how many went. The store passes only
+	// ids it read for the account under the lock.
+	DeleteSessionsByID(ctx context.Context, ids []string) (int64, error)
 	// Every session a user holds. Used for disable, role change, password change
 	// and MFA reset — the events after which a cookie minted under the old state
 	// must stop working.
 	DeleteSessionsForUser(ctx context.Context, userID uuid.NullUUID) error
+	DeleteSiteIcon(ctx context.Context) (int64, error)
+	// A row only has to outlive the cookie it records. The cookie lives 5 minutes
+	// (auth.SAMLHandoverMaxAge). A day leaves a wide margin for clock differences
+	// between the replica that minted the cookie (whose clock sets its expiry) and
+	// this database (whose clock sets spent_at).
+	DeleteStaleSAMLHandovers(ctx context.Context) error
 	DeleteStatus(ctx context.Context, id uuid.UUID) error
-	DeleteTicketLink(ctx context.Context, arg DeleteTicketLinkParams) error
-	DeleteType(ctx context.Context, id uuid.UUID) error
-	DeleteWebhookConfig(ctx context.Context, id uuid.UUID) error
+	DeleteTicketLink(ctx context.Context, arg DeleteTicketLinkParams) (int64, error)
+	// As DeleteCategory: the type's own and its items' field assignments go in the
+	// same statement.
+	DeleteType(ctx context.Context, arg DeleteTypeParams) (int64, error)
+	// Step 2 for every statement above that ends an account's MCP connections,
+	// run in the same transaction after it. The statement's own CTEs share its
+	// snapshot, so a connection approved while it waited for the account's row
+	// (LockUserForGrant holds that row) is not in it; this one starts after the
+	// row is held, so after that approval has committed, and sees it.
+	DeleteUserConnections(ctx context.Context, userID uuid.UUID) (int64, error)
+	// Removes one credential, and reports whether it was this user's to remove.
+	//
+	// Scoped by user_id as well as id, in the statement rather than by a check in
+	// Go: an id is not an authorisation, and the caller having read the row a
+	// moment ago is the read-then-write shape the rest of this codebase has spent
+	// several rounds removing.
+	DeleteWebAuthnCredential(ctx context.Context, arg DeleteWebAuthnCredentialParams) (uuid.UUID, error)
+	DeleteWebhookConfig(ctx context.Context, id uuid.UUID) (int64, error)
+	DeleteWebhookDeliveries(ctx context.Context, webhookID uuid.UUID) error
 	DisableUser(ctx context.Context, id uuid.UUID) error
+	// Disables a user, refusing if that would leave the instance with no active
+	// administrator. Returns the id and how many keys went when it applied,
+	// nothing when it did not.
+	//
+	// Keys (1.3.0 hardening, C-03): every key of the account is deleted with it.
+	// Re-enabling an account is "this person may sign in again", not "and every
+	// credential they had is good again": keys are cheap to re-issue and dangerous
+	// to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin below, and for
+	// SetUserRoleUnlessLastAdmin where the new role may not hold the key.
+	//
+	// In two steps, which the store (userstore.lifecycleWrite) runs in ONE
+	// transaction:
+	//   1. This statement. The data-modifying CTE shares the statement's snapshot
+	//      and runs whether or not it is referenced, so the account cannot change
+	//      without the keys it can see going too, and a refusal (no row from upd)
+	//      deletes nothing. It also holds the account's row until commit.
+	//   2. A DELETE of the same keys, run only when step 1 applied (DeleteAllAPIKeysForUser,
+	//      RevokeAPIKeysOutsideScopes), in a statement of its own. A key whose
+	//      create was mid-flight when this statement began is not in step 1's
+	//      snapshot; step 2 starts after step 1 has the row, so after that create
+	//      has committed (it held the row FOR SHARE, which step 1's UPDATE waited
+	//      for), and sees it. Without step 2 that key would outlive the account's
+	//      disable and be revived by the next enable.
+	// The counts of both go to the audit entry, written in the same transaction.
+	// A user's MCP connections go the same way: CTEs beside revoked, each
+	// adding its count to the final SELECT, and a sweep of their own as step 2
+	// (DeleteUserConnections), for the key's reason: an approval that was waiting
+	// for the account's row when this statement began is not in its snapshot.
+	//
+	// Count and write in one statement, locking every active administrator row
+	// first. Counting in Go and then writing was two statements with nothing
+	// between them, and it lost: two parallel requests both counted before either
+	// wrote. Measured, twenty-eight rounds in thirty ended with zero
+	// administrators — and it did not need two people. One administrator sending
+	// "remove Bob" and "remove me" together did it every time.
+	//
+	// BEFORE ADDING PASSWORDLESS SIGN-IN, READ THIS.
+	//
+	// This guard covers three ways to remove an administrator — disable, delete,
+	// demote — and says nothing about removing their last way to AUTHENTICATE.
+	// That is deliberate and currently correct, because a password is always a way
+	// in: MFA enrolment sits outside RequireMFA in meRouter, so an administrator
+	// with no working factor signs in with their password, reaches enrolment and
+	// recovers without anyone's help. TestSoleAdministrator_CanSelfRecoverWith-
+	// NoSecondFactor fails if that stops being true.
+	//
+	// Passkeys as a password REPLACEMENT break it. With no password there is no
+	// self-recovery, and an administrator whose last credential is removed is
+	// locked out permanently — setup does not reopen. The fourth case belongs in
+	// the change that introduces passwordless, in these statements, not in a
+	// follow-up issue. See docs/DESIGN.md → Authentication → Passkeys, and the
+	// entry in .claude/CLAUDE.md under Recorded architecture decisions.
+	//
+	// The target carries `deleted_at IS NULL` of its own. The guard counted the
+	// OTHER administrators as live ones, but the row it wrote was matched on id
+	// alone — so an administrator holding a soft-deleted account's id could still
+	// act on it, and SetUserRoleUnlessLastAdmin would happily mark a deleted row
+	// `admin`. It could not tip the live-administrator count either way, since a
+	// deleted row was never counted, and nothing restores such a row today. It is
+	// closed anyway: a guarantee that holds only because no restore path happens
+	// to exist is one that breaks the day somebody writes one.
+	//
+	// deleted_at and not disabled: a suspended account is still an account, and
+	// demoting, deleting or re-disabling one is ordinary administration. A
+	// deleted account is gone.
+	//
+	// FOR UPDATE over ALL of them, not just the others, because the lock sets
+	// have to overlap: locking only the other administrators means two requests
+	// lock different rows and neither waits. ORDER BY id so two of these cannot
+	// deadlock. When the second one unblocks, Postgres re-checks the locked rows
+	// against the WHERE, so a row the first request just demoted is no longer
+	// counted.
+	DisableUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (DisableUserUnlessLastAdminRow, error)
+	// Whether any row holds this address, INCLUDING a deleted one.
+	//
+	// GetUserByEmail hides deleted rows, which is right for logging in and wrong
+	// for this: the unique constraint is on every row, so a deleted account still
+	// owns its address. Checking with the login query meant a signup for a
+	// deleted account's address was accepted, a verification email went out, and
+	// the link failed at the end with "invalid or already used token" — which is
+	// exactly the dead end that check was added to prevent.
+	EmailIsTaken(ctx context.Context, email string) (bool, error)
+	// What the admin email warning reads (#456): email and signup-verification rows that are retrying after
+	// an error, or gave up in the last day, and the newest of their error texts.
+	// Delivered rows are deleted, so a healthy mailer leaves nothing to count, and
+	// a failed row older than a day no longer says anything about now.
+	EmailOutboxHealth(ctx context.Context) (EmailOutboxHealthRow, error)
+	// Turns MFA on using whatever secret the row still holds, and reports whether
+	// it applied.
+	//
+	// The flag and nothing else. ConfirmMFAEnrollment used to read the row,
+	// validate a code against the secret it found, and then write that same
+	// secret back alongside the flag — a read-modify-write with a TOTP validation
+	// in the middle of it. An administrator's "reset MFA" committing in that
+	// window was undone: the cleared secret came back and MFA was re-enabled with
+	// the authenticator the reset existed to revoke.
+	//
+	// Writing only the flag removes the carried copy. The `mfa_secret <> ''` test
+	// is what makes the reset win: once the secret is cleared there is nothing to
+	// enable, no row comes back, and the caller reports that enrolment was
+	// reset rather than silently turning MFA on against an empty secret.
+	EnableMFAIfStillEnrolled(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	EnableUser(ctx context.Context, id uuid.UUID) error
+	// Ends every session of one person, in the transaction that ends their
+	// connections (sign out everywhere with the box ticked; a suspected cloned key;
+	// the first second factor): adds one to the account's security epoch and
+	// deletes the session rows, so a session minted afterwards by a request that
+	// was already in flight is dead too (see GetSession in sessions.sql).
+	//
+	// from_epoch, when given, is the epoch of the session asking (the first second
+	// factor, whose caller is handed a new session under the new epoch): the
+	// account changes only while it still has that epoch. Returns the new epoch;
+	// no row when from_epoch is stale (a recovery came first: the asking session
+	// is itself ended) or the account does not exist.
+	EndSessionsOfUser(ctx context.Context, arg EndSessionsOfUserParams) (int64, error)
+	// A repeat of an id is ignored, so the webhook fan-out, whose row ids derive
+	// from the fan-out row, can be re-run after a crash without queueing a hook
+	// twice (#448).
+	EnqueueNotification(ctx context.Context, arg EnqueueNotificationParams) error
+	// Makes room: deletes the oldest never-used clients (never approved, no
+	// connection, no live request) until fewer than max_unused remain, so the cap
+	// is a row bound and not a lock-out. A client someone is authorizing is kept.
+	EvictUnusedClients(ctx context.Context, maxUnused int32) (int64, error)
+	FailNotification(ctx context.Context, arg FailNotificationParams) error
 	// The four tiers DESIGN.md documents, most specific first:
 	//   1. Priority + Category
 	//   2. Priority only      (category_id IS NULL = any category)
@@ -96,20 +653,94 @@ type Querier interface {
 	// and the predicate required an exact match, so tiers 3 and 4 could neither be
 	// stored nor matched.
 	FindSLAPolicy(ctx context.Context, arg FindSLAPolicyParams) (SlaPolicy, error)
+	// One value from the list that some ticket holds; no row when none does.
+	// The prefix test is what idx_cfv_field_def holds (migration 000065: it indexes the
+	// first 255 characters of the value, not the whole of a long one); the exact
+	// test after it is the answer.
+	FirstHeldCustomFieldValue(ctx context.Context, arg FirstHeldCustomFieldValueParams) (string, error)
 	GetAPIKeyByHash(ctx context.Context, hashedToken string) (ApiKey, error)
+	// The path of a node as the audit log records it: "Hardware", "Hardware › Laptop",
+	// "Hardware › Laptop › Dell". A snapshot, so an entry still reads correctly after
+	// a rename or a delete. The node-delete statements in categories.sql build the
+	// same text.
+	GetAssignmentScopePath(ctx context.Context, arg GetAssignmentScopePathParams) (string, error)
 	GetAttachmentByID(ctx context.Context, id uuid.UUID) (Attachment, error)
+	// The cached verdict for one hash from one provider.
+	//
+	// Both halves of the key are required. Reading by hash alone would return
+	// whichever provider happened to answer first and attribute it to the one the
+	// operator has configured.
+	GetAttachmentReputation(ctx context.Context, arg GetAttachmentReputationParams) (AttachmentReputation, error)
 	GetCannedResponse(ctx context.Context, id uuid.UUID) (CannedResponse, error)
 	GetCategory(ctx context.Context, id uuid.UUID) (Category, error)
+	// The audit view's name lookup (1.3.0): one statement for every id on a page,
+	// never one per id. An id with no row is simply absent from the result.
+	GetCategoryNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetCategoryNamesByIDsRow, error)
+	// The consent page's read: a live request (pending or error), by handle and binding.
+	GetConnectRequest(ctx context.Context, arg GetConnectRequestParams) (GetConnectRequestRow, error)
+	// The ticket's current record, locked for the duration of a re-match.
+	GetCurrentSLARecordForUpdate(ctx context.Context, ticketID uuid.UUID) (SlaRecord, error)
 	GetCustomFieldAssignment(ctx context.Context, id uuid.UUID) (CustomFieldAssignment, error)
+	// Locked, so the audit entry's "before" is the row this transaction then writes.
+	GetCustomFieldAssignmentForUpdate(ctx context.Context, id uuid.UUID) (CustomFieldAssignment, error)
 	GetCustomFieldDef(ctx context.Context, id uuid.UUID) (CustomFieldDef, error)
+	GetEmailTemplateOverrides(ctx context.Context, names []string) ([]EmailTemplateOverride, error)
+	GetGrantWithClient(ctx context.Context, id uuid.UUID) (GetGrantWithClientRow, error)
 	GetGroup(ctx context.Context, id uuid.UUID) (Group, error)
+	GetInstanceSecret(ctx context.Context, name string) ([]byte, error)
 	GetItem(ctx context.Context, id uuid.UUID) (Item, error)
+	GetItemNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetItemNamesByIDsRow, error)
+	// The record a ticket most recently stopped having. Read, in the same
+	// transaction that holds the ticket's row lock, when a ticket with no current
+	// record gets one back, so the new clock resumes where the last one ran.
+	GetLatestSupersededSLARecord(ctx context.Context, ticketID uuid.UUID) (SlaRecord, error)
 	GetMFALock(ctx context.Context, id uuid.UUID) (GetMFALockRow, error)
-	GetOAuthClientByClientID(ctx context.Context, clientID string) (OauthClient, error)
-	GetPendingRegistrationByToken(ctx context.Context, token uuid.UUID) (PendingRegistration, error)
+	// The client as it is while its delete is written, for the audit entry that
+	// says what was removed. FOR UPDATE so a concurrent delete waits, and the entry
+	// cannot describe a client the other delete already took.
+	GetOAuthClientForUpdate(ctx context.Context, id uuid.UUID) (OauthClient, error)
+	// The client a service user belongs to, for the message that says to delete
+	// the client instead.
+	GetOAuthClientNameByUser(ctx context.Context, userID uuid.UUID) (string, error)
+	// The client and the service user it acts as, in one round trip: BearerAuth
+	// runs this on every request. A deleted client matches nothing, which is what
+	// revokes its outstanding tokens; the user's own state (disabled, deleted)
+	// comes back for the caller to judge.
+	GetOAuthClientWithUser(ctx context.Context, clientID string) (GetOAuthClientWithUserRow, error)
+	// The send-time read for a queued verification email (#348): the row is read
+	// when the mail goes out, so the address is the current one and no token is
+	// ever copied into the outbox.
+	GetPendingRegistrationByID(ctx context.Context, id uuid.UUID) (PendingRegistration, error)
+	// The legacy lookup, for a link mailed before 1.3.0 (its UUID). Only a row with
+	// no hash: a hashed row's link is the hash.
+	// DELETE AFTER 2027-01-31 with the token column.
+	GetPendingRegistrationByToken(ctx context.Context, token uuid.NullUUID) (PendingRegistration, error)
+	GetPendingRegistrationByTokenHash(ctx context.Context, tokenHash sql.NullString) (PendingRegistration, error)
+	// The names behind a ticket's classification and holder, for a Slack or Teams
+	// ticket.created message: one statement, one round trip, whatever is set. A
+	// NULL id, a row that is gone and a deleted account all read as '' and the
+	// caller leaves that level out. An assignee's name is the display name only,
+	// and a deleted account has none to show.
+	GetPlacementNames(ctx context.Context, arg GetPlacementNamesParams) (GetPlacementNamesRow, error)
 	GetPlugin(ctx context.Context, id string) (Plugin, error)
+	GetPublicClientByClientID(ctx context.Context, clientID string) (OauthPublicClient, error)
+	GetPublicClientByMetadataHash(ctx context.Context, metadataHash string) (OauthPublicClient, error)
+	// The count in a key's live window, without counting an attempt. No row back
+	// (never used, or its window has ended) means nothing has been spent.
+	GetRateLimitCount(ctx context.Context, arg GetRateLimitCountParams) (int32, error)
 	GetSLAPolicy(ctx context.Context, id uuid.UUID) (SlaPolicy, error)
+	// The CURRENT record: a superseded row (000043) is history and is never read
+	// as "the ticket's SLA". Every statement below that addresses a ticket's
+	// record carries the same filter.
 	GetSLARecord(ctx context.Context, ticketID uuid.UUID) (SlaRecord, error)
+	// The category, type and item a node sits under, NULL below the node's own level
+	// and everywhere for a node that does not exist. Read with ListAssignmentsForFieldDef
+	// to find an attachment of the same field above or below a new one.
+	GetScopeChain(ctx context.Context, arg GetScopeChainParams) (GetScopeChainRow, error)
+	// Only for go-help-desk unlock (#497), which must say WHY it refuses a service
+	// account rather than report "no such account" (GetUserByEmail below hides
+	// them on purpose). Returns the display name, which is the OAuth client's.
+	GetServiceAccountNameByEmail(ctx context.Context, email string) (string, error)
 	// Only unexpired rows: an expired session must behave exactly like a missing
 	// one, so a stale row cannot authenticate anybody between sweeps.
 	//
@@ -121,11 +752,51 @@ type Querier interface {
 	// load. This costs no extra round trip, since the session lookup already
 	// queries the database on every authenticated request.
 	//
+	// A service user (an OAuth client's identity, #420) never signs in, so no
+	// session for one loads either. Nothing writes such a session; this keeps the
+	// guarantee from depending on that.
+	//
 	// LEFT JOIN, and user_id IS NULL passes: the OIDC flow writes state (nonce,
 	// PKCE verifier) into a session before anybody has authenticated, and an inner
 	// join would drop those and break the login it is protecting.
+	// The role comes back with it, and it is the one in the database rather than
+	// the one in the cookie.
+	//
+	// The session payload carries a role, written when the session was minted.
+	// That made the cookie the authority on what somebody may do, and it went
+	// stale exactly when it mattered: demoting an administrator revokes their
+	// sessions, but a request already in flight — a password change, which the
+	// account holder can time and which spends 50-odd milliseconds hashing —
+	// finished afterwards and minted a NEW session carrying the role it had read
+	// on the way in. The demotion was in the database and the attacker was an
+	// administrator again. Measured: the demotion landed 52ms into a 93ms
+	// request, and the re-issued cookie read /admin/users afterwards.
+	//
+	// Disabling and deleting were never vulnerable to this, because the join
+	// below already drops those rows on every request. Role was the one piece of
+	// authority left being carried rather than looked up.
+	//
+	// The epoch is the same idea for everything else a recovery ends. A change
+	// that ends the account's sessions deletes only the rows that exist when its
+	// delete runs; a row written while it waited for the account, or minted after
+	// it by a request authenticated before it, escapes the delete. Every such
+	// change adds one to users.session_epoch in its own statement, and a session
+	// carries the epoch it was minted under, so those rows do not load: a stale
+	// session is exactly a missing one. One more column compared in a join this
+	// read already makes.
+	// The factors come back with the row, for the session store to compute
+	// Restricted at load. Read from the account the join found; a session with no
+	// user (the pre-login case) gets FALSE, an empty fingerprint and no passkeys.
+	// COALESCE keeps every column non-null, so a scan never fails on NULL.
 	GetSession(ctx context.Context, id string) (GetSessionRow, error)
 	GetSetting(ctx context.Context, key string) (json.RawMessage, error)
+	// The request viewer reads the few settings it needs in one statement
+	// (admin.Service.Snapshot). Keys with no row are simply absent from the result.
+	GetSettingsByKeys(ctx context.Context, keys []string) ([]Setting, error)
+	// Site icon (#708): one row of metadata and up to eight files (master.png and
+	// the seven the server generates). See domain/siteicon.
+	GetSiteIcon(ctx context.Context) (GetSiteIconRow, error)
+	GetSiteIconFile(ctx context.Context, name string) (GetSiteIconFileRow, error)
 	GetStatus(ctx context.Context, id uuid.UUID) (Status, error)
 	GetStatusByName(ctx context.Context, name string) (Status, error)
 	GetTagByName(ctx context.Context, name string) (Tag, error)
@@ -137,9 +808,11 @@ type Querier interface {
 	// clock_timestamp() rather than now() for the same reason as sessions: now()
 	// is the transaction's start time, so two clocks were deciding one lifetime.
 	//
-	// Closed tickets are excluded: closing revokes access, and doing it in the
-	// query means a token that outlived its DELETE by a moment still reaches
-	// nothing.
+	// Closed tickets are NOT excluded (#349): closing stops rotating the link
+	// instead of revoking it, so the last link sent keeps reading the archive until
+	// it expires. Whether a link may WRITE is decided by the caller from the
+	// ticket's status (ticket.Service.TicketForGuestWrite), so the one query serves
+	// both and the write refusal is the same "not found" as any bad link.
 	// The explicit column list, not sqlc.embed: tickets carries a search_vector
 	// that no caller wants and that has no Go type worth naming. This is the same
 	// list GetTicketByID selects, so both map through one row shape.
@@ -165,28 +838,202 @@ type Querier interface {
 	// answers 202 either way so this cannot be used to test whether either
 	// exists.
 	//
-	// Closed tickets are excluded so a re-request cannot resurrect access that
-	// closing revoked.
+	// Closed tickets match (#349): closing no longer revokes access, so a guest may
+	// still ask for a link to read their archived ticket. The send-time step adds
+	// a read-only link beside the existing ones rather than rotating them.
 	GetTicketIDByTrackingAndGuestEmail(ctx context.Context, arg GetTicketIDByTrackingAndGuestEmailParams) (uuid.UUID, error)
 	GetType(ctx context.Context, id uuid.UUID) (Type, error)
+	GetTypeNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetTypeNamesByIDsRow, error)
+	// This is the lookup behind password login, OIDC adoption by address and
+	// password reset, so it is where a service account (an OAuth client's
+	// identity, #420) is kept from ever signing in: it simply is not found. A miss
+	// already spends the dummy bcrypt hash, so there is no timing difference to
+	// tell it from an unknown address. The two subject lookups below carry the
+	// same filter; the database already refuses a service account a subject, so
+	// that one is belt and braces.
 	GetUserByEmail(ctx context.Context, email string) (User, error)
+	// The row that holds this address, whatever it is: live or deleted, person or
+	// service account. GetUserByEmail is the login lookup and hides deleted rows
+	// and service accounts; the SAML sign-in has to see them, because which of
+	// the two holds the address decides what happens.
+	//
+	// Compared ignoring case. The unique index on users.email is case-sensitive,
+	// and every write has lower-cased the address only since v1.2.0, so an older
+	// row can be 'Legacy@Example.com' and an exact match would miss it and let a
+	// second account be made for the same person. Nothing in the schema stops
+	// 'A@x' and 'a@x' both existing (only legacy data can: every write
+	// lower-cases now), so more than one row can match. The order is the answer
+	// to "which one is the holder": a live row over a deleted one; then the row
+	// whose address is exactly the lower-cased input, which is the one the unique
+	// index sees as holding it; then a row SAML did not create over one it did, so
+	// a deleted local account keeps blocking; then the oldest.
+	GetUserByEmailAnyState(ctx context.Context, lower string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserByIDAdmin(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserByOIDCSubject(ctx context.Context, oidcSubject string) (User, error)
 	GetUserBySAMLSubject(ctx context.Context, samlSubject string) (User, error)
+	GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]User, error)
+	// The assertion arrives carrying a credential id and nothing else, so this is
+	// the lookup sign-in depends on. The unique index on credential_id serves it.
+	GetWebAuthnCredentialByCredentialID(ctx context.Context, credentialID []byte) (WebauthnCredential, error)
 	GetWebhookConfig(ctx context.Context, id uuid.UUID) (WebhookConfig, error)
+	// The hook as it is while its change is written, for the audit entry's
+	// "before". FOR UPDATE so two edits cannot both claim the same before.
+	GetWebhookConfigForUpdate(ctx context.Context, id uuid.UUID) (WebhookConfig, error)
+	GetWebhookDeliveryEvent(ctx context.Context, arg GetWebhookDeliveryEventParams) (json.RawMessage, error)
+	GrantByTokenAndClient(ctx context.Context, arg GrantByTokenAndClientParams) (uuid.UUID, error)
+	// Pending and error requests alike. 0 rows (the rate_limited page): this
+	// origin holds max_per_origin_client live unapproved requests for this client,
+	// or max_per_origin in all, or max_total rows are live in all (a last-resort
+	// bound, far above anything honest). An approved request no longer counts
+	// against its origin: it took a session, and a shared address (an office) must
+	// not run out of room by people connecting successfully. Every expiry is written here, from the
+	// database's clock and a lifetime: the application's clock never meets it.
+	InsertAuthorizationRequestUnderCaps(ctx context.Context, arg InsertAuthorizationRequestUnderCapsParams) (int64, error)
+	// After LockUserForGrant (and any DeleteGrantsForUserClient) in the same
+	// transaction. 0 rows: the person holds max_grants connections.
+	InsertGrantUnderCap(ctx context.Context, arg InsertGrantUnderCapParams) (int64, error)
+	InsertInstanceSecretIfAbsent(ctx context.Context, arg InsertInstanceSecretIfAbsentParams) error
+	// A unique violation on metadata_hash: a concurrent identical registration
+	// won; re-read by hash.
+	InsertPublicClient(ctx context.Context, arg InsertPublicClientParams) error
+	// A record started by a re-match: its own id, an explicit clock start (NULL
+	// reads as the ticket's creation) and the ticket's pause total as of that
+	// start. A staff re-match also carries the old record's facts onto it, so a
+	// target already met stays met; a restart passes none. The at-risk stamps
+	// (#670) are carried like the breach stamps, so a crossing already announced is
+	// not announced again.
+	InsertSLARecord(ctx context.Context, arg InsertSLARecordParams) error
+	// The token lives ttl_seconds, or until its connection ends if that is sooner.
+	// Returns the seconds it has left, the token response's expires_in.
+	InsertToken(ctx context.Context, arg InsertTokenParams) (int32, error)
+	// Whether a group can be given a ticket. An unknown id used to reach the
+	// foreign key and answer 500 for what is a caller's typo.
+	IsAssignableGroup(ctx context.Context, id uuid.UUID) (bool, error)
+	// Whether a user can be given a ticket: the account exists, is not deleted,
+	// is not disabled, and is staff. A reporting user is not a queue, and neither
+	// is a service user (#420): an OAuth client's identity cannot work a ticket,
+	// which also keeps it out of round-robin without a check of its own.
+	//
+	// Asked inside the assignment transaction rather than by the caller, because
+	// the caller is not the only caller. The REST handler checked this and MCP
+	// did not, so `assign_ticket` happily put tickets on deleted accounts and on
+	// reporting users — and a check the caller makes is a check every future
+	// caller has to remember to make. This one is where the write is.
+	// FOR SHARE, so a delete cannot land between this check and the write.
+	//
+	// A plain read let them interleave: the check passed, a concurrent request
+	// soft-deleted the account and unassigned its tickets (finding none, because
+	// this one was not written yet), and then this transaction committed the
+	// assignment — leaving the ticket on a deleted account, which is the limbo
+	// the unassign-on-delete work exists to prevent. The share lock makes the
+	// delete wait for this transaction instead.
+	IsAssignableUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Makes the hash the account's one live token, replacing any earlier. Only the
+	// hash is stored (#451).
+	//
+	// The lifetime is a duration in seconds, and the deadline is computed by the
+	// database from clock_timestamp(), for the reason UpsertSession spells out: one
+	// clock decides the lifetime, and now() would be the start of the transaction.
+	IssuePasswordResetToken(ctx context.Context, arg IssuePasswordResetTokenParams) error
+	// The tickets created in the period, by category, named as the category is now
+	// (archived ones too: their tickets still exist). Largest first, then by name.
+	// The visibility block and filters are KPIPeriod's.
+	KPICreatedByCategory(ctx context.Context, arg KPICreatedByCategoryParams) ([]KPICreatedByCategoryRow, error)
+	// The tickets created in the period, by priority: only the priorities that have
+	// tickets are rows; Go puts the four in their fixed order with zeros. The
+	// visibility block and filters are KPIPeriod's.
+	KPICreatedByPriority(ctx context.Context, arg KPICreatedByPriorityParams) ([]KPICreatedByPriorityRow, error)
+	// The open tickets now (no finish instant: by the invariant migration 000028
+	// repaired, exactly the tickets not in a Resolved or Closed system status) by
+	// whole days of age, capped at 31, so at most 32 rows; report.BacklogBuckets
+	// are applied to them in Go. Visibility block and filters are KPIPeriod's.
+	KPIOpenByAge(ctx context.Context, arg KPIOpenByAgeParams) ([]KPIOpenByAgeRow, error)
+	// The open tickets now by the person holding them, named as they are now
+	// (deleted and disabled people too). The row with no person has a NULL key.
+	// Visibility block and filters are KPIPeriod's.
+	KPIOpenByAssignee(ctx context.Context, arg KPIOpenByAssigneeParams) ([]KPIOpenByAssigneeRow, error)
+	// The open tickets now by the group holding them. The row with no group has a
+	// NULL key. Visibility block and filters are KPIPeriod's.
+	KPIOpenByGroup(ctx context.Context, arg KPIOpenByGroupParams) ([]KPIOpenByGroupRow, error)
+	// The period measures of one period, current or previous (#131, DESIGN.md "KPI
+	// reports", SQL): the tickets created in it, and every measure of the tickets
+	// that finished in it, in one statement. The created arm is served by
+	// tickets_created_at_idx, the finished arm by tickets_done_at_idx (000068); the
+	// lateral is one sla_records_ticket_idx lookup per finished ticket. A ticket is
+	// tracked when one of its records is current, but the breach flags read every
+	// record of it, superseded ones included, so a reopen's clean clock cannot hide
+	// an earlier breach. Percentiles ignore NULLs and are NULL over no rows; sqlc
+	// cannot type a nullable aggregate, so they come back as 0 there and the store
+	// reads "no rows" from the count beside each (resolved, first_response_count). The
+	// visibility block is the list's, pinned to it by
+	// TestSQL_DashboardQueriesShareTheListRule; the three filters are the list's,
+	// on the ticket's current values.
+	KPIPeriod(ctx context.Context, arg KPIPeriodParams) (KPIPeriodRow, error)
 	ListAPIKeysByUser(ctx context.Context, userID uuid.UUID) ([]ApiKey, error)
+	// key_id NULL lists every key; a value lists that one key. The owner comes
+	// from the same row set so the admin page can show whose each key is.
+	ListAPIKeysWithOwner(ctx context.Context, keyID uuid.NullUUID) ([]ListAPIKeysWithOwnerRow, error)
+	// Every active administrator, in full — not a count, because #300's guard has
+	// to know WHICH of them still has a way to authenticate after an SSO
+	// settings change, not just how many there are. See handler_admin_sso_guard.go.
+	ListActiveAdmins(ctx context.Context) ([]User, error)
 	ListActiveTags(ctx context.Context) ([]Tag, error)
 	ListAllTags(ctx context.Context) ([]Tag, error)
-	ListAllTickets(ctx context.Context, arg ListAllTicketsParams) ([]ListAllTicketsRow, error)
+	// The staff directory: the names of the people work can be given to, and of the
+	// people it already has been. Name and id only.
+	//
+	// Staff had no way to read a list of users at all (/admin/users is
+	// administrator-only), so the assignee picker on the ticket page was empty for
+	// every staff member, and no name could be resolved for anybody.
+	//
+	// Staff and administrators, disabled ones included, with a flag for whether work
+	// can be given to them. The flag rather than a filter, because the page needs
+	// both answers: who can be picked, and whose name to show on a ticket that is
+	// already assigned. Filtering to the assignable ones made a suspended colleague
+	// render as "Former staff member", which is a statement about somebody having
+	// left, and it was not true.
+	//
+	// Plus anyone who currently holds a ticket: a former colleague now in the user
+	// role is still the assignee of what they held, and the ticket must be able to
+	// name them. Nobody else in the user role: until 1.3.0 this listed every account
+	// that was not deleted, so any credential that could read tickets could read the
+	// name of every requester, a directory #290 had taken away from keys. A
+	// requester's name reaches staff on the ticket that is about them.
+	//
+	// Not the service users (#420): an OAuth client's identity is not a colleague
+	// and cannot be given work.
+	//
+	// Deliberately narrow: an id, a display name and that flag. No email, no
+	// role, no login state: that is the administrator's view.
+	ListAssignableStaff(ctx context.Context) ([]ListAssignableStaffRow, error)
+	// Where a field is attached, in tree order: category by number and name, and
+	// under each the category's own attachment first, then each type's, each followed
+	// by its items'. The category join is an inner join on purpose: an attachment
+	// whose node is gone (scope_id has no foreign key) has no category and is not
+	// returned. ListCustomFieldDefs counts places with the same joins.
+	ListAssignmentsForFieldDef(ctx context.Context, fieldDefID uuid.UUID) ([]ListAssignmentsForFieldDefRow, error)
 	ListAssignmentsForScope(ctx context.Context, arg ListAssignmentsForScopeParams) ([]ListAssignmentsForScopeRow, error)
 	ListAttachments(ctx context.Context, ticketID uuid.UUID) ([]Attachment, error)
 	ListAuditByEntity(ctx context.Context, arg ListAuditByEntityParams) ([]AuditLog, error)
+	// ListAuditByEntity narrowed by action: only_actions keeps just those actions,
+	// exclude_actions drops them. Either may be NULL for "no narrowing". It is how
+	// a ticket's feed keeps follow and unfollow entries (#441) from counting
+	// toward its cap, so a flood of them cannot push real history off the feed.
+	ListAuditByEntityActions(ctx context.Context, arg ListAuditByEntityActionsParams) ([]AuditLog, error)
 	ListCannedResponses(ctx context.Context) ([]CannedResponse, error)
 	ListCategories(ctx context.Context, dollar_1 bool) ([]Category, error)
-	ListCustomFieldDefs(ctx context.Context) ([]CustomFieldDef, error)
+	// place_count is how many places the field is attached to, counted in this one
+	// query so the admin list does not ask once per field. It counts exactly what
+	// ListAssignmentsForFieldDef returns: an attachment whose category, type or item
+	// is gone (scope_id has no foreign key) is not a place, so it is not counted.
+	ListCustomFieldDefs(ctx context.Context) ([]ListCustomFieldDefsRow, error)
 	ListCustomFieldValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]ListCustomFieldValuesForTicketRow, error)
+	ListEmailTemplateOverrides(ctx context.Context) ([]EmailTemplateOverride, error)
 	ListEnabledWebhookConfigs(ctx context.Context) ([]WebhookConfig, error)
+	// Admin org view; client NULL lists all.
+	ListGrants(ctx context.Context, arg ListGrantsParams) ([]ListGrantsRow, error)
+	ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]ListGrantsForUserRow, error)
 	ListGroupMembers(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error)
 	ListGroupScopes(ctx context.Context, groupID uuid.UUID) ([]GroupScope, error)
 	ListGroups(ctx context.Context) ([]Group, error)
@@ -195,48 +1042,366 @@ type Querier interface {
 	ListGroupsForUser(ctx context.Context, userID uuid.UUID) ([]Group, error)
 	ListGroupsInScope(ctx context.Context, arg ListGroupsInScopeParams) ([]Group, error)
 	ListItems(ctx context.Context, arg ListItemsParams) ([]Item, error)
+	// The members of a group that staff email can go to (#441): active staff and
+	// administrators, never a service account (#490), a disabled or deleted
+	// account, or somebody moved to a requester role. The mail path checks each
+	// person again in Go (User.CanReceiveStaffMail); this keeps them from being
+	// offered as candidates in the first place.
+	ListMailableGroupMembers(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error)
+	// Followers staff email can go to (#441): active staff and administrators,
+	// never a service account, a disabled or deleted account, or somebody moved
+	// to a requester role. Whether they can still SEE the ticket is not a
+	// question for SQL; the send-time check asks it (Server.StillEntitled).
+	ListMailableTicketFollowers(ctx context.Context, ticketID uuid.UUID) ([]uuid.UUID, error)
+	// Every client's groups in one query, for the client list: a client's groups
+	// are its service user's, and asking per row would be a query per client.
+	ListOAuthClientGroups(ctx context.Context) ([]ListOAuthClientGroupsRow, error)
 	ListOAuthClients(ctx context.Context) ([]OauthClient, error)
+	// The clients that will act and see nothing once ticket scope is enforced: a
+	// staff member's scope is their groups', so a client whose user is in none
+	// sees no ticket. A switched-off client is not one of them (it acts as
+	// nobody), which is what lets the warning clear by disabling it.
+	ListOAuthClientsWithoutGroups(ctx context.Context) ([]string, error)
+	// Hooks tied to an API key that is no longer a working credential: its row is
+	// gone (revoked, or deleted with its owner), it has expired, or its owner is
+	// disabled or deleted (APIKeyAuth refuses such a key on every request). Judged
+	// from the live rows on every call, so an expiry pauses a hook without any job
+	// having run, and a missing key counts the same as a revoked one: this fails
+	// CLOSED. webhook_configs.api_key_id is deliberately not a foreign key, or
+	// deleting the key would null the link and the hook would look session-made.
+	// The instant is passed in, not read from the database: APIKeyAuth judges a
+	// key's expiry by the application's clock (auth.APIKey.Expired), and a second
+	// clock here would let a dead key's hooks keep firing for as long as the two
+	// disagree (#523). One clock, one rule.
+	ListPausedWebhookIDs(ctx context.Context, now time.Time) ([]uuid.UUID, error)
 	ListPlugins(ctx context.Context) ([]Plugin, error)
-	ListReplies(ctx context.Context, ticketID uuid.UUID) ([]TicketReply, error)
+	// Which of these tickets hold a file the scanner held back. One row per ticket
+	// however many files, because the ticket list shows a marker, not a count. Uses
+	// the attachments ticket_id index; the page is already cut, so $1 is one page.
+	ListQuarantinedTicketIDs(ctx context.Context, ticketIds []uuid.UUID) ([]uuid.UUID, error)
+	// The author's display name comes back with the reply.
+	//
+	// Without it the ticket page had nothing but author_id to render, and rendered
+	// it: every reply from a registered account showed as a bare UUID, so a staff
+	// member reading a thread could not tell who had said what. A join here rather
+	// than a lookup in the browser, because the page cannot do the lookup for a
+	// reporting user -- it is not allowed to list users, and should not be.
+	//
+	// LEFT JOIN: author_id is NULL for a guest's reply, which is the one case
+	// where there is genuinely no account behind the message.
+	ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ListRepliesRow, error)
+	// status_id is the Resolved status's id. Without this filter, a row that
+	// satisfies resolved_at < $1 but sits in a different status (a legacy row
+	// moved off Resolved by old code that cleared status_id without clearing
+	// resolved_at, or a Closed ticket with a stale resolved_at) is listed on
+	// every sweep, locked, skipped by stillEligible, and listed again forever —
+	// see #191.
 	ListResolvedTicketsBefore(ctx context.Context, arg ListResolvedTicketsBeforeParams) ([]ListResolvedTicketsBeforeRow, error)
+	// Tickets the breach sweep must evaluate: open, under a policy, with at least
+	// one target that is neither met nor already stamped, using the same
+	// pause-aware elapsed time as sla.Record.Elapsed (see sla.ElapsedFrom's doc
+	// comment; the two must change together, and so must ListTicketsFiltered in
+	// tickets.sql, the third copy). The clock starts at the record's
+	// started_at (the ticket's creation when NULL) and counts the ticket's pause
+	// total from the record's paused_seconds_at_start. Superseded records are
+	// history and are never evaluated. LEAST(COALESCE(pending_since, now), now) is
+	// the instant the SLA clock stopped: pending_since while the ticket is
+	// currently Pending, clipped to now the same way Elapsed clips with
+	// at.After(*PendingSince), and now otherwise. A Pending ticket whose frozen
+	// elapsed time is still under target is therefore never selected. This
+	// prefilter must still return everything the sweep would stamp: it is exact
+	// via >=, agreeing with the >= that decides it in Go on a fresh read of the row
+	// (an elapsed time equal to the target is a breach) — see
+	// TestSLAStore_ListBreachCandidates's superset invariant check.
+	//
+	// At-risk (#670): a target is also a candidate from its 80% line, while still
+	// outstanding, not breached and not already stamped at risk (an at-risk-stamped
+	// target waits for its breach instead). The 80% line is target_min * 48
+	// seconds, which is exact (target * 0.8 minutes), the same arithmetic as the
+	// amber bucket in ListTicketsFiltered (tickets.sql). That is the SQL's second
+	// copy of the 80% rule, after the bucket; Go's, sla.atRisk, is the one that
+	// decides. The elapsed time is computed once, in the lateral, for both targets
+	// and both thresholds: the same expression as before, now an interval.
+	ListSLABreachCandidates(ctx context.Context, now time.Time) ([]uuid.UUID, error)
+	// Severity order, most urgent first, the catch-all (no priority) last. Sorting
+	// the text gave critical, high, low, medium: "low" ahead of "medium", and a
+	// catch-all (NULL) wherever the database put it.
 	ListSLAPolicies(ctx context.Context) ([]SlaPolicy, error)
+	// Batch lookup for the per-ticket SLA status embedded on GET /tickets and
+	// GET /tickets/{id} (#183): one query for the whole page, after it is
+	// sliced, rather than a JOIN pushed into every one of the ~12 list/search
+	// queries that would compute SLA for limit×(1+groups) rows and throw most
+	// of them away. See sla.Service.StatusesFor.
+	ListSLARecordsByTicketIDs(ctx context.Context, ticketIds []uuid.UUID) ([]SlaRecord, error)
+	// Every record a ticket has had, current and superseded, newest clock first.
+	// A record that a re-match replaced while it was running inherits its
+	// predecessor's started_at, so ties are broken by superseded_at, current row
+	// first. A NULL started_at is the ticket's creation.
+	ListSLARecordsForTicket(ctx context.Context, ticketID uuid.UUID) ([]SlaRecord, error)
+	// Every session row a user holds, locked, with its payload, so the store can
+	// decide which of them a factor change ends or restricts by what each one
+	// proved. Taken after the account's row (the lock order is users, then session
+	// rows, then credentials): a session minted by a request that committed
+	// before the lock is in the list, and one minted after waits for the lock and
+	// is refused by its epoch.
+	ListSessionsOfUserForUpdate(ctx context.Context, userID uuid.NullUUID) ([]ListSessionsOfUserForUpdateRow, error)
 	ListSettings(ctx context.Context) ([]Setting, error)
+	ListSiteIconFileSizes(ctx context.Context) ([]ListSiteIconFileSizesRow, error)
+	// The category/type pairs the caller's groups cover, for ListTicketsFiltered's
+	// scoped visibility. type_id NULL means the whole category.
+	ListStaffScopeRows(ctx context.Context, userID uuid.UUID) ([]ListStaffScopeRowsRow, error)
 	ListStatuses(ctx context.Context) ([]Status, error)
+	// The list staff see on the ticket. Soft-deleted accounts are left out: there
+	// is nobody to show. A disabled account is shown, because the row is still
+	// there and following resumes if it is re-enabled.
+	ListTicketFollowers(ctx context.Context, ticketID uuid.UUID) ([]ListTicketFollowersRow, error)
 	ListTicketLinks(ctx context.Context, sourceTicketID uuid.UUID) ([]TicketLink, error)
 	ListTicketStatusHistory(ctx context.Context, ticketID uuid.UUID) ([]ListTicketStatusHistoryRow, error)
 	ListTicketTags(ctx context.Context, ticketID uuid.UUID) ([]Tag, error)
-	ListTicketsByAssigneeGroup(ctx context.Context, arg ListTicketsByAssigneeGroupParams) ([]ListTicketsByAssigneeGroupRow, error)
-	ListTicketsByAssigneeUser(ctx context.Context, arg ListTicketsByAssigneeUserParams) ([]ListTicketsByAssigneeUserRow, error)
-	ListTicketsByReporter(ctx context.Context, arg ListTicketsByReporterParams) ([]ListTicketsByReporterRow, error)
-	ListTicketsByStatus(ctx context.Context, arg ListTicketsByStatusParams) ([]ListTicketsByStatusRow, error)
-	// The MCP list surface: one query carrying every optional filter plus the
-	// visibility rule, rather than the caller choosing among the eight
-	// single-purpose list/search queries above and then filtering in Go.
+	// The one list query: every optional filter, the visibility rule and the sort,
+	// in one statement, so a caller never chooses among single-purpose queries and
+	// then filters in Go. Filtering and paginating in the same statement is what
+	// keeps pages full: a page fetched and then filtered returns short pages and
+	// skips rows.
 	//
 	// Visibility is three cases, not a patchable special case:
 	//   unrestricted   — an admin, or staff while scope enforcement is off
 	//   reporter_only  — a reporting user, who sees only tickets they reported
-	//   otherwise      — the DESIGN.md staff scope (same predicate as
-	//                    ListTicketsVisibleToStaff)
+	//   otherwise      — the DESIGN.md staff scope: reported by them, assigned to
+	//                    them, assigned to one of their groups, or in a Category/Type
+	//                    their groups cover. A NULL group_scopes.type_id covers every
+	//                    type of the category; items never factor in.
+	// Every other criterion is a further AND, so a filter can only narrow what the
+	// caller may already see. Nothing below widens it.
 	//
-	// Every other filter is NULL-means-absent, so one prepared statement serves
-	// all combinations. Filtering and paginating in the same statement is what
-	// keeps pages full: a page fetched and then filtered returns short pages and
-	// skips rows.
+	// reply_hits is reply-text search (advanced search, section 2.5). It is empty
+	// unless search_replies is set and the search has words. A ticket matches when
+	// ONE reply holds every word, so a public reply and an internal note cannot
+	// combine. include_internal comes from the actor's role and nothing else
+	// (ticket.IncludeInternalFor); for a requester it is false, and an internal note
+	// is then never read, so it cannot decide which tickets match. The snippet read
+	// (ReplyMatchesForTickets) applies the same condition.
+	//
+	// It matches ticket_replies.body_tsv, a stored column the migration adds and a
+	// trigger keeps current. The store sets search_replies false until the
+	// background fill and the two indexes are done (ReplySearchReady), so this arm
+	// never runs against a half-filled column.
+	//
+	// It looks at only the reply_cap NEWEST matching replies of the tickets the
+	// viewer may see, so a word in a quarter of all replies is not matched, joined
+	// and deduplicated a million times over. The recency index lets the planner
+	// walk replies newest first and stop; the content index serves the rare words.
+	// The cap is applied AFTER the viewer's visibility, with the same predicate as
+	// the main query below (rt is that ticket): applied before it, a requester's
+	// own matches would be crowded out by everyone else's, and a ticket the viewer
+	// may see could be missed because newer matches elsewhere used up the cap. The
+	// main query still applies visibility and every filter itself, so this can
+	// only narrow what it returns. Keep the two predicates in step: a store test
+	// searches as a scoped member of staff and a requester with a cap of one.
+	// Single values are NULL-means-absent and arrays are cardinality(...) = 0, so
+	// one prepared statement serves every combination. The store always passes a
+	// non-nil array.
+	//
+	// The SLA bucket joins the CURRENT record only and is computed only when the
+	// filter or the sort asks for it (the first condition in the lateral is a
+	// parameter-only test, so the planner evaluates it once, not per ticket). It is
+	// a lateral join and not a correlated subquery because the planner can hash
+	// join it: as a subquery, sorting by SLA took 1 s at 200k instead of 0.25 s. It
+	// reproduces sla.StatusFor, the live read the list indicator shows, NOT the
+	// breach stamps: StatusFor never reads them, and a target met on time keeps
+	// its frozen reading. Per target, with elapsed as sla.ElapsedFrom has it
+	// (the clock stops at pending_since or at the instant the target was met):
+	//   a met target with a frozen reading  -> that reading
+	//   anything else                       -> LEAST(COALESCE(pending_since, at), at)
+	//                                          - start - pause, with at = the met
+	//                                          instant, or now while outstanding
+	// 0 = a target at or past 100% (red), 1 = otherwise one at or past 80%
+	// (amber, exactly target_min * 48 seconds), 2 = everything else. This is the
+	// third copy of the formula, after sla.ElapsedFrom and ListSLABreachCandidates;
+	// TestListFiltered_SLAAgreesWithStatusFor holds it to the first.
+	// sort_key and sort_dir come from Filter.ResolvedSort, already validated. Each
+	// CASE is NULL for every row unless it is the chosen column, so exactly one of
+	// them orders the result; with the parameters known the planner folds the rest
+	// away. Integer ranks take their direction from a sign instead of a second term.
+	// Every sort ends with created_at DESC, id, so equal rows keep a stable order
+	// across pages.
 	ListTicketsFiltered(ctx context.Context, arg ListTicketsFilteredParams) ([]ListTicketsFilteredRow, error)
-	// Every ticket a staff member may see under DESIGN.md's scope model: reported
-	// by them, assigned to them, assigned to one of their groups, or falling in a
-	// Category/Type their groups cover. A NULL group_scopes.type_id is a
-	// category-level scope covering every type beneath it; items never factor in.
-	//
-	// Filtering happens here rather than in Go because the caller paginates: a page
-	// fetched and then filtered returns short pages and skips rows.
-	ListTicketsVisibleToStaff(ctx context.Context, arg ListTicketsVisibleToStaffParams) ([]ListTicketsVisibleToStaffRow, error)
 	ListTypes(ctx context.Context, arg ListTypesParams) ([]Type, error)
-	ListUnassignedTickets(ctx context.Context, arg ListUnassignedTicketsParams) ([]ListUnassignedTicketsRow, error)
 	ListUsers(ctx context.Context, arg ListUsersParams) ([]User, error)
-	ListUsersAdmin(ctx context.Context, arg ListUsersAdminParams) ([]User, error)
+	// Everything this person has registered, newest last so the list reads in the
+	// order they added them.
+	ListWebAuthnCredentialsByUser(ctx context.Context, userID uuid.UUID) ([]WebauthnCredential, error)
+	// The admin view: every subscription, enabled or not. The dispatcher keeps
+	// using ListEnabledWebhookConfigs.
+	ListWebhookConfigs(ctx context.Context) ([]WebhookConfig, error)
+	// No event column: the history shows outcomes, never content.
+	ListWebhookDeliveries(ctx context.Context, webhookID uuid.UUID) ([]ListWebhookDeliveriesRow, error)
+	// Whether a live account holds this address, ignoring case. The unique index
+	// only refuses an exact match, so a legacy mixed-case live row would not stop
+	// a second live account being made beside it.
+	LiveUserHoldsEmail(ctx context.Context, lower string) (bool, error)
+	// KPI reports (#131)
+	// The local date of now in tz. Run before any other KPI query so that an
+	// unknown zone (SQLSTATE 22023) fails here, and the store maps it to
+	// ErrUnknownTimeZone. tz is only ever a parameter of AT TIME ZONE.
+	LocalToday(ctx context.Context, arg LocalTodayParams) (time.Time, error)
+	// Every definition, locked, in id order (the order LockCustomFieldDefsForShare
+	// takes them in). Reordering rewrites all the numbers, so it holds them all.
+	LockAllCustomFieldDefsForUpdate(ctx context.Context) ([]CustomFieldDef, error)
+	// The exclusive side of the lock above. An admin change takes the definition
+	// FOR UPDATE and so waits for every value write that holds it FOR SHARE, and
+	// blocks every one that starts after, until it commits. What it checks (is the
+	// option held, does any ticket have a value) is therefore still true when it
+	// writes.
+	LockCustomFieldDefForUpdate(ctx context.Context, id uuid.UUID) (CustomFieldDef, error)
+	// Takes a shared row lock on each named definition, in id order, held until the
+	// transaction ends. A value write holds it while it checks the definition, so a
+	// change that takes the row FOR UPDATE (deactivate, retire an option) waits for
+	// the write instead of landing between its check and its insert. Sorted so two
+	// writers naming the same fields lock them in the same order and cannot deadlock.
+	LockCustomFieldDefsForShare(ctx context.Context, ids []uuid.UUID) ([]CustomFieldDef, error)
+	// Held until the transaction ends. FOR UPDATE below locks a row only when there
+	// is one, so two first-time saves of one template would both read "no override"
+	// and the second would overwrite the first (and record the shipped text as what
+	// it replaced). Locking the name serialises them whether or not a row exists.
+	LockEmailTemplateName(ctx context.Context, name string) error
+	// Locks the row (if any) so the audit entry's "before" is the row this
+	// transaction then replaces. Taken after LockEmailTemplateName.
+	LockEmailTemplateOverride(ctx context.Context, name string) (EmailTemplateOverride, error)
+	// Serialises first-run setup (C-16). A transaction-scoped advisory lock: the
+	// second of two requests at the same moment waits here until the first commits,
+	// then finds a user and answers 409. Released at commit or rollback.
+	LockFirstRunSetup(ctx context.Context) error
+	// Lock order: the connection's row first, then the code's row. A delete of the
+	// connection takes the connection and then reaches for the request row its
+	// cascade clears; a spend that took the request row first and then needed the
+	// connection (the token insert's foreign key) would close a cycle. NO KEY UPDATE
+	// is enough: it excludes a delete and another spend, not the key-share lock the
+	// token insert takes. No row: the code is unknown, or its connection is gone.
+	LockGrantOfCode(ctx context.Context, codeHash sql.NullString) (uuid.UUID, error)
+	// The same lock order as LockGrantOfCode, for a refresh token: the connection
+	// first, then the token's row. It also serialises two parallel refreshes of one
+	// connection, which is what lets the second find the first's spend and land in
+	// the grace window.
+	LockGrantOfRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, error)
+	// Locks the group row so nothing can be assigned to it until the transaction
+	// ends. A ticket's assignee_group_id takes a share lock on the group it names,
+	// and this conflicts with that. Without it a ticket assigned between
+	// UnassignTicketsForGroup and the delete would lose its group silently, which
+	// is the gap this exists to close.
+	LockGroup(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	LockSiteIcon(ctx context.Context) (LockSiteIconRow, error)
+	// A person editing a ticket's custom field values reads what it holds in order
+	// to say what changed (the audit entry's "before"). Two editors reading it at
+	// once would both see the same pre-image, and a value one of them wrote would be
+	// recorded as not there. This serialises them; NO KEY UPDATE, so the foreign key
+	// checks of the value inserts (FOR KEY SHARE on the ticket) are not held up.
+	LockTicketForValueEdit(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// First statement of a change that ends an account's MCP connections without
+	// updating the account's row (RemoveUserPasskey): the same lock as an approval
+	// (LockUserForGrant, FOR NO KEY UPDATE), so the two are ordered, and the
+	// statement that follows sees every approval committed before it. Matches no row
+	// for an unknown id, which is not an error.
+	LockUserForConnectionEnd(ctx context.Context, id uuid.UUID) error
+	// The asking account's row, for a credential a session mints that is not a
+	// factor of the account (an OAuth client, a rotated client secret), and
+	// whether the account still has the security epoch of that session
+	// (session_epoch). Read as the API key insert reads its creator (CreateAPIKey):
+	// FOR SHARE. A recovery bumps the epoch in the UPDATE that changes the
+	// account; a write that waited for it reads the row as the recovery committed
+	// it (READ COMMITTED re-reads a row it waited for), finds itself not current
+	// and writes nothing. Not FOR KEY SHARE, which an UPDATE of the epoch does not
+	// wait for; not FOR UPDATE, which would hold up every audit entry naming the
+	// account (its foreign key's KEY SHARE) for no order this write needs.
+	//
+	// Taken first in its transaction: user rows before credential rows, as
+	// LockUserForFactorWrite. No row for a deleted account.
+	LockUserForCredentialWrite(ctx context.Context, arg LockUserForCredentialWriteParams) (bool, error)
+	// Takes the user row so that two writers of a first factor are ordered (#617).
+	//
+	// A first TOTP confirm and a first passkey registration each ask "does this
+	// account hold any factor?" and then write. Without an order, both can pass the
+	// question before either writes, and a session that only knows the password
+	// ends up adding a factor beside the owner's first one. Both take this lock,
+	// then ask in a NEW statement: under READ COMMITTED a statement waiting on this
+	// row keeps the snapshot it started with, so the question cannot be folded into
+	// one statement with the lock. The lock order is users, then credentials, the
+	// same as ClearFactors.
+	//
+	// Every factor a session writes takes it, the first and the later ones, and
+	// `current` says whether the account still has the security epoch of the
+	// session asking (session_epoch). A recovery bumps the epoch in the statement
+	// that changes the account, holding this row; a write that was waiting on it
+	// reads the row as that recovery committed it (READ COMMITTED re-reads a row
+	// it waited for), so a request authenticated before the recovery finds itself
+	// not current and writes nothing. Without this, its session died with the
+	// recovery but its factor stayed: after an administrator's MFA reset, an
+	// attacker's request in flight planted their own factor on the account.
+	//
+	// No row for a deleted account: there is nothing to write a factor onto, and
+	// the deletion ended every session of it.
+	LockUserForFactorWrite(ctx context.Context, arg LockUserForFactorWriteParams) (bool, error)
+	// First statement of the approval transaction. NO KEY UPDATE is enough to
+	// serialise one person's approvals, and unlike FOR UPDATE it does not block
+	// every other transaction's foreign-key insert naming this person
+	// (audit_log.actor_id among others) until the approval commits.
+	LockUserForGrant(ctx context.Context, id uuid.UUID) (LockUserForGrantRow, error)
+	// Takes the account's row FOR KEY SHARE for a session rotation. It conflicts
+	// with the FOR UPDATE a factor write holds, so a rotation queued behind such a
+	// write runs after it, and finds its own row gone if the write ended it
+	// (sessionstore.Rotate). A rotation that finds no account returns no row.
+	LockUserForKeyShare(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	LookupConnectionToken(ctx context.Context, tokenHash string) (LookupConnectionTokenRow, error)
+	// The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
+	// disabled or service account is not an account to file for, so the address is
+	// filed as a guest's.
+	//
+	// Compared ignoring case, as GetUserByEmailAnyState is: only legacy data can
+	// hold 'A@x' and 'a@x' side by side, and an older row can be mixed-case, which
+	// an exact match would miss (a guest ticket for a person with an account). So
+	// more than one row can match, and the order says which: the row whose address
+	// is exactly the lower-cased input, then the oldest.
+	LookupRequesterByEmail(ctx context.Context, email string) (User, error)
+	// The same lookup by id (the ticket list's requester chip after a reload).
+	// Carries the same three exclusions as LookupRequesters, in the query, so an
+	// id that names a disabled, deleted or service account is no different from
+	// one that names nobody.
+	LookupRequesterByID(ctx context.Context, id uuid.UUID) (User, error)
+	// The requester picker's lookup (#444): the accounts a ticket can be filed
+	// for whose name or address contains q, at most ten. Matches the way
+	// SearchUsersAdmin does (q is already LIKE-escaped by the caller; backslash is
+	// the escape character) but leaves out, in the query itself, the accounts that
+	// cannot be requesters: disabled, deleted and service identities. Filtering
+	// here is what keeps it one bounded read however many matches are disabled; the
+	// admin search had to be paged and filtered in the caller. display_name, id is
+	// a total order, so an account is neither repeated nor missed.
+	LookupRequesters(ctx context.Context, q_ string) ([]User, error)
+	// Throttled: an app's one shared row is written on every approval and exchange
+	// in the organisation, so a use within the hour of the last one changes nothing.
+	// "Never used" (NULL) still becomes used at once.
+	MarkClientUsed(ctx context.Context, id uuid.UUID) error
+	// A queued retry was dropped: its entry stops saying "retrying" (#499). Only a
+	// retrying entry changes, so a finished result stays a fact and a drop with no
+	// earlier entry marks nothing. attempts is left alone: a drop is not an attempt.
+	MarkWebhookDeliveryDropped(ctx context.Context, arg MarkWebhookDeliveryDroppedParams) error
 	NextTicketSeq(ctx context.Context) (int64, error)
+	// Whether there is an unexpired link for this hash, without spending it: the
+	// check Reset makes before it pays for a bcrypt hash, so an anonymous caller
+	// with a made-up link costs one indexed read (C-05).
+	//
+	// It speaks for the LINK and only the link: the hash and the deadline, the two
+	// conditions RedeemPasswordResetToken's first CTE puts on it. Not the account.
+	// A link for an account that was disabled, deleted or left without a password
+	// must still reach Redeem, which spends it whether or not the account can take
+	// the change; judging the account here would leave that link in the table, to
+	// work again if the account came back inside its 30 minutes. Redeem still
+	// decides, atomically; this only lets a link that cannot work at all stop
+	// early.
+	PasswordResetTokenIsLive(ctx context.Context, tokenHash string) (bool, error)
+	// Keeps the newest keep_n deliveries of one hook (#448).
+	PruneWebhookDeliveries(ctx context.Context, arg PruneWebhookDeliveriesParams) error
+	// A signed-in administrator vouching for a hook a key made: clears the link.
+	ReapproveWebhookConfig(ctx context.Context, id uuid.UUID) (int64, error)
 	// Counts a failed TOTP attempt and locks the account once the threshold is
 	// reached. Returns the resulting lock time so the caller can refuse
 	// immediately without a second round trip.
@@ -244,26 +1409,506 @@ type Querier interface {
 	// The count and the lock are set in one statement so concurrent attempts
 	// cannot both read "4 failures" and both decide they are allowed.
 	RecordMFAFailure(ctx context.Context, arg RecordMFAFailureParams) (RecordMFAFailureRow, error)
-	RemoveGroupMember(ctx context.Context, arg RemoveGroupMemberParams) error
-	RemoveGroupScope(ctx context.Context, arg RemoveGroupScopeParams) error
+	// Deliveries to one hook run concurrently, across goroutines and replicas.
+	// The attempt that STARTED latest wins, so a slow timeout cannot overwrite a
+	// newer success. Matching on url drops a result for a URL the hook no longer
+	// has. A deleted hook matches nothing, which is fine.
+	RecordWebhookDelivery(ctx context.Context, arg RecordWebhookDeliveryParams) error
+	// Spends a reset link and applies it, as one statement (#451).
+	//
+	// Three things must happen together or not at all: the link is used up, the
+	// password changes, and every session the account holds ends. Done as three
+	// statements, a failure between them leaves a spent link and an old password,
+	// or a new password with the old sessions still signed in. A data-modifying CTE
+	// commits or rolls back as a whole (see ClearFactors for the same shape).
+	//
+	// The link is deleted whether or not the account can take the change, so a
+	// link for an account that was disabled or deleted after the mail went out is
+	// spent and does nothing. That holds through Reset too: its IsLive check
+	// (PasswordResetTokenIsLive) looks at the link alone, so such a link reaches
+	// this statement and is spent here. No row back means the link did not work for any
+	// reason: unknown, used, replaced, expired, or an account that cannot have its
+	// password set. The caller does not tell those apart.
+	//
+	// An account with an empty password_hash has no password to replace and is not
+	// given one: it signs in through an identity provider, or was created without a
+	// password. A link made before it lost its password, or for one that never had
+	// it, spends itself and changes nothing.
+	//
+	// Also clears must_change_password: this is the account holder choosing a
+	// password, which is what that flag is waiting for (#497).
+	RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (RedeemPasswordResetTokenRow, error)
+	// Gives back one attempt TakeRateLimit counted, for a caller that spent before
+	// the work and found the work did not happen. Only inside the window the attempt
+	// was counted in: if the window has since ended and another begun, giving one
+	// back would take a slot the new window never lost. Never below zero.
+	RefundRateLimit(ctx context.Context, arg RefundRateLimitParams) error
+	// Sign-in upgrade of a hash made at a lower bcrypt cost (#453). The new hash
+	// was computed from the old one's password, so it is written only while the
+	// row still holds that old hash: a password changed during the ~250 ms of
+	// hashing wins, and zero rows means exactly that. updated_at is left alone;
+	// the account did not change.
+	RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) (int64, error)
+	// Frees an address held by a deleted account, so a new account can have it:
+	// the old row's address becomes 'deleted-<id>@invalid' (a reserved top-level
+	// domain: it cannot receive mail) and its SAML and OIDC subjects are cleared.
+	// The OIDC one matters: oidc_subject is unique across every row, deleted
+	// included, so a retired row that kept it would stop the person ever signing
+	// in with OIDC again. The row keeps its id, so the tickets, replies and audit
+	// entries that point at it stay on it. Only a deleted row is ever touched.
+	// saml_created_only narrows it to rows SAML created (a SAML sign-in recreates
+	// those and leaves a deleted local account blocking); an administrator
+	// creating an account passes false. Matched ignoring case, like
+	// GetUserByEmailAnyState, so legacy rows that differ only in case are all
+	// released by one call, and every id comes back so each can be audited.
+	ReleaseDeletedUserEmail(ctx context.Context, arg ReleaseDeletedUserEmailParams) ([]uuid.UUID, error)
+	// Replaces the SAML subject of an account that was created by SAML, when the
+	// identity provider sends a NameID the account does not know. The conditions
+	// are asked at the write, not only by the caller, so an account that was
+	// deleted, disabled or changed kind between the read and this statement is
+	// not relinked on the strength of the older read. Writes the subject and the
+	// name and nothing else, so the role, the groups and the MFA state it carries
+	// are not touched. An empty display name leaves the stored one alone.
+	RelinkSAMLSubject(ctx context.Context, arg RelinkSAMLSubjectParams) (User, error)
+	RemoveGroupMember(ctx context.Context, arg RemoveGroupMemberParams) (int64, error)
+	RemoveGroupScope(ctx context.Context, arg RemoveGroupScopeParams) (int64, error)
+	RemoveTicketFollower(ctx context.Context, arg RemoveTicketFollowerParams) (int64, error)
 	RemoveTicketTag(ctx context.Context, arg RemoveTicketTagParams) error
-	RestoreTag(ctx context.Context, id uuid.UUID) error
+	// Removes ONE credential of a user, and, when end_sessions is set, ends the
+	// user's sessions and bumps the account's security epoch, as one statement
+	// (#615, D1: the key is presumed lost or compromised).
+	//
+	// The owner's own removal does not call this query. It goes through
+	// userstore.RemoveOwnPasskey, which decides under the account's lock which
+	// sessions go, by what each one proved, and deletes the credential with
+	// DeleteWebAuthnCredential; a statement that ended all of them could not keep
+	// the caller's session or leave the sessions that proved another factor alone.
+	// So in production end_sessions is always true: the administrator's removal
+	// (userstore.RemovePasskey) ends every session of the person, as it always has.
+	// The false case is exercised only by TestQueries_RemoveUserPasskeyFlagsGateEachEffect.
+	//
+	// The credential is matched on its owner as well as its id, in the statement:
+	// an id is not an authorisation, and a credential that is not this user's is
+	// reported as nothing removed. Sessions end only when a credential went, so
+	// naming somebody else's key under this user's path cannot be used to sign the
+	// user out.
+	//
+	// One statement, like ClearFactors, so that a failure between the two cannot
+	// leave the key gone and its sessions alive, or the other way round.
+	//
+	// end_connections: an ADMINISTRATOR removing another person's key is a
+	// recovery, like the MFA reset, so the person's MCP connections and unspent
+	// approvals go in the same statement (only when a credential went: a key that
+	// is not theirs ends nothing). The owner removing their own passes false and
+	// keeps their connections: that is not recovery. The store locks the account's
+	// row first and sweeps after (RemovePasskey in userstore).
+	//
+	// session_epoch is the account's epoch after the statement: the new one when
+	// end_sessions bumped it, otherwise the current one.
+	RemoveUserPasskey(ctx context.Context, arg RemoveUserPasskeyParams) (RemoveUserPasskeyRow, error)
+	// Position n (from 1) becomes the field's number. Only rows whose number
+	// changes are written.
+	ReorderCustomFieldDefs(ctx context.Context, ids []uuid.UUID) error
+	ReplayedCodeGrant(ctx context.Context, codeHash sql.NullString) (uuid.NullUUID, error)
+	// One snippet per ticket: its newest matching reply the viewer may read. The
+	// second half of reply search; the first is the reply_hits CTE in
+	// ListTicketsFiltered, and both take the same include_internal.
+	//
+	// Run only for the tickets on the page (at most 200). ts_headline parses the
+	// body again, so it runs once per ticket, not once per matching reply.
+	//
+	// include_internal comes from the actor's role and nothing else (see
+	// ticket.IncludeInternalFor). It is applied HERE as well as in the match
+	// query, because a ticket that matches on its own subject must not show a
+	// snippet from an internal note, to a requester least of all.
+	//
+	// It matches the stored r.body_tsv, as the match query does, so the two cannot
+	// disagree about what a reply holds. ts_headline below still parses the body of
+	// the one reply per ticket it shows, from the same first 50,000 characters the
+	// column was computed from (migration 000062).
+	//
+	// Matched words are wrapped in U+0002 and U+0003, not HTML. No author is read.
+	ReplyMatchesForTickets(ctx context.Context, arg ReplyMatchesForTicketsParams) ([]ReplyMatchesForTicketsRow, error)
+	// Whether reply search may run: both indexes it needs exist and are valid.
+	// The server builds them in the background after the migration, and only once
+	// every existing reply has its body_tsv (internal/database/replyindex), so a
+	// valid index means the column is complete: a reply written since the
+	// migration is filled by the trigger, an older one by the background fill.
+	// Until then a search skips replies and says so.
+	//
+	// indisvalid is false for the index a failed CREATE INDEX CONCURRENTLY leaves
+	// behind, which still exists under its name and must not count.
+	ReplySearchReady(ctx context.Context) (bool, error)
+	// Tells "other browser" (handle live, binding wrong) from "not found".
+	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
+	// Clears a key's budget, after a successful sign-in.
+	ResetRateLimit(ctx context.Context, key string) error
+	RestoreTag(ctx context.Context, id uuid.UUID) (int64, error)
 	RestoreUser(ctx context.Context, id uuid.UUID) error
+	RetryNotification(ctx context.Context, arg RetryNotificationParams) error
+	// Step 2 of SetUserRoleUnlessLastAdmin: the keys of the account that hold a
+	// scope outside keep_scopes (all of them when it is empty), as that statement's
+	// own CTE deletes them, but with the snapshot of a statement that starts after
+	// the account's row is held. See DisableUserUnlessLastAdmin. Returns how many.
+	RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIKeysOutsideScopesParams) (int64, error)
+	// Replaces a row's event. The webhook dispatcher clears the content of a row
+	// whose delivery has finally failed, so it does not sit for the 30 days failed
+	// rows are kept (#448).
+	RewriteNotificationEvent(ctx context.Context, arg RewriteNotificationEventParams) error
 	SearchActiveTags(ctx context.Context, name string) ([]Tag, error)
-	SearchAllTickets(ctx context.Context, arg SearchAllTicketsParams) ([]SearchAllTicketsRow, error)
-	SearchTicketsByAssigneeGroup(ctx context.Context, arg SearchTicketsByAssigneeGroupParams) ([]SearchTicketsByAssigneeGroupRow, error)
-	SearchTicketsByAssigneeUser(ctx context.Context, arg SearchTicketsByAssigneeUserParams) ([]SearchTicketsByAssigneeUserRow, error)
-	SearchTicketsByReporter(ctx context.Context, arg SearchTicketsByReporterParams) ([]SearchTicketsByReporterRow, error)
-	// Search variant of ListTicketsVisibleToStaff, matching the predicate and
-	// ranking used by the other ticket searches.
-	SearchTicketsVisibleToStaff(ctx context.Context, arg SearchTicketsVisibleToStaffParams) ([]SearchTicketsVisibleToStaffRow, error)
-	SearchUnassignedTickets(ctx context.Context, arg SearchUnassignedTicketsParams) ([]SearchUnassignedTicketsRow, error)
+	// The admin-wide audit view (#129), administrators only. Every filter is
+	// optional; see audit.Filter.
+	// id breaks the tie, because created_at alone does not order entries written
+	// in the same microsecond — which happens inside a single request. Without a
+	// total order, two pages of one listing can disagree about which tied row
+	// comes first and the same entry appears twice, or not at all.
+	SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) ([]AuditLog, error)
+	// SearchAuditLog for a search with text (q). The WHERE is the same, kept in step
+	// by hand; only the ORDER BY differs. With q the planner cannot tell how few rows
+	// match, expects plenty, and walks created_at backwards fetching every row from the
+	// heap to find the first page. Adding an interval to created_at takes that
+	// ordering away from the index, so a search reads the table once, in parallel.
+	// Kept after the date-range rule (audit.DetailsSearchMaxDays) because the range
+	// does not remove the need: on 2,000,000 entries over two years, for a text that
+	// matches nothing, the page took 0.6 to 2.1 seconds this way and 1.1 to 9.3 the
+	// other, whether the search had a 90-day range or none. The price is a text that
+	// matches plenty (a first page the index would have found at once): 0.6 to 3.5
+	// seconds here against a few milliseconds. The listing with no q keeps the
+	// index, where stopping after a page is the point.
+	// id breaks the tie, because created_at alone does not order entries written
+	// in the same microsecond — which happens inside a single request. Without a
+	// total order, two pages of one listing can disagree about which tied row
+	// comes first and the same entry appears twice, or not at all.
+	SearchAuditLogText(ctx context.Context, arg SearchAuditLogTextParams) ([]AuditLog, error)
+	// The paged admin list (#449). role = '' means any role; q is already
+	// LIKE-escaped by the caller (backslash is the escape character), and an empty
+	// q matches everyone. id breaks created_at ties so a page boundary never
+	// repeats or drops an account.
+	SearchUsersAdmin(ctx context.Context, arg SearchUsersAdminParams) ([]User, error)
+	// First enrolment only: adopts the secret if, and only if, the account still
+	// has no TOTP when the row is written (#338). The handler's "no factor yet"
+	// check and the write used to be two statements, so concurrent first
+	// confirms all passed the check, all wrote, and all answered success while
+	// only the last held the account. Under READ COMMITTED a second UPDATE waits
+	// on the first's row lock and re-evaluates this WHERE against the committed
+	// row, so exactly one confirm matches. Zero rows means somebody else enrolled
+	// first. Rotation of an existing secret uses SetUserMFA.
+	SetFirstUserMFA(ctx context.Context, arg SetFirstUserMFAParams) (int64, error)
+	// Replaces the client's secret hash (#622). The caller holds the row's lock
+	// (GetOAuthClientForUpdate), so the entry it writes describes this write.
+	SetOAuthClientSecret(ctx context.Context, arg SetOAuthClientSecretParams) (int64, error)
+	// Makes the hash the registration's one live link, at the moment the mail is
+	// about to be sent. No row back: the registration is gone or expired, and
+	// nothing is mailed.
+	SetPendingRegistrationTokenHash(ctx context.Context, arg SetPendingRegistrationTokenHashParams) (int64, error)
+	// Addressed by the RECORD's id, not the ticket's (#623). The caller read that
+	// record, computed its elapsed time from its clock and its targets from its
+	// policy, and the reading means nothing on any other record. A re-match
+	// (priority change, reopen restart) that committed in between has superseded
+	// it, so zero rows are affected, and the caller reads the current record and
+	// starts over. Keyed on the ticket, the write used to land on the NEW record
+	// with the OLD record's reading (or, when the re-match was still holding the
+	// old record's lock, to wait and then update nothing at all). A write that
+	// finds its record current but already filled still affects one row: it
+	// changes nothing, and is not mistaken for a lost race.
+	//
+	// Marks the first response, freezes elapsed-toward-target as of that same
+	// moment, AND stamps a response breach if it is already late — all in ONE
+	// statement. COALESCE-guarded like StampSLABreaches below: it only ever
+	// writes first_response_at / response_elapsed_at_met_seconds /
+	// response_breached_at, and only while each is still NULL, so it cannot race
+	// with StampSLABreaches clobbering a breach stamp the way a full-row
+	// UpdateSLARecord read-then-write could (see CLAUDE.md). Idempotent for the
+	// same reason: a retried call finds every column already set and changes
+	// nothing.
+	//
+	// #228: this used to be the fact write alone, with the caller separately
+	// reading the record, deciding whether to breach from that (possibly stale)
+	// read, and issuing a second StampSLABreaches statement. Two consequences:
+	// two near-simultaneous calls could both decide from a stale pre-write read,
+	// so the LOSING call's own (later, larger) elapsed reading could still land
+	// a breach stamp even though the WINNING call's earlier, on-time write is
+	// what actually took — a stray, uncleared breach stamp next to a frozen
+	// green elapsed reading. And a failure between the fact write and the
+	// now-separate breach-stamp statement could lose a genuine late-response
+	// signal permanently (ListSLABreachCandidates excludes a ticket once
+	// first_response_at is set, so nothing ever revisits it).
+	//
+	// Folding both into one statement removes the gap entirely: every column
+	// reference on the right of "=" reads this row as it stood BEFORE this
+	// statement (a single UPDATE's SET list is computed once, from the pre-image
+	// row, never from another SET clause's new value), so
+	// "first_response_at IS NULL" means "nothing has won this race yet — THIS
+	// call's write is the one that lands, and its own elapsed reading is the one
+	// the breach decision is made from." A losing call (first_response_at
+	// already NOT NULL) touches nothing at all, including response_breached_at,
+	// so it can never stamp a breach the winning call did not itself decide.
+	SetSLAFirstResponse(ctx context.Context, arg SetSLAFirstResponseParams) (int64, error)
+	// The resolution-side twin of SetSLAFirstResponse: see its comment for why
+	// the fact write and the breach stamp are one statement (#228), why
+	// every right-hand-side column reference here reads the PRE-UPDATE row, and
+	// why it is addressed by record id (#623).
+	SetSLAResolved(ctx context.Context, arg SetSLAResolvedParams) (int64, error)
+	// #233: RecordResolved's own fold of TWO facts into one statement, the same
+	// way #228 folded each fact with its own breach decision. Before this,
+	// RecordResolved issued SetSLAResolved then SetSLAFirstResponse as two
+	// separate statements (the #219 "a resolution is a response too" backfill).
+	// A failure between them left resolved_at set and first_response_at
+	// permanently NULL: RecordResolved's own fast no-op guard (resolved_at
+	// already set) blocks any later call from ever retrying the second write,
+	// and ListSLABreachCandidates' first_response_at IS NULL branch keeps
+	// selecting the row on every sweep tick, which then stamps a PERMANENT false
+	// response_breached_at. One statement makes that intermediate state
+	// impossible: both writes commit together, in the same row version, or
+	// neither does.
+	//
+	// Addressed by record id, like SetSLAFirstResponse (#623).
+	//
+	// Same COALESCE-guarded, first-writer-wins shape as SetSLAFirstResponse /
+	// SetSLAResolved, applied to both column pairs independently: each pair's
+	// CASE reads only ITS OWN pre-image column (resolution_breached_at's
+	// condition reads resolved_at; response_breached_at's reads
+	// first_response_at), so a ticket that already has a genuine EARLIER
+	// first_response_at (a real staff reply before the resolution) keeps it —
+	// and its own already-decided response_breached_at — completely untouched;
+	// only the resolution pair is written for it. This is exactly
+	// RecordResolved's existing "SetFirstResponse's own COALESCE guard already
+	// makes this the correct no-op" reasoning, now inside one statement instead
+	// of two.
+	SetSLAResolvedAndFirstResponse(ctx context.Context, arg SetSLAResolvedAndFirstResponseParams) (int64, error)
 	SetSetting(ctx context.Context, arg SetSettingParams) error
-	SoftDeleteTag(ctx context.Context, id uuid.UUID) error
+	// Writes the value only when the setting is an empty string or not there yet.
+	// The row lock on the conflicting row is the gate: a second writer waits for
+	// the first to commit and then finds the value filled, so it affects no row.
+	SetSettingIfEmpty(ctx context.Context, arg SetSettingIfEmptyParams) (int64, error)
+	// The person's staff-email switches (#441, and the SLA-alerts switch of #670),
+	// each changed only when given.
+	// Narrow for the reason UpdateUserProfile is: UpdateUser writes a whole row
+	// from an earlier read, and must not be the way a choice made a moment ago is
+	// put back. updated_at is left alone; the account itself did not change.
+	SetUserEmailPreferences(ctx context.Context, arg SetUserEmailPreferencesParams) error
+	// Writes only the TOTP secret and whether it is enabled. Same reason: the
+	// enrolment confirmation read the whole row, checked a code, and wrote every
+	// column back over whatever had happened in between.
+	SetUserMFA(ctx context.Context, arg SetUserMFAParams) error
+	// Writes only the password hash.
+	//
+	// SetPassword used to read the whole row, spend 45 to 66 milliseconds on
+	// bcrypt, and then write every column back — so anything committed during
+	// that window was undone. The window is controlled by the account holder,
+	// which is what makes it serious: demote a compromised account, and a
+	// password change already in flight writes `admin` back over the demotion.
+	// The attacker then signs in, with their new password, as an administrator.
+	// The same window undoes an administrator's MFA reset and reverts a
+	// corrected email address.
+	//
+	// AdminSetPassword has always been a narrow statement. This is the same thing
+	// for the self-service path, which is the one an attacker can drive.
+	//
+	// Also clears must_change_password (#497): this is the account holder choosing
+	// a password, which is what that flag is waiting for.
+	//
+	// disconnect_apps: the person's own "Also disconnect connected apps" box.
+	// When true, the account's MCP connections and unspent approvals are deleted in
+	// this statement; when false the two CTEs delete nothing. Returns how many
+	// connections went (0 when the box was not ticked), and the account's new
+	// security epoch, which the caller's new session carries.
+	//
+	// Compare-and-swap on what the caller proved: the row changes only while it
+	// still holds verified_hash (the hash the current password was checked
+	// against) and session_epoch (the epoch of the session the change is made
+	// from). Without the first, a change in flight across an administrator's reset
+	// wrote the caller's password over the administrator's; without the second, a
+	// session a recovery ended could set a password and be handed a new session.
+	// No row: the hash or the epoch moved, or the account is deleted (the store
+	// tells them apart).
+	SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) (SetUserPasswordHashRow, error)
+	// The same guard for a role change. See DisableUserUnlessLastAdmin.
+	//
+	// A separate statement from UpdateUser because a role change is a different
+	// operation from renaming somebody: it revokes sessions, it is refused to
+	// machine credentials, and it is the one that can leave an instance with no
+	// administrator.
+	//
+	// Keys (1.3.0 hardening, C-03): every key of the account whose scopes are not
+	// all in keep_scopes is deleted in this statement, and every key when
+	// keep_scopes is empty (the requester role). keep_scopes is what the NEW role
+	// may hold (auth.KeyCeiling), so a promotion deletes nothing of a key whose
+	// scopes are all in the vocabulary. A key holding a scope string the ceiling
+	// does not list at all (a retired or unknown one, such as a legacy `*`) goes on
+	// ANY role change, a promotion included: it is outside every ceiling. A key
+	// with no scopes holds nothing outside any list and stays: it is refused on
+	// every route already, and the creation form never makes one.
+	//
+	// Step 2 of the pair described at DisableUserUnlessLastAdmin is
+	// RevokeAPIKeysOutsideScopes, with the same keep_scopes.
+	//
+	// The role it already holds is not a change: no row from upd, so no session,
+	// connection or pending approval ends (role_changed false, and the store skips
+	// its connection sweep), and the keys outside the role's ceiling still go. No
+	// row at all when the role was set by another request while this one waited
+	// (this statement's snapshot is older): the Service reads the account again and
+	// answers that as the no-op it is, not as a refusal.
+	SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error)
+	// The person's own appearance choice (#709): light, dark or device.
+	// Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
+	// row from an earlier read. updated_at is left alone; the account did not change.
+	SetUserTheme(ctx context.Context, arg SetUserThemeParams) (int64, error)
+	// A tag that is already deleted keeps its original deleted_at but still counts
+	// as found, so only an unknown id reports zero rows.
+	SoftDeleteTag(ctx context.Context, id uuid.UUID) (int64, error)
 	SoftDeleteUser(ctx context.Context, id uuid.UUID) error
+	// The same guard for deletion. See DisableUserUnlessLastAdmin.
+	//
+	// Never a service user (#420): it goes when its OAuth client does, in
+	// DeleteOAuthClient. Deleting it alone would leave the client listed and dead.
+	SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (SoftDeleteUserUnlessLastAdminRow, error)
+	SpendAuthorizationCode(ctx context.Context, codeHash sql.NullString) (SpendAuthorizationCodeRow, error)
+	// used_at is clock_timestamp(), the moment of the spend, and SpentRefreshToken
+	// reads the same clock: the grace window is decided by one clock.
+	SpendRefreshToken(ctx context.Context, arg SpendRefreshTokenParams) (SpendRefreshTokenRow, error)
+	// One row affected: this is the cookie's first use. Zero: it was spent before.
+	// ON CONFLICT rather than SELECT-then-INSERT, so that two concurrent requests
+	// carrying the same cookie cannot both see "not spent" (#337).
+	SpendSAMLHandover(ctx context.Context, tokenHash []byte) (int64, error)
+	// After SpendRefreshToken found nothing: a rotated token presented again.
+	// in_grace decides between the grace window and reuse, by the database's clock.
+	SpentRefreshToken(ctx context.Context, arg SpentRefreshTokenParams) (SpentRefreshTokenRow, error)
+	// Everything the request viewer needs of a staff member's scope in one
+	// statement: every group they belong to, each joined to the Category/Type pairs
+	// that group covers. A group with no scope is one row whose category_id is NULL,
+	// so membership is not lost.
+	StaffScopeForUser(ctx context.Context, userID uuid.UUID) ([]StaffScopeForUserRow, error)
+	// Deprecated (#670): it reports rows affected, which is 1 whenever the record is
+	// current, even when every column was already set, so a caller cannot tell what
+	// it newly stamped and cannot announce only that. StampSLACrossings below
+	// reports per column what it set, and replaced this statement on the sweep's
+	// path. Kept, deprecated, with no production caller (only tests reach it);
+	// removal is a separate change.
+	//
+	// Addressed by the id of the record the caller evaluated, like SetSLAFirstResponse
+	// (#623): the breach was decided from that record's clock and policy, and means
+	// nothing on a record that replaced it. Zero rows is a superseded record, and the
+	// caller skips; the next sweep evaluates the new one.
+	//
+	// Sets only the breach columns, and only where still NULL. Two evaluators
+	// racing on the same row cannot overwrite each other's stamp or, worse, the
+	// request path's first_response_at / resolved_at. A stamp, once set, is a
+	// fact about what happened (DESIGN.md) and is never cleared here.
+	StampSLABreaches(ctx context.Context, arg StampSLABreachesParams) (int64, error)
+	// The sweep's one write (#670), and the only one that says what it newly set.
+	// Addressed by the id of the record the caller evaluated (#623). No row back is
+	// a record that is not current (a re-match superseded it): nothing was written,
+	// and the next pass evaluates its replacement.
+	//
+	// Postgres 17 has no RETURNING OLD, so "NULL before, set after" is derived from
+	// the row as the CTE locked it:
+	//   cur  the current record, locked FOR UPDATE. A second stamper waits here, and
+	//        (READ COMMITTED) reads the row as the first left it, so it finds the
+	//        column set and reports false. A re-match that superseded the row while
+	//        it waited drops it from cur, and nothing below runs.
+	//   won  per column, whether THIS statement sets it: asked for, the target
+	//        outstanding (first_response_at / resolved_at NULL), and the column
+	//        still NULL. An at-risk column also needs the same target's breach column
+	//        NULL, and is not set by a statement that breaches that target: an
+	//        at-risk stamp is only for a target below 100%, so it is never written
+	//        beside, or after, a breach of the same target.
+	//   upd  the write, which sets exactly the columns won says it does and leaves
+	//        every other column as the lock read it. Never first_response_at /
+	//        resolved_at: only the request path writes those.
+	// The final SELECT joins upd so a row is only reported once it has been written.
+	//
+	// A stamp, once set, is a fact about what happened and is never cleared here.
+	StampSLACrossings(ctx context.Context, arg StampSLACrossingsParams) (StampSLACrossingsRow, error)
+	// The only write a re-match ever makes to an existing record. Every fact on
+	// the row stays as it was; the row simply stops being current.
+	SupersedeSLARecord(ctx context.Context, arg SupersedeSLARecordParams) (int64, error)
+	// What a federated login is allowed to change about an account it recognises:
+	// the address, the name, and nothing else.
+	//
+	// The known-identity paths of the SAML and OIDC upserts wrote the whole row
+	// on every sign-in, carrying role, password hash and MFA state from a read a
+	// few statements earlier. A login is something the account holder triggers at
+	// will, so a demotion or a password reset landing in that window was written
+	// back by the next sign-in.
+	SyncFederatedUser(ctx context.Context, arg SyncFederatedUserParams) error
+	// Deletes a row and says whether this call was the one that did. Split uses it
+	// to take the parent before queueing its children: zero rows means another
+	// worker already split or settled it (#513).
+	TakeNotification(ctx context.Context, id uuid.UUID) (int64, error)
+	// Counts one attempt against a key and says where it landed. One statement,
+	// so two attempts at once are serialised by the row lock and each gets its own
+	// number: both cannot be told they were the last one under the limit.
+	//
+	// The key's window is opened by this attempt when there is no row or the old
+	// window has ended (window_end <= now), and keeps its original end otherwise,
+	// so a window is never stretched by being used. Every SET expression reads the
+	// row as it was before the update, which is what makes the three CASEs agree.
+	//
+	// now comes from the caller, not the database, so a test can move a limiter's
+	// clock; replicas whose clocks differ by a second differ by a second in when a
+	// window ends, which no limit here is sensitive to.
+	TakeRateLimit(ctx context.Context, arg TakeRateLimitParams) (TakeRateLimitRow, error)
+	// Per local day in tz from from_day to to_day, both included, the tickets
+	// created and the tickets resolved (the dashboard's trend, #675, and the KPI
+	// volume card, #131, DESIGN.md "Volume trend" and "KPI reports"). One row per
+	// day, zeros included, oldest first. The visibility block is the list's, copied
+	// into both arms and pinned to it by TestSQL_DashboardQueriesShareTheListRule;
+	// the three filters are the list's, on the ticket's current values, and an
+	// empty priorities array means no filter. The resolved arm is served by
+	// tickets_done_at_idx (000068), the created arm by tickets_created_at_idx. tz
+	// is only ever a parameter of AT TIME ZONE; a name Postgres does not know fails
+	// with SQLSTATE 22023, which localToday has normally reported already.
+	TicketVolumeByDay(ctx context.Context, arg TicketVolumeByDayParams) ([]TicketVolumeByDayRow, error)
+	TouchGrant(ctx context.Context, id uuid.UUID) error
 	// First use stamps the row. Separate from the lookup so a read of the ticket
 	// is not also a write on the hot path when the column is already set.
 	TouchGuestAccessToken(ctx context.Context, tokenHash string) error
+	// Stamps a client's use: a token was issued to it. Best effort at the caller; the
+	// column is only there so an administrator can find an integration nobody uses.
+	//
+	// clock_timestamp(), not now(): now() is the start of the transaction, and one
+	// clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a
+	// client that polls for tokens is not a row lock a second; a minute is far
+	// finer than anyone reading "last used" needs. The first use always writes.
+	TouchOAuthClient(ctx context.Context, id uuid.UUID) error
+	// Records a successful assertion: the counter the authenticator reported, and
+	// when it was last used.
+	//
+	// Written off the authentication path, so a sign-in never waits on it and
+	// never fails because of it. That also means two sign-ins can land out of
+	// order, so the counter only ever goes up: a late write of a lower value would
+	// put the stored counter back below one a cloned key has already used, and the
+	// clone check (#616b) compares against what is stored here.
+	TouchWebAuthnCredential(ctx context.Context, arg TouchWebAuthnCredentialParams) error
+	// Takes every ticket off a group that is about to be deleted, and says which.
+	// All of them, resolved and closed too: the foreign key (ON DELETE SET NULL)
+	// would clear those anyway, and the audit trail should record it.
+	UnassignTicketsForGroup(ctx context.Context, assigneeGroupID uuid.NullUUID) ([]uuid.UUID, error)
+	// Takes a departing user off every ticket still assigned to them, and says
+	// which ones.
+	//
+	// Deleting a user is a soft delete, so the assignee column kept pointing at a
+	// row that no longer appears anywhere: the ticket showed as "Unassigned" on
+	// the page (the lookup found nobody), was NOT in the unassigned queue (the
+	// column was not null), and was in nobody's "assigned to me". It sat in the
+	// gap between the two lists with nothing to prompt anyone to pick it up.
+	//
+	// Only tickets that are still open are worth moving. A resolved or closed
+	// ticket assigned to somebody who has left is history, and history should
+	// record who actually handled it.
+	UnassignTicketsForUser(ctx context.Context, assigneeUserID uuid.NullUUID) ([]uuid.UUID, error)
+	// The account half of /app/server unlock (#497), run in the same transaction
+	// as ClearFactors: re-enable, clear the TOTP lockout, install the generated
+	// password and require it to be changed. Not for a deleted account. The
+	// sign-in throttle (rate_limit_counters) only ever delays, never refuses the
+	// right password, and ends within a minute, so there is nothing of it to clear
+	// here.
+	//
+	// Ends the account's MCP connections, as ClearFactors does: whoever held
+	// the account must not keep an assistant connected through the recovery. No
+	// row for a deleted account, which is what zero rows meant before.
+	UnlockUser(ctx context.Context, arg UnlockUserParams) (UnlockUserRow, error)
 	UpdateAPIKeyLastUsed(ctx context.Context, arg UpdateAPIKeyLastUsedParams) error
 	UpdateCannedResponse(ctx context.Context, arg UpdateCannedResponseParams) error
 	UpdateCategory(ctx context.Context, arg UpdateCategoryParams) error
@@ -273,15 +1918,79 @@ type Querier interface {
 	UpdateItem(ctx context.Context, arg UpdateItemParams) error
 	UpdatePlugin(ctx context.Context, arg UpdatePluginParams) error
 	UpdateSLAPolicy(ctx context.Context, arg UpdateSLAPolicyParams) error
+	// Deprecated: every SLA write is keyed by record id since #623, and this one is
+	// keyed by ticket. It is a full-row read-modify-write with no production caller;
+	// a write computed from a record read earlier must be addressed to that record
+	// (see SetSLAFirstResponse, StampSLABreaches). Kept, not removed.
 	UpdateSLARecord(ctx context.Context, arg UpdateSLARecordParams) error
 	UpdateStatus(ctx context.Context, arg UpdateStatusParams) error
 	UpdateTicket(ctx context.Context, arg UpdateTicketParams) error
 	UpdateTicketCTI(ctx context.Context, arg UpdateTicketCTIParams) error
 	UpdateType(ctx context.Context, arg UpdateTypeParams) error
+	// Writes role among the rest and deletes no API key (C-03) and no MCP
+	// connection: a role change goes through SetUserRoleUnlessLastAdmin, which
+	// does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
+	// the server calls them for a person's account, and one that did would leave
+	// the connections standing.
 	UpdateUser(ctx context.Context, arg UpdateUserParams) error
+	// The parts of a user an administrator edits: the address and the name.
+	//
+	// Its own statement because UpdateUser writes the WHOLE row from a struct
+	// read earlier in the request — role, password hash, MFA secret, federated
+	// subjects — so anything that changed in between was silently written back.
+	// Measured: read a user for a rename, have them change their password, let
+	// the rename land, and the new password is refused while the old one works
+	// again. The same shape undoes an MFA enrolment and another administrator's
+	// role change.
+	//
+	// A rename should rename. Everything else has its own path, and the role has
+	// a guarded one.
+	//
+	// Renaming a service user (#420) renames its OAuth client in the same
+	// statement, so the two names cannot drift. For anyone else no client has
+	// user_id = $1 and the first part touches nothing.
+	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (int64, error)
+	// A new URL clears the last delivery result: it described a different target.
+	// (On the right-hand side of SET, "url" is the OLD value.)
 	UpdateWebhookConfig(ctx context.Context, arg UpdateWebhookConfigParams) error
+	// Records a completed lookup.
+	//
+	// An upsert rather than an insert because two staff members can open the same
+	// ticket at once: without ON CONFLICT the second lookup fails on the primary
+	// key and an ordinary page render errors.
+	//
+	// fetched_at is the database's clock, not Go's, for the same reason sessions
+	// stopped passing a timestamp in: one clock decides one timeline.
+	//
+	// clock_timestamp() rather than now(): #168 made this value the one two
+	// refresh rules are decided on, and now() is the transaction's start time, not
+	// the statement's. Two writes inside one transaction get the same stamp, and a
+	// verdict written late in a long transaction is backdated to whenever that
+	// transaction opened. Both errors point the same way — a row that looks older
+	// than it is, re-checked sooner than it should be, out of an allowance that is
+	// not ours.
+	//
+	// Every write re-stamps it, including one that changes nothing, which is what
+	// makes a re-check that comes back with the same answer still count as a
+	// re-check.
+	//
+	// known_feeds is COALESCEd because the column is NOT NULL while the parameter
+	// is optional: only a "known" verdict has feeds, and every other caller passes
+	// nothing. A nil parameter therefore has to mean "no feeds"
+	// rather than violating the constraint — the column's DEFAULT does not apply
+	// when a value is given explicitly, even a null one.
+	UpsertAttachmentReputation(ctx context.Context, arg UpsertAttachmentReputationParams) (AttachmentReputation, error)
 	// ── Values ────────────────────────────────────────────────────────────────────
 	UpsertCustomFieldValue(ctx context.Context, arg UpsertCustomFieldValueParams) error
+	// html is NULL for a template with no HTML part.
+	UpsertEmailTemplateOverride(ctx context.Context, arg UpsertEmailTemplateOverrideParams) error
+	// No password (#360) and no display name (#374): both are chosen at
+	// verification, so a second signup for the same address can only re-issue
+	// the link, never choose anything the account will get.
+	//
+	// No token either (C-17): the link's token is made when the mail is sent
+	// (SetPendingRegistrationTokenHash). A repeat signup clears both columns, so
+	// the older link, legacy or hashed, stops working at once.
 	UpsertPendingRegistration(ctx context.Context, arg UpsertPendingRegistrationParams) (PendingRegistration, error)
 	// The lifetime is a duration in seconds, not a timestamp, so that expires_at is
 	// computed by the database — from clock_timestamp(), not now().
@@ -304,7 +2013,20 @@ type Querier interface {
 	// how old the transaction is. The read and the sweep below use it for the same
 	// reason inverted: a frozen, earlier now() would keep an expired session
 	// loading.
+	//
+	// account_epoch is the account's security epoch the session was minted under
+	// (see GetSession): read with the credential at sign-in, copied from the
+	// session being replaced on every re-mint, never read from the account here.
 	UpsertSession(ctx context.Context, arg UpsertSessionParams) error
+	UpsertSiteIcon(ctx context.Context, arg UpsertSiteIconParams) error
+	UpsertSiteIconFile(ctx context.Context, arg UpsertSiteIconFileParams) error
+	// One row per delivery; each attempt updates it. attempts counts them here
+	// rather than trusting the caller, so two replicas cannot disagree.
+	UpsertWebhookDelivery(ctx context.Context, arg UpsertWebhookDeliveryParams) error
+	// Whether a live account holds this id. Used for a supplied reporter, which
+	// unlike an assignee may be any role — a ticket is filed on behalf of whoever
+	// it is about.
+	UserExists(ctx context.Context, id uuid.UUID) (bool, error)
 }
 
 var _ Querier = (*Queries)(nil)
