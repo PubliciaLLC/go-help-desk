@@ -1,0 +1,372 @@
+package ticket_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
+)
+
+// memLimitStore is an in-memory ratelimit.Store. Every key has one window, so a
+// test reads the count a key has spent with Spent, and a refund shows as one
+// less. Take counts a refused attempt too, as the database store does.
+type memLimitStore struct {
+	n map[string]int
+}
+
+func newMemLimitStore() *memLimitStore { return &memLimitStore{n: map[string]int{}} }
+
+func (m *memLimitStore) Take(_ context.Context, key string, window time.Duration, now time.Time) (ratelimit.Count, error) {
+	m.n[key]++
+	return ratelimit.Count{N: m.n[key], WindowStart: time.Unix(0, 0), WindowEnd: now.Add(window)}, nil
+}
+
+func (m *memLimitStore) Refund(_ context.Context, key string, _ time.Time) error {
+	if m.n[key] > 0 {
+		m.n[key]--
+	}
+	return nil
+}
+
+func (m *memLimitStore) Spent(_ context.Context, key string, _ time.Time) (int, error) {
+	return m.n[key], nil
+}
+
+func (m *memLimitStore) Reset(_ context.Context, key string) error {
+	delete(m.n, key)
+	return nil
+}
+
+// ccEnv is one ticket on a harness with copy budgets wired and account holders
+// the lookup can find by address.
+type ccEnv struct {
+	h        *harness
+	mem      *memLimitStore
+	tk       ticket.Ticket
+	reporter uuid.UUID
+	holders  map[string]*user.User
+	limits   ticket.CCLimits
+}
+
+func newCCEnv(t *testing.T, holders ...*user.User) *ccEnv {
+	t.Helper()
+	h := newHarness(t)
+	reporter := uuid.New()
+	env := &ccEnv{
+		h:        h,
+		mem:      newMemLimitStore(),
+		tk:       h.seedOpenTicket(reporter),
+		reporter: reporter,
+		holders:  map[string]*user.User{},
+		limits:   ticket.CCLimits{MaxPerTicket: 10, AddsPerHour: 10, NewPerAddressPerDay: 3},
+	}
+	for _, u := range holders {
+		env.holders[u.Email] = u
+	}
+	h.svc.SetUserEmailLookup(func(context.Context, uuid.UUID) (string, error) { return ccRequester, nil })
+	h.svc.SetCCDeps(ticket.CCDeps{
+		Limits:        func(context.Context) ticket.CCLimits { return env.limits },
+		Hourly:        ratelimit.New(env.mem, "cc-add", 1, time.Hour),
+		Daily:         ratelimit.New(env.mem, "cc-target", 1, 24*time.Hour),
+		Staff:         ratelimit.New(env.mem, "cc-add-staff", 1, time.Hour),
+		LookupHolder:  func(_ context.Context, email string) (*user.User, error) { return env.holders[email], nil },
+		EmailOnlyOK:   func(context.Context, ticket.Ticket) bool { return true },
+		SenderAddress: ccSender,
+	})
+	return env
+}
+
+func (e *ccEnv) requester() ticket.Actor {
+	id := e.reporter
+	return ticket.Actor{UserID: &id, Role: user.RoleUser}
+}
+
+func (e *ccEnv) staff() ticket.Actor {
+	id := uuid.New()
+	return ticket.Actor{UserID: &id, Role: user.RoleStaff}
+}
+
+func (e *ccEnv) add(actor ticket.Actor, canReply bool, emails ...string) ([]ticket.CCAddOutcome, error) {
+	return e.h.svc.AddCCs(context.Background(), e.tk.ID, emails, canReply, actor)
+}
+
+func (e *ccEnv) rows(t *testing.T) []ticket.CCRecord {
+	t.Helper()
+	rows, err := e.h.store.ListCCs(context.Background(), e.tk.ID)
+	require.NoError(t, err)
+	return rows
+}
+
+func (e *ccEnv) rowFor(t *testing.T, email string) ticket.CCRecord {
+	t.Helper()
+	for _, r := range e.rows(t) {
+		if r.Email == email {
+			return r
+		}
+	}
+	t.Fatalf("no copy row for %s", email)
+	return ticket.CCRecord{}
+}
+
+// actionCount counts the audit entries with the given action on this ticket.
+func (e *ccEnv) actionCount(action string) int {
+	n := 0
+	for _, en := range e.h.auditStore.entries {
+		if en.EntityID == e.tk.ID && en.Action == action {
+			n++
+		}
+	}
+	return n
+}
+
+func (e *ccEnv) lastEntry(t *testing.T, action string) audit.Entry {
+	t.Helper()
+	for i := len(e.h.auditStore.entries) - 1; i >= 0; i-- {
+		en := e.h.auditStore.entries[i]
+		if en.EntityID == e.tk.ID && en.Action == action {
+			return en
+		}
+	}
+	t.Fatalf("no %s entry", action)
+	return audit.Entry{}
+}
+
+func copyRowActor(row ticket.CCRecord) ticket.Actor {
+	id := row.ID
+	return ticket.Actor{Role: user.RoleUser, CCID: &id, CCTier: ticket.CCRead}
+}
+
+func TestAddCCs_RequesterSideEveryWriteAsCCRefused(t *testing.T) {
+	env := newCCEnv(t)
+	_, err := env.add(env.staff(), true, "copy@customer.example")
+	require.NoError(t, err)
+	other := env.rowFor(t, "copy@customer.example")
+	env.h.store.ccs[env.tk.ID] = append(env.h.store.ccs[env.tk.ID], ticket.CCRecord{
+		ID: uuid.New(), TicketID: env.tk.ID, Email: "other@customer.example", AddedBy: "requester", CanReply: true,
+	})
+	mine := env.rowFor(t, "other@customer.example")
+	before := len(env.rows(t))
+	entries := len(env.h.auditStore.entries)
+
+	byAccount := copyRowActor(other)
+	account := uuid.New()
+	byAccount.UserID = &account
+	cases := []struct {
+		name  string
+		actor ticket.Actor
+	}{
+		{"copy by a link", copyRowActor(other)},
+		{"copy by an account", byAccount},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := env.add(tc.actor, true, "new-by-copy@customer.example")
+			assert.ErrorIs(t, err, ticket.ErrForbidden)
+			assert.ErrorIs(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, mine.ID, tc.actor), ticket.ErrForbidden)
+		})
+	}
+	assert.Len(t, env.rows(t), before, "a copy wrote a row")
+	assert.Len(t, env.h.auditStore.entries, entries, "a copy wrote an audit entry")
+}
+
+func TestAddCCs_StaffReAddUpgradesNeverDowngrades(t *testing.T) {
+	env := newCCEnv(t)
+	staff := env.staff()
+
+	out, err := env.add(staff, false, "guest@external.example")
+	require.NoError(t, err)
+	require.True(t, out[0].Changed)
+	row := env.rowFor(t, "guest@external.example")
+	assert.False(t, row.CanReply)
+	assert.True(t, row.StaffGrant)
+
+	out, err = env.add(staff, true, "guest@external.example")
+	require.NoError(t, err)
+	assert.True(t, out[0].Changed, "the box raised can_reply, so the add changed the row")
+	assert.True(t, env.rowFor(t, "guest@external.example").CanReply)
+	assert.Equal(t, 1, env.actionCount("cc_access_changed"))
+
+	out, err = env.add(staff, false, "guest@external.example")
+	require.NoError(t, err)
+	assert.False(t, out[0].Changed, "a re-add without the box changes nothing")
+	assert.True(t, env.rowFor(t, "guest@external.example").CanReply, "the box never lowers can_reply")
+	assert.Equal(t, 1, env.actionCount("cc_access_changed"), "a no-op re-add is not audited")
+}
+
+func TestAddCCs_RequesterReAddChangesNothing(t *testing.T) {
+	env := newCCEnv(t)
+	req := env.requester()
+
+	out, err := env.add(req, false, "friend@customer.example")
+	require.NoError(t, err)
+	require.True(t, out[0].Changed)
+	added := env.actionCount("cc_added")
+
+	out, err = env.add(req, false, "friend@customer.example")
+	require.NoError(t, err)
+	assert.False(t, out[0].Changed)
+	assert.Equal(t, added, env.actionCount("cc_added"))
+
+	// A staff row is not the requester's to change: the requester re-adding
+	// the address leaves can_reply and staff_grant as staff set them.
+	_, err = env.add(env.staff(), false, "guest@external.example")
+	require.NoError(t, err)
+	out, err = env.add(req, false, "guest@external.example")
+	require.NoError(t, err)
+	assert.False(t, out[0].Changed)
+	row := env.rowFor(t, "guest@external.example")
+	assert.False(t, row.CanReply)
+	assert.True(t, row.StaffGrant)
+}
+
+func TestAddCCs_NeutralRefusalSpendsTheUnit(t *testing.T) {
+	svc := ccAccount(user.RoleUser, ccService, func(u *user.User) { u.Email = "svc@customer.example" })
+	env := newCCEnv(t, svc)
+	req := env.requester()
+	key := "cc-add:" + env.reporter.String()
+
+	_, err := env.add(req, false, "svc@customer.example")
+	assert.ErrorIs(t, err, ticket.ErrCCAddressUnavailable)
+	spent, _ := env.mem.Spent(context.Background(), key, time.Now())
+	assert.Equal(t, 1, spent, "a neutral refusal keeps its unit")
+
+	// A refusal that says nothing about the address gives the unit back.
+	_, err = env.add(req, false, ccSender)
+	assert.ErrorIs(t, err, ticket.ErrCCInvalidAddress)
+	spent, _ = env.mem.Spent(context.Background(), key, time.Now())
+	assert.Equal(t, 1, spent, "an invalid address is refunded")
+}
+
+func TestAddCCs_PerAddressDayIsTheNeutral422(t *testing.T) {
+	env := newCCEnv(t)
+	env.limits.NewPerAddressPerDay = 1
+	req := env.requester()
+
+	_, err := env.add(req, false, "same@external.example")
+	require.NoError(t, err)
+
+	second := env.h.seedOpenTicket(env.reporter)
+	_, err = env.h.svc.AddCCs(context.Background(), second.ID, []string{"same@external.example"}, false, req)
+	assert.ErrorIs(t, err, ticket.ErrCCAddressUnavailable, "the day's cap is the neutral 422, not a 429")
+	var limited *ticket.CCRateLimited
+	assert.False(t, errors.As(err, &limited))
+
+	// Staff are not under the address cap.
+	_, err = env.h.svc.AddCCs(context.Background(), second.ID, []string{"same@external.example"}, false, env.staff())
+	assert.NoError(t, err)
+}
+
+func TestAddCCs_OptOutStickyForRequesterClearedByStaff(t *testing.T) {
+	env := newCCEnv(t)
+	_, err := env.add(env.staff(), true, "gone@external.example")
+	require.NoError(t, err)
+	row := env.rowFor(t, "gone@external.example")
+
+	require.NoError(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, row.ID, copyRowActor(row)))
+	optedOut, _ := env.h.store.IsCCOptedOut(context.Background(), env.tk.ID, "gone@external.example")
+	require.True(t, optedOut, "a copy's own removal records the opt-out")
+
+	_, err = env.add(env.requester(), false, "gone@external.example")
+	assert.ErrorIs(t, err, ticket.ErrCCAddressUnavailable, "the requester may not add it back")
+
+	out, err := env.add(env.staff(), false, "gone@external.example")
+	require.NoError(t, err)
+	assert.True(t, out[0].Changed)
+	optedOut, _ = env.h.store.IsCCOptedOut(context.Background(), env.tk.ID, "gone@external.example")
+	assert.False(t, optedOut, "a staff add clears the opt-out")
+}
+
+func TestAddCCs_OptOutSurvivesDeletion(t *testing.T) {
+	env := newCCEnv(t)
+	_, err := env.add(env.staff(), true, "left@external.example")
+	require.NoError(t, err)
+	row := env.rowFor(t, "left@external.example")
+	require.NoError(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, row.ID, copyRowActor(row)))
+
+	// An account now holds the address, then is deleted. The opt-out is keyed
+	// by address, so the deletion does not lift it.
+	gone := ccAccount(user.RoleUser, ccDeleted, func(u *user.User) { u.Email = "left@external.example" })
+	env.holders[gone.Email] = gone
+
+	_, err = env.add(env.requester(), false, "left@external.example")
+	assert.ErrorIs(t, err, ticket.ErrCCAddressUnavailable)
+}
+
+func TestAddCCs_LinkedAccountUnderNewAddressIsAlreadyThere(t *testing.T) {
+	holder := ccAccount(user.RoleUser, func(u *user.User) { u.Email = "now@external.example" })
+	env := newCCEnv(t, holder)
+	hid := uuid.NullUUID{UUID: holder.ID, Valid: true}
+	env.h.store.ccs[env.tk.ID] = []ticket.CCRecord{{
+		ID: uuid.New(), TicketID: env.tk.ID, Email: "then@external.example", UserID: hid,
+		AddedBy: "requester", CanReply: true,
+	}}
+
+	out, err := env.add(env.staff(), false, "now@external.example")
+	require.NoError(t, err)
+	assert.False(t, out[0].Changed, "the account already has a row on the ticket")
+	out, err = env.add(env.requester(), false, "now@external.example")
+	require.NoError(t, err)
+	assert.False(t, out[0].Changed)
+
+	rows := env.rows(t)
+	require.Len(t, rows, 1, "no second row for the same account")
+	assert.Equal(t, "then@external.example", rows[0].Email)
+}
+
+func TestAddCCs_CapCountsNewRows(t *testing.T) {
+	env := newCCEnv(t)
+	env.limits.MaxPerTicket = 1
+	_, err := env.add(env.staff(), false, "a@external.example")
+	require.NoError(t, err)
+	_, err = env.add(env.staff(), false, "b@external.example")
+	assert.ErrorIs(t, err, ticket.ErrCCLimit)
+	assert.Len(t, env.rows(t), 1)
+}
+
+func TestRemoveCC_RequesterRemovesOnlyRowsTheyAdded(t *testing.T) {
+	env := newCCEnv(t)
+	req := env.requester()
+	_, err := env.add(req, false, "mine@external.example")
+	require.NoError(t, err)
+	_, err = env.add(env.staff(), false, "theirs@external.example")
+	require.NoError(t, err)
+
+	theirs := env.rowFor(t, "theirs@external.example")
+	assert.ErrorIs(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, theirs.ID, req), ticket.ErrForbidden)
+
+	mine := env.rowFor(t, "mine@external.example")
+	require.NoError(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, mine.ID, req))
+	assert.Len(t, env.rows(t), 1)
+}
+
+func TestAudit_CCFieldsHoldNoAddress(t *testing.T) {
+	env := newCCEnv(t)
+	const address = "private@external.example"
+	_, err := env.add(env.staff(), true, address)
+	require.NoError(t, err)
+	row := env.rowFor(t, address)
+	require.NoError(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, row.ID, env.staff()))
+
+	for _, action := range []string{"cc_added", "cc_removed"} {
+		en := env.lastEntry(t, action)
+		before, after := audit.Redact(en.Before, en.After)
+		assert.NotContains(t, fmt.Sprint(before, after), "@", "%s shows an address", action)
+		assert.NotContains(t, fmt.Sprint(en.Before, en.After), "private@", "%s holds the address", action)
+	}
+	before, after := audit.Redact(env.lastEntry(t, "cc_added").Before, env.lastEntry(t, "cc_added").After)
+	assert.Nil(t, before)
+	for _, k := range []string{"cc_id", "cc_added_by", "cc_can_reply", "cc_staff_grant", "cc_access"} {
+		assert.Contains(t, after, k, "cc_added does not show %s", k)
+	}
+}

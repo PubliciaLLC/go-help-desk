@@ -101,6 +101,11 @@ type fakeStore struct {
 	ccLinks     map[ccLinkKey]ticket.LinkedCC
 	ccLinkCalls int
 	errLinkedCC error
+
+	// ccs are the copy rows per ticket, in insertion order, and optOuts the
+	// addresses that removed themselves from a ticket, keyed by ticket.
+	ccs     map[uuid.UUID][]ticket.CCRecord
+	optOuts map[uuid.UUID]map[string]bool
 }
 
 func newFakeStore() *fakeStore {
@@ -109,6 +114,8 @@ func newFakeStore() *fakeStore {
 		replies: make(map[uuid.UUID][]ticket.Reply),
 		links:   make(map[uuid.UUID][]ticket.TicketLink),
 		ccLinks: make(map[ccLinkKey]ticket.LinkedCC),
+		ccs:     make(map[uuid.UUID][]ticket.CCRecord),
+		optOuts: make(map[uuid.UUID]map[string]bool),
 	}
 }
 
@@ -126,6 +133,80 @@ func (f *fakeStore) LinkedCCFor(_ context.Context, ticketID, userID uuid.UUID) (
 	}
 	l, ok := f.ccLinks[ccLinkKey{ticketID, userID}]
 	return l, ok, nil
+}
+
+// ── copy recipients (ticket_ccs and ticket_cc_optouts) ────────────────────────
+
+// InsertCC adds a copy row unless the ticket already has one for the address or
+// for the account: the requester's add, which can never change a row.
+func (f *fakeStore) InsertCC(_ context.Context, c ticket.CCRecord) (bool, error) {
+	for _, r := range f.ccs[c.TicketID] {
+		if r.Email == c.Email || (c.UserID.Valid && r.UserID == c.UserID) {
+			return false, nil
+		}
+	}
+	f.ccs[c.TicketID] = append(f.ccs[c.TicketID], c)
+	return true, nil
+}
+
+// UpsertCC adds a copy row, or raises the flags of the row the address already
+// has. It never lowers a flag and never changes the row's account or added_by,
+// and it reports whether a flag went up.
+func (f *fakeStore) UpsertCC(_ context.Context, c ticket.CCRecord) (bool, error) {
+	rows := f.ccs[c.TicketID]
+	for i, r := range rows {
+		if r.Email != c.Email {
+			continue
+		}
+		changed := (c.CanReply && !r.CanReply) || (c.StaffGrant && !r.StaffGrant)
+		rows[i].CanReply = r.CanReply || c.CanReply
+		rows[i].StaffGrant = r.StaffGrant || c.StaffGrant
+		return changed, nil
+	}
+	for _, r := range rows {
+		if c.UserID.Valid && r.UserID == c.UserID {
+			return false, errors.New("ticket_ccs_ticket_user: an account is already on this ticket")
+		}
+	}
+	f.ccs[c.TicketID] = append(rows, c)
+	return true, nil
+}
+
+func (f *fakeStore) ListCCs(_ context.Context, ticketID uuid.UUID) ([]ticket.CCRecord, error) {
+	return append([]ticket.CCRecord(nil), f.ccs[ticketID]...), nil
+}
+
+func (f *fakeStore) CountCCs(_ context.Context, ticketID uuid.UUID) (int, error) {
+	return len(f.ccs[ticketID]), nil
+}
+
+func (f *fakeStore) DeleteCC(_ context.Context, ticketID, ccID uuid.UUID) (bool, error) {
+	rows := f.ccs[ticketID]
+	for i, r := range rows {
+		if r.ID == ccID {
+			f.ccs[ticketID] = append(rows[:i:i], rows[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeStore) AddCCOptOut(_ context.Context, ticketID uuid.UUID, email string) error {
+	if f.optOuts[ticketID] == nil {
+		f.optOuts[ticketID] = map[string]bool{}
+	}
+	f.optOuts[ticketID][email] = true
+	return nil
+}
+
+func (f *fakeStore) IsCCOptedOut(_ context.Context, ticketID uuid.UUID, email string) (bool, error) {
+	return f.optOuts[ticketID][email], nil
+}
+
+func (f *fakeStore) ClearCCOptOut(_ context.Context, ticketID uuid.UUID, email string) (bool, error) {
+	had := f.optOuts[ticketID][email]
+	delete(f.optOuts[ticketID], email)
+	return had, nil
 }
 
 // ── SLA records (the re-match's four store methods) ──────────────────────────
@@ -828,6 +909,17 @@ func (a *fakeAtomic) InTx(ctx context.Context, fn func(ticket.Store, audit.Store
 	}
 	counters := [4]int{a.store.creates, a.store.updates, a.store.replyCreates, a.store.historyCreates}
 	slaRecords := append([]fakeSLARecord(nil), a.store.slaRecords...)
+	ccs := make(map[uuid.UUID][]ticket.CCRecord, len(a.store.ccs))
+	for k, v := range a.store.ccs {
+		ccs[k] = append([]ticket.CCRecord(nil), v...)
+	}
+	optOuts := make(map[uuid.UUID]map[string]bool, len(a.store.optOuts))
+	for k, v := range a.store.optOuts {
+		optOuts[k] = map[string]bool{}
+		for e := range v {
+			optOuts[k][e] = true
+		}
+	}
 
 	changes := &notification.Changes{}
 	if err := fn(a.store, a.audit, changes); err != nil {
@@ -837,6 +929,8 @@ func (a *fakeAtomic) InTx(ctx context.Context, fn func(ticket.Store, audit.Store
 		a.store.history = history
 		a.audit.entries = entries
 		a.store.links = links
+		a.store.ccs = ccs
+		a.store.optOuts = optOuts
 		a.store.creates, a.store.updates, a.store.replyCreates, a.store.historyCreates =
 			counters[0], counters[1], counters[2], counters[3]
 		a.rollbacks++
