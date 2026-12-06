@@ -213,7 +213,8 @@ func keepKeys(v any, keep []string) (any, error) {
 //
 //	id, body, body_format, created_at   the message
 //	author_name                         who wrote it, never empty (unknownAuthor when there is no name to give)
-var requesterReplyKeys = []string{"id", "body", "body_format", "created_at", "author_name"}
+//	copy_recipient                      null, or {self}: a copy wrote it, and whether that copy is the viewer
+var requesterReplyKeys = []string{"id", "body", "body_format", "created_at", "author_name", "copy_recipient"}
 
 // requesterNeverReplyKeys are the Reply keys a requester never receives.
 //
@@ -235,11 +236,12 @@ func RequesterNeverReplyKeys() []string {
 // requesterReply is a reply as a requester receives it; its tags are
 // requesterReplyKeys (a test holds the two together).
 type requesterReply struct {
-	ID         uuid.UUID  `json:"id"`
-	Body       string     `json:"body"`
-	BodyFormat TextFormat `json:"body_format"`
-	CreatedAt  time.Time  `json:"created_at"`
-	AuthorName string     `json:"author_name"`
+	ID            uuid.UUID      `json:"id"`
+	Body          string         `json:"body"`
+	BodyFormat    TextFormat     `json:"body_format"`
+	CreatedAt     time.Time      `json:"created_at"`
+	AuthorName    string         `json:"author_name"`
+	CopyRecipient *CopyRecipient `json:"copy_recipient"`
 }
 
 // guestReply is a reply as a guest receives it. A reply with no author is the
@@ -253,21 +255,40 @@ type guestReply struct {
 	FromYou    bool       `json:"from_you"`
 }
 
-// repliesRole is the role VisibleReplies decides by: staff and administrators
-// see every note, anybody else does not.
-func repliesRole(v viewer.Viewer) user.Role {
-	switch v.Kind {
-	case viewer.Admin:
-		return user.RoleAdmin
-	case viewer.Staff:
-		return user.RoleStaff
+// seesNotes says whether the viewer is shown internal notes. A copy is judged by
+// its tier alone (P3): a copy at reply_notes reads the notes, read-only, and no
+// other copy does. Anybody else reads them if they are staff or an administrator.
+func seesNotes(v viewer.Viewer) bool {
+	if v.CC != nil {
+		return v.CC.Access == viewer.CCReplyNotes
 	}
-	return user.RoleUser
+	return v.IsStaff()
+}
+
+// staffCopy is a reply as staff are given it: with the copy's address, when a
+// copy wrote it. Staff are never the copy, so Self stays false.
+func staffCopy(r Reply) Reply {
+	if r.CCID != nil {
+		r.CopyRecipient = &CopyRecipient{Email: r.CCEmail}
+	}
+	return r
+}
+
+// requesterCopy is the copy_recipient a requester is given: nothing about who
+// the copy is, only whether it is the viewer.
+func requesterCopy(v viewer.Viewer, r Reply) *CopyRecipient {
+	if r.CCID == nil {
+		return nil
+	}
+	return &CopyRecipient{Self: v.CC != nil && v.CC.RowID == *r.CCID}
 }
 
 // RepliesFor is the one answer to "which replies, which keys of each".
 //
-//   - Staff and administrators get VisibleReplies as built.
+//   - Staff and administrators get every reply as built, with the copy's address
+//     where a copy wrote one.
+//   - A copy gets the requester's shape (requesterReplyKeys), and the internal
+//     notes only at reply_notes (seesNotes).
 //   - A requester gets no internal notes and requesterReplyKeys of the rest.
 //     A role nobody recognises is a requester (KindOfRole).
 //   - Anybody else gets no internal notes and {id, body, body_format, created_at,
@@ -276,9 +297,16 @@ func repliesRole(v viewer.Viewer) user.Role {
 //
 // The result is always a list, never null.
 func RepliesFor(v viewer.Viewer, replies []Reply) any {
-	visible := VisibleReplies(replies, repliesRole(v))
-	if v.IsStaff() {
-		return visible
+	visible := replies
+	if !seesNotes(v) {
+		visible = VisibleReplies(replies, user.RoleUser)
+	}
+	if v.IsStaff() && v.CC == nil {
+		out := make([]Reply, 0, len(visible))
+		for _, r := range visible {
+			out = append(out, staffCopy(r))
+		}
+		return out
 	}
 	out := make([]any, 0, len(visible))
 	for _, r := range visible {
@@ -288,13 +316,14 @@ func RepliesFor(v viewer.Viewer, replies []Reply) any {
 }
 
 // ReplyFor is RepliesFor for one reply, the answer to a write. It is nil for a
-// reply the viewer cannot hold: an internal note, for anybody but staff.
+// reply the viewer cannot hold: an internal note, for anybody who may not read
+// the notes.
 func ReplyFor(v viewer.Viewer, r Reply) any {
-	if r.Internal && !v.IsStaff() {
+	if r.Internal && !seesNotes(v) {
 		return nil
 	}
-	if v.IsStaff() {
-		return r
+	if v.IsStaff() && v.CC == nil {
+		return staffCopy(r)
 	}
 	return replyView(v, r)
 }
@@ -310,7 +339,8 @@ func replyView(v viewer.Viewer, r Reply) any {
 	if name == "" {
 		name = unknownAuthor
 	}
-	return requesterReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, AuthorName: name}
+	return requesterReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, AuthorName: name,
+		CopyRecipient: requesterCopy(v, r)}
 }
 
 // ── attachments ──────────────────────────────────────────────────────────────

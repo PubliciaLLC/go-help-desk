@@ -125,15 +125,6 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 // The door's guarantee as a surface takes it.
 var _ ticket.CreateDoor = (*Server)(nil).CreateTicket
 
-// copyCannotReply is the reply door's refusal for a copy recipient. A reply by a
-// copy is written with its copy row and its side, which lands with the reply
-// path (WP-7); until then it is refused rather than written as the requester's.
-var copyCannotReply = capability.Refusal{
-	Cap: capability.TicketReplyPublic,
-	Err: capability.ErrForbidden,
-	Msg: "you were copied on this ticket, and copies cannot reply on it",
-}
-
 // AddReply is the reply door, for the ticket t that the caller resolved and
 // authorised (REST's requireTicketAccess, MCP's ticket lookup). In order:
 //
@@ -162,12 +153,8 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 	if !acc.Open {
 		return ticket.ReplyResult{}, ticketstore.TicketNotFoundError(t.ID.String())
 	}
-	if acc.Persona == capability.CC {
-		// A copy recipient cannot reply yet: a reply by a copy is written with its
-		// copy row and its side (WP-7). Until then it is refused, not written as
-		// the requester's.
-		return ticket.ReplyResult{}, copyCannotReply
-	}
+	// A copy recipient's reply is written with its copy row and its side: the
+	// viewer carries the row and tier (P1), and ActorOf turns them into the actor.
 	actor, ok := ticket.ActorOf(v)
 	if !ok {
 		return ticket.ReplyResult{}, ErrNoUserIdentity

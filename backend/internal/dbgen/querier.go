@@ -369,6 +369,9 @@ type Querier interface {
 	// author_id is NULL for a reply written by a guest, who has no account. That is
 	// the only way it is NULL: every other path passes the acting user.
 	// body_format has no column default (migration 000055), so every writer names it.
+	// A copy recipient's reply names its copy row (cc_id) and carries that row's
+	// address for staff (cc_email, read from the row in the same statement), and
+	// its side (by_cc) is fixed here, so removing the row later changes nothing.
 	CreateReply(ctx context.Context, arg CreateReplyParams) error
 	CreateSLAPolicy(ctx context.Context, arg CreateSLAPolicyParams) error
 	CreateSLARecord(ctx context.Context, arg CreateSLARecordParams) error

@@ -210,5 +210,3 @@ func TestTicketService_NoRoleUserComparisons(t *testing.T) {
 	require.Empty(t, re.FindAllIndex(src, -1),
 		"service.go compares a role to user.RoleUser; ask Actor.RequesterSide, or the helper beside it, instead")
 }
-
-func ptrTo[T any](v T) *T { return &v }

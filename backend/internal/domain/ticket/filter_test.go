@@ -455,7 +455,6 @@ func TestAllowedForViewer_DefaultSortIsOpenToRequesters(t *testing.T) {
 	require.NoError(t, mustParse(t, "q=printer").AllowedForViewer(viewerFor(user.RoleUser, false)))
 }
 
-
 // The deprecated singular fields are still honoured until they are removed, so
 // a store reading only the plural ones would silently drop MCP's filter.
 func TestFilter_AllStatusIDsAndPriorities(t *testing.T) {

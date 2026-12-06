@@ -260,6 +260,8 @@ func (s *Store) CreateReply(ctx context.Context, r ticket.Reply) error {
 		NotifyCustomer: r.NotifyCustomer,
 		CreatedAt:      r.CreatedAt,
 		BodyFormat:     string(r.BodyFormat),
+		CcID:           database.NullUUID(r.CCID),
+		ByCc:           r.ByCC,
 	})
 }
 
@@ -405,6 +407,9 @@ func (s *Store) ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ticket.R
 			Internal:       r.Internal,
 			NotifyCustomer: r.NotifyCustomer,
 			CreatedAt:      r.CreatedAt,
+			CCID:           database.UUIDPtr(r.CcID),
+			CCEmail:        r.CcEmail.String,
+			ByCC:           r.ByCc,
 		}
 	}
 	return out, nil

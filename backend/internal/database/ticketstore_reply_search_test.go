@@ -17,6 +17,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -148,6 +149,18 @@ type searchResult struct {
 	Matches map[uuid.UUID]ticket.ReplyMatch
 }
 
+// accessFor is the persona a role reaches a ticket as, for the reply search:
+// staff and administrators as themselves, and anybody else as a requester.
+func accessFor(role user.Role) ticket.Access {
+	switch role {
+	case user.RoleStaff:
+		return ticket.Access{Open: true, Persona: capability.Staff}
+	case user.RoleAdmin:
+		return ticket.Access{Open: true, Persona: capability.Admin}
+	}
+	return ticket.Access{Open: true, Persona: capability.Requester}
+}
+
 // search runs the two steps of a reply search the way a handler does: list, then
 // read the matches for the page, both with the same Filter.
 func (f *replySearchFixture) search(t *testing.T, role user.Role, vis ticket.Visibility, actor uuid.UUID, query string, replies bool) searchResult {
@@ -157,7 +170,7 @@ func (f *replySearchFixture) search(t *testing.T, role user.Role, vis ticket.Vis
 		ActorID: actor, Visibility: vis, Limit: 50,
 		Query: query, SearchReplies: replies,
 		// From the role and nothing else: the same function every route uses.
-		IncludeInternal: ticket.IncludeInternalFor(role),
+		IncludeInternal: ticket.IncludeInternalFor(accessFor(role)),
 	}
 	got, err := f.ts.ListFiltered(ctx, fl)
 	require.NoError(t, err)
@@ -615,7 +628,7 @@ func TestReplySearch_CapIsAppliedToWhatTheViewerMaySee(t *testing.T) {
 	// may see.
 	run := func(role user.Role, vis ticket.Visibility, actor uuid.UUID) map[uuid.UUID]bool {
 		fl := ticket.Filter{ActorID: actor, Visibility: vis, Limit: 50, Query: wordPublic, SearchReplies: true,
-			IncludeInternal: ticket.IncludeInternalFor(role)}
+			IncludeInternal: ticket.IncludeInternalFor(accessFor(role))}
 		res, err := ts.ListFilteredWithMeta(context.Background(), fl)
 		require.NoError(t, err)
 		requireSearched(t, res.Replies)

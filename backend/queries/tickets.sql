@@ -188,8 +188,15 @@ LIMIT $3;
 -- author_id is NULL for a reply written by a guest, who has no account. That is
 -- the only way it is NULL: every other path passes the acting user.
 -- body_format has no column default (migration 000055), so every writer names it.
-INSERT INTO ticket_replies (id, ticket_id, author_id, body, internal, notify_customer, created_at, body_format)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+-- A copy recipient's reply names its copy row (cc_id) and carries that row's
+-- address for staff (cc_email, read from the row in the same statement), and
+-- its side (by_cc) is fixed here, so removing the row later changes nothing.
+INSERT INTO ticket_replies (id, ticket_id, author_id, body, internal, notify_customer, created_at, body_format,
+                            cc_id, cc_email, by_cc)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+        sqlc.narg(cc_id)::uuid,
+        (SELECT c.email FROM ticket_ccs c WHERE c.id = sqlc.narg(cc_id)::uuid),
+        sqlc.arg(by_cc)::boolean);
 
 -- name: ListReplies :many
 -- The author's display name comes back with the reply.
@@ -471,14 +478,16 @@ WHERE
   -- is not the help desk's (no reply, a guest reply with no author, or an
   -- author who is a requester, all wait for staff). The author's role is read
   -- whether or not the account is soft-deleted, on purpose: no deleted_at test.
-  -- Internal notes are never read. Staff and administrators only: the gate is
-  -- Filter.AllowedFor, not this clause.
+  -- Internal notes are never read, and neither is a copy recipient's reply
+  -- (by_cc): a copy does not answer for the help desk, nor does it leave it to
+  -- answer. Staff and administrators only: the gate is Filter.AllowedFor, not
+  -- this clause.
   AND (NOT sqlc.arg(awaiting_reply)::bool OR (
     t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
     AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
     AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
                       FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
-                      WHERE r.ticket_id = t.id AND NOT r.internal
+                      WHERE r.ticket_id = t.id AND NOT r.internal AND NOT r.by_cc
                       ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
   -- reopened_after (#675): server-set, the dashboard's recently reopened
   -- window. NULL is not filtered, and a never-reopened ticket has no instant.
@@ -729,14 +738,16 @@ WHERE
   -- is not the help desk's (no reply, a guest reply with no author, or an
   -- author who is a requester, all wait for staff). The author's role is read
   -- whether or not the account is soft-deleted, on purpose: no deleted_at test.
-  -- Internal notes are never read. Staff and administrators only: the gate is
-  -- Filter.AllowedFor, not this clause.
+  -- Internal notes are never read, and neither is a copy recipient's reply
+  -- (by_cc): a copy does not answer for the help desk, nor does it leave it to
+  -- answer. Staff and administrators only: the gate is Filter.AllowedFor, not
+  -- this clause.
   AND (NOT sqlc.arg(awaiting_reply)::bool OR (
     t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
     AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
     AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
                       FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
-                      WHERE r.ticket_id = t.id AND NOT r.internal
+                      WHERE r.ticket_id = t.id AND NOT r.internal AND NOT r.by_cc
                       ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
   -- reopened_after (#675): server-set, the dashboard's recently reopened
   -- window. NULL is not filtered, and a never-reopened ticket has no instant.

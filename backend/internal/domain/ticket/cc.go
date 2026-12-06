@@ -17,31 +17,19 @@ import (
 // maxCCAddressOctets is the longest address the ticket_ccs column accepts.
 const maxCCAddressOctets = 254
 
-// CCTier is what a copy recipient may do on one ticket. The tiers are ordered:
-// a higher tier does everything a lower one does.
-type CCTier int
+// CCTier is what a copy recipient may do on one ticket. It is the viewer
+// package's type, which carries it, so the two cannot drift.
+type CCTier = viewer.CCAccess
 
 const (
 	// CCRead reads the public replies. No reply, no attachment.
-	CCRead CCTier = iota
+	CCRead = viewer.CCRead
 	// CCReply reads the public replies, and replies and attaches as the
 	// requester's side does.
-	CCReply
+	CCReply = viewer.CCReply
 	// CCReplyNotes is CCReply, and also reads the internal notes.
-	CCReplyNotes
+	CCReplyNotes = viewer.CCReplyNotes
 )
-
-func (t CCTier) String() string {
-	switch t {
-	case CCRead:
-		return "read"
-	case CCReply:
-		return "reply"
-	case CCReplyNotes:
-		return "reply_notes"
-	}
-	return fmt.Sprintf("CCTier(%d)", int(t))
-}
 
 // CCAddedBy records who created a copy row. It is never changed.
 type CCAddedBy string

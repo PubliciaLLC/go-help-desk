@@ -493,7 +493,7 @@ func TestTicketView_DoorShapesForTheViewer(t *testing.T) {
 	require.NotContains(t, rm, "links", "links are staff data")
 	rs := repliesIn(rm)
 	require.Len(t, rs, 1, "no internal note")
-	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "author_name"}, rawKeys(rs[0]))
+	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "author_name", "copy_recipient"}, rawKeys(rs[0]))
 }
 
 // The reply and follow-up doors take the ticket their caller resolved and

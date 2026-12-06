@@ -108,6 +108,9 @@ func filledReply(t *testing.T) ticket.Reply {
 	author := uuid.New()
 	r.AuthorID = &author
 	r.Internal = false
+	// A plain reply: nobody copied wrote it. The copy fields are the store's and
+	// the view's, and a fixture that filled them would be a copy's reply.
+	r.CCID, r.CCEmail, r.ByCC, r.CopyRecipient = nil, "", false, nil
 	return r
 }
 
@@ -127,7 +130,7 @@ func TestRequesterKeys_EveryReplyKeyIsClassified(t *testing.T) {
 	for k := range never {
 		require.True(t, produced[k], "%q is on the never list but no Reply field produces it", k)
 	}
-	require.Equal(t, []string{"author_name", "body", "body_format", "created_at", "id"}, sorted(allowed))
+	require.Equal(t, []string{"author_name", "body", "body_format", "copy_recipient", "created_at", "id"}, sorted(allowed))
 	require.Equal(t, []string{"author_id", "internal", "notify_customer", "ticket_id"}, sorted(never))
 }
 

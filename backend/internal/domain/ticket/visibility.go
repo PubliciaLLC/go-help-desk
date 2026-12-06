@@ -121,6 +121,9 @@ type Access struct {
 	// CCRowID is the copy row the viewer reaches the ticket by. Set only for the
 	// CC persona.
 	CCRowID uuid.UUID
+	// CCAccess is the tier that row gives on this ticket, as the viewer's kind
+	// reads it (P3). Set only for the CC persona.
+	CCAccess CCTier
 }
 
 // Access decides how far v reaches t. The first rule that holds decides:
@@ -151,7 +154,8 @@ func (s *Service) Access(ctx context.Context, v viewer.Viewer, t Ticket) (Access
 	if !ok {
 		return Access{}, nil
 	}
-	return Access{Open: true, Persona: capability.CC, Party: capability.PartyCC, CCRowID: link.ID}, nil
+	return Access{Open: true, Persona: capability.CC, Party: capability.PartyCC, CCRowID: link.ID,
+		CCAccess: EffectiveCCAccess(link.Row, v.Kind)}, nil
 }
 
 // AsCopy is v shaped for a copy recipient (P1): a requester with the copy row
@@ -164,7 +168,7 @@ func (a Access) AsCopy(v viewer.Viewer) viewer.Viewer {
 	}
 	v.Kind = viewer.Requester
 	v.Scope = viewer.Scope{}
-	v.CC = &viewer.CCParty{RowID: a.CCRowID}
+	v.CC = &viewer.CCParty{RowID: a.CCRowID, Access: a.CCAccess}
 	return v
 }
 

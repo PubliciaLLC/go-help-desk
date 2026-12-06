@@ -23,6 +23,13 @@ import (
 type Actor struct {
 	UserID *uuid.UUID
 	Role   user.Role
+	// CCID is the copy row the actor reaches the ticket by, set only when a copy
+	// recipient acts (ActorOf reads it from the viewer). A copy is on the
+	// requester side whatever role its account holds (P2).
+	CCID *uuid.UUID
+	// CCTier is the tier of that copy row on the ticket. Zero is CCRead, so a
+	// copy the tier was not given for is refused, never allowed.
+	CCTier CCTier
 }
 
 // SystemActor is used by the auto-close scheduler and other system processes.
@@ -113,7 +120,7 @@ func (s *Service) ReplyRecipient(ctx context.Context, t Ticket, author Actor) st
 		return *t.GuestEmail
 	}
 	authorIsRequester := author.UserID != nil && t.ReporterUserID != nil && *author.UserID == *t.ReporterUserID
-	if authorIsRequester && author.Role != user.RoleUser {
+	if authorIsRequester && !author.RequesterSide(t) {
 		return ""
 	}
 	if t.ReporterUserID != nil && s.userEmail != nil {
@@ -351,7 +358,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Ticket, error) {
 // route is who the new ticket may be routed to, as CreateInput.AutoAssign; none
 // leaves it unassigned (the MCP tool passes none).
 func (s *Service) CreateFollowUp(ctx context.Context, originalID uuid.UUID, trackingPrefix string, channel SourceChannel, actor Actor, route ...Assignment) (Ticket, error) {
-	if actor.Role == user.RoleUser {
+	if !actor.staffSide() {
 		return Ticket{}, ErrForbidden
 	}
 	orig, err := s.store.GetByID(ctx, originalID)
@@ -462,7 +469,7 @@ func (s *Service) CreateRequesterFollowUpKeeping(
 	open func(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) error,
 	route ...Assignment,
 ) (Ticket, error) {
-	if actor.Role != user.RoleUser {
+	if !actor.plainRequester() {
 		return Ticket{}, ErrForbidden
 	}
 	orig, err := s.store.GetByID(ctx, originalID)
@@ -898,7 +905,7 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		// A requester's follow-up is decided again on the locked original: it
 		// is still Closed, and no follow-up appeared since the check before the
 		// tracking number was taken (two clicks, two requests).
-		if followUpOf != nil && actor.Role == user.RoleUser {
+		if followUpOf != nil && actor.plainRequester() {
 			locked, err := st.GetByIDForUpdate(ctx, followUpOf.ID)
 			if err != nil {
 				return err
@@ -1986,14 +1993,11 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		return Reply{}, err
 	}
 
-	// The ID matters as much as the Role: CanUserUpdate compares the ticket's
-	// reporter against it. Passing a User carrying only a Role is what left the
-	// ownership rule unimplementable, and therefore unimplemented.
-	u := user.User{Role: actor.Role}
-	if actor.UserID != nil {
-		u.ID = *actor.UserID
+	// The persona the actor reaches the ticket as decides the rule (CanAccessUpdate):
+	// a copy is judged by its tier, a requester by the reporter, staff by nothing.
+	check := func(t Ticket, status Status) error {
+		return CanAccessUpdate(t, replyAccess(t, actor), status, reopenWindowDays)
 	}
-	check := func(t Ticket, status Status) error { return CanUserUpdate(t, u, status, reopenWindowDays) }
 	if authorize != nil {
 		check = authorize
 	}
@@ -2016,9 +2020,11 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		Internal:       internal,
 		NotifyCustomer: notifyCustomer,
 		CreatedAt:      time.Now(),
+		CCID:           actor.CCID,
+		ByCC:           actor.CCID != nil,
 	}
 	// Auto-reopen: user reply to a Resolved ticket within the window.
-	reopened := actor.Role == user.RoleUser && currentStatus.Name == StatusNameResolved
+	reopened := actor.RequesterSide(t) && currentStatus.Name == StatusNameResolved
 	oldStatusID := t.StatusID
 	var target Status
 	if reopened {
@@ -2237,7 +2243,7 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 	// suppression of internal-note content). A staff-to-staff note the
 	// customer never sees must not freeze the response target as met. See
 	// #221.
-	if s.sla != nil && actor.Role != user.RoleUser && !internal {
+	if s.sla != nil && !actor.RequesterSide(t) && !internal {
 		_ = s.sla.RecordFirstResponse(ctx, t, reply.CreatedAt)
 	}
 
@@ -2256,10 +2262,31 @@ const (
 // isRequester reports whether actor is the person who filed t: its reporter,
 // or the guest (no id, user role) the ticket was filed for.
 func isRequester(t Ticket, actor Actor) bool {
+	if actor.CCID != nil {
+		return true
+	}
 	if actor.UserID == nil {
-		return actor.Role == user.RoleUser
+		return actor.RequesterSide(t)
 	}
 	return t.ReporterUserID != nil && *t.ReporterUserID == *actor.UserID
+}
+
+// replyAccess is the persona an actor writes a reply as, for CanAccessUpdate.
+// It mirrors the ownership rule CanUserUpdate applied before copies existed:
+// staff and administrators are not asked, and anybody else must be the reporter.
+// A copy is its own persona with its tier, whatever role its account holds.
+func replyAccess(t Ticket, actor Actor) Access {
+	switch {
+	case actor.CCID != nil:
+		return Access{Open: true, Persona: capability.CC, CCRowID: *actor.CCID, CCAccess: actor.CCTier}
+	case actor.Role == user.RoleAdmin:
+		return Access{Open: true, Persona: capability.Admin}
+	case actor.Role == user.RoleStaff:
+		return Access{Open: true, Persona: capability.Staff}
+	case actor.UserID != nil && t.ReporterUserID != nil && *actor.UserID == *t.ReporterUserID:
+		return Access{Open: true, Persona: capability.Requester}
+	}
+	return Access{}
 }
 
 // resolutionNotesMatch reports whether notes is exactly what a ticket already
@@ -2714,7 +2741,7 @@ func (s *Service) close(ctx context.Context, ticketID uuid.UUID, actor Actor, el
 // closing no longer revokes them — and the ticket is writable through them again
 // as soon as it is not Closed.
 func (s *Service) Reopen(ctx context.Context, ticketID uuid.UUID, targetStatusID uuid.UUID, actor Actor) (Ticket, error) {
-	if actor.Role == user.RoleUser {
+	if !actor.staffSide() {
 		return Ticket{}, ErrForbidden
 	}
 	t, err := s.store.GetByID(ctx, ticketID)
@@ -3530,7 +3557,7 @@ func (s *Service) CreateGuestAttachment(ctx context.Context, a Attachment, actor
 // zero Ticket and nil for staff and admin, who are not locked out of a closed
 // ticket and so need no lock.
 func (s *Service) refuseRequesterOnClosed(ctx context.Context, st Store, ticketID uuid.UUID, actor Actor) (Ticket, error) {
-	if actor.Role != user.RoleUser {
+	if !actor.requesterRole() {
 		return Ticket{}, nil
 	}
 	locked, err := st.GetByIDForUpdate(ctx, ticketID)

@@ -35,5 +35,49 @@ func ActorOf(v viewer.Viewer) (Actor, bool) {
 		return Actor{}, false
 	}
 	id := v.UserID
-	return Actor{UserID: &id, Role: role}, true
+	a := Actor{UserID: &id, Role: role}
+	if v.CC != nil {
+		row := v.CC.RowID
+		a.CCID = &row
+		a.CCTier = v.CC.Access
+	}
+	return a, true
+}
+
+// RequesterSide reports whether the actor is on the requester side of t: the
+// side that a reply or an upload from it is judged by, and that a staff member
+// is not. It is true for the reporter (as a user), for a guest (who has no
+// account), and for any copy recipient whatever its role (P2). Every site that
+// decided the side by role reads this instead.
+func (a Actor) RequesterSide(t Ticket) bool {
+	if a.CCID != nil {
+		return true
+	}
+	if a.Role != user.RoleUser {
+		return false
+	}
+	if a.UserID == nil {
+		return true
+	}
+	return t.ReporterUserID != nil && *t.ReporterUserID == *a.UserID
+}
+
+// requesterRole reports whether the actor acts as a requester on any ticket: a
+// user-role actor, or a copy. The staff-only gates and the locks read it; the
+// question about one ticket's side is RequesterSide.
+func (a Actor) requesterRole() bool {
+	return a.CCID != nil || a.Role == user.RoleUser
+}
+
+// plainRequester reports whether the actor is the requester role and not a copy.
+// The actions a copy may never take (a follow-up) read it.
+func (a Actor) plainRequester() bool {
+	return a.CCID == nil && a.Role == user.RoleUser
+}
+
+// staffSide reports whether the actor acts as staff or an administrator, and
+// not as a copy. A role nobody recognises is staff here, as it was before copies
+// existed: only the requester role is refused a staff-only action.
+func (a Actor) staffSide() bool {
+	return !a.requesterRole()
 }

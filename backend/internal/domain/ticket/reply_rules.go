@@ -79,6 +79,17 @@ func ShapeReply(v viewer.Viewer, req ReplyRequest) (ShapedReply, error) {
 	if err := capability.Require(v, capability.TicketReplyPublic); err != nil {
 		return ShapedReply{}, err
 	}
+	// A copy recipient reaches the ticket as a requester, so the requester's rules
+	// are its rules; its tier adds two refusals of its own (§2.7a). A read-only
+	// copy writes nothing, and a copy never writes an internal note.
+	if v.CC != nil {
+		if v.CC.Access == viewer.CCRead {
+			return ShapedReply{}, copyReadOnly
+		}
+		if req.Internal {
+			return ShapedReply{}, copyNoInternal
+		}
+	}
 	if req.Internal {
 		if err := capability.Require(v, capability.TicketReplyInternal); err != nil {
 			return ShapedReply{}, err
@@ -101,6 +112,16 @@ func ShapeReply(v viewer.Viewer, req ReplyRequest) (ShapedReply, error) {
 	}
 	return out, nil
 }
+
+// The two refusals a copy recipient gets from the reply door. They are
+// capability refusals, so they answer errors.Is(capability.ErrForbidden) and a
+// 403 with their own words.
+var (
+	copyReadOnly = capability.Refusal{Cap: capability.TicketReplyPublic, Err: capability.ErrForbidden,
+		Msg: "you were copied on this ticket to read it"}
+	copyNoInternal = capability.Refusal{Cap: capability.TicketReplyInternal, Err: capability.ErrForbidden,
+		Msg: "only staff can post internal notes"}
+)
 
 // checkReplyBody is the rule a reply's body must meet whichever door it came by.
 func checkReplyBody(body string) error {

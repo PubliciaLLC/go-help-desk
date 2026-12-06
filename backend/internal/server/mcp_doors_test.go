@@ -402,7 +402,7 @@ func TestMCP_ResourcesAndPromptsStillUnsupported(t *testing.T) {
 }
 
 // The same reply from a requester over REST and over MCP is the same answer:
-// the reply door shapes it, whichever surface asked, down to the five keys.
+// the reply door shapes it, whichever surface asked, down to the six keys.
 func TestMCP_AddReplyRequesterBodyMatchesREST(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -421,7 +421,7 @@ func TestMCP_AddReplyRequesterBodyMatchesREST(t *testing.T) {
 		}
 		return out
 	}
-	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "author_name"}, keys(rest))
+	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "author_name", "copy_recipient"}, keys(rest))
 	require.ElementsMatch(t, keys(rest), keys(over), "the same five keys over MCP")
 	require.Equal(t, rest["author_name"], over["author_name"])
 	require.Equal(t, "markdown", over["body_format"], "MCP's default format")

@@ -8,6 +8,8 @@
 package viewer
 
 import (
+	"fmt"
+
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
@@ -86,12 +88,41 @@ type Scope struct {
 	Scopes   []ScopeRule // field name kept from ticket.StaffScope
 }
 
+// CCAccess is what a copy recipient may do on one ticket. The tiers are ordered:
+// a higher tier does everything a lower one does. It lives here, not in the
+// ticket package, because the viewer carries it.
+type CCAccess int
+
+const (
+	// CCRead reads the public replies. No reply, no attachment.
+	CCRead CCAccess = iota
+	// CCReply reads the public replies, and replies and attaches as the
+	// requester's side does.
+	CCReply
+	// CCReplyNotes is CCReply, and also reads the internal notes.
+	CCReplyNotes
+)
+
+func (a CCAccess) String() string {
+	switch a {
+	case CCRead:
+		return "read"
+	case CCReply:
+		return "reply"
+	case CCReplyNotes:
+		return "reply_notes"
+	}
+	return fmt.Sprintf("CCTier(%d)", int(a))
+}
+
 // CCParty is set on the viewer of a request that reaches a ticket as a copy
-// recipient: RowID is the ticket_ccs row it reaches the ticket by. Access sets
-// it, and requireTicketAccess and MCP's resolve install the viewer with it, so
-// the viewer is a requester whatever role the account holds (P1).
+// recipient: RowID is the ticket_ccs row it reaches the ticket by, and Access is
+// the tier that row gives on that ticket. Access sets both, and requireTicketAccess
+// and MCP's resolve install the viewer with them, so the viewer is a requester
+// whatever role the account holds (P1).
 type CCParty struct {
-	RowID uuid.UUID
+	RowID  uuid.UUID
+	Access CCAccess
 }
 
 // Viewer is the caller of one request.
