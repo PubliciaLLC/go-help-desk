@@ -69,3 +69,35 @@ func TestOpenAPISpec_ItemVisibilityIsStated(t *testing.T) {
 	require.NotContains(t, fd, "picks a category and nothing below it")
 	require.Contains(t, fd, "guests_show_types")
 }
+
+// The CC switches and limits (1.3.0) are settings a client may write, so
+// SettingsValues declares each with its type and range, and /site declares the
+// three keys it carries.
+func TestOpenAPISpec_SettingsValuesDeclareTheCCSettings(t *testing.T) {
+	doc := loadSpec(t)
+	comps, _ := doc.root["components"].(map[string]any)
+	schemas, _ := comps["schemas"].(map[string]any)
+	values, _ := schemas["SettingsValues"].(map[string]any)
+	props, _ := values["properties"].(map[string]any)
+
+	for _, k := range []string{admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled} {
+		p, ok := props[k].(map[string]any)
+		require.True(t, ok, "SettingsValues does not declare %q", k)
+		require.Equal(t, "boolean", p["type"], k)
+	}
+	for _, k := range []string{admin.KeyTicketCCMaxPerTicket, admin.KeyTicketCCAddsPerHour, admin.KeyTicketCCNewPerAddressPerDay} {
+		p, ok := props[k].(map[string]any)
+		require.True(t, ok, "SettingsValues does not declare %q", k)
+		require.Equal(t, "integer", p["type"], k)
+	}
+
+	site := doc.ops["GET /api/v1/site"]
+	require.NotNil(t, site.op)
+	ok200 := site.op["responses"].(map[string]any)["200"].(map[string]any)
+	content, _ := ok200["content"].(map[string]any)
+	media, _ := content["application/json"].(map[string]any)
+	siteProps, _ := media["schema"].(map[string]any)["properties"].(map[string]any)
+	for _, k := range []string{"guest_cc_enabled", "ticket_cc_enabled", "ticket_cc_max_per_ticket"} {
+		require.NotNil(t, siteProps[k], "GET /api/v1/site does not declare %q", k)
+	}
+}
