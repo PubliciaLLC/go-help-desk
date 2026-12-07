@@ -111,7 +111,12 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Only failures are counted, and the refusal happens here rather than
 		// before the check, so a legitimate user is never held out.
-		if !s.countFailedSignIn(w, r, loginKey, s.accountIDForFailure(r.Context(), body.Email)) {
+		if signInFailureIsFault(err) {
+			// A store fault, not a wrong password. The error is not logged: the
+			// store's wrapping names the address it was looking up.
+			slog.ErrorContext(r.Context(), "reading the account for a sign-in failed")
+		}
+		if !s.countFailedSignIn(w, r, loginKey, u.ID) {
 			return
 		}
 		Error(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
@@ -231,21 +236,19 @@ func (s *Server) countFailedSignIn(w http.ResponseWriter, r *http.Request, key s
 	return true
 }
 
-// accountIDForFailure is the account a failed sign-in was for, or uuid.Nil when
-// the address has none. VerifyPasswordForSignIn returns no account on a wrong
-// password, so this asks again, on the failure path only: a second read of the
-// row, after the check, that the answer does not depend on. A read that fails
-// is logged and treated as no account, which costs the audit entry, not the
-// refusal.
-func (s *Server) accountIDForFailure(ctx context.Context, email string) uuid.UUID {
-	u, err := s.users.GetByEmail(ctx, email)
-	if err != nil {
-		if !errors.Is(err, user.ErrNotFound) {
-			slog.ErrorContext(ctx, "reading the account for a failed sign-in failed", "error", err)
+// signInFailureIsFault reports whether a failed VerifyPasswordForSignIn is a
+// fault reading the account, rather than one of the outcomes a sign-in is meant
+// to have: no such address, a wrong password, a disabled account, or the two
+// refusals that carry the account.
+func signInFailureIsFault(err error) bool {
+	for _, known := range []error{
+		user.ErrNotFound, user.ErrInvalidCredentials, user.ErrUserDisabled, user.ErrLocalAuthNotAllowed,
+	} {
+		if errors.Is(err, known) {
+			return false
 		}
-		return uuid.Nil
 	}
-	return u.ID
+	return true
 }
 
 // passwordResetRequiredMessage is what a person whose password hash is too old

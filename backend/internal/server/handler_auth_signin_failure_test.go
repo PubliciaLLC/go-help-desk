@@ -229,3 +229,69 @@ func TestLocalSignInFailure_LogCarriesNoValueDerivedFromTheTypedAddress(t *testi
 		})
 	}
 }
+
+// A typed value that is not an address, or a password typed into the address
+// field, reaches no log line: not at ERROR (the lookup of an address that does
+// not parse used to fail with its text in the error), and not in any form.
+func TestLocalSignInFailure_MalformedAddressIsNotLoggedAtError(t *testing.T) {
+	cases := []struct {
+		name, typed, probe string
+	}{
+		{name: "a bare word", typed: "jsmith", probe: "jsmith"},
+		{name: "a password typed into the address field", typed: "Hunter2-MyPassword!", probe: "Hunter2-MyPassword!"},
+		{name: "an address with a stray quote", typed: `staff@test.local"x`, probe: "staff@test.local"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarnessWithRateLimit(t, 10)
+			defer cleanup()
+			buf := captureSignInLog(t)
+			s := &session{h: h}
+
+			res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+				map[string]any{"email": tc.typed, "password": tc.typed})
+			require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+
+			require.NotContains(t, buf.String(), "level=ERROR", "a malformed address is not a fault")
+			require.NotContains(t, buf.String(), tc.probe, "the typed value is never logged")
+			lines := signInFailureLines(buf.String())
+			require.Len(t, lines, 1)
+			require.Contains(t, lines[0], "reason=invalid_credentials")
+			require.NotContains(t, lines[0], "user_id=")
+		})
+	}
+}
+
+// The limiter keys on what the password check looks up. A variant the check
+// cannot match (a display-name wrapper, a quoted local part) has a budget of its
+// own and must not be audited against the account it resolves to.
+func TestLoginThrottle_VariantsThatCannotSignInAreNeverAudited(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 2)
+	defer cleanup()
+	s := &session{h: h}
+
+	for _, variant := range []string{"<staff@test.local>", `"staff"@test.local`, "< staff@test.local>"} {
+		for range 2 {
+			res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+				map[string]any{"email": variant, "password": "password"})
+			require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+			res.Body.Close()
+		}
+	}
+
+	entries, err := h.auditStore.ListByEntityActions(context.Background(), "user", h.staffID,
+		audit.ActionFilter{Only: []string{"login_throttled"}}, 50, 0)
+	require.NoError(t, err)
+	require.Empty(t, entries, "no variant spends the account's budget")
+
+	// The account's own budget is untouched: its first two real failures spend it.
+	for range 2 {
+		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+			map[string]any{"email": "staff@test.local", "password": "wrong"})
+		res.Body.Close()
+	}
+	entries, err = h.auditStore.ListByEntityActions(context.Background(), "user", h.staffID,
+		audit.ActionFilter{Only: []string{"login_throttled"}}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+}

@@ -679,7 +679,7 @@ Under "Require SAML for staff and users", a staff member or requester who typed 
 
 ### A failed sign-in is logged, and a spent budget is audited (S-22)
 
-Every failed password sign-in now writes one server log line, `local sign-in failed`, with the reason (`invalid_credentials`, or `locked` when the budget refused it), the account id when the address matched one, the limiter's hashed key and the client address. The typed address and password are never logged. The response is unchanged.
+Every failed password sign-in now writes one server log line, `local sign-in failed`, with the reason (`invalid_credentials`, or `locked` when the budget refused it), the account id when the address matched one and the client address. The limiter's key is not logged: it is a hash of the typed address and can be reversed with a dictionary. The typed address and password are never logged. The response is unchanged.
 
 When a failure takes an account's sign-in count to the limit, the server writes one audit entry on that account: `action: "login_throttled"`, no actor, with `count` and `window_seconds`. It is written once per window, not once per refused guess, and never for an address with no account. Admin → Audit shows it. Nothing needs changing on upgrade, but a log pipeline that alerts on every line at info will now see these failures.
 
