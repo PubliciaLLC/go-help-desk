@@ -734,10 +734,10 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// passkeyUseTimeout bounds the background write of a key's last use, so a
-// hung database cannot hold a goroutine (or a test's WaitBackgroundForTest)
-// forever.
-const passkeyUseTimeout = 10 * time.Second
+// backgroundWriteTimeout bounds a background write (a key's last use, a failed
+// sign-in's audit entry), so a hung database cannot hold a goroutine (or a
+// test's WaitBackgroundForTest) forever.
+const backgroundWriteTimeout = 10 * time.Second
 
 // recordPasskeyUse notes a sign-in's last use of its key in the background. A
 // sign-in must not wait on a timestamp or fail because of one. The same shape
@@ -746,7 +746,7 @@ func (s *Server) recordPasskeyUse(ctx context.Context, id uuid.UUID, count int64
 	s.bg.Add(1)
 	go func() {
 		defer s.bg.Done()
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), passkeyUseTimeout)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundWriteTimeout)
 		defer cancel()
 		if err := s.passkeyStore.Touch(ctx, id, count); err != nil {
 			slog.Warn("recording passkey use failed", "credential", id, "error", err)

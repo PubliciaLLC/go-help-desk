@@ -381,6 +381,12 @@ type Store interface {
 	// account's epoch is still *from; ok false when it is not (or there is no
 	// such account), and nothing changes. Returns the new epoch.
 	EndSessions(ctx context.Context, userID uuid.UUID, from *int64) (epoch int64, ok bool, err error)
+	// LockAccountsForConnectionEnd takes every account's row, the lock an
+	// approval takes, and must run first in the transaction of an org-wide
+	// delete (DeleteGrantsForClient, DeleteAllGrants), before any read that
+	// decides what to delete: an approval in flight on any account is then
+	// waited for, and its connection is deleted with the rest.
+	LockAccountsForConnectionEnd(ctx context.Context) error
 	DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID) ([]DeletedGrant, error)
 	DeleteAllGrants(ctx context.Context) (int64, error)
 

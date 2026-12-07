@@ -128,6 +128,11 @@ var ErrPasswordResetRequired = errors.New("password reset required")
 // use it (S-19). The account is returned with it, for the caller's log only.
 var ErrLocalAuthNotAllowed = errors.New("password sign-in is not allowed for this account")
 
+// ErrInvalidCredentials is what VerifyPasswordForSignIn returns for a wrong
+// password. The account is returned with it, so the caller can name it in its
+// log and audit without a second read of the row.
+var ErrInvalidCredentials = errors.New("invalid credentials")
+
 // PasswordExpiry supplies the date after which an old hash is refused. The
 // admin settings service implements it; this package cannot import that one.
 type PasswordExpiry interface {
@@ -555,7 +560,11 @@ func (s *Service) GetByEmail(ctx context.Context, email string) (User, error) {
 // It never refuses on the age of the hash: it is also how a signed-in person
 // proves their current password while changing it, and changing it is the cure.
 func (s *Service) VerifyPassword(ctx context.Context, email, plain string) (User, error) {
-	return s.verifyPassword(ctx, email, plain, false, false)
+	u, err := s.verifyPassword(ctx, email, plain, false, false)
+	if err != nil {
+		return User{}, err
+	}
+	return u, nil
 }
 
 // VerifyPasswordForSignIn is VerifyPassword for the sign-in form. With
@@ -563,8 +572,10 @@ func (s *Service) VerifyPassword(ctx context.Context, email, plain string) (User
 // ErrLocalAuthNotAllowed, spending what a wrong password spends (S-19). After
 // the grace period a correct password on a hash below the current cost returns
 // ErrPasswordResetRequired instead of upgrading the hash (#453), unless the
-// account is an administrator. The account is returned with either error for
-// the caller's log.
+// account is an administrator. The account is returned with every error it was
+// found for (a wrong password, a disabled account, the two above), so the
+// caller can name it without reading the row again; it is zero when no account
+// holds the address.
 func (s *Service) VerifyPasswordForSignIn(ctx context.Context, email, plain string, samlEnabled bool) (User, error) {
 	return s.verifyPassword(ctx, email, plain, true, samlEnabled)
 }
@@ -581,11 +592,11 @@ func (s *Service) verifyPassword(ctx context.Context, email, plain string, enfor
 	}
 	if !u.IsActive() {
 		s.compareAgainstDummyHash(plain)
-		return User{}, fmt.Errorf("user account is disabled")
+		return u, ErrUserDisabled
 	}
 	if err := s.compare([]byte(u.PasswordHash), []byte(plain)); err != nil {
 		s.burnCostDifference(u.PasswordHash, plain)
-		return User{}, fmt.Errorf("invalid credentials")
+		return u, ErrInvalidCredentials
 	}
 	if enforceExpiry && !IsLocalAuthAllowed(u, samlEnabled) {
 		// The right password for an account that must use SAML. It is spent like

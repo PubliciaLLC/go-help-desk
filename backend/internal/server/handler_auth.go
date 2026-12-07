@@ -16,6 +16,7 @@ import (
 	"github.com/crewjam/saml/samlsp"
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -110,7 +111,12 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Only failures are counted, and the refusal happens here rather than
 		// before the check, so a legitimate user is never held out.
-		if !allowOrRefuse(r.Context(), w, s.loginLimiter, loginKey) {
+		if signInFailureIsFault(err) {
+			// A store fault, not a wrong password. Logged by its SQLSTATE alone: the
+			// store's error names the address it was looking up, so its text is not.
+			slog.ErrorContext(r.Context(), "reading the account for a sign-in failed", "sqlstate", sqlStateOf(err))
+		}
+		if !s.countFailedSignIn(w, r, loginKey, u.ID) {
 			return
 		}
 		Error(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
@@ -185,6 +191,93 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		"passkey_enrollment_needed": owed.PasskeyEnrol,
 		"password_change_required":  u.MustChangePassword,
 	})
+}
+
+// countFailedSignIn counts one failed password against the address's budget.
+// It logs the failure (reason invalid_credentials, or locked when the budget
+// refused it) and, when the account exists and this failure is the one that
+// spent the window, writes a login_throttled entry on the account. It returns
+// false after it has answered the request with the refusal; the caller then
+// stops. userID is uuid.Nil for an address with no account, which is logged
+// and never audited.
+//
+// The log names the account by id when the address matched one, and the client
+// address; it never carries the limiter key (a hash of the typed address, which
+// is dictionary-attackable), the typed address, or the password. The response
+// is the caller's and is not changed here: whatever the budget says, the client
+// sees what it always saw.
+func (s *Server) countFailedSignIn(w http.ResponseWriter, r *http.Request, key string, userID uuid.UUID) bool {
+	ctx := r.Context()
+	tk, err := s.loginLimiter.Take(ctx, key)
+	if err != nil {
+		handleError(w, err)
+		return false
+	}
+	attrs := []any{"client_addr", authmw.ClientAddr(r)}
+	if userID != uuid.Nil {
+		attrs = append(attrs, "user_id", userID)
+	}
+	if !tk.Allowed {
+		slog.InfoContext(ctx, "local sign-in failed", append(attrs, "reason", "locked")...)
+		tooManyAttempts(w, tk.RetryAfter)
+		return false
+	}
+	slog.InfoContext(ctx, "local sign-in failed", append(attrs, "reason", "invalid_credentials")...)
+	if tk.Reached && userID != uuid.Nil && s.auditStore != nil {
+		// Off the response path: the attempt that spends the window must answer
+		// as fast as the same attempt for an address with no account.
+		s.writeAuditInBackground(ctx, audit.Entry{
+			ID: uuid.New(), EntityType: "user", EntityID: userID,
+			Action: "login_throttled", CreatedAt: time.Now(),
+			After: map[string]any{
+				"count":          tk.Count,
+				"window_seconds": int(s.loginLimiter.Window().Seconds()),
+			},
+		})
+	}
+	return true
+}
+
+// writeAuditInBackground writes an audit entry off the response path, as
+// recordPasskeyUse writes a key's last use. The write is not cancelled with the
+// request, so the entry is not lost when the response has gone; it is bounded
+// by backgroundWriteTimeout, so a hung database cannot hold the goroutine. s.bg
+// lets a test wait for it (WaitBackgroundForTest).
+func (s *Server) writeAuditInBackground(reqCtx context.Context, e audit.Entry) {
+	s.bg.Add(1)
+	go func() {
+		defer s.bg.Done()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(reqCtx), backgroundWriteTimeout)
+		defer cancel()
+		if err := s.auditStore.Create(ctx, e); err != nil {
+			slog.ErrorContext(ctx, "writing audit entry failed", "entity_type", e.EntityType, "entity_id", e.EntityID, "action", e.Action, "error", err)
+		}
+	}()
+}
+
+// signInFailureIsFault reports whether a failed VerifyPasswordForSignIn is a
+// fault reading the account, rather than one of the outcomes a sign-in is meant
+// to have: no such address, a wrong password, a disabled account, or the two
+// refusals that carry the account.
+func signInFailureIsFault(err error) bool {
+	for _, known := range []error{
+		user.ErrNotFound, user.ErrInvalidCredentials, user.ErrUserDisabled, user.ErrLocalAuthNotAllowed,
+	} {
+		if errors.Is(err, known) {
+			return false
+		}
+	}
+	return true
+}
+
+// sqlStateOf is the SQLSTATE of a database error, or "none" when the error
+// carries none. It is the only thing about a store fault that is logged.
+func sqlStateOf(err error) string {
+	var st interface{ SQLState() string }
+	if errors.As(err, &st) && st.SQLState() != "" {
+		return st.SQLState()
+	}
+	return "none"
 }
 
 // passwordResetRequiredMessage is what a person whose password hash is too old

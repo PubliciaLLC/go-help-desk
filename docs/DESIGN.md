@@ -3117,6 +3117,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 - **Fails closed.** A counter that cannot be read or written is an error and never an allow: the route answers `500` and nothing is filed or mailed (`TestRateLimits_FailClosedWhenTheCounterCannotBeUsed`). The forgot-password send returns the error so the worker retries it. The sign-in tarpit is the one exception: it only delays, so a count that cannot be read there is logged and the delay skipped, because refusing would keep somebody out of their own account over a database fault, and the wrong guess that follows has to be counted and so refuses anyway.
 - **Bounded.** A key used again after its window ended is replaced in place, and rows whose window has ended are deleted every five minutes by the sweep in `cmd/server/main.go` (`DeleteExpired`, in batches of 5,000 so a large backlog is many short statements; `window_end` is indexed). The table therefore holds about one row per key used in the last window. Some keys are chosen by the caller (an email address typed into the sign-in form, a source address), so a burst of made-up keys is a burst of rows, gone at the first sweep after their minute ends (`TestSweepDeletesExpiredRowsAndOnlyThose`, `TestAnExpiredWindowIsReplacedNotAdded`).
 - **Not here.** The MFA failed-attempt count is on the user row with its own escalating lock. The sign-in tarpit's queue of waiting requests stays in memory: it is who is waiting in this process now, not a count. The attachment reputation lookup's daily budget stays in memory, a courtesy cap and not a control (see Reputation lookup).
+- **A failed sign-in leaves a trace (S-22).** Every failed local password sign-in writes one server log line at info, `local sign-in failed`, with `reason` (`invalid_credentials`, or `locked` when the budget refused it), `client_addr` (the client address, as the request has it) and `user_id` when the address matched an account. The line carries no value derived from the typed address: not the limiter key, which is an unsalted hash of it and dictionary-attackable, so it is absent on purpose. The typed password and address are never logged, and a malformed address is not an error. A store fault reading the account is logged at error with its SQLSTATE alone (`sqlstate`), because the store's own error names the address it was looking up, and a right password for a SAML-only account logs as `invalid_credentials`, like a wrong one. The response does not change. When a failure is the one that takes an account's count to the limit (`ratelimit.Taken.Reached`, once per window), the server writes one audit entry, `entity_type: "user"`, `action: "login_throttled"`, **no actor**, `after: {count, window_seconds}`, on that account, written in the background as a key's last use is (so the response does not wait for it). Further refusals in the same window add nothing, and an address with no account is never audited.
 - **Wiring.** `cmd/server` passes the store with `WithRateLimitStore`. A server built without one has no in-memory fallback: a limiter that is on refuses every request, so a deployment that forgot the wiring fails loudly and a test that never reaches a limiter is unaffected.
 
 ### Passkeys (WebAuthn)
@@ -8938,6 +8939,28 @@ holds that actor's row `FOR UPDATE` and waits for the first administrator's.
 Each of these writes is retried on a deadlock (`inTx`), so the outcome is a
 retry, not an error.
 
+**The org-wide disconnects** (`DELETE /admin/connections`, with or without
+`client`) take every account's row `FOR NO KEY UPDATE`, in id order, as the
+first statement of their transaction and before any read that decides what to
+delete. That is the lock an approval holds (`LockUserForGrant`), so an approval
+in flight on any account is waited for: its connection is deleted with the
+rest, and an approval that comes after is the person's own. The lock is on
+every account, not only those with a connection, because a first approval is
+the case that matters: a person with no connection yet has no row for the
+delete to find. The alternative, a per-instance advisory lock that approvals
+also take, was not chosen: it would be a second lock beside the row lock, taken
+by one path only, and it would not order the per-person writes, which already
+take the row. The cost is one short transaction holding every row of `users`
+`FOR NO KEY UPDATE`; a help desk's `users` table is small, and the per-person
+writes only wait while it lasts. Against the lifecycle statements (every
+administrator's row `FOR UPDATE`, then the target's) the two can cycle when the
+target is a non-administrator with a smaller id. Postgres breaks the cycle and
+the Runner retries the transaction that lost it, so the outcome is a retry, as
+above. Tests: `TestRevokeAll_WaitsForAnApprovalInFlight` (connectionstore, the
+approval staged open, the delete queued behind it) and
+`TestOrgWideRevokeLocksTheAccountsFirst` (connection domain, the order and a
+failed lock deleting nothing).
+
 **What is written.** The entry `connections_revoked` (entity `user`, with
 `connections_revoked` and `connection_reason`) is written by the store in the
 **same transaction** as the change, when any connection went; an entry that
@@ -9034,13 +9057,16 @@ hardening section's, with these additions.
   - **Disconnect everyone from this app** calls
     `DELETE /api/v1/admin/connections?client=<id>`, which is session only and
     step-up. It answers `{"revoked": n}` and writes one audit entry per
-    connection, `connection_reason` `admin_app`, in the same transaction.
+    connection, `connection_reason` `admin_app`, in the same transaction. The
+    transaction takes every account's row first (*Lock order*), so an approval
+    in flight for the app is deleted with the rest.
   - **Disconnect all connections** (shown while any connection exists) asks
     "Disconnect all connections?", naming the count, and calls
     `DELETE /api/v1/admin/connections` with no `client`, which is session only
     and step-up. It answers `{"revoked": n}` and writes **one**
     `all_connections_revoked` entry (entity `oauth_connections`,
-    `connections_revoked` the count) in the same transaction.
+    `connections_revoked` the count) in the same transaction. It takes every
+    account's row first (*Lock order*), as the app delete does.
   - This is how an administrator stops a malicious app that calls itself
     "Claude". The allow-list then stops it coming back.
 
