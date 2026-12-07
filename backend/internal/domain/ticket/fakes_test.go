@@ -977,6 +977,7 @@ func (a *fakeAtomic) attempt(ctx context.Context, fn func(ticket.Store, audit.St
 
 type guestTokenRow struct {
 	ticketID  uuid.UUID
+	ccID      uuid.NullUUID // the CC row a CC's own link belongs to; invalid for the guest's
 	expiresAt time.Time
 	usedAt    *time.Time
 }
@@ -993,20 +994,42 @@ func (f *fakeStore) CreateGuestToken(_ context.Context, _, ticketID uuid.UUID, h
 	return nil
 }
 
-func (f *fakeStore) TicketByGuestToken(ctx context.Context, hash string) (ticket.Ticket, error) {
+// CreateCCGuestToken stores a CC's own link, which rotates per CC (M5).
+func (f *fakeStore) CreateCCGuestToken(_ context.Context, _, ticketID, ccID uuid.UUID, hash string, expiresAt time.Time) error {
+	if f.guestTokens == nil {
+		f.guestTokens = map[string]guestTokenRow{}
+	}
+	f.guestTokens[hash] = guestTokenRow{ticketID: ticketID, ccID: uuid.NullUUID{UUID: ccID, Valid: true}, expiresAt: expiresAt}
+	f.guestTokenCreates++
+	return nil
+}
+
+// DeleteCCGuestTokens rotates one CC's link and nothing else.
+func (f *fakeStore) DeleteCCGuestTokens(_ context.Context, ccID uuid.UUID) error {
+	for h, row := range f.guestTokens {
+		if row.ccID.Valid && row.ccID.UUID == ccID {
+			delete(f.guestTokens, h)
+		}
+	}
+	return nil
+}
+
+// GuestLinkByToken is the principal-aware lookup: the ticket, and the copy row
+// when the token is a CC's own link.
+func (f *fakeStore) GuestLinkByToken(ctx context.Context, hash string) (ticket.Ticket, uuid.NullUUID, error) {
 	row, ok := f.guestTokens[hash]
 	// Expiry decided here, as the query decides it, so a test cannot pass
 	// against a fake that is more permissive than the database. Closure is
 	// NOT decided here (#349): a closed ticket resolves, and the service
 	// refuses it for writes.
 	if !ok || !row.expiresAt.After(time.Now()) {
-		return ticket.Ticket{}, ticket.ErrGuestTokenNotFound
+		return ticket.Ticket{}, uuid.NullUUID{}, ticket.ErrGuestTokenNotFound
 	}
 	t, err := f.GetByID(ctx, row.ticketID)
 	if err != nil {
-		return ticket.Ticket{}, ticket.ErrGuestTokenNotFound
+		return ticket.Ticket{}, uuid.NullUUID{}, ticket.ErrGuestTokenNotFound
 	}
-	return t, nil
+	return t, row.ccID, nil
 }
 
 func (f *fakeStore) TouchGuestToken(_ context.Context, hash string) error {
@@ -1022,7 +1045,8 @@ func (f *fakeStore) TouchGuestToken(_ context.Context, hash string) error {
 
 func (f *fakeStore) DeleteGuestTokensForTicket(_ context.Context, ticketID uuid.UUID) error {
 	for h, row := range f.guestTokens {
-		if row.ticketID == ticketID {
+		// The guest's own link only: a CC's link rotates per CC (M5).
+		if row.ticketID == ticketID && !row.ccID.Valid {
 			delete(f.guestTokens, h)
 		}
 	}

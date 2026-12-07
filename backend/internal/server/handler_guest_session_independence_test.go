@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -204,10 +205,21 @@ func TestGuestRoutes_AnswerTheSameWhateverTheSessionCookie(t *testing.T) {
 // allow-list above and would only show up in the answers if a test happened to
 // make the difference visible. Refuse it in the source.
 func TestGuestHandlers_DoNotReadTheSession(t *testing.T) {
-	src, err := os.ReadFile("handler_guest.go")
+	// Every guest handler file, not only handler_guest.go: a guest CC handler
+	// in its own file that read the session would otherwise pass the
+	// allow-list unseen (WP-10, M1).
+	files, err := filepath.Glob("handler_guest*.go")
 	require.NoError(t, err)
-	for _, banned := range []string{"GetActor(", "sessions.Get(", "s.sessions", "SessionName"} {
-		require.False(t, strings.Contains(string(src), banned),
-			"handler_guest.go refers to %q: a guest route that reads the session must not be on the cleanup allow-list", banned)
+	require.Contains(t, files, "handler_guest.go")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		require.NoError(t, err)
+		for _, banned := range []string{"GetActor(", "sessions.Get(", "s.sessions", "SessionName"} {
+			require.False(t, strings.Contains(string(src), banned),
+				"%s refers to %q: a guest route that reads the session must not be on the cleanup allow-list", f, banned)
+		}
 	}
 }

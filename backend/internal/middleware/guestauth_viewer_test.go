@@ -38,7 +38,7 @@ func TestGuestAuth_BuildsAGuestViewer(t *testing.T) {
 // A refused token builds nothing: the handler is never reached.
 func TestGuestAuth_RefusedTokenBuildsNoViewer(t *testing.T) {
 	ran := false
-	h := authmw.GuestAuth(func(context.Context, string) (string, error) { return "", errNope }, nil)(
+	h := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, error) { return "", uuid.Nil, errNope }, nil)(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran = true }))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Guest abc123")
@@ -62,7 +62,7 @@ func TestGuestAuth_ANonUUIDTicketIsRefusedLikeABadToken(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec, ran
 	}
-	bad, _ := serve(func(context.Context, string) (string, error) { return "", errNope })
+	bad, _ := serve(func(context.Context, string) (string, uuid.UUID, error) { return "", uuid.Nil, errNope })
 	badBody, _ := io.ReadAll(bad.Result().Body)
 
 	for _, id := range []string{"the-ticket", "", "not-a-uuid", uuid.Nil.String()[:35], "5b0f3c2e-8d41-4c6a-9f27-0a1b2c3d4e5fXX"} {
@@ -111,7 +111,7 @@ func TestGuestAuth_LevelsAreReadOnlyForAGoodTokenAndAFaultIs500(t *testing.T) {
 		return catalogue.Levels{}, errors.New("db down")
 	}
 
-	refused := authmw.GuestAuth(func(context.Context, string) (string, error) { return "", errNope }, levels)(
+	refused := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, error) { return "", uuid.Nil, errNope }, levels)(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("must not run") }))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Guest abc123")
@@ -127,4 +127,34 @@ func TestGuestAuth_LevelsAreReadOnlyForAGoodTokenAndAFaultIs500(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.False(t, ran, "the handler is not run with a viewer that sees less than the guest should")
 	require.NotContains(t, rec.Body.String(), "db down")
+}
+
+// A CC's link builds the same Guest viewer, bound to the ticket, and names the
+// copy row it reaches the ticket by. The guest's own link names none.
+func TestGuestAuth_CCLinkNamesItsCopyRow(t *testing.T) {
+	tid, cc := uuid.New(), uuid.New()
+	cases := []struct {
+		name   string
+		cc     uuid.UUID
+		wantCC uuid.UUID
+	}{
+		{"a CC's link", cc, cc},
+		{"the guest's own link", uuid.Nil, uuid.Nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen viewer.Viewer
+			resolve := func(context.Context, string) (string, uuid.UUID, error) { return tid.String(), tc.cc, nil }
+			h := authmw.GuestAuth(resolve, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen = authmw.GetViewer(r)
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Guest abc123")
+			h.ServeHTTP(httptest.NewRecorder(), req)
+
+			require.Equal(t, viewer.Guest, seen.Kind)
+			require.Equal(t, tid, seen.GuestTicketID, "both links reach the one ticket")
+			require.Equal(t, tc.wantCC, seen.GuestCCID)
+		})
+	}
 }

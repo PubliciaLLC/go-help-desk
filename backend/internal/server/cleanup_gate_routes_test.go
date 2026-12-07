@@ -43,6 +43,9 @@ func TestCleanupOnlyAllow_IsPinned(t *testing.T) {
 		"POST /api/v1/guest/follow-up",
 		"POST /api/v1/guest/replies",
 		"POST /api/v1/guest/attachments",
+		"GET /api/v1/guest/ccs",
+		"POST /api/v1/guest/ccs",
+		"DELETE /api/v1/guest/ccs/*",
 	}, cleanupOnlyAllow())
 }
 
