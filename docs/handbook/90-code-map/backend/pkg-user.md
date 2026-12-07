@@ -1,0 +1,169 @@
+---
+title: "Package user"
+type: package
+area: code-map
+status: draft
+verified_at: 77ea943e4f5d8972c9df203dafea4d00cc39ee6a
+reviewed_by: ""
+owner_area: backend
+code_sources:
+  - backend/internal/domain/user/**
+design_sections:
+  - Users & Roles
+  - User Management (Admin)
+  - Authentication
+migrations: []
+openapi_tags: []
+aliases: [user package, accounts package]
+---
+# Package user
+
+`backend/internal/domain/user`
+
+## Responsibility
+
+The package owns accounts: the user type and its three roles, creating and updating users, passwords (hashing, the length rule, expiry and rehash), the second factor (TOTP enrolment, verification, and the failed-attempt lock), federated sign-in records for SAML and OIDC, disabling and deleting, and the rule that an instance cannot lose its last administrator or its last way to sign in. It is the largest service in the domain after `ticket`. This note covers the parts read for it; the rest is named in Tests.
+
+**Spec:** `DESIGN.md`, sections "Users & Roles", "User Management (Admin)" and "Authentication". DESIGN.md wins on conflict. The feature chapters are [[users-and-user-management]], [[local-auth-and-passwords]], [[mfa-totp]] and [[idp-lockout-guard]] (the lockout guard chapter is [[idp-lockout-guard]]).
+
+## Imports
+
+- Allowed: `internal/domain/audit` (the audit writer), `github.com/jackc/pgx/v5/pgconn` (recognising a unique-constraint violation; [[layering-and-dependencies]] rule 15), `github.com/pquerna/otp` with its `totp` and `hotp` subpackages (TOTP codes; `totp.go` matches a code to a time step with `hotp`), `golang.org/x/crypto/bcrypt`, `golang.org/x/net/idna` (the ASCII form of a domain), `net/mail`, `log/slog`, and `github.com/google/uuid`. `connection_reasons.go` defines the reason strings used when connections end; it imports nothing from the module.
+- Forbidden: the database and the server. The store is the `Store` interface.
+
+## Key types and functions
+
+| Symbol | Kind | What it does |
+|---|---|---|
+| `Role` | type | `admin`, `staff` or `user`. (src: backend/internal/domain/user/user.go#Role) |
+| `RoleAdmin`, `RoleStaff`, `RoleUser` | const | The three role values. (src: backend/internal/domain/user/user.go#RoleAdmin) |
+| `User` | type | The account, with role, disabled and deleted state, and the service-account flag. (src: backend/internal/domain/user/user.go#User) |
+| `Theme` | type | `light`, `dark` or `device`. (src: backend/internal/domain/user/user.go#Theme) |
+| `ValidateEmail` | func | Checks and normalises an address. (src: backend/internal/domain/user/user.go#ValidateEmail) |
+| `User.Validate` | method | Checks the user's fields before a write. (src: backend/internal/domain/user/user.go#User.Validate) |
+| `IsLocalAuthAllowed`, `MaySignInWithoutSAML` | funcs | Whether a role may sign in with a local password when SAML is on. (src: backend/internal/domain/user/user.go#IsLocalAuthAllowed) (src: backend/internal/domain/user/user.go#MaySignInWithoutSAML) |
+| `StrandedAdmins` | func | The administrators who would be left without a way to sign in. (src: backend/internal/domain/user/sso_guard.go#StrandedAdmins) |
+| `ErrWouldOrphanInstance` | var | The refusal from the SSO guard. (src: backend/internal/domain/user/sso_guard.go#ErrWouldOrphanInstance) |
+| `ErrLastAdmin`, `ErrServiceAccount`, `ErrNotFound`, `ErrValidation` | vars | Refusals of the service. (src: backend/internal/domain/user/service.go#ErrLastAdmin) |
+| `MinPasswordLength`, `MaxPasswordLength` | const | 8 and 72. (src: backend/internal/domain/user/service.go#MinPasswordLength) (src: backend/internal/domain/user/service.go#MaxPasswordLength) |
+| `ValidatePassword`, `CheckNewPassword` | funcs | The length rule, and the rule with the blank check for a new password. (src: backend/internal/domain/user/service.go#ValidatePassword) (src: backend/internal/domain/user/service.go#CheckNewPassword) |
+| `ProductionBcryptCost` | const | 12. (src: backend/internal/domain/user/service.go#ProductionBcryptCost) |
+| `MFAMaxFailedAttempts`, `MFALockDuration` | const | 5 failed codes, and a 15-minute lock. (src: backend/internal/domain/user/service.go#MFAMaxFailedAttempts) (src: backend/internal/domain/user/service.go#MFALockDuration) |
+| `Service.ClaimMFAAttempt` | method | The second-factor throttle. One statement spends an attempt and sets or clears the lock; the handlers call it BEFORE the code is checked. Returns `ErrMFALocked` ("too many incorrect codes; try again later") once the budget is spent (src: backend/internal/domain/user/service.go#Service.ClaimMFAAttempt) (src: backend/queries/users.sql:846). |
+| `ErrMFALocked` | var | The refusal from `ClaimMFAAttempt` while the lock holds (src: backend/internal/domain/user/service.go#ErrMFALocked). |
+| `ErrLocalAuthNotAllowed` | var | A correct password on an account that must sign in by SAML. The sign-in handler answers it as a wrong password (src: backend/internal/domain/user/service.go#ErrLocalAuthNotAllowed). |
+| `ErrMFACodeUsed`, `ErrMFANotEnabled`, `ErrMFAInvalidCode` | vars | `ErrMFACodeUsed`: the code is right but its time step was already accepted. `ErrMFANotEnabled`: the account has no MFA. `ErrMFAInvalidCode`: a wrong code, or an empty stored secret (src: backend/internal/domain/user/service.go#ErrMFACodeUsed) (src: backend/internal/domain/user/service.go#ErrMFANotEnabled) (src: backend/internal/domain/user/service.go#ErrMFAInvalidCode). |
+| `Service` | type | The account service. (src: backend/internal/domain/user/service.go#Service) |
+| `NewService` | func | Builds the service with options (bcrypt cost, audit store, logger, password expiry). (src: backend/internal/domain/user/service.go#NewService) |
+| `Service.Create`, `CreateByAdmin` | methods | Create an account. (src: backend/internal/domain/user/service.go#Service.Create) |
+| `Service.SetRole`, `Disable`, `Enable`, `SoftDelete` | methods | Change role, disable and enable, and soft-delete. (src: backend/internal/domain/user/service.go#Service.SetRole) |
+| `Service.SetPassword`, `VerifyPassword`, `VerifyPasswordForSignIn` | methods | Set a password, and check one for sign-in. `VerifyPasswordForSignIn` takes `samlEnabled` and returns `ErrLocalAuthNotAllowed` for a correct password on an account that must use SAML (src: backend/internal/domain/user/service.go#Service.VerifyPasswordForSignIn) (src: backend/internal/domain/user/service.go#Service.verifyPassword) |
+| `Service.EnrollMFA`, `ConfirmMFAEnrollment`, `ConfirmMFAEnrollmentWith`, `ConfirmMFAEnrollmentChange`, `VerifyMFACode`, `VerifyMFACodeSecret`, `ResetMFA` | methods | The TOTP enrolment and checks. `ConfirmMFAEnrollmentWith` and `VerifyMFACode` are deprecated wrappers with no production caller; the owner's enrolment goes through `ConfirmMFAEnrollmentChange`, and sign-in through `VerifyMFACodeSecret`, which also returns the secret the code was checked against (src: backend/internal/domain/user/service.go#Service.VerifyMFACode) (src: backend/internal/domain/user/service.go#Service.VerifyMFACodeSecret) (src: backend/internal/domain/user/service.go#Service.ConfirmMFAEnrollmentChange) |
+| `Service.UpsertSAMLUser`, `UpsertOIDCUser`, `UpsertFederatedUser` | methods | Federated account records. (src: backend/internal/domain/user/service.go#Service.UpsertSAMLUser) |
+| `Service.RemoveOwnPasskey`, `AdminRemovePasskey`, `RecordPasskeyCloneSuspected` | methods | Passkey removal and the clone record. (src: backend/internal/domain/user/service.go#Service.RecordPasskeyCloneSuspected) (src: backend/internal/domain/user/service.go#Service.RemoveOwnPasskey) |
+| `Service.EndRestrictedSessions`, `Service.FactorHoldersByRole` | methods | Ends the restricted sessions of an account (the cleanup screen's end), and counts the accounts that hold a factor, by role (src: backend/internal/domain/user/service.go#Service.EndRestrictedSessions) (src: backend/internal/domain/user/service.go#Service.FactorHoldersByRole) |
+| `FactorChangeEnds`, `FactorChangeResult`, `EndUnverifiedResult` | type | The owner's two boxes, what a factor change did, and what ending the restricted sessions did (src: backend/internal/domain/user/factor_change.go#FactorChangeEnds) (src: backend/internal/domain/user/factor_change.go#FactorChangeResult) (src: backend/internal/domain/user/factor_change.go#EndUnverifiedResult) |
+| `ErrLastPasskeyRequired`, `ErrNoSecondFactor`, `ErrAppsBoxNeedsVerifiedCaller` | var | The refusals of a removal that would leave the account weaker than its role allows, of an end with no factor to end over, and of an apps box asked by a restricted caller (src: backend/internal/domain/user/factor_change.go#ErrLastPasskeyRequired) |
+| `ConnReasonOwnerFactorChange` | const | The connection-end reason for the owner's apps box on a factor change (src: backend/internal/domain/user/connection_reasons.go#ConnReasonOwnerFactorChange) |
+
+## Who calls it
+
+- `internal/server` calls the service from the auth, user and admin handlers, and holds it as a concrete pointer (see [[adr-0001-concrete-service-pointers]]).
+- `cmd/server` builds it and passes the store and the audit store.
+- `internal/database/userstore` implements `Store`; see [[pkg-database-stores]].
+- `internal/domain/registration`, `passwordreset`, `auth` and `ticket` use the `user` types and some of the service methods.
+
+## Rules
+
+1. `ValidatePassword` counts bytes with `len`, not characters. It refuses fewer than 8 bytes and more than 72 bytes. (src: backend/internal/domain/user/service.go#ValidatePassword) (src: backend/internal/domain/user/service.go#MinPasswordLength)
+2. `CheckNewPassword` refuses a blank password (after trimming) with `ErrValidation`, and otherwise applies `ValidatePassword`. (src: backend/internal/domain/user/service.go#CheckNewPassword)
+3. `IsLocalAuthAllowed` is true when SAML is off, or when the role is `admin`. A staff or user account cannot sign in by any means other than SAML while SAML is on: a local password and OIDC are both refused, so the rule is not only about passwords (src: backend/internal/domain/user/user.go#MaySignInWithoutSAML). For a password, `Service.VerifyPasswordForSignIn` applies the rule itself when given `samlEnabled`: a correct password on such an account returns `ErrLocalAuthNotAllowed` after spending the work a wrong password spends, so the answer and its timing do not reveal that the password was right (S-19) (src: backend/internal/domain/user/service.go#Service.verifyPassword).
+4. `RoleAdmin`, `RoleStaff` and `RoleUser` are the only roles `Role.Valid` accepts. (src: backend/internal/domain/user/user.go#Role.Valid)
+5. When a disable or delete is refused for the last administrator, `refusalFor` returns `ErrNotFound` for an already-deleted account, `ErrServiceAccount` for a service account, and `ErrLastAdmin` otherwise. (src: backend/internal/domain/user/service.go#Service.refusalFor)
+6. `SetRole` changes the role and, in the same statement, deletes every key of the account whose scope the new role may not hold. A requester role deletes all of them. (src: backend/internal/domain/user/service.go#Service.SetRole)
+7. `ProductionBcryptCost` is 12. (src: backend/internal/domain/user/service.go#ProductionBcryptCost)
+8. Five failed TOTP codes lock the account's second-factor checks for 15 minutes. The gate is `Service.ClaimMFAAttempt`, which spends an attempt before the code is checked, so a correct code also spends one, and success clears the counter. The fifth attempt may still verify and sets the lock; the sixth and later get `ErrMFALocked`. The lock does not move while it holds, and when it expires the next attempt starts the count again at one. (src: backend/internal/domain/user/service.go#MFAMaxFailedAttempts) (src: backend/internal/domain/user/service.go#MFALockDuration) (src: backend/internal/domain/user/service.go#Service.ClaimMFAAttempt)
+
+The count and the lock are on the user row (`mfa_failed_attempts`, `mfa_locked_until`), updated by the `ClaimMFAAttempt` statement in `backend/queries/users.sql`. `CheckMFALock` is deprecated, racy as a gate, and called only by tests; do not rebuild on it (src: backend/internal/domain/user/service.go#Service.CheckMFALock).
+
+> [!question] DESIGN.md, section "Rate limits (#621)", says the MFA failed-attempt count is on the user row "with its own escalating lock". The code has a fixed lock: `MFALockDuration` is a constant 15 minutes and nothing escalates. The code is stated here; the design text is not changed by this note.
+
+9. `StrandedAdmins` returns the administrators who would have no working way to sign in, given whether SAML and OIDC are reachable. (src: backend/internal/domain/user/sso_guard.go#StrandedAdmins)
+10. `ConfirmMFAEnrollmentWith` calls `ConfirmMFAEnrollmentChange` with no caller session and no boxes, and returns only the error. It is deprecated and has no production caller. (src: backend/internal/domain/user/service.go#Service.ConfirmMFAEnrollmentWith) (test: backend/internal/domain/user/mfa_confirm_test.go#TestConfirmMFAEnrollmentWith_NamesWhatThePersonGotWrong)
+11. `VerifyMFACodeSecret` returns the stored TOTP secret the code was checked against, and an error otherwise. The sign-in handler uses it to record which factor the code proved. (src: backend/internal/domain/user/service.go#Service.VerifyMFACodeSecret) (src: backend/internal/server/handler_auth.go#Server.handleMFAVerify) (test: backend/internal/domain/user/mfa_verify_test.go#TestVerifyMFACodeSecret_ReadableSecretVerifies): the returned secret is the stored one.
+12. `RemoveOwnPasskey` and `EndRestrictedSessions` hand the decision to the store, which makes it under the account's row lock: they pass the caller's session and, for a removal, the role's two requirements. The service returns the store's result and error unchanged. (src: backend/internal/domain/user/service.go#Service.RemoveOwnPasskey) (src: backend/internal/domain/user/service.go#Service.EndRestrictedSessions) (test: backend/internal/database/userstore/factor_change_test.go#TestRemoveOwnPasskey_LastPasskeyUnderAPasskeyRole_TOTPRemains_Is409) (test: backend/internal/database/userstore/end_unverified_test.go#TestEndRestrictedSessions_NoSecondFactorIsRefusedAndEndsNothing) (DB tests)
+13. A TOTP code is accepted once per time step (S-21). `matchTOTPStep` checks the code against the step of the service's clock and the steps on either side of it, in the order now, +1, -1, with six digits and SHA-1, and returns the step it matched (src: backend/internal/domain/user/totp.go#matchTOTPStep). `VerifyMFACodeSecret` then calls `Store.AcceptTOTPStep`, which in one statement records that step as `users.totp_last_step`, clears `mfa_failed_attempts` and `mfa_locked_until`, and writes only while the account is not deleted, has MFA enabled (`mfa_enabled`), still has the same secret (matched by `mfa_fp`), and the step is after the recorded one (src: backend/internal/domain/user/store.go#Store.AcceptTOTPStep) (src: backend/queries/users.sql:823). Zero rows is `ErrMFACodeUsed`. The sign-in handler answers it with the same status and code as a wrong code (401 `invalid_mfa_code`) and a message that says the code was used (src: backend/internal/server/handler_auth.go#Server.handleMFAVerify). Enrolment records the step too: `ConfirmMFAEnrollmentChange` passes it to `SetSessionMFA`. (src: backend/internal/domain/user/service.go#Service.VerifyMFACodeSecret) (src: backend/internal/domain/user/service.go#Service.ConfirmMFAEnrollmentChange) (test: backend/internal/domain/user/totp_replay_test.go#TestVerifyMFACodeSecret_ACodeIsAcceptedOnce) (test: backend/internal/domain/user/totp_replay_test.go#TestVerifyMFACodeSecret_AnEarlierStepAfterALaterOneIsRefused) (test: backend/internal/domain/user/totp_internal_test.go#TestMatchTOTPStep)
+14. `VerifyMFACodeSecret` refuses an empty stored secret with `ErrMFAInvalidCode`. An unreadable sealed secret reads as unset, and a code computed from an empty key is one anyone can compute (src: backend/internal/domain/user/service.go#Service.VerifyMFACodeSecret) (test: backend/internal/domain/user/mfa_verify_test.go#TestVerifyMFACodeSecret_EmptySecretNeverVerifies).
+
+## Edge cases
+
+1. A password of 7 bytes: `ErrPasswordTooShort`. A password of 73 bytes: `ErrPasswordTooLong`. (src: backend/internal/domain/user/service.go#ValidatePassword)
+2. A password of 37 two-byte characters (74 bytes, 37 characters): refused as too long, because the count is bytes. (src: backend/internal/domain/user/service.go#ValidatePassword)
+
+Edge 1 is pinned by `TestValidatePassword` ("passwor", 7 bytes, is too short; 73 bytes is too long) and edge 2 by its two-byte cases (36 two-byte characters, 72 bytes, are accepted) (test: backend/internal/domain/user/service_test.go#TestValidatePassword). The 72-byte bound is also pinned against bcrypt by `TestHashPassword_RefusesWhatBcryptRefuses` (test: backend/internal/domain/user/hash_password_test.go#TestHashPassword_RefusesWhatBcryptRefuses).
+
+3. A role change to the same role: a no-op that ends no keys. (src: backend/internal/domain/user/service.go#Service.SetRole)
+
+## Flows
+
+Not applicable in this note. The sign-in flow (password, MFA, SSO) is in [[sessions-and-jwt]] and [[local-auth-and-passwords]].
+
+## Interfaces
+
+### REST
+
+The user routes are in the admin and auth routers of `routes.go`. Their paths and operation IDs were not read for this note; see [[users-and-user-management]].
+
+### MCP tools
+
+Not applicable here.
+
+### UI
+
+Not applicable here.
+
+## Configuration
+
+- Bcrypt cost: the option `WithBcryptCost` sets it; the production constant is `ProductionBcryptCost` (12). (src: backend/internal/domain/user/service.go#WithBcryptCost)
+- Password expiry: the option `WithPasswordExpiry` supplies the expiry rule. (src: backend/internal/domain/user/service.go#WithPasswordExpiry)
+
+## Events and audit
+
+Account changes write audit entries through the audit store the service is given (`WithAuditStore`). A failed audit write is logged and not returned (see [[layering-and-dependencies]] rule 17). The action names are in [[data-audit]].
+
+## Security notes
+
+- `compareAgainstDummyHash` runs a bcrypt comparison against a fixed hash, to spend the same time as a real check. Its callers were not traced in this note. (src: backend/internal/domain/user/service.go#Service.compareAgainstDummyHash)
+- SSO guard: the last way to sign in is kept (Rule 9). (src: backend/internal/domain/user/sso_guard.go#StrandedAdmins)
+- A passkey removal may end other sessions. `RemoveOwnPasskey` passes the caller's session id and security epoch to the store, which decides which sessions end, under the account's lock (rule 12). (src: backend/internal/domain/user/service.go#Service.RemoveOwnPasskey)
+
+## Tests that pin it
+
+The package has 24 test files (counted with `ls *_test.go`), among them `totp_replay_test.go`, `totp_internal_test.go` and `mfa_verify_test.go` (the TOTP replay and empty-secret tests cited in Rules 13 and 14), and `service_test.go`, `service_oidc_test.go`, `service_saml_test.go`, `sso_guard_test.go`, `mfa_confirm_test.go`, `password_expiry_test.go`, `rehash_test.go`, `keyrevocation_test.go` and `validate_before_write_test.go`. Named, not read individually:
+
+- `backend/internal/domain/user/sso_guard_test.go`: the stranded-admin rule.
+- `backend/internal/domain/user/mfa_confirm_test.go`: TOTP confirmation.
+- `backend/internal/domain/user/password_expiry_test.go`: password expiry.
+- `backend/internal/domain/user/hash_password_test.go`: password hashing.
+- `backend/internal/domain/user/email_validation_test.go`: email rules.
+
+## Rebuild checklist
+
+- [ ] C1 the user, credential and session tables are in [[data-identity-and-sessions]] and [[data-credentials]]
+- [ ] C2 routes: see [[users-and-user-management]]
+- [ ] C3 n/a for this note: MCP not read
+- [ ] C4 bcrypt cost and password expiry settings linked to [[settings-keys]]
+- [ ] C5 rules and edge cases numbered and cited (partial: see Edge cases)
+- [ ] C6 audit actions named in [[data-audit]]
+- [ ] C7 n/a: no pages here
+- [ ] C8 pinning tests named (most by name)
+- [ ] C9 related ADRs: [[adr-0007-security-epoch]], [[adr-0010-fresh-proof-for-credentials]]
+- [ ] C10 open questions flagged
+- [ ] C11 the password length, the MFA lock, the roles and the last-admin rule are stated here
+- [ ] A rebuild has the same role set, the same byte limits, the same lock, and refuses to strand the last administrator.
+
+## Open questions
+
+> [!question] This note covers the rules read for it. The service is about 1,800 lines. The federated upsert paths, the passkey functions, and the account-linking refusals (`ErrAccountLinkRefused`) were not traced rule by rule. The reviewer should decide whether a second note is needed.
+
+Rule 1 uses `len`, so the limits are in bytes. The upper limit is bcrypt's: it reads at most 72 bytes and `bcrypt.GenerateFromPassword` refuses more (the comment on `MaxPasswordLength`; DESIGN.md, section "Local Auth (Default)"). Sign-in applies no maximum.
