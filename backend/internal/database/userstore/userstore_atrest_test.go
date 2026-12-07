@@ -159,3 +159,46 @@ func TestUserStore_NoKeyRefusesToSealAndReadsSealedAsUnset(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got.MFASecret)
 }
+
+// SetSessionMFA is the only production writer of a TOTP secret (enrolment and
+// replacement both go through it). Each branch must seal the secret and keep
+// the fingerprint over the plaintext.
+func TestUserStore_SetSessionMFASealsBothBranches(t *testing.T) {
+	const first, next = "FIRST-ENROLLED-SECRET", "REPLACEMENT-SECRET"
+	cases := []struct {
+		name    string
+		replace bool
+		seed    bool
+		secret  string
+	}{
+		{name: "first enrolment", replace: false, seed: false, secret: first},
+		{name: "replacement", replace: true, seed: true, secret: next},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newKeyFixture(t)
+			owner := f.person(user.RoleStaff)
+			fp := f.seedAccount(owner, tc.seed)
+			var caller string
+			if tc.replace {
+				caller = f.sessionOf(owner, verified(owner, "totp:"+fp))
+			} else {
+				caller = f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
+			}
+			epoch := f.epochOf(owner)
+
+			adopted, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, tc.secret, epoch, tc.replace, caller, user.FactorChangeEnds{})
+			require.NoError(t, err)
+			require.True(t, adopted)
+
+			var stored, storedFP string
+			require.NoError(t, f.tx.QueryRowContext(f.ctx, `SELECT mfa_secret, mfa_fp FROM users WHERE id = $1`, owner.ID).Scan(&stored, &storedFP))
+			require.True(t, atrest.IsSealed(stored), "the secret is never stored in clear")
+			require.NotEqual(t, tc.secret, stored)
+			opened, err := testAtRestKey().Open("users.mfa_secret/"+owner.ID.String(), stored)
+			require.NoError(t, err, "the value opens under the account's own location")
+			require.Equal(t, tc.secret, opened)
+			require.Equal(t, auth.TOTPFingerprint(tc.secret), storedFP, "the fingerprint is over the plaintext")
+		})
+	}
+}
