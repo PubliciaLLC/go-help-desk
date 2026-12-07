@@ -395,7 +395,7 @@ func TestAddCCs_StaffReAddKeepsAConvertedReadOnlyRowReadOnly(t *testing.T) {
 	env := newCCEnv(t, holder)
 	env.h.store.ccs[env.tk.ID] = []ticket.CCRecord{{
 		ID: uuid.New(), TicketID: env.tk.ID, Email: holder.Email,
-		UserID: uuid.NullUUID{UUID: holder.ID, Valid: true},
+		UserID:  uuid.NullUUID{UUID: holder.ID, Valid: true},
 		AddedBy: "staff", StaffGrant: true, CanReply: false,
 	}}
 

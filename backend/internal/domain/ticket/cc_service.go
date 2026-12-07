@@ -185,8 +185,8 @@ func ccAuditFields(r CCRecord, holder *user.User, outside bool) map[string]any {
 		m["cc_user_id"] = r.UserID.UUID.String()
 		if holder != nil && holder.ID == r.UserID.UUID {
 			m["cc_user_role"] = string(holder.Role)
+			m["cc_outside_scope"] = outside
 		}
-		m["cc_outside_scope"] = outside
 	}
 	return m
 }
@@ -472,7 +472,7 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string
 			p.row.StaffGrant = true
 			// An account's row is stored with can_reply true; the box is ignored
 			// for it (§2.7a).
-			p.row.CanReply = prev.CanReply || canReply || linkedID.Valid
+			p.row.CanReply = prev.CanReply || canReply
 		}
 		return p, nil
 	}
@@ -650,6 +650,11 @@ func (s *Service) RemoveCC(ctx context.Context, ticketID, ccID uuid.UUID, actor 
 		if row.UserID.Valid {
 			if holder, err = s.lookupHolder(ctx, row.Email); err != nil {
 				return err
+			}
+			// The address may belong to another account now. Only the row's own
+			// account is read for scope (N2).
+			if holder != nil && holder.ID != row.UserID.UUID {
+				holder = nil
 			}
 		}
 		outside := false
