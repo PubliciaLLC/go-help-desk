@@ -708,6 +708,9 @@ type parityDeclared struct {
 	Profile    string                    // "": in every profile
 }
 
+// parityCopyReadOnlyCaller is a For: the caller is the copy whose row is read-only (cc_link_ro).
+func parityCopyReadOnlyCaller(c parityCaller) bool { return c.ID == "cc_link_ro" }
+
 // parityPersonaIs is a For: the callers read as one of the personas.
 func parityPersonaIs(ps ...capability.Persona) func(c parityCaller) bool {
 	return func(c parityCaller) bool {
@@ -748,10 +751,18 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 		Why: "a Closed ticket is read-only for its requester (#349): the upload is refused"}},
 	"POST /api/v1/tickets/{id}/attachments#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Requester),
 		Why: "a Resolved ticket past its reopen window takes no upload from its requester (CanUploadAttachment: the window is read by the first check only)"}},
+	// A read-only copy's link (tier 3, staff-added) reads the ticket and writes nothing: its
+	// reply is the generic 404 in every state, the link being refused by its row, not its
+	// position (WP-11b 2; the design's Exception for the read-only link, which a state cannot
+	// name, since a tier is not one of leakStateOf's states).
+	"POST /api/v1/guest/replies": {{Class: "404:not_found", For: parityCopyReadOnlyCaller,
+		Why: "a read-only copy's link is refused the reply by its row (CanAccessUpdate reads the tier): the generic 404, as a guest is refused what is not theirs"}},
 	"POST /api/v1/guest/replies#closed": {{Class: "404:not_found", For: parityPersonaIs(capability.Guest),
 		Why: "a guest's reply to a Closed ticket is refused, and the guest is told no more than not found (the closed state is not one a guest is told about)"}},
 	"POST /api/v1/guest/replies#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Guest),
-		Why: "a Resolved ticket past its reopen window takes no reply from a guest (CanGuestUpdate reads the window)"}},
+		Why: "a Resolved ticket past its reopen window takes no reply from a guest (CanGuestUpdate reads the window)"},
+		{Class: "404:not_found", For: parityCopyReadOnlyCaller,
+			Why: "a read-only copy's link is refused the reply by its row before the lifecycle is read: the generic 404"}},
 	"POST /api/v1/guest/attachments#closed": {{Class: "404:not_found", For: parityPersonaIs(capability.Guest),
 		Why: "a guest's upload to a Closed ticket is refused, and the guest is told not found"}},
 	"POST /api/v1/guest/attachments#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Guest),
