@@ -429,3 +429,29 @@ func (f *failOnce) Take(ctx context.Context, key string, w time.Duration, now ti
 	}
 	return f.Store.Take(ctx, key, w, now)
 }
+
+// Reached marks the one attempt that takes the count to the limit, and Count is
+// the count it was taken at. A caller that acts on the moment a key is first
+// spent (one audit entry per window, not one per refused guess) needs exactly
+// that attempt and no other.
+func TestLimiter_ReachedMarksTheAttemptThatTakesTheCountToTheLimit(t *testing.T) {
+	ctx := context.Background()
+	rl, _ := newLimiter(t, 3, time.Hour)
+
+	for i := 1; i <= 5; i++ {
+		tk, err := rl.Take(ctx, "a")
+		require.NoError(t, err)
+		require.Equal(t, i, tk.Count, "attempt %d", i)
+		require.Equal(t, i == 3, tk.Reached, "attempt %d", i)
+	}
+
+	tk := take(t, rl, "b")
+	require.Equal(t, 1, tk.Count, "another key starts its own count")
+	require.False(t, tk.Reached)
+
+	tk, err := rl.TakeWithLimit(ctx, "c", 0)
+	require.NoError(t, err)
+	require.False(t, tk.Reached, "a limit of zero never reaches")
+
+	require.Equal(t, time.Hour, rl.Window())
+}

@@ -677,6 +677,12 @@ Now an API key lists and revokes **only itself**: not its owner's other keys and
 
 Under "Require SAML for staff and users", a staff member or requester who typed the right password used to get `403 saml_required`, and that answer was not counted. It told anyone who knew the address that the password was right, without limit. Now it is answered exactly as a wrong password: `401 invalid_credentials` with the same body, counted against the address's sign-in budget and tarpitted, and the server logs it at info with the account id. Scripts that matched `saml_required` from `POST /auth/local/login` must stop doing so. OIDC still redirects a refused sign-in with `saml_required`, and administrators are unaffected.
 
+### A failed sign-in is logged, and a spent budget is audited (S-22)
+
+Every failed password sign-in now writes one server log line, `local sign-in failed`, with the reason (`invalid_credentials`, or `locked` when the budget refused it), the account id when the address matched one, the limiter's hashed key and the client address. The typed address and password are never logged. The response is unchanged.
+
+When a failure takes an account's sign-in count to the limit, the server writes one audit entry on that account: `action: "login_throttled"`, no actor, with `count` and `window_seconds`. It is written once per window, not once per refused guess, and never for an address with no account. Admin → Audit shows it. Nothing needs changing on upgrade, but a log pipeline that alerts on every line at info will now see these failures.
+
 ### Antivirus: a reply cut off mid-way is no longer read as clean
 
 A clamd reply that ended before its NUL terminator, because the connection dropped or the upload was cancelled part-way, could be read by its text. A cut-off `stream: OK` was taken as clean, and a cut-off `FOUND` as infected. Such a reply is now *unavailable*, and the scan policy decides. Under `required` the upload is refused with `503` and can be retried. Under `permissive` it is accepted with a WARN, as any scan that could not finish is. A healthy scanner is unaffected: clamd always sends the terminator.

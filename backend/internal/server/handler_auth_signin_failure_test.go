@@ -1,0 +1,186 @@
+package server_test
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+)
+
+// A failed local sign-in leaves a trace: one log line per failure at the
+// handler, and one audit entry on the account when its budget is first spent.
+// The response is unchanged by either (the existing byte-for-byte tests pin
+// that).
+
+// captureSignInLog points the default logger at a buffer for the length of the
+// test, so the test can read what the handler logged.
+func captureSignInLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+// signInFailureLines is every log line the handler wrote for a failed sign-in.
+// The SAML-only refusal has its own operator line, which is not this one.
+func signInFailureLines(log string) []string {
+	var out []string
+	for _, l := range strings.Split(log, "\n") {
+		if strings.Contains(l, "local sign-in failed") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func TestLocalSignInFailure_LogsOneLineWithoutSecrets(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 10)
+	defer cleanup()
+	buf := captureSignInLog(t)
+	s := &session{h: h}
+
+	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+		map[string]any{"email": "staff@test.local", "password": "Sup3r-Secret-Guess"})
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+
+	lines := signInFailureLines(buf.String())
+	require.Len(t, lines, 1)
+	line := lines[0]
+	require.Contains(t, line, "reason=invalid_credentials")
+	require.Contains(t, line, "user_id="+h.staffID.String(), "the account the address matched")
+	require.Contains(t, line, "client_addr=", "the address the limiter keys on, as the request has it")
+	require.NotContains(t, line, "Sup3r-Secret-Guess", "the typed password is never logged")
+	require.NotContains(t, line, "staff@test.local", "the typed address is never logged in clear")
+	require.NotContains(t, buf.String(), "Sup3r-Secret-Guess")
+}
+
+// The S-19 rule: a right password for a SAML-only account is counted like a
+// wrong one, so its failure line must say the same thing a wrong one does.
+func TestLocalSignInFailure_SAMLOnlyRightPasswordIsLoggedAsAWrongOne(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 10)
+	defer cleanup()
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeySAMLEnabled, true))
+	buf := captureSignInLog(t)
+	s := &session{h: h}
+
+	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+		map[string]any{"email": "staff@test.local", "password": "password"})
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+
+	lines := signInFailureLines(buf.String())
+	require.Len(t, lines, 1)
+	require.Contains(t, lines[0], "reason=invalid_credentials")
+	require.NotContains(t, strings.ToLower(lines[0]), "saml", "the failure line must not single the account out")
+}
+
+func TestLocalSignInFailure_RefusedOverBudgetIsLoggedAsLocked(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 3)
+	defer cleanup()
+	buf := captureSignInLog(t)
+	s := &session{h: h}
+
+	var codes []int
+	for range 4 {
+		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+			map[string]any{"email": "staff@test.local", "password": "wrong"})
+		codes = append(codes, res.StatusCode)
+	}
+	require.Equal(t, []int{401, 401, 401, 429}, codes)
+
+	lines := signInFailureLines(buf.String())
+	require.Len(t, lines, 4)
+	for i, l := range lines[:3] {
+		require.Contains(t, l, "reason=invalid_credentials", "attempt %d", i+1)
+	}
+	require.Contains(t, lines[3], "reason=locked")
+	require.Contains(t, lines[3], "user_id="+h.staffID.String())
+}
+
+func TestLocalSignInFailure_NonexistentAddressIsLoggedWithoutAnAccount(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 10)
+	defer cleanup()
+	buf := captureSignInLog(t)
+	s := &session{h: h}
+
+	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+		map[string]any{"email": "ghost@test.local", "password": "wrong"})
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+
+	lines := signInFailureLines(buf.String())
+	require.Len(t, lines, 1)
+	require.Contains(t, lines[0], "reason=invalid_credentials")
+	require.NotContains(t, lines[0], "user_id=")
+	require.NotContains(t, lines[0], "ghost@test.local")
+}
+
+// The first failure that spends the budget is audited once, on the account.
+// Further refusals in the same window add nothing.
+func TestLoginThrottle_AuditsOnceWhenTheBudgetIsSpent(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 3)
+	defer cleanup()
+	s := &session{h: h}
+
+	for range 6 {
+		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+			map[string]any{"email": "staff@test.local", "password": "wrong"})
+		res.Body.Close()
+	}
+
+	entries, err := h.auditStore.ListByEntityActions(context.Background(), "user", h.staffID,
+		audit.ActionFilter{Only: []string{"login_throttled"}}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "one entry per window, not one per refused guess")
+
+	e := entries[0]
+	require.Nil(t, e.ActorID, "no actor: the attacker is not a signed-in person")
+	require.Equal(t, "user", e.EntityType)
+	require.Equal(t, h.staffID, e.EntityID)
+	require.EqualValues(t, 3, e.After["count"], "the count the window was spent at")
+	require.EqualValues(t, 60, e.After["window_seconds"], "the window the count is in")
+}
+
+// A SAML-only right password spends the budget like a wrong one, and so is
+// audited like one (S-19).
+func TestLoginThrottle_SAMLOnlyRightPasswordIsAuditedLikeAWrongOne(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 2)
+	defer cleanup()
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeySAMLEnabled, true))
+	s := &session{h: h}
+
+	for range 3 {
+		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+			map[string]any{"email": "staff@test.local", "password": "password"})
+		res.Body.Close()
+	}
+
+	entries, err := h.auditStore.ListByEntityActions(context.Background(), "user", h.staffID,
+		audit.ActionFilter{Only: []string{"login_throttled"}}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+}
+
+// An address with no account has no account to record against.
+func TestLoginThrottle_NonexistentAddressIsNeverAudited(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 3)
+	defer cleanup()
+	s := &session{h: h}
+
+	for range 5 {
+		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+			map[string]any{"email": "ghost@test.local", "password": "wrong"})
+		res.Body.Close()
+	}
+
+	page, err := h.auditStore.Search(context.Background(), audit.Filter{Action: "login_throttled"}, 50, 0)
+	require.NoError(t, err)
+	require.Empty(t, page.Entries)
+}

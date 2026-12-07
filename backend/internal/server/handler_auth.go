@@ -16,6 +16,7 @@ import (
 	"github.com/crewjam/saml/samlsp"
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -110,7 +111,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Only failures are counted, and the refusal happens here rather than
 		// before the check, so a legitimate user is never held out.
-		if !allowOrRefuse(r.Context(), w, s.loginLimiter, loginKey) {
+		if !s.countFailedSignIn(w, r, loginKey, s.accountIDForFailure(r.Context(), body.Email)) {
 			return
 		}
 		Error(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
@@ -185,6 +186,64 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		"passkey_enrollment_needed": owed.PasskeyEnrol,
 		"password_change_required":  u.MustChangePassword,
 	})
+}
+
+// countFailedSignIn counts one failed password against the address's budget.
+// It logs the failure (reason invalid_credentials, or locked when the budget
+// refused it) and, when the account exists and this failure is the one that
+// spent the window, writes a login_throttled entry on the account. It returns
+// false after it has answered the request with the refusal; the caller then
+// stops. userID is uuid.Nil for an address with no account, which is logged
+// and never audited.
+//
+// The log names the account by id and the limiter key by its hash, never the
+// typed address or password. The response is the caller's and is not changed
+// here: whatever the budget says, the client sees what it always saw.
+func (s *Server) countFailedSignIn(w http.ResponseWriter, r *http.Request, key string, userID uuid.UUID) bool {
+	ctx := r.Context()
+	tk, err := s.loginLimiter.Take(ctx, key)
+	if err != nil {
+		handleError(w, err)
+		return false
+	}
+	attrs := []any{"key", key, "client_addr", authmw.ClientAddr(r)}
+	if userID != uuid.Nil {
+		attrs = append(attrs, "user_id", userID)
+	}
+	if !tk.Allowed {
+		slog.InfoContext(ctx, "local sign-in failed", append(attrs, "reason", "locked")...)
+		tooManyAttempts(w, tk.RetryAfter)
+		return false
+	}
+	slog.InfoContext(ctx, "local sign-in failed", append(attrs, "reason", "invalid_credentials")...)
+	if tk.Reached && userID != uuid.Nil && s.auditStore != nil {
+		s.writeAudit(ctx, audit.Entry{
+			ID: uuid.New(), EntityType: "user", EntityID: userID,
+			Action: "login_throttled", CreatedAt: time.Now(),
+			After: map[string]any{
+				"count":          tk.Count,
+				"window_seconds": int(s.loginLimiter.Window().Seconds()),
+			},
+		})
+	}
+	return true
+}
+
+// accountIDForFailure is the account a failed sign-in was for, or uuid.Nil when
+// the address has none. VerifyPasswordForSignIn returns no account on a wrong
+// password, so this asks again, on the failure path only: a second read of the
+// row, after the check, that the answer does not depend on. A read that fails
+// is logged and treated as no account, which costs the audit entry, not the
+// refusal.
+func (s *Server) accountIDForFailure(ctx context.Context, email string) uuid.UUID {
+	u, err := s.users.GetByEmail(ctx, email)
+	if err != nil {
+		if !errors.Is(err, user.ErrNotFound) {
+			slog.ErrorContext(ctx, "reading the account for a failed sign-in failed", "error", err)
+		}
+		return uuid.Nil
+	}
+	return u.ID
 }
 
 // passwordResetRequiredMessage is what a person whose password hash is too old

@@ -395,6 +395,9 @@ var shownKeys = map[string]bool{
 	// The reason's key is connection_reason, not the bare "reason": no other
 	// writer's key can collide with it.
 	"redirecthost": true, "redirectkind": true, "connectionreason": true, "connectionsrevoked": true,
+	// A sign-in budget spent on an account (login_throttled): the window's
+	// length in seconds. The attempt count is "count", above.
+	"windowseconds": true,
 }
 
 // Redact returns copies of before/after showing only allow-listed keys
