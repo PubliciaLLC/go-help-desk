@@ -646,6 +646,10 @@ func (f *fake) DeleteGrantsForUser(_ context.Context, userID uuid.UUID) ([]Delet
 	return out, nil
 }
 
+func (f *fake) LockAccountsForConnectionEnd(_ context.Context) error {
+	return f.enter("LockAccountsForConnectionEnd")
+}
+
 func (f *fake) DeleteGrantsForClient(_ context.Context, clientRowID uuid.UUID) ([]DeletedGrant, error) {
 	if err := f.enter("DeleteGrantsForClient"); err != nil {
 		return nil, err

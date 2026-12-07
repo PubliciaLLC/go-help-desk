@@ -8823,6 +8823,28 @@ holds that actor's row `FOR UPDATE` and waits for the first administrator's.
 Each of these writes is retried on a deadlock (`inTx`), so the outcome is a
 retry, not an error.
 
+**The org-wide disconnects** (`DELETE /admin/connections`, with or without
+`client`) take every account's row `FOR NO KEY UPDATE`, in id order, as the
+first statement of their transaction and before any read that decides what to
+delete. That is the lock an approval holds (`LockUserForGrant`), so an approval
+in flight on any account is waited for: its connection is deleted with the
+rest, and an approval that comes after is the person's own. The lock is on
+every account, not only those with a connection, because a first approval is
+the case that matters: a person with no connection yet has no row for the
+delete to find. The alternative, a per-instance advisory lock that approvals
+also take, was not chosen: it would be a second lock beside the row lock, taken
+by one path only, and it would not order the per-person writes, which already
+take the row. The cost is one short transaction holding every row of `users`
+`FOR NO KEY UPDATE`; a help desk's `users` table is small, and the per-person
+writes only wait while it lasts. Against the lifecycle statements (every
+administrator's row `FOR UPDATE`, then the target's) the two can cycle when the
+target is a non-administrator with a smaller id. Postgres breaks the cycle and
+the Runner retries the transaction that lost it, so the outcome is a retry, as
+above. Tests: `TestRevokeAll_WaitsForAnApprovalInFlight` (connectionstore, the
+approval staged open, the delete queued behind it) and
+`TestOrgWideRevokeLocksTheAccountsFirst` (connection domain, the order and a
+failed lock deleting nothing).
+
 **What is written.** The entry `connections_revoked` (entity `user`, with
 `connections_revoked` and `connection_reason`) is written by the store in the
 **same transaction** as the change, when any connection went; an entry that
@@ -8919,13 +8941,16 @@ hardening section's, with these additions.
   - **Disconnect everyone from this app** calls
     `DELETE /api/v1/admin/connections?client=<id>`, which is session only and
     step-up. It answers `{"revoked": n}` and writes one audit entry per
-    connection, `connection_reason` `admin_app`, in the same transaction.
+    connection, `connection_reason` `admin_app`, in the same transaction. The
+    transaction takes every account's row first (*Lock order*), so an approval
+    in flight for the app is deleted with the rest.
   - **Disconnect all connections** (shown while any connection exists) asks
     "Disconnect all connections?", naming the count, and calls
     `DELETE /api/v1/admin/connections` with no `client`, which is session only
     and step-up. It answers `{"revoked": n}` and writes **one**
     `all_connections_revoked` entry (entity `oauth_connections`,
-    `connections_revoked` the count) in the same transaction.
+    `connections_revoked` the count) in the same transaction. It takes every
+    account's row first (*Lock order*), as the app delete does.
   - This is how an administrator stops a malicious app that calls itself
     "Claude". The allow-list then stops it coming back.
 

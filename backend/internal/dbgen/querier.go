@@ -1258,6 +1258,14 @@ type Querier interface {
 	// Every definition, locked, in id order (the order LockCustomFieldDefsForShare
 	// takes them in). Reordering rewrites all the numbers, so it holds them all.
 	LockAllCustomFieldDefsForUpdate(ctx context.Context) ([]CustomFieldDef, error)
+	// First statement of an org-wide disconnect (DELETE /admin/connections, with or
+	// without an app). Takes EVERY account's row FOR NO KEY UPDATE, the lock an
+	// approval holds (LockUserForGrant), in id order: an approval in flight on any
+	// account is waited for, so the delete that follows sees its connection, and
+	// one that comes after is the person's own. Every account, not only those with
+	// a connection: a first approval is the case this exists for. Ordered by id so
+	// two of these cannot deadlock with each other.
+	LockAllUsersForConnectionEnd(ctx context.Context) error
 	// The exclusive side of the lock above. An admin change takes the definition
 	// FOR UPDATE and so waits for every value write that holds it FOR SHARE, and
 	// blocks every one that starts after, until it commits. What it checks (is the

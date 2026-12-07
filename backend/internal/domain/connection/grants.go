@@ -207,6 +207,11 @@ func (s *Service) RevokeAllForFactorChange(ctx context.Context, ownerID uuid.UUI
 func (s *Service) RevokeAllForClient(ctx context.Context, actorID, clientRowID uuid.UUID) (int64, error) {
 	var n int64
 	err := s.atomic.InTx(ctx, func(st Store, au audit.Store) error {
+		// Before the read below: an approval in flight for this app must be
+		// waited for even when there is no connection to it yet.
+		if err := st.LockAccountsForConnectionEnd(ctx); err != nil {
+			return fmt.Errorf("locking the accounts: %w", err)
+		}
 		// One row is enough to know the app's name; where each connection
 		// returns is its own.
 		first, _, err := st.ListGrants(ctx, &clientRowID, 1, 0)
@@ -242,6 +247,9 @@ func (s *Service) RevokeAllForClient(ctx context.Context, actorID, clientRowID u
 func (s *Service) RevokeAll(ctx context.Context, actorID uuid.UUID) (int64, error) {
 	var n int64
 	err := s.atomic.InTx(ctx, func(st Store, au audit.Store) error {
+		if err := st.LockAccountsForConnectionEnd(ctx); err != nil {
+			return fmt.Errorf("locking the accounts: %w", err)
+		}
 		var err error
 		if n, err = st.DeleteAllGrants(ctx); err != nil {
 			return fmt.Errorf("deleting connections: %w", err)

@@ -247,6 +247,16 @@ SELECT bumped.session_epoch FROM bumped;
 -- name: DeleteGrantsForClient :many
 DELETE FROM oauth_grants WHERE client_id = $1 RETURNING id, user_id, scopes, redirect_uri;
 
+-- name: LockAllUsersForConnectionEnd :exec
+-- First statement of an org-wide disconnect (DELETE /admin/connections, with or
+-- without an app). Takes EVERY account's row FOR NO KEY UPDATE, the lock an
+-- approval holds (LockUserForGrant), in id order: an approval in flight on any
+-- account is waited for, so the delete that follows sees its connection, and
+-- one that comes after is the person's own. Every account, not only those with
+-- a connection: a first approval is the case this exists for. Ordered by id so
+-- two of these cannot deadlock with each other.
+SELECT id FROM users ORDER BY id FOR NO KEY UPDATE;
+
 -- name: DeleteAllGrants :execrows
 DELETE FROM oauth_grants;
 
