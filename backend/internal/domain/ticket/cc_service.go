@@ -207,8 +207,16 @@ type ccPlan struct {
 	isNew   bool     // no row for the address or the account existed
 	prev    CCRecord // the row as it was, when it existed
 	clear   bool     // a staff add that clears the address's opt-out
+	day     bool     // a requester's new row: spends the address's day when the add commits
 	holder  *user.User
 	outside bool
+}
+
+// ccDayUnit is one address's day unit that an add has taken and not yet seen
+// commit. It is given back if the add does not commit.
+type ccDayUnit struct {
+	key   string
+	taken ratelimit.Taken
 }
 
 // AddCCs adds addresses as copy recipients of a ticket, all or nothing (O2). The
@@ -219,9 +227,14 @@ type ccPlan struct {
 //
 // Every address is checked for syntax before any is looked up or charged, so a
 // malformed address refuses the add with nothing spent. Each other address
-// spends its hourly unit and then looks up its holder; from that point its units
-// are kept, whatever the add does after it (a cap, a refusal, a later address),
-// so the failed add still counts against the budgets.
+// spends its hourly unit and then looks up its holder; from that point its hourly
+// unit is kept, whatever the add does after it (a cap, a refusal, a later
+// address), so the failed add still counts against the requester's budget.
+//
+// The per-address day is different: a requester's new row takes its day unit
+// only after the whole-add checks have passed, inside the transaction, and the
+// unit is given back whenever the transaction does not commit. So a failed or
+// rolled-back add never uses up an address's day for anyone else.
 //
 // An address that already has a row changes nothing for the requester. For
 // staff it upgrades the row in place and never downgrades it (T3), and the
@@ -235,8 +248,25 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 		return nil, fmt.Errorf("adding copies: no address given: %w", ErrValidation)
 	}
 	staff := actor.staffSide()
-	var out []CCAddOutcome
+	var (
+		out  []CCAddOutcome
+		days []ccDayUnit // taken by the current attempt
+	)
+	// refundDays gives back the day units of an attempt that did not commit.
+	refundDays := func() error {
+		for _, d := range days {
+			if err := refundCCUnit(ctx, s.cc.Daily, d.key, d.taken); err != nil {
+				return err
+			}
+		}
+		days = nil
+		return nil
+	}
 	err := s.atomic.InTx(ctx, func(st Store, au audit.Store, _ *notification.Changes) error {
+		// An earlier attempt that the transaction retried did not commit.
+		if err := refundDays(); err != nil {
+			return err
+		}
 		out = out[:0]
 		t, err := st.GetByIDForUpdate(ctx, ticketID)
 		if err != nil {
@@ -287,6 +317,27 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 				return ErrCCLimit
 			}
 		}
+		// The whole-add checks have passed: now the addresses' days are taken, and
+		// only this transaction's commit keeps them.
+		for _, p := range plans {
+			if !p.day {
+				continue
+			}
+			key := "cc-target:" + addressDigest(p.row.Email)
+			taken, err := takeCCUnit(ctx, s.cc.Daily, key, lim.NewPerAddressPerDay)
+			if err != nil {
+				return err
+			}
+			if !taken.Allowed {
+				// Neutral, not a 429: a 429 would say others copy this address. The
+				// refused unit is not spent.
+				if err := refundCCUnit(ctx, s.cc.Daily, key, taken); err != nil {
+					return err
+				}
+				return ErrCCAddressUnavailable
+			}
+			days = append(days, ccDayUnit{key: key, taken: taken})
+		}
 		for _, p := range plans {
 			changed, err := s.writeCopy(ctx, st, au, t, p, actor, staff)
 			if err != nil {
@@ -301,6 +352,9 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 		return nil
 	})
 	if err != nil {
+		if rerr := refundDays(); rerr != nil {
+			return nil, errors.Join(fmt.Errorf("adding copies: %w", err), rerr)
+		}
 		return nil, fmt.Errorf("adding copies: %w", err)
 	}
 	return out, nil
@@ -385,18 +439,7 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string
 		return ccPlan{}, fmt.Errorf("deciding a copy: unknown refusal %d", verdict.Refusal)
 	}
 
-	if !staff {
-		daily, err := takeCCUnit(ctx, s.cc.Daily, "cc-target:"+addressDigest(email), lim.NewPerAddressPerDay)
-		if err != nil {
-			return ccPlan{}, err
-		}
-		if !daily.Allowed {
-			// Neutral, not a 429: a 429 would say others copy this address.
-			return ccPlan{}, ErrCCAddressUnavailable
-		}
-	}
-
-	p := ccPlan{isNew: true, clear: verdict.ClearOptOut, holder: holder}
+	p := ccPlan{isNew: true, clear: verdict.ClearOptOut, holder: holder, day: !staff}
 	p.row = CCRecord{
 		ID:            uuid.New(),
 		TicketID:      t.ID,
