@@ -355,3 +355,50 @@ func TestCreate_RequesterCCCanReplyIs400(t *testing.T) {
 		})
 	}
 }
+
+// Copies on a create are a session act (ticket.create.cc): a machine credential
+// is refused cc and cc_can_reply with session_required, whatever its role, and
+// the refusal comes before the box's own input refusal and before the subject
+// is read. A session may still send both.
+func TestCreate_MachineCopiesAreSessionRequired(t *testing.T) {
+	all := catalogue.Levels{Types: true, Items: true}
+	typesOnly := catalogue.Levels{Types: true}
+	box := true
+	cases := []struct {
+		name string
+		req  ticket.CreateRequest
+	}{
+		{"cc", ticket.CreateRequest{Subject: "Printer", CategoryID: uuid.New(), CCs: []string{"copy@external.example"}}},
+		{"cc_can_reply", ticket.CreateRequest{Subject: "Printer", CategoryID: uuid.New(), CCCanReply: &box}},
+	}
+	machines := []struct {
+		name string
+		v    viewer.Viewer
+	}{
+		{"requester key", shapeViewer(viewer.Requester, typesOnly, true, viewer.ViaAPI)},
+		{"requester MCP", shapeViewer(viewer.Requester, typesOnly, true, viewer.ViaMCP)},
+		{"staff key", shapeViewer(viewer.Staff, all, true, viewer.ViaAPI)},
+		{"admin key", shapeViewer(viewer.Admin, all, true, viewer.ViaAPI)},
+	}
+	for _, tc := range cases {
+		for _, m := range machines {
+			t.Run(tc.name+" by "+m.name, func(t *testing.T) {
+				_, err := ticket.ShapeCreate(m.v, tc.req)
+				require.ErrorIs(t, err, capability.ErrSessionRequired)
+			})
+		}
+		t.Run(tc.name+" by a session requester", func(t *testing.T) {
+			_, err := ticket.ShapeCreate(shapeViewer(viewer.Requester, typesOnly, false, viewer.ViaWeb), tc.req)
+			if tc.name == "cc_can_reply" {
+				require.ErrorIs(t, err, ticket.ErrValidation) // the box is staff's, not a session's
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+	t.Run("a machine with no copies is not refused for copies", func(t *testing.T) {
+		req := ticket.CreateRequest{Subject: "Printer", CategoryID: uuid.New()}
+		_, err := ticket.ShapeCreate(shapeViewer(viewer.Staff, all, true, viewer.ViaAPI), req)
+		require.NoError(t, err)
+	})
+}

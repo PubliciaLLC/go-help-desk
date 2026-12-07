@@ -368,3 +368,32 @@ func TestCreateTicket_CopiesAreTheRequestersAndOffIs403(t *testing.T) {
 	require.Equal(t, "forbidden", ccErrCode(refused.v))
 	require.Equal(t, "copy recipients are turned off on this help desk", ccErrMessage(refused.v))
 }
+
+// A machine credential may not copy a ticket on create, by REST: cc and
+// cc_can_reply are answered session_required, the same answer the copy routes
+// give it. The ticket is not filed.
+func TestCreateTicket_MachineCopiesAreSessionRequired(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posCopyOnly)
+	base := func() map[string]any {
+		return map[string]any{"subject": "Printer jammed", "description": "again", "category_id": h.catID}
+	}
+	withCC := base()
+	withCC["cc"] = []string{"copied@test.local"}
+	withBox := base()
+	withBox["cc"] = []string{"copied@test.local"}
+	withBox["cc_can_reply"] = true
+
+	for name, body := range map[string]map[string]any{"cc": withCC, "cc_can_reply": withBox} {
+		res := ccRead(t, h.do(t, http.MethodPost, "/api/v1/tickets", body))
+		require.Equal(t, http.StatusForbidden, res.status, "%s: %s", name, res.raw)
+		require.Equal(t, "session_required", ccErrCode(res.v), name)
+	}
+	// Nothing was filed: the staff list holds no ticket of this subject.
+	admin := verifiedSession(t, h, h.adminID, user.RoleAdmin)
+	ares, ab := admin.send(t, http.MethodGet, "/api/v1/tickets?scope=all", nil)
+	require.Equal(t, http.StatusOK, ares.StatusCode, string(ab))
+	require.NotContains(t, string(ab), "Printer jammed")
+}
