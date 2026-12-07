@@ -1015,6 +1015,12 @@ func (p webhookPatch) applyTo(before authstore.WebhookConfig, fresh bool) (auths
 	}
 	if p.secret != nil {
 		after.Secret = *p.secret
+		after.SecretUnreadable = false
+	} else if before.SecretUnreadable {
+		// The stored secret cannot be read, so the hook is paused and its key is
+		// unknown. Any other edit would be written on top of that: the admin is
+		// asked for the secret, which also lifts the pause.
+		return authstore.WebhookConfig{}, errSecretUnreadable
 	}
 	if p.enabled != nil {
 		if *p.enabled && !before.Enabled && !fresh {
@@ -1044,6 +1050,11 @@ func refuseMachine(w http.ResponseWriter, r *http.Request) bool {
 	authmw.RecentAuthOrRefuse(w, r, time.Now) // a machine never has proof: it writes session_required
 	return true
 }
+
+// errSecretUnreadable is what applyTo answers when an edit does not send a
+// secret for a hook whose stored one cannot be read. The handler answers 409
+// webhook_secret_unreadable.
+var errSecretUnreadable = errors.New("this webhook's signing secret cannot be read: send a new secret")
 
 func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	// Editing a hook is a person's act (C-08): a key that could re-point or
@@ -1144,6 +1155,11 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 		return after, webhookUpdatedEntry(actor.UserID, before, after), nil
 	})
+	if errors.Is(err, errSecretUnreadable) {
+		Error(w, http.StatusConflict, "webhook_secret_unreadable",
+			"this webhook's signing secret cannot be read: set a new signing secret, or an empty one to send unsigned")
+		return
+	}
 	if errors.Is(err, errNeedsProof) {
 		// The hook moved between the early look and the write, so this edit is
 		// a re-point after all. Nothing was written; answer as for any stale

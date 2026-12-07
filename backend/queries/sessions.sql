@@ -48,7 +48,7 @@
 -- COALESCE keeps every column non-null, so a scan never fails on NULL.
 SELECT sqlc.embed(s), u.role AS user_role,
        COALESCE(u.mfa_enabled, FALSE) AS mfa_enabled,
-       CAST(COALESCE(CASE WHEN u.mfa_enabled THEN left(encode(sha256(convert_to(u.mfa_secret,'UTF8')),'hex'),16) END, '') AS text) AS totp_fp,
+       CAST(COALESCE(CASE WHEN u.mfa_enabled THEN u.mfa_fp END, '') AS text) AS totp_fp,
        ARRAY(SELECT c.id FROM webauthn_credentials c WHERE c.user_id = u.id)::uuid[] AS passkey_ids
 FROM sessions s
 LEFT JOIN users u ON u.id = s.user_id

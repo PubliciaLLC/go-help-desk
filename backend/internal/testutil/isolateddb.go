@@ -53,7 +53,7 @@ func NewIsolatedDB(t *testing.T) (*DB, func()) {
 	own := u.String()
 
 	var pool *pgxpool.Pool
-	if pool, err = database.New(ctx, own); err != nil {
+	if pool, err = database.New(ctx, own, "go-help-desk-test"); err != nil {
 		drop()
 		t.Fatalf("open db pool: %v", err)
 	}

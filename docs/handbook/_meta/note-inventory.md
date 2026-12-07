@@ -250,5 +250,6 @@ Review records in `_meta/reviews/` are not listed here.
 | adr-0028-no-breaking-changes | 95-decisions | moc-decisions | K3 | Haiku | adr | planned |
 | adr-0029-last-admin-credential-guard | 95-decisions | moc-decisions | K4 | Haiku | adr | planned |
 | adr-0030-circl-known-malicious-unread | 95-decisions | moc-decisions | K4 | Haiku | adr | planned |
+| adr-0031-secrets-sealed-under-session-secret | 95-decisions | moc-decisions | WP9 | Haiku | adr | draft |
 | rebuild-guide | 99-rebuild | moc-rebuild | L1 | Opus | note | planned |
 | rebuild-acceptance | 99-rebuild | moc-rebuild | L1 | Opus | note | planned |

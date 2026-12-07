@@ -12,6 +12,35 @@ import (
 	"github.com/lib/pq"
 )
 
+const getSecretSettingsForUpdate = `-- name: GetSecretSettingsForUpdate :many
+SELECT key, value FROM settings WHERE key = ANY($1::text[]) ORDER BY key FOR UPDATE
+`
+
+// The start-time seal (atreststore) reads the stored secret settings under a
+// row lock, so no write lands between the read and the sealed value.
+func (q *Queries) GetSecretSettingsForUpdate(ctx context.Context, keys []string) ([]Setting, error) {
+	rows, err := q.db.QueryContext(ctx, getSecretSettingsForUpdate, pq.Array(keys))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Setting
+	for rows.Next() {
+		var i Setting
+		if err := rows.Scan(&i.Key, &i.Value); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getSetting = `-- name: GetSetting :one
 SELECT value FROM settings WHERE key = $1
 `

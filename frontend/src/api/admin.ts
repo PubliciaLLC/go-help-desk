@@ -931,6 +931,24 @@ export interface SecurityWarnings {
    * rate limit then counts the proxy as one caller. Optional as above.
    */
   trusted_proxies_unset?: boolean
+
+  /**
+   * What this process's start found about the stored secrets (sealed under
+   * SESSION_SECRET). Names and counts only. Optional so a server that predates
+   * it reads as healthy.
+   */
+  secrets_at_rest?: SecretsAtRest
+}
+
+export interface SecretsAtRest {
+  /** The key this process started under. Empty when the start check did not run. */
+  key_id: string
+  /** Stored secrets found in clear at the start and sealed then. */
+  plaintext: number
+  /** Locations of stored secrets that do not open under this SESSION_SECRET. */
+  unreadable: string[]
+  /** How many of unreadable are authenticator-app (TOTP) secrets. */
+  unreadable_totp_accounts: number
 }
 
 export interface EmailWarning {

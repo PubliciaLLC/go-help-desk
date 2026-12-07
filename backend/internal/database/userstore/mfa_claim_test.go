@@ -35,7 +35,7 @@ func TestClaimMFAAttempt_HoldsTheBudgetUnderConcurrentAttempts(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	id := seedUserForClaim(t, store)
 	defer deleteUser(t, db, id)
 
@@ -92,7 +92,7 @@ func TestClaimMFAAttempt_TheLockExpiresAndDoesNotSlideAway(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	id := seedUserForClaim(t, store)
 	defer deleteUser(t, db, id)
 

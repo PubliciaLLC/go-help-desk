@@ -20,7 +20,7 @@ func TestAuthStore_UpdateWebhook_FilterAndHistoryTogether(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	hook := newHistoryHook(t, as, "https://example.com/h")
 	require.NoError(t, as.RecordWebhookAttempt(ctx, attempt(hook, uuid.New(), time.Now().UTC(), 200, "", false)))
 

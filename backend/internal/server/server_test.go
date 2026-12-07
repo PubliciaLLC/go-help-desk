@@ -306,13 +306,13 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	}
 
 	// Stores
-	uStore := userstore.New(q)
+	uStore := userstore.New(q).WithKey(harnessAtRestKey(t))
 	tStore := ticketstore.New(q).WithReplyLimits(ticketstore.DefaultReplyCap, harnessReplyTimeout)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
-	aStore := adminstore.NewWithDB(q, adminDB)
+	aStore := adminstore.NewWithDB(q, adminDB).WithKey(harnessAtRestKey(t))
 	auStore := auditstore.New(q)
-	authSt := authstore.New(q)
+	authSt := authstore.New(q).WithKey(harnessAtRestKey(t))
 	cfStore := customfieldstore.New(q, nil)
 	tagSt := tagstore.New(q)
 	crStore := cannedresponsestore.New(q)
@@ -2092,13 +2092,13 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 
 	ctx := context.Background()
 
-	uStore := userstore.New(q)
+	uStore := userstore.New(q).WithKey(harnessAtRestKey(t))
 	tStore := ticketstore.New(q)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
-	aStore := adminstore.New(q)
+	aStore := adminstore.New(q).WithKey(harnessAtRestKey(t))
 	auStore := auditstore.New(q)
-	authSt := authstore.New(q)
+	authSt := authstore.New(q).WithKey(harnessAtRestKey(t))
 	cfStore := customfieldstore.New(q, nil)
 	tagSt := tagstore.New(q)
 	crStore := cannedresponsestore.New(q)
@@ -2273,10 +2273,10 @@ func freshTOTPCode(t *testing.T, h *harness, secret string) string {
 	var err error
 	if h.tx != nil {
 		err = h.tx.QueryRowContext(context.Background(),
-			`SELECT totp_last_step FROM users WHERE mfa_secret = $1 AND deleted_at IS NULL LIMIT 1`, secret).Scan(&last)
+			`SELECT totp_last_step FROM users WHERE mfa_fp = $1 AND deleted_at IS NULL LIMIT 1`, auth.TOTPFingerprint(secret)).Scan(&last)
 	} else {
 		err = h.sqlDB.QueryRowContext(context.Background(),
-			`SELECT totp_last_step FROM users WHERE mfa_secret = $1 AND deleted_at IS NULL LIMIT 1`, secret).Scan(&last)
+			`SELECT totp_last_step FROM users WHERE mfa_fp = $1 AND deleted_at IS NULL LIMIT 1`, auth.TOTPFingerprint(secret)).Scan(&last)
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("reading the last TOTP step: %v", err)

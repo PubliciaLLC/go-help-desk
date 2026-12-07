@@ -64,7 +64,7 @@ func TestLastAdminGuard_SerialisesTwoRemovals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			db, closeDB := freshDatabase(t)
 			defer closeDB()
-			store := userstore.New(dbgen.New(db.SQL))
+			store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 			ctx := context.Background()
 
 			a := seedAdmin(t, store)
@@ -74,7 +74,7 @@ func TestLastAdminGuard_SerialisesTwoRemovals(t *testing.T) {
 			// The real store methods, each bound to its own transaction, so
 			// this exercises exactly the statements that run in production.
 			run := func(tx *sql.Tx, id uuid.UUID) (bool, error) {
-				st := userstore.New(dbgen.New(tx))
+				st := userstore.New(dbgen.New(tx)).WithKey(testAtRestKey())
 				switch tc.stmt {
 				case "DisableUserUnlessLastAdmin":
 					return drop(st.DisableUnlessLastAdmin(ctx, id, nil))
@@ -212,7 +212,7 @@ func activeAdmins(t *testing.T, db *testutil.DB) int {
 func TestGuardedWrites_RefuseADeletedTarget(t *testing.T) {
 	db, closeDB := freshDatabase(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	// Two administrators, so the last-admin guard is not what refuses.

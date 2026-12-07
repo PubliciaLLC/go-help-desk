@@ -1608,7 +1608,7 @@ func TestAuthStore_APIKeys(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	us := userstore.New(q)
 
 	// Seed a user (FK).
@@ -1661,7 +1661,7 @@ func TestAuthStore_APIKeys_CreatedByAndOwnerScopedDelete(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	us := userstore.New(q)
 
 	mk := func(email string, role user.Role) user.User {
@@ -1729,7 +1729,7 @@ func TestAuthStore_OAuthClients(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	_, secret, err := auth.GenerateToken()
 	require.NoError(t, err)
@@ -1770,7 +1770,7 @@ func TestAuthStore_Webhooks(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1814,7 +1814,7 @@ func TestAuthStore_WebhookDelivery_NoneUntilRecorded(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1854,7 +1854,7 @@ func TestAuthStore_WebhookDelivery_RecordedAndReadBackEverywhere(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1919,7 +1919,7 @@ func TestAuthStore_WebhookDelivery_OlderAttemptDoesNotOverwriteNewer(t *testing.
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1959,7 +1959,7 @@ func TestAuthStore_WebhookDelivery_ResultForAnOldURLIsIgnored(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1987,7 +1987,7 @@ func TestAuthStore_WebhookDelivery_URLChangeClearsItOtherEditsKeepIt(t *testing.
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -2037,7 +2037,7 @@ func TestAuthStore_WebhookDelivery_DeletedHookIsANoop(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	unknownID := uuid.New()
 	d := authstore.WebhookDelivery{At: time.Now().UTC(), Status: 503, Error: "http_status"}
@@ -2173,7 +2173,7 @@ func TestAuthStore_WebhookFilter_RoundTrips(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -2213,7 +2213,7 @@ func TestAuthStore_WebhookWithoutAFilterReadsBackEmpty(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),

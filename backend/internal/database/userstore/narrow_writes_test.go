@@ -36,7 +36,7 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	requireOwnDatabase(t, db)
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	seed := func(t *testing.T) user.User {
@@ -228,7 +228,7 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 func TestEnableMFAIfStillEnrolled_ResetWins(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	seed := func(t *testing.T) user.User {

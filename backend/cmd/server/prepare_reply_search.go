@@ -81,7 +81,7 @@ func prepareReplySearchCommand(ctx context.Context, args []string, out io.Writer
 		fmt.Fprintf(out, "prepare-reply-search: DATABASE_URL is not set\n\n%s\n", prepareReplySearchUsage)
 		return 1
 	}
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-cli")
 	if err != nil {
 		fmt.Fprintf(out, "prepare-reply-search: connecting to the database: %v\n", err)
 		return 1

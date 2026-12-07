@@ -124,6 +124,13 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
   const connectionsNeedHTTPS = data?.mcp_connections_need_https === true
   const proxiesUnset = data?.trusted_proxies_unset === true
 
+  // Secrets at rest (1.3.0): stored secrets this start could not open (they read
+  // as unset, and a webhook is paused), and secrets found in clear and sealed at
+  // start. Both come from the start's report, so they hold until a restart.
+  const unreadableSecrets = data?.secrets_at_rest?.unreadable ?? []
+  const unreadableTOTP = data?.secrets_at_rest?.unreadable_totp_accounts ?? 0
+  const plaintextSecrets = data?.secrets_at_rest?.plaintext ?? 0
+
   const notices: Notice[] = []
   if (update) {
     const title = `Version ${update.latest} is available (you run ${update.current})`
@@ -167,6 +174,63 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
             Anyone can forge sessions or API tokens for this instance. Generate real values with{' '}
             <code className={CODE}>openssl rand -base64 32</code> and restart. Changing{' '}
             {insecure.length === 1 ? 'it' : 'them'} signs everyone out once.
+          </p>
+        </>
+      ),
+    })
+  }
+  if (unreadableSecrets.length > 0) {
+    const n = unreadableSecrets.length
+    const plural = (one: string, many: string, count: number) => (count === 1 ? one : many)
+    const title = 'Stored secrets cannot be read'
+    notices.push({
+      id: 'secrets-at-rest-unreadable',
+      severity: 'failure',
+      signature: unreadableSecrets.join(','),
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1 [overflow-wrap:anywhere]">
+            {n} stored {plural('secret does', 'secrets do', n)} not open with this instance&apos;s SESSION_SECRET
+            (the value is damaged, was moved from another row, or was written under another key): {unreadableSecrets.map((loc, i) => (
+              <span key={loc}>
+                {i > 0 && ', '}
+                <code className={CODE}>{loc}</code>
+              </span>
+            ))}
+            . A webhook whose signing secret cannot be read is paused and sends nothing. A setting that cannot be
+            read reads as not set, so the feature it configures is off.
+          </p>
+          {unreadableTOTP > 0 && (
+            <p className="mt-1">
+              {unreadableTOTP} authenticator-app {plural('secret', 'secrets', unreadableTOTP)} cannot be read, so{' '}
+              {plural('that account', 'those accounts', unreadableTOTP)} cannot sign in with a code until an
+              administrator resets {plural('its', 'their', unreadableTOTP)} sign-in factors.
+            </p>
+          )}
+          <p className="mt-1">
+            To fix it, set each listed value again (a setting in the admin settings, or a new signing secret for a
+            webhook), or reset the listed accounts&apos; sign-in factors. This notice stays until the server restarts.
+          </p>
+        </>
+      ),
+    })
+  }
+  if (plaintextSecrets > 0) {
+    const p = plaintextSecrets
+    const title = `${p} stored ${p === 1 ? 'secret was' : 'secrets were'} found in clear`
+    notices.push({
+      id: 'secrets-at-rest-plaintext',
+      severity: 'config',
+      signature: String(p),
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1">
+            {p === 1 ? 'It was' : 'They were'} sealed when this instance started, and {p === 1 ? 'is' : 'are'} now
+            stored sealed under SESSION_SECRET. Nothing needs doing.
           </p>
         </>
       ),

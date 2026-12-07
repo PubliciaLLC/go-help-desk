@@ -34,7 +34,7 @@ func newCredFixture(t *testing.T) *credFixture {
 	t.Helper()
 	db, closeDB := testutil.NewIsolatedDB(t)
 	t.Cleanup(closeDB)
-	f := &credFixture{t: t, db: db, store: authstore.NewWithDB(db.Queries, db.SQL), admin: uuid.New(), ghost: uuid.New()}
+	f := &credFixture{t: t, db: db, store: authstore.NewWithDB(db.Queries, db.SQL).WithKey(webhookAtRestKey()), admin: uuid.New(), ghost: uuid.New()}
 	_, err := db.SQL.Exec(`INSERT INTO users (id, email, display_name, role) VALUES ($1, 'admin@cred.test', 'Admin', 'admin')`, f.admin)
 	require.NoError(t, err)
 	return f

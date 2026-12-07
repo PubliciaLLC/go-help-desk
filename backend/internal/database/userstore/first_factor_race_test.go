@@ -55,7 +55,7 @@ func newFactorRig(t *testing.T) *factorRig {
 	r := &factorRig{
 		t:     t,
 		db:    db,
-		users: userstore.NewWithDB(dbgen.New(db.SQL), db.SQL),
+		users: userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(testAtRestKey()),
 		keys:  webauthnstore.NewWithDB(dbgen.New(db.SQL), db.SQL),
 	}
 	r.userID = seedUserForClaim(t, r.users)
@@ -105,7 +105,7 @@ func (r *factorRig) holderAddsPasskey() {
 
 func (r *factorRig) holderAddsTOTP() {
 	r.t.Helper()
-	_, err := r.holder.Exec(`UPDATE users SET mfa_secret = 'HELDSECRET', mfa_enabled = true WHERE id = $1`, r.userID)
+	_, err := r.holder.Exec(`UPDATE users SET mfa_secret = 'HELDSECRET', mfa_fp = left(encode(sha256(convert_to('HELDSECRET','UTF8')),'hex'),16), mfa_enabled = true WHERE id = $1`, r.userID)
 	require.NoError(r.t, err)
 }
 

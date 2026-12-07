@@ -27,10 +27,12 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/antivirus/**` | [[attachment-scanning]], [[data-attachments]], [[system-context]] |
 | `backend/internal/apierr/**` | [[request-lifecycle]] |
 | `backend/internal/apierr/apierr.go` | [[errors-and-envelope]] |
+| `backend/internal/atrest/atrest.go` | [[adr-0031-secrets-sealed-under-session-secret]] |
 | `backend/internal/config/config.go` | [[attachment-scanning]], [[attachment-upload-and-storage]], [[configuration-loading]], [[notifications-and-email]] |
 | `backend/internal/config/insecure.go` | [[configuration-loading]] |
 | `backend/internal/database/**` | [[layering-and-dependencies]] |
 | `backend/internal/database/adminstore/**` | [[data-instance-and-misc]], [[settings-keys]] |
+| `backend/internal/database/atreststore/open.go` | [[adr-0031-secrets-sealed-under-session-secret]] |
 | `backend/internal/database/auditstore/**` | [[data-audit]] |
 | `backend/internal/database/authstore/**` | [[data-credentials]], [[data-notifications]] |
 | `backend/internal/database/authstore/authstore.go` | [[transactions-and-atomic]], [[webhooks]] |
@@ -81,6 +83,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/migrations/000074_oauth_clients_last_used.up.sql` | [[data-credentials]] |
 | `backend/internal/database/migrations/000076_mcp_connections.down.sql` | [[data-mcp-connections]] |
 | `backend/internal/database/migrations/000076_mcp_connections.up.sql` | [[data-mcp-connections]] |
+| `backend/internal/database/migrations/000078_secrets_at_rest.up.sql` | [[adr-0031-secrets-sealed-under-session-secret]] |
 | `backend/internal/database/outboxstore/**` | [[data-notifications]], [[notifications-and-email]] |
 | `backend/internal/database/outboxstore/outboxstore.go` | [[events-and-outbox]] |
 | `backend/internal/database/passwordresetstore/passwordresetstore.go` | [[data-identity-and-sessions]], [[transactions-and-atomic]] |

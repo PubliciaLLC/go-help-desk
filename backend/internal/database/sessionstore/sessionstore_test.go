@@ -512,8 +512,12 @@ func TestStore_SpendSAMLHandover_PurgesOnlyPastRetention(t *testing.T) {
 // through the query the application uses, and returns the fingerprint.
 func setTOTP(t *testing.T, q *dbgen.Queries, id uuid.UUID, secret string) string {
 	t.Helper()
+	fp := ""
+	if secret != "" {
+		fp = auth.TOTPFingerprint(secret)
+	}
 	require.NoError(t, q.SetUserMFA(context.Background(), dbgen.SetUserMFAParams{
-		ID: id, MfaSecret: secret, MfaEnabled: secret != "",
+		ID: id, MfaSecret: secret, MfaEnabled: secret != "", MfaFp: fp,
 	}))
 	return auth.TOTPFingerprint(secret)
 }
