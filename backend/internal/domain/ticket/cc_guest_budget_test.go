@@ -138,3 +138,64 @@ func TestGuestCopies_ARefusedAddSpendsNoAddressUnit(t *testing.T) {
 	require.Equal(t, 0, env.hourlySpentKey(t, "guest:"+addressDigestOf("second@guest.example")),
 		"the refused add did not spend the guest address's unit")
 }
+
+func TestGuestCopies_RefusedAttemptsDoNotSpendTheGuestDay(t *testing.T) {
+	env := newCCEnv(t)
+	env.limits.AddsPerHour = 100
+	env.limits.GuestAddsPerDay = 3
+	const spammer = "spammer@guest.example"
+	own := seedGuestTicket(t, env.h, spammer)
+
+	// Three attempts, each refused for copying the requester's own address:
+	// nothing commits, so none may spend the guest side's day.
+	for i := 0; i < 3; i++ {
+		_, err := guestAdd(env, own, "spam-client", spammer)
+		require.ErrorIs(t, err, ticket.ErrCCIsRequester, "attempt %d", i)
+	}
+
+	// An unrelated guest, from another client, still has the whole day.
+	other := seedGuestTicket(t, env.h, "bob@guest.example")
+	_, err := guestAdd(env, other, "other-client", "bob-copy@external.example")
+	require.NoError(t, err)
+}
+
+func TestGuestCopies_ClientDayShareIsSmallerThanTheGlobalDay(t *testing.T) {
+	env := newCCEnv(t)
+	env.limits.AddsPerHour = 100
+	env.limits.GuestAddsPerDay = 8 // one client's share is a quarter: 2
+
+	// One client, with its hourly allowance to spare, makes its share of
+	// committed copies and no more, whatever its guest tickets.
+	for i, email := range []string{"a@guest.example", "b@guest.example"} {
+		tk := seedGuestTicket(t, env.h, email)
+		_, err := guestAdd(env, tk, "greedy", uuid.NewString()[:8]+"@external.example")
+		require.NoError(t, err, "add %d", i)
+	}
+	third := seedGuestTicket(t, env.h, "c@guest.example")
+	_, err := guestAdd(env, third, "greedy", "third@external.example")
+	requireRateLimited(t, err)
+
+	// The rest of the global day is still there for another client.
+	other := seedGuestTicket(t, env.h, "d@guest.example")
+	_, err = guestAdd(env, other, "polite", "fourth@external.example")
+	require.NoError(t, err)
+}
+
+func TestGuestCopies_IPv6ClientIsCountedPerSixtyFourBits(t *testing.T) {
+	env := newCCEnv(t)
+	env.limits.AddsPerHour = 1
+	env.limits.GuestAddsPerDay = 100
+
+	// Two addresses in one /64 are one host's: the second is refused.
+	first := seedGuestTicket(t, env.h, "a@guest.example")
+	_, err := guestAdd(env, first, "2001:db8:0:1::1", "one@external.example")
+	require.NoError(t, err)
+	second := seedGuestTicket(t, env.h, "b@guest.example")
+	_, err = guestAdd(env, second, "2001:db8:0:1::2", "two@external.example")
+	requireRateLimited(t, err)
+
+	// Another /64 is another client.
+	third := seedGuestTicket(t, env.h, "c@guest.example")
+	_, err = guestAdd(env, third, "2001:db8:0:2::1", "three@external.example")
+	require.NoError(t, err)
+}

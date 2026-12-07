@@ -69,6 +69,7 @@ func TestCCLimits_DefaultsAndRanges(t *testing.T) {
 		{"max per ticket", admin.KeyTicketCCMaxPerTicket, (*admin.Service).TicketCCMaxPerTicket, 10, 26, 25},
 		{"adds per hour", admin.KeyTicketCCAddsPerHour, (*admin.Service).TicketCCAddsPerHour, 10, 51, 50},
 		{"new per address per day", admin.KeyTicketCCNewPerAddressPerDay, (*admin.Service).TicketCCNewPerAddressPerDay, 3, 21, 20},
+		{"guest adds per day", admin.KeyTicketCCGuestAddsPerDay, (*admin.Service).TicketCCGuestAddsPerDay, 100, 3, 1000},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

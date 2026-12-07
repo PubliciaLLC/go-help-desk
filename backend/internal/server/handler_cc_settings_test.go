@@ -62,6 +62,8 @@ func TestCCSettings_RefusesWrongTypesAndOutOfRange(t *testing.T) {
 		{"max per ticket above range", map[string]any{admin.KeyTicketCCMaxPerTicket: 26}},
 		{"adds per hour below range", map[string]any{admin.KeyTicketCCAddsPerHour: 0}},
 		{"new per address per day above range", map[string]any{admin.KeyTicketCCNewPerAddressPerDay: 21}},
+		{"guest adds per day below range", map[string]any{admin.KeyTicketCCGuestAddsPerDay: 3}},
+		{"guest adds per day above range", map[string]any{admin.KeyTicketCCGuestAddsPerDay: 1001}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -153,7 +153,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 			sessionKeys++
 		}
 	}
-	require.Equal(t, 48, sessionKeys)
+	require.Equal(t, 49, sessionKeys)
 
 	// The guest switches and ticket_scope_enforced stay session by ruling: the
 	// upload-safety keys above are step-up, these are not. The CC switches and
@@ -162,7 +162,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 		admin.KeyAttachmentMaxMB, admin.KeyTicketScopeEnforced,
 		admin.KeyGuestSubmissionEnabled, admin.KeyGuestAttachmentsEnabled,
 		admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled, admin.KeyTicketCCMaxPerTicket,
-		admin.KeyTicketCCAddsPerHour, admin.KeyTicketCCNewPerAddressPerDay,
+		admin.KeyTicketCCAddsPerHour, admin.KeyTicketCCNewPerAddressPerDay, admin.KeyTicketCCGuestAddsPerDay,
 	} {
 		p, _ := admin.Policy(k)
 		require.Equal(t, admin.WriterSession, p.Writer, k)

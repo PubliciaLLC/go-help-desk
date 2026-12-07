@@ -85,7 +85,7 @@ func TestOpenAPISpec_SettingsValuesDeclareTheCCSettings(t *testing.T) {
 		require.True(t, ok, "SettingsValues does not declare %q", k)
 		require.Equal(t, "boolean", p["type"], k)
 	}
-	for _, k := range []string{admin.KeyTicketCCMaxPerTicket, admin.KeyTicketCCAddsPerHour, admin.KeyTicketCCNewPerAddressPerDay} {
+	for _, k := range []string{admin.KeyTicketCCMaxPerTicket, admin.KeyTicketCCAddsPerHour, admin.KeyTicketCCNewPerAddressPerDay, admin.KeyTicketCCGuestAddsPerDay} {
 		p, ok := props[k].(map[string]any)
 		require.True(t, ok, "SettingsValues does not declare %q", k)
 		require.Equal(t, "integer", p["type"], k)
