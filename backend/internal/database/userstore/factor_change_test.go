@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/webauthnstore"
@@ -37,7 +38,7 @@ func (f *keyFixture) seedAccount(owner user.User, totp bool) string {
 	if !totp {
 		return ""
 	}
-	_, err := f.tx.ExecContext(f.ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = $2 WHERE id = $1`, owner.ID, oldSecret)
+	_, err := f.tx.ExecContext(f.ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = $2, mfa_fp = $3 WHERE id = $1`, owner.ID, oldSecret, auth.TOTPFingerprint(oldSecret))
 	require.NoError(f.t, err)
 	return auth.TOTPFingerprint(oldSecret)
 }
@@ -99,7 +100,9 @@ func (f *keyFixture) totpSecret(owner user.User) string {
 	f.t.Helper()
 	var s string
 	require.NoError(f.t, f.tx.QueryRowContext(f.ctx, `SELECT mfa_secret FROM users WHERE id = $1`, owner.ID).Scan(&s))
-	return s
+	plain, err := atrest.Reveal(testAtRestKey(), "users.mfa_secret/"+owner.ID.String(), s)
+	require.NoError(f.t, err)
+	return plain
 }
 
 // auditAfter is the after-state of the newest audit entry of action on owner.
@@ -513,7 +516,7 @@ func TestRemoveOwnPasskey_AppsBoxDisconnectsWithReason(t *testing.T) {
 func TestRemoveOwnPasskey_ConcurrentLastTwoPasskeysExactlyOneGoes(t *testing.T) {
 	r := newFactorRig(t)
 	ctx := context.Background()
-	_, err := r.db.SQL.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = 'CONCURRENT-SECRET' WHERE id = $1`, r.userID)
+	_, err := r.db.SQL.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = 'CONCURRENT-SECRET', mfa_fp = left(encode(sha256(convert_to('CONCURRENT-SECRET','UTF8')),'hex'),16) WHERE id = $1`, r.userID)
 	require.NoError(t, err)
 	for range 2 {
 		require.NoError(t, r.keys.Create(ctx, r.newPasskey()))

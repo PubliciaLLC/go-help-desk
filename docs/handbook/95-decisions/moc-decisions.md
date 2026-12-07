@@ -47,6 +47,7 @@ Every note below is listed in [[note-inventory]]. The candidate list that feeds 
 | ADR-0028 | Existing behaviour does not change; a security fix that must break it is recorded as a breaking change | Proposed | not recorded; decider not recorded | backend, compatibility |
 | ADR-0029 | The last-administrator guard counts administrators, not the ways they sign in | Proposed | 2026-09-26 (CLAUDE.md bullet, commit 2da52897; decider not recorded) | security, users, sign-in |
 | ADR-0030 | CIRCL's KnownMalicious field and hashlookup:trust are not read, and CIRCL never returns a detection | Proposed | 2026-09-24 (CLAUDE.md bullet, commit 6e05b818; decider not recorded) | security, reputation |
+| ADR-0031 | Stored secrets are sealed under SESSION_SECRET, and the server refuses to start with a key that cannot open them | Proposed | not recorded (first in source 8fddedfc; owner ruling quoted in DESIGN) | security, secrets |
 
 The date column says where each date comes from. A plain date is the day the decision first appears in source, not the day it was taken; the ADR body names the commit. A date marked DESIGN is a day that `docs/DESIGN.md` states for that decision: ADR-0022 (issue #468), ADR-0024 (the owner's goal and ruling) and ADR-0026 (the owner's access rule). ADR-0009's approval date is DESIGN's too. "Not recorded" means the ADR body gives no day: DESIGN states none, and the ADR does not name a first commit. For ADR-0023, DESIGN says only "Decided in #349". For two of these a first commit exists in git and the ADR body does not yet carry it: the per-channel outbox rows of ADR-0025 first appear in commit cbe98585 (2026-10-16, #510), and the "No breaking changes" rule of ADR-0028 first appears in `.claude/CLAUDE.md` in commit 1760c785 (2026-04-11). The table has no decided-by column. The decider is in each row's date cell: the cell names the owner where the ADR body cites an owner ruling, and says "decider not recorded" where it does not. The owner rulings are ADR-0009, ADR-0013 (the principle), ADR-0020, ADR-0021, ADR-0024 and ADR-0026 (the access rule). Each ADR body says who decided.
 
@@ -82,6 +83,7 @@ The date column says where each date comes from. A plain date is the day the dec
 - [[adr-0028-no-breaking-changes]]: Existing behaviour does not change; a security fix that must break it is recorded as a breaking change.
 - [[adr-0029-last-admin-credential-guard]]: The last-administrator guard counts administrators, not the ways they sign in.
 - [[adr-0030-circl-known-malicious-unread]]: CIRCL's KnownMalicious field and hashlookup:trust are not read, and CIRCL never returns a detection.
+- [[adr-0031-secrets-sealed-under-session-secret]]: Stored secrets are sealed under SESSION_SECRET, and the server refuses to start with a key that cannot open them.
 - `adr-candidates` (meta folder): decisions stated in docs/DESIGN.md that are not yet ADRs. Each row is a candidate, not a decision. Triage decides which become ADRs.
 
 ## How decisions are numbered

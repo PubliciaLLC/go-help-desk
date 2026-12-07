@@ -33,7 +33,7 @@ func TestAuthStore_CreateClientMakesItsServiceUser(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as, us := authstore.New(q), userstore.New(q)
+	as, us := authstore.New(q).WithKey(webhookAtRestKey()), userstore.New(q)
 
 	c := newClient("Nagios", "c-"+uuid.NewString())
 	require.NoError(t, as.CreateOAuthClient(ctx, c))
@@ -61,7 +61,7 @@ func TestAuthStore_GetWithUserSaysWhenTheClientIsNotThere(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 
-	_, _, err := authstore.New(q).GetWithUser(context.Background(), "no-such-"+uuid.NewString())
+	_, _, err := authstore.New(q).WithKey(webhookAtRestKey()).GetWithUser(context.Background(), "no-such-"+uuid.NewString())
 
 	require.ErrorIs(t, err, auth.ErrNotFound)
 }
@@ -75,7 +75,7 @@ func TestAuthStore_CreateClientIsAtomic(t *testing.T) {
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as, us := authstore.New(q), userstore.New(q)
+	as, us := authstore.New(q).WithKey(webhookAtRestKey()), userstore.New(q)
 
 	first := newClient("First", "dup-"+uuid.NewString())
 	require.NoError(t, as.CreateOAuthClient(ctx, first))
@@ -99,7 +99,7 @@ func TestAuthStore_DeleteClientSoftDeletesItsUser(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as, us := authstore.New(q), userstore.New(q)
+	as, us := authstore.New(q).WithKey(webhookAtRestKey()), userstore.New(q)
 
 	c := newClient("Nagios", "c-"+uuid.NewString())
 	require.NoError(t, as.CreateOAuthClient(ctx, c))
@@ -127,7 +127,7 @@ func TestAuthStore_ListClientGroups(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as, gs := authstore.New(q), groupstore.New(q)
+	as, gs := authstore.New(q).WithKey(webhookAtRestKey()), groupstore.New(q)
 
 	withGroups := newClient("With groups", "c-"+uuid.NewString())
 	without := newClient("Without", "c-"+uuid.NewString())
@@ -161,7 +161,7 @@ func TestAuthStore_ClientsWithoutGroupsSkipsDisabledUsers(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as, us := authstore.New(q), userstore.New(q)
+	as, us := authstore.New(q).WithKey(webhookAtRestKey()), userstore.New(q)
 
 	c := newClient("Switched off "+uuid.NewString(), "c-"+uuid.NewString())
 	require.NoError(t, as.CreateOAuthClient(ctx, c))

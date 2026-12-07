@@ -8,9 +8,16 @@ import (
 )
 
 // New opens a pgxpool connection to the given database URL, pings it, and
-// returns the pool. The caller is responsible for calling pool.Close().
-func New(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, databaseURL)
+// returns the pool. appName is sent as application_name, so the connection shows
+// in pg_stat_activity under the process that holds it. The caller is responsible
+// for calling pool.Close().
+func New(ctx context.Context, databaseURL, appName string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parsing database url: %w", err)
+	}
+	cfg.ConnConfig.RuntimeParams["application_name"] = appName
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opening database pool: %w", err)
 	}

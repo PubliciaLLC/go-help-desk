@@ -241,7 +241,7 @@ func (h *harness) makeSSOOnly(t *testing.T, id uuid.UUID, sub string) {
 
 func (h *harness) giveTOTP(t *testing.T, id uuid.UUID) {
 	t.Helper()
-	_, err := h.tx.Exec(`UPDATE users SET mfa_enabled = true, mfa_secret = 'JBSWY3DPEHPK3PXP' WHERE id = $1`, id)
+	_, err := h.tx.Exec(`UPDATE users SET mfa_enabled = true, mfa_secret = 'JBSWY3DPEHPK3PXP', mfa_fp = left(encode(sha256(convert_to('JBSWY3DPEHPK3PXP','UTF8')),'hex'),16) WHERE id = $1`, id)
 	require.NoError(t, err)
 }
 

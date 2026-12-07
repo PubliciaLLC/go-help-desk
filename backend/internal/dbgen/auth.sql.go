@@ -271,6 +271,20 @@ func (q *Queries) DeleteWebhookConfig(ctx context.Context, id uuid.UUID) (int64,
 	return result.RowsAffected()
 }
 
+const disableUnreadableWebhook = `-- name: DisableUnreadableWebhook :execrows
+UPDATE webhook_configs SET secret = '', enabled = false WHERE id = $1 AND secret <> ''
+`
+
+// Adoption, for a hook whose signing secret cannot be opened. The secret is
+// cleared and the hook disabled, so it is never sent unsigned.
+func (q *Queries) DisableUnreadableWebhook(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, disableUnreadableWebhook, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getAPIKeyByHash = `-- name: GetAPIKeyByHash :one
 SELECT id, name, hashed_token, user_id, scopes, last_used_at, expires_at, created_at, created_by FROM api_keys WHERE hashed_token = $1
 `
@@ -329,7 +343,7 @@ func (q *Queries) GetOAuthClientNameByUser(ctx context.Context, userID uuid.UUID
 }
 
 const getOAuthClientWithUser = `-- name: GetOAuthClientWithUser :one
-SELECT oauth_clients.id, oauth_clients.client_id, oauth_clients.hashed_secret, oauth_clients.name, oauth_clients.scopes, oauth_clients.created_at, oauth_clients.user_id, oauth_clients.last_used_at, users.id, users.email, users.display_name, users.role, users.password_hash, users.mfa_secret, users.mfa_enabled, users.saml_subject, users.created_at, users.updated_at, users.deleted_at, users.disabled, users.oidc_subject, users.mfa_failed_attempts, users.mfa_locked_until, users.service_account, users.email_notify_assigned, users.email_notify_activity, users.email_notify_group, users.must_change_password, users.email_notify_sla, users.theme, users.session_epoch, users.totp_last_step
+SELECT oauth_clients.id, oauth_clients.client_id, oauth_clients.hashed_secret, oauth_clients.name, oauth_clients.scopes, oauth_clients.created_at, oauth_clients.user_id, oauth_clients.last_used_at, users.id, users.email, users.display_name, users.role, users.password_hash, users.mfa_secret, users.mfa_enabled, users.saml_subject, users.created_at, users.updated_at, users.deleted_at, users.disabled, users.oidc_subject, users.mfa_failed_attempts, users.mfa_locked_until, users.service_account, users.email_notify_assigned, users.email_notify_activity, users.email_notify_group, users.must_change_password, users.email_notify_sla, users.theme, users.session_epoch, users.totp_last_step, users.mfa_fp
 FROM oauth_clients
 JOIN users ON users.id = oauth_clients.user_id
 WHERE oauth_clients.client_id = $1
@@ -380,6 +394,7 @@ func (q *Queries) GetOAuthClientWithUser(ctx context.Context, clientID string) (
 		&i.User.Theme,
 		&i.User.SessionEpoch,
 		&i.User.TotpLastStep,
+		&i.User.MfaFp,
 	)
 	return i, err
 }
@@ -432,6 +447,41 @@ func (q *Queries) GetWebhookConfigForUpdate(ctx context.Context, id uuid.UUID) (
 		&i.ApiKeyID,
 	)
 	return i, err
+}
+
+const getWebhookSecretsForUpdate = `-- name: GetWebhookSecretsForUpdate :many
+SELECT id, secret FROM webhook_configs WHERE secret <> '' ORDER BY id FOR UPDATE
+`
+
+type GetWebhookSecretsForUpdateRow struct {
+	ID     uuid.UUID `json:"id"`
+	Secret string    `json:"secret"`
+}
+
+// The start-time seal (atreststore) reads the stored webhook secrets under a row
+// lock, so no write lands between the read and the sealed value. A hook with no
+// secret has nothing to seal and is left out.
+func (q *Queries) GetWebhookSecretsForUpdate(ctx context.Context) ([]GetWebhookSecretsForUpdateRow, error) {
+	rows, err := q.db.QueryContext(ctx, getWebhookSecretsForUpdate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetWebhookSecretsForUpdateRow
+	for rows.Next() {
+		var i GetWebhookSecretsForUpdateRow
+		if err := rows.Scan(&i.ID, &i.Secret); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAPIKeysByUser = `-- name: ListAPIKeysByUser :many
@@ -830,6 +880,25 @@ type SetOAuthClientSecretParams struct {
 // (GetOAuthClientForUpdate), so the entry it writes describes this write.
 func (q *Queries) SetOAuthClientSecret(ctx context.Context, arg SetOAuthClientSecretParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setOAuthClientSecret, arg.ID, arg.HashedSecret)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setWebhookSecret = `-- name: SetWebhookSecret :execrows
+UPDATE webhook_configs SET secret = $2 WHERE id = $1
+`
+
+type SetWebhookSecretParams struct {
+	ID     uuid.UUID `json:"id"`
+	Secret string    `json:"secret"`
+}
+
+// Stores the sealed secret of one hook. Only atreststore writes it, under the
+// hook's row lock.
+func (q *Queries) SetWebhookSecret(ctx context.Context, arg SetWebhookSecretParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setWebhookSecret, arg.ID, arg.Secret)
 	if err != nil {
 		return 0, err
 	}

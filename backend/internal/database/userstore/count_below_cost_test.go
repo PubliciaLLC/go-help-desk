@@ -21,7 +21,7 @@ func TestCountBelowCost(t *testing.T) {
 	t.Cleanup(closeDB)
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	t.Cleanup(rollback)
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 	now := time.Now().UTC()
 

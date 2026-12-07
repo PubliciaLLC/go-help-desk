@@ -7689,7 +7689,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret, mcp_connections_need_https, trusted_proxies_unset]
+                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret, mcp_connections_need_https, trusted_proxies_unset, secrets_at_rest]
                 properties:
                   mcp_connections_need_https:
                     type: boolean
@@ -7704,6 +7704,31 @@ paths:
                       TRUSTED_PROXIES is empty and BASE_URL is not a loopback host: the shape of a reverse
                       proxy the server was not told about, so every OAuth limit and pending-request cap
                       counts the proxy and not the visitor. A per-process flag that stays set until restart.
+                  secrets_at_rest:
+                    type: object
+                    required: [key_id, plaintext, unreadable, unreadable_totp_accounts]
+                    description: |
+                      What this process's start found about the stored secrets (settings, webhook
+                      signing secrets and TOTP secrets sealed under SESSION_SECRET). Per process: each
+                      replica reports the state it started with. Names and counts only, never a value or
+                      ciphertext. Unreadable values read as unset (a webhook is paused) until an
+                      administrator sets them again or SESSION_SECRET is restored.
+                    properties:
+                      key_id:
+                        type: string
+                        description: The key this process started under (16 lower-case hex characters). Empty when the start check did not run.
+                      plaintext:
+                        type: integer
+                        minimum: 0
+                        description: How many stored secrets were found in clear at the start and sealed then.
+                      unreadable:
+                        type: array
+                        description: Locations of stored secrets that do not open under this SESSION_SECRET, for example settings/oidc_client_secret or webhook_configs.secret/<id>. Always an array.
+                        items: {type: string}
+                      unreadable_totp_accounts:
+                        type: integer
+                        minimum: 0
+                        description: How many entries of unreadable are TOTP secrets (users.mfa_secret/<id>).
                   oauth_clients_without_groups:
                     type: array
                     items: {type: string}
@@ -12066,6 +12091,17 @@ paths:
           description: >-
             not_found, for an id that names no webhook. The id is looked up before the
             body is read, so this holds whatever the body contains.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            webhook_secret_unreadable. The stored signing secret of this hook cannot be
+            read (it was sealed under another SESSION_SECRET, or its row was damaged), so the
+            hook is paused. An edit that does not send a secret is refused, and nothing is
+            written. Send secret (a new one, or an empty string to send unsigned) to replace
+            it and lift the pause.
           content:
             application/json:
               schema:

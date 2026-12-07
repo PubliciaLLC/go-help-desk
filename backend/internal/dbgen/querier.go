@@ -18,7 +18,9 @@ type Querier interface {
 	// clears the attempt count (NIST SP 800-63B, as ClearMFAFailures), in one
 	// statement, and only while (a) the account still holds the secret the code
 	// was checked against, enabled, and (b) the step is after the last accepted
-	// one. Zero rows: the code was used already, or an MFA reset or rotation
+	// one. The secret is matched by its fingerprint, mfa_fp: the stored secret is
+	// sealed (AES-GCM, a fresh nonce each time), so it cannot be compared with the
+	// plaintext the code was checked against. Zero rows: the code was used already, or an MFA reset or rotation
 	// landed after the row was read. Two requests with one code both claim an
 	// attempt, both validate, and both reach this UPDATE: the second waits on the
 	// first's row lock and, under READ COMMITTED, re-evaluates this WHERE against
@@ -187,6 +189,10 @@ type Querier interface {
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
 	// prior failed attempts once the user authenticates successfully.
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
+	// Adoption, for an account whose TOTP secret cannot be opened. The secret and its
+	// fingerprint go together (users_mfa_fp_matches keeps them matched). The epoch
+	// bump refuses the account's sessions from now on, as the other factor clears do.
+	ClearUnreadableMFA(ctx context.Context, id uuid.UUID) (int64, error)
 	ClientFirstSeen(ctx context.Context, clientID uuid.UUID) (bool, error)
 	// Every key the account holds, expired ones included: what the cap counts.
 	CountAPIKeysByUser(ctx context.Context, userID uuid.UUID) (int64, error)
@@ -491,6 +497,7 @@ type Querier interface {
 	DeletePendingRegistration(ctx context.Context, id uuid.UUID) error
 	DeletePlugin(ctx context.Context, id string) error
 	DeleteSLAPolicy(ctx context.Context, id uuid.UUID) (int64, error)
+	DeleteSecretKeyCheck(ctx context.Context) error
 	// Reports how many rows went: a re-mint that finds its own row already gone
 	// (ended while the request was in flight) must refuse rather than mint.
 	DeleteSession(ctx context.Context, id string) (int64, error)
@@ -527,6 +534,9 @@ type Querier interface {
 	DeleteWebAuthnCredential(ctx context.Context, arg DeleteWebAuthnCredentialParams) (uuid.UUID, error)
 	DeleteWebhookConfig(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteWebhookDeliveries(ctx context.Context, webhookID uuid.UUID) error
+	// Adoption, for a hook whose signing secret cannot be opened. The secret is
+	// cleared and the hook disabled, so it is never sent unsigned.
+	DisableUnreadableWebhook(ctx context.Context, id uuid.UUID) (int64, error)
 	DisableUser(ctx context.Context, id uuid.UUID) error
 	// Disables a user, refusing if that would leave the instance with no active
 	// administrator. Returns the id and how many keys went when it applied,
@@ -747,6 +757,10 @@ type Querier interface {
 	// and everywhere for a node that does not exist. Read with ListAssignmentsForFieldDef
 	// to find an attachment of the same field above or below a new one.
 	GetScopeChain(ctx context.Context, arg GetScopeChainParams) (GetScopeChainRow, error)
+	GetSecretKeyCheck(ctx context.Context) (GetSecretKeyCheckRow, error)
+	// The start-time seal (atreststore) reads the stored secret settings under a
+	// row lock, so no write lands between the read and the sealed value.
+	GetSecretSettingsForUpdate(ctx context.Context, keys []string) ([]Setting, error)
 	// Only for go-help-desk unlock (#497), which must say WHY it refuses a service
 	// account rather than report "no such account" (GetUserByEmail below hides
 	// them on purpose). Returns the display name, which is the OAuth client's.
@@ -882,6 +896,8 @@ type Querier interface {
 	GetUserByIDAdmin(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserByOIDCSubject(ctx context.Context, oidcSubject string) (User, error)
 	GetUserBySAMLSubject(ctx context.Context, samlSubject string) (User, error)
+	// Every stored TOTP secret, under a row lock, for the start-time seal.
+	GetUserMFASecretsForUpdate(ctx context.Context) ([]GetUserMFASecretsForUpdateRow, error)
 	GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]User, error)
 	// The assertion arrives carrying a credential id and nothing else, so this is
 	// the lookup sign-in depends on. The unique index on credential_id serves it.
@@ -891,6 +907,10 @@ type Querier interface {
 	// "before". FOR UPDATE so two edits cannot both claim the same before.
 	GetWebhookConfigForUpdate(ctx context.Context, id uuid.UUID) (WebhookConfig, error)
 	GetWebhookDeliveryEvent(ctx context.Context, arg GetWebhookDeliveryEventParams) (json.RawMessage, error)
+	// The start-time seal (atreststore) reads the stored webhook secrets under a row
+	// lock, so no write lands between the read and the sealed value. A hook with no
+	// secret has nothing to seal and is left out.
+	GetWebhookSecretsForUpdate(ctx context.Context) ([]GetWebhookSecretsForUpdateRow, error)
 	GrantByTokenAndClient(ctx context.Context, arg GrantByTokenAndClientParams) (uuid.UUID, error)
 	// Pending and error requests alike. 0 rows (the rate_limited page): this
 	// origin holds max_per_origin_client live unapproved requests for this client,
@@ -914,6 +934,7 @@ type Querier interface {
 	// (#670) are carried like the breach stamps, so a crossing already announced is
 	// not announced again.
 	InsertSLARecord(ctx context.Context, arg InsertSLARecordParams) error
+	InsertSecretKeyCheck(ctx context.Context, arg InsertSecretKeyCheckParams) error
 	// The token lives ttl_seconds, or until its connection ends if that is sooner.
 	// Returns the seconds it has left, the token response's expires_in.
 	InsertToken(ctx context.Context, arg InsertTokenParams) (int32, error)
@@ -1467,6 +1488,7 @@ type Querier interface {
 	// hashing wins, and zero rows means exactly that. updated_at is left alone;
 	// the account did not change.
 	RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) (int64, error)
+	RekeySecretKeyCheck(ctx context.Context, arg RekeySecretKeyCheckParams) error
 	// Frees an address held by a deleted account, so a new account can have it:
 	// the old row's address becomes 'deleted-<id>@invalid' (a reserved top-level
 	// domain: it cannot receive mail) and its SAML and OIDC subjects are cleared.
@@ -1573,6 +1595,9 @@ type Querier interface {
 	// whose delivery has finally failed, so it does not sit for the 30 days failed
 	// rows are kept (#448).
 	RewriteNotificationEvent(ctx context.Context, arg RewriteNotificationEventParams) error
+	// The canary under the new key, and the time of the rotation. Only a rotation
+	// sets rotated_at; an adoption rekeys with RekeySecretKeyCheck.
+	RotateSecretKeyCheck(ctx context.Context, arg RotateSecretKeyCheckParams) error
 	SearchActiveTags(ctx context.Context, name string) ([]Tag, error)
 	// The admin-wide audit view (#129), administrators only. Every filter is
 	// optional; see audit.Filter.
@@ -1706,11 +1731,15 @@ type Querier interface {
 	// from an earlier read, and must not be the way a choice made a moment ago is
 	// put back. updated_at is left alone; the account itself did not change.
 	SetUserEmailPreferences(ctx context.Context, arg SetUserEmailPreferencesParams) error
-	// Writes only the TOTP secret, whether it is enabled, and the step the code
-	// that confirmed it matched (S-21). Same reason: the enrolment confirmation
-	// read the whole row, checked a code, and wrote every column back over
-	// whatever had happened in between.
+	// Writes only the TOTP secret, its fingerprint, whether it is enabled, and the
+	// step the code that confirmed it matched (S-21). Same reason: the enrolment
+	// confirmation read the whole row, checked a code, and wrote every column back
+	// over whatever had happened in between.
 	SetUserMFA(ctx context.Context, arg SetUserMFAParams) error
+	// Replaces only the stored secret, with the sealed value of the same plaintext.
+	// The start-time seal (atreststore) uses it: it must not touch the fingerprint,
+	// which was taken over the plaintext, nor the account's timestamps.
+	SetUserMFASecret(ctx context.Context, arg SetUserMFASecretParams) (int64, error)
 	// Writes only the password hash.
 	//
 	// SetPassword used to read the whole row, spend 45 to 66 milliseconds on
@@ -1774,6 +1803,9 @@ type Querier interface {
 	// Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
 	// row from an earlier read. updated_at is left alone; the account did not change.
 	SetUserTheme(ctx context.Context, arg SetUserThemeParams) (int64, error)
+	// Stores the sealed secret of one hook. Only atreststore writes it, under the
+	// hook's row lock.
+	SetWebhookSecret(ctx context.Context, arg SetWebhookSecretParams) (int64, error)
 	// A tag that is already deleted keeps its original deleted_at but still counts
 	// as found, so only an unknown id reports zero rows.
 	SoftDeleteTag(ctx context.Context, id uuid.UUID) (int64, error)

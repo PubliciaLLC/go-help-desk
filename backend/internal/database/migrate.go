@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"strings"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -55,7 +56,13 @@ func Migrate(ctx context.Context, databaseURL string) error {
 // MigrateReport is Migrate, and also reports the schema version it started at
 // and the one it ended on. Domain-free code does not log; the caller does.
 func MigrateReport(ctx context.Context, databaseURL string) (Migration, error) {
-	src, err := iofs.New(migrationsFS, "migrations")
+	return migrateReport(ctx, MigrationFiles(), databaseURL)
+}
+
+// migrateReport runs the up migrations found in files, which is the embedded set
+// for the server and a shorter one in tests.
+func migrateReport(ctx context.Context, files fs.FS, databaseURL string) (Migration, error) {
+	src, err := iofs.New(files, ".")
 	if err != nil {
 		return Migration{}, fmt.Errorf("loading migration source: %w", err)
 	}
@@ -68,6 +75,17 @@ func MigrateReport(ctx context.Context, databaseURL string) (Migration, error) {
 	from, err := schemaVersion(m)
 	if err != nil {
 		return Migration{}, err
+	}
+	// A build older than the schema must not start on it. golang-migrate
+	// already refuses one: with no file for the database's version, Up returns
+	// an error (it is not ErrNoChange). This check runs first, so the refusal
+	// names both versions and touches nothing.
+	latest, err := latestVersion(files)
+	if err != nil {
+		return Migration{}, err
+	}
+	if from > latest {
+		return Migration{}, fmt.Errorf("database is at schema %d, newer than the %d this build knows: refusing to start on a schema from a newer release", from, latest)
 	}
 	upErr := m.Up()
 	noChange := errors.Is(upErr, migrate.ErrNoChange)
@@ -99,6 +117,25 @@ func schemaVersion(m *migrate.Migrate) (uint, error) {
 		return 0, fmt.Errorf("reading schema version: %w", err)
 	}
 	return v, nil
+}
+
+// latestVersion is the highest up migration in files.
+func latestVersion(files fs.FS) (uint, error) {
+	names, err := fs.Glob(files, "*.up.sql")
+	if err != nil {
+		return 0, fmt.Errorf("listing migrations: %w", err)
+	}
+	var latest uint
+	for _, n := range names {
+		v, err := strconv.ParseUint(strings.SplitN(n, "_", 2)[0], 10, 32)
+		if err != nil {
+			return 0, fmt.Errorf("migration %s: %w", n, err)
+		}
+		if uint(v) > latest {
+			latest = uint(v)
+		}
+	}
+	return latest, nil
 }
 
 // MigrationFiles returns the embedded migration files, rooted at the

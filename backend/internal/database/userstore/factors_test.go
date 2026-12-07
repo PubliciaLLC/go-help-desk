@@ -75,7 +75,7 @@ func TestClearFactors(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	q := dbgen.New(db.SQL)
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	passkeys := webauthnstore.New(q)
 	ctx := context.Background()
 
