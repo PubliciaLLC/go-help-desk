@@ -40,11 +40,13 @@ func (s *Server) ccDeps() ticket.CCDeps {
 				MaxPerTicket:        s.adminSvc.TicketCCMaxPerTicket(ctx),
 				AddsPerHour:         s.adminSvc.TicketCCAddsPerHour(ctx),
 				NewPerAddressPerDay: s.adminSvc.TicketCCNewPerAddressPerDay(ctx),
+				GuestAddsPerDay:     ticket.CCGuestAddsPerDay,
 			}
 		},
-		Hourly: s.ccAddLimiter,
-		Daily:  s.ccTargetLimiter,
-		Staff:  s.ccStaffLimiter,
+		Hourly:   s.ccAddLimiter,
+		Daily:    s.ccTargetLimiter,
+		Staff:    s.ccStaffLimiter,
+		GuestDay: s.ccGuestLimiter,
 		LookupHolder: func(ctx context.Context, email string) (*user.User, error) {
 			u, err := s.users.GetByEmail(ctx, email)
 			if errors.Is(err, user.ErrNotFound) || errors.Is(err, userstore.ErrNotFound) {

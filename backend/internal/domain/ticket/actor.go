@@ -1,6 +1,8 @@
 package ticket
 
 import (
+	"strings"
+
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -94,6 +96,13 @@ func GuestActor(ccID uuid.UUID) Actor {
 	return a
 }
 
+// WithClientAddress is the actor with the request's client address recorded,
+// as the copy budgets count it. The address is kept only as its digest.
+func (a Actor) WithClientAddress(addr string) Actor {
+	a.ClientKey = addressDigest(addr)
+	return a
+}
+
 // isGuest reports whether the actor is a guest's own link: the requester role
 // with no account and no copy row.
 func (a Actor) isGuest() bool {
@@ -101,11 +110,16 @@ func (a Actor) isGuest() bool {
 }
 
 // budgetKey is the key the copy budgets count the actor's adds under: the
-// account, or for a guest the ticket the link reaches (a guest has no account to
-// count under, and one ticket's link must not spend another's budget).
+// account, or for a guest the guest address the ticket was filed under. A guest
+// files for free, so a key per ticket would be a fresh budget per ticket; the
+// address is the one thing a guest must hold to reach the ticket (its link is
+// mailed there only), and the client address is counted beside it.
 func (a Actor) budgetKey(t Ticket) string {
 	if a.UserID != nil {
 		return a.UserID.String()
+	}
+	if t.GuestEmail != nil && *t.GuestEmail != "" {
+		return "guest:" + addressDigest(strings.ToLower(strings.TrimSpace(*t.GuestEmail)))
 	}
 	return "guest:" + t.ID.String()
 }

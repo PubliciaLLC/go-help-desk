@@ -379,6 +379,7 @@ type Server struct {
 	ccAddLimiter    *ratelimit.Limiter
 	ccStaffLimiter  *ratelimit.Limiter
 	ccTargetLimiter *ratelimit.Limiter
+	ccGuestLimiter  *ratelimit.Limiter
 
 	// origin refuses requests from another origin on /api/ and /mcp, and
 	// remembers who it refused. A value of this server, not package state.
@@ -712,6 +713,7 @@ func New(
 	s.ccAddLimiter = ratelimit.New(s.rateStore, "cc-add", 1, time.Hour)
 	s.ccStaffLimiter = ratelimit.New(s.rateStore, "cc-add-staff", 1, time.Hour)
 	s.ccTargetLimiter = ratelimit.New(s.rateStore, "cc-target", 1, 24*time.Hour)
+	s.ccGuestLimiter = ratelimit.New(s.rateStore, "cc-add-guest", 1, 24*time.Hour)
 	if s.tickets != nil {
 		s.tickets.SetCCDeps(s.ccDeps())
 	}

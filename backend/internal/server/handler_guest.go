@@ -972,7 +972,8 @@ func (s *Server) handleGuestAddCC(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	if _, err := s.tickets.AddCCs(ctx, t.ID, body.Emails, false, ticket.GuestActor(uuid.Nil)); err != nil {
+	actor := ticket.GuestActor(uuid.Nil).WithClientAddress(authmw.ClientAddr(r))
+	if _, err := s.tickets.AddCCs(ctx, t.ID, body.Emails, false, actor); err != nil {
 		if ccAnswerErr(w, err) {
 			return
 		}

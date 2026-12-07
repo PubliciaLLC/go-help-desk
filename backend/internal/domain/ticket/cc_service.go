@@ -33,6 +33,11 @@ const (
 // Only the staff member's own adds spend it.
 const CCStaffAddsPerHour = 60
 
+// CCGuestAddsPerDay is the copy adds the whole guest side may make in a day, across
+// every guest address and client. It bounds what a free guest filing can mail
+// out, whatever the per-address and per-client budgets allow (WP-11b addendum 2).
+const CCGuestAddsPerDay = 100
+
 // Neutral refusals. An address the requester side may not copy gets the same
 // answer whatever the reason, so the answer does not reveal who else is copied.
 var (
@@ -87,6 +92,8 @@ type CCLimits struct {
 	MaxPerTicket        int
 	AddsPerHour         int
 	NewPerAddressPerDay int
+	// GuestAddsPerDay is the guest side's whole budget for a day (CCGuestAddsPerDay).
+	GuestAddsPerDay int
 }
 
 // CCDeps is what the copy writes read and spend. The server wires it once.
@@ -106,6 +113,9 @@ type CCDeps struct {
 	// Staff is the staff member's budget, keyed "cc-add-staff:<user id>",
 	// CCStaffAddsPerHour an hour.
 	Staff *ratelimit.Limiter
+	// GuestDay is the guest side's day budget, one key for all guests
+	// (CCLimits.GuestAddsPerDay a day).
+	GuestDay *ratelimit.Limiter
 	// LookupHolder finds the account holding an address, in any state, or nil
 	// when none does. A deleted holder counts as none (O2). Nil means none.
 	LookupHolder func(context.Context, string) (*user.User, error)
@@ -203,6 +213,43 @@ func takeCCUnit(ctx context.Context, l *ratelimit.Limiter, key string, limit int
 		return ratelimit.Taken{}, fmt.Errorf("counting a copy attempt: %w", err)
 	}
 	return t, nil
+}
+
+// ccUnit is one budget an attempt spends: its limiter, the key it counts under
+// and the limit it is held to.
+type ccUnit struct {
+	budget *ratelimit.Limiter
+	key    string
+	limit  int
+}
+
+// takeCCUnits spends the units an attempt needs, in order, before its lookup runs.
+// A unit refused stops the attempt, and the units this attempt already spent are
+// given back with it: a refused attempt is not charged, as one refused at its
+// first unit never was.
+func takeCCUnits(ctx context.Context, units []ccUnit) error {
+	type spentUnit struct {
+		ccUnit
+		taken ratelimit.Taken
+	}
+	var spent []spentUnit
+	for _, u := range units {
+		taken, err := takeCCUnit(ctx, u.budget, u.key, u.limit)
+		if err != nil {
+			return err
+		}
+		spent = append(spent, spentUnit{u, taken})
+		if taken.Allowed {
+			continue
+		}
+		for _, sp := range spent {
+			if err := refundCCUnit(ctx, sp.budget, sp.key, sp.taken); err != nil {
+				return err
+			}
+		}
+		return &CCRateLimited{RetryAfter: taken.RetryAfter}
+	}
+	return nil
 }
 
 // refundCCUnit gives back a unit the budget refused. Nothing else is ever
@@ -442,20 +489,20 @@ func (s *Service) writeCopies(ctx context.Context, st Store, au audit.Store, t T
 // side may not copy, and a budget refusal is CCRateLimited.
 func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string, rows []CCRecord, canReply bool,
 	actor Actor, staff bool, lim CCLimits) (ccPlan, error) {
-	budget, key, limit := s.cc.Hourly, actor.budgetKey(t), lim.AddsPerHour
+	units := []ccUnit{{s.cc.Hourly, actor.budgetKey(t), lim.AddsPerHour}}
 	if staff {
-		budget, key, limit = s.cc.Staff, actor.budgetKey(t), CCStaffAddsPerHour
+		units = []ccUnit{{s.cc.Staff, actor.budgetKey(t), CCStaffAddsPerHour}}
 	}
-	taken, err := takeCCUnit(ctx, budget, key, limit)
-	if err != nil {
-		return ccPlan{}, err
-	}
-	if !taken.Allowed {
-		// Refused before any lookup ran, so this attempt is not charged.
-		if err := refundCCUnit(ctx, budget, key, taken); err != nil {
-			return ccPlan{}, err
+	if actor.isGuest() {
+		// A guest is also counted under the client address, and under one global
+		// guest-side day, since the guest address is free to mint (WP-11b addendum 2).
+		if actor.ClientKey != "" {
+			units = append(units, ccUnit{s.cc.Hourly, "ip:" + actor.ClientKey, lim.AddsPerHour})
 		}
-		return ccPlan{}, &CCRateLimited{RetryAfter: taken.RetryAfter}
+		units = append(units, ccUnit{s.cc.GuestDay, "all", lim.GuestAddsPerDay})
+	}
+	if err := takeCCUnits(ctx, units); err != nil {
+		return ccPlan{}, err
 	}
 
 	holder, err := s.lookupHolder(ctx, email)
