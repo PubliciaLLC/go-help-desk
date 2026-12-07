@@ -187,7 +187,7 @@ func TestUserStore_SetSessionMFASealsBothBranches(t *testing.T) {
 			}
 			epoch := f.epochOf(owner)
 
-			adopted, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, tc.secret, epoch, tc.replace, caller, user.FactorChangeEnds{})
+			adopted, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, tc.secret, 0, epoch, tc.replace, caller, user.FactorChangeEnds{})
 			require.NoError(t, err)
 			require.True(t, adopted)
 

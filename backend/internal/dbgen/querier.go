@@ -18,7 +18,9 @@ type Querier interface {
 	// clears the attempt count (NIST SP 800-63B, as ClearMFAFailures), in one
 	// statement, and only while (a) the account still holds the secret the code
 	// was checked against, enabled, and (b) the step is after the last accepted
-	// one. Zero rows: the code was used already, or an MFA reset or rotation
+	// one. The secret is matched by its fingerprint, mfa_fp: the stored secret is
+	// sealed (AES-GCM, a fresh nonce each time), so it cannot be compared with the
+	// plaintext the code was checked against. Zero rows: the code was used already, or an MFA reset or rotation
 	// landed after the row was read. Two requests with one code both claim an
 	// attempt, both validate, and both reach this UPDATE: the second waits on the
 	// first's row lock and, under READ COMMITTED, re-evaluates this WHERE against

@@ -17,6 +17,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 
@@ -338,9 +339,10 @@ func (s *Store) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
 // AcceptTOTPStep records step as the account's last accepted TOTP step and
 // clears the attempt count, in one statement (S-21). It reports whether it
 // did: false when the step is not after the last one, or the secret is no
-// longer the account's.
+// longer the account's (compared by fingerprint, since the stored value is
+// sealed).
 func (s *Store) AcceptTOTPStep(ctx context.Context, id uuid.UUID, secret string, step int64) (bool, error) {
-	n, err := s.q.AcceptTOTPStep(ctx, dbgen.AcceptTOTPStepParams{ID: id, Secret: secret, Step: step})
+	n, err := s.q.AcceptTOTPStep(ctx, dbgen.AcceptTOTPStepParams{ID: id, Fp: auth.TOTPFingerprint(secret), Step: step})
 	if err != nil {
 		return false, fmt.Errorf("accepting TOTP step: %w", err)
 	}

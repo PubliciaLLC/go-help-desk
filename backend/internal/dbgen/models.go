@@ -469,8 +469,8 @@ type User struct {
 	EmailNotifySla      bool          `json:"email_notify_sla"`
 	Theme               string        `json:"theme"`
 	SessionEpoch        int64         `json:"session_epoch"`
-	MfaFp               string        `json:"mfa_fp"`
 	TotpLastStep        sql.NullInt64 `json:"totp_last_step"`
+	MfaFp               string        `json:"mfa_fp"`
 }
 
 type WebauthnCredential struct {

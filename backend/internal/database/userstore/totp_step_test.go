@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
@@ -34,7 +36,7 @@ func TestAcceptTOTPStep_OnlyOneOfTwoConcurrentAcceptsWins(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	const secret = "CONCURRENTSECRET"
 	const step = int64(1_900_000_000 / 30)
 
@@ -161,4 +163,34 @@ func TestSetSessionMFA_RecordsTheConfirmedStep(t *testing.T) {
 		require.True(t, adopted)
 		require.Equal(t, sql.NullInt64{Int64: 200, Valid: true}, lastStepOf(t, f, owner.ID))
 	})
+}
+
+// A sealed secret is compared by its fingerprint, not by the stored value: the
+// column holds ciphertext, and the service checks a code against the plaintext
+// that GetByID reveals. A code proved with the sealed secret is accepted once,
+// and its replay is refused.
+func TestVerifyMFACodeSecret_SealedSecretAcceptsOnceAndRefusesReplay(t *testing.T) {
+	f := newKeyFixture(t)
+	owner := f.person(user.RoleStaff)
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "go-help-desk", AccountName: "sealed@test.local"})
+	require.NoError(t, err)
+	secret := key.Secret()
+	require.NoError(t, f.store.SetMFA(f.ctx, owner.ID, secret, true))
+
+	var stored string
+	require.NoError(t, f.tx.QueryRowContext(f.ctx, `SELECT mfa_secret FROM users WHERE id = $1`, owner.ID).Scan(&stored))
+	require.NotEqual(t, secret, stored, "the column holds the sealed value, not the secret")
+
+	got, err := f.store.GetByID(f.ctx, owner.ID)
+	require.NoError(t, err)
+	require.Equal(t, secret, got.MFASecret, "the store reveals the plaintext the code is checked against")
+
+	code, err := totp.GenerateCode(secret, time.Now())
+	require.NoError(t, err)
+	revealed, err := f.svc.VerifyMFACodeSecret(f.ctx, owner.ID, code)
+	require.NoError(t, err, "the first use of a code proved with a sealed secret is accepted")
+	require.Equal(t, secret, revealed)
+
+	_, err = f.svc.VerifyMFACodeSecret(f.ctx, owner.ID, code)
+	require.ErrorIs(t, err, user.ErrMFACodeUsed, "the replay of the same code is refused")
 }
