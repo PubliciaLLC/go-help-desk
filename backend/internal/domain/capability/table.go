@@ -221,6 +221,7 @@ func buildTable() map[Cap][6]Rule {
 		AdminSettingsRead: row("", adminConsole, no, no, no, no, no, y),
 		AdminSettingsWrite: row("", "no key writes settings (C-04): a session, with step-up for the settings that need it",
 			no, no, no, no, no, sess),
+		AdminSSORead:           row("", "the SAML and OIDC configuration is read in a session only, like its writes: a key holding settings:read is refused", no, no, no, no, no, sess),
 		AdminSSOWrite:          row("", "SAML and OIDC are configured by a session behind step-up", no, no, no, no, no, sess),
 		AdminWebhooksRead:      row("", adminConsole, no, no, no, no, no, y),
 		AdminWebhooksCreate:    row("", "a new webhook URL is approved by a person behind step-up", no, no, no, no, no, sess),

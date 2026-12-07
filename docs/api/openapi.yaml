@@ -213,17 +213,17 @@ paths:
       operationId: getOIDCConfig
       summary: Read the OIDC sign-in configuration.
       description: >-
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Returns the saved OIDC settings. The client secret is never returned:
         client_secret is always the empty string. configured reports only whether
         an issuer URL, client ID and client secret are stored, not whether OIDC is
-        enabled or the identity provider answered. Requires the settings:read
-        scope for an API key.
+        enabled or the identity provider answered. Read in a signed-in session
+        only, like its writes: an API key is refused with 403 session_required, and an
+        OAuth client with 403 forbidden.
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleGetOIDCConfig
       security:
         - sessionCookie: []
-        - apiKey: ['settings:read']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       responses:
@@ -363,17 +363,16 @@ paths:
       operationId: getSAMLConfig
       summary: Read the SAML sign-in configuration.
       description: >-
-        Administrators only (second factor required).
+        Administrators only, in a signed-in session (second factor required).
         Returns the saved SAML settings, including pasted metadata XML, and the
         URL of this server's service provider metadata, which is what the
         administrator gives the identity provider. The private key is never
-        returned. Requires the settings:read
-        scope for an API key.
+        returned. Read in a signed-in session only, like its writes: an API key is
+        refused with 403 session_required and an OAuth client with 403 forbidden.
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleGetSAMLConfig
       security:
         - sessionCookie: []
-        - apiKey: ['settings:read']
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       responses:
@@ -8066,9 +8065,13 @@ paths:
         scanner address is set (see getSecurityWarnings). The seven write-only
         secrets are never returned.
         In their place the response carries a boolean <name>_set for each one,
-        saying whether a non-blank value is stored. Those seven flags are always
-        present, false when the secret is unset. Other unset settings are absent
-        from the response.
+        saying whether a non-blank value is stored. For a session, those seven flags
+        are always present, false when the secret is unset. A machine credential (an
+        API key or OAuth client) is not shown the SSO configuration: the saml_* and
+        oidc_* settings, and their secret flags saml_key_pem_set and
+        oidc_client_secret_set, are left out, so it always gets the other five flags
+        and no SSO flag. Other unset settings are absent from the response. A session
+        is shown them.
       tags: ['Admin: Settings']
       x-ghd-handler: handleGetSettings
       security:
@@ -8086,8 +8089,6 @@ paths:
                   - $ref: '#/components/schemas/SettingsValues'
                   - type: object
                     required:
-                      - oidc_client_secret_set
-                      - saml_key_pem_set
                       - attachment_vt_api_key_set
                       - attachment_reputation_api_key_set
                       - attachment_reputation_virustotal_key_set
@@ -8096,10 +8097,10 @@ paths:
                     properties:
                       oidc_client_secret_set:
                         type: boolean
-                        description: Whether oidc_client_secret holds a non-blank value.
+                        description: Whether oidc_client_secret holds a non-blank value. Absent for an API key or OAuth client.
                       saml_key_pem_set:
                         type: boolean
-                        description: Whether saml_key_pem holds a non-blank value.
+                        description: Whether saml_key_pem holds a non-blank value. Absent for an API key or OAuth client.
                       attachment_vt_api_key_set:
                         type: boolean
                         description: Deprecated. Whether attachment_vt_api_key holds a non-blank value.
@@ -8126,7 +8127,7 @@ paths:
         Administrators only, in a signed-in session (second factor required). An API key
         or OAuth client is refused with 403 session_required whatever the body holds, an
         unknown key included, before the body is read: no setting is machine-writable
-        (reading them with settings:read is unchanged).
+        (reading them with settings:read is unchanged, less the SSO rows; see getSettings).
         Asks for a fresh proof of identity (x-ghd-step-up: conditional) when the body names any
         of the step-up settings below: 403 reauth_required, after the unknown and read-only
         names have been refused and before any value is judged or written. A body that names

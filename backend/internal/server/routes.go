@@ -385,15 +385,17 @@ func (s *Server) adminRouter() *chi.Mux {
 	// credential.
 	r.Route("/saml", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceSettings))
-		r.Get("/", s.handleGetSAMLConfig)
-		// Writes only: reading the configuration is ordinary automation, and
-		// the handler already blanks the secrets. Changing it is the takeover.
+		// Reads and writes are both session only. The read is refused to a key
+		// too: the handler blanks the secrets, but the identity provider's
+		// address and metadata are a map of the sign-in an attacker would want.
+		// Changing it is the takeover.
+		r.With(authmw.DenyMachineCredentials).Get("/", s.handleGetSAMLConfig)
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Put("/", s.handleSaveSAMLConfig)
 	})
 
 	r.Route("/oidc", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceSettings))
-		r.Get("/", s.handleGetOIDCConfig)
+		r.With(authmw.DenyMachineCredentials).Get("/", s.handleGetOIDCConfig)
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Put("/", s.handleSaveOIDCConfig)
 	})
 

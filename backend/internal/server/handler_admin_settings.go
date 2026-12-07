@@ -190,6 +190,16 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	// The flag says whether a non-empty value is stored and nothing else. It
 	// cannot be used to confirm a guess at the value, which is what echoing
 	// the secret itself would allow.
+	//
+	// A machine credential is not shown the session-only rows (the SSO
+	// configuration), flags included: the dump is the same page's read, and
+	// that page is a session's.
+	a := authmw.GetActor(r)
+	machine := a != nil && a.Machine
+	hidden := func(k string) bool {
+		p, _ := admin.Policy(k)
+		return machine && p.SessionRead
+	}
 	secrets := admin.SecretKeys()
 	out := make(map[string]json.RawMessage, len(all)+len(secrets))
 
@@ -199,11 +209,13 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	// the UI back where it started, unable to tell "not configured" from
 	// "the server did not say".
 	for _, k := range secrets {
-		out[k+"_set"] = json.RawMessage("false")
+		if !hidden(k) {
+			out[k+"_set"] = json.RawMessage("false")
+		}
 	}
 	for k, v := range all {
 		p, ok := admin.Policy(k)
-		if !ok {
+		if !ok || hidden(k) {
 			continue
 		}
 		switch p.Dump {

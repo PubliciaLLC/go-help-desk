@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -15,12 +16,14 @@ import (
 // can sign someone in right now". A saved address that never answered used to
 // look the same as a working one (#421).
 
+// getSSO reads the SSO configuration in an administrator's session: a key
+// is refused that read (TestMachineCredential_CannotSetLoginProvidersByAnyRoute).
 func getSSO(t *testing.T, h *harness, path string) map[string]any {
 	t.Helper()
-	resp := h.doAsAdmin(t, http.MethodGet, path, nil)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
+	res, body := signInAsAdmin(t, h).send(t, http.MethodGet, path, nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	var out map[string]any
-	decodeJSON(t, resp, &out)
+	require.NoError(t, json.Unmarshal(body, &out))
 	return out
 }
 

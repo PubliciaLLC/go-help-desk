@@ -1253,8 +1253,10 @@ func mcpTextFormat(args map[string]any) (ticket.TextFormat, error) {
 }
 
 // handleAddReply parses a ticket.ReplyRequest and calls the reply door with the
-// ticket the caller resolved. Who may reply, say it as an internal note, whom it
-// mails, the reopen of a Resolved ticket and the answer's shape are the door's.
+// ticket the caller resolved. Saying it as an internal note is asked of the
+// capability table before the lookup (a requester gets the same refusal for any
+// id). Who may reply, whom it mails, the reopen of a Resolved ticket and the
+// answer's shape are the door's.
 // There is no notify_customer argument: a reply over MCP is a public reply, which
 // mails the requester, or an internal note, which mails nobody.
 func (s *Server) handleAddReply(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -1262,11 +1264,20 @@ func (s *Server) handleAddReply(ctx context.Context, req mcpgo.CallToolRequest) 
 		return errResult(noActorMessage)
 	}
 	args := req.GetArguments()
-	format, err := mcpTextFormat(args)
+	internal, err := optionalBool(args, "internal")
 	if err != nil {
 		return errResult(err.Error())
 	}
-	internal, err := optionalBool(args, "internal")
+	v := viewerOf(ctx)
+	// An internal note is staff's, asked before the ticket is looked up, as
+	// assign_ticket and update_ticket_status ask theirs: the answer depends on the
+	// caller alone, so it names no ticket. The reply door asks again.
+	if internal {
+		if err := capability.Require(v, capability.TicketReplyInternal); err != nil {
+			return storeErr(ctx, "add reply", err)
+		}
+	}
+	format, err := mcpTextFormat(args)
 	if err != nil {
 		return errResult(err.Error())
 	}
@@ -1274,7 +1285,6 @@ func (s *Server) handleAddReply(ctx context.Context, req mcpgo.CallToolRequest) 
 	if err != nil {
 		return errResult(err.Error())
 	}
-	v := viewerOf(ctx)
 	t, refused, err := s.resolveTicket(ctx, v, "add reply", args, "ticket_id")
 	if refused != nil || err != nil {
 		return refused, err
