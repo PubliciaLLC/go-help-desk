@@ -556,3 +556,92 @@ func TestChangeSplitter_AnAccountFiledForWhoIsAlsoTheAssigneeGetsOneMail(t *test
 	require.Equal(t, 0, req)
 	require.Equal(t, 1, st)
 }
+
+// The copy rows of a change are rows of their own, one per copy mailed (the
+// writer of the reply is not), one "you were copied" row per copy added, and one
+// requester notice. Each is built from the change's ids alone, so no copy field
+// and no Payload leaks from one row into another, and the requester's mail is
+// the same as before the copies existed.
+func TestSplit_CCRowsFresh(t *testing.T) {
+	mailA, writer, added := uuid.New(), uuid.New(), uuid.New()
+	ev := notification.Event{
+		Type: notification.EventTicketReplied, TicketID: uuid.New(), OccurredAt: time.Now(),
+		TrackingNumber: "GHD-2026-000009", Recipient: "guest@example.com",
+		Kinds:             []notification.EventType{notification.EventTicketReplied},
+		Payload:           map[string]any{"reply_id": uuid.New().String()},
+		CCMail:            []uuid.UUID{mailA, writer},
+		CCWriter:          writer,
+		CCAdded:           []uuid.UUID{added},
+		CCNotifyRequester: true,
+	}
+	outbox := newFakeOutbox()
+	split := NewChangeSplitter(&recorder{}, outbox, nil, newFakeStaffUsers(), fakeStaffGroups{}, fakeStaffFollowers{}, noOverrides, quietLog())
+	ctx := context.WithValue(context.Background(), rowKey{}, uuid.New())
+
+	require.NoError(t, split.Dispatch(ctx, ev))
+	require.NoError(t, split.Dispatch(ctx, ev), "a second split of the same row")
+
+	require.Len(t, outbox.rows, 4, "the requester, one copy mail, one added copy, the notice; the writer has none")
+	var requester, copyMail, copyAdded, notice *notification.Event
+	for _, row := range outbox.rows {
+		got, err := notification.DecodeEvent(row.event)
+		require.NoError(t, err)
+		switch {
+		case got.CCNotifyRequester:
+			notice = &got
+		case len(got.CCAdded) > 0:
+			copyAdded = &got
+		case len(got.CCMail) > 0:
+			copyMail = &got
+		default:
+			requester = &got
+		}
+	}
+	require.NotNil(t, requester)
+	require.NotNil(t, copyMail)
+	require.NotNil(t, copyAdded)
+	require.NotNil(t, notice)
+
+	require.Equal(t, notification.EventTicketReplied, requester.Type)
+	require.Equal(t, "guest@example.com", requester.Recipient)
+	require.Empty(t, requester.CCMail)
+	require.Empty(t, requester.CCAdded)
+	require.Equal(t, uuid.Nil, requester.CCWriter)
+
+	require.Equal(t, []uuid.UUID{mailA}, copyMail.CCMail, "the writer is not mailed")
+	require.Equal(t, notification.EventTicketReplied, copyMail.Type)
+	require.Empty(t, copyMail.Recipient, "a copy's address is read when it is sent")
+	require.Empty(t, copyMail.Kinds)
+	require.Nil(t, copyMail.Payload, "built fresh, not a copy of the change")
+	require.Empty(t, copyMail.CCAdded)
+
+	require.Equal(t, []uuid.UUID{added}, copyAdded.CCAdded)
+	require.Equal(t, notification.EventTicketCCAdded, copyAdded.Type)
+	require.Empty(t, copyAdded.CCMail)
+	require.Empty(t, copyAdded.Recipient)
+
+	require.Equal(t, "guest@example.com", notice.Recipient, "the requester is told")
+	require.Equal(t, notification.EventTicketCCAdded, notice.Type)
+	require.Empty(t, notice.CCMail)
+	require.Nil(t, notice.Payload)
+}
+
+// A copy's row holds no credential: its link is minted when it is sent, so the
+// row is queued without a token, and a row that somehow carries a raw token is
+// refused whatever copy fields it has.
+func TestEncodeEvent_CCRowsHoldNoToken(t *testing.T) {
+	row := notification.Event{Type: notification.EventTicketReplied, TicketID: uuid.New(),
+		CCMail: []uuid.UUID{uuid.New()}, GuestLink: true}
+	b, err := encodeEvent(row)
+	require.NoError(t, err)
+	require.NotContains(t, string(b), "token")
+	got, err := notification.DecodeEvent(b)
+	require.NoError(t, err)
+	require.Empty(t, got.GuestToken)
+	require.Len(t, got.CCMail, 1)
+
+	raw := row
+	raw.GuestToken = "raw-credential"
+	_, err = encodeEvent(raw)
+	require.ErrorIs(t, err, notification.ErrRawGuestToken)
+}
