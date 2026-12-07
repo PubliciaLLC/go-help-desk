@@ -1007,25 +1007,3 @@ SELECT role, count(*) AS holders FROM users u
 WHERE u.deleted_at IS NULL AND NOT u.disabled AND NOT u.service_account
   AND (u.mfa_enabled OR EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id))
 GROUP BY role;
-
--- name: LockAdminsForRoleChange :many
--- The administrator rows SetUserRoleUnlessLastAdmin locks, in the same order
--- (id), taken first by a role change that reads the account's role before it
--- writes. Keeping that order means a read-then-write cannot deadlock with the
--- guarded statements, which all lock the administrators before the account.
-SELECT u.id FROM users u
-WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
-ORDER BY u.id
-FOR UPDATE;
-
--- name: LockUserRoleForChange :one
--- The role an account holds, read under its row lock, so the role a change
--- writes in its audit entry is the one it replaces. Run after
--- LockAdminsForRoleChange (see there).
-SELECT u.role FROM users u WHERE u.id = sqlc.arg(id) FOR UPDATE;
-
--- name: CountStaffGrantedCopyRows :one
--- How many copy rows name this account and hold a staff grant: the rows whose
--- tier a role change moves (T4). Counts only; no address is read.
-SELECT count(*)::bigint FROM ticket_ccs
-WHERE user_id = sqlc.arg(user_id) AND staff_grant;
