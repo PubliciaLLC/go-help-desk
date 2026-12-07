@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/store.go

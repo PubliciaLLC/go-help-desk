@@ -1,0 +1,407 @@
+---
+title: Notification tables
+type: table-group
+area: data-model
+owner_area: data
+status: draft
+verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+reviewed_by: ""
+code_sources:
+  - backend/internal/database/migrations/000031_notification_outbox.up.sql
+  - backend/internal/database/migrations/000026_webhook_payload_format.up.sql
+  - backend/internal/database/migrations/000034_webhook_last_delivery.up.sql
+  - backend/internal/database/migrations/000037_webhook_deliveries.up.sql
+  - backend/internal/database/migrations/000038_webhook_ticket_filter.up.sql
+  - backend/internal/database/migrations/000050_api_keys_created_by.up.sql
+  - backend/internal/database/migrations/000051_webhook_delivery_dropped.up.sql
+  - backend/internal/database/migrations/000057_email_template_overrides.up.sql
+  - backend/internal/database/migrations/000058_email_template_html.up.sql
+  - backend/queries/outbox.sql
+  - backend/queries/webhook_deliveries.sql
+  - backend/queries/auth.sql
+  - backend/queries/email_templates.sql
+  - backend/internal/database/outboxstore/**
+  - backend/internal/database/authstore/**
+  - backend/internal/database/emailtemplatestore/**
+  - backend/internal/domain/notification/**
+  - backend/internal/domain/emailtemplate/**
+  - backend/internal/server/notify/**
+design_sections:
+  - Notifications (v1)
+  - Webhooks (C-08, DE-7, C-15)
+  - "Ticket Events: One Change, One Event"
+migrations: ["000001", "000026", "000031", "000034", "000037", "000038", "000050", "000051", "000057", "000058"]
+openapi_tags: ["Admin: Webhooks", "Admin: Email templates"]
+aliases: [notification tables, outbox tables, webhook tables]
+---
+# Notification tables
+
+These four tables carry messages out of the help desk. `notification_outbox` holds one event waiting for,
+or failed at, one delivery channel. `webhook_configs` holds one webhook target and its filters.
+`webhook_deliveries` holds the history of each webhook delivery. `email_template_overrides` holds an
+administrator's edited wording for an email template. The outbox is written in the same transaction as
+the change that raised the event, and a worker sends from it afterwards. The design is in
+[[events-and-outbox]]. The features that use the tables are [[notifications-and-email]],
+[[email-templates]] and [[webhooks]].
+
+```mermaid
+erDiagram
+    webhook_configs ||--o{ webhook_deliveries : "webhook_id CASCADE"
+    api_keys |o..o{ webhook_configs : "api_key_id, no foreign key"
+    users |o--o{ email_template_overrides : "updated_by SET NULL"
+    notification_outbox {
+        uuid id PK
+    }
+```
+
+Caption: the four tables and their relations. `notification_outbox` has no foreign key, and `webhook_configs.api_key_id` deliberately has none. (src: backend/internal/database/migrations/000037_webhook_deliveries.up.sql:23) (src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:25) (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:20)
+
+## Scope
+
+In: the four tables, their columns, keys, constraints, indexes and migrations; the stores and query files
+that write them; the rules the database enforces and the rules only the application enforces; what the
+rows hold, and how long they live.
+Out: which event a change raises and how the worker splits or fans out rows ([[events-and-outbox]]); the
+webhook body formats ([[webhook-payloads]]); the mail wording ([[email-templates]]); the settings that
+turn mail on ([[settings-keys]]).
+
+## Concepts
+
+- **Channel**: a named consumer of outbox rows. The channels are `email`, `webhook` and `verification`.
+  The list is built in one place. (src: backend/cmd/server/outbox_wiring.go#outboxChannels)
+- **Row**: one `notification_outbox` row. It is one event for one channel.
+- **Per-hook row**: a `webhook` row that the fan-out made for one enabled hook. Its id is derived from the
+  parent row and the hook id. (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.fanOut)
+- **Split**: the worker turns one `email` row for a change into one row for the requester and one row for
+  each staff member mailed. (src: backend/internal/database/outboxstore/outboxstore.go#Store.Split)
+- **Delivery**: one webhook event to one hook. Its id is the `X-GHD-Delivery` header, and it is also the id
+  of the per-hook row. Retries reuse the id. (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.deliverQueued)
+- **Paused hook**: a hook whose API key is gone, expired, or owned by a disabled or deleted user. The state
+  is computed when it is read. It is not stored. (src: backend/queries/auth.sql:198)
+- **Dropped delivery**: a queued retry that the worker no longer sends, because the hook was switched off,
+  unsubscribed, re-pointed, filtered out, paused, or cannot be built. (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.deliverQueued)
+- **Override**: one stored edit of a template. No row means the template as shipped. (src: backend/internal/domain/emailtemplate/emailtemplate.go#Override)
+
+## notification_outbox
+
+One row is one event waiting for, or failed at, one delivery channel. A delivered row is deleted. A row
+that is given up on stays for 30 days, then the worker deletes it.
+
+| Column | Type | Null | Default | Constraints | Since migration |
+|---|---|---|---|---|---|
+| `id` | `uuid` | no | none | primary key; the application supplies it | 000031 |
+| `channel` | `text` | no | none | none in the database; the application uses `email`, `webhook` or `verification` | 000031 |
+| `event` | `jsonb` | no | none | none in the database; the encoded event, see below | 000031 |
+| `created_at` | `timestamptz` | no | `now()` | none | 000031 |
+| `available_at` | `timestamptz` | no | `now()` | none; the row is not claimed before this instant | 000031 |
+| `claimed_until` | `timestamptz` | yes | none | lease end; NULL when no worker holds the row | 000031 |
+| `attempts` | `integer` | no | `0` | none; counts claims | 000031 |
+| `last_error` | `text` | yes | none | none; the error text with addresses redacted | 000031 |
+| `failed_at` | `timestamptz` | yes | none | set when the worker gives up on the row | 000031 |
+
+- **Primary key**: `notification_outbox_pkey` on `id`. A repeated id is refused by the key. The enqueue
+  statement turns the repeat into a no-op. (src: backend/queries/outbox.sql:1)
+- **Indexes**: `notification_outbox_due_idx` on `(available_at)` WHERE `failed_at IS NULL`, the worker's claim.
+  `notification_outbox_failed_idx` on `(failed_at)` WHERE `failed_at IS NOT NULL`, the cleanup. (src: backend/internal/database/migrations/000031_notification_outbox.up.sql:27) (src: backend/internal/database/migrations/000031_notification_outbox.up.sql:30)
+- **Foreign keys**: None.
+- **CHECK constraints**: None.
+- **Triggers**: None.
+- **Data-repair migrations**: None.
+- **Migrations**: only `000031` touches the table. It creates the table and both indexes, and the table is unchanged since. (src: backend/internal/database/migrations/000031_notification_outbox.up.sql:14)
+- **Writers**: `outboxstore.Store.Enqueue` (`EnqueueNotification`), which the ticket runner and the dispatchers call; `Store.Split` (`TakeNotification`, then `EnqueueNotification`) in one transaction; `Store.Claim` (`ClaimNotifications`); `Store.Delete` (`DeleteNotification`); `Store.Retry` (`RetryNotification`); `Store.Fail` (`FailNotification`); `Store.RewriteEvent` (`RewriteNotificationEvent`); `Store.DeleteFailedBefore` (`DeleteFailedNotificationsBefore`). (src: backend/internal/database/outboxstore/outboxstore.go#Store.Claim) (src: backend/internal/database/outboxstore/outboxstore.go#Store.Retry) (src: backend/internal/database/outboxstore/outboxstore.go#Store.Fail)
+- **Readers**: `Store.EmailHealth` (`EmailOutboxHealth`), which the admin security warnings read. It counts `email` and `verification` rows that carry a `last_error` and are still retrying or failed in the last 24 hours. (src: backend/queries/outbox.sql:65)
+- **Transactional write**: the ticket runner writes the rows just before commit, in the change's own transaction. (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx)
+- **Used by**: [[events-and-outbox]], [[notifications-and-email]], [[webhooks]], [[sla-tracking]] (the breach events).
+
+The `event` column holds the encoded event. The encoding is a separate record, not the webhook JSON.
+(src: backend/internal/domain/notification/codec.go#EncodeEvent) It holds these values:
+
+- the event type, ticket id, actor id, occurred-at time, payload, changes and ticket state (ids and enums);
+- `recipient`: the address to mail. For a requester or guest email this is the ticket's address. For a
+  password reset it is the address the person typed. (src: backend/internal/domain/ticket/guesttoken.go#guestRecipient) (src: backend/internal/domain/passwordreset/service.go#Service)
+- `subject`: the ticket subject, copied at raise time. (src: backend/internal/domain/ticket/events.go#raiseOn)
+- for a `webhook` row: the target hook id and the SHA-256 fingerprint of its URL. (src: backend/internal/server/notify/webhook_body.go#urlHash)
+- for a staff mail: the staff user id only. The address is read when the mail is sent. (src: backend/internal/domain/notification/codec.go#outboxRecord)
+
+The encoded record is JSON with these keys (`codec.go#outboxRecord`): `type`, `ticket_id`, `actor_id`, `payload`,
+`occurred_at`, `tracking_number`, `recipient`, `subject`, `status_name`, `guest_link`, `follow_up`, `sla`, `kinds`,
+`changes`, `ticket`, `webhook_id`, `webhook_url_sha256`, `staff_user_id`, `from_requester`, `suppress_staff_mail`,
+`routed_assignment` and `staff_reason`. Three legacy keys are read but never written: `attrs`, `assignee_user_id`
+and `assignee_group_id`, which rows queued before the one-change-one-event change (#506) may hold. Each key is omitted when it is empty
+(`omitempty`), except `type`, `ticket_id` and `occurred_at`.
+
+It never holds a raw guest token. `EncodeEvent` refuses such an event. (src: backend/internal/domain/notification/codec.go#EncodeEvent)
+
+Lifecycle:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Queued: change commits, or fan-out or split writes the row
+    Queued --> Claimed: claim sets claimed_until, adds one to attempts
+    Claimed --> [*]: delivered, row deleted
+    Claimed --> Queued: send fails, available_at moves later by the backoff
+    Claimed --> Queued: lease runs out, row is claimable again
+    Claimed --> Failed: permanent error, or the eighth attempt fails
+    Claimed --> Failed: unknown channel or undecodable event
+    Failed --> [*]: cleanup deletes it after 30 days
+```
+
+Row states and the moves between them. A failed row keeps its `event`, so the recipient address and the
+subject stay in the table for up to 30 days. (src: backend/internal/server/notify/outbox.go#Worker.deliver) (src: backend/internal/server/notify/outbox.go#Worker.Run)
+
+- A claim takes up to the batch size of due rows. It uses `FOR UPDATE SKIP LOCKED`, sets `claimed_until` to
+  now plus the lease, and adds one to `attempts`. (src: backend/queries/outbox.sql:8)
+- A delivered row is deleted. A failed send is retried after 30 seconds, doubling each time and capped at one
+  hour. A receiver's `Retry-After` can lengthen the wait, up to one hour. (src: backend/internal/server/notify/outbox.go#defaultBackoff) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
+- The worker gives up on a row after eight attempts, or at once on a permanent error. A failed row gets
+  `failed_at` and `last_error`. (src: backend/internal/server/notify/outbox.go#NewWorker)
+- The cleanup runs once an hour and deletes failed rows older than 30 days. (src: backend/internal/server/notify/outbox.go#Worker.Run) (src: backend/queries/outbox.sql:62)
+
+Invariants enforced only by the application:
+
+- `channel` is one of the three channels. An unknown channel is failed at once, not retried. (src: backend/internal/server/notify/outbox.go#Worker.deliver) (test: backend/internal/server/notify/outbox_test.go#TestWorker_UnknownChannelIsFailedNotRetried)
+- The event never holds a raw guest token. (src: backend/internal/domain/notification/codec.go#EncodeEvent) (test: backend/internal/domain/notification/codec_test.go#TestEncodeEvent_RefusesARawGuestToken)
+- A staff member's address is never stored. (src: backend/internal/domain/notification/codec.go#outboxRecord)
+- `last_error` has every address-shaped string replaced. It is redacted once. (src: backend/internal/server/notify/outbox.go#redactAddresses) (test: backend/internal/server/notify/outbox_test.go#TestWorker_RedactsTheRawErrorExactlyOnce)
+- `attempts` is capped at eight by the worker. The cap is checked after a failed send only. The claim statement has no `attempts` condition, and the worker does not check `attempts` before it sends. (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
+  > [!question] The claim comment says a row that crashes its worker on every send "still runs out of attempts". The code has no such check: a send that kills the process is never settled, so the row is claimed again after its lease with no cap. Does the cap need a check before the send?
+
+## webhook_configs
+
+One row is one webhook target: a URL, the events it subscribes to, its signing secret, and its filters.
+The API key that created it is recorded in `api_key_id`, which has no foreign key.
+
+| Column | Type | Null | Default | Constraints | Since migration |
+|---|---|---|---|---|---|
+| `id` | `uuid` | no | `gen_random_uuid()` | primary key | 000001 |
+| `url` | `text` | no | none | none in the database; the handler checks it with the safe-address validator | 000001 |
+| `events` | `text[]` | no | `'{}'` | none in the database; each entry is `*` or a listed event name, and the list is not empty, both checked by the handler | 000001 |
+| `secret` | `text` | no | `''` | none; the HMAC signing key, stored as text. Never serialised to JSON | 000001 |
+| `enabled` | `boolean` | no | `true` | none | 000001 |
+| `created_at` | `timestamptz` | no | `now()` | none | 000001 |
+| `payload_format` | `text` | no | `'raw'` | CHECK one of `raw`, `slack`, `teams`, `discord`, `jira` | 000026 |
+| `last_delivery_at` | `timestamptz` | yes | none | NULL means never delivered to, or the URL changed since | 000034 |
+| `last_delivery_status` | `integer` | no | `0` | CHECK `0`, or `100` to `999` | 000034 |
+| `last_delivery_error` | `text` | no | `''` | CHECK one of `''`, `http_status`, `timeout`, `dns`, `tls`, `blocked_address`, `connection`, `other` | 000034 |
+| `ticket_filter` | `jsonb` | no | `'{}'` | CHECK `jsonb_typeof(...) = 'object'`; `{}` means no filter | 000038 |
+| `api_key_id` | `uuid` | yes | none | no foreign key, on purpose | 000050 |
+
+- **Primary key**: `webhook_configs_pkey` on `id`. (src: backend/internal/database/migrations/000001_init.up.sql:250)
+- **Indexes**: the primary key only.
+- **Foreign keys**: None on this table. `webhook_deliveries.webhook_id` refers to it, ON DELETE CASCADE.
+- **CHECK constraints**: `webhook_configs_payload_format_check` (000026), `webhook_configs_last_delivery_status_check` and `webhook_configs_last_delivery_error_check` (000034), `webhook_configs_ticket_filter_check` (000038). (src: backend/internal/database/migrations/000026_webhook_payload_format.up.sql:11) (src: backend/internal/database/migrations/000034_webhook_last_delivery.up.sql:13) (src: backend/internal/database/migrations/000038_webhook_ticket_filter.up.sql:7)
+- **Triggers**: None.
+- **Data-repair migrations**: None.
+- **Migrations**: `000001` creates the table. `000026` adds the payload format. `000034` adds the last-delivery columns. `000038` adds the ticket filter. `000050` adds `api_key_id` with no foreign key, and its comment says the key must not clear the link on delete. (src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:25)
+- **Writers**: `authstore.Store.CreateWebhook` and `CreateWebhookAudited` (`CreateWebhookConfig`); `UpdateWebhook` and `UpdateWebhookAudited` (`UpdateWebhookConfig`); `DeleteWebhook` (`DeleteWebhookConfig`); `ReapproveWebhook` (`ReapproveWebhookConfig`, which sets `api_key_id` to NULL); `RecordWebhookDelivery` (`RecordWebhookDelivery`, which sets the last-delivery columns). (src: backend/internal/database/authstore/authstore.go#Store.CreateWebhookAudited) (src: backend/internal/database/authstore/authstore.go#Store.UpdateWebhook) (src: backend/internal/database/authstore/authstore.go#Store.RecordWebhookDelivery)
+- **Readers**: `GetWebhook`, `ListWebhooks` (the admin list, every hook), `ListEnabledWebhooks` (the dispatcher, enabled hooks only), and the paused-set lookup (`ListPausedWebhookIDs`). (src: backend/queries/auth.sql:224) (src: backend/internal/database/authstore/authstore.go#Store.pausedSet)
+- **Used by**: [[webhooks]], [[webhook-payloads]], [[data-credentials]] (the key `api_key_id` refers to).
+
+Lifecycle:
+
+- Create: a person makes the hook in a session. A machine credential cannot reach the create route, so the
+  handler never sets `api_key_id`. (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (src: backend/internal/server/routes.go#Server.adminRouter)
+- Update: the handler lays a patch on the stored row. A new URL clears `api_key_id`. The query clears the
+  last-delivery result when the URL changes, and the store deletes the delivery history when it changes.
+  (src: backend/internal/server/handler_admin_credentials.go#webhookPatch.applyTo) (src: backend/queries/auth.sql:183) (src: backend/internal/database/authstore/authstore.go#Store.UpdateWebhook)
+- Re-approve: a signed-in administrator clears `api_key_id`. (src: backend/queries/auth.sql:194)
+- Delete: the row goes, and its delivery history goes with it through the cascade.
+- Paused: a hook whose `api_key_id` is set and has no live key is paused. The key is live when its row
+  exists, has not expired by the application's clock, and its owner is neither deleted nor disabled. A
+  paused hook gets no new rows, and a queued delivery to it is dropped. (src: backend/queries/auth.sql:198) (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.paused)
+
+Invariants enforced only by the application:
+
+- `url` passes the safe-address validator at create and on a URL change. (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (test: backend/internal/server/handler_webhook_url_test.go#TestWebhookUpdate_ChecksTheTargetAddressAsCreateDoes)
+- `events` is not empty, and every entry is `*` or a listed event name. (src: backend/internal/server/handler_admin_credentials.go#checkEvents)
+- A non-blank `secret` is at least 16 characters, counted in characters (runes), not bytes. A blank secret is not checked: it clears the secret on update or means unsigned on create. (src: backend/internal/server/handler_admin_credentials.go#checkWebhookSecret)
+- A hook made in a session has no `api_key_id`. (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook)
+- `api_key_id` is not NULL only when a key made the hook. At this commit no code path writes a non-NULL value. Every create passes NULL, and every re-point clears it.
+  > [!question] At the pinned commit I found no writer of a non-NULL `webhook_configs.api_key_id` outside tests. The migration `000050` comment says every hook that existed when the column was added is NULL. DESIGN.md, section "Webhooks (C-08, DE-7, C-15)", says "Hooks a key made before 1.3.0 keep their link to it and the pause rule." No migration or route can create that link now. Where is a non-NULL value meant to come from?
+- The signing secret is never returned by the API, and the URL is masked unless the caller may read it. (src: backend/internal/database/authstore/authstore.go#WebhookConfig) (src: backend/internal/server/handler_admin_credentials.go#newWebhookView)
+
+## webhook_deliveries
+
+One row is one delivery: one event to one hook. Every attempt updates the same row. The row id is the
+`X-GHD-Delivery` header a receiver sees.
+
+| Column | Type | Null | Default | Constraints | Since migration |
+|---|---|---|---|---|---|
+| `id` | `uuid` | no | none | primary key; the delivery id, supplied by the application | 000037 |
+| `webhook_id` | `uuid` | no | none | foreign key to `webhook_configs(id)`, ON DELETE CASCADE | 000037 |
+| `event_type` | `text` | no | none | none; the event name as the receiver sees it | 000037 |
+| `event` | `jsonb` | no | none | none; the queued event reduced to ids, kept so a redelivery can send it again. Never returned by the API | 000037 |
+| `created_at` | `timestamptz` | no | none | the first attempt | 000037 |
+| `last_attempt_at` | `timestamptz` | no | none | the latest attempt | 000037 |
+| `status` | `integer` | no | `0` | CHECK `0`, or `100` to `999`; `0` means no response came back | 000037 |
+| `result` | `text` | no | none | CHECK one of `ok`, `http_status`, `timeout`, `dns`, `tls`, `blocked_address`, `connection`, `other`, `dropped` | 000037, widened in 000051 |
+| `attempts` | `integer` | no | `1` | none; each attempt adds one, a drop does not | 000037 |
+| `retrying` | `boolean` | no | `false` | none; true while the worker will try again | 000037 |
+| `drop_reason` | `text` | no | `''` | CHECK one of `''`, `disabled`, `unsubscribed`, `url_changed`, `filter`, `paused`, `unbuildable` | 000051 |
+
+- **Primary key**: `webhook_deliveries_pkey` on `id`. (src: backend/internal/database/migrations/000037_webhook_deliveries.up.sql:22)
+- **Indexes**: `webhook_deliveries_hook_idx` on `(webhook_id, created_at DESC, id DESC)`, for the history list and the cap. (src: backend/internal/database/migrations/000037_webhook_deliveries.up.sql:38)
+- **Foreign keys**: `webhook_id` -> `webhook_configs(id)`, ON DELETE CASCADE (`webhook_deliveries_webhook_id_fkey`). (src: backend/internal/database/migrations/000037_webhook_deliveries.up.sql:23)
+- **CHECK constraints**: `webhook_deliveries_status_check`; `webhook_deliveries_result_check` (replaced in 000051 to add `dropped`); `webhook_deliveries_drop_reason_check`; and `webhook_deliveries_drop_reason_matches_result`, which requires that `result = 'dropped'` and `drop_reason <> ''` are both true or both false. (src: backend/internal/database/migrations/000051_webhook_delivery_dropped.up.sql:9) (src: backend/internal/database/migrations/000051_webhook_delivery_dropped.up.sql:17)
+- **Triggers**: None.
+- **Data-repair migrations**: None.
+- **Migrations**: `000037` creates the table. `000051` adds `dropped` and `drop_reason`. Its `down` turns every `dropped` row into `other`, so the change is lossy. (src: backend/internal/database/migrations/000051_webhook_delivery_dropped.down.sql:2)
+- **Writers**: `authstore.Store.RecordWebhookAttempt` (`UpsertWebhookDelivery`, then `PruneWebhookDeliveries` to keep the newest 25 for the hook); `MarkWebhookDeliveryDropped` (`MarkWebhookDeliveryDropped`), which changes only a row that is still retrying; `UpdateWebhook` (`DeleteWebhookDeliveries`) when the URL changes. (src: backend/internal/database/authstore/authstore.go#Store.RecordWebhookAttempt) (src: backend/queries/webhook_deliveries.sql:1) (src: backend/queries/webhook_deliveries.sql:16)
+- **Readers**: `ListWebhookDeliveries` (no event column), and `GetWebhookDeliveryEvent`, which a redelivery reads. (src: backend/queries/webhook_deliveries.sql:35) (src: backend/queries/webhook_deliveries.sql:42)
+- **Used by**: [[webhooks]].
+
+Lifecycle:
+
+- The first attempt inserts the row with `attempts` 1. Each later attempt updates it, adds one to `attempts`, and clears `drop_reason`. (src: backend/queries/webhook_deliveries.sql:1)
+- A failed attempt the worker will retry leaves `retrying` true. The result is set by the class of the failure. A failure class that cannot succeed on retry leaves `retrying` false. (src: backend/internal/server/notify/webhook.go#shouldRetry)
+- A queued retry that is dropped turns into `result` `dropped` with a `drop_reason`. A row that is not retrying is not changed. (src: backend/queries/webhook_deliveries.sql:16)
+- The history keeps the newest 25 rows for each hook. The cap is set in the application, not by the table. (src: backend/internal/database/authstore/authstore.go#WebhookHistoryLimit)
+
+Invariants enforced only by the application:
+
+- `event` holds ids only, and no address, subject, tracking number or text. The worker reduces the event to ids before it writes the row. (src: backend/internal/server/notify/webhook_body.go#historyEvent) (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_RefusesFreeText)
+  > [!question] The migration comment says the column "holds no address, subject, tracking number or text". The `jsonb` column has no CHECK that enforces it. Only the writer does.
+- The history is at most 25 rows per hook. (src: backend/internal/database/authstore/authstore.go#WebhookHistoryLimit) (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_KeepsTheNewest25PerHook)
+- A repeated attempt for the same delivery id updates one row, and an attempt for another hook's row changes nothing. (src: backend/queries/webhook_deliveries.sql:1) (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_RetriesUpdateOneRow)
+
+## email_template_overrides
+
+One row is an administrator's edited wording of one email template. No row means the template as shipped.
+Reverting deletes the row. There is no version table; the audit log is the history.
+
+| Column | Type | Null | Default | Constraints | Since migration |
+|---|---|---|---|---|---|
+| `name` | `text` | no | none | primary key; CHECK `name <> ''`. The name must be a registered template, checked in Go | 000057 |
+| `subject` | `text` | no | none | none in the database; at most 200 bytes, checked in Go. Empty for `_header` and `_footer` | 000057 |
+| `body` | `text` | no | none | none in the database; the plain-text part, at most 8 KiB, checked in Go | 000057 |
+| `updated_at` | `timestamptz` | no | `now()` | none | 000057 |
+| `updated_by` | `uuid` | yes | none | foreign key to `users(id)`, ON DELETE SET NULL | 000057 |
+| `html` | `text` | yes | none | NULL means no HTML part; the store writes NULL for an empty HTML part | 000058 |
+
+- **Primary key**: `email_template_overrides_pkey` on `name`. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:16)
+- **Indexes**: the primary key only.
+- **Foreign keys**: `updated_by` -> `users(id)`, ON DELETE SET NULL. The text outlives the account that wrote it. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:20)
+- **CHECK constraints**: `email_template_overrides_name_check`, `name <> ''`. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:16)
+- **Triggers**: None.
+- **Data-repair migrations**: None.
+- **Migrations**: `000057` creates the table. `000058` adds `html`, a nullable column with no default, so no rows are rewritten. A row saved under `000057` reads NULL, so upgrading changes no mail. (src: backend/internal/database/migrations/000058_email_template_html.up.sql:12)
+- **Writers**: `emailtemplatestore.Store.Save` and `Store.Update` and `Store.Apply` all go through `update`. That takes two advisory locks, in this order: first on the fixed name `*all saves*` (every template save is serialised), then on the template's own name. It then reads the row under `FOR UPDATE`, decides, upserts or deletes, and writes the audit entry in the same transaction. (src: backend/internal/database/emailtemplatestore/emailtemplatestore.go#Store.update) (src: backend/queries/email_templates.sql:20) (src: backend/queries/email_templates.sql:26)
+- **Readers**: `Store.Overrides` (`GetEmailTemplateOverrides`), called once per mail sent, and `Store.List` (`ListEmailTemplateOverrides`). (src: backend/internal/database/emailtemplatestore/emailtemplatestore.go#Store.Overrides)
+- **Handlers**: the save and revert routes `saveEmailTemplate` and `revertEmailTemplate`. (src: backend/internal/server/handler_admin_email_templates.go#Server.handlePutEmailTemplate) (src: docs/api/openapi.yaml#saveEmailTemplate)
+- **Used by**: [[email-templates]], [[notifications-and-email]].
+
+Invariants enforced only by the application:
+
+- `name` is a registered template, or one of the two reserved names `_header` and `_footer`. Rows whose name is no longer registered are kept. The broken-template check skips them. (src: backend/internal/server/notify/templates.go#LookupTemplate) (src: backend/internal/server/notify/templates.go#BrokenTemplatesFor) (test: backend/internal/server/notify/email_override_test.go#TestBrokenTemplates_ListsOnlyTheRowsThatFailValidation)
+- `subject` is at most 200 bytes and `body` at most 8 KiB. (src: backend/internal/server/notify/templates.go#MaxSubjectBytes) (src: backend/internal/server/notify/templates.go#MaxBodyBytes)
+- The template language is restricted. A variable the template does not have is refused. (src: backend/internal/server/notify/templates.go#ValidateTemplate)
+- The joined HTML of a template, with the shared header and footer, stays within the send limit. The check reads every stored row inside the save transaction. (src: backend/internal/server/notify/html_joined.go#CheckJoinedHTML)
+- Every save takes one lock first, so saves do not interleave. (src: backend/internal/database/emailtemplatestore/emailtemplatestore.go#Store.update)
+
+## Rules
+
+Invariants the database enforces, numbered and cited.
+
+1. Every `notification_outbox` column except `claimed_until`, `last_error` and `failed_at` is NOT NULL. (src: backend/internal/database/migrations/000031_notification_outbox.up.sql:14)
+2. A `webhook_deliveries` row belongs to one existing hook, and deleting the hook deletes its history. (src: backend/internal/database/migrations/000037_webhook_deliveries.up.sql:23) (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_DeletedWithTheHook)
+3. A delivery's `result` and `status` take values from fixed lists, and `status` is 0 or 100 to 999. (src: backend/internal/database/migrations/000037_webhook_deliveries.up.sql:28) (src: backend/internal/database/migrations/000051_webhook_delivery_dropped.up.sql:9)
+4. A delivery has a `drop_reason` if and only if its result is `dropped`. (src: backend/internal/database/migrations/000051_webhook_delivery_dropped.up.sql:17) (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_MarkDroppedOnlyChangesARetryingEntry)
+5. A hook's `payload_format` is one of `raw`, `slack`, `teams`, `discord`, `jira`. (src: backend/internal/database/migrations/000026_webhook_payload_format.up.sql:11)
+6. A hook's `ticket_filter` is a JSON object. (src: backend/internal/database/migrations/000038_webhook_ticket_filter.up.sql:7) (test: backend/internal/database/database_test.go#TestMigration_WebhookTicketFilterDefaultsToEmptyAndMustBeAnObject)
+7. A hook's last-delivery result is one of the listed classes, never free text. (src: backend/internal/database/migrations/000034_webhook_last_delivery.up.sql:13) (test: backend/internal/database/database_test.go#TestMigration_WebhookLastDeliveryRefusesFreeText)
+8. A hook's `api_key_id` has no foreign key, so deleting the key does not clear the link and the hook pauses. (src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:25) (src: backend/queries/auth.sql:198)
+9. A template override has a non-empty name, and one row per name. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:16)
+10. Deleting a user sets `email_template_overrides.updated_by` to NULL and keeps the override. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:20)
+11. The database does not enforce the outbox channel list, the event shape, the attempt cap, the hook URL, the event list, the secret length, the history cap or the template size. The application enforces them; see the application-only lists. (src: backend/internal/server/handler_admin_credentials.go#checkEvents) (src: backend/internal/server/notify/templates.go#MaxBodyBytes)
+
+## Edge cases
+
+1. An outbox enqueue with an id that already exists is ignored. (test: backend/internal/database/outboxstore/outboxstore_test.go#TestEnqueue_ARepeatedIDIsIgnored)
+2. A claim takes no more rows than its limit, and a claimed row's lease holds until it runs out. (test: backend/internal/database/outboxstore/outboxstore_test.go#TestClaimNotifications_NeverTakesMoreThanItsLimit) (test: backend/internal/database/outboxstore/outboxstore_test.go#TestClaim_LeaseHoldsThenExpires)
+3. Two workers claim one row at most once. (test: backend/internal/database/outboxstore/outboxstore_test.go#TestClaim_ConcurrentWorkersNeverShareARow)
+4. Changing only the event of a row leaves its other columns alone. (test: backend/internal/database/outboxstore/outboxstore_test.go#TestRewriteEvent_ReplacesOnlyTheEvent)
+5. Failed rows are deleted by age, and the settle statements delete, retry or fail one row. (test: backend/internal/database/outboxstore/outboxstore_test.go#TestRetryFailDelete)
+6. The email health count includes failed signup and password-reset rows, not only mail. (test: backend/internal/database/outboxstore/outboxstore_test.go#TestEmailHealth_CountsFailedVerificationRows)
+7. A hook that is disabled, deleted, or unsubscribed after its row was queued gets nothing, and its retry is dropped. (test: backend/internal/server/notify/webhook_queue_test.go#TestQueue_DisabledOrDeletedHookGetsNothing) (test: backend/internal/server/notify/webhook_dropped_test.go#TestQueue_DroppedRetryMarksItsHistoryEntry)
+8. A paused hook gets no delivery row. (test: backend/internal/server/notify/webhook_paused_test.go#TestQueue_PausedHookGetsNothing)
+9. A deleted hook's history is deleted with it, and an edit of the URL clears the history. (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_ClearedWhenTheURLChanges)
+10. An older attempt does not overwrite a newer result for the same hook. (test: backend/internal/database/database_test.go#TestAuthStore_WebhookDelivery_OlderAttemptDoesNotOverwriteNewer)
+11. A template with no override is sent as shipped, and an override is used at send time. (test: backend/internal/server/notify/email_override_test.go#TestOverride_IsUsedAtSend) (test: backend/internal/server/notify/email_override_test.go#TestOverride_LeavesOtherTemplatesAlone)
+12. A failed row's event is not scrubbed when it is an email row. (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.scrubFailedRow)
+  > [!question] No test pins this. Only a webhook row is scrubbed on its last failed attempt. An email row keeps its recipient and subject until the 30-day cleanup. Is that intended?
+
+## Flows
+
+Outbox row states and the worker's moves. The diagram is under [[data-notifications#notification_outbox]].
+The sequence of one worker turn and the fan-out are in [[events-and-outbox]].
+
+## Interfaces
+
+### REST
+
+- Webhooks: `listWebhooks`, `createWebhook`, `updateWebhook`, `deleteWebhook`, `reapproveWebhook`, `listWebhookDeliveries`, `redeliverWebhook`, tag `Admin: Webhooks`. (src: docs/api/openapi.yaml#listWebhooks) (src: docs/api/openapi.yaml#createWebhook) (src: docs/api/openapi.yaml#redeliverWebhook)
+- Email templates: `listEmailTemplates`, `getEmailTemplate`, `saveEmailTemplate`, `revertEmailTemplate`, `previewEmailTemplate`, `testEmailTemplate`, tag `Admin: Email templates`. (src: docs/api/openapi.yaml#listEmailTemplates) (src: docs/api/openapi.yaml#testEmailTemplate)
+- The admin security warnings read the outbox health: `getSecurityWarnings`. (src: docs/api/openapi.yaml#getSecurityWarnings)
+
+### MCP tools
+
+Not applicable: no MCP tool writes these tables.
+
+### UI
+
+Not applicable: the pages are in [[webhooks]] and [[email-templates]].
+
+## Configuration
+
+No setting changes the outbox. The worker's numbers are constants in `NewWorker`: a 5-second poll, a batch
+of 4, a 10-minute lease, a 1-minute send timeout, a 40-second channel overrun, 8 attempts, and failed rows
+kept 30 days. (src: backend/internal/server/notify/outbox.go#NewWorker) Email is sent only when `SMTP_HOST` and
+`SMTP_FROM` are set ([[env-vars]]). The outbox still queues `email` rows when mail is off.
+
+## Events and audit
+
+- The outbox writes no audit entry. (src: backend/internal/database/outboxstore/outboxstore.go#Store.Enqueue)
+- Webhook create, update, delete and re-approve each write one audit entry in the same transaction, through the `...Audited` store methods. The entry never carries the URL or the secret. (src: backend/internal/database/authstore/authstore.go#Store.CreateWebhookAudited)
+- An email template save or revert writes its audit entry in the same transaction as the row. (src: backend/internal/database/emailtemplatestore/emailtemplatestore.go#Store.update)
+- The event names are in [[events-and-outbox]].
+
+## Security notes
+
+- A webhook's URL can carry a token. The API masks it unless the caller may read the address. The worker
+  stores only a SHA-256 fingerprint of the URL on a queued row. (src: backend/internal/server/handler_admin_credentials.go#maskWebhookURL) (src: backend/internal/server/notify/webhook_body.go#urlHash)
+- The signing secret is stored as plain text in `webhook_configs.secret`. The API never returns it. (src: backend/internal/database/authstore/authstore.go#WebhookConfig)
+  > [!question] The secret is not encrypted at rest. Whether that is acceptable is a question for [[secrets-and-crypto]].
+- Delivery history stores a class of error, never a message, so a response body cannot be stored. (src: backend/internal/database/migrations/000037_webhook_deliveries.up.sql:9)
+- An outbox row holds a requester's or guest's address and the ticket subject, for email rows. A row that
+  delivers is deleted at once. A failed row keeps both for up to 30 days. (src: backend/internal/domain/ticket/events.go#raiseOn)
+- A raw guest token is never stored in an outbox row. (src: backend/internal/domain/notification/codec.go#EncodeEvent)
+
+## Tests that pin it
+
+- `backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_DropReasonsMatchTheCheck`: the Go list and the CHECK agree.
+- `backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_AcceptsEveryDeliveryClass`: every class is accepted.
+- `backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_AWildcardHookGetsOneDeliveryPerChange`: one delivery per change per hook.
+- `backend/internal/server/notify/webhook_queue_test.go#TestFanOut_IsRepeatable`: a repeated fan-out queues nothing twice.
+- `backend/internal/database/outboxstore/txrunner_outbox_test.go#TestInTx_ARolledBackChangeLeavesNoOutboxRow`: the outbox row and the change commit together.
+
+## Rebuild checklist
+
+- [x] Every table in the group is an H2
+- [x] Every column: type, null, default, constraint and introducing migration
+- [x] Every index, foreign key (with ON DELETE), CHECK and trigger listed
+- [x] Data-repair migrations: none in this group
+- [x] Query files and store packages named
+- [x] Chapters that use each table linked
+- [x] Diagram matches the foreign keys
+- [ ] C2 and C3: routes and MCP twins are in [[webhooks]] and [[email-templates]]
+- [x] C11: every rule and check is stated in this note
+
+## Open questions
+
+> [!question] Claim cap. A row that kills its worker on every send is never capped (see `notification_outbox`).
+
+> [!question] Stored address and subject. An email row keeps the recipient and the subject for up to 30 days, and only webhook rows are scrubbed. Is that intended?
+
+> [!question] API key link. No code path at this commit writes a non-NULL `webhook_configs.api_key_id`, while DESIGN.md (section "Webhooks (C-08, DE-7, C-15)") says hooks a key made before 1.3.0 keep their link. Which is right?
+
+> [!question] The migration `000050` comment says only a signed-in administrator's re-approval clears `api_key_id`. The code also clears it when a session edit changes the URL (`webhookPatch.applyTo`). The code is what runs; the comment is out of date.
