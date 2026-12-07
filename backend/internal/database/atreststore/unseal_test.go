@@ -62,6 +62,7 @@ func TestUnseal_RefusesIfAnythingUnreadable(t *testing.T) {
 	_, err = Unseal(ctx, db.SQL, key, true)
 	require.ErrorIs(t, err, ErrUnreadableSecrets)
 	require.Contains(t, err.Error(), "webhook_configs.secret/"+hook.String(), "it lists what cannot be opened")
+	require.Contains(t, err.Error(), "through the admin API", "the refusal says the operator must fix the value first")
 	require.Equal(t, before, storedSecrets(t, db), "nothing is restored")
 }
 

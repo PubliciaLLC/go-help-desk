@@ -30,7 +30,8 @@ var (
 	ErrNothingToAdopt = errors.New("the current SESSION_SECRET already opens the stored secrets: nothing to adopt")
 	// ErrUnreadableSecrets means a stored secret does not open under the key
 	// given. Unseal refuses rather than restore half the values.
-	ErrUnreadableSecrets = errors.New("stored secrets cannot be opened with this SESSION_SECRET; nothing was changed")
+	ErrUnreadableSecrets = errors.New("stored secrets cannot be opened with this SESSION_SECRET; nothing was changed. " +
+		"The operator must first fix each listed value through the admin API (set it again, or for a TOTP secret reset that account's factors), then run the command again")
 	// ErrNoCheck means the database has no secret key check to work from.
 	ErrNoCheck = errors.New("there is no secret key check: start the server once with the current SESSION_SECRET first")
 )
