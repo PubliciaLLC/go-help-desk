@@ -174,38 +174,29 @@ func ccAuditFields(r CCRecord, holder *user.User, acting Actor, outside bool) ma
 	return m
 }
 
-// ccUnit is one attempt spent against a copy budget.
-type ccUnit struct {
-	lim   *ratelimit.Limiter
-	key   string
-	taken ratelimit.Taken
-	// neutral keeps the unit: the refusal said the address is unavailable.
-	neutral bool
-	// written is set when the address this unit paid for was written.
-	written bool
-}
-
-func takeCCUnit(ctx context.Context, l *ratelimit.Limiter, key string, limit int) (*ccUnit, error) {
-	u := &ccUnit{lim: l, key: key, taken: ratelimit.Taken{Allowed: true}}
+// takeCCUnit spends one unit of a copy budget. A nil limiter allows everything.
+// The unit is charged even when the attempt is refused: the store counts a
+// refused attempt too, and refundCCUnit gives back a refusal only.
+func takeCCUnit(ctx context.Context, l *ratelimit.Limiter, key string, limit int) (ratelimit.Taken, error) {
 	if l == nil {
-		return u, nil
+		return ratelimit.Taken{Allowed: true}, nil
 	}
 	t, err := l.TakeWithLimit(ctx, key, limit)
 	if err != nil {
-		return nil, fmt.Errorf("counting a copy attempt: %w", err)
+		return ratelimit.Taken{}, fmt.Errorf("counting a copy attempt: %w", err)
 	}
-	u.taken = t
-	return u, nil
+	return t, nil
 }
 
-// refund gives the unit back. A unit with a neutral refusal, or whose address
-// was written, is kept.
-func (u *ccUnit) refund(ctx context.Context) error {
-	if u.lim == nil || u.neutral || u.written {
+// refundCCUnit gives back a unit the budget refused. Nothing else is ever
+// refunded: a unit whose address reached a holder lookup stays spent, whatever
+// the add does after it (AddCCs), so a probe cannot be priced and then undone.
+func refundCCUnit(ctx context.Context, l *ratelimit.Limiter, key string, t ratelimit.Taken) error {
+	if l == nil {
 		return nil
 	}
-	if err := u.lim.Refund(ctx, u.key, u.taken.Window); err != nil {
-		return fmt.Errorf("refunding a copy attempt: %w", err)
+	if err := l.Refund(ctx, key, t.Window); err != nil {
+		return fmt.Errorf("refunding a refused copy attempt: %w", err)
 	}
 	return nil
 }
@@ -218,7 +209,6 @@ type ccPlan struct {
 	clear   bool     // a staff add that clears the address's opt-out
 	holder  *user.User
 	outside bool
-	units   []*ccUnit
 }
 
 // AddCCs adds addresses as copy recipients of a ticket, all or nothing (O2). The
@@ -226,6 +216,12 @@ type ccPlan struct {
 // (a copy never adds). Scope is the caller's question: the door has checked
 // that the actor may see the ticket. canReply is staff's "Can reply" box; the
 // requester side always adds read-and-reply copies.
+//
+// Every address is checked for syntax before any is looked up or charged, so a
+// malformed address refuses the add with nothing spent. Each other address
+// spends its hourly unit and then looks up its holder; from that point its units
+// are kept, whatever the add does after it (a cap, a refusal, a later address),
+// so the failed add still counts against the budgets.
 //
 // An address that already has a row changes nothing for the requester. For
 // staff it upgrades the row in place and never downgrades it (T3), and the
@@ -239,13 +235,9 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 		return nil, fmt.Errorf("adding copies: no address given: %w", ErrValidation)
 	}
 	staff := actor.staffSide()
-	var (
-		out   []CCAddOutcome
-		units []*ccUnit
-	)
+	var out []CCAddOutcome
 	err := s.atomic.InTx(ctx, func(st Store, au audit.Store, _ *notification.Changes) error {
 		out = out[:0]
-		units = units[:0]
 		t, err := st.GetByIDForUpdate(ctx, ticketID)
 		if err != nil {
 			return fmt.Errorf("reading the ticket: %w", err)
@@ -256,14 +248,22 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 		if s.IsClosed(t) {
 			return ErrClosed
 		}
+		addrs := make([]string, 0, len(emails))
+		for _, raw := range emails {
+			email, err := normaliseCCAddress(raw)
+			if err != nil {
+				return ErrCCInvalidAddress
+			}
+			addrs = append(addrs, email)
+		}
 		rows, err := st.ListCCs(ctx, ticketID)
 		if err != nil {
 			return fmt.Errorf("listing copies: %w", err)
 		}
 		lim := s.ccLimits(ctx)
 		var plans []ccPlan
-		for _, raw := range emails {
-			p, err := s.planCopy(ctx, st, t, raw, rows, canReply, actor, staff, lim, &units)
+		for _, email := range addrs {
+			p, err := s.planCopy(ctx, st, t, email, rows, canReply, actor, staff, lim)
 			if err != nil {
 				return err
 			}
@@ -292,11 +292,6 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 			if err != nil {
 				return err
 			}
-			if changed {
-				for _, u := range p.units {
-					u.written = true
-				}
-			}
 			id := p.row.ID
 			if !p.isNew {
 				id = p.prev.ID
@@ -305,53 +300,32 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 		}
 		return nil
 	})
-	// Budgets are refunded only after the outcome is known: an address that
-	// wrote nothing, in an add that did not commit, gives its unit back.
-	var refundErr error
-	for _, u := range units {
-		if rerr := u.refund(ctx); rerr != nil && refundErr == nil {
-			refundErr = rerr
-		}
-	}
 	if err != nil {
 		return nil, fmt.Errorf("adding copies: %w", err)
-	}
-	if refundErr != nil {
-		return out, fmt.Errorf("adding copies: %w", refundErr)
 	}
 	return out, nil
 }
 
-// planCopy decides one address. It spends the address's budget units, appended
-// to units, and returns an error for a refusal, marking the units neutral when
-// the refusal is the neutral 422.
-func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, raw string, rows []CCRecord, canReply bool,
-	actor Actor, staff bool, lim CCLimits, units *[]*ccUnit) (ccPlan, error) {
-	start := len(*units)
-	neutral := func(err error) (ccPlan, error) {
-		for _, u := range (*units)[start:] {
-			u.neutral = true
-		}
-		return ccPlan{}, err
-	}
-	email, err := normaliseCCAddress(raw)
-	if err != nil {
-		return ccPlan{}, ErrCCInvalidAddress
-	}
-	// The account's own budget first, one unit per address. A refusal that
-	// says nothing about the address gives the unit back.
-	var hourly *ccUnit
+// planCopy decides one normalised address. It spends the requester's or staff's
+// hourly unit, then the holder lookup runs, and any later budget spent is kept.
+// A refusal is the error it names: the neutral 422 for an address the requester
+// side may not copy, and a budget refusal is CCRateLimited.
+func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string, rows []CCRecord, canReply bool,
+	actor Actor, staff bool, lim CCLimits) (ccPlan, error) {
+	budget, key, limit := s.cc.Hourly, actor.UserID.String(), lim.AddsPerHour
 	if staff {
-		hourly, err = takeCCUnit(ctx, s.cc.Staff, actor.UserID.String(), CCStaffAddsPerHour)
-	} else {
-		hourly, err = takeCCUnit(ctx, s.cc.Hourly, actor.UserID.String(), lim.AddsPerHour)
+		budget, key, limit = s.cc.Staff, actor.UserID.String(), CCStaffAddsPerHour
 	}
+	taken, err := takeCCUnit(ctx, budget, key, limit)
 	if err != nil {
 		return ccPlan{}, err
 	}
-	*units = append(*units, hourly)
-	if !hourly.taken.Allowed {
-		return ccPlan{}, &CCRateLimited{RetryAfter: hourly.taken.RetryAfter}
+	if !taken.Allowed {
+		// Refused before any lookup ran, so this attempt is not charged.
+		if err := refundCCUnit(ctx, budget, key, taken); err != nil {
+			return ccPlan{}, err
+		}
+		return ccPlan{}, &CCRateLimited{RetryAfter: taken.RetryAfter}
 	}
 
 	holder, err := s.lookupHolder(ctx, email)
@@ -366,7 +340,7 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, raw string, 
 	// A row for the address, or for the account under another address (its
 	// address changed after it was copied), is already there: nothing new.
 	if prev, ok := findCopy(rows, email, linkedID); ok {
-		p := ccPlan{row: prev, prev: prev, holder: holder, units: []*ccUnit{hourly}}
+		p := ccPlan{row: prev, prev: prev, holder: holder}
 		if staff {
 			p.row.StaffGrant = true
 			// An account's row is stored with can_reply true; the box is ignored
@@ -401,12 +375,12 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, raw string, 
 	case CCRefusedIsRequester:
 		return ccPlan{}, ErrCCIsRequester
 	case CCRefusedOptedOut, CCRefusedService:
-		return neutral(ErrCCAddressUnavailable)
+		return ccPlan{}, ErrCCAddressUnavailable
 	case CCRefusedNoAccount:
 		if staff {
 			return ccPlan{}, ErrCCNeedsAccount
 		}
-		return neutral(ErrCCAddressUnavailable)
+		return ccPlan{}, ErrCCAddressUnavailable
 	default:
 		return ccPlan{}, fmt.Errorf("deciding a copy: unknown refusal %d", verdict.Refusal)
 	}
@@ -416,10 +390,9 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, raw string, 
 		if err != nil {
 			return ccPlan{}, err
 		}
-		*units = append(*units, daily)
-		if !daily.taken.Allowed {
+		if !daily.Allowed {
 			// Neutral, not a 429: a 429 would say others copy this address.
-			return neutral(ErrCCAddressUnavailable)
+			return ccPlan{}, ErrCCAddressUnavailable
 		}
 	}
 
@@ -446,7 +419,6 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, raw string, 
 			return ccPlan{}, err
 		}
 	}
-	p.units = (*units)[start:]
 	return p, nil
 }
 
