@@ -2,6 +2,8 @@ package ticket_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"testing"
@@ -147,6 +149,24 @@ func (e *ccEnv) lastEntry(t *testing.T, action string) audit.Entry {
 	return audit.Entry{}
 }
 
+// hourlySpent is the requester's hourly units spent on copy adds.
+func (e *ccEnv) hourlySpent(t *testing.T, reporter uuid.UUID) int {
+	t.Helper()
+	n, err := e.mem.Spent(context.Background(), "cc-add:"+reporter.String(), time.Now())
+	require.NoError(t, err)
+	return n
+}
+
+// dailySpent is the address's day count on the requester side (the Daily
+// limiter's key: its name, then cc-target:<sha256 of the address>).
+func (e *ccEnv) dailySpent(t *testing.T, email string) int {
+	t.Helper()
+	sum := sha256.Sum256([]byte(email))
+	n, err := e.mem.Spent(context.Background(), "cc-target:cc-target:"+hex.EncodeToString(sum[:]), time.Now())
+	require.NoError(t, err)
+	return n
+}
+
 func copyRowActor(row ticket.CCRecord) ticket.Actor {
 	id := row.ID
 	return ticket.Actor{Role: user.RoleUser, CCID: &id, CCTier: ticket.CCRead}
@@ -267,6 +287,7 @@ func TestAddCCs_PerAddressDayIsTheNeutral422(t *testing.T) {
 	assert.ErrorIs(t, err, ticket.ErrCCAddressUnavailable, "the day's cap is the neutral 422, not a 429")
 	var limited *ticket.CCRateLimited
 	assert.False(t, errors.As(err, &limited))
+	assert.Equal(t, 1, env.dailySpent(t, "same@external.example"), "the refused attempt does not spend the day")
 
 	// Staff are not under the address cap.
 	_, err = env.h.svc.AddCCs(context.Background(), second.ID, []string{"same@external.example"}, false, env.staff())
@@ -465,4 +486,84 @@ func TestAddCCs_UnitsOfAddressesThatReachALookupStaySpent(t *testing.T) {
 			assert.Equal(t, tc.wantSpent, spent, "the units of looked-up addresses are kept")
 		})
 	}
+}
+
+// The address's day is charged only when the add commits. A ticket cap refuses
+// the add after the address reached its holder lookup: the requester's hourly
+// unit stays spent, and the day is not.
+func TestAddCCs_CapRefusalSpendsHourlyNotDaily(t *testing.T) {
+	env := newCCEnv(t)
+	env.limits.MaxPerTicket = 1
+	_, err := env.add(env.staff(), false, "first@external.example")
+	require.NoError(t, err)
+
+	_, err = env.add(env.requester(), false, "probe@external.example")
+	assert.ErrorIs(t, err, ticket.ErrCCLimit)
+	assert.Equal(t, 1, env.hourlySpent(t, env.reporter))
+	assert.Zero(t, env.dailySpent(t, "probe@external.example"))
+}
+
+// An add that committed charges its address's day once.
+func TestAddCCs_CommittedAddChargesTheDayOnce(t *testing.T) {
+	env := newCCEnv(t)
+	_, err := env.add(env.requester(), false, "once@external.example")
+	require.NoError(t, err)
+	assert.Equal(t, 1, env.dailySpent(t, "once@external.example"))
+	assert.Equal(t, 1, env.hourlySpent(t, env.reporter))
+}
+
+// A write that fails rolls the add back, and the day is given back with it. The
+// hourly unit stays spent: the address reached its lookup.
+func TestAddCCs_RolledBackAddRefundsTheDay(t *testing.T) {
+	env := newCCEnv(t)
+	env.h.auditStore.failOnCall = env.h.auditStore.calls + 1
+
+	_, err := env.add(env.requester(), false, "lost@external.example")
+	require.Error(t, err)
+	assert.Empty(t, env.rows(t), "the rolled-back add left no row")
+	assert.Equal(t, 1, env.hourlySpent(t, env.reporter))
+	assert.Zero(t, env.dailySpent(t, "lost@external.example"))
+}
+
+// One requester failing again and again against an address does not use up the
+// address's day for another requester.
+func TestAddCCs_OneRequestersFailuresDoNotSpendTheDayForAnother(t *testing.T) {
+	env := newCCEnv(t)
+	env.limits.MaxPerTicket = 1
+	env.limits.NewPerAddressPerDay = 1
+	const target = "target@external.example"
+	_, err := env.add(env.staff(), false, "full@external.example")
+	require.NoError(t, err)
+
+	for i := 0; i < 5; i++ {
+		_, err = env.add(env.requester(), false, target)
+		assert.ErrorIs(t, err, ticket.ErrCCLimit)
+	}
+	assert.Zero(t, env.dailySpent(t, target))
+
+	other := uuid.New()
+	second := env.h.seedOpenTicket(other)
+	_, err = env.h.svc.AddCCs(context.Background(), second.ID, []string{target}, false,
+		ticket.Actor{UserID: &other, Role: user.RoleUser})
+	assert.NoError(t, err, "another requester can still copy the address for the day")
+}
+
+// A later malformed request keeps what the earlier failed add spent, and spends
+// nothing more.
+func TestAddCCs_MalformedAfterAFailedAddKeepsWhatItSpent(t *testing.T) {
+	env := newCCEnv(t)
+	env.limits.MaxPerTicket = 1
+	_, err := env.add(env.staff(), false, "full@external.example")
+	require.NoError(t, err)
+	req := env.requester()
+
+	_, err = env.add(req, false, "probe1@external.example", "probe2@external.example")
+	assert.ErrorIs(t, err, ticket.ErrCCLimit)
+	assert.Equal(t, 2, env.hourlySpent(t, env.reporter))
+	lookups := env.lookups
+
+	_, err = env.add(req, false, "probe3@external.example", "not an address")
+	assert.ErrorIs(t, err, ticket.ErrCCInvalidAddress)
+	assert.Equal(t, 2, env.hourlySpent(t, env.reporter), "the malformed request spent nothing")
+	assert.Equal(t, lookups, env.lookups, "the malformed request looked nothing up")
 }
