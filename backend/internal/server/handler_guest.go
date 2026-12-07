@@ -360,12 +360,8 @@ func (s *Server) serveGuestFields(w http.ResponseWriter, r *http.Request) {
 // GET /api/v1/guest/ticket
 func (s *Server) handleGuestGetTicket(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
-		Error(w, http.StatusNotFound, "not_found", "not found")
-		return
-	}
 	t, ok := s.guestTicketFromRequest(r)
-	if !ok {
+	if !ok || !s.guestLinkMayReach(r, t) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -473,7 +469,11 @@ func guestWriteError(w http.ResponseWriter, err error) {
 // POST /api/v1/guest/replies
 func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+	// A CC's link does not reply yet: a reply by a copy row needs its tier and
+	// its attribution (cc_id, by_cc), which the guest reply path does not carry.
+	// Refused as the generic 404 until that lands. The guest's own link replies
+	// in guest submission, as before.
+	if !s.guestOwnLinkMayReach(r) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -539,7 +539,11 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 // the instance-wide maximum.
 func (s *Server) handleGuestUploadAttachment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.GuestAttachmentsEnabled(ctx) { // includes guest submission
+	// A CC's link does not upload yet: its tier (read, reply, or read-only)
+	// decides whether it may, and that check is not built (WP-21). The guest's
+	// own link uploads as before, while guest attachments are on (which implies
+	// guest submission).
+	if !ownGuestLink(r) || !s.adminSvc.GuestAttachmentsEnabled(ctx) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -669,15 +673,13 @@ func retryAfterSeconds(d time.Duration) string {
 // number and nothing else, as for a normal submission.
 func (s *Server) handleGuestFollowUp(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.guestTicketFromRequest(r)
-	if !ok || !s.tickets.IsClosed(t) {
+	// A CC's link never follows up: a follow-up is the guest's, and a copy must
+	// not open a ticket of its own (§2.2).
+	if !ok || !s.tickets.IsClosed(t) || !s.guestOwnLinkMayReach(r) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
 	ctx := r.Context()
-	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
-		Error(w, http.StatusNotFound, "not_found", "not found")
-		return
-	}
 	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-submit:"+authmw.ClientAddr(r)) {
 		return
 	}
@@ -720,7 +722,10 @@ func (s *Server) handleGuestFollowUp(w http.ResponseWriter, r *http.Request) {
 // nothing about what exists.
 func (s *Server) handleGuestResend(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+	// Off is the only position with no link at all. In copy recipients only a
+	// resend may still send a CC their own link; PrepareGuestLink decides what
+	// it sends, at send time, so this answer does not depend on a match.
+	if !s.adminSvc.GuestCCLinksAllowed(ctx) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -764,10 +769,15 @@ func (s *Server) PrepareGuestLink(ctx context.Context, ev notification.Event) (n
 	if ev.Type == notification.EventGuestLinkResent && ev.TicketID == uuid.Nil {
 		id, err := s.tickets.GuestTicketIDFor(ctx, ticket.TrackingNumber(ev.TrackingNumber), ev.Recipient)
 		if errors.Is(err, ticket.ErrGuestTokenNotFound) {
-			return ev, false, nil
+			return s.prepareCCResend(ctx, ev)
 		}
 		if err != nil {
 			return ev, false, err
+		}
+		// The guest's own link is sent in guest submission only: copy recipients
+		// only sends nothing for a guest's ticket, whatever the address matched.
+		if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+			return ev, false, nil
 		}
 		// A second budget, keyed on the ticket rather than the caller, and far
 		// tighter than the per-address one.
@@ -799,6 +809,29 @@ func (s *Server) PrepareGuestLink(ctx context.Context, ev notification.Event) (n
 		ev.TicketID = id
 	}
 	return s.tickets.IssueGuestLink(ctx, ev)
+}
+
+// prepareCCResend is the resend for a CC's own link: the address is a copy
+// row's on an account's ticket with that tracking number. It is sent when copy
+// recipients are on and the position admits a link on an account's ticket. It
+// is charged to that row's budget, once a match exists, as the guest's is.
+func (s *Server) prepareCCResend(ctx context.Context, ev notification.Event) (notification.Event, bool, error) {
+	tid, ccID, ok, err := s.tickets.CCLinkTargetFor(ctx, ticket.TrackingNumber(ev.TrackingNumber), ev.Recipient)
+	if err != nil {
+		return ev, false, err
+	}
+	if !ok || !ccLinkMayReach(s.adminSvc.TicketCCEnabled(ctx), s.adminSvc.GuestPosition(ctx), false) {
+		return ev, false, nil
+	}
+	allowed, err := allowOncePerRow(ctx, s.guestResendLimiter, "guest-resend:"+tid.String()+":"+ccID.String())
+	if err != nil {
+		return ev, false, err
+	}
+	if !allowed {
+		return ev, false, nil
+	}
+	ev.TicketID = tid
+	return s.tickets.IssueCCLink(ctx, ev, ccID)
 }
 
 // guestAttachmentMaxBytes is what a guest may upload per file: the

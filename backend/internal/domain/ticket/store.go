@@ -117,9 +117,14 @@ type Store interface {
 	// ClearCCOptOut removes an address's opt-out on a ticket, reporting whether
 	// one was there. A staff add does it.
 	ClearCCOptOut(ctx context.Context, ticketID uuid.UUID, email string) (bool, error)
-	// TicketByGuestToken answers only the guest's own link: a CC's token is
-	// ErrGuestTokenNotFound here. WP-10 replaces it with the principal-aware lookup.
-	TicketByGuestToken(ctx context.Context, hash string) (Ticket, error)
+	// GuestLinkByToken resolves a token to its ticket and to the copy row it
+	// belongs to: the row is invalid for the guest's own link. A revoked or
+	// expired token is ErrGuestTokenNotFound.
+	GuestLinkByToken(ctx context.Context, hash string) (Ticket, uuid.NullUUID, error)
+	// CreateCCGuestToken stores the hash of a CC's own link; DeleteCCGuestTokens
+	// rotates that one CC's link and nothing else.
+	CreateCCGuestToken(ctx context.Context, id, ticketID, ccID uuid.UUID, hash string, expiresAt time.Time) error
+	DeleteCCGuestTokens(ctx context.Context, ccID uuid.UUID) error
 	TouchGuestToken(ctx context.Context, hash string) error
 	// DeleteExpiredGuestTokens removes every token past its expiry and reports
 	// how many. Expired tokens already resolve to nothing; this only stops the

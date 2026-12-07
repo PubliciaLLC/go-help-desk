@@ -1280,8 +1280,9 @@ func (s *Store) CreateGuestToken(ctx context.Context, id, ticketID uuid.UUID, ha
 // TicketByGuestToken returns ticket.ErrGuestTokenNotFound for every reason a
 // token does not resolve, so the caller has one case to answer and cannot leak
 // which one it was. A CC's link is refused here too: it is not the guest's
-// link, and answering it as one would give a CC the guest's powers. WP-10
-// replaces this lookup with the principal-aware one.
+// link, and answering it as one would give a CC the guest's powers. The service
+// reaches both principals through GuestLinkByToken; this guest-only form is what
+// the store's own tests pin.
 func (s *Store) TicketByGuestToken(ctx context.Context, hash string) (ticket.Ticket, error) {
 	t, cc, err := s.TicketAndCCByGuestToken(ctx, hash)
 	if err != nil {
@@ -1291,6 +1292,12 @@ func (s *Store) TicketByGuestToken(ctx context.Context, hash string) (ticket.Tic
 		return ticket.Ticket{}, ticket.ErrGuestTokenNotFound
 	}
 	return t, nil
+}
+
+// GuestLinkByToken is the principal-aware lookup: the ticket, and the copy row
+// when the token is a CC's own link (invalid for the guest's).
+func (s *Store) GuestLinkByToken(ctx context.Context, hash string) (ticket.Ticket, uuid.NullUUID, error) {
+	return s.TicketAndCCByGuestToken(ctx, hash)
 }
 
 func (s *Store) TouchGuestToken(ctx context.Context, hash string) error {

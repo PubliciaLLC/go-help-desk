@@ -3,8 +3,9 @@ package server_test
 import (
 	"bytes"
 	"context"
-	"log/slog"
+	"encoding/json"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -69,7 +70,7 @@ func ccLinkOn(t *testing.T, h *harness, ticketID uuid.UUID, email string) (uuid.
 	t.Helper()
 	ctx := context.Background()
 	id := uuid.New()
-	_, err := h.ticketStore.InsertCC(ctx, ticketstore.CC{ID: id, TicketID: ticketID, Email: email, AddedBy: "requester"})
+	_, err := h.ticketStore.InsertCC(ctx, ticketstore.CC{ID: id, TicketID: ticketID, Email: email, AddedBy: "requester", CanReply: true})
 	require.NoError(t, err)
 	raw, hashed, err := auth.GenerateToken()
 	require.NoError(t, err)
@@ -163,6 +164,9 @@ func TestCCLink_DiesWhenTicketCCIsOff(t *testing.T) {
 	require.Equal(t, http.StatusOK, read(), "the link lives again when the switch is back")
 }
 
+// answers is the status a route gives in off, copy-only and submission.
+type answers struct{ off, copyOnly, submission int }
+
 // The position table: every guest-token route, for each principal, in each
 // position. The seven gate sites of handler_guest.go are the rows that carry a
 // token or a position; a CC's link is refused on the three routes that are
@@ -174,8 +178,6 @@ func TestGuestPosition_EverySiteByPrincipal(t *testing.T) {
 		ccOnGuest   = "CC's link, guest ticket"
 		ccOnAccount = "CC's link, account ticket"
 	)
-	// want[route][principal] is the status for off, copy-only and submission.
-	type answers struct{ off, copyOnly, submission int }
 	want := map[string]map[string]answers{
 		"GET /guest/ticket": {
 			guestLink:   {404, 404, 200},
@@ -221,6 +223,22 @@ func TestGuestPosition_EverySiteByPrincipal(t *testing.T) {
 					require.Equal(t, p.pick(a), status, "%s by %s at %s", route, principal, p.name)
 				}
 			}
+
+			// The three sites that take no token are decided by the position
+			// alone. Resend is answered in copy recipients only: it sends nothing
+			// for a guest's ticket there, and that is decided at send time.
+			tk, _ := guestOwnedTicket(t, h)
+			fields := h.doGuest(t, http.MethodGet, "/api/v1/guest/fields?category_id="+h.catID.String(), "", nil)
+			fields.Body.Close()
+			require.Equal(t, p.pick(answers{404, 404, 200}), fields.StatusCode, "GET /guest/fields at %s", p.name)
+			create := h.doGuest(t, http.MethodPost, "/api/v1/guest/tickets", "", json.RawMessage(guestTicketBody(h)))
+			createBody, _ := io.ReadAll(create.Body)
+			create.Body.Close()
+			require.Equal(t, p.pick(answers{404, 404, 201}), create.StatusCode, "POST /guest/tickets at %s: %s", p.name, createBody)
+			resendRes := h.doGuest(t, http.MethodPost, "/api/v1/guest/resend", "",
+				map[string]any{"tracking_number": string(tk.TrackingNumber), "email": "guest@test.local"})
+			resendRes.Body.Close()
+			require.Equal(t, p.pick(answers{404, 202, 202}), resendRes.StatusCode, "POST /guest/resend at %s", p.name)
 		})
 	}
 }

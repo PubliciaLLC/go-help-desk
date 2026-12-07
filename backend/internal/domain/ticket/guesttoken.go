@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -163,46 +164,183 @@ func (s *Service) IssueGuestToken(ctx context.Context, ticketID uuid.UUID) (stri
 	return s.issueGuestToken(ctx, s.store, t)
 }
 
-// TicketForGuestToken resolves a raw token to the one ticket it names, for
-// READING. A closed ticket resolves (#349): closing stops rotating the link, so
-// the last link sent reads the archive until it expires. Anything that would
-// write must resolve through TicketForGuestWrite instead.
+// GuestLink is what a guest-token request reaches: the ticket, and the copy row
+// when the token is a CC's own link. CCID is uuid.Nil for the guest's own link.
+type GuestLink struct {
+	Ticket Ticket
+	CCID   uuid.UUID
+}
+
+// GuestLinkForToken resolves a raw token to the ticket it names and the
+// principal it is held by, for READING. A closed ticket resolves (#349): closing
+// stops rotating the link, so the last link sent reads the archive until it
+// expires. Anything that would write must resolve through GuestLinkForWrite.
 //
 // The raw value is hashed here and the hash alone reaches the store, so a
 // token never appears in a query log. First use is stamped on the row; a
 // failure to stamp is not a failure to read, because losing a diagnostic is
 // not worth refusing a customer their own ticket.
-func (s *Service) TicketForGuestToken(ctx context.Context, raw string) (Ticket, error) {
+func (s *Service) GuestLinkForToken(ctx context.Context, raw string) (GuestLink, error) {
 	if raw == "" {
-		return Ticket{}, ErrGuestTokenNotFound
+		return GuestLink{}, ErrGuestTokenNotFound
 	}
 	hashed := auth.HashToken(raw)
-	t, err := s.store.TicketByGuestToken(ctx, hashed)
+	t, cc, err := s.store.GuestLinkByToken(ctx, hashed)
 	if err != nil {
-		return Ticket{}, err
+		return GuestLink{}, err
 	}
 	_ = s.store.TouchGuestToken(ctx, hashed)
-	return t, nil
+	l := GuestLink{Ticket: t}
+	if cc.Valid {
+		l.CCID = cc.UUID
+	}
+	return l, nil
 }
 
-// TicketForGuestWrite is TicketForGuestToken for a route that changes
-// something — a reply, an upload, anything that could reopen. It refuses a
-// closed ticket with ErrGuestTokenNotFound, the same error as a token that
-// never existed, so the caller's refusal is the generic 404 and does not
-// reveal that the ticket exists (#349).
+// GuestLinkForWrite is GuestLinkForToken for a route that changes something — a
+// reply, an upload, anything that could reopen. It refuses a closed ticket with
+// ErrGuestTokenNotFound, the same error as a token that never existed, so the
+// caller's refusal is the generic 404 and does not reveal that the ticket exists
+// (#349).
 //
 // Here, in the service, so that the one rule — "a link writes only while the
 // ticket is not Closed" — has one home that every guest write route reaches
 // through its middleware, rather than one check per handler.
-func (s *Service) TicketForGuestWrite(ctx context.Context, raw string) (Ticket, error) {
-	t, err := s.TicketForGuestToken(ctx, raw)
+func (s *Service) GuestLinkForWrite(ctx context.Context, raw string) (GuestLink, error) {
+	l, err := s.GuestLinkForToken(ctx, raw)
+	if err != nil {
+		return GuestLink{}, err
+	}
+	if l.Ticket.StatusID == s.sys.closedID {
+		return GuestLink{}, ErrGuestTokenNotFound
+	}
+	return l, nil
+}
+
+// TicketForGuestToken resolves a raw token to the one ticket it names, for
+// READING, and answers only the guest's own link. A CC's link is
+// ErrGuestTokenNotFound here: callers that predate the CC principal keep their
+// powers, and a CC never gains the guest's. Use GuestLinkForToken to accept both.
+func (s *Service) TicketForGuestToken(ctx context.Context, raw string) (Ticket, error) {
+	l, err := s.GuestLinkForToken(ctx, raw)
 	if err != nil {
 		return Ticket{}, err
 	}
-	if t.StatusID == s.sys.closedID {
+	if l.CCID != uuid.Nil {
 		return Ticket{}, ErrGuestTokenNotFound
 	}
-	return t, nil
+	return l.Ticket, nil
+}
+
+// TicketForGuestWrite is TicketForGuestToken for a route that changes
+// something, and refuses a closed ticket as GuestLinkForWrite does.
+func (s *Service) TicketForGuestWrite(ctx context.Context, raw string) (Ticket, error) {
+	l, err := s.GuestLinkForWrite(ctx, raw)
+	if err != nil {
+		return Ticket{}, err
+	}
+	if l.CCID != uuid.Nil {
+		return Ticket{}, ErrGuestTokenNotFound
+	}
+	return l.Ticket, nil
+}
+
+// IssueCCLink is the send-time half of a CC's own link (M5). It rotates that
+// CC's link on an open ticket, and adds one beside the others on a closed
+// ticket, as the guest's link does. It leaves the guest's link and every other
+// CC's link alone.
+//
+// ok is false when there is nothing to send: the ticket is gone, or the row is
+// not on it. The raw token exists in the returned event only.
+func (s *Service) IssueCCLink(ctx context.Context, ev notification.Event, ccID uuid.UUID) (notification.Event, bool, error) {
+	var (
+		t     Ticket
+		token string
+		email string
+		ok    bool
+	)
+	err := s.atomic.InTx(ctx, func(st Store, _ audit.Store, _ *notification.Changes) error {
+		// Decided afresh on every attempt, as IssueGuestLink does.
+		t, token, email, ok = Ticket{}, "", "", false
+		var err error
+		t, err = st.GetByIDForUpdate(ctx, ev.TicketID)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		rows, err := st.ListCCs(ctx, t.ID)
+		if err != nil {
+			return fmt.Errorf("reading copy recipients: %w", err)
+		}
+		row, found := findCC(rows, ccID)
+		if !found {
+			return nil
+		}
+		raw, hashed, err := auth.GenerateToken()
+		if err != nil {
+			return fmt.Errorf("generating CC guest token: %w", err)
+		}
+		if t.StatusID != s.sys.closedID {
+			if err := st.DeleteCCGuestTokens(ctx, ccID); err != nil {
+				return fmt.Errorf("clearing previous CC guest token: %w", err)
+			}
+		}
+		if err := st.CreateCCGuestToken(ctx, uuid.New(), t.ID, ccID, hashed, time.Now().Add(GuestTokenTTL)); err != nil {
+			return fmt.Errorf("storing CC guest token: %w", err)
+		}
+		token, email, ok = raw, row.Email, true
+		return nil
+	})
+	if err != nil || !ok {
+		return ev, false, err
+	}
+	ev.GuestToken = token
+	ev.Recipient = email
+	ev.TrackingNumber = string(t.TrackingNumber)
+	return ev, true, nil
+}
+
+// CCLinkTargetFor finds the email-only copy a resend asks for: the row whose
+// address is email, on the account's ticket with that tracking number. A guest's
+// ticket never matches, because a copy's link is for an account's ticket (the
+// guest's own address is matched by GuestTicketIDFor). ok is false when nothing
+// matches. It runs at send time, never on the request.
+func (s *Service) CCLinkTargetFor(ctx context.Context, tn TrackingNumber, email string) (ticketID, ccID uuid.UUID, ok bool, err error) {
+	if _, verr := user.ValidateEmail(email); verr != nil {
+		return uuid.Nil, uuid.Nil, false, nil
+	}
+	t, err := s.store.GetByTrackingNumber(ctx, tn)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return uuid.Nil, uuid.Nil, false, nil
+		}
+		return uuid.Nil, uuid.Nil, false, fmt.Errorf("finding ticket for copy link: %w", err)
+	}
+	if t.GuestEmail != nil {
+		return uuid.Nil, uuid.Nil, false, nil
+	}
+	rows, err := s.store.ListCCs(ctx, t.ID)
+	if err != nil {
+		return uuid.Nil, uuid.Nil, false, fmt.Errorf("reading copy recipients: %w", err)
+	}
+	for _, r := range rows {
+		if !r.UserID.Valid && strings.EqualFold(r.Email, email) {
+			return t.ID, r.ID, true, nil
+		}
+	}
+	return uuid.Nil, uuid.Nil, false, nil
+}
+
+// findCC is the copy row with id among rows.
+func findCC(rows []CCRecord, id uuid.UUID) (CCRecord, bool) {
+	for _, r := range rows {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return CCRecord{}, false
 }
 
 // GuestTicketIDFor resolves a tracking number and address to a ticket id for

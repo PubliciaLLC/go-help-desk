@@ -130,13 +130,16 @@ type Viewer struct {
 	Kind          Kind
 	UserID        uuid.UUID // uuid.Nil for Anonymous and Guest
 	GuestTicketID uuid.UUID // the one ticket a guest token opens
-	Levels        catalogue.Levels
-	Scope         Scope
-	Via           Via
-	Credential    CredentialKind
-	CredentialID  uuid.UUID
-	Machine       bool // acting through a key, an OAuth client or a token, not a web session
-	Scopes        []string
+	// GuestCCID is the copy row a CC's own link belongs to, and uuid.Nil for the
+	// guest's own link. It is set only with GuestTicketID (WP-10).
+	GuestCCID    uuid.UUID
+	Levels       catalogue.Levels
+	Scope        Scope
+	Via          Via
+	Credential   CredentialKind
+	CredentialID uuid.UUID
+	Machine      bool // acting through a key, an OAuth client or a token, not a web session
+	Scopes       []string
 	// CC is set when the request reaches its ticket as a copy recipient.
 	CC *CCParty
 	// TicketCCEnabled is the ticket_cc_enabled switch as the viewer was built.

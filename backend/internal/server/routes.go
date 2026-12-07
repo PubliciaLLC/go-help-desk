@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -686,23 +687,24 @@ func (s *Server) guestRouter() *chi.Mux {
 }
 
 // resolveGuestToken hashes and looks up a raw token, returning the id of the
-// one ticket it names, closed or not: for READ routes. Every failure is the
-// same error; the middleware turns all of them into the same 404.
-func (s *Server) resolveGuestToken(ctx context.Context, raw string) (string, error) {
-	t, err := s.tickets.TicketForGuestToken(ctx, raw)
+// one ticket it names and the copy row a CC's own link belongs to (uuid.Nil for
+// the guest's link), closed or not: for READ routes. Every failure is the same
+// error; the middleware turns all of them into the same 404.
+func (s *Server) resolveGuestToken(ctx context.Context, raw string) (string, uuid.UUID, error) {
+	l, err := s.tickets.GuestLinkForToken(ctx, raw)
 	if err != nil {
-		return "", err
+		return "", uuid.Nil, err
 	}
-	return t.ID.String(), nil
+	return l.Ticket.ID.String(), l.CCID, nil
 }
 
 // resolveGuestTokenForWrite is resolveGuestToken for the routes that change
 // something. A closed ticket fails here with the same error as a bad token, so
 // the refusal is the generic 404 and does not reveal that the ticket exists.
-func (s *Server) resolveGuestTokenForWrite(ctx context.Context, raw string) (string, error) {
-	t, err := s.tickets.TicketForGuestWrite(ctx, raw)
+func (s *Server) resolveGuestTokenForWrite(ctx context.Context, raw string) (string, uuid.UUID, error) {
+	l, err := s.tickets.GuestLinkForWrite(ctx, raw)
 	if err != nil {
-		return "", err
+		return "", uuid.Nil, err
 	}
-	return t.ID.String(), nil
+	return l.Ticket.ID.String(), l.CCID, nil
 }
