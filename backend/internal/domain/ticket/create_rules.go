@@ -157,6 +157,14 @@ func ShapeCreate(v viewer.Viewer, req CreateRequest) (ShapedCreate, error) {
 	if err := capability.Require(v, capability.TicketCreate); err != nil {
 		return ShapedCreate{}, err
 	}
+	// Copies at creation are a session act (ticket.create.cc), for REST and MCP
+	// alike: a machine credential is refused them here, before anything else is
+	// read, so an agent cannot mail copies through a key.
+	if len(req.CCs) > 0 || req.CCCanReply != nil {
+		if err := capability.Require(v, capability.TicketCreateCC); err != nil {
+			return ShapedCreate{}, err
+		}
+	}
 	onBehalf := req.ReporterUserID != nil || req.ReporterEmail != nil
 	if onBehalf {
 		if err := capability.Require(v, capability.TicketCreateOnBehalf); err != nil {
