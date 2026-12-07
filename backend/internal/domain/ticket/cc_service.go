@@ -470,8 +470,11 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string
 		p := ccPlan{row: prev, prev: prev, holder: holder}
 		if staff {
 			p.row.StaffGrant = true
-			// An account's row is stored with can_reply true; the box is ignored
-			// for it (§2.7a).
+			// A new account's row is stored with can_reply true and the box is
+			// ignored for it (§2.7a). On a re-add the stored row decides, and the
+			// box can only upgrade it: an unticked box leaves a read-only row
+			// (a converted T2 copy, or an email-only row that took the address)
+			// read-only, and a re-add never downgrades a row (S1, r2).
 			p.row.CanReply = prev.CanReply || canReply
 		}
 		return p, nil

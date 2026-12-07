@@ -129,30 +129,36 @@ var _ ticket.CreateDoor = (*Server)(nil).CreateTicket
 // AddReply is the reply door, for the ticket t that the caller resolved and
 // authorised (REST's requireTicketAccess, MCP's ticket lookup). In order:
 //
-//  1. ticket.ShapeReply: may this caller reply, say it internally or silently,
+//  1. may the viewer open t at all (tickets.Access, which also finds a copy
+//     recipient's row). Refused as the gate refuses it: a belt for the day a
+//     surface hands the door a ticket it did not check. A Guest viewer opens
+//     nothing here (a guest link has its own routes), so it is refused here too,
+//     and not told it has no user identity;
+//  2. a copy recipient is shaped as a copy (tickets.CopyViewer, P1) before
+//     anything below reads the viewer, so a staff member who reaches t only as a
+//     copy cannot write as staff whichever surface handed the door the viewer.
+//     A no-op for every other persona;
+//  3. ticket.ShapeReply: may this caller reply, say it internally or silently,
 //     and has it said anything;
-//  2. may the viewer open t at all (ticket.CanView), refused as the gate refuses
-//     it: a belt for the day a surface hands the door a ticket it did not check.
-//     A Guest viewer opens nothing here (a guest link has its own routes), so it
-//     is refused here too, and not told it has no user identity;
-//  3. a user behind the credential (a reply is written by somebody);
-//  4. who the requester is mailed at (ReplyRecipient), when anyone is;
-//  5. the reopen window and the status a reopen goes to;
-//  6. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
+//  4. a user behind the credential (a reply is written by somebody);
+//  5. who the requester is mailed at (ReplyRecipient), when anyone is;
+//  6. the reopen window and the status a reopen goes to;
+//  7. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
 //     answers inside the window;
-//  7. the author's name, so the answer names who wrote it as the list does;
-//  8. the reply shaped for the viewer (ticket.ReplyFor).
+//  8. the author's name, so the answer names who wrote it as the list does;
+//  9. the reply shaped for the viewer (ticket.ReplyFor).
 func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket, req ticket.ReplyRequest) (ticket.ReplyResult, error) {
-	shaped, err := ticket.ShapeReply(v, req)
-	if err != nil {
-		return ticket.ReplyResult{}, err
-	}
 	acc, err := s.tickets.Access(ctx, v, t)
 	if err != nil {
 		return ticket.ReplyResult{}, err
 	}
 	if !acc.Open {
 		return ticket.ReplyResult{}, ticketstore.TicketNotFoundError(t.ID.String())
+	}
+	v = s.tickets.CopyViewer(ctx, v, acc)
+	shaped, err := ticket.ShapeReply(v, req)
+	if err != nil {
+		return ticket.ReplyResult{}, err
 	}
 	// A copy recipient's reply is written with its copy row and its side: the
 	// viewer carries the row and tier (P1), and ActorOf turns them into the actor.
