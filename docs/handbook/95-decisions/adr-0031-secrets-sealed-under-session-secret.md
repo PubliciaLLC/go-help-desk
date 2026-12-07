@@ -9,13 +9,13 @@ reviewed_by: ""
 code_sources:
   - backend/internal/atrest/atrest.go
   - backend/internal/database/atreststore/open.go
-  - backend/internal/database/migrations/000077_secrets_at_rest.up.sql
+  - backend/internal/database/migrations/000078_secrets_at_rest.up.sql
 design_sections:
   - Authentication Methods
   - "Settings: one table (C-04, DE-9, C-20)"
   - Webhooks (C-08, DE-7, C-15)
 migrations:
-  - "000077"
+  - "000078"
 openapi_tags: []
 aliases: [ADR-0031, secrets sealed under session secret]
 ---
@@ -52,8 +52,8 @@ The owner ruled on questions 1, 2, 5 and 6 of the design, and the recommended an
 - **Backups.** A database dump holds ciphertext and is useless without `SESSION_SECRET`, which is the goal. The operator must keep `SESSION_SECRET` apart from the backups, and a restore needs the same value.
 - **Lost key.** `adopt-secrets-key` clears what cannot be read and says so. A webhook whose signing secret cannot be read is disabled and its secret cleared. A webhook with no secret is not touched. A cleared webhook can be re-enabled with no new secret, and it then sends unsigned, as a webhook created without a secret does. SAML and OIDC stop loading until the administrator supplies new values, and TOTP enrolments are cleared, with the users listed in the audit entry.
 - **Unreadable values at runtime** read as unset, pause their hook, or fail TOTP closed. A paused hook is not sent at all, so none goes out unsigned or with the wrong key.
-- **Old binaries.** Migration 000077 makes an older server refuse to start on the upgraded database, because the old migration source has no file 77. Old replicas must be stopped during the upgrade, because an old binary reading a sealed value would use the envelope text as the secret.
-- **Rollback.** `unseal-secrets` must run first. The down migration of 000077 refuses while anything is sealed, and says so.
+- **Old binaries.** Migration 000078 makes an older server refuse to start on the upgraded database, because the old migration source has no file 78. Old replicas must be stopped during the upgrade, because an old binary reading a sealed value would use the envelope text as the secret.
+- **Rollback.** `unseal-secrets` must run first. The down migration of 000078 refuses while anything is sealed, and says so.
 - **Not covered.** A stolen `SESSION_SECRET` together with a database dump opens everything. The process holds the key and the plaintext in memory. Root on the application host reads both. Webhook URLs, which are the credential for Slack, Teams and Discord, are not sealed (AR-38); `sessions.data` holds staged secrets in clear for minutes (AR-39); and legacy plaintext is accepted on read until the next start (AR-40). One environment secret now guards both cookies and stored secrets (AR-41), and unreadable values are reported per replica, at start only (AR-42).
 - **Related decisions.** ADR-0008 (credentials stored as hashes need no key) and ADR-0012 (the generated JWT key stays unencrypted, for the reason that ADR-0012 gives). This ADR does not change either.
 
@@ -61,7 +61,7 @@ The owner ruled on questions 1, 2, 5 and 6 of the design, and the recommended an
 
 - `atrest.DeriveKey`, `Seal`, `Open` and `Reveal`: the key, the envelope and the associated data. in `backend/internal/atrest/atrest.go`
 - `atreststore.Open`: the start guard, the canary and the sealing of legacy plaintext in one transaction. in `backend/internal/database/atreststore/open.go`
-- Migration 000077 adds the check table and `users.mfa_fp`, and its down refuses while anything is sealed. in `backend/internal/database/migrations/000077_secrets_at_rest.up.sql`
+- Migration 000078 adds the check table and `users.mfa_fp`, and its down refuses while anything is sealed. in `backend/internal/database/migrations/000078_secrets_at_rest.up.sql`
 
 ## Tests that pin it
 
@@ -73,9 +73,9 @@ The tests are named here as plain code. They become citations when `verified_at`
 - A wrong key changes nothing and refuses: `backend/internal/database/atreststore/open_test.go#TestOpen_WrongKeyRefusesAndWritesNothing`, `backend/internal/database/atreststore/open_test.go#TestOpen_RefusalMessageNamesTheCommandsAndNoSecret`
 - Concurrent first starts write one canary: `backend/internal/database/atreststore/open_test.go#TestOpen_ConcurrentFirstStartsWriteOneCanary`
 - Every stored secret is sealed, for every key the policy marks as a secret: `backend/internal/database/adminstore_atrest_test.go#TestAdminStore_EverySecretKeyIsStoredSealed`
-- The TOTP fingerprint is over the plaintext, and the migration backfills it that way: `backend/internal/database/migration_000077_secrets_at_rest_test.go#TestMigration077_BackfillsFingerprintOverPlaintext`, `backend/internal/domain/auth/totpfingerprint_db_test.go#TestTOTPFingerprint_ColumnMatchesGo`
-- A TOTP session survives the upgrade and the sealing: `backend/internal/database/migration_000077_secrets_at_rest_test.go#TestMigration077_TOTPSessionStaysUnrestrictedAcrossUpgradeAndSealing`
-- The down refuses while sealed: `backend/internal/database/migration_000077_secrets_at_rest_test.go#TestMigration077_DownRefusesWhileSealed`
+- The TOTP fingerprint is over the plaintext, and the migration backfills it that way: `backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_BackfillsFingerprintOverPlaintext`, `backend/internal/domain/auth/totpfingerprint_db_test.go#TestTOTPFingerprint_ColumnMatchesGo`
+- A TOTP session survives the upgrade and the sealing: `backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_TOTPSessionStaysUnrestrictedAcrossUpgradeAndSealing`
+- The down refuses while sealed: `backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_DownRefusesWhileSealed`
 - An older server refuses a newer schema: `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`
 - Rotation, adoption and rollback: `backend/internal/database/atreststore/rotate_test.go#TestRotate_RefusesWhileAServerIsConnected`, `backend/internal/database/atreststore/adopt_test.go#TestAdopt_DiscardsOnlyUnreadable`, `backend/internal/database/atreststore/unseal_test.go#TestUnseal_RefusesIfAnythingUnreadable`
 - An unreadable webhook secret never sends: `backend/internal/server/notify/webhook_atrest_test.go#TestWebhookDispatch_UnreadableSecretNeverSends`

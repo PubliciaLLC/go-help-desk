@@ -28,20 +28,20 @@ import (
 )
 
 const (
-	migration077Up   = "migrations/000077_secrets_at_rest.up.sql"
-	migration077Down = "migrations/000077_secrets_at_rest.down.sql"
+	migration078Up   = "migrations/000078_secrets_at_rest.up.sql"
+	migration078Down = "migrations/000078_secrets_at_rest.down.sql"
 )
 
-// Migration 000077 adds the check row that guards SESSION_SECRET and the TOTP
+// Migration 000078 adds the check row that guards SESSION_SECRET and the TOTP
 // fingerprint column. Existing TOTP rows get their fingerprint from the
 // plaintext secret, with the expression sessions.sql has always used, so no
 // restricted-session decision changes on upgrade.
-func TestMigration077_BackfillsFingerprintOverPlaintext(t *testing.T) {
+func TestMigration078_BackfillsFingerprintOverPlaintext(t *testing.T) {
 	ctx := context.Background()
 	dsn := scratchDatabase(t)
 
 	// Bring the database to 76 by hand, write plaintext TOTP rows at that
-	// schema, then let the server's own path run 77.
+	// schema, then let the server's own path run 78.
 	src, err := iofs.New(database.MigrationFiles(), ".")
 	require.NoError(t, err)
 	m, err := migrate.NewWithSourceInstance("iofs", src, database.MigrateURL(dsn))
@@ -79,7 +79,7 @@ func TestMigration077_BackfillsFingerprintOverPlaintext(t *testing.T) {
 
 // The check row is one row, keyed by a constant, with a key id that is 16 lower
 // hex digits and a canary that is an envelope. Anything else is refused.
-func TestMigration077_SecretKeyCheckRow(t *testing.T) {
+func TestMigration078_SecretKeyCheckRow(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
@@ -113,7 +113,7 @@ func TestMigration077_SecretKeyCheckRow(t *testing.T) {
 // The down migration removes the column and the table once nothing is sealed.
 // Sealing needs the key, which a migration does not have, so it refuses while
 // any stored secret carries the envelope prefix.
-func TestMigration077_DownRefusesWhileSealed(t *testing.T) {
+func TestMigration078_DownRefusesWhileSealed(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
@@ -129,7 +129,7 @@ func TestMigration077_DownRefusesWhileSealed(t *testing.T) {
 	// the transaction, so it runs inside a savepoint that is rolled back.
 	_, err = tx.ExecContext(ctx, `SAVEPOINT down`)
 	require.NoError(t, err)
-	b, err := os.ReadFile(migration077Down)
+	b, err := os.ReadFile(migration078Down)
 	require.NoError(t, err)
 	_, err = tx.ExecContext(ctx, string(b))
 	require.Error(t, err)
@@ -147,7 +147,7 @@ func TestMigration077_DownRefusesWhileSealed(t *testing.T) {
 // Once every stored value is plaintext again (what unseal-secrets leaves, and
 // what a database that never had a key holds) the down migration runs, and the
 // up migration runs again over it.
-func TestMigration077_DownAfterUnsealSucceeds(t *testing.T) {
+func TestMigration078_DownAfterUnsealSucceeds(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
@@ -159,7 +159,7 @@ func TestMigration077_DownAfterUnsealSucceeds(t *testing.T) {
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
 	require.NoError(t, err)
 
-	execMigrationFile(t, ctx, tx, migration077Down, nil)
+	execMigrationFile(t, ctx, tx, migration078Down, nil)
 	var n int
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns
 		WHERE table_name = 'users' AND column_name = 'mfa_fp'`).Scan(&n))
@@ -168,7 +168,7 @@ func TestMigration077_DownAfterUnsealSucceeds(t *testing.T) {
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT to_regclass('secret_key_check') IS NOT NULL`).Scan(&exists))
 	require.False(t, exists, "the check row is gone")
 
-	execMigrationFile(t, ctx, tx, migration077Up, nil)
+	execMigrationFile(t, ctx, tx, migration078Up, nil)
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT to_regclass('secret_key_check') IS NOT NULL`).Scan(&exists))
 	require.True(t, exists, "up again creates the check row")
 }
@@ -185,9 +185,9 @@ func openTestSQL(t *testing.T, dsn string) *sql.DB {
 
 // AR-34: a TOTP-proved session stays unrestricted across the upgrade and the
 // start that seals the secret. The fingerprint is backfilled over the
-// plaintext at 77, so the load that follows still matches the proof the
-// session carried at 76, and sealing does not change it.
-func TestMigration077_TOTPSessionStaysUnrestrictedAcrossUpgradeAndSealing(t *testing.T) {
+// plaintext at 78, so the load that follows still matches the proof the
+// session carried at 77, and sealing does not change it.
+func TestMigration078_TOTPSessionStaysUnrestrictedAcrossUpgradeAndSealing(t *testing.T) {
 	ctx := context.Background()
 	dsn := scratchDatabase(t)
 	src, err := iofs.New(database.MigrationFiles(), ".")

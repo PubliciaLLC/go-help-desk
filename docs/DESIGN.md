@@ -3640,7 +3640,7 @@ carries it.
 `totp_fp` (`u.mfa_fp`, when `mfa_enabled`), `passkey_ids` (the account's credential
 ids). The fingerprint is over the plaintext secret and is stored in `users.mfa_fp`
 (1.3.0). The secret itself is sealed at rest (see Secrets at rest), so SQL cannot
-compute the fingerprint from the stored value. Migration 000077 backfills the column
+compute the fingerprint from the stored value. Migration 000078 backfills the column
 over the plaintext, and every writer sets it in the same statement as the sealed
 secret, so no TOTP session is restricted by the upgrade or by sealing.
 
@@ -6354,7 +6354,7 @@ random nonce would break the SQL match on `url`); and the staged values in
   setting, does not open. A value with no `enc:v1:` prefix is legacy plaintext: it
   is accepted on read and sealed at the next start. The empty string stays empty,
   because "unset" is `""` in four places.
-- **Guard.** Migration 000077 adds the single-row `secret_key_check` table, holding
+- **Guard.** Migration 000078 adds the single-row `secret_key_check` table, holding
   a canary sealed under the current key and the key id. Every start runs one
   transaction under an advisory lock, before any listener opens:
   - no check row: write the canary, seal all legacy plaintext, start;
@@ -6401,7 +6401,7 @@ random nonce would break the SQL match on `url`); and the staged values in
     entry holds counts and ids, never values.
   - `server unseal-secrets [--confirm]`: the rollback path. It writes every value back
     as plaintext and deletes the check row. It refuses, listing the values, if any
-    cannot be opened. The down migration of 000077 refuses while anything is sealed,
+    cannot be opened. The down migration of 000078 refuses while anything is sealed,
     so run this first.
 - **Recovery** for each feature, and the lost-key consequences, are in the SAML and
   OIDC sections, and in the upgrade notes for 1.3.0.
