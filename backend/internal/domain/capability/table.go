@@ -93,6 +93,7 @@ func buildTable() map[Cap][6]Rule {
 		staffAPIKeys    = "staff_can_create_api_keys"
 		selfSignup      = "self_signup_enabled"
 		connectionsOn   = "mcp_connections_enabled"
+		ticketCC        = "ticket_cc_enabled"
 
 		closeWords      = "only admins can close tickets"
 		fieldEditWords  = "only staff can edit custom fields"
@@ -183,6 +184,20 @@ func buildTable() map[Cap][6]Rule {
 		TicketCannedResponses: row("", staffOnlyScreen, no, no, no, no, y, y),
 		TicketCCsAccountState: row("", "the account state of a CC is shown to a person on the staff screen only (planned, #696)",
 			no, no, no, no, sess, sess),
+		TicketCCsRead: row("", "the copy list: a requester sees every row and a copy sees its own row only, while copy recipients are on; staff see the tier of each row, and the account state only in a session (body cap ticket.ccs.account_state); no MCP tool",
+			no, ownSet(guestSubmission), ownSet(ticketCC), ownSet(ticketCC), scope, y),
+		TicketCCsAdd: row("", "adding copies is a requester's or staff's act, in a session; a copy never adds; a guest adds by its own link, as the requester side, while copy recipients are on",
+			no, ownSet(guestSubmission), sessSet(ticketCC), refuse("copy recipients cannot add others"), sessSet(ticketCC), sessSet(ticketCC)),
+		TicketCCsRemove: row("", "removing a copy is a session action (a guest's own link is the one exception): the requester removes the rows it added, a copy removes itself, staff remove any in reach",
+			no, ownSet(guestSubmission), sessSet(ticketCC), sessSet(ticketCC), sess, sess),
+		TicketCCsGrantReply: row("", "the \"Can reply\" box is staff's: a requester or a copy who sends it is refused with 400, whatever its value",
+			no, na, refuse("can_reply is set by staff only"), refuse("can_reply is set by staff only"), sessSet(ticketCC), sessSet(ticketCC)),
+		TicketCreateCC: row("", "copies at creation are a session act while copy recipients are on; a guest files without them",
+			na, no, sessSet(ticketCC), sessSet(ticketCC), sessSet(ticketCC), sessSet(ticketCC)),
+		ListRelation: row("", "the picker's relation filter is a requester's; staff are refused it; ungated, since while copy recipients are off it answers with the caller's own tickets",
+			no, no, sess, sess, refuse("relation applies to requesters only"), refuse("relation applies to requesters only")),
+		AccountCCLink: row("", "a signed-in person holding an old copy link converts it to the account; a session act while copy recipients are on",
+			no, no, sessSet(ticketCC), sessSet(ticketCC), sessSet(ticketCC), sessSet(ticketCC)),
 
 		// ---- lists
 		ListOwn:             row("list_tickets", "", no, na, y, y, y, y),

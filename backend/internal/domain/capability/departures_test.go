@@ -62,6 +62,18 @@ var knownDepartures = []departure{
 	{route: "POST /api/v1/guest/follow-up#second", cap: capability.TicketFollowUp, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestFollowUp"},
 	{route: "POST /api/v1/guest/attachments#closed", cap: capability.TicketAttach, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestUploadAttachment"},
 	{route: "POST /api/v1/guest/attachments#expired", cap: capability.TicketAttach, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestUploadAttachment"},
+	// The copy routes (WP-11): a guest's copy link is closed by the guest position and the copy
+	// switch (404 for every caller), a copy's own link is refused the add and every other row,
+	// and the Can reply box is an input refusal (400) for a requester and for a copy.
+	{route: "GET /api/v1/guest/ccs", cap: capability.TicketCCsRead, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestListCCs"},
+	{route: "POST /api/v1/guest/ccs", cap: capability.TicketCCsAdd, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestAddCC"},
+	{route: "POST /api/v1/guest/ccs", cap: capability.TicketCCsAdd, answer: "404:not_found", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go handleGuestAddCC"},
+	{route: "DELETE /api/v1/guest/ccs/{ccId}", cap: capability.TicketCCsRemove, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestRemoveCC"},
+	{route: "DELETE /api/v1/guest/ccs/{ccId}#other", cap: capability.TicketCCsRemove, answer: "404:not_found", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go handleGuestRemoveCC"},
+	{route: "DELETE /api/v1/tickets/{id}/ccs/{ccId}#other", cap: capability.TicketCCsRemove, answer: "403:forbidden", who: []capability.Persona{P.Req}, evidence: "server/handler_ccs.go handleRemoveCC"},
+	{route: "DELETE /api/v1/tickets/{id}/ccs/{ccId}#other", cap: capability.TicketCCsRemove, answer: "403:forbidden", who: []capability.Persona{P.CC}, evidence: "server/handler_ccs.go handleRemoveCC"},
+	{route: "POST /api/v1/tickets/{id}/ccs#can_reply", cap: capability.TicketCCsGrantReply, answer: "400:bad_request", who: []capability.Persona{P.Req, P.CC}, evidence: "server/handler_ccs.go handleAddCCs"},
+	{route: "POST /api/v1/tickets#cc_can_reply", cap: capability.TicketCCsGrantReply, answer: "400:bad_request", who: []capability.Persona{P.Req, P.CC}, evidence: "domain/ticket/create_rules.go ShapeCreate"},
 	{route: "GET /api/v1/categories", cap: capability.CatalogueCategories, answer: "401", who: []capability.Persona{P.Anon, P.Guest}, evidence: "server/server.go requireSignedInOrGuestsEnabled"},
 	{route: "GET /api/v1/categories/{id}/types", cap: capability.CatalogueTypes, answer: "401", who: []capability.Persona{P.Anon, P.Guest}, evidence: "server/server.go requireSignedInOrGuestsEnabled"},
 	{route: "GET /api/v1/categories/{id}/types", cap: capability.CatalogueTypes, answer: "2xx", who: []capability.Persona{P.Anon, P.Guest}, evidence: "domain/catalogue/tree.go TypesOf"},

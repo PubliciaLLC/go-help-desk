@@ -372,6 +372,14 @@ type Server struct {
 	// 0 off), spent by authmw.ActorLimit in buildRouter and ProtectMCP.
 	actorLimiter *ratelimit.Limiter
 
+	// The copy budgets (WP-11), read by the ticket service through ccDeps: a
+	// requester's adds an hour, a staff member's adds an hour, and each
+	// address's new requester-side copies a day. Keyed per account (a guest's
+	// per ticket), so none is ever a count of one address across accounts.
+	ccAddLimiter    *ratelimit.Limiter
+	ccStaffLimiter  *ratelimit.Limiter
+	ccTargetLimiter *ratelimit.Limiter
+
 	// origin refuses requests from another origin on /api/ and /mcp, and
 	// remembers who it refused. A value of this server, not package state.
 	origin *originGuard
@@ -699,6 +707,14 @@ func New(
 	// One budget per account: key "user:<id>", so the store key is
 	// "actor:user:<id>". A limit of 0 allows everything without a store call.
 	s.actorLimiter = ratelimit.New(s.rateStore, "actor", cfg.ActorRateLimitPerMinute, time.Minute)
+	// The figures are read from the settings on each use (TakeWithLimit), so
+	// the constructor's limit is only the nominal one Refund needs.
+	s.ccAddLimiter = ratelimit.New(s.rateStore, "cc-add", 1, time.Hour)
+	s.ccStaffLimiter = ratelimit.New(s.rateStore, "cc-add-staff", 1, time.Hour)
+	s.ccTargetLimiter = ratelimit.New(s.rateStore, "cc-target", 1, 24*time.Hour)
+	if s.tickets != nil {
+		s.tickets.SetCCDeps(s.ccDeps())
+	}
 	s.origin = newOriginGuard(cfg.BaseURL)
 	s.buildOAuthLimiters()
 	s.router = s.buildRouter()

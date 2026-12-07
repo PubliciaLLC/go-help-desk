@@ -23,6 +23,9 @@ var pureSites = []string{
 	"CreateFollowUp", "StillEntitled", "TicketView", "addThread",
 	"handleAddFollower", "handleAddLink", "handleListLinks",
 	"handleListStatusHistory", "handleRemoveLink",
+	// ccDeps: the copy's audit flag cc_outside_scope, which records whether a
+	// staff account copied on a ticket is outside its scope. It gates nothing.
+	"ccDeps",
 }
 
 // TestAccess_CallSitesAreNamed reads the non-test source of the server and MCP

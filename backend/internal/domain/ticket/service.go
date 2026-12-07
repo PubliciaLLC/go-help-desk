@@ -962,6 +962,11 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		if len(in.CCs) > 0 {
 			ps, err := s.planCopies(ctx, st, t, in.CCs, in.CCCanReply, ccActor, ccStaff, ccDays)
 			if err != nil {
+				// A refused address names its field as a create does: "cc[n]".
+				var fe *CCFieldError
+				if errors.As(err, &fe) {
+					fe.Field = fmt.Sprintf("cc[%d]", fe.Index)
+				}
 				return err
 			}
 			plans = ps

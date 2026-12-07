@@ -117,7 +117,7 @@ func TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404(t *testing.T) {
 		}
 		require.True(t, found, "%s: no exception says the closed gate is 404:not_found for every caller", key)
 	}
-	require.Equal(t, 7, n, "the seven /guest routes")
+	require.Equal(t, 10, n, "the ten /guest routes: seven, and the three copy routes (WP-11)")
 }
 
 // The object check is a fact of the route, derivable from the key: every key
@@ -207,6 +207,9 @@ var variantDoors = map[string]capability.Cap{
 	"POST /api/v1/tickets#priority":                capability.TicketCreatePriority,
 	"POST /api/v1/tickets/{id}/replies#internal":   capability.TicketReplyInternal,
 	"POST /api/v1/tickets/{id}/replies#silent":     capability.TicketReplySilent,
+	"POST /api/v1/tickets#cc":                      capability.TicketCreateCC,
+	"POST /api/v1/tickets#cc_can_reply":            capability.TicketCCsGrantReply,
+	"POST /api/v1/tickets/{id}/ccs#can_reply":      capability.TicketCCsGrantReply,
 }
 
 func TestRouteCaps_AVariantKeepsItsRoutesDoorUnlessItIsDeclared(t *testing.T) {

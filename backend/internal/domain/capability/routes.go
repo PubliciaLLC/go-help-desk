@@ -83,6 +83,19 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/guest/attachments#closed":  {TicketAttach},
 	"POST /api/v1/guest/attachments#expired": {TicketAttach},
 
+	// ---- Copy recipients (WP-11): a ticket's copies, and a guest's link to them
+	"GET /api/v1/tickets/{id}/ccs":                 {TicketCCsRead, TicketCCsAccountState},
+	"POST /api/v1/tickets/{id}/ccs":                {TicketCCsAdd},
+	"POST /api/v1/tickets/{id}/ccs#can_reply":      {TicketCCsGrantReply},
+	"DELETE /api/v1/tickets/{id}/ccs/{ccId}":       {TicketCCsRemove},
+	"DELETE /api/v1/tickets/{id}/ccs/{ccId}#other": {TicketCCsRemove},
+	"POST /api/v1/tickets#cc":                      {TicketCreateCC},
+	"POST /api/v1/tickets#cc_can_reply":            {TicketCCsGrantReply},
+	"GET /api/v1/guest/ccs":                        {TicketCCsRead},
+	"POST /api/v1/guest/ccs":                       {TicketCCsAdd},
+	"DELETE /api/v1/guest/ccs/{ccId}":              {TicketCCsRemove},
+	"DELETE /api/v1/guest/ccs/{ccId}#other":        {TicketCCsRemove},
+
 	// ---- The signed-in person: /me
 	"GET /api/v1/me":                           {MeRead},
 	"GET /api/v1/me/api-keys":                  {AccountAPIKeysListRevoke},
@@ -503,6 +516,8 @@ var Profiles = []Profile{
 		"the mask covers the admin log only: a requester's name is in the ticket's audit and history (the one value at which the ticket feeds name a requester)"},
 	{"audit_mask_ticket_log", map[string]string{"audit_mask_requester_names": `"ticket_log"`},
 		"the mask covers the ticket's own logs only: a requester's name is in the admin log"},
+	{"cc_on", map[string]string{"ticket_cc_enabled": "true", "guest_submission_enabled": "true", "guest_attachments_enabled": "true"},
+		"copy recipients are on, with full guests: a copy's link works on a guest's ticket and on an account's (WP-11 adds this profile; the other two are WP-13's)"},
 	{"connections_on", map[string]string{"mcp_connections_enabled": "true"},
 		"people may connect AI assistants with their own account (absent is off, and setup writes it on): the consent page's routes answer, instead of 404 unavailable"},
 	{"signup_on", map[string]string{"self_signup_enabled": "true", "open_registration_enabled": "true"},

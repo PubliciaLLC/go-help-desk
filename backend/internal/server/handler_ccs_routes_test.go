@@ -337,3 +337,34 @@ func TestGuestRemoveCC_AnotherTicketsRowIsTheSame404(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, missing.status, string(missing.raw))
 	require.Equal(t, string(missing.raw), string(cross.raw), "another ticket's row answers the same as no row")
 }
+
+// A requester files a ticket with copies (route #cc): the copies are the
+// requester's, and with copy recipients off the create is refused in words
+// before anything is read.
+func TestCreateTicket_CopiesAreTheRequestersAndOffIs403(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posCopyOnly)
+	body := map[string]any{
+		"subject": "Printer jammed", "description": "again", "category_id": h.catID,
+		"cc": []string{"copied@test.local"},
+	}
+
+	created := ccRead(t, h.doAsUser(t, http.MethodPost, "/api/v1/tickets", body))
+	require.Equal(t, http.StatusCreated, created.status, string(created.raw))
+	id, ok := created.v["id"].(string)
+	require.True(t, ok, "the created ticket carries its id: %s", created.raw)
+	list := ccRead(t, h.doAsUser(t, http.MethodGet, ccsPathOf(uuid.MustParse(id)), nil))
+	require.Equal(t, http.StatusOK, list.status, string(list.raw))
+	rows := ccRowList(t, list.v)
+	require.Len(t, rows, 1)
+	require.Equal(t, "requester", rows[0]["added_by"], "a requester's copy at creation is the requester's")
+	require.Equal(t, true, rows[0]["removable"])
+
+	setTicketCC(t, h, false)
+	refused := ccRead(t, h.doAsUser(t, http.MethodPost, "/api/v1/tickets", body))
+	require.Equal(t, http.StatusForbidden, refused.status, string(refused.raw))
+	require.Equal(t, "forbidden", ccErrCode(refused.v))
+	require.Equal(t, "copy recipients are turned off on this help desk", ccErrMessage(refused.v))
+}

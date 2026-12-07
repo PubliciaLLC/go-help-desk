@@ -260,8 +260,8 @@ type ccDayUnit struct {
 // staff it upgrades the row in place and never downgrades it (T3), and the
 // outcome says so. Every outcome is in the order of emails.
 func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []string, canReply bool, actor Actor) ([]CCAddOutcome, error) {
-	if actor.CCID != nil || actor.UserID == nil {
-		// A copy never adds. Guest-link adds are not made through this door.
+	if actor.CCID != nil || (actor.UserID == nil && !actor.isGuest()) {
+		// A copy never adds. A guest's own link adds as the requester side.
 		return nil, ErrForbidden
 	}
 	if len(emails) == 0 {
@@ -311,6 +311,9 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 type CCFieldError struct {
 	Index int
 	Err   error
+	// Field names the address in the request: "emails[n]" on an add, and
+	// "cc[n]" on a create (set by the create).
+	Field string
 }
 
 func (e *CCFieldError) Error() string { return e.Err.Error() }
@@ -321,7 +324,7 @@ func (e *CCFieldError) Unwrap() error { return e.Err }
 func ccFieldErr(i int, err error) error {
 	for _, refusal := range []error{ErrCCInvalidAddress, ErrCCIsRequester, ErrCCAddressUnavailable, ErrCCNeedsAccount} {
 		if errors.Is(err, refusal) {
-			return &CCFieldError{Index: i, Err: err}
+			return &CCFieldError{Index: i, Err: err, Field: fmt.Sprintf("emails[%d]", i)}
 		}
 	}
 	return err
@@ -357,7 +360,7 @@ func (s *Service) planCopies(ctx context.Context, st Store, t Ticket, emails []s
 	for i, raw := range emails {
 		email, err := normaliseCCAddress(raw)
 		if err != nil {
-			return nil, &CCFieldError{Index: i, Err: ErrCCInvalidAddress}
+			return nil, &CCFieldError{Index: i, Err: ErrCCInvalidAddress, Field: fmt.Sprintf("emails[%d]", i)}
 		}
 		addrs = append(addrs, email)
 	}
@@ -408,7 +411,7 @@ func (s *Service) planCopies(ctx context.Context, st Store, t Ticket, emails []s
 			if err := refundCCUnit(ctx, s.cc.Daily, key, taken); err != nil {
 				return nil, err
 			}
-			return nil, &CCFieldError{Index: i, Err: ErrCCAddressUnavailable}
+			return nil, &CCFieldError{Index: i, Err: ErrCCAddressUnavailable, Field: fmt.Sprintf("emails[%d]", i)}
 		}
 		days.units = append(days.units, ccDayUnit{key: key, taken: taken})
 	}
@@ -439,9 +442,9 @@ func (s *Service) writeCopies(ctx context.Context, st Store, au audit.Store, t T
 // side may not copy, and a budget refusal is CCRateLimited.
 func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string, rows []CCRecord, canReply bool,
 	actor Actor, staff bool, lim CCLimits) (ccPlan, error) {
-	budget, key, limit := s.cc.Hourly, actor.UserID.String(), lim.AddsPerHour
+	budget, key, limit := s.cc.Hourly, actor.budgetKey(t), lim.AddsPerHour
 	if staff {
-		budget, key, limit = s.cc.Staff, actor.UserID.String(), CCStaffAddsPerHour
+		budget, key, limit = s.cc.Staff, actor.budgetKey(t), CCStaffAddsPerHour
 	}
 	taken, err := takeCCUnit(ctx, budget, key, limit)
 	if err != nil {
@@ -521,7 +524,7 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string
 		TicketID:      t.ID,
 		Email:         email,
 		UserID:        verdict.userIDNull(),
-		AddedByUserID: uuid.NullUUID{UUID: *actor.UserID, Valid: true},
+		AddedByUserID: actorAccount(actor),
 		CreatedAt:     time.Now(),
 	}
 	if staff {
@@ -740,6 +743,42 @@ func findCopy(rows []CCRecord, email string, account uuid.NullUUID) (CCRecord, b
 func addressDigest(email string) string {
 	h := sha256.Sum256([]byte(email))
 	return hex.EncodeToString(h[:])
+}
+
+// actorAccount is the account an actor acts as, null for a guest's link.
+func actorAccount(a Actor) uuid.NullUUID {
+	if a.UserID == nil {
+		return uuid.NullUUID{}
+	}
+	return uuid.NullUUID{UUID: *a.UserID, Valid: true}
+}
+
+// CopiesOf lists the copy rows of a ticket, as the store gives them. What of
+// them a viewer may see is the caller's decision.
+func (s *Service) CopiesOf(ctx context.Context, ticketID uuid.UUID) ([]CCRecord, error) {
+	rows, err := s.store.ListCCs(ctx, ticketID)
+	if err != nil {
+		return nil, fmt.Errorf("listing copies: %w", err)
+	}
+	return rows, nil
+}
+
+// CopyAccessName is the tier a copy row gives on its ticket, as an audit entry and
+// a copy list name it: "read", "reply" or "reply_notes". holder is the account
+// the row names, when the caller has it; ok is false for a linked row whose
+// account is not holder, which has no tier this can state.
+func CopyAccessName(r CCRecord, holder *user.User) (name string, ok bool) {
+	return ccAccessName(r, holder)
+}
+
+// CopyTierName is the name of a tier a viewer holds on a ticket (the CC access
+// of the viewer's own row).
+func CopyTierName(t CCTier) string { return accessName(t) }
+
+// CopyRemovableByRequester is whether the requester side may remove the row: the
+// rows it added.
+func CopyRemovableByRequester(r CCRecord) bool {
+	return CCMayRemove(RemoveByRequester, ccRowOf(r), false)
 }
 
 // userIDNull is the linked account of a verdict, null for an email-only copy.

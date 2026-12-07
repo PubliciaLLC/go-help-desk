@@ -148,6 +148,12 @@ func (s *Server) ticketRouter() *chi.Mux {
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff)).
 			Get("/canned-responses", s.handleListTicketCannedResponses)
 
+		// Copy recipients (WP-11, design §4 routes 1 to 3). The list is open to a
+		// machine credential with tickets:read, and the writes are session only.
+		r.Get("/ccs", s.handleListCCs)
+		r.With(authmw.DenyMachineCredentials).Post("/ccs", s.handleAddCCs)
+		r.With(authmw.DenyMachineCredentials).Delete("/ccs/{ccId}", s.handleRemoveCC)
+
 		r.Get("/attachments", s.handleListAttachments)
 		r.Post("/attachments", s.handleUploadAttachment)
 		r.Get("/attachments/{attachId}", s.handleDownloadAttachment)
@@ -665,6 +671,8 @@ func (s *Server) guestRouter() *chi.Mux {
 	r.Group(func(r chi.Router) {
 		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
 		r.Get("/ticket", s.handleGuestGetTicket)
+		// Route 4 (WP-11): the copies the link may see.
+		r.Get("/ccs", s.handleGuestListCCs)
 	})
 	// The one write that accepts a closed ticket (#349): a guest's follow-up. It
 	// resolves for a READ and requires Closed itself (handleGuestFollowUp), so
@@ -682,6 +690,10 @@ func (s *Server) guestRouter() *chi.Mux {
 		r.Use(authmw.GuestAuth(s.resolveGuestTokenForWrite, s.guestLevels))
 		r.Post("/replies", s.handleGuestAddReply)
 		r.Post("/attachments", s.handleGuestUploadAttachment)
+		// A guest's copies (WP-11, routes 5 and 6): the guest's own link adds and
+		// removes its own rows; a copy's link removes only itself.
+		r.Post("/ccs", s.handleGuestAddCC)
+		r.Delete("/ccs/{ccId}", s.handleGuestRemoveCC)
 	})
 	return r
 }

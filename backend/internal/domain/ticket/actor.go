@@ -81,3 +81,31 @@ func (a Actor) plainRequester() bool {
 func (a Actor) staffSide() bool {
 	return !a.requesterRole()
 }
+
+// GuestActor is the actor a guest's own link acts as, or a copy's own link when
+// ccID is that copy's row (WP-11). A guest has no account, so the actor has no
+// user id; it is the requester role, so the requester rules read it through
+// RequesterSide, as they read a signed-in requester.
+func GuestActor(ccID uuid.UUID) Actor {
+	a := Actor{Role: user.RoleUser}
+	if ccID != uuid.Nil {
+		a.CCID = &ccID
+	}
+	return a
+}
+
+// isGuest reports whether the actor is a guest's own link: the requester role
+// with no account and no copy row.
+func (a Actor) isGuest() bool {
+	return a.UserID == nil && a.CCID == nil && a.Role == user.RoleUser
+}
+
+// budgetKey is the key the copy budgets count the actor's adds under: the
+// account, or for a guest the ticket the link reaches (a guest has no account to
+// count under, and one ticket's link must not spend another's budget).
+func (a Actor) budgetKey(t Ticket) string {
+	if a.UserID != nil {
+		return a.UserID.String()
+	}
+	return "guest:" + t.ID.String()
+}

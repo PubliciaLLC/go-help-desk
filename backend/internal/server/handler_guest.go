@@ -21,6 +21,8 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
+
+	"github.com/go-chi/chi/v5"
 )
 
 // The guest surface. Five routes, each doing one thing, mounted outside the
@@ -899,4 +901,116 @@ func refundable(status int, code string) bool {
 		return true
 	}
 	return false
+}
+
+// The guest's copy routes (WP-11, design §4 routes 4 to 6). The guest's own
+// link is the requester side of its ticket: it lists the copies, adds, and
+// removes the rows it added. A copy's own link lists only its own row and
+// removes only that row. Every refusal is the guest's generic 404, which is also
+// what a row that belongs to another ticket is answered with (M2).
+
+// guestCCsMayReach is the gate of a copy route a guest's link reaches: copy
+// recipients are on, and the link reaches the ticket (the guest position and
+// the kind of ticket, as for every guest read).
+func (s *Server) guestCCsMayReach(r *http.Request, t ticket.Ticket) bool {
+	return s.adminSvc.TicketCCEnabled(r.Context()) && s.guestLinkMayReach(r, t)
+}
+
+// guestNotFound is the generic answer of every guest refusal.
+func guestNotFound(w http.ResponseWriter) {
+	Error(w, http.StatusNotFound, "not_found", "not found")
+}
+
+// GET /api/v1/guest/ccs
+//
+// The guest's own link sees the copies in the requester's shape. A copy's link
+// sees its own row only, in the copy's shape.
+func (s *Server) handleGuestListCCs(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t, ok := s.guestTicketFromRequest(r)
+	if !ok || !s.guestCCsMayReach(r, t) {
+		guestNotFound(w)
+		return
+	}
+	rows, err := s.tickets.CopiesOf(ctx, t.ID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	v := authmw.GetViewer(r)
+	if v.GuestCCID == uuid.Nil {
+		JSON(w, http.StatusOK, ccsAnswer(requesterCCList(rows)))
+		return
+	}
+	own := []map[string]any{}
+	for _, row := range rows {
+		if row.ID == v.GuestCCID {
+			m := map[string]any{"id": row.ID, "email": row.Email, "self": true}
+			if name, ok := ticket.CopyAccessName(row, nil); ok {
+				m["access"] = name
+			}
+			own = append(own, m)
+		}
+	}
+	JSON(w, http.StatusOK, ccsAnswer(own))
+}
+
+// POST /api/v1/guest/ccs
+//
+// Only the guest's own link adds. The answer is the copies in the requester's
+// shape, as the requester side of the ticket.
+func (s *Server) handleGuestAddCC(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t, ok := s.guestTicketFromRequest(r)
+	if !ok || !ownGuestLink(r) || !s.guestCCsMayReach(r, t) {
+		guestNotFound(w)
+		return
+	}
+	var body struct {
+		Emails []string `json:"emails"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if _, err := s.tickets.AddCCs(ctx, t.ID, body.Emails, false, ticket.GuestActor(uuid.Nil)); err != nil {
+		if ccAnswerErr(w, err) {
+			return
+		}
+		guestWriteError(w, err)
+		return
+	}
+	rows, err := s.tickets.CopiesOf(ctx, t.ID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, ccsAnswer(requesterCCList(rows)))
+}
+
+// DELETE /api/v1/guest/ccs/{ccId}
+//
+// The guest's own link removes the rows it added. A copy's link removes its own
+// row. Any other row, and a row of another ticket, is the generic 404.
+func (s *Server) handleGuestRemoveCC(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t, ok := s.guestTicketFromRequest(r)
+	ccID, err := uuid.Parse(chi.URLParam(r, "ccId"))
+	if !ok || err != nil || !s.guestCCsMayReach(r, t) {
+		guestNotFound(w)
+		return
+	}
+	v := authmw.GetViewer(r)
+	if v.GuestCCID != uuid.Nil && v.GuestCCID != ccID {
+		guestNotFound(w)
+		return
+	}
+	if err := s.tickets.RemoveCC(ctx, t.ID, ccID, ticket.GuestActor(v.GuestCCID)); err != nil {
+		if errors.Is(err, ticket.ErrNotFound) {
+			guestNotFound(w)
+			return
+		}
+		guestWriteError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

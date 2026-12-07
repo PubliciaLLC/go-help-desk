@@ -147,6 +147,36 @@ var Exceptions = concat(
 	each404("POST /api/v1/guest/attachments#closed", TicketAttach, "guest_attachments_enabled"),
 	each404("POST /api/v1/guest/attachments#expired", TicketAttach, "guest_attachments_enabled"),
 
+	// The copy routes (WP-11): a guest's link to its copies is closed by the
+	// guest position, and every one of them by the copy switch.
+	each404("GET /api/v1/guest/ccs", TicketCCsRead, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/ccs", TicketCCsAdd, "guest_submission_enabled"),
+	each404("DELETE /api/v1/guest/ccs/{ccId}", TicketCCsRemove, "guest_submission_enabled"),
+	each404("GET /api/v1/guest/ccs", TicketCCsRead, "ticket_cc_enabled"),
+	each404("POST /api/v1/guest/ccs", TicketCCsAdd, "ticket_cc_enabled"),
+	each404("DELETE /api/v1/guest/ccs/{ccId}", TicketCCsRemove, "ticket_cc_enabled"),
+	[]Exception{
+		// A copy's own link is refused every other row, and the add (the generic 404).
+		{Route: "POST /api/v1/guest/ccs", Cap: TicketCCsAdd, Persona: Guest, Answer: "404:not_found",
+			When: Condition{State: "the link is a copy's"},
+			Why:  "a copy's own link never adds: the guest's generic 404, as for the guest's follow-up"},
+		{Route: "DELETE /api/v1/guest/ccs/{ccId}#other", Cap: TicketCCsRemove, Persona: Guest, Answer: "404:not_found",
+			When: Condition{State: "the link is a copy's"},
+			Why:  "a copy's own link removes only its own row; another row is the generic 404, the same as no row"},
+		{Route: "DELETE /api/v1/tickets/{id}/ccs/{ccId}#other", Cap: TicketCCsRemove, Persona: Requester, Answer: "403:forbidden",
+			Why: "a requester removes the rows it added; another row is 403 forbidden (the requester side may see the row, not remove it)"},
+		{Route: "DELETE /api/v1/tickets/{id}/ccs/{ccId}#other", Cap: TicketCCsRemove, Persona: CC, Answer: "403:forbidden",
+			Why: "a copy removes itself only; another row is 403 forbidden"},
+		{Route: "POST /api/v1/tickets/{id}/ccs#can_reply", Cap: TicketCCsGrantReply, Persona: Requester, Answer: "400:bad_request",
+			Why: "the Can reply box is an input refusal, not a permission: a requester who sends it is answered 400 bad_request, as for #phone"},
+		{Route: "POST /api/v1/tickets/{id}/ccs#can_reply", Cap: TicketCCsGrantReply, Persona: CC, Answer: "400:bad_request",
+			Why: "the Can reply box is an input refusal for a copy too: 400 bad_request, as for a requester"},
+		{Route: "POST /api/v1/tickets#cc_can_reply", Cap: TicketCCsGrantReply, Persona: Requester, Answer: "400:bad_request",
+			Why: "a requester who sends cc_can_reply is refused 400 bad_request, whatever the value"},
+		{Route: "POST /api/v1/tickets#cc_can_reply", Cap: TicketCCsGrantReply, Persona: CC, Answer: "400:bad_request",
+			Why: "a copy who sends cc_can_reply is refused 400 bad_request"},
+	},
+
 	// ---- The consent page's routes answer 404 unavailable, with their own code, for
 	// every caller while connections are off (the switch, or an allow-list that
 	// cannot be read), and not the 403 forbidden of a closed gate: the page is a

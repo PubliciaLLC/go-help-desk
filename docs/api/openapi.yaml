@@ -3246,6 +3246,101 @@ paths:
                     items: {$ref: '#/components/schemas/AccountGuestReply'}
         '404':
           $ref: '#/components/responses/GuestNotFound'
+  /api/v1/guest/ccs:
+    get:
+      operationId: guestListCCs
+      summary: Read the copies a guest link may see.
+      description: |
+        A guest's own link lists the copies of its ticket in the requester's shape.
+        A copy's own link (a link sent to a copy recipient) lists only its own row,
+        with self true. A link is refused with the generic 404 while copy recipients
+        are off, and while guest submission is off for the guest's own link; a copy's
+        link also needs a position that lets it reach the ticket.
+      tags: ['Guest']
+      x-ghd-handler: handleGuestListCCs
+      security:
+        - guestToken: []
+      responses:
+        '200':
+          description: The copy list, as the link may see it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CCList'
+        '404':
+          $ref: '#/components/responses/GuestNotFound'
+    post:
+      operationId: guestAddCCs
+      summary: Add copy recipients to a guest's ticket.
+      description: |
+        Only the guest's own link adds; a copy's link is answered with the generic
+        404. The addresses are checked as the requester side checks them: a refused
+        address is the neutral 422 cc_address_unavailable, with its field, and is not
+        refunded. Each add is charged to the ticket's guest link, not to an account.
+        can_reply is not accepted here (400 for an unknown field).
+      tags: ['Guest']
+      x-ghd-handler: handleGuestAddCC
+      security:
+        - guestToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [emails]
+              additionalProperties: false
+              properties:
+                emails:
+                  type: array
+                  minItems: 1
+                  items: {type: string}
+      responses:
+        '200':
+          description: The copy list after the add, in the requester's shape.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CCList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/GuestNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/CCAddressRefused'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/v1/guest/ccs/{ccId}:
+    parameters:
+      - name: ccId
+        in: path
+        required: true
+        description: The copy row's id. Another ticket's row, and a row that does not exist, are the same 404.
+        schema: {type: string, format: uuid}
+    delete:
+      operationId: guestRemoveCC
+      summary: Remove a copy recipient through a guest link.
+      description: |
+        The guest's own link removes the rows it added (403 forbidden for a row a
+        staff member added). A copy's link removes its own row only (Remove me). Any
+        other row, and a row of another ticket, is the generic 404.
+      tags: ['Guest']
+      x-ghd-handler: handleGuestRemoveCC
+      security:
+        - guestToken: []
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/GuestNotFound'
   /api/v1/guest/fields:
     get:
       operationId: guestListFields
@@ -6444,6 +6539,158 @@ paths:
       security:
         - sessionCookie: []
       x-ghd-roles: [admin, staff]
+      x-ghd-mfa: true
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TicketNotFound'
+  /api/v1/tickets/{id}/ccs:
+    parameters:
+      - $ref: '#/components/parameters/TicketRef'
+    get:
+      operationId: listTicketCCs
+      summary: List the copy recipients of a ticket, in the caller's shape.
+      description: |
+        Copy recipients receive a ticket's public replies by mail. The answer
+        depends on who asks.
+
+        - Staff and administrators (a session, or a key with tickets:read) get every
+          row with its effective access (read, reply or reply_notes), can_reply and
+          staff_grant. A row with an account also carries user_id, and a session also
+          carries the account (display_name, role and state). A machine credential
+          gets no account.
+        - A requester gets each row's address, who added it, and whether they may
+          remove it (removable). Staff rows are not shown with their tier.
+        - A copy gets its own row only, with self true and its own access. It is
+          never shown another copy's address, and the total counts only its own row.
+
+        While copy recipients are off, a requester or a copy is answered 403
+        forbidden with the words "copy recipients are turned off on this help
+        desk"; staff are not refused. A ticket the caller may not see is 404
+        not_found, as for every ticket route.
+      tags: ['Tickets']
+      x-ghd-handler: handleListCCs
+      security:
+        - sessionCookie: []
+        - apiKey: ['tickets:read']
+        - oauthClient: ['tickets:read']
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      responses:
+        '200':
+          description: The copy list, as the caller may see it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CCList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TicketNotFound'
+    post:
+      operationId: addTicketCCs
+      summary: Add addresses as copy recipients of a ticket.
+      description: |
+        A signed-in session only: an API key or OAuth client is refused 403
+        session_required. The requester (on their own ticket), and staff in scope and
+        administrators, may add. A copy never adds: 403 forbidden.
+
+        The whole request is checked before anything is written; the first address
+        that is refused names its field (emails[n]) in a 422 or 400. An address
+        that already has a row changes nothing for a requester; for staff, a
+        re-add upgrades the row in place and is audited, and never downgrades it.
+
+        can_reply is staff's "Can reply" box. It applies to an address with no
+        account, and is ignored for an address that has one. A requester who sends
+        it (any value) is answered 400 bad_request, "can_reply is set by staff only".
+
+        While copy recipients are off, every caller is answered 403 forbidden with
+        the words "copy recipients are turned off on this help desk".
+
+        Errors: 400 bad_request for a malformed or .invalid address; 409
+        cc_is_requester for the requester's own address; 422 cc_address_unavailable
+        (the neutral answer for an address the requester side may not copy; it does
+        not say why, and does not refund the attempt); 422 cc_needs_account (staff,
+        with the guest position off, for an address that has no account); 409
+        cc_limit when the ticket has the most copies it can have; 409 ticket_closed;
+        429 rate_limited, with Retry-After, when a budget ran out.
+      tags: ['Tickets']
+      x-ghd-handler: handleAddCCs
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [emails]
+              additionalProperties: false
+              properties:
+                emails:
+                  type: array
+                  minItems: 1
+                  items: {type: string}
+                can_reply:
+                  type: boolean
+                  description: Staff only. Defaults to false. Applies to an address with no account.
+      responses:
+        '200':
+          description: The copy list after the add, in the caller's shape.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CCList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TicketNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/CCAddressRefused'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/v1/tickets/{id}/ccs/{ccId}:
+    parameters:
+      - $ref: '#/components/parameters/TicketRef'
+      - name: ccId
+        in: path
+        required: true
+        description: The copy row's id.
+        schema: {type: string, format: uuid}
+    delete:
+      operationId: removeTicketCC
+      summary: Remove a copy recipient from a ticket.
+      description: |
+        A signed-in session only (403 session_required for a key or an OAuth client).
+        A requester removes the rows it added; a copy removes itself (Remove me),
+        which also stops the help desk adding that address back on the requester
+        side; staff in scope and administrators remove any row. Another row is
+        403 forbidden for a requester or a copy. A row that is not on this ticket
+        is 404 not_found.
+      tags: ['Tickets']
+      x-ghd-handler: handleRemoveCC
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: true
       responses:
         '204':
@@ -15551,6 +15798,38 @@ components:
         created_at:
           type: string
           format: date-time
+    CCList:
+      description: The copy recipients of a ticket, in the shape of the caller who asked. Each row carries the keys of that shape and no others.
+      type: object
+      required: [ccs, total]
+      properties:
+        ccs:
+          type: array
+          items:
+            type: object
+            description: |
+              Requester: id, email, added_by, removable. Staff: id, email, added_by,
+              added_by_user_id, created_at, can_reply, staff_grant, access, and for a
+              linked row user_id and (session only) account. Copy: id, email, self, access.
+            properties:
+              id: {type: string, format: uuid}
+              email: {type: string}
+              added_by: {type: string, enum: [requester, staff]}
+              removable: {type: boolean}
+              self: {type: boolean}
+              access: {type: string, enum: [read, reply, reply_notes]}
+              can_reply: {type: boolean}
+              staff_grant: {type: boolean}
+              added_by_user_id: {type: [string, "null"], format: uuid}
+              created_at: {type: string, format: date-time}
+              user_id: {type: string, format: uuid}
+              account:
+                type: object
+                properties:
+                  display_name: {type: string}
+                  role: {type: string}
+                  state: {type: string, enum: [active, disabled, deleted]}
+        total: {type: integer}
     TicketFollower:
       description: Someone following a ticket.
       type: object
@@ -17165,6 +17444,24 @@ components:
         html: {type: string, description: 'The HTML part rendered with sample data, header and footer included, when the draft has one. Show it only in a sandboxed frame.'}
         preview_error: {type: string}
   responses:
+    Conflict:
+      description: |
+        The ticket's state or the copy list refuses the change (`ticket_closed`,
+        `cc_is_requester` for a requester's own address, `cc_limit` when the ticket has the most
+        copies it can have).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    CCAddressRefused:
+      description: |
+        A copy address is refused. `cc_address_unavailable` is the neutral answer for an address
+        the requester side may not copy, whatever the reason, so it does not say who else copies
+        it; `cc_needs_account` is staff's answer when copies to addresses with no account are
+        off. The error carries `field` (`emails[n]`, or `cc[n]` on a ticket create) for the
+        address that refused.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
     NoContent:
       description: Done; no body.
     Unauthorized:

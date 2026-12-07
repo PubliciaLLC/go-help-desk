@@ -61,6 +61,8 @@ var copyReadRoutes = map[string]bool{
 	"GET /api/v1/tickets/{id}/replies":       true,
 	"GET /api/v1/tickets/{id}/attachments":   true,
 	"GET /api/v1/tickets/{id}/custom-fields": true,
+	// A copy reads its own row of the copy list, and only that (WP-11).
+	"GET /api/v1/tickets/{id}/ccs": true,
 }
 
 // TestCCPersona_StaffIsAUserCC walks every route under /tickets/{id} as a staff
