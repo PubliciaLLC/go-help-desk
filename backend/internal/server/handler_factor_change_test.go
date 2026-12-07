@@ -116,7 +116,16 @@ func passkeysOnAccount(t *testing.T, h *harness) int64 {
 // keyIDOf is the row id of the staff account's passkey with this credential id.
 func keyIDOf(t *testing.T, h *harness, credID []byte) uuid.UUID {
 	t.Helper()
-	creds, err := h.passkeyStore.ListByUser(context.Background(), h.staffID)
+	return keyIDOfUser(t, h, h.staffID, credID)
+}
+
+// keyIDOfUser is the row id of the user's passkey with this credential id. A
+// test names the key it means by its credential id, never by its position in
+// the list: keys made in one transaction share created_at, so the list order
+// between them is not defined.
+func keyIDOfUser(t *testing.T, h *harness, userID uuid.UUID, credID []byte) uuid.UUID {
+	t.Helper()
+	creds, err := h.passkeyStore.ListByUser(context.Background(), userID)
 	require.NoError(t, err)
 	var found uuid.UUID
 	for _, c := range creds {
@@ -611,11 +620,9 @@ func TestDeleteOwnPasskey_AStaleSessionIs401AndKeepsTheKey(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 	keepLastCookies(s)
 	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(h.staffID, "second-key")))
-	creds, err := h.passkeyStore.ListByUser(ctx, h.staffID)
-	require.NoError(t, err)
-	second := creds[len(creds)-1].ID
+	second := keyIDOf(t, h, []byte("second-key"))
 
-	_, err = h.tx.Exec(`UPDATE users SET session_epoch = session_epoch + 1 WHERE id = $1`, h.staffID)
+	_, err := h.tx.Exec(`UPDATE users SET session_epoch = session_epoch + 1 WHERE id = $1`, h.staffID)
 	require.NoError(t, err)
 
 	res, body = s.send(t, http.MethodDelete, "/api/v1/me/passkeys/"+second.String(), nil)
@@ -634,9 +641,7 @@ func TestDeleteOwnPasskey_AnUnparseableFlagIs400AndNothingChanges(t *testing.T) 
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 	keepLastCookies(s)
 	require.NoError(t, h.passkeyStore.Create(context.Background(), passkeyFor(h.staffID, "second-key")))
-	creds, err := h.passkeyStore.ListByUser(context.Background(), h.staffID)
-	require.NoError(t, err)
-	second := creds[len(creds)-1].ID
+	second := keyIDOf(t, h, []byte("second-key"))
 	before := sessionCount(t, h)
 
 	for _, q := range []string{"disconnect_other_sessions=maybe", "disconnect_apps=yes"} {
@@ -656,9 +661,7 @@ func TestDeleteOwnPasskey_SessionsBoxEndsTheOthersAndRemakesTheCaller(t *testing
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 	keepLastCookies(s)
 	require.NoError(t, h.passkeyStore.Create(context.Background(), passkeyFor(h.staffID, "second-key")))
-	creds, err := h.passkeyStore.ListByUser(context.Background(), h.staffID)
-	require.NoError(t, err)
-	second := creds[len(creds)-1].ID
+	second := keyIDOf(t, h, []byte("second-key"))
 	other := staffPasswordLogin(t, h)
 
 	res, body = s.send(t, http.MethodDelete, "/api/v1/me/passkeys/"+second.String()+"?disconnect_other_sessions=true", nil)
@@ -680,9 +683,7 @@ func TestDeleteOwnPasskey_PreUpgradeSessionsEndAtTheFirstOwnRemoval(t *testing.T
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 	keepLastCookies(s)
 	require.NoError(t, h.passkeyStore.Create(context.Background(), passkeyFor(h.staffID, "second-key")))
-	creds, err := h.passkeyStore.ListByUser(context.Background(), h.staffID)
-	require.NoError(t, err)
-	second := creds[len(creds)-1].ID
+	second := keyIDOf(t, h, []byte("second-key"))
 	legacy := &session{h: h, jar: cookiesFrom(h.legacySessionCookieFor(t, auth.SessionData{
 		UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true,
 	}))}
@@ -730,9 +731,7 @@ func TestDeleteOwnPasskey_APreUpgradeCallerIsRestrictedAndRemadeAsNone(t *testin
 	secret := directTOTP(t, h)
 	require.NoError(t, h.passkeyStore.Create(context.Background(), passkeyFor(h.staffID, "first-key")))
 	require.NoError(t, h.passkeyStore.Create(context.Background(), passkeyFor(h.staffID, "second-key")))
-	creds, err := h.passkeyStore.ListByUser(context.Background(), h.staffID)
-	require.NoError(t, err)
-	second := creds[len(creds)-1].ID
+	second := keyIDOf(t, h, []byte("second-key"))
 	// Recent (ProvedAt now, so the removal is not refused for reauthentication)
 	// but with no ProvedWith: a session saved before the upgrade.
 	caller := &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, auth.SessionData{
