@@ -218,8 +218,8 @@ paths:
         client_secret is always the empty string. configured reports only whether
         an issuer URL, client ID and client secret are stored, not whether OIDC is
         enabled or the identity provider answered. Read in a signed-in session
-        only, like its writes: API keys and OAuth clients are refused with 403
-        session_required.
+        only, like its writes: an API key is refused with 403 session_required, and an
+        OAuth client with 403 forbidden.
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleGetOIDCConfig
       security:
@@ -367,8 +367,8 @@ paths:
         Returns the saved SAML settings, including pasted metadata XML, and the
         URL of this server's service provider metadata, which is what the
         administrator gives the identity provider. The private key is never
-        returned. Read in a signed-in session only, like its writes: API keys and
-        OAuth clients are refused with 403 session_required.
+        returned. Read in a signed-in session only, like its writes: an API key is
+        refused with 403 session_required and an OAuth client with 403 forbidden.
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleGetSAMLConfig
       security:
@@ -8067,7 +8067,10 @@ paths:
         In their place the response carries a boolean <name>_set for each one,
         saying whether a non-blank value is stored. Those seven flags are always
         present, false when the secret is unset. Other unset settings are absent
-        from the response.
+        from the response. A machine credential (an API key or OAuth client) is
+        not shown the SSO configuration: the saml_* and oidc_* settings, and their
+        secret flags saml_key_pem_set and oidc_client_secret_set, are left out.
+        A session is shown them.
       tags: ['Admin: Settings']
       x-ghd-handler: handleGetSettings
       security:

@@ -5442,7 +5442,7 @@ GET /api/v1/admin/settings	admin_key:none	base	403:insufficient_scope	error,erro
 GET /api/v1/admin/settings	admin_key:plugins:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/settings	admin_key:plugins:write	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/settings	admin_key:requester_search:read	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/settings	admin_key:settings:read	base	2xx	attachment_reputation_api_key_set,attachment_reputation_metadefender_key_set,attachment_reputation_polyswarm_key_set,attachment_reputation_virustotal_key_set,attachment_vt_api_key_set,guest_submission_enabled,mfa_enabled,mfa_enforced_roles,oidc_client_id,oidc_client_secret_set,oidc_enabled,oidc_issuer_url,oidc_redirect_url,passkey_required_roles,reopen_target_status_name,reopen_window_days,saml_cert_pem,saml_enabled,saml_key_pem_set,saml_metadata_url,site_name,sla_alerts_enabled,sla_enabled
+GET /api/v1/admin/settings	admin_key:settings:read	base	2xx	attachment_reputation_api_key_set,attachment_reputation_metadefender_key_set,attachment_reputation_polyswarm_key_set,attachment_reputation_virustotal_key_set,attachment_vt_api_key_set,guest_submission_enabled,mfa_enabled,mfa_enforced_roles,passkey_required_roles,reopen_target_status_name,reopen_window_days,site_name,sla_alerts_enabled,sla_enabled
 GET /api/v1/admin/settings	admin_key:sla:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/settings	admin_key:sla:write	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/settings	admin_key:tags:read	base	403:insufficient_scope	error,error.code,error.message
