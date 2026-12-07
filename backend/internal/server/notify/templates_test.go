@@ -224,7 +224,7 @@ func TestValidate_TheSubjectFollowsTheSameRules(t *testing.T) {
 
 // ── the registry ─────────────────────────────────────────────────────────────
 
-func TestRegistry_HasTwentyFourContentTemplatesAndTwoShells(t *testing.T) {
+func TestRegistry_HasTwentySixContentTemplatesAndTwoShells(t *testing.T) {
 	var content, shells []string
 	for _, d := range Templates() {
 		if d.Shell {
@@ -233,7 +233,7 @@ func TestRegistry_HasTwentyFourContentTemplatesAndTwoShells(t *testing.T) {
 			content = append(content, d.Name)
 		}
 	}
-	require.Len(t, content, 24)
+	require.Len(t, content, 26, "24 mail templates, and the two copy mails (#696)")
 	require.Equal(t, []string{"_header", "_footer"}, shells)
 }
 

@@ -57,6 +57,16 @@ func goldenCases() []goldenCase {
 		{"ticket_resolved", goldenEvent(notification.EventTicketResolved, guest)},
 		{"ticket_reopened", goldenEvent(notification.EventTicketReopened, guest)},
 		{"guest_link", goldenEvent(notification.EventGuestLinkResent, guest)},
+		// The two copy mails (#696): a copy's "you were copied", and the
+		// requester's notice that a copy was added. Both carry the copy fields,
+		// so the copy header is in the first and not in the second.
+		{"ticket_cc_added", goldenEvent(notification.EventTicketCCAdded, func(e *notification.Event) {
+			guest(e)
+			e.CCAdded = []uuid.UUID{uuid.Nil}
+		})},
+		{"ticket_cc_added_notice", goldenEvent(notification.EventTicketCCAdded, func(e *notification.Event) {
+			e.CCNotifyRequester, e.CCAdded = true, []uuid.UUID{uuid.Nil}
+		})},
 		{"email_verification", func(d *EmailDispatcher) error {
 			return sendVerification(d, "to@example.com", "verify-token", "https://help.example.com")
 		}},
@@ -154,7 +164,7 @@ func TestGolden_EveryMailIsByteIdenticalWithNoOverride(t *testing.T) {
 	}
 }
 
-// The 24 templates are all reached by the cases above.
+// The 26 templates are all reached by the cases above.
 func TestGolden_CoversEveryTemplate(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range goldenCases() {
@@ -162,7 +172,7 @@ func TestGolden_CoversEveryTemplate(t *testing.T) {
 	}
 	files, err := templateFS.ReadDir("templates")
 	require.NoError(t, err)
-	require.Len(t, files, 24)
+	require.Len(t, files, 26)
 	for _, f := range files {
 		name := strings.TrimSuffix(f.Name(), ".tmpl")
 		require.True(t, seen[name], "no golden case for %s", name)

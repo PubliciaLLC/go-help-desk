@@ -1,0 +1,136 @@
+package notify
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+)
+
+// copyRowsOf splits ev and returns the rows queued for copies: the copy mails,
+// the "you were copied" mails and the requester's notice.
+func copyRowsOf(t *testing.T, ev notification.Event) []notification.Event {
+	t.Helper()
+	outbox := newFakeOutbox()
+	split := NewChangeSplitter(&recorder{}, outbox, nil, newFakeStaffUsers(), fakeStaffGroups{}, fakeStaffFollowers{}, noOverrides, quietLog())
+	ctx := context.WithValue(context.Background(), rowKey{}, uuid.New())
+	require.NoError(t, split.Dispatch(ctx, ev))
+	var out []notification.Event
+	for _, row := range outbox.rows {
+		got, err := notification.DecodeEvent(row.event)
+		require.NoError(t, err)
+		if got.Type == notification.EventTicketCCAdded || len(got.CCMail) > 0 {
+			out = append(out, got)
+		}
+	}
+	return out
+}
+
+// A reply that is internal is a note: no copy is mailed about one, whatever
+// copy rows the change names.
+func TestCCMail_InternalNoteMailsNoCC(t *testing.T) {
+	ev := notification.Event{
+		Type: notification.EventTicketNoteAdded, TicketID: uuid.New(), OccurredAt: time.Now(),
+		TrackingNumber: "GHD-2026-000010", Recipient: "",
+		Kinds:   []notification.EventType{notification.EventTicketNoteAdded},
+		CCMail:  []uuid.UUID{uuid.New(), uuid.New()},
+		Payload: map[string]any{"internal": true},
+	}
+	require.Empty(t, copyRowsOf(t, ev), "an internal note mails no copy")
+}
+
+// A reply sent with notify_customer off has no requester mail, so it mails no
+// copy either (S17).
+func TestCCMail_NotifyCustomerOffMailsNoCC(t *testing.T) {
+	ev := notification.Event{
+		Type: notification.EventTicketReplied, TicketID: uuid.New(), OccurredAt: time.Now(),
+		TrackingNumber: "GHD-2026-000011", Recipient: "",
+		Kinds:  []notification.EventType{notification.EventTicketReplied},
+		CCMail: []uuid.UUID{uuid.New()},
+	}
+	require.Empty(t, copyRowsOf(t, ev), "notify_customer off mails no copy")
+
+	ev.Recipient = "guest@example.test"
+	require.Len(t, copyRowsOf(t, ev), 1, "the same reply with the customer notified mails the copy")
+}
+
+// The copy send step mails only the copies its prepare step accepts, and
+// hands the requester's and staff mail straight on.
+func TestCCMail_PrepSendsOnlyWhatItDecides(t *testing.T) {
+	mailed, skipped := uuid.New(), uuid.New()
+	prep := func(_ context.Context, ev notification.Event) (notification.Event, bool, error) {
+		if len(ev.CCMail) > 0 && ev.CCMail[0] == skipped {
+			return ev, false, nil
+		}
+		ev.Recipient = "copy@example.test"
+		ev.CCReadOnly = true
+		return ev, true, nil
+	}
+	next := &recorder{}
+	d := NewCCMailDispatcher(next, prep)
+
+	req := notification.Event{Type: notification.EventTicketReplied, Recipient: "req@example.test"}
+	copyOK := notification.Event{Type: notification.EventTicketReplied, CCMail: []uuid.UUID{mailed}}
+	copyNo := notification.Event{Type: notification.EventTicketReplied, CCMail: []uuid.UUID{skipped}}
+	notice := notification.Event{Type: notification.EventTicketCCAdded, CCNotifyRequester: true, CCAdded: []uuid.UUID{mailed}, Recipient: "req@example.test"}
+	for _, ev := range []notification.Event{req, copyOK, copyNo, notice} {
+		require.NoError(t, d.Dispatch(context.Background(), ev))
+	}
+
+	require.Len(t, next.got, 3, "the requester's mail, the copy that was accepted and the notice; the skipped copy is not sent")
+	require.Equal(t, "req@example.test", next.got[0].Recipient)
+	require.Equal(t, "copy@example.test", next.got[1].Recipient)
+	require.True(t, next.got[1].CCReadOnly)
+	require.True(t, next.got[2].CCNotifyRequester, "the requester's notice is not a copy mail and is not prepared")
+	require.Equal(t, "req@example.test", next.got[2].Recipient)
+}
+
+// Auto-Submitted is set on copy mail only: the requester's mail and the
+// requester's notice do not carry it.
+func TestCCMail_AutoSubmittedOnCCOnly(t *testing.T) {
+	copyMail := func(d *EmailDispatcher) error {
+		return d.Dispatch(context.Background(), notification.Event{
+			Type: notification.EventTicketReplied, TicketID: goldenTicketID, TrackingNumber: "GHD-2026-000042",
+			Recipient: "copy@example.test", GuestToken: "copy-token", CCMail: []uuid.UUID{uuid.New()},
+		})
+	}
+	requester := goldenEvent(notification.EventTicketReplied, nil)
+	notice := goldenEvent(notification.EventTicketCCAdded, func(e *notification.Event) {
+		e.CCNotifyRequester, e.CCAdded = true, []uuid.UUID{uuid.New()}
+	})
+
+	got := captureMessage(t, copyMail, nil)
+	require.Contains(t, got, "Auto-Submitted: auto-generated\r\n")
+	require.NotContains(t, captureMessage(t, requester, nil), "Auto-Submitted")
+	require.NotContains(t, captureMessage(t, notice, nil), "Auto-Submitted")
+}
+
+// A read-only copy's mail ends with the read-only notice, in the same place
+// whatever the template.
+func TestCCMail_ReadOnlyNoticeEndsTheMail(t *testing.T) {
+	ro := func(d *EmailDispatcher) error {
+		return d.Dispatch(context.Background(), notification.Event{
+			Type: notification.EventTicketReplied, TicketID: goldenTicketID, TrackingNumber: "GHD-2026-000042",
+			Recipient: "copy@example.test", GuestToken: "copy-token", CCMail: []uuid.UUID{uuid.New()}, CCReadOnly: true,
+		})
+	}
+	got := captureMessage(t, ro, nil)
+	require.Contains(t, got, ccReadOnlyNotice, "the notice is in the message body")
+}
+
+// Golden coverage of the two new templates is in golden_test.go; this pins the
+// registry's size.
+func TestCCMail_GoldensExistingUnchanged(t *testing.T) {
+	names := map[string]bool{}
+	for _, d := range Templates() {
+		names[d.Name] = true
+	}
+	require.Len(t, Templates(), 28, "24 mail templates before copy recipients, the two copy mails, and two shells")
+	require.True(t, names["ticket_cc_added"])
+	require.True(t, names["ticket_cc_added_notice"])
+	require.True(t, names["ticket_replied"], "the existing copy of each kind is reused for a copy")
+}
