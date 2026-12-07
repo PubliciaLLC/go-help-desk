@@ -743,14 +743,14 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 	// ---- Requests that name a ticket in the state a write is refused in (R.21, S4): the
 	// rows exist to show the refusal, so it is the answer, and the cell is the requester's
 	// own ("own, not Closed": DESIGN's table), which says yes to a ticket that is open.
-	"POST /api/v1/tickets/{id}/replies#closed": {{Class: "409:ticket_closed", For: parityPersonaIs(capability.Requester),
-		Why: "a Closed ticket is read-only for its requester (#349): the reply is refused, whichever of the two checks (the first read, the locked row) says it"}},
-	"POST /api/v1/tickets/{id}/replies#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Requester),
-		Why: "a Resolved ticket past its reopen window takes no reply from its requester: only lifecycleAllowsReply reads the window, so this is the row that shows the first check (a Closed ticket is refused again by the locked row)"}},
-	"POST /api/v1/tickets/{id}/attachments#closed": {{Class: "409:ticket_closed", For: parityPersonaIs(capability.Requester),
-		Why: "a Closed ticket is read-only for its requester (#349): the upload is refused"}},
-	"POST /api/v1/tickets/{id}/attachments#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Requester),
-		Why: "a Resolved ticket past its reopen window takes no upload from its requester (CanUploadAttachment: the window is read by the first check only)"}},
+	"POST /api/v1/tickets/{id}/replies#closed": {{Class: "409:ticket_closed", For: parityPersonaIs(capability.Requester, capability.CC),
+		Why: "a Closed ticket is read-only for its requester (#349): the reply is refused, whichever of the two checks (the first read, the locked row) says it. A copy is the requester's side (R0 P1, P2): the same lifecycle refusal."}},
+	"POST /api/v1/tickets/{id}/replies#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Requester, capability.CC),
+		Why: "a Resolved ticket past its reopen window takes no reply from its requester: only lifecycleAllowsReply reads the window, so this is the row that shows the first check (a Closed ticket is refused again by the locked row). A copy is the requester's side (R0 P1, P2): the same lifecycle refusal."}},
+	"POST /api/v1/tickets/{id}/attachments#closed": {{Class: "409:ticket_closed", For: parityPersonaIs(capability.Requester, capability.CC),
+		Why: "a Closed ticket is read-only for its requester (#349): the upload is refused. A copy is the requester's side (R0 P1, P2): the same lifecycle refusal."}},
+	"POST /api/v1/tickets/{id}/attachments#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Requester, capability.CC),
+		Why: "a Resolved ticket past its reopen window takes no upload from its requester (CanUploadAttachment: the window is read by the first check only). A copy is the requester's side (R0 P1, P2): the same lifecycle refusal."}},
 	// A read-only copy's link (tier 3, staff-added) reads the ticket and writes nothing: its
 	// reply is the generic 404 in every state, the link being refused by its row, not its
 	// position (WP-11b 2; the design's Exception for the read-only link, which a state cannot
@@ -763,10 +763,15 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 		Why: "a Resolved ticket past its reopen window takes no reply from a guest (CanGuestUpdate reads the window)"},
 		{Class: "404:not_found", For: parityCopyReadOnlyCaller,
 			Why: "a read-only copy's link is refused the reply by its row before the lifecycle is read: the generic 404"}},
+	"POST /api/v1/guest/attachments": {{Class: "404:not_found", For: parityCopyReadOnlyCaller,
+		Why: "a read-only copy's link uploads nothing (tier 3, design §2.4 step 3), before any budget or byte is spent: the generic 404"}},
 	"POST /api/v1/guest/attachments#closed": {{Class: "404:not_found", For: parityPersonaIs(capability.Guest),
 		Why: "a guest's upload to a Closed ticket is refused, and the guest is told not found"}},
 	"POST /api/v1/guest/attachments#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Guest),
-		Why: "a Resolved ticket past its reopen window takes no upload from a guest (CanGuestUploadAttachment reads the window)"}},
+		Why: "a Resolved ticket past its reopen window takes no upload from a guest (CanGuestUploadAttachment reads the window)"},
+		{Class: "404:not_found", For: parityCopyReadOnlyCaller,
+			Why: "a read-only copy's link is refused the upload by its row before the lifecycle is read: the generic 404"},
+	},
 	"POST /api/v1/tickets/{id}/follow-up#second": {{Class: "409:follow_up_exists",
 		Why: "a Closed ticket has one follow-up (M17): the first is made inside the row, and the row's own request is the second"}},
 	"POST /api/v1/guest/follow-up#second": {{Class: "404:not_found", For: parityPersonaIs(capability.Guest),
@@ -868,10 +873,11 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 		return nil
 	}
 	route, variant := capability.SplitKey(key)
-	persona := c.Persona
-	if p, ok := capability.AnonymousAs[route]; ok {
-		persona = p
-	}
+	// The column the row is judged in, as the guard reads it (parityJudge): a copy is the
+	// CC column on its ticket's keys (PersonaFor), and the declared answers' For reads it too.
+	persona := parityPersonaOf(c, key, profile)
+	as := c
+	as.Persona = persona
 	rules, ok := parityCells(key, route, variant, persona)
 	if !ok || parityState(rules, profile, persona, c.Machine) != "open" {
 		return nil // a refusing or closed cell has its own guard
@@ -888,7 +894,7 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 		}
 	}
 	for _, d := range parityDeclaredAnswers[key] {
-		if d.Class == class && (d.For == nil || d.For(c)) && (d.Profile == "" || d.Profile == profile) {
+		if d.Class == class && (d.For == nil || d.For(as)) && (d.Profile == "" || d.Profile == profile) {
 			return nil
 		}
 	}
@@ -1013,6 +1019,7 @@ func parityAddExtras(e *parityEnv) {
 
 	x.tkOutClosed = fx.file(t, h, "Closed, and not the staff member's business", fx.otherUser.ID, h.catID, nil, nil)
 	require.NoError(t, h.ticketSvc.Close(ctx, x.tkOutClosed, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
+	parityCopyOnOutClosed(t, h, fx)
 	attach := func(tk uuid.UUID) uuid.UUID {
 		up := uploadAttachmentAs(t, h, h.apiKey, parityID(tk), "notes.txt", []byte("parity attachment"))
 		var a struct {

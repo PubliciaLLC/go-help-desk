@@ -302,24 +302,33 @@ func parityHalfAnswer(key, class string) string {
 //     locked row, so it cannot tell the first check from the second; R.21 M15, M33b,
 //     M34b): the ticket the request names is made so;
 //   - the guest's "#closed" is the guest's ticket closed (the requester's is the
-//     fixture's Closed ticket: parityTicket).
+//     fixture's Closed ticket: parityTicket); a copy's link closes its own ticket, tkIn.
 var parityArrange = map[string]func(e *parityEnv, c parityCaller, pr parityReq){
-	"POST /api/v1/guest/follow-up": func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/follow-up": func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, parityLinkTicket(e, c)) },
 	"POST /api/v1/guest/follow-up#second": func(e *parityEnv, c parityCaller, pr parityReq) {
-		parityCloseTicket(e, e.fx.guestTicket)
+		parityCloseTicket(e, parityLinkTicket(e, c))
 		e.send(c, pr)
 	},
 	"POST /api/v1/tickets/{id}/follow-up#second": func(e *parityEnv, c parityCaller, pr parityReq) { e.send(c, pr) },
-	"POST /api/v1/guest/replies#closed":          func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
-	"POST /api/v1/guest/attachments#closed":      func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
-	"POST /api/v1/guest/replies#expired":         func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, e.fx.guestTicket) },
-	"POST /api/v1/guest/attachments#expired":     func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/replies#closed":          func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, parityLinkTicket(e, c)) },
+	"POST /api/v1/guest/attachments#closed":      func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, parityLinkTicket(e, c)) },
+	"POST /api/v1/guest/replies#expired":         func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, parityLinkTicket(e, c)) },
+	"POST /api/v1/guest/attachments#expired":     func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, parityLinkTicket(e, c)) },
 	"POST /api/v1/tickets/{id}/replies#expired": func(e *parityEnv, c parityCaller, pr parityReq) {
 		parityExpireTicket(e, parityPathTicket(e, pr))
 	},
 	"POST /api/v1/tickets/{id}/attachments#expired": func(e *parityEnv, c parityCaller, pr parityReq) {
 		parityExpireTicket(e, parityPathTicket(e, pr))
 	},
+}
+
+// parityLinkTicket is the ticket a guest link names: a copy's link names the account's
+// ticket it is a copy of (tkIn), the guest's own link the guest's ticket.
+func parityLinkTicket(e *parityEnv, c parityCaller) uuid.UUID {
+	if c.ID == "cc_link" || c.ID == "cc_link_ro" {
+		return e.fx.tkIn
+	}
+	return e.fx.guestTicket
 }
 
 // parityPathTicket is the ticket a /api/v1/tickets/<id>/... request names.
@@ -1168,6 +1177,9 @@ func TestParityBodies_NoYesCellAnswersABodyFault(t *testing.T) {
 	require.NoError(t, err)
 	for _, r := range rows {
 		c := parityCallerT(t, r.Caller)
+		if _, owned := parityKnownDisagreements[parityDisagreement(c, r.Route, r.Profile)]; owned {
+			continue // a row a work package not yet built answers: the live guard holds the ledger both ways
+		}
 		for _, bad := range parityBodyFault(c, r.Route, r.Profile, parityStatusClass(r.Class)) {
 			t.Errorf("%s | %s | %s: %s", r.Route, r.Caller, r.Profile, bad)
 		}

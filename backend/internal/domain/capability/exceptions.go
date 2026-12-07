@@ -181,12 +181,20 @@ var Exceptions = concat(
 		{Route: "POST /api/v1/guest/replies#expired", Cap: TicketReplyPublic, Persona: Guest, Answer: "404:not_found",
 			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
 			Why:  "a copy's link answers a reply in a Resolved-past-window state with the generic 404 while copy recipients are off: the switch ends the link first"},
+		// A copy's link uploads nothing while copy recipients are off: the switch ends every CC
+		// link (design §2.2; §2.4 step 2, GuestUploadsFor). Permanent: WP-21 keeps this answer.
+		{Route: "POST /api/v1/guest/attachments", Cap: TicketAttach, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
+			Why:  "a copy's link uploads nothing while copy recipients are off: the switch ends every CC link, so the upload is the generic 404"},
+		{Route: "POST /api/v1/guest/attachments#expired", Cap: TicketAttach, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
+			Why:  "the #expired variant of the same upload: the switch ends the link before the lifecycle is read"},
 		{Route: "POST /api/v1/guest/replies", Cap: TicketReplyPublic, Persona: Guest, Answer: "2xx",
 			When: Condition{Gates: []GateState{{"guest_submission_enabled", false}, {"guest_cc_enabled", true}, {"ticket_cc_enabled", true}}, State: "the link is a copy's"},
 			Why:  "in the third guest position a copy's link replies on an account's ticket, though the guest cells are closed: the copy's reply is the copy's own write (ccLinkMayReach)"},
-		{Route: "POST /api/v1/guest/replies#expired", Cap: TicketReplyPublic, Persona: Guest, Answer: "2xx",
+		{Route: "POST /api/v1/guest/replies#expired", Cap: TicketReplyPublic, Persona: Guest, Answer: "409:reopen_window_closed",
 			When: Condition{Gates: []GateState{{"guest_submission_enabled", false}, {"guest_cc_enabled", true}, {"ticket_cc_enabled", true}}, State: "the link is a copy's"},
-			Why:  "the #expired variant sends the same reply: a copy's link on an account's ticket, which is not past its window, is accepted in the third guest position"},
+			Why:  "in the third guest position a copy's link replies on an account's ticket; past the reopen window it is refused as the guest is (lifecycleAllowsReply), though the guest cells are closed"},
 		// A copy's own link never follows up: the follow-up is the guest's, and the copy's
 		// answer is the generic 404 (handleGuestFollowUp).
 		{Route: "POST /api/v1/guest/follow-up", Cap: TicketFollowUp, Persona: Guest, Answer: "404:not_found",

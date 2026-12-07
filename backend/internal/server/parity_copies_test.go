@@ -41,15 +41,17 @@ const (
 
 // parityCopies is the copy rows of the fixture, and the accounts they name.
 type parityCopies struct {
-	account user.User // cc: a signed-in account, copied on tkIn by the requester (tier 1)
-	holder  user.User // the account of canaryCCAccount, copied on tkIn by the requester
-	ccRow   uuid.UUID // cc's own row on tkIn
-	holdRow uuid.UUID // the holder's row on tkIn
-	linkRow uuid.UUID // cc_link's row on tkIn: email-only, added by the requester (tier 1)
-	roRow   uuid.UUID // cc_link_ro's row on tkIn: email-only, added by staff (tier 3)
-	staff   user.User // staff@cc: a second staff account in no group, so out of scope (the seeded staff is not a copy)
-	staffOn uuid.UUID // staff@cc's row on tkOut: that account, added by staff (tier 2)
-	outRow  uuid.UUID // another email-only row on tkOut, added by staff
+	account     user.User // cc: a signed-in account, copied on tkIn by the requester (tier 1)
+	holder      user.User // the account of canaryCCAccount, copied on tkIn by the requester
+	ccRow       uuid.UUID // cc's own row on tkIn
+	holdRow     uuid.UUID // the holder's row on tkIn
+	linkRow     uuid.UUID // cc_link's row on tkIn: email-only, added by the requester (tier 1)
+	roRow       uuid.UUID // cc_link_ro's row on tkIn: email-only, added by staff (tier 3)
+	staff       user.User // staff@cc: a second staff account in no group, so out of scope (the seeded staff is not a copy)
+	staffOn     uuid.UUID // staff@cc's row on tkOut: that account, added by staff (tier 2)
+	outRow      uuid.UUID // another email-only row on tkOut, added by staff
+	ccClosed    uuid.UUID // cc's row on tkClosed (tier 1, by the requester)
+	staffClosed uuid.UUID // staff@cc's row on tkOutClosed (tier 2, by staff)
 }
 
 // parityAddCopies writes the copy rows and the internal note of tkOut that the
@@ -79,6 +81,10 @@ func parityAddCopies(t *testing.T, h *harness, fx *parityFixture) {
 	c.account = account("parity-cc@test.local", "Parity CC", user.RoleUser)
 	c.holder = account(parityHolderEmail, canaryCCAccount, user.RoleUser)
 	c.ccRow = insert(fx.tkIn, c.account.Email, uuid.NullUUID{UUID: c.account.ID, Valid: true}, "requester", true, false)
+	// cc is copied on the Closed ticket too, so that its #closed, reopen and follow-up rows
+	// meet a ticket it is a copy of (a copy not on the ticket is a stranger, whose 404 says
+	// nothing about a copy's rules).
+	c.ccClosed = insert(fx.tkClosed, c.account.Email, uuid.NullUUID{UUID: c.account.ID, Valid: true}, "requester", true, false)
 	c.holdRow = insert(fx.tkIn, c.holder.Email, uuid.NullUUID{UUID: c.holder.ID, Valid: true}, "requester", true, false)
 	c.linkRow = insert(fx.tkIn, "parity-cc-link@example.test", uuid.NullUUID{}, "requester", true, false)
 	c.roRow = insert(fx.tkIn, canaryCCAddress, uuid.NullUUID{}, "staff", false, true)
@@ -196,4 +202,19 @@ func parityCopyOutOfReach(c parityCaller, profile string) bool {
 			!capability.GateOpen(profile, "guest_cc_enabled", capability.Guest)
 	}
 	return false
+}
+
+// parityCopyOnOutClosed copies staff@cc on the out-of-scope Closed ticket (tier 2, by staff):
+// its #closed, reopen and follow-up rows are sent there (parityTicket), and must meet a ticket
+// it is a copy of. tkOutClosed is made with the extras, after parityAddCopies.
+func parityCopyOnOutClosed(t *testing.T, h *harness, fx *parityFixture) {
+	t.Helper()
+	id := uuid.New()
+	_, err := h.ticketStore.InsertCC(context.Background(), ticketstore.CC{
+		ID: id, TicketID: fx.parityExtras.tkOutClosed, Email: fx.cc.staff.Email,
+		UserID: uuid.NullUUID{UUID: fx.cc.staff.ID, Valid: true}, AddedBy: "staff",
+		CanReply: true, StaffGrant: true,
+	})
+	require.NoError(t, err)
+	fx.cc.staffClosed = id
 }

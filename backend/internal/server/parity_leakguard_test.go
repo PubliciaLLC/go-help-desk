@@ -368,6 +368,8 @@ func parityState(rules []capability.Rule, profile string, p capability.Persona, 
 // guard fails on a row that is flagged and not here, and on a row that is here
 // and no longer flagged, so the list is never longer or shorter than the truth.
 // Keyed "caller | key | profile".
+// The rows of a copy on a Closed ticket were the fixture's (the copy was not on it) and are gone:
+// the fixture copies cc and staff@cc on the Closed tickets.
 // The rows the guard flags that a work package not yet built will answer (R0 §3.1): WP-20 for
 // the signed-in copy's uploads and the lifecycle of its replies and uploads, WP-21 for a copy's
 // link upload. Each is removed by the package that builds it, and the test then fails on the
@@ -383,22 +385,11 @@ var parityKnownDisagreements = map[string]string{
 	"cc | POST /api/v1/tickets/{id}/attachments#expired | cc_guest_only":     "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
 	"cc | POST /api/v1/tickets/{id}/attachments#expired | cc_on":             "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
 	"cc | POST /api/v1/tickets/{id}/attachments#expired | cc_scope_on":       "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
-	"cc | POST /api/v1/tickets/{id}/replies#closed | cc_guest_only":          "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
-	"cc | POST /api/v1/tickets/{id}/replies#closed | cc_on":                  "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
-	"cc | POST /api/v1/tickets/{id}/replies#closed | cc_scope_on":            "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
 	"staff@cc | POST /api/v1/tickets/{id}/attachments | cc_scope_on":         "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
 	"staff@cc | POST /api/v1/tickets/{id}/attachments#closed | cc_scope_on":  "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
 	"staff@cc | POST /api/v1/tickets/{id}/attachments#expired | cc_scope_on": "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
-	"staff@cc | POST /api/v1/tickets/{id}/replies#closed | cc_scope_on":      "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
-	"staff@cc | POST /api/v1/tickets/{id}/replies#expired | cc_scope_on":     "WP-20 (the signed-in upload door and the lifecycle of a copy's reply and upload, S7): the copy is answered as it is today, not as the table's open cell says. Remove the row when WP-20 lands.",
 	"cc_link | POST /api/v1/guest/attachments | cc_on":                       "WP-21 (the guest-link upload door, #cc): a copy's own link is refused the upload until WP-21 lands the copy's door. Remove the row when WP-21 lands.",
-	"cc_link | POST /api/v1/guest/attachments | guests_attach":               "WP-21 (the guest-link upload door, #cc): a copy's own link is refused the upload until WP-21 lands the copy's door. Remove the row when WP-21 lands.",
 	"cc_link | POST /api/v1/guest/attachments#expired | cc_on":               "WP-21 (the guest-link upload door, #cc): a copy's own link is refused the upload until WP-21 lands the copy's door. Remove the row when WP-21 lands.",
-	"cc_link | POST /api/v1/guest/attachments#expired | guests_attach":       "WP-21 (the guest-link upload door, #cc): a copy's own link is refused the upload until WP-21 lands the copy's door. Remove the row when WP-21 lands.",
-	"cc_link_ro | POST /api/v1/guest/attachments | cc_on":                    "WP-21 (the guest-link upload door, #cc): a copy's own link is refused the upload until WP-21 lands the copy's door. Remove the row when WP-21 lands.",
-	"cc_link_ro | POST /api/v1/guest/attachments | guests_attach":            "WP-21 (the guest-link upload door, #cc): a copy's own link is refused the upload until WP-21 lands the copy's door. Remove the row when WP-21 lands.",
-	"cc_link_ro | POST /api/v1/guest/attachments#expired | cc_on":            "WP-21 (the guest-link upload door, #cc): a copy's own link is refused the upload until WP-21 lands the copy's door. Remove the row when WP-21 lands.",
-	"cc_link_ro | POST /api/v1/guest/attachments#expired | guests_attach":    "WP-21 (the guest-link upload door, #cc): a copy's own link is refused the upload until WP-21 lands the copy's door. Remove the row when WP-21 lands.",
 }
 
 // parityDisagreement is the key of a row in the list.
