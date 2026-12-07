@@ -785,14 +785,18 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
-          description: The email address and password do not match an account (invalid_credentials). Sent as application/json.
+          description: >-
+            The email address and password do not match an account
+            (invalid_credentials), or the password is right but the account
+            must sign in by SAML (saml_enabled is on and the account is not an
+            administrator). The two are answered identically and counted the
+            same way. Sent as application/json.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '403':
           description: >-
-            Local sign-in is disabled for this account because SAML is enabled
-            (saml_required, checked first), or the account's only second factor
+            The account's only second factor
             is a passkey and passkeys are unavailable on this instance
             (passkey_unavailable; an administrator's MFA reset clears it), or
             the password was right but is still stored in the older, weaker form
@@ -809,8 +813,7 @@ paths:
             could be queued (budget spent, or a queue failure) the message says
             it could not send a link just now; when
             it cannot, nothing is sent and the message says to ask an
-            administrator. A wrong password, and the saml_required refusal,
-            send nothing.
+            administrator. A wrong password sends nothing.
             Sent as application/json.
           content:
             application/json:
@@ -893,8 +896,9 @@ paths:
         '401':
           description: >-
             Either no session (unauthorized, from the auth middleware)
-            or a code that does not match (invalid_mfa_code, application/json,
-            from the handler).
+            or a code that does not match, or one whose time step an accepted code
+            for this account already used (invalid_mfa_code in both cases; the message
+            differs). Either spends an attempt (application/json, from the handler).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1290,7 +1294,7 @@ paths:
                     type: boolean
                     description: >-
                       True when password sign-in is limited to administrators
-                      (saml_enabled is on). Non-administrators then get 403 saml_required.
+                      (saml_enabled is on). A non-administrator's password sign-in then fails as a wrong password (401 invalid_credentials).
                       OIDC sign-in is limited the same way (the callback redirects to
                       /login?error=saml_required), though oidc stays true here: this
                       field is about the password form.
@@ -4395,6 +4399,8 @@ paths:
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
         again, gives it a new one.
+        The step of the confirming code is recorded, so the same code is then refused by
+        POST /auth/local/mfa/verify.
       tags: ['Account']
       x-ghd-handler: handleMFAEnrollConfirm
       security:
@@ -7790,7 +7796,7 @@ paths:
                     description: |
                       Present only while saml_enabled ("Require SAML for staff and
                       users") is on and SAML is not loaded: every staff and user
-                      password sign-in is refused (403 saml_required), as is every
+                      password sign-in fails (401 invalid_credentials), as is every
                       OIDC sign-in (saml_required), and the login page has no SAML
                       button, so they cannot sign in.
                       Administrators keep password and OIDC sign-in. Read from live state on
