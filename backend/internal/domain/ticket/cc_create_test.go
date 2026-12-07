@@ -183,6 +183,19 @@ func TestCreate_MalformedCopySpendsNothing(t *testing.T) {
 	assert.Equal(t, 0, env.hourlySpent(t, env.reporter), "a malformed copy spent an hourly unit")
 }
 
+// A deadlock retry of the create runs it again. The first attempt's day unit is
+// given back at the start of the retry, so the address is charged once.
+func TestCreate_RetriedAttemptChargesTheDayOnce(t *testing.T) {
+	const addr = "retried-create@external.example"
+	env := newCCEnv(t)
+	env.h.atomic.retryFirst = errRetryable
+
+	tk, err := createWithCopies(t, env, false, ticket.CreateInput{CCs: []string{addr}})
+	require.NoError(t, err)
+	assert.Len(t, env.h.store.ccs[tk.ID], 1, "the retried create wrote its copy once")
+	assert.Equal(t, 1, env.dailySpent(t, addr), "the retried attempt's day unit was not given back")
+}
+
 func TestCreate_UncommittedCreateGivesBackTheDay(t *testing.T) {
 	const addr = "new@external.example"
 	env := newCCEnv(t)

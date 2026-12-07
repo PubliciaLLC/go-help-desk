@@ -675,6 +675,20 @@ func TestAddCCs_RolledBackAddRefundsTheDay(t *testing.T) {
 	assert.Zero(t, env.dailySpent(t, "lost@external.example"))
 }
 
+// A deadlock retry runs the add again. The first attempt's day unit is given
+// back at the start of the retry, so the address is charged once for the add.
+func TestAddCCs_RetriedAttemptChargesTheDayOnce(t *testing.T) {
+	env := newCCEnv(t)
+	const addr = "retried@external.example"
+	env.h.atomic.retryFirst = errRetryable
+
+	out, err := env.add(env.requester(), false, addr)
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	assert.Len(t, env.rows(t), 1, "the retried add wrote its row once")
+	assert.Equal(t, 1, env.dailySpent(t, addr), "the retried attempt's day unit was not given back")
+}
+
 // One requester failing again and again against an address does not use up the
 // address's day for another requester.
 func TestAddCCs_OneRequestersFailuresDoNotSpendTheDayForAnother(t *testing.T) {

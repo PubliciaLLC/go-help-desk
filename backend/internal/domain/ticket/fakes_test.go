@@ -883,13 +883,37 @@ type fakeAtomic struct {
 	commits    int
 	rollbacks  int
 	errBeginTx error
+	// retryFirst, when set, makes the next InTx behave as the production runner
+	// does on a retryable failure (dbretry around the transaction): its first
+	// attempt runs fn, rolls it back with this error, and fn runs again. Its
+	// writes outside the store (the rate-limit counters) are not rolled back, so
+	// a body that does not give back what its first attempt took is seen to.
+	retryFirst error
 }
+
+// errRetryable stands in for a deadlock the runner retries.
+var errRetryable = errors.New("retryable: deadlock detected")
 
 func (a *fakeAtomic) InTx(ctx context.Context, fn func(ticket.Store, audit.Store, *notification.Changes) error) error {
 	if a.errBeginTx != nil {
 		return a.errBeginTx
 	}
+	if first := a.retryFirst; first != nil {
+		a.retryFirst = nil
+		err := a.attempt(ctx, func(st ticket.Store, au audit.Store, ch *notification.Changes) error {
+			if err := fn(st, au, ch); err != nil {
+				return err
+			}
+			return first
+		})
+		if !errors.Is(err, first) {
+			return err
+		}
+	}
+	return a.attempt(ctx, fn)
+}
 
+func (a *fakeAtomic) attempt(ctx context.Context, fn func(ticket.Store, audit.Store, *notification.Changes) error) error {
 	// Snapshot. The maps are shallow-copied and the slices cloned, which is
 	// enough because the service replaces whole records rather than mutating
 	// them in place.
