@@ -130,3 +130,35 @@ func countRows(t *testing.T, db *sql.DB, query string, arg uuid.UUID) int {
 	require.NoError(t, db.QueryRow(query, arg).Scan(&n))
 	return n
 }
+
+// GetWithUser reveals the account's TOTP secret only under the store's key. A
+// service user cannot hold a secret (users_service_account_inert), so this
+// fixture hangs the client on an ordinary account, which the column allows, to
+// pin the wiring of the key alone: keyed reveals, keyless reads it as unset.
+func TestGetWithUser_RevealsTheAccountsSecretUnderItsKey(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	holder := seed(t, userstore.New(dbgen.New(db.SQL)), user.RoleUser)
+	key := testAtRestKey()
+	const plain = "HOLDER-TOTP-SECRET"
+	sealed, err := key.Seal("users.mfa_secret/"+holder.ID.String(), plain)
+	require.NoError(t, err)
+	_, err = db.SQL.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = $2, mfa_fp = $3 WHERE id = $1`,
+		holder.ID, sealed, auth.TOTPFingerprint(plain))
+	require.NoError(t, err)
+	c := oauthFixture()
+	_, err = db.SQL.ExecContext(ctx, `INSERT INTO oauth_clients (id, client_id, hashed_secret, name, scopes, created_at, user_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, c.ID, c.ClientID, c.HashedSecret, c.Name, "{tickets:read}", c.CreatedAt, holder.ID)
+	require.NoError(t, err)
+
+	keyed := authstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(key)
+	_, got, err := keyed.GetWithUser(ctx, c.ClientID)
+	require.NoError(t, err)
+	require.Equal(t, plain, got.MFASecret, "the keyed store reveals the secret")
+
+	bare := authstore.NewWithDB(dbgen.New(db.SQL), db.SQL)
+	_, got, err = bare.GetWithUser(ctx, c.ClientID)
+	require.NoError(t, err)
+	require.Empty(t, got.MFASecret, "a store with no key reads the sealed secret as unset")
+}
