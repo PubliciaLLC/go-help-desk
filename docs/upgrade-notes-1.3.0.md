@@ -1102,7 +1102,7 @@ The following variables are now honoured when set in `docker/.env`. They are aut
 
 #### `SESSION_SECRET_PREVIOUS` (secrets at rest; command line only)
 
-Read only by `server rotate-secrets` and `server unseal-secrets`, and never by the server. Set it in the environment of the one command you run, not in `.env`, and remove it once the replicas run on the new `SESSION_SECRET`. See *Secrets at rest*.
+Read only by `server rotate-secrets`, and never by the server or by the other commands. Set it in the environment of the one command you run, not in `.env`, and remove it once the replicas run on the new `SESSION_SECRET`. See *Secrets at rest*.
 
 ### Retiring and Deleting Custom-Field Options (#603)
 
@@ -1575,7 +1575,7 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
 - `database migrated from 21 to 77`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 76, no migrations needed`: an ordinary restart.
+- `database schema at 77, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 

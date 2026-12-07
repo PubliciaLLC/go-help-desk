@@ -6373,10 +6373,12 @@ random nonce would break the SQL match on `url`); and the staged values in
   webhook secret pauses the hook (reason: "Its signing secret cannot be read; set a
   new one"), so nothing is sent unsigned or with the wrong key. An unreadable TOTP
   secret fails verification closed. `GET /admin/security-warnings` reports
-  `secrets_at_rest` (`key_id`, `sealed`, `plaintext`, `unreadable`,
-  `unreadable_totp_accounts`) from the report each replica took at its own start,
-  and the banner shows a line only when something is unreadable or plaintext
-  remains. Secrets stay write-only: no response carries a secret or a ciphertext.
+  `secrets_at_rest` (`key_id`, `plaintext`, `unreadable`,
+  `unreadable_totp_accounts`) from the report each replica took at its own start.
+  `plaintext` is how many values that start found in clear and sealed. The banner
+  shows a line when something is unreadable, and a line when `plaintext` is
+  nonzero: those values are sealed now and nothing needs doing. The report is a
+  snapshot, so a fix made through the API shows after the next restart. Secrets stay write-only: no response carries a secret or a ciphertext.
 - **Commands.** All three refuse while another connection named `go-help-desk` is
   open to the database (the fence), so stop every replica first. None takes a
   `--force`.
@@ -6384,8 +6386,9 @@ random nonce would break the SQL match on `url`); and the staged values in
     and `SESSION_SECRET_PREVIOUS` to the old one, re-seals every value and the canary
     in one transaction. It is idempotent, and a failure rolls back, so a rerun
     completes. Without `--confirm` it only reports what it would change. Start the
-    replicas with the new value, then remove `SESSION_SECRET_PREVIOUS`. Only the
-    commands read `SESSION_SECRET_PREVIOUS`; the server never does.
+    replicas with the new value, then remove `SESSION_SECRET_PREVIOUS`. Only
+    `rotate-secrets` reads `SESSION_SECRET_PREVIOUS`; the server and the other
+    commands never do.
   - `server adopt-secrets-key [--confirm]`: for a lost old key. It lists what it
     would discard, then discards only the values that do not open under the current
     key. Webhook secrets are cleared and the hook disabled. The SAML key and the OIDC
