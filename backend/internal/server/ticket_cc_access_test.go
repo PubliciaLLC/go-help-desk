@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -153,6 +154,83 @@ func TestMCP_StaffCCCannotAssignOrSetStatusOrPostNote(t *testing.T) {
 			mcpRefused(t, c, "add_reply", map[string]any{"ticket_id": id, "body": "a staff note", "internal": true})
 			_, isErr := mcpToolText(t, c.call(t, "list_attachments", map[string]any{"ticket_id": id}))
 			require.False(t, isErr, "a copy may list the attachments, as a requester may")
+		})
+	}
+}
+
+// copyBody reads a response body and closes it.
+func copyBody(t *testing.T, r *http.Response) string {
+	t.Helper()
+	defer r.Body.Close()
+	b, err := io.ReadAll(r.Body)
+	require.NoError(t, err)
+	return string(b)
+}
+
+// TestCCPersona_StaffCopyGetsTheCopyViewAndNoPower: a staff member copied out of
+// scope reads the ticket as a copy. The body has no requester line, and internal
+// notes appear only for a staff-granted row (P3). Every staff power is refused
+// with a real body, so a 400 for a missing field cannot hide a missing refusal.
+// A public reply is the one write a copy may make.
+func TestCCPersona_StaffCopyGetsTheCopyViewAndNoPower(t *testing.T) {
+	for _, grant := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no staff grant", true: "staff grant"}[grant], func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			ctx := context.Background()
+			tk := ticketFor(t, h, "Copy view", h.userID)
+			id := tk.ID.String()
+			const note = "SECRET-NOTE"
+			res := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+id+"/replies", map[string]any{"body": note, "internal": true})
+			require.Equal(t, http.StatusCreated, res.StatusCode, copyBody(t, res))
+
+			enableScope(t, h)
+			require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCEnabled, true))
+			addedBy := "requester"
+			if grant {
+				addedBy = "staff"
+			}
+			_, err := h.ticketStore.InsertCC(ctx, ticketstore.CC{
+				ID: uuid.New(), TicketID: tk.ID, Email: "copied-staff@example.test",
+				UserID: uuid.NullUUID{UUID: h.staffID, Valid: true}, AddedBy: addedBy,
+				CanReply: true, StaffGrant: grant,
+			})
+			require.NoError(t, err)
+
+			get := copyBody(t, h.do(t, http.MethodGet, "/api/v1/tickets/"+id, nil))
+			require.NotContains(t, get, `"requester"`, "a copy read the requester line")
+
+			replies := copyBody(t, h.do(t, http.MethodGet, "/api/v1/tickets/"+id+"/replies", nil))
+			if grant {
+				require.Contains(t, replies, note, "a staff-granted copy reads internal notes")
+			} else {
+				require.NotContains(t, replies, note, "a copy without a grant read an internal note")
+			}
+
+			resolved := statusIDNamed(t, h, ticket.StatusNameResolved)
+			for _, c := range []struct {
+				method, path string
+				body         any
+			}{
+				{http.MethodPatch, "", map[string]any{"status_id": resolved.String()}},
+				{http.MethodPatch, "", map[string]any{"assignee_user_id": h.staffID.String()}},
+				{http.MethodPatch, "", map[string]any{"priority": "low"}},
+				{http.MethodPost, "/resolve", map[string]any{"notes": "x"}},
+				{http.MethodPost, "/close", map[string]any{}},
+				{http.MethodPost, "/reopen", map[string]any{}},
+				{http.MethodPost, "/follow-up", map[string]any{}},
+				{http.MethodPost, "/replies", map[string]any{"body": "a staff note", "internal": true}},
+				{http.MethodPut, "/custom-fields", map[string]any{"values": map[string]any{}}},
+				{http.MethodPost, "/links", map[string]any{"target_id": uuid.NewString(), "link_type": "related_to"}},
+				{http.MethodPost, "/tags", map[string]any{"name": "x"}},
+			} {
+				res := h.do(t, c.method, "/api/v1/tickets/"+id+c.path, c.body)
+				require.Containsf(t, []int{http.StatusForbidden, http.StatusNotFound}, res.StatusCode,
+					"%s %s: a copy must be refused by the access gate, got %d: %s", c.method, c.path, res.StatusCode, copyBody(t, res))
+			}
+
+			res = h.do(t, http.MethodPost, "/api/v1/tickets/"+id+"/replies", map[string]any{"body": "a public reply by a copy"})
+			require.Equal(t, http.StatusCreated, res.StatusCode, "a copy may reply in public: %s", copyBody(t, res))
 		})
 	}
 }

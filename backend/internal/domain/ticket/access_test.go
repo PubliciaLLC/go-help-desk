@@ -21,12 +21,16 @@ type accessFixture struct {
 	reporter uuid.UUID
 	copied   uuid.UUID
 	rowID    uuid.UUID
+	// granted is an account whose row was added by staff with a staff grant:
+	// the role rule makes its row reads internal notes for staff, not for it.
+	granted    uuid.UUID
+	grantedRow uuid.UUID
 }
 
 func newAccessFixture(t *testing.T) accessFixture {
 	t.Helper()
 	h := newHarness(t)
-	f := accessFixture{h: h, reporter: uuid.New(), copied: uuid.New(), rowID: uuid.New()}
+	f := accessFixture{h: h, reporter: uuid.New(), copied: uuid.New(), rowID: uuid.New(), granted: uuid.New(), grantedRow: uuid.New()}
 	reporter := f.reporter
 	f.t = ticket.Ticket{
 		ID:             uuid.New(),
@@ -37,6 +41,10 @@ func newAccessFixture(t *testing.T) accessFixture {
 	h.store.ccLinks[ccLinkKey{f.t.ID, f.copied}] = ticket.LinkedCC{
 		ID:  f.rowID,
 		Row: ticket.CCRow{Linked: true, AddedBy: ticket.AddedByRequester, CanReply: true},
+	}
+	h.store.ccLinks[ccLinkKey{f.t.ID, f.granted}] = ticket.LinkedCC{
+		ID:  f.grantedRow,
+		Row: ticket.CCRow{Linked: true, AddedBy: ticket.AddedByStaff, CanReply: true, StaffGrant: true},
 	}
 	return f
 }
@@ -64,6 +72,8 @@ func TestAccess_Table(t *testing.T) {
 		wantPers  capability.Persona
 		wantParty capability.Party
 		wantRow   uuid.UUID
+		// wantTier is the tier a CC persona gets (P3). Checked only for the CC persona.
+		wantTier ticket.CCTier
 	}{
 		{
 			name:     "admin",
@@ -88,6 +98,25 @@ func TestAccess_Table(t *testing.T) {
 			wantPers:  capability.CC,
 			wantParty: capability.PartyCC,
 			wantRow:   f.rowID,
+			wantTier:  ticket.CCReply,
+		},
+		{
+			name:      "staff out of scope on a staff-granted row reads notes",
+			v:         outOfScope(f.granted),
+			wantOpen:  true,
+			wantPers:  capability.CC,
+			wantParty: capability.PartyCC,
+			wantRow:   f.grantedRow,
+			wantTier:  ticket.CCReplyNotes,
+		},
+		{
+			name:      "requester on a staff-granted row reads as a requester: reply, not notes",
+			v:         viewer.Viewer{Kind: viewer.Requester, UserID: f.granted, TicketCCEnabled: true},
+			wantOpen:  true,
+			wantPers:  capability.CC,
+			wantParty: capability.PartyCC,
+			wantRow:   f.grantedRow,
+			wantTier:  ticket.CCReply,
 		},
 		{
 			name:     "staff copied while ticket_cc_enabled is off is out of reach",
@@ -106,6 +135,7 @@ func TestAccess_Table(t *testing.T) {
 			wantPers:  capability.CC,
 			wantParty: capability.PartyCC,
 			wantRow:   f.rowID,
+			wantTier:  ticket.CCReply,
 		},
 		{
 			name:     "requester copied while ticket_cc_enabled is off is out of reach",
@@ -139,6 +169,9 @@ func TestAccess_Table(t *testing.T) {
 			require.Equal(t, tc.wantPers, got.Persona, "persona")
 			require.Equal(t, tc.wantParty, got.Party, "party")
 			require.Equal(t, tc.wantRow, got.CCRowID, "copy row")
+			if tc.wantPers == capability.CC {
+				require.Equal(t, tc.wantTier, got.CCAccess, "copy tier")
+			}
 		})
 	}
 }

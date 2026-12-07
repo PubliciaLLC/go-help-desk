@@ -485,15 +485,12 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 			}
 			changed = row.RoleChanged
 			if changed {
-				// Written after the statement, in its transaction, and takes no
-				// lock of its own. It names the role the change moves to only: the
-				// role before is not read, since no lock taken here makes it exact.
-				if err := auditstore.New(q).Create(ctx, audit.Entry{
-					ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
-					Action: "user.role_changed",
-					After:  map[string]any{"role": role},
-				}); err != nil {
-					return 0, 0, fmt.Errorf("writing the role change entry: %w", err)
+				// Written after the statement, in its transaction. It takes no lock
+				// of its own: the role before and the copy-row count are read by the
+				// statement itself, from the snapshot it began with (see
+				// queries/users.sql), so the lock order is the one it always was.
+				if err := s.writeRoleChanged(ctx, q, id, actorID, row.RoleBefore, role, row.GrantedRows); err != nil {
+					return 0, 0, err
 				}
 			}
 			return row.KeysRevoked, row.ConnectionsRevoked, nil
@@ -509,6 +506,38 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 			}
 			return q.DeleteUserConnections(ctx, id)
 		})
+}
+
+// writeRoleChanged writes the user.role_changed entry for a change that applied,
+// in the change's own transaction: the actor, the account, the role before and
+// after, and how many of the account's copy rows with a staff grant changed
+// their tier with it (T4). Counts only: no address is written. A crossing of the
+// staff line moves every such row (their base tier is never reply_notes); a
+// move between staff and administrator moves none.
+func (s *Store) writeRoleChanged(ctx context.Context, q *dbgen.Queries, id uuid.UUID, actorID *uuid.UUID, before, after string, granted int64) error {
+	var widened, narrowed int64
+	switch fromStaffLine, toStaffLine := staffLine(before), staffLine(after); {
+	case !fromStaffLine && toStaffLine:
+		widened = granted
+	case fromStaffLine && !toStaffLine:
+		narrowed = granted
+	}
+	if err := auditstore.New(q).Create(ctx, audit.Entry{
+		ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
+		Action: "user.role_changed",
+		Before: map[string]any{"role": before},
+		After: map[string]any{"role": after,
+			"cc_grants_widened": widened, "cc_grants_narrowed": narrowed},
+	}); err != nil {
+		return fmt.Errorf("writing the role change entry: %w", err)
+	}
+	return nil
+}
+
+// staffLine reports whether a role sees what staff see on a ticket (staff and
+// administrators), the line a copy's tier changes across (T4).
+func staffLine(role string) bool {
+	return role == string(user.RoleStaff) || role == string(user.RoleAdmin)
 }
 
 // sweepConnections is lifecycleWrite's step 3 for id's account.

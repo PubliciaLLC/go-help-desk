@@ -67,6 +67,7 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 		Priority:          ticket.Priority(r.Priority),
 		Door:              true,
 		Requester:         !v.IsStaff(),
+		CCStaff:           v.IsStaff(),
 	}
 	if in.Priority == "" {
 		in.Priority = ticket.PriorityMedium

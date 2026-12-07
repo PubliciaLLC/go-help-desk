@@ -130,9 +130,9 @@ func ccRowOf(r CCRecord) CCRow {
 	return CCRow{Linked: r.UserID.Valid, AddedBy: CCAddedBy(r.AddedBy), CanReply: r.CanReply, StaffGrant: r.StaffGrant}
 }
 
-// kindOf is the viewer kind an actor acts as, for the tier it is shown.
-func kindOf(a Actor) viewer.Kind {
-	switch a.Role {
+// kindOfRole is the viewer kind an account of the given role acts as.
+func kindOfRole(role user.Role) viewer.Kind {
+	switch role {
 	case user.RoleAdmin:
 		return viewer.Admin
 	case user.RoleStaff:
@@ -140,6 +140,21 @@ func kindOf(a Actor) viewer.Kind {
 	default:
 		return viewer.Requester
 	}
+}
+
+// ccAccessName is the tier a copy row shows in an audit entry: the tier the row
+// has now, which is the tier its own account's current role gives (T4), not the
+// tier the acting viewer would get. holder is the account the row names, when
+// the caller has it. A linked row whose account is not holder has no tier this
+// entry can state, so ok is false and the entry leaves the key out.
+func ccAccessName(r CCRecord, holder *user.User) (name string, ok bool) {
+	if !r.UserID.Valid {
+		return accessName(EffectiveCCAccess(ccRowOf(r), viewer.Requester)), true
+	}
+	if holder == nil || holder.ID != r.UserID.UUID {
+		return "", false
+	}
+	return accessName(EffectiveCCAccess(ccRowOf(r), kindOfRole(holder.Role))), true
 }
 
 // accessName is the audit's name for a tier.
@@ -155,14 +170,16 @@ func accessName(t CCTier) string {
 }
 
 // ccAuditFields is what a copy row shows in an audit entry: its id, its
-// account, who added it and its tier as the acting kind sees it. No address.
-func ccAuditFields(r CCRecord, holder *user.User, acting Actor, outside bool) map[string]any {
+// account, who added it and its tier. No address.
+func ccAuditFields(r CCRecord, holder *user.User, outside bool) map[string]any {
 	m := map[string]any{
 		"cc_id":          r.ID.String(),
 		"cc_added_by":    r.AddedBy,
 		"cc_can_reply":   r.CanReply,
 		"cc_staff_grant": r.StaffGrant,
-		"cc_access":      accessName(EffectiveCCAccess(ccRowOf(r), kindOf(acting))),
+	}
+	if name, ok := ccAccessName(r, holder); ok {
+		m["cc_access"] = name
 	}
 	if r.UserID.Valid {
 		m["cc_user_id"] = r.UserID.UUID.String()
@@ -230,6 +247,9 @@ type ccDayUnit struct {
 // spends its hourly unit and then looks up its holder; from that point its hourly
 // unit is kept, whatever the add does after it (a cap, a refusal, a later
 // address), so the failed add still counts against the requester's budget.
+//
+// A deadlock retry of the transaction runs planCopies again, so each attempt
+// charges the hourly units again. That over-charges, which is the safe direction.
 //
 // The per-address day is different: a requester's new row takes its day unit
 // only after the whole-add checks have passed, inside the transaction, and the
@@ -535,7 +555,7 @@ func (s *Service) writeCopy(ctx context.Context, st Store, au audit.Store, t Tic
 			return false, nil
 		}
 		return true, s.auditCC(ctx, au, t, actor, AuditActionCCAdded, nil,
-			ccAuditFields(p.row, p.holder, actor, p.outside))
+			ccAuditFields(p.row, p.holder, p.outside))
 	}
 	changed, err := st.UpsertCC(ctx, p.row)
 	if err != nil {
@@ -551,19 +571,23 @@ func (s *Service) writeCopy(ctx context.Context, st Store, au audit.Store, t Tic
 	}
 	if p.isNew {
 		return true, s.auditCC(ctx, au, t, actor, AuditActionCCAdded, nil,
-			ccAuditFields(p.row, p.holder, actor, p.outside))
+			ccAuditFields(p.row, p.holder, p.outside))
 	}
 	before := map[string]any{
 		"cc_id":          p.prev.ID.String(),
 		"cc_can_reply":   p.prev.CanReply,
 		"cc_staff_grant": p.prev.StaffGrant,
-		"cc_access":      accessName(EffectiveCCAccess(ccRowOf(p.prev), kindOf(actor))),
+	}
+	if name, ok := ccAccessName(p.prev, p.holder); ok {
+		before["cc_access"] = name
 	}
 	after := map[string]any{
 		"cc_id":          p.row.ID.String(),
 		"cc_can_reply":   p.row.CanReply,
 		"cc_staff_grant": p.row.StaffGrant,
-		"cc_access":      accessName(EffectiveCCAccess(ccRowOf(p.row), kindOf(actor))),
+	}
+	if name, ok := ccAccessName(p.row, p.holder); ok {
+		after["cc_access"] = name
 	}
 	return true, s.auditCC(ctx, au, t, actor, AuditActionCCAccessChanged, before, after)
 }
@@ -628,7 +652,13 @@ func (s *Service) RemoveCC(ctx context.Context, ticketID, ccID uuid.UUID, actor 
 				return err
 			}
 		}
-		before := ccAuditFields(*row, holder, actor, false)
+		outside := false
+		if holder != nil {
+			if outside, err = s.outsideScope(ctx, t, holder); err != nil {
+				return err
+			}
+		}
+		before := ccAuditFields(*row, holder, outside)
 		return s.auditCC(ctx, au, t, actor, AuditActionCCRemoved, before, map[string]any{"cc_removed_by": byName})
 	})
 }

@@ -35,6 +35,7 @@ func createWithCopies(t *testing.T, env *ccEnv, staff bool, in ticket.CreateInpu
 	if staff {
 		filer := uuid.New()
 		in.FiledBy = &filer
+		in.CCStaff = true
 	} else {
 		in.Requester = true
 	}
@@ -193,4 +194,22 @@ func TestCreate_UncommittedCreateGivesBackTheDay(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, 0, env.dailySpent(t, addr), "a create that did not commit used up the address's day")
 	assert.Equal(t, 1, env.hourlySpent(t, env.reporter), "a copy that reached a lookup gave back its hourly unit")
+}
+
+// A create that does not say its copies are staff's puts them on the requester
+// side: the zero value of CCStaff must not grant the staff side (its opt-out
+// bypass, its verdicts and its budget). The requester side's day and hour units
+// are the ones spent.
+func TestCreate_UnsetCCSideIsTheRequesterSide(t *testing.T) {
+	const addr = "new@external.example"
+	env := newCCEnv(t)
+	rid := env.reporter
+	_, err := env.h.svc.Create(context.Background(), ticket.CreateInput{
+		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+		Subject: "Printer broken", CategoryID: uuid.New(), ReporterUserID: &rid,
+		CCs: []string{addr},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, env.hourlySpent(t, env.reporter), "the requester side's hourly unit")
+	assert.Equal(t, 1, env.dailySpent(t, addr), "the requester side's day unit")
 }

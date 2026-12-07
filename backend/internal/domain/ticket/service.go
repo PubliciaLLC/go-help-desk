@@ -297,9 +297,13 @@ type CreateInput struct {
 	// Requester says the filer is a requester, who is held to the classification
 	// their form offers: an active category, and a type of it that is active.
 	// Only meaningful with Door; staff are held to the archived check every
-	// create makes, in the service's words. It also says which side CCs are added
-	// on: a requester's copies are the requester side's, a staff member's are staff's.
+	// create makes, in the service's words.
 	Requester bool
+
+	// CCStaff says the filer is staff, so the copies are added on the staff side
+	// (its verdicts, its opt-out bypass and its budget). It is false unless set:
+	// the zero value is the requester side, which is the narrower one (N3).
+	CCStaff bool
 
 	// CCs are the addresses copied on the new ticket (1.3.0, design §2.5). They are
 	// added in the create's transaction, all or nothing: one refused address
@@ -920,8 +924,9 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 	}
 
 	// The copies are the filer's, on the side the filer is. Their actor carries
-	// the role that side reads (a requester's copies are requester adds).
-	ccStaff := !in.Requester
+	// the role that side reads (a requester's copies are requester adds). The
+	// requester side is the default: only a staff filer opts into the staff side.
+	ccStaff := in.CCStaff
 	ccActor := Actor{UserID: actor.UserID, Role: user.RoleUser}
 	if ccStaff {
 		ccActor.Role = user.RoleStaff

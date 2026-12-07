@@ -206,7 +206,8 @@ func TestCanAccessUpdate_Table(t *testing.T) {
 func TestTicketService_NoRoleUserComparisons(t *testing.T) {
 	src, err := os.ReadFile("service.go")
 	require.NoError(t, err)
-	re := regexp.MustCompile(`Role\s*[!=]=\s*user\.RoleUser`)
+	// Both orders of the comparison, and a switch case: each is a role test.
+	re := regexp.MustCompile(`Role\s*[!=]=\s*user\.RoleUser|user\.RoleUser\s*[!=]=|case\s+user\.RoleUser\b`)
 	require.Empty(t, re.FindAllIndex(src, -1),
 		"service.go compares a role to user.RoleUser; ask Actor.RequesterSide, or the helper beside it, instead")
 }

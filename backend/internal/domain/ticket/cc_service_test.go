@@ -24,11 +24,17 @@ import (
 // less. Take counts a refused attempt too, as the database store does.
 type memLimitStore struct {
 	n map[string]int
+	// takes counts every Take on a key, refused or not, so a test can see that
+	// an attempt was never charged at all (not merely refunded).
+	takes map[string]int
 }
 
-func newMemLimitStore() *memLimitStore { return &memLimitStore{n: map[string]int{}} }
+func newMemLimitStore() *memLimitStore {
+	return &memLimitStore{n: map[string]int{}, takes: map[string]int{}}
+}
 
 func (m *memLimitStore) Take(_ context.Context, key string, window time.Duration, now time.Time) (ratelimit.Count, error) {
+	m.takes[key]++
 	m.n[key]++
 	return ratelimit.Count{N: m.n[key], WindowStart: time.Unix(0, 0), WindowEnd: now.Add(window)}, nil
 }
@@ -57,7 +63,9 @@ type ccEnv struct {
 	tk       ticket.Ticket
 	reporter uuid.UUID
 	holders  map[string]*user.User
-	limits   ticket.CCLimits
+	// outside is which staff accounts the ticket is outside the scope of.
+	outside map[uuid.UUID]bool
+	limits  ticket.CCLimits
 	// lookups counts the holder lookups the copy writes ran: an address that
 	// reached one has spent its units.
 	lookups int
@@ -73,6 +81,7 @@ func newCCEnv(t *testing.T, holders ...*user.User) *ccEnv {
 		tk:       h.seedOpenTicket(reporter),
 		reporter: reporter,
 		holders:  map[string]*user.User{},
+		outside:  map[uuid.UUID]bool{},
 		limits:   ticket.CCLimits{MaxPerTicket: 10, AddsPerHour: 10, NewPerAddressPerDay: 3},
 	}
 	for _, u := range holders {
@@ -88,7 +97,10 @@ func newCCEnv(t *testing.T, holders ...*user.User) *ccEnv {
 			env.lookups++
 			return env.holders[email], nil
 		},
-		EmailOnlyOK:   func(context.Context, ticket.Ticket) bool { return true },
+		EmailOnlyOK: func(context.Context, ticket.Ticket) bool { return true },
+		OutsideScope: func(_ context.Context, _ ticket.Ticket, id uuid.UUID) (bool, error) {
+			return env.outside[id], nil
+		},
 		SenderAddress: ccSender,
 	})
 	return env
@@ -378,6 +390,80 @@ func TestRemoveCC_RequesterRemovesOnlyRowsTheyAdded(t *testing.T) {
 	mine := env.rowFor(t, "mine@external.example")
 	require.NoError(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, mine.ID, req))
 	assert.Len(t, env.rows(t), 1)
+}
+
+// A copy's tier in an audit entry is the tier the copy has: its own row, read
+// with its account's current role (T4), never the viewer's. A staff member who
+// copies a customer's account shows reply, because the customer cannot read
+// notes, and a staff account removing its own staff-granted row shows the
+// reply_notes it had.
+func TestAudit_CCAccessIsTheCopysOwnTier(t *testing.T) {
+	customer := ccAccount(user.RoleUser, func(u *user.User) { u.Email = "customer@customer.example" })
+	colleague := ccAccount(user.RoleStaff, func(u *user.User) { u.Email = "colleague@help.example" })
+	env := newCCEnv(t, customer, colleague)
+
+	cases := []struct {
+		name      string
+		email     string
+		canReply  bool
+		wantAdded string
+	}{
+		{"a staff-added customer account reads as a user", customer.Email, false, "reply"},
+		{"a staff-added staff account reads notes", colleague.Email, false, "reply_notes"},
+		{"a staff-added guest with the box unticked is read only", "guest@external.example", false, "read"},
+		{"a staff-added guest with the box ticked can reply", "reply@external.example", true, "reply"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := env.add(env.staff(), tc.canReply, tc.email)
+			require.NoError(t, err)
+			en := env.lastEntry(t, "cc_added")
+			assert.Equal(t, tc.wantAdded, en.After["cc_access"])
+		})
+	}
+
+	self := env.rowFor(t, colleague.Email)
+	require.NoError(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, self.ID, copyRowActor(self)))
+	en := env.lastEntry(t, "cc_removed")
+	assert.Equal(t, "reply_notes", en.Before["cc_access"], "Remove me shows the tier the row had")
+}
+
+// cc_outside_scope on a removal is true when the staff account is outside the
+// ticket's scope at the removal, and false when it is inside: it is computed,
+// never fixed.
+func TestRemoveCC_OutsideScopeIsComputed(t *testing.T) {
+	outsider := ccAccount(user.RoleStaff, func(u *user.User) { u.Email = "outsider@help.example" })
+	insider := ccAccount(user.RoleStaff, func(u *user.User) { u.Email = "insider@help.example" })
+	env := newCCEnv(t, outsider, insider)
+	env.outside[outsider.ID] = true
+	_, err := env.add(env.staff(), false, outsider.Email, insider.Email)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		email string
+		want  bool
+	}{{outsider.Email, true}, {insider.Email, false}} {
+		row := env.rowFor(t, tc.email)
+		require.NoError(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, row.ID, env.staff()))
+		assert.Equal(t, tc.want, env.lastEntry(t, "cc_removed").Before["cc_outside_scope"], tc.email)
+	}
+}
+
+// The cap is checked before any address's day unit is taken, so an add the cap
+// refuses never charges the day of an address it would have copied. Counting
+// the Take calls pins the order; a refund would hide it in the net count.
+func TestAddCCs_CapIsCheckedBeforeTheDayUnit(t *testing.T) {
+	env := newCCEnv(t)
+	env.limits.MaxPerTicket = 1
+	_, err := env.add(env.requester(), false, "first@external.example")
+	require.NoError(t, err)
+
+	const addr = "second@external.example"
+	_, err = env.add(env.requester(), false, addr)
+	require.ErrorIs(t, err, ticket.ErrCCLimit)
+	sum := sha256.Sum256([]byte(addr))
+	key := "cc-target:cc-target:" + hex.EncodeToString(sum[:])
+	assert.Zero(t, env.mem.takes[key], "a refused add took the address's day unit")
 }
 
 func TestAudit_CCFieldsHoldNoAddress(t *testing.T) {
