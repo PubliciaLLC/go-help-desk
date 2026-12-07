@@ -20,16 +20,16 @@ func adminPasskeysPath(userID uuid.UUID) string {
 	return "/api/v1/admin/users/" + userID.String() + "/passkeys"
 }
 
-// seedPasskeys gives the user two keys and returns their ids, in the order made.
+// seedPasskeys gives the user two keys and returns their ids, first made first.
+// The ids are looked up by credential id: the list order of two keys made in
+// one transaction is not defined (see keyIDOfUser).
 func seedPasskeys(t *testing.T, h *harness, userID uuid.UUID) (first, second uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(userID, "key-one-"+userID.String())))
-	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(userID, "key-two-"+userID.String())))
-	creds, err := h.passkeyStore.ListByUser(ctx, userID)
-	require.NoError(t, err)
-	require.Len(t, creds, 2)
-	return creds[0].ID, creds[1].ID
+	one, two := []byte("key-one-"+userID.String()), []byte("key-two-"+userID.String())
+	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(userID, string(one))))
+	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(userID, string(two))))
+	return keyIDOfUser(t, h, userID, one), keyIDOfUser(t, h, userID, two)
 }
 
 func TestAdminListPasskeys_ShowsTheUsersKeys(t *testing.T) {
@@ -46,7 +46,7 @@ func TestAdminListPasskeys_ShowsTheUsersKeys(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(body, &got))
 	require.Len(t, got, 2)
-	require.Equal(t, []uuid.UUID{first, second}, []uuid.UUID{got[0].ID, got[1].ID})
+	require.ElementsMatch(t, []uuid.UUID{first, second}, []uuid.UUID{got[0].ID, got[1].ID})
 	require.Equal(t, "Test key", got[0].Name)
 
 	// Nobody's secret material is in it, same as /me/passkeys.

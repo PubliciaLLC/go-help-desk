@@ -204,12 +204,11 @@ func TestOAuthToken_BasicAndFormBody(t *testing.T) {
 	basic := basicHeader(c.ClientID, c.Secret)
 
 	for name, body := range map[string]string{
-		"a secret in the body":                  form("grant_type", "client_credentials", "client_secret", c.Secret),
-		"the same secret and id in the body":    form("grant_type", "client_credentials", "client_id", c.ClientID, "client_secret", c.Secret),
-		"another client's secret in the body":   form("grant_type", "client_credentials", "client_secret", other.Secret),
-		"a different client_id in the body":     form("grant_type", "client_credentials", "client_id", other.ClientID),
-		"a different client_id with a secret":   form("grant_type", "client_credentials", "client_id", other.ClientID, "client_secret", other.Secret),
-		"a client_id that differs only in case": form("grant_type", "client_credentials", "client_id", strings.ToUpper(c.ClientID)),
+		"a secret in the body":                form("grant_type", "client_credentials", "client_secret", c.Secret),
+		"the same secret and id in the body":  form("grant_type", "client_credentials", "client_id", c.ClientID, "client_secret", c.Secret),
+		"another client's secret in the body": form("grant_type", "client_credentials", "client_secret", other.Secret),
+		"a different client_id in the body":   form("grant_type", "client_credentials", "client_id", other.ClientID),
+		"a different client_id with a secret": form("grant_type", "client_credentials", "client_id", other.ClientID, "client_secret", other.Secret),
 	} {
 		t.Run(name+" is 400", func(t *testing.T) {
 			res := h.postToken(t, tokenReq{contentType: formType, basic: basic, body: body})
@@ -219,6 +218,23 @@ func TestOAuthToken_BasicAndFormBody(t *testing.T) {
 			require.Empty(t, res.header.Get("WWW-Authenticate"), "a 400 is not a challenge")
 		})
 	}
+
+	t.Run("a client_id that differs only in case is 400", func(t *testing.T) {
+		// The server's client ids are 16 random hex digits, and ToUpper leaves a
+		// string of digits alone: with an all-digit id the body would name the
+		// real client and be accepted. So this client gets a fixed id with
+		// letters in it, and the case variant is always a different string.
+		const id = "0123456789abcdef"
+		cc := h.newServiceClient(t, "case-client", "tickets:read")
+		_, err := h.tx.ExecContext(context.Background(), `UPDATE oauth_clients SET client_id = $1 WHERE id = $2`, id, cc.ID)
+		require.NoError(t, err)
+		res := h.postToken(t, tokenReq{contentType: formType, basic: basicHeader(id, cc.Secret),
+			body: form("grant_type", "client_credentials", "client_id", strings.ToUpper(id))})
+		require.Equal(t, http.StatusBadRequest, res.status, res.body)
+		require.Equal(t, "invalid_request", res.code)
+		require.NotContains(t, res.body, "access_token")
+		require.Empty(t, res.header.Get("WWW-Authenticate"), "a 400 is not a challenge")
+	})
 
 	t.Run("a client_id in the body that matches Basic's is accepted", func(t *testing.T) {
 		// Some clients send it as well as the header; it adds nothing and
