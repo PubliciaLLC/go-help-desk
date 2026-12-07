@@ -448,6 +448,48 @@ func TestGuestCCs_ClientBudgetIsNotMintedByTickets(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode, "another address has its own budget")
 }
 
+// The guest side's day budget is the administrator's setting, not a constant:
+// with it at 4, one client's share is a quarter (1), so its second committed
+// copy from a second ticket is refused, while another client still gets one.
+func TestGuestCCs_GuestDaySettingIsWired(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posSubmission)
+	require.NoError(t, h.adminSvc.SetInt(ctx, admin.KeyTicketCCGuestAddsPerDay, 4))
+
+	guestTicket := func(i int) string {
+		email := fmt.Sprintf("guestday%d@test.local", i)
+		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain,
+			SourceChannel: ticket.ChannelWeb, Subject: "Printer jammed", Description: "again",
+			CategoryID: h.catID, GuestEmail: &email, GuestName: "Ada"})
+		require.NoError(t, err)
+		token, err := h.ticketSvc.IssueGuestToken(ctx, tk.ID)
+		require.NoError(t, err)
+		return token
+	}
+	add := func(token, client, to string) *http.Response {
+		var buf bytes.Buffer
+		require.NoError(t, json.NewEncoder(&buf).Encode(map[string]any{"emails": []string{to}}))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/guest/ccs", &buf)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Guest "+token)
+		req.RemoteAddr = client + ":4242"
+		rr := httptest.NewRecorder()
+		h.srv.ServeHTTP(rr, req)
+		return rr.Result()
+	}
+
+	res := add(guestTicket(0), "192.0.2.50", "day-copy0@external.test")
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	res = add(guestTicket(1), "192.0.2.50", "day-copy1@external.test")
+	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "one client's share of a day of 4 is 1")
+
+	res = add(guestTicket(2), "192.0.2.51", "day-copy2@external.test")
+	require.Equal(t, http.StatusOK, res.StatusCode, "another client still has the day")
+}
+
 // A copy recipient who is signed in may not add others, and the answer is the
 // copy's, whatever the "Can reply" box says (design section 5: the add door
 // refuses a copy first, so the box is not what a copy is told). Staff copied

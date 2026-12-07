@@ -66,6 +66,9 @@ type ccEnv struct {
 	// outside is which staff accounts the ticket is outside the scope of.
 	outside map[uuid.UUID]bool
 	limits  ticket.CCLimits
+	// noEmailOnly closes the guest position's email-only copies for the ticket
+	// (EmailOnlyOK false). Off by default, so the other tests keep the position on.
+	noEmailOnly bool
 	// lookups counts the holder lookups the copy writes ran: an address that
 	// reached one has spent its units.
 	lookups int
@@ -98,7 +101,7 @@ func newCCEnv(t *testing.T, holders ...*user.User) *ccEnv {
 			env.lookups++
 			return env.holders[email], nil
 		},
-		EmailOnlyOK: func(context.Context, ticket.Ticket) bool { return true },
+		EmailOnlyOK: func(context.Context, ticket.Ticket) bool { return !env.noEmailOnly },
 		OutsideScope: func(_ context.Context, _ ticket.Ticket, id uuid.UUID) (bool, error) {
 			return env.outside[id], nil
 		},
@@ -285,6 +288,21 @@ func TestAddCCs_NeutralRefusalSpendsTheUnit(t *testing.T) {
 	assert.ErrorIs(t, err, ticket.ErrCCInvalidAddress)
 	spent, _ = env.mem.Spent(context.Background(), key, time.Now())
 	assert.Equal(t, 2, spent, "a refusal after the holder lookup keeps its unit")
+}
+
+// The requester side's neutral answer for an address no account holds (the
+// guest position's email-only copies closed) is the same 422 as every other
+// requester-side refusal: a requester must not learn that no account holds it.
+func TestAddCCs_NoAccountAddressIsNeutralForTheRequester(t *testing.T) {
+	env := newCCEnv(t)
+	env.noEmailOnly = true
+
+	_, err := env.add(env.requester(), false, "nobody@external.example")
+	require.ErrorIs(t, err, ticket.ErrCCAddressUnavailable)
+	require.NotErrorIs(t, err, ticket.ErrCCNeedsAccount, "a requester is not told no account holds it")
+
+	_, err = env.add(env.staff(), false, "nobody@external.example")
+	require.ErrorIs(t, err, ticket.ErrCCNeedsAccount, "staff are told why")
 }
 
 func TestAddCCs_PerAddressDayIsTheNeutral422(t *testing.T) {

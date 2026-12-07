@@ -159,6 +159,32 @@ func TestGuestCopies_RefusedAttemptsDoNotSpendTheGuestDay(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A guest add that does not commit gives back the guest side's day units it
+// took for its earlier addresses. Without that, one refused add (here, a
+// busy address refused by its own day) would use up the day for every guest.
+func TestGuestCopies_ANonCommittedAddGivesTheGuestDayBack(t *testing.T) {
+	env := newCCEnv(t)
+	env.limits.AddsPerHour = 100
+	env.limits.NewPerAddressPerDay = 1
+	env.limits.GuestAddsPerDay = 2
+	const busy = "busy@external.example"
+	_, err := env.add(env.requester(), false, busy) // the address's one day is used up
+	require.NoError(t, err)
+
+	// The fresh address takes a guest-day unit, then the busy one is refused
+	// (neutral 422), so the whole add is refused and must give the unit back.
+	first := seedGuestTicket(t, env.h, "a@guest.example")
+	_, err = guestAdd(env, first, "client-1", "fresh-1@external.example", busy)
+	require.ErrorIs(t, err, ticket.ErrCCAddressUnavailable)
+
+	// The whole guest day (2) is still there for two other clients.
+	for i, client := range []string{"client-2", "client-3"} {
+		tk := seedGuestTicket(t, env.h, uuid.NewString()[:8]+"@guest.example")
+		_, err := guestAdd(env, tk, client, uuid.NewString()[:8]+"@external.example")
+		require.NoError(t, err, "committed add %d", i)
+	}
+}
+
 func TestGuestCopies_ClientDayShareIsSmallerThanTheGlobalDay(t *testing.T) {
 	env := newCCEnv(t)
 	env.limits.AddsPerHour = 100
