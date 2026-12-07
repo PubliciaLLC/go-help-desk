@@ -6371,7 +6371,8 @@ random nonce would break the SQL match on `url`); and the staged values in
 - **While running.** A value that cannot be opened reads as unset. An unreadable
   setting reads as unset, so OIDC and SAML show as not configured. An unreadable
   webhook secret pauses the hook (reason: "Its signing secret cannot be read; set a
-  new one"), so nothing is sent unsigned or with the wrong key. An unreadable TOTP
+  new one"); a paused hook is not sent at all, so nothing goes out unsigned or with the
+  wrong key. An unreadable TOTP
   secret fails verification closed. `GET /admin/security-warnings` reports
   `secrets_at_rest` (`key_id`, `plaintext`, `unreadable`,
   `unreadable_totp_accounts`) from the report each replica took at its own start.
@@ -6391,7 +6392,9 @@ random nonce would break the SQL match on `url`); and the staged values in
     commands never do.
   - `server adopt-secrets-key [--confirm]`: for a lost old key. It lists what it
     would discard, then discards only the values that do not open under the current
-    key. Webhook secrets are cleared and the hook disabled. The SAML key and the OIDC
+    key. A webhook whose secret cannot be read has the secret cleared and the hook
+    disabled; a webhook with no secret is never touched. Re-enabling a cleared hook
+    with no new secret is accepted, and it then sends unsigned. The SAML key and the OIDC
     client secret are cleared. Reputation keys are cleared and their providers
     switched off. TOTP secrets are cleared with their fingerprints, and those users
     enrol again. It refuses when the current key already opens the canary. The audit
@@ -7604,8 +7607,10 @@ mechanism, the start guard and the commands are in Secrets at rest.
   never sends a paused hook, so nothing goes out unsigned or with the wrong key.
   `PATCH /admin/webhooks/{id}` on such a hook answers `409 webhook_secret_unreadable`
   unless the body carries a `secret` (an empty string sends unsigned from then on,
-  and a new value re-signs). Adopting a lost key disables the hook and clears the
-  secret (see Secrets at rest).
+  and a new value re-signs). Adopting a lost key disables a hook whose secret cannot
+  be read and clears that secret; a hook with no secret is never disabled or changed
+  (see Secrets at rest). A cleared hook re-enabled with an empty secret is accepted
+  and sends unsigned: there is no marker and no refusal.
 - **Creating a hook and re-pointing one are session-only, with step-up**
   (owner decision, 2026-11-26). A hook is a standing channel that sends ticket
   data out and outlives the session or key that made it; a key that could make

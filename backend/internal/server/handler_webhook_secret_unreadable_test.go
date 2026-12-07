@@ -59,6 +59,21 @@ func TestWebhookPatch_NewSecretUnpauses(t *testing.T) {
 	})
 }
 
+// A hook cleared by adoption is disabled with no secret. Re-enabling it with no
+// new secret is accepted, and it then sends unsigned like any hook made without
+// a secret: no marker is kept and nothing refuses it.
+func TestWebhookPatch_ReenablingAClearedHookWithoutSecretIsAccepted(t *testing.T) {
+	cleared := authstore.WebhookConfig{
+		ID: uuid.New(), URL: "https://same.example/hook", Events: []string{"*"}, Enabled: false,
+	}
+	got, err := webhookPatch{enabled: ptr(true)}.applyTo(cleared, true)
+	require.NoError(t, err)
+	require.True(t, got.Enabled)
+	require.Equal(t, "", got.Secret)
+	require.False(t, got.SecretUnreadable)
+	require.False(t, got.Paused)
+}
+
 // Clearing an unreadable secret changes the signature, although the plaintext
 // before and after are both empty, so the audit must still record it.
 func TestWebhookAudit_ClearingAnUnreadableSecretIsSigChanged(t *testing.T) {

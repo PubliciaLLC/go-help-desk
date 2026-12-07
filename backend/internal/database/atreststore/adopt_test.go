@@ -116,3 +116,34 @@ func TestAdopt_WithoutConfirmListsAndChangesNothing(t *testing.T) {
 	require.Equal(t, []string{"settings/oidc_client_secret"}, rep.Discarded)
 	require.Equal(t, before, storedSecrets(t, db))
 }
+
+// A hook with no signing secret was never signed, so a lost key cannot have
+// broken it: adoption must leave it enabled and unchanged, while the signed hook
+// whose secret is lost is disabled and cleared.
+func TestAdopt_NeverDisablesAnUnsignedHook(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	lost, current := mustKey(t, secretA), mustKey(t, secretB)
+	_, err := Open(ctx, db.SQL, lost)
+	require.NoError(t, err)
+
+	signedLost, unsigned := uuid.New(), uuid.New()
+	sealed, err := lost.Seal("webhook_configs.secret/"+signedLost.String(), "lost-signing-secret")
+	require.NoError(t, err)
+	insertWebhookSecret(t, db, signedLost, sealed)
+	insertWebhookSecret(t, db, unsigned, "")
+
+	rep, err := Adopt(ctx, db.SQL, current, true)
+	require.NoError(t, err)
+	require.True(t, rep.Applied)
+	require.Equal(t, []string{"webhook_configs.secret/" + signedLost.String()}, rep.Discarded)
+
+	enabled, secret := webhookRow(t, db, signedLost)
+	require.False(t, enabled, "a hook whose signing secret is lost is disabled")
+	require.Equal(t, "", secret)
+
+	enabled, secret = webhookRow(t, db, unsigned)
+	require.True(t, enabled, "an unsigned hook is never disabled")
+	require.Equal(t, "", secret, "an unsigned hook is left unchanged")
+}

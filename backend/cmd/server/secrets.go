@@ -118,7 +118,8 @@ func adoptSecretsKey(ctx context.Context, db *sql.DB, current string, confirm bo
 			verb = "Cleared"
 		}
 		printList(out, fmt.Sprintf("%s these stored secrets, which this SESSION_SECRET cannot open:", verb), rep.Discarded)
-		fmt.Fprintln(out, "\nWebhooks listed are disabled: give each a new signing secret, then enable it.")
+		fmt.Fprintln(out, "\nWebhooks listed had a signing secret that cannot be read: they are disabled and the secret is cleared.")
+		fmt.Fprintln(out, "Give each a new signing secret, then enable it. Enabling one with no secret is allowed, and it then sends unsigned, as a webhook created without a secret does.")
 		fmt.Fprintln(out, "TOTP accounts listed must enrol again. Reputation providers whose keys were cleared are off.")
 		fmt.Fprintln(out, "SAML and OIDC secrets listed are unset: enter the new values in the admin settings.")
 	}
