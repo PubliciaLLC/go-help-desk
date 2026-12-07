@@ -290,6 +290,7 @@ func TestRegistry_VariableSetsArePinned(t *testing.T) {
 		"staff_assigned", "staff_assigned_group", "staff_assigned_follow",
 		"staff_requester_replied", "staff_requester_replied_group", "staff_requester_replied_follow",
 		"staff_reopened", "staff_reopened_group", "staff_reopened_follow",
+		"ticket_cc_added", "ticket_cc_added_notice",
 	} {
 		want[n] = []string{"TicketURL", "TrackingNumber"}
 	}
@@ -305,7 +306,7 @@ func TestRegistry_VariableSetsArePinned(t *testing.T) {
 		sort.Strings(got)
 		require.Equal(t, want[def.Name], got, def.Name)
 	}
-	require.Len(t, want, 26)
+	require.Len(t, want, 28)
 }
 
 // The data the dispatcher actually hands a template has exactly the variables

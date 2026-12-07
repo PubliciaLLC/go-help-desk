@@ -65,11 +65,14 @@ func (d *ChangeSplitter) Dispatch(ctx context.Context, ev notification.Event) er
 // copy to be mailed (the copy who wrote the change excluded), one "you were
 // copied" mail per copy added, and one notice to the requester when a copy was
 // added on their behalf (#696). A copy's address is read when its mail is sent.
-// A change with no kind that has a requester's mail sends no copy mail.
+// A change with no kind that has a requester's mail sends no copy mail, and
+// neither does one the requester is not mailed about.
 func copyMails(ev notification.Event) []notification.Event {
 	base := notification.Event{TicketID: ev.TicketID, OccurredAt: ev.OccurredAt, TrackingNumber: ev.TrackingNumber}
 	var out []notification.Event
-	if kind, ok := templateKind(ev.AllKinds()); ok {
+	// A copy hears about a change only when the requester does (S17): a reply
+	// sent with notify_customer off has no requester mail, so no copy mail.
+	if kind, ok := templateKind(ev.AllKinds()); ok && (ev.Recipient != "" || ev.GuestLink) {
 		for _, id := range ev.CCMail {
 			if id == ev.CCWriter {
 				continue

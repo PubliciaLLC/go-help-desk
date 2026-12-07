@@ -148,6 +148,12 @@ var contentDefs = []struct {
 	{"ticket_reopened", "Ticket reopened (guest)", GroupRequester, "We have reopened " + subjectRef, nil, ""},
 	{"guest_link", "New guest link", GroupRequester, "Your link to " + subjectRef, nil, ""},
 
+	// Copy recipients (#696): the mail a copy is sent when it is added, and the
+	// notice the requester gets when staff or a copy adds one for them. A copy's
+	// mail about a change reuses the change's own template.
+	{"ticket_cc_added", "Copied on a ticket", GroupRequester, "You have been copied on " + subjectRef, nil, ""},
+	{"ticket_cc_added_notice", "Copy recipient added", GroupRequester, "A copy recipient was added to " + subjectRef, nil, ""},
+
 	{"staff_assigned", "Assigned to you", GroupStaff, "A ticket is assigned to you: " + subjectRef, nil, ""},
 	{"staff_assigned_group", "Assigned to your group", GroupStaff, "A ticket is assigned to your group: " + subjectRef, nil, ""},
 	{"staff_assigned_follow", "Assigned, a ticket you follow", GroupStaff, "A ticket you follow is assigned: " + subjectRef, nil, ""},

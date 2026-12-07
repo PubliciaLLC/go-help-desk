@@ -169,6 +169,9 @@ type Event struct {
 	CCAdded           []uuid.UUID `json:"-"`
 	CCNotifyRequester bool        `json:"-"`
 	CCWriter          uuid.UUID   `json:"-"`
+	// CCReadOnly is set on a copy's mail at send time, never stored: the copy
+	// reads the ticket and cannot reply, so its mail ends with the notice.
+	CCReadOnly bool `json:"-"`
 
 	// Kinds is everything that happened in the change this event announces,
 	// as the existing event names, in KindOrder (#506). Consumers match on it:

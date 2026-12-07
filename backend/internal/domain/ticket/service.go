@@ -2285,6 +2285,22 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		ev.Kinds = []notification.EventType{replyKind}
 		ev.Recipient = reporterEmail
 		ev.GuestLink = guestLink
+		// Copy recipients (#696): a public reply is mailed to every copy on the
+		// ticket. The splitter mails none when the requester's mail is not
+		// sent (notify_customer off) and none for an internal note, and it
+		// leaves out the copy who wrote the reply.
+		if !internal {
+			rows, err := st.ListCCs(ctx, t.ID)
+			if err != nil {
+				return fmt.Errorf("reading copy recipients for the reply: %w", err)
+			}
+			for _, r := range rows {
+				ev.CCMail = append(ev.CCMail, r.ID)
+			}
+			if actor.CCID != nil {
+				ev.CCWriter = *actor.CCID
+			}
+		}
 		// A public reply by the requester is what staff mail is for (#441).
 		// The requester is whoever filed the ticket, not whoever holds the
 		// user role: a staff member replying on a ticket they filed is the

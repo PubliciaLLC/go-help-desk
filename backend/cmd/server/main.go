@@ -553,7 +553,7 @@ func run() error {
 		// A change's row is split here, first, into the requester's mail and
 		// one mail per staff member (#506); every other row goes on to be sent.
 		notify.NewChangeSplitter(
-			notify.NewStaffMailDispatcher(notify.NewGuestLinkDispatcher(emailDisp, srv.PrepareGuestLink), userSvc, srv),
+			notify.NewStaffMailDispatcher(notify.NewGuestLinkDispatcher(notify.NewCCMailDispatcher(emailDisp, srv.PrepareCCMail), srv.PrepareGuestLink), userSvc, srv),
 			outboxStore, func() { outboxWorker.Wake() },
 			userSvc, groupSvc, tStore, adminSvc.StaffEmailOverrides, slog.Default()),
 		webhookDisp,

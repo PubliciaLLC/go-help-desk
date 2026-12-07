@@ -102,7 +102,30 @@ func (d *EmailDispatcher) Dispatch(ctx context.Context, event notification.Event
 	if err != nil {
 		return err
 	}
-	return d.sendMessage(to, subject, body, htmlBody)
+	// A copy's mail is automated and says so (#696). Nothing else is.
+	var headers []string
+	if isCopyMail(event) {
+		headers = append(headers, "Auto-Submitted: auto-generated")
+	}
+	if event.CCReadOnly {
+		body, htmlBody = withReadOnlyNotice(body, htmlBody)
+	}
+	return d.sendMessageWith(to, subject, body, htmlBody, headers)
+}
+
+// withReadOnlyNotice ends a read-only copy's mail with the notice: a line of
+// the text part, and a paragraph before the close of the HTML part when it has
+// one.
+func withReadOnlyNotice(body, htmlBody []byte) ([]byte, []byte) {
+	body = append(append(body, '\n'), []byte(ccReadOnlyNotice+"\n")...)
+	if len(htmlBody) == 0 {
+		return body, htmlBody
+	}
+	para := []byte("<p>" + ccReadOnlyNotice + "</p>")
+	if i := bytes.LastIndex(htmlBody, []byte("</body>")); i >= 0 {
+		return body, append(append(append([]byte(nil), htmlBody[:i]...), para...), htmlBody[i:]...)
+	}
+	return body, append(append([]byte(nil), htmlBody...), para...)
 }
 
 // compose builds the subject, the plain-text part and, when the template has
@@ -585,6 +608,13 @@ func emailTemplateFor(event notification.Event) (string, bool) {
 		return staff("staff_sla_at_risk")
 	case notification.EventGuestLinkResent:
 		return "guest_link.tmpl", true
+	case notification.EventTicketCCAdded:
+		// The requester is told a copy was added for them; the copy is told
+		// it was copied (#696).
+		if event.CCNotifyRequester {
+			return "ticket_cc_added_notice.tmpl", true
+		}
+		return "ticket_cc_added.tmpl", true
 	}
 	return "", false
 }
@@ -728,6 +758,12 @@ func (d *EmailDispatcher) send(to, subject string, body []byte) error {
 // one it is multipart/alternative, text first (the last part is the one a
 // client prefers).
 func (d *EmailDispatcher) sendMessage(to, subject string, body, htmlBody []byte) error {
+	return d.sendMessageWith(to, subject, body, htmlBody, nil)
+}
+
+// sendMessageWith is sendMessage with extra header lines, each "Name: value",
+// written after Subject. The lines are the server's own, never request text.
+func (d *EmailDispatcher) sendMessageWith(to, subject string, body, htmlBody []byte, headers []string) error {
 	toAddr, fromAddr, err := validateSendAddresses(to, d.cfg.SMTPFrom)
 	if err != nil {
 		return err
@@ -741,6 +777,9 @@ func (d *EmailDispatcher) sendMessage(to, subject string, body, htmlBody []byte)
 	// server's domain. The bare address is all a recipient needs.
 	fmt.Fprintf(&msg, "To: <%s>\r\n", toAddr.Address)
 	fmt.Fprintf(&msg, "Subject: %s\r\n", sanitizeHeader(subject))
+	for _, h := range headers {
+		fmt.Fprintf(&msg, "%s\r\n", sanitizeHeader(h))
+	}
 	msg.WriteString("MIME-Version: 1.0\r\n")
 
 	if len(htmlBody) == 0 {
