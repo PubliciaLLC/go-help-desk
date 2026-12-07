@@ -82,17 +82,18 @@ func newCCEnv(t *testing.T, holders ...*user.User) *ccEnv {
 		reporter: reporter,
 		holders:  map[string]*user.User{},
 		outside:  map[uuid.UUID]bool{},
-		limits:   ticket.CCLimits{MaxPerTicket: 10, AddsPerHour: 10, NewPerAddressPerDay: 3},
+		limits:   ticket.CCLimits{MaxPerTicket: 10, AddsPerHour: 10, NewPerAddressPerDay: 3, GuestAddsPerDay: 100},
 	}
 	for _, u := range holders {
 		env.holders[u.Email] = u
 	}
 	h.svc.SetUserEmailLookup(func(context.Context, uuid.UUID) (string, error) { return ccRequester, nil })
 	h.svc.SetCCDeps(ticket.CCDeps{
-		Limits: func(context.Context) ticket.CCLimits { return env.limits },
-		Hourly: ratelimit.New(env.mem, "cc-add", 1, time.Hour),
-		Daily:  ratelimit.New(env.mem, "cc-target", 1, 24*time.Hour),
-		Staff:  ratelimit.New(env.mem, "cc-add-staff", 1, time.Hour),
+		Limits:   func(context.Context) ticket.CCLimits { return env.limits },
+		Hourly:   ratelimit.New(env.mem, "cc-add", 1, time.Hour),
+		Daily:    ratelimit.New(env.mem, "cc-target", 1, 24*time.Hour),
+		Staff:    ratelimit.New(env.mem, "cc-add-staff", 1, time.Hour),
+		GuestDay: ratelimit.New(env.mem, "cc-add-guest", 1, 24*time.Hour),
 		LookupHolder: func(_ context.Context, email string) (*user.User, error) {
 			env.lookups++
 			return env.holders[email], nil

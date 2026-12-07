@@ -1,15 +1,21 @@
 package server_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"sort"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -396,4 +402,48 @@ func TestCreateTicket_MachineCopiesAreSessionRequired(t *testing.T) {
 	ares, ab := admin.send(t, http.MethodGet, "/api/v1/tickets?scope=all", nil)
 	require.Equal(t, http.StatusOK, ares.StatusCode, string(ab))
 	require.NotContains(t, string(ab), "Printer jammed")
+}
+
+// A guest's copy adds are counted under the client address as well as the guest
+// address (WP-11b addendum 2): many guest tickets from one address cannot add
+// more than the per-hour figure between them, since a guest files for free.
+func TestGuestCCs_ClientBudgetIsNotMintedByTickets(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posSubmission)
+	require.NoError(t, h.adminSvc.SetInt(ctx, admin.KeyTicketCCAddsPerHour, 2))
+
+	guestTicket := func(i int) string {
+		email := fmt.Sprintf("guest%d@test.local", i)
+		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain,
+			SourceChannel: ticket.ChannelWeb, Subject: "Printer jammed", Description: "again",
+			CategoryID: h.catID, GuestEmail: &email, GuestName: "Ada"})
+		require.NoError(t, err)
+		token, err := h.ticketSvc.IssueGuestToken(ctx, tk.ID)
+		require.NoError(t, err)
+		return token
+	}
+	add := func(token, client, to string) *http.Response {
+		var buf bytes.Buffer
+		require.NoError(t, json.NewEncoder(&buf).Encode(map[string]any{"emails": []string{to}}))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/guest/ccs", &buf)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Guest "+token)
+		req.RemoteAddr = client + ":4242"
+		rr := httptest.NewRecorder()
+		h.srv.ServeHTTP(rr, req)
+		return rr.Result()
+	}
+
+	for i := 0; i < 2; i++ {
+		res := add(guestTicket(i), "198.51.100.7", fmt.Sprintf("copy%d@external.test", i))
+		require.Equal(t, http.StatusOK, res.StatusCode, "add %d from one address", i)
+	}
+	res := add(guestTicket(9), "198.51.100.7", "copy9@external.test")
+	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "a third ticket from the same address is over the budget")
+
+	res = add(guestTicket(10), "203.0.113.9", "copy10@external.test")
+	require.Equal(t, http.StatusOK, res.StatusCode, "another address has its own budget")
 }
