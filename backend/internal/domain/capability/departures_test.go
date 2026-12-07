@@ -73,7 +73,7 @@ var knownDepartures = []departure{
 	{route: "POST /api/v1/guest/replies#expired", cap: capability.TicketReplyPublic, answer: "2xx", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go handleGuestAddReply"},
 	{route: "POST /api/v1/guest/ccs", cap: capability.TicketCCsAdd, answer: "404:not_found", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go handleGuestAddCC"},
 	{route: "DELETE /api/v1/guest/ccs/{ccId}", cap: capability.TicketCCsRemove, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestRemoveCC"},
-	{route: "DELETE /api/v1/guest/ccs/{ccId}#other", cap: capability.TicketCCsRemove, answer: "404:not_found", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go handleGuestRemoveCC"},
+	{route: "DELETE /api/v1/guest/ccs/{ccId}#other", cap: capability.TicketCCsRemove, answer: "404:not_found", who: []capability.Persona{P.Guest}, evidence: "server/handler_guest.go handleGuestRemoveCC"},
 	{route: "DELETE /api/v1/guest/ccs/{ccId}#other", cap: capability.TicketCCsRemove, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestRemoveCC"},
 	{route: "GET /api/v1/guest/ticket", cap: capability.TicketRead, answer: "404:not_found", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest_position.go guestLinkMayReach"},
 	{route: "POST /api/v1/guest/follow-up", cap: capability.TicketFollowUp, answer: "404:not_found", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go handleGuestFollowUp"},
