@@ -731,3 +731,36 @@ func TestAddCCs_MalformedAfterAFailedAddKeepsWhatItSpent(t *testing.T) {
 	assert.Equal(t, 2, env.hourlySpent(t, env.reporter), "the malformed request spent nothing")
 	assert.Equal(t, lookups, env.lookups, "the malformed request looked nothing up")
 }
+
+// A guest's own link is the requester side of a guest's ticket (route 5, WP-11):
+// it has no account, so it adds read-and-reply copies that the requester made,
+// and removes the rows it added, and no others.
+func TestAddCCs_GuestActorAddsReadAndReplyCopies(t *testing.T) {
+	env := newCCEnv(t)
+	guest := ticket.GuestActor(uuid.Nil)
+	out, err := env.add(guest, false, "guest-copy@customer.example")
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.True(t, out[0].Changed)
+	row := env.rowFor(t, "guest-copy@customer.example")
+	require.Equal(t, "requester", row.AddedBy)
+	require.True(t, row.CanReply)
+	require.False(t, row.StaffGrant)
+	require.False(t, row.UserID.Valid, "an address with no account is an email-only copy")
+	require.False(t, row.AddedByUserID.Valid, "a guest has no account to name")
+}
+
+func TestRemoveCC_GuestActorRemovesOnlyRowsItAdded(t *testing.T) {
+	env := newCCEnv(t)
+	guest := ticket.GuestActor(uuid.Nil)
+	_, err := env.add(guest, false, "mine@customer.example")
+	require.NoError(t, err)
+	_, err = env.add(env.staff(), true, "staffs@customer.example")
+	require.NoError(t, err)
+	mine := env.rowFor(t, "mine@customer.example")
+	theirs := env.rowFor(t, "staffs@customer.example")
+
+	require.ErrorIs(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, theirs.ID, guest), ticket.ErrForbidden)
+	require.NoError(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, mine.ID, guest))
+	require.Len(t, env.rows(t), 1, "only the guest's own row went")
+}

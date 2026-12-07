@@ -1,0 +1,339 @@
+package server_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"sort"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+)
+
+// The copy routes of a ticket and of a guest link (WP-11, design §4). Each
+// caller is answered in the shape its persona may see; a machine credential is
+// refused on every write; a requester may not set the "Can reply" box; and
+// with copy recipients off, a signed-in caller is told so in words.
+
+// ccReply is one answer of the copy routes: its status, its raw body and the
+// decoded body.
+type ccReply struct {
+	status int
+	raw    []byte
+	v      map[string]any
+}
+
+func ccRead(t *testing.T, res *http.Response) ccReply {
+	t.Helper()
+	b, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	res.Body.Close()
+	var v map[string]any
+	if len(b) > 0 {
+		require.NoError(t, json.Unmarshal(b, &v), string(b))
+	}
+	return ccReply{status: res.StatusCode, raw: b, v: v}
+}
+
+// ccRowList is the list in a copy answer.
+func ccRowList(t *testing.T, v map[string]any) []map[string]any {
+	t.Helper()
+	raw, ok := v["ccs"].([]any)
+	require.True(t, ok, "no ccs list in %v", v)
+	out := make([]map[string]any, 0, len(raw))
+	for _, r := range raw {
+		out = append(out, r.(map[string]any))
+	}
+	return out
+}
+
+// ccRowFor is the row of one address in a list.
+func ccRowFor(t *testing.T, rows []map[string]any, email string) map[string]any {
+	t.Helper()
+	for _, r := range rows {
+		if r["email"] == email {
+			return r
+		}
+	}
+	require.Failf(t, "no row for the address", "%s in %v", email, rows)
+	return nil
+}
+
+// ccKeysOf is the sorted keys of one JSON object: the shape a test pins.
+func ccKeysOf(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// ccErrCode is the error code an answer carries.
+func ccErrCode(v map[string]any) string {
+	e, _ := v["error"].(map[string]any)
+	code, _ := e["code"].(string)
+	return code
+}
+
+// ccErrMessage is the words an answer carries.
+func ccErrMessage(v map[string]any) string {
+	e, _ := v["error"].(map[string]any)
+	msg, _ := e["message"].(string)
+	return msg
+}
+
+// The keys of each answer, sorted as ccKeysOf sorts them.
+const (
+	requesterShape = "added_by,email,id,removable"
+	staffShape     = "access,added_by,added_by_user_id,can_reply,created_at,email,id,staff_grant"
+	copyShape      = "access,email,id,self"
+)
+
+// ccsPathOf is the copy list of a ticket.
+func ccsPathOf(id uuid.UUID) string { return "/api/v1/tickets/" + id.String() + "/ccs" }
+
+func TestCCRoutes_Shapes(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posCopyOnly)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	path := ccsPathOf(tk.ID)
+
+	// The requester adds an address and is answered in the requester's shape:
+	// no tier, no account, and removable on the rows they added.
+	res := ccRead(t, h.doAsUser(t, http.MethodPost, path, map[string]any{"emails": []string{"requester-copy@test.local"}}))
+	require.Equal(t, http.StatusOK, res.status, string(res.raw))
+	rows := ccRowList(t, res.v)
+	require.Len(t, rows, 1)
+	require.Equal(t, requesterShape, ccJoinKeys(ccKeysOf(rows[0])), "the requester's shape")
+	require.Equal(t, "requester", rows[0]["added_by"])
+	require.Equal(t, true, rows[0]["removable"])
+	require.EqualValues(t, 1, res.v["total"])
+
+	// Staff add an address with the box unticked (a read-only copy) and the
+	// staff member's own address, which is an account. Staff see the tier, the
+	// two flags and the staff row's identity.
+	staff := verifiedSession(t, h, h.staffID, user.RoleStaff)
+	staffUser, err := h.userSvc.GetByID(t.Context(), h.staffID)
+	require.NoError(t, err)
+	sres, sb := staff.send(t, http.MethodPost, path, map[string]any{"emails": []string{"staff-copy@test.local", staffUser.Email}})
+	require.Equal(t, http.StatusOK, sres.StatusCode, string(sb))
+	var sv map[string]any
+	require.NoError(t, json.Unmarshal(sb, &sv))
+	srows := ccRowList(t, sv)
+	require.Len(t, srows, 3)
+	readOnly := ccRowFor(t, srows, "staff-copy@test.local")
+	require.Equal(t, staffShape, ccJoinKeys(ccKeysOf(readOnly)), "the staff shape of an email-only row")
+	require.Equal(t, "read", readOnly["access"])
+	require.Equal(t, false, readOnly["can_reply"])
+	require.Equal(t, true, readOnly["staff_grant"])
+	require.NotContains(t, readOnly, "removable", "the requester's flag is not a staff row's")
+
+	// A machine credential reads the same list, and no account state with it.
+	mres := ccRead(t, h.do(t, http.MethodGet, path, nil))
+	require.Equal(t, http.StatusOK, mres.status, string(mres.raw))
+	linked := ccRowFor(t, ccRowList(t, mres.v), staffUser.Email)
+	require.NotContains(t, linked, "account", "a machine credential gets no account state")
+	require.Equal(t, "reply_notes", linked["access"], "a linked staff copy reads internal notes")
+
+	// The session sees the account of the linked row.
+	sget, sgb := staff.send(t, http.MethodGet, path, nil)
+	require.Equal(t, http.StatusOK, sget.StatusCode, string(sgb))
+	var gv map[string]any
+	require.NoError(t, json.Unmarshal(sgb, &gv))
+	acc, ok := ccRowFor(t, ccRowList(t, gv), staffUser.Email)["account"].(map[string]any)
+	require.True(t, ok, "a staff session is shown the account of a linked copy")
+	require.ElementsMatch(t, []string{"display_name", "role", "state"}, ccKeysOf(acc))
+	require.Equal(t, "staff", acc["role"])
+
+	// The requester's list is the requester's shape for every row, the staff
+	// rows included: whether a staff copy reads internal notes is staff
+	// information.
+	rget := ccRead(t, h.doAsUser(t, http.MethodGet, path, nil))
+	require.Equal(t, http.StatusOK, rget.status, string(rget.raw))
+	for _, r := range ccRowList(t, rget.v) {
+		require.Equal(t, requesterShape, ccJoinKeys(ccKeysOf(r)), "the requester's shape for every row")
+	}
+}
+
+// ccJoinKeys is a key list as one comparable string.
+func ccJoinKeys(keys []string) string {
+	out := ""
+	for i, k := range keys {
+		if i > 0 {
+			out += ","
+		}
+		out += k
+	}
+	return out
+}
+
+func TestCCRoutes_MachineIsSessionRequired(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posCopyOnly)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	path := ccsPathOf(tk.ID)
+
+	add := ccRead(t, h.do(t, http.MethodPost, path, map[string]any{"emails": []string{"copied@test.local"}}))
+	require.Equal(t, http.StatusForbidden, add.status, string(add.raw))
+	require.Equal(t, "session_required", ccErrCode(add.v))
+
+	remove := ccRead(t, h.do(t, http.MethodDelete, path+"/"+uuid.New().String(), nil))
+	require.Equal(t, http.StatusForbidden, remove.status, string(remove.raw))
+	require.Equal(t, "session_required", ccErrCode(remove.v))
+
+	// Reading is the one machine route: tickets:read is enough.
+	read := ccRead(t, h.do(t, http.MethodGet, path, nil))
+	require.Equal(t, http.StatusOK, read.status, string(read.raw))
+}
+
+func TestCCRoutes_OffIs403WithWords(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, false)
+	setGuestPosition(t, h, posCopyOnly)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	path := ccsPathOf(tk.ID)
+
+	const words = "copy recipients are turned off on this help desk"
+	add := ccRead(t, h.doAsUser(t, http.MethodPost, path, map[string]any{"emails": []string{"copied@test.local"}}))
+	require.Equal(t, http.StatusForbidden, add.status, string(add.raw))
+	require.Equal(t, "forbidden", ccErrCode(add.v))
+	require.Equal(t, words, ccErrMessage(add.v))
+
+	read := ccRead(t, h.doAsUser(t, http.MethodGet, path, nil))
+	require.Equal(t, http.StatusForbidden, read.status, string(read.raw))
+	require.Equal(t, words, ccErrMessage(read.v))
+
+	// Staff still read the list while the switch is off.
+	staff := verifiedSession(t, h, h.staffID, user.RoleStaff)
+	sres, sb := staff.send(t, http.MethodGet, path, nil)
+	require.Equal(t, http.StatusOK, sres.StatusCode, string(sb))
+}
+
+func TestCCRoutes_CanReplyIsStaffOnly(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posCopyOnly)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	path := ccsPathOf(tk.ID)
+
+	// A requester who sends the box is refused, whatever its value.
+	for _, v := range []bool{true, false} {
+		res := ccRead(t, h.doAsUser(t, http.MethodPost, path, map[string]any{"emails": []string{"copied@test.local"}, "can_reply": v}))
+		require.Equal(t, http.StatusBadRequest, res.status, string(res.raw))
+		require.Equal(t, "bad_request", ccErrCode(res.v))
+		require.Equal(t, "can_reply is set by staff only", ccErrMessage(res.v))
+	}
+
+	// Staff with the box ticked get a copy that can reply.
+	staff := verifiedSession(t, h, h.staffID, user.RoleStaff)
+	sres, sb := staff.send(t, http.MethodPost, path, map[string]any{"emails": []string{"box@test.local"}, "can_reply": true})
+	require.Equal(t, http.StatusOK, sres.StatusCode, string(sb))
+	var sv map[string]any
+	require.NoError(t, json.Unmarshal(sb, &sv))
+	row := ccRowFor(t, ccRowList(t, sv), "box@test.local")
+	require.Equal(t, true, row["can_reply"])
+	require.Equal(t, "reply", row["access"])
+}
+
+// A copy's own link, and the guest's, on a guest's ticket. The copy routes are
+// the guest's own: a guest adds, lists and removes the rows it added; a copy's
+// link lists only itself, and changes only itself.
+
+func TestGuestCCs_OwnLinkAddsListsAndRemoves(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posSubmission)
+	setTicketCC(t, h, true)
+	_, own := guestOwnedTicket(t, h)
+
+	add := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/ccs", own, map[string]any{"emails": []string{"copied@test.local"}}))
+	require.Equal(t, http.StatusOK, add.status, string(add.raw))
+	rows := ccRowList(t, add.v)
+	require.Len(t, rows, 1)
+	require.Equal(t, requesterShape, ccJoinKeys(ccKeysOf(rows[0])))
+	require.Equal(t, "requester", rows[0]["added_by"])
+	require.Equal(t, true, rows[0]["removable"])
+	id, ok := rows[0]["id"].(string)
+	require.True(t, ok)
+
+	list := ccRead(t, h.doGuest(t, http.MethodGet, "/api/v1/guest/ccs", own, nil))
+	require.Equal(t, http.StatusOK, list.status, string(list.raw))
+	require.Len(t, ccRowList(t, list.v), 1)
+
+	del := h.doGuest(t, http.MethodDelete, "/api/v1/guest/ccs/"+id, own, nil)
+	del.Body.Close()
+	require.Equal(t, http.StatusNoContent, del.StatusCode)
+
+	after := ccRead(t, h.doGuest(t, http.MethodGet, "/api/v1/guest/ccs", own, nil))
+	require.Empty(t, ccRowList(t, after.v), "the removed copy is gone")
+	require.EqualValues(t, 0, after.v["total"])
+}
+
+func TestGuestCCs_CCLinkSeesItselfAndChangesNothingElse(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posSubmission)
+	setTicketCC(t, h, true)
+	tk, _ := guestOwnedTicket(t, h)
+	mineID, mine := ccLinkOn(t, h, tk.ID, "copied@test.local")
+	otherID, _ := ccLinkOn(t, h, tk.ID, "other@test.local")
+
+	list := ccRead(t, h.doGuest(t, http.MethodGet, "/api/v1/guest/ccs", mine, nil))
+	require.Equal(t, http.StatusOK, list.status, string(list.raw))
+	rows := ccRowList(t, list.v)
+	require.Len(t, rows, 1, "a copy sees its own row only")
+	require.Equal(t, copyShape, ccJoinKeys(ccKeysOf(rows[0])), "the copy's shape")
+	require.Equal(t, true, rows[0]["self"])
+	require.Equal(t, mineID.String(), rows[0]["id"])
+	require.EqualValues(t, 1, list.v["total"], "the count does not give away the other copies")
+
+	// A copy may not add, and may not remove another copy: both are the
+	// generic 404, the answer a copy's link gets for anything it may not do.
+	add := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/ccs", mine, map[string]any{"emails": []string{"x@test.local"}}))
+	require.Equal(t, http.StatusNotFound, add.status, string(add.raw))
+	other := ccRead(t, h.doGuest(t, http.MethodDelete, "/api/v1/guest/ccs/"+otherID.String(), mine, nil))
+	require.Equal(t, http.StatusNotFound, other.status, string(other.raw))
+	missing := ccRead(t, h.doGuest(t, http.MethodDelete, "/api/v1/guest/ccs/"+uuid.New().String(), mine, nil))
+	require.Equal(t, string(missing.raw), string(other.raw), "another copy's row is the same answer as no row")
+
+	// A copy removes itself.
+	self := h.doGuest(t, http.MethodDelete, "/api/v1/guest/ccs/"+mineID.String(), mine, nil)
+	self.Body.Close()
+	require.Equal(t, http.StatusNoContent, self.StatusCode)
+}
+
+// TestGuestRemoveCC_AnotherTicketsRowIsTheSame404 pins M2: a guest's link names
+// its ticket and nothing else, so a row id that belongs to another ticket is
+// answered exactly as a row id that belongs to nothing.
+func TestGuestRemoveCC_AnotherTicketsRowIsTheSame404(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posSubmission)
+	setTicketCC(t, h, true)
+	mine, own := guestOwnedTicket(t, h)
+	theirs, _ := guestOwnedTicket(t, h)
+	rowOnTheirs, _ := ccLinkOn(t, h, theirs.ID, "copied@test.local")
+
+	// The guest's own row on its own ticket is removed: the route answers, so
+	// the two 404s below are the answer to the row, not to a missing route.
+	rowOnMine, _ := ccLinkOn(t, h, mine.ID, "mine@test.local")
+	own204 := h.doGuest(t, http.MethodDelete, "/api/v1/guest/ccs/"+rowOnMine.String(), own, nil)
+	own204.Body.Close()
+	require.Equal(t, http.StatusNoContent, own204.StatusCode)
+
+	cross := ccRead(t, h.doGuest(t, http.MethodDelete, "/api/v1/guest/ccs/"+rowOnTheirs.String(), own, nil))
+	missing := ccRead(t, h.doGuest(t, http.MethodDelete, "/api/v1/guest/ccs/"+uuid.New().String(), own, nil))
+	require.Equal(t, http.StatusNotFound, cross.status, string(cross.raw))
+	require.Equal(t, http.StatusNotFound, missing.status, string(missing.raw))
+	require.Equal(t, string(missing.raw), string(cross.raw), "another ticket's row answers the same as no row")
+}

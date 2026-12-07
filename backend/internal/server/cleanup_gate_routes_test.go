@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -141,4 +142,42 @@ func cleanupErrorCode(t *testing.T, rr *httptest.ResponseRecorder) string {
 		return ""
 	}
 	return body.Error.Code
+}
+
+// TestCleanupOnlyAllow_GuestCCPrefixAdmitsOnlyTheRemoveRoute pins the one prefix
+// entry of the allow-list (WP-10, M1). "DELETE /api/v1/guest/ccs/*" admits every
+// DELETE under that prefix, so the only route the router serves under it must be
+// the remove route; the gate itself is run here, not its expectation.
+func TestCleanupOnlyAllow_GuestCCPrefixAdmitsOnlyTheRemoveRoute(t *testing.T) {
+	gate := authmw.CleanupOnlyGate(cleanupOnlyAllow())
+	served := gate(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	cases := []struct {
+		method, path string
+		admitted     bool
+	}{
+		{http.MethodDelete, "/api/v1/guest/ccs/3f2a9c1e-0000-4000-8000-000000000001", true},
+		{http.MethodGet, "/api/v1/guest/ccs/3f2a9c1e-0000-4000-8000-000000000001", false},
+		{http.MethodPost, "/api/v1/guest/ccs/3f2a9c1e-0000-4000-8000-000000000001", false},
+		{http.MethodPatch, "/api/v1/guest/ccs/3f2a9c1e-0000-4000-8000-000000000001", false},
+		{http.MethodDelete, "/api/v1/guest/ccs", false},
+		{http.MethodGet, "/api/v1/guest/ccs", true},
+		{http.MethodPost, "/api/v1/guest/ccs", true},
+	}
+	// Nothing else is served under the prefix, so the prefix admits nothing else.
+	var under []string
+	for _, r := range walkRouter(t, cleanupRouteServer()) {
+		if r.method == http.MethodDelete && strings.HasPrefix(r.path, "/api/v1/guest/ccs/") {
+			under = append(under, r.path)
+		}
+	}
+	sort.Strings(under)
+	require.Equal(t, []string{"/api/v1/guest/ccs/{ccId}"}, under, "the prefix covers the remove route and no other")
+
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req = req.WithContext(authmw.WithActor(req.Context(), &authmw.Actor{CleanupOnly: true}))
+		rr := httptest.NewRecorder()
+		served.ServeHTTP(rr, req)
+		require.Equal(t, tc.admitted, rr.Code == http.StatusOK, "%s %s: %d", tc.method, tc.path, rr.Code)
+	}
 }

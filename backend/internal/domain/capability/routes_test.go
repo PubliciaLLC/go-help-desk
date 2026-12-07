@@ -83,9 +83,10 @@ func TestCapability_VariantsHaveTheirRoute(t *testing.T) {
 // A capability no route and no tool names is a row nobody reads. These three
 // are named by something else, and each says what; the list must stay true.
 var noDoor = map[capability.Cap]string{
-	capability.MCPUse:                "served by /mcp, which is not under /api/v1: the switch is mcp_enabled",
-	capability.MCPToolsList:          "the MCP tools/list answer: counted by the tool filter, not a route",
-	capability.TicketCCsAccountState: "planned, #696 (the CC build adds its route)",
+	capability.MCPUse:        "served by /mcp, which is not under /api/v1: the switch is mcp_enabled",
+	capability.MCPToolsList:  "the MCP tools/list answer: counted by the tool filter, not a route",
+	capability.ListRelation:  "the picker's relation= variant: WP-12 adds its route",
+	capability.AccountCCLink: "POST /me/cc-link: WP-19 adds its route",
 }
 
 func TestCapability_NoOrphanRows(t *testing.T) {
