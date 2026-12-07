@@ -114,6 +114,9 @@ func parityProbeCreate(subject string, sendsPriority, sendsType, sendsItem bool)
 func parityProbeReply(e *parityEnv, c parityCaller, key, profile string, pr parityReq) (string, []string) {
 	route, _ := capability.SplitKey(key)
 	ticketID, body := e.fx.guestTicket.String(), "Still broken"
+	if c.ID == "cc_link" {
+		ticketID = e.fx.tkIn.String() // a copy's link reaches the account's ticket it is a copy of
+	}
 	guest := strings.Contains(route, "/guest/")
 	if !guest {
 		ticketID, body = strings.Split(pr.Path, "/")[4], "Parity reply"

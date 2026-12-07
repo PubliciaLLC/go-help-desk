@@ -189,10 +189,10 @@ func TestGuestPosition_EverySiteByPrincipal(t *testing.T) {
 			ccOnGuest:   {404, 404, 404},
 			ccOnAccount: {404, 404, 404},
 		},
-		"POST /guest/replies": {
+		"POST /guest/replies": { // a copy's link replies where its position admits it (WP-11b 2)
 			guestLink:   {404, 404, 201},
-			ccOnGuest:   {404, 404, 404},
-			ccOnAccount: {404, 404, 404},
+			ccOnGuest:   {404, 404, 201},
+			ccOnAccount: {404, 201, 201},
 		},
 		"POST /guest/attachments": {
 			guestLink:   {404, 404, 201},

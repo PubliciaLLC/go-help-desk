@@ -821,13 +821,15 @@ func parityTry(e *parityEnv, c parityCaller, pr parityReq) (class string, res pa
 // parityHandlerReached is whether an answer says the request got past the door and
 // the router to the route's own code, which is what a test of the route's body rules
 // needs: a 2xx, an answer the file declares as the route's own refusal of what the
-// matrix sends, or a sign-in route's own 401 (a code other than unauthorized).
-func parityHandlerReached(key, class string) bool {
+// matrix sends, or a sign-in route's own 401 (a code other than unauthorized). A
+// declared answer counts only for the callers it is declared for: a read-only copy's
+// 404 on a guest route is the route's own, and an admin's 404 there is the router's.
+func parityHandlerReached(key string, c parityCaller, class string) bool {
 	if class == "2xx" || (strings.HasPrefix(class, "401:") && class != "401:unauthorized") {
 		return true
 	}
 	for _, d := range parityDeclaredAnswers[key] {
-		if d.Class == class {
+		if d.Class == class && (d.For == nil || d.For(c)) {
 			return true
 		}
 	}
@@ -913,7 +915,7 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 						if !ok || pr.Body == nil || pr.Raw != nil {
 							return
 						}
-						if class, _ := parityTry(e, c, pr); parityHandlerReached(key, class) {
+						if class, _ := parityTry(e, c, pr); parityHandlerReached(key, c, class) {
 							found = append(found, parityStrictKey{key, c, profile})
 							reached = true
 							return

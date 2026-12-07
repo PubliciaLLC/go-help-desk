@@ -877,6 +877,12 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 		return nil // a refusing or closed cell has its own guard
 	}
 	for _, e := range capability.Exceptions {
+		// An Exception that names the link's state holds only for that link: a guest's own
+		// 404 is not a copy's (a copy's link with copy recipients off answers 404, a guest's
+		// own link on the same route is a body fault).
+		if e.When.State != "" && e.When.State != leakStateOf(c, key) {
+			continue
+		}
 		if e.Route == key && e.Answer == class && e.Holds(profile, persona) && (!e.Machine || c.Machine) {
 			return nil
 		}
