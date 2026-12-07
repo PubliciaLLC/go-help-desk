@@ -408,6 +408,16 @@ func (s *Service) TicketCCNewPerAddressPerDay(ctx context.Context) int {
 	return v
 }
 
+// TicketCCGuestAddsPerDay is how many copies the whole guest side may add in a
+// day, 4 to 1000, 100 by default, with the same fallback.
+func (s *Service) TicketCCGuestAddsPerDay(ctx context.Context) int {
+	v, err := s.GetInt(ctx, KeyTicketCCGuestAddsPerDay)
+	if err != nil || !ValidTicketCCGuestAddsPerDay(v) {
+		return TicketCCGuestAddsPerDayDefault
+	}
+	return v
+}
+
 // GuestPosition is the one answer to "what may a guest do here" (1.3.0). Guest
 // submission implies CC links; copy recipients only is the position where guests
 // may be copied and use their links but may not file tickets.

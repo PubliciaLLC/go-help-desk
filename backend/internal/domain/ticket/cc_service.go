@@ -33,11 +33,6 @@ const (
 // Only the staff member's own adds spend it.
 const CCStaffAddsPerHour = 60
 
-// CCGuestAddsPerDay is the copy adds the whole guest side may make in a day, across
-// every guest address and client. It bounds what a free guest filing can mail
-// out, whatever the per-address and per-client budgets allow (WP-11b addendum 2).
-const CCGuestAddsPerDay = 100
-
 // Neutral refusals. An address the requester side may not copy gets the same
 // answer whatever the reason, so the answer does not reveal who else is copied.
 var (
@@ -92,7 +87,8 @@ type CCLimits struct {
 	MaxPerTicket        int
 	AddsPerHour         int
 	NewPerAddressPerDay int
-	// GuestAddsPerDay is the guest side's whole budget for a day (CCGuestAddsPerDay).
+	// GuestAddsPerDay is the guest side's whole budget for a day, the setting
+	// ticket_cc_guest_adds_per_day. One client gets a quarter of it (guestClientShare).
 	GuestAddsPerDay int
 }
 
@@ -113,8 +109,9 @@ type CCDeps struct {
 	// Staff is the staff member's budget, keyed "cc-add-staff:<user id>",
 	// CCStaffAddsPerHour an hour.
 	Staff *ratelimit.Limiter
-	// GuestDay is the guest side's day budget, one key for all guests
-	// (CCLimits.GuestAddsPerDay a day).
+	// GuestDay is the guest side's day budget, a day long: the key "all" for
+	// the whole guest side and "client:<digest>" for one client's share. A new
+	// copy by a guest spends it only when the add commits (copyDays).
 	GuestDay *ratelimit.Limiter
 	// LookupHolder finds the account holding an address, in any state, or nil
 	// when none does. A deleted holder counts as none (O2). Nil means none.
@@ -223,33 +220,30 @@ type ccUnit struct {
 	limit  int
 }
 
-// takeCCUnits spends the units an attempt needs, in order, before its lookup runs.
-// A unit refused stops the attempt, and the units this attempt already spent are
-// given back with it: a refused attempt is not charged, as one refused at its
-// first unit never was.
-func takeCCUnits(ctx context.Context, units []ccUnit) error {
-	type spentUnit struct {
-		ccUnit
-		taken ratelimit.Taken
-	}
-	var spent []spentUnit
+// takeCCUnits spends the units an attempt needs, in order. A unit refused stops
+// the attempt, and the units this call already spent are given back with it: a
+// refused attempt is not charged, as one refused at its first unit never was.
+// The units it spent are returned, for a caller that gives them back if the
+// add does not commit.
+func takeCCUnits(ctx context.Context, units []ccUnit) ([]ccDayUnit, error) {
+	var spent []ccDayUnit
 	for _, u := range units {
 		taken, err := takeCCUnit(ctx, u.budget, u.key, u.limit)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		spent = append(spent, spentUnit{u, taken})
+		spent = append(spent, ccDayUnit{budget: u.budget, key: u.key, taken: taken})
 		if taken.Allowed {
 			continue
 		}
 		for _, sp := range spent {
 			if err := refundCCUnit(ctx, sp.budget, sp.key, sp.taken); err != nil {
-				return err
+				return nil, err
 			}
 		}
-		return &CCRateLimited{RetryAfter: taken.RetryAfter}
+		return nil, &CCRateLimited{RetryAfter: taken.RetryAfter}
 	}
-	return nil
+	return spent, nil
 }
 
 // refundCCUnit gives back a unit the budget refused. Nothing else is ever
@@ -276,11 +270,12 @@ type ccPlan struct {
 	outside bool
 }
 
-// ccDayUnit is one address's day unit that an add has taken and not yet seen
-// commit. It is given back if the add does not commit.
+// ccDayUnit is one budget unit that an add has taken and not yet seen commit:
+// the limiter, the key and the take. It is given back if the add does not commit.
 type ccDayUnit struct {
-	key   string
-	taken ratelimit.Taken
+	budget *ratelimit.Limiter
+	key    string
+	taken  ratelimit.Taken
 }
 
 // AddCCs adds addresses as copy recipients of a ticket, all or nothing (O2). The
@@ -388,7 +383,7 @@ type copyDays struct {
 // refund gives back every unit taken so far, and forgets them.
 func (d *copyDays) refund(ctx context.Context) error {
 	for _, u := range d.units {
-		if err := refundCCUnit(ctx, d.s.cc.Daily, u.key, u.taken); err != nil {
+		if err := refundCCUnit(ctx, u.budget, u.key, u.taken); err != nil {
 			return err
 		}
 	}
@@ -443,6 +438,8 @@ func (s *Service) planCopies(ctx context.Context, st Store, t Ticket, emails []s
 		}
 	}
 	// The whole request has passed its checks: now the addresses' days are taken.
+	// A guest's new copy also takes the guest side's day, once the add is known
+	// to commit or not (copyDays): a refused attempt never spends it.
 	for i, p := range plans {
 		if !p.day {
 			continue
@@ -460,9 +457,40 @@ func (s *Service) planCopies(ctx context.Context, st Store, t Ticket, emails []s
 			}
 			return nil, &CCFieldError{Index: i, Err: ErrCCAddressUnavailable, Field: fmt.Sprintf("emails[%d]", i)}
 		}
-		days.units = append(days.units, ccDayUnit{key: key, taken: taken})
+		days.units = append(days.units, ccDayUnit{budget: s.cc.Daily, key: key, taken: taken})
+		if actor.isGuest() {
+			spent, err := takeCCUnits(ctx, guestDayUnits(s.cc.GuestDay, actor, lim))
+			if err != nil {
+				return nil, err
+			}
+			days.units = append(days.units, spent...)
+		}
 	}
 	return plans, nil
+}
+
+// guestDayUnits are the guest side's day units for one new copy: the whole
+// guest side's, and the client's share of it.
+func guestDayUnits(budget *ratelimit.Limiter, actor Actor, lim CCLimits) []ccUnit {
+	units := []ccUnit{{budget, "all", lim.GuestAddsPerDay}}
+	if actor.ClientKey != "" {
+		units = append(units, ccUnit{budget, "client:" + actor.ClientKey, guestClientShare(lim.GuestAddsPerDay)})
+	}
+	return units
+}
+
+// guestClientShare is one client's part of the guest side's day: a quarter of
+// it, never less than one. It is smaller than the whole whenever the whole is at
+// least two, so one client cannot take the guest side's day alone. A limit of
+// zero or less means no limit, as everywhere else.
+func guestClientShare(global int) int {
+	if global <= 0 {
+		return 0
+	}
+	if share := global / 4; share > 0 {
+		return share
+	}
+	return 1
 }
 
 // writeCopies writes the planned addresses in order, and returns what each did.
@@ -493,15 +521,12 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string
 	if staff {
 		units = []ccUnit{{s.cc.Staff, actor.budgetKey(t), CCStaffAddsPerHour}}
 	}
-	if actor.isGuest() {
-		// A guest is also counted under the client address, and under one global
-		// guest-side day, since the guest address is free to mint (WP-11b addendum 2).
-		if actor.ClientKey != "" {
-			units = append(units, ccUnit{s.cc.Hourly, "ip:" + actor.ClientKey, lim.AddsPerHour})
-		}
-		units = append(units, ccUnit{s.cc.GuestDay, "all", lim.GuestAddsPerDay})
+	if actor.isGuest() && actor.ClientKey != "" {
+		// A guest is also counted under the client address, since the guest
+		// address is free to mint (WP-11b addendum 2).
+		units = append(units, ccUnit{s.cc.Hourly, "ip:" + actor.ClientKey, lim.AddsPerHour})
 	}
-	if err := takeCCUnits(ctx, units); err != nil {
+	if _, err := takeCCUnits(ctx, units); err != nil {
 		return ccPlan{}, err
 	}
 

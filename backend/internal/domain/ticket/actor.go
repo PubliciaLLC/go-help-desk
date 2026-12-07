@@ -1,6 +1,7 @@
 package ticket
 
 import (
+	"net/netip"
 	"strings"
 
 	"github.com/google/uuid"
@@ -99,8 +100,24 @@ func GuestActor(ccID uuid.UUID) Actor {
 // WithClientAddress is the actor with the request's client address recorded,
 // as the copy budgets count it. The address is kept only as its digest.
 func (a Actor) WithClientAddress(addr string) Actor {
-	a.ClientKey = addressDigest(addr)
+	a.ClientKey = addressDigest(clientPrefix(addr))
 	return a
+}
+
+// clientPrefix is the part of a client address that one client owns. An IPv6
+// host owns a whole /64, so every address in it is the same client (WP-11b
+// addendum 2, item 3); an IPv4 address is its own client. An address that does
+// not parse is kept as it is.
+func clientPrefix(addr string) string {
+	ip, err := netip.ParseAddr(addr)
+	if err != nil {
+		return addr
+	}
+	ip = ip.Unmap()
+	if ip.Is4() {
+		return ip.String()
+	}
+	return netip.PrefixFrom(ip, 64).Masked().String()
 }
 
 // isGuest reports whether the actor is a guest's own link: the requester role

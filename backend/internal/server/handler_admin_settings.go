@@ -716,6 +716,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			admin.TicketCCAddsPerHourMin, admin.TicketCCAddsPerHourMax},
 		{admin.KeyTicketCCNewPerAddressPerDay, admin.ValidTicketCCNewPerAddressPerDay,
 			admin.TicketCCNewPerAddressPerDayMin, admin.TicketCCNewPerAddressPerDayMax},
+		{admin.KeyTicketCCGuestAddsPerDay, admin.ValidTicketCCGuestAddsPerDay,
+			admin.TicketCCGuestAddsPerDayMin, admin.TicketCCGuestAddsPerDayMax},
 	} {
 		raw, ok := body[c.key]
 		if !ok {

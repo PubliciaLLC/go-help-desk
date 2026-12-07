@@ -55,6 +55,7 @@ const (
 	KeyTicketCCMaxPerTicket        = "ticket_cc_max_per_ticket"          // int, 1 to 25, default 10
 	KeyTicketCCAddsPerHour         = "ticket_cc_adds_per_hour"           // int, 1 to 50, default 10
 	KeyTicketCCNewPerAddressPerDay = "ticket_cc_new_per_address_per_day" // int, 1 to 20, default 3
+	KeyTicketCCGuestAddsPerDay     = "ticket_cc_guest_adds_per_day"      // int, 4 to 1000, default 100
 
 	KeySLAEnabled             = "sla_enabled"
 	KeyMFAEnabled             = "mfa_enabled"
@@ -454,6 +455,12 @@ const (
 	TicketCCNewPerAddressPerDayDefault = 3
 	TicketCCNewPerAddressPerDayMin     = 1
 	TicketCCNewPerAddressPerDayMax     = 20
+
+	// TicketCCGuestAddsPerDay is the copies the whole guest side may add in a day.
+	// Its minimum is 4, so one client's share of it (a quarter) is at least 1.
+	TicketCCGuestAddsPerDayDefault = 100
+	TicketCCGuestAddsPerDayMin     = 4
+	TicketCCGuestAddsPerDayMax     = 1000
 )
 
 // ValidTicketCCMaxPerTicket reports whether v is in the per-ticket limit's range.
@@ -469,6 +476,11 @@ func ValidTicketCCAddsPerHour(v int) bool {
 // ValidTicketCCNewPerAddressPerDay reports whether v is in the daily limit's range.
 func ValidTicketCCNewPerAddressPerDay(v int) bool {
 	return v >= TicketCCNewPerAddressPerDayMin && v <= TicketCCNewPerAddressPerDayMax
+}
+
+// ValidTicketCCGuestAddsPerDay reports whether v is in the guest side's daily limit's range.
+func ValidTicketCCGuestAddsPerDay(v int) bool {
+	return v >= TicketCCGuestAddsPerDayMin && v <= TicketCCGuestAddsPerDayMax
 }
 
 // ValidGuestAttachmentMaxMB reports whether v is on the slider.
@@ -654,8 +666,9 @@ func settingPolicy() map[string]SettingPolicy {
 		KeyGuestAttachmentMaxPerTicket: session, KeyGuestAttachmentUploadsPerHour: session,
 		KeyGuestCCEnabled: session, KeyTicketCCEnabled: session,
 		KeyTicketCCMaxPerTicket: session, KeyTicketCCAddsPerHour: session, KeyTicketCCNewPerAddressPerDay: session,
-		KeyAttachmentMaxMB: session,
-		KeySLAEnabled:      session, KeySLAAlertsEnabled: session,
+		KeyTicketCCGuestAddsPerDay: session,
+		KeyAttachmentMaxMB:         session,
+		KeySLAEnabled:              session, KeySLAAlertsEnabled: session,
 		KeyReopenWindowDays: session, KeyReopenTargetStatusName: session,
 		KeySiteName: session, KeySiteShortName: session,
 		KeyClosedReopenPolicy: session, KeyAuditMaskRequesterNames: session,

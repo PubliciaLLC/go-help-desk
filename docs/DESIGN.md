@@ -7382,8 +7382,10 @@ Rows whose reason is not obvious from the key:
 | `mcp_enabled` | MCP can be turned off (see *MCP hardening*) | session; its reader treats an absent row as on, and a stored value that is not a boolean is an error, not a default | shown |
 | `mcp_connections_enabled` | people may connect AI assistants with their own account (see *MCP connections*) | step-up; absent reads as off (an upgraded install), setup writes it on when `BASE_URL` is usable, and a stored value that is not a boolean is an error | shown |
 | `mcp_connection_redirect_hosts` | which apps may be approved: a JSON list of at most 50 entries, each an exact callback address, an address prefix ending in `/`, a host, or `localhost` | step-up; absent or empty means any app, and an unreadable value fails closed | shown |
-| `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day` | CC recipients (#696, planned: the rows are decided here so the feature only adds them) | session | shown |
+| `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day`, `ticket_cc_guest_adds_per_day` | CC recipients (#696, planned: the rows are decided here so the feature only adds them). `ticket_cc_guest_adds_per_day` is 4 to 1000, default 100: the copies the whole guest side may add in a day | session | shown |
 | (none) | dark mode | the theme is a per-person preference on `PATCH /me/appearance`, not a setting | |
+
+**Guest copy budgets (#696).** A guest's copy adds are charged per attempt against the hourly budgets for the guest address and for the client, where an IPv6 client is its whole /64. A guest's new copy also takes the guest side's day, `ticket_cc_guest_adds_per_day`, and that client's quarter of it, but only when the add commits: a refused or failed attempt gives the day back. A client that spends its hourly allowance for a whole day reaches its quarter first, so it cannot take the guest side's day alone. Residual: a botnet spread over many client addresses can use up the whole guest day. The effect is that guests cannot add copies until the day rolls over; nothing else is affected.
 
 The icon branch's routes (`POST`, `PATCH` and `DELETE /admin/settings/icon`)
 are session-only like the logo's: `DenyMachineCredentials` is added to them in

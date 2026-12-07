@@ -40,7 +40,7 @@ func (s *Server) ccDeps() ticket.CCDeps {
 				MaxPerTicket:        s.adminSvc.TicketCCMaxPerTicket(ctx),
 				AddsPerHour:         s.adminSvc.TicketCCAddsPerHour(ctx),
 				NewPerAddressPerDay: s.adminSvc.TicketCCNewPerAddressPerDay(ctx),
-				GuestAddsPerDay:     ticket.CCGuestAddsPerDay,
+				GuestAddsPerDay:     s.adminSvc.TicketCCGuestAddsPerDay(ctx),
 			}
 		},
 		Hourly:   s.ccAddLimiter,

@@ -30,8 +30,9 @@ type Actor struct {
 	// CCTier is the tier of that copy row on the ticket. Zero is CCRead, so a
 	// copy the tier was not given for is refused, never allowed.
 	CCTier CCTier
-	// ClientKey is the digest of the address a guest's own link request came
-	// from, empty for everyone else (WithClientAddress). A guest's copy adds are
+	// ClientKey is the digest of the client a guest's own link request came
+	// from (its address, or its /64 for IPv6), empty for everyone else
+	// (WithClientAddress). A guest's copy adds are
 	// also counted under it, so filing tickets from one address does not mint
 	// a budget per ticket (WP-11b addendum 2).
 	ClientKey string
