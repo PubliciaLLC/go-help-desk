@@ -76,9 +76,10 @@ func migrateReport(ctx context.Context, files fs.FS, databaseURL string) (Migrat
 	if err != nil {
 		return Migration{}, err
 	}
-	// golang-migrate treats a version it has no file for as "nothing to do",
-	// so a build older than the schema would start on it. Refuse instead: the
-	// schema may hold values this build cannot read (sealed secrets, 1.3.0+).
+	// A build older than the schema must not start on it. golang-migrate
+	// already refuses one: with no file for the database's version, Up returns
+	// an error (it is not ErrNoChange). This check runs first, so the refusal
+	// names both versions and touches nothing.
 	latest, err := latestVersion(files)
 	if err != nil {
 		return Migration{}, err

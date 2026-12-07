@@ -18,10 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A binary older than the schema it finds must not start on it. golang-migrate
-// alone would accept it: with no file for the database's version it reports
-// ErrNoChange, so a 1.2 build could run against a 1.3 schema that holds sealed
-// secrets. The source here is the 1.2 one: the files up to version 76.
+// A binary older than the schema it finds must not start on it. The source here
+// is the 1.2 one: the files up to version 76, and the database is at 77.
 func TestMigrate_OlderSourceRefusesNewerSchema(t *testing.T) {
 	dsn := scratchMigrateDB(t)
 
@@ -32,7 +30,20 @@ func TestMigrate_OlderSourceRefusesNewerSchema(t *testing.T) {
 	require.NoError(t, m.Up())
 	_, _ = m.Close()
 
+	// The guard that matters is golang-migrate's own: Up on the older source
+	// must fail, and must not report ErrNoChange.
 	older := olderMigrationFiles(t, 76)
+	oldSrc, err := iofs.New(older, ".")
+	require.NoError(t, err)
+	om, err := migrate.NewWithSourceInstance("iofs", oldSrc, MigrateURL(dsn))
+	require.NoError(t, err)
+	upErr := om.Up()
+	_, _ = om.Close()
+	require.Error(t, upErr, "golang-migrate refuses a database at a version the source has no file for")
+	require.NotErrorIs(t, upErr, migrate.ErrNoChange)
+	require.Contains(t, upErr.Error(), "77")
+
+	// The build's own check names both versions before it touches anything.
 	_, err = migrateReport(context.Background(), older, MigrateURL(dsn))
 	require.Error(t, err, "a build that knows 76 must refuse a database at 77")
 	require.Contains(t, err.Error(), "77")
