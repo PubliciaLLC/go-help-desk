@@ -65,9 +65,14 @@ func TestRevokeAll_WaitsForAnApprovalInFlight(t *testing.T) {
 				if finished.Load() {
 					return true
 				}
+				// Only the disconnect's own lock statement counts as queued: the
+				// first statement of both paths is the lock on every account's
+				// row (LockAllUsersForConnectionEnd). Any other waiter in the
+				// database is not this delete.
 				var waiting int
 				if err := r.db.SQL.QueryRowContext(r.ctx, `SELECT count(*) FROM pg_stat_activity
-					WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
+					WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()
+					AND query LIKE '%FROM users ORDER BY id FOR NO KEY UPDATE%'`).Scan(&waiting); err != nil {
 					return false
 				}
 				return waiting >= 1

@@ -20,6 +20,17 @@ import (
 // The response is unchanged by either (the existing byte-for-byte tests pin
 // that).
 
+// postSignIn posts a local sign-in and returns what session.send does. A failed
+// sign-in writes its login_throttled entry in the background (countFailedSignIn),
+// and the harness has one connection, so the test waits for that write before
+// its next query, as it would for any other request.
+func postSignIn(t *testing.T, h *harness, s *session, body map[string]any) (*http.Response, []byte) {
+	t.Helper()
+	res, b := s.send(t, http.MethodPost, "/api/v1/auth/local/login", body)
+	h.srv.WaitBackgroundForTest()
+	return res, b
+}
+
 // captureSignInLog points the default logger at a buffer for the length of the
 // test, so the test can read what the handler logged.
 func captureSignInLog(t *testing.T) *bytes.Buffer {
@@ -49,7 +60,7 @@ func TestLocalSignInFailure_LogsOneLineWithoutSecrets(t *testing.T) {
 	buf := captureSignInLog(t)
 	s := &session{h: h}
 
-	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+	res, _ := postSignIn(t, h, s,
 		map[string]any{"email": "staff@test.local", "password": "Sup3r-Secret-Guess"})
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
 
@@ -58,7 +69,7 @@ func TestLocalSignInFailure_LogsOneLineWithoutSecrets(t *testing.T) {
 	line := lines[0]
 	require.Contains(t, line, "reason=invalid_credentials")
 	require.Contains(t, line, "user_id="+h.staffID.String(), "the account the address matched")
-	require.Contains(t, line, "client_addr=", "the address the limiter keys on, as the request has it")
+	require.Contains(t, line, "client_addr=", "the client address as the request has it; the limiter keys on a hash of the typed address, which is never logged")
 	require.NotContains(t, line, "Sup3r-Secret-Guess", "the typed password is never logged")
 	require.NotContains(t, line, "staff@test.local", "the typed address is never logged in clear")
 	require.NotContains(t, buf.String(), "Sup3r-Secret-Guess")
@@ -73,7 +84,7 @@ func TestLocalSignInFailure_SAMLOnlyRightPasswordIsLoggedAsAWrongOne(t *testing.
 	buf := captureSignInLog(t)
 	s := &session{h: h}
 
-	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+	res, _ := postSignIn(t, h, s,
 		map[string]any{"email": "staff@test.local", "password": "password"})
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
 
@@ -91,7 +102,7 @@ func TestLocalSignInFailure_RefusedOverBudgetIsLoggedAsLocked(t *testing.T) {
 
 	var codes []int
 	for range 4 {
-		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+		res, _ := postSignIn(t, h, s,
 			map[string]any{"email": "staff@test.local", "password": "wrong"})
 		codes = append(codes, res.StatusCode)
 	}
@@ -112,7 +123,7 @@ func TestLocalSignInFailure_NonexistentAddressIsLoggedWithoutAnAccount(t *testin
 	buf := captureSignInLog(t)
 	s := &session{h: h}
 
-	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+	res, _ := postSignIn(t, h, s,
 		map[string]any{"email": "ghost@test.local", "password": "wrong"})
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
 
@@ -131,7 +142,7 @@ func TestLoginThrottle_AuditsOnceWhenTheBudgetIsSpent(t *testing.T) {
 	s := &session{h: h}
 
 	for range 6 {
-		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+		res, _ := postSignIn(t, h, s,
 			map[string]any{"email": "staff@test.local", "password": "wrong"})
 		res.Body.Close()
 	}
@@ -158,7 +169,7 @@ func TestLoginThrottle_SAMLOnlyRightPasswordIsAuditedLikeAWrongOne(t *testing.T)
 	s := &session{h: h}
 
 	for range 3 {
-		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+		res, _ := postSignIn(t, h, s,
 			map[string]any{"email": "staff@test.local", "password": "password"})
 		res.Body.Close()
 	}
@@ -176,7 +187,7 @@ func TestLoginThrottle_NonexistentAddressIsNeverAudited(t *testing.T) {
 	s := &session{h: h}
 
 	for range 5 {
-		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+		res, _ := postSignIn(t, h, s,
 			map[string]any{"email": "ghost@test.local", "password": "wrong"})
 		res.Body.Close()
 	}
@@ -207,7 +218,7 @@ func TestLocalSignInFailure_LogCarriesNoValueDerivedFromTheTypedAddress(t *testi
 			buf := captureSignInLog(t)
 			s := &session{h: h}
 
-			res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+			res, _ := postSignIn(t, h, s,
 				map[string]any{"email": tc.typed, "password": "wrong"})
 			require.Equal(t, http.StatusUnauthorized, res.StatusCode)
 
@@ -248,7 +259,7 @@ func TestLocalSignInFailure_MalformedAddressIsNotLoggedAtError(t *testing.T) {
 			buf := captureSignInLog(t)
 			s := &session{h: h}
 
-			res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+			res, _ := postSignIn(t, h, s,
 				map[string]any{"email": tc.typed, "password": tc.typed})
 			require.Equal(t, http.StatusUnauthorized, res.StatusCode)
 
@@ -272,7 +283,7 @@ func TestLoginThrottle_VariantsThatCannotSignInAreNeverAudited(t *testing.T) {
 
 	for _, variant := range []string{"<staff@test.local>", `"staff"@test.local`, "< staff@test.local>"} {
 		for range 2 {
-			res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+			res, _ := postSignIn(t, h, s,
 				map[string]any{"email": variant, "password": "password"})
 			require.Equal(t, http.StatusUnauthorized, res.StatusCode)
 			res.Body.Close()
@@ -286,7 +297,7 @@ func TestLoginThrottle_VariantsThatCannotSignInAreNeverAudited(t *testing.T) {
 
 	// The account's own budget is untouched: its first two real failures spend it.
 	for range 2 {
-		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+		res, _ := postSignIn(t, h, s,
 			map[string]any{"email": "staff@test.local", "password": "wrong"})
 		res.Body.Close()
 	}
@@ -294,4 +305,31 @@ func TestLoginThrottle_VariantsThatCannotSignInAreNeverAudited(t *testing.T) {
 		audit.ActionFilter{Only: []string{"login_throttled"}}, 50, 0)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
+}
+
+// A store fault reading the account is logged by its SQLSTATE alone. The
+// store's own error names the address it was looking up, so its text is never
+// logged, and nothing typed is.
+func TestLocalSignInFailure_StoreFaultIsLoggedByStateOnly(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 10)
+	defer cleanup()
+	buf := captureSignInLog(t)
+	s := &session{h: h}
+
+	// The users table is gone for this transaction, so the lookup faults.
+	_, err := h.tx.ExecContext(context.Background(), `ALTER TABLE users RENAME TO users_gone`)
+	require.NoError(t, err)
+
+	typed := "  Staff@Test.Local "
+	res, _ := postSignIn(t, h, s, map[string]any{"email": typed, "password": "Hunter2-Guess"})
+	res.Body.Close()
+	require.NotEqual(t, http.StatusUnauthorized, res.StatusCode, "a fault is not a wrong password")
+
+	require.Contains(t, buf.String(), `msg="reading the account for a sign-in failed"`)
+	require.Contains(t, buf.String(), "sqlstate=42P01", "the class of the fault, and nothing that names the address")
+	require.NotContains(t, buf.String(), "relation", "the store's own error text is never logged")
+	require.NotContains(t, buf.String(), "getting user", "the store's wrapping names the address")
+	for _, form := range []string{typed, "Staff@Test.Local", "staff@test.local", "Hunter2-Guess"} {
+		require.NotContains(t, buf.String(), form, "the typed value is never logged")
+	}
 }

@@ -112,9 +112,9 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		// Only failures are counted, and the refusal happens here rather than
 		// before the check, so a legitimate user is never held out.
 		if signInFailureIsFault(err) {
-			// A store fault, not a wrong password. The error is not logged: the
-			// store's wrapping names the address it was looking up.
-			slog.ErrorContext(r.Context(), "reading the account for a sign-in failed")
+			// A store fault, not a wrong password. Logged by its SQLSTATE alone: the
+			// store's error names the address it was looking up, so its text is not.
+			slog.ErrorContext(r.Context(), "reading the account for a sign-in failed", "sqlstate", sqlStateOf(err))
 		}
 		if !s.countFailedSignIn(w, r, loginKey, u.ID) {
 			return
@@ -224,7 +224,9 @@ func (s *Server) countFailedSignIn(w http.ResponseWriter, r *http.Request, key s
 	}
 	slog.InfoContext(ctx, "local sign-in failed", append(attrs, "reason", "invalid_credentials")...)
 	if tk.Reached && userID != uuid.Nil && s.auditStore != nil {
-		s.writeAudit(ctx, audit.Entry{
+		// Off the response path: the attempt that spends the window must answer
+		// as fast as the same attempt for an address with no account.
+		s.writeAuditInBackground(ctx, audit.Entry{
 			ID: uuid.New(), EntityType: "user", EntityID: userID,
 			Action: "login_throttled", CreatedAt: time.Now(),
 			After: map[string]any{
@@ -234,6 +236,23 @@ func (s *Server) countFailedSignIn(w http.ResponseWriter, r *http.Request, key s
 		})
 	}
 	return true
+}
+
+// writeAuditInBackground writes an audit entry off the response path, as
+// recordPasskeyUse writes a key's last use. The write is not cancelled with the
+// request, so the entry is not lost when the response has gone; it is bounded
+// by backgroundWriteTimeout, so a hung database cannot hold the goroutine. s.bg
+// lets a test wait for it (WaitBackgroundForTest).
+func (s *Server) writeAuditInBackground(reqCtx context.Context, e audit.Entry) {
+	s.bg.Add(1)
+	go func() {
+		defer s.bg.Done()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(reqCtx), backgroundWriteTimeout)
+		defer cancel()
+		if err := s.auditStore.Create(ctx, e); err != nil {
+			slog.ErrorContext(ctx, "writing audit entry failed", "entity_type", e.EntityType, "entity_id", e.EntityID, "action", e.Action, "error", err)
+		}
+	}()
 }
 
 // signInFailureIsFault reports whether a failed VerifyPasswordForSignIn is a
@@ -249,6 +268,16 @@ func signInFailureIsFault(err error) bool {
 		}
 	}
 	return true
+}
+
+// sqlStateOf is the SQLSTATE of a database error, or "none" when the error
+// carries none. It is the only thing about a store fault that is logged.
+func sqlStateOf(err error) string {
+	var st interface{ SQLState() string }
+	if errors.As(err, &st) && st.SQLState() != "" {
+		return st.SQLState()
+	}
+	return "none"
 }
 
 // passwordResetRequiredMessage is what a person whose password hash is too old
