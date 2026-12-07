@@ -9770,6 +9770,7 @@ internal note) check the capability before any ticket is looked up, so a request
 those tools refuse is told `refused:forbidden` whichever ticket they name, where
 REST looks the ticket up first and answers `404` for a ticket the requester cannot
 open; who is refused is the same, and neither answer says anything of the ticket).
+That split is by design: REST answers `404` first on every `/tickets/{id}` route (`OutOfReach`), and an MCP tool asks the capability first only where the refusal depends on the caller alone (the internal-note check does, the ticket's own scope does not). Each twin's Difference says which side answers first.
 Eleven twins, each tool once.
 
 **The parity matrix** (`TestParityMatrix_REST`, `TestParityMatrix_RESTSSO`,
