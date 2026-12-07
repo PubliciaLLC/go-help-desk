@@ -447,3 +447,27 @@ func TestGuestCCs_ClientBudgetIsNotMintedByTickets(t *testing.T) {
 	res = add(guestTicket(10), "203.0.113.9", "copy10@external.test")
 	require.Equal(t, http.StatusOK, res.StatusCode, "another address has its own budget")
 }
+
+// A copy recipient who is signed in may not add others, and the answer is the
+// copy's, whatever the "Can reply" box says (design section 5: the add door
+// refuses a copy first, so the box is not what a copy is told). Staff copied
+// outside their scope is the signed-in copy here.
+func TestCCRoutes_CopyAddIsRefusedFirstWhateverTheBox(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	tk := copiedStaffTicket(t, h)
+	path := ccsPathOf(tk.ID)
+	staff := verifiedSession(t, h, h.staffID, user.RoleStaff)
+
+	for name, body := range map[string]map[string]any{
+		"without the box": {"emails": []string{"added@test.local"}},
+		"with the box":    {"emails": []string{"added@test.local"}, "can_reply": true},
+	} {
+		sres, sb := staff.send(t, http.MethodPost, path, body)
+		require.Equal(t, http.StatusForbidden, sres.StatusCode, "%s: %s", name, sb)
+		var v map[string]any
+		require.NoError(t, json.Unmarshal(sb, &v))
+		require.Equal(t, "forbidden", ccErrCode(v), name)
+		require.Equal(t, "copy recipients cannot add others", ccErrMessage(v), name)
+	}
+}
