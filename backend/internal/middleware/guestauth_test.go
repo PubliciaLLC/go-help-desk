@@ -39,7 +39,7 @@ func TestGuestAuth_AdmitsAResolvableToken(t *testing.T) {
 	var seen string
 	h := guestHandler(t, func(_ context.Context, raw string) (string, uuid.UUID, error) {
 		seen = raw
-		return guestTicket, nil
+		return guestTicket, uuid.Nil, nil
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
