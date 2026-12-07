@@ -366,6 +366,70 @@ func TestAddCCs_LinkedAccountUnderNewAddressIsAlreadyThere(t *testing.T) {
 	assert.True(t, rows[0].StaffGrant)
 }
 
+// An account taking an address does not make a staff re-add raise can_reply:
+// the box decides it, as T1 and T2 say. Only the stored row and the box count.
+func TestAddCCs_StaffReAddDoesNotRaiseCanReplyForAnAccountThatTookTheAddress(t *testing.T) {
+	env := newCCEnv(t)
+	staff := env.staff()
+
+	out, err := env.add(staff, false, "later@external.example")
+	require.NoError(t, err)
+	require.True(t, out[0].Changed)
+	require.False(t, env.rowFor(t, "later@external.example").CanReply)
+
+	// An account now holds the address. The row is still email-only.
+	holder := ccAccount(user.RoleUser, func(u *user.User) { u.Email = "later@external.example" })
+	env.holders[holder.Email] = holder
+
+	out, err = env.add(staff, false, "later@external.example")
+	require.NoError(t, err)
+	assert.False(t, out[0].Changed, "the box was unticked: nothing changes")
+	row := env.rowFor(t, "later@external.example")
+	assert.False(t, row.CanReply, "a read-only copy stays read-only once an account takes the address")
+	assert.True(t, row.StaffGrant)
+	assert.Equal(t, 0, env.actionCount("cc_access_changed"))
+}
+
+func TestAddCCs_StaffReAddKeepsAConvertedReadOnlyRowReadOnly(t *testing.T) {
+	holder := ccAccount(user.RoleUser, func(u *user.User) { u.Email = "converted@external.example" })
+	env := newCCEnv(t, holder)
+	env.h.store.ccs[env.tk.ID] = []ticket.CCRecord{{
+		ID: uuid.New(), TicketID: env.tk.ID, Email: holder.Email,
+		UserID: uuid.NullUUID{UUID: holder.ID, Valid: true},
+		AddedBy: "staff", StaffGrant: true, CanReply: false,
+	}}
+
+	out, err := env.add(env.staff(), false, holder.Email)
+	require.NoError(t, err)
+	assert.False(t, out[0].Changed)
+	row := env.rowFor(t, holder.Email)
+	assert.False(t, row.CanReply, "conversion changed nothing, so the row stays read-only")
+	assert.Equal(t, 0, env.actionCount("cc_access_changed"))
+}
+
+// The outside-scope fact belongs to the row's own account. When the address now
+// belongs to another account, the entry leaves cc_outside_scope out rather than
+// stating the other account's scope as this row's.
+func TestRemoveCC_OutsideScopeIsNotReadFromAnotherAccountHoldingTheAddress(t *testing.T) {
+	old := ccAccount(user.RoleStaff, func(u *user.User) { u.Email = "old@help.example" })
+	newHolder := ccAccount(user.RoleStaff, func(u *user.User) { u.Email = "new@help.example" })
+	env := newCCEnv(t, old)
+	env.outside[old.ID] = true
+	env.outside[newHolder.ID] = false
+	row := ticket.CCRecord{
+		ID: uuid.New(), TicketID: env.tk.ID, Email: "shared@external.example",
+		UserID: uuid.NullUUID{UUID: old.ID, Valid: true}, AddedBy: "staff", StaffGrant: true, CanReply: true,
+	}
+	env.h.store.ccs[env.tk.ID] = []ticket.CCRecord{row}
+	env.holders[row.Email] = newHolder
+
+	require.NoError(t, env.h.svc.RemoveCC(context.Background(), env.tk.ID, row.ID, env.staff()))
+	before := env.lastEntry(t, "cc_removed").Before
+	_, has := before["cc_outside_scope"]
+	assert.False(t, has, "the scope of another account is not this row's fact")
+	assert.Equal(t, old.ID.String(), before["cc_user_id"])
+}
+
 func TestAddCCs_CapCountsNewRows(t *testing.T) {
 	env := newCCEnv(t)
 	env.limits.MaxPerTicket = 1
