@@ -913,10 +913,10 @@ func (s *Service) VerifyMFACodeSecret(ctx context.Context, userID uuid.UUID, cod
 		return "", ErrMFANotEnabled
 	}
 	// An empty secret means there is nothing to check against: an unreadable
-	// sealed value reads as unset. totp.Validate would accept a code computed
-	// from the empty key, which anyone can compute, so refuse here.
+	// sealed value reads as unset. A code computed from the empty key is one
+	// anyone can compute, so it is refused as a wrong code.
 	if u.MFASecret == "" {
-		return "", fmt.Errorf("MFA secret is unavailable")
+		return "", ErrMFAInvalidCode
 	}
 	step, ok := matchTOTPStep(code, u.MFASecret, s.now())
 	if !ok {
