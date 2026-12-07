@@ -203,8 +203,6 @@ var Exceptions = concat(
 			Why: "the Can reply box is an input refusal, not a permission: a requester who sends it is answered 400 bad_request, as for #phone"},
 		// Answered only while copy recipients are on: with the switch off the create is refused
 		// first (refuseCCsOff), so the input refusal is not what a caller sees there.
-		{Route: "POST /api/v1/tickets/{id}/ccs#can_reply", Cap: TicketCCsGrantReply, Persona: CC, Answer: "400:bad_request",
-			Why: "the Can reply box is an input refusal for a copy too: 400 bad_request, as for a requester"},
 		{Route: "POST /api/v1/tickets#cc_can_reply", Cap: TicketCCsGrantReply, Persona: Requester, Answer: "400:bad_request",
 			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}}},
 			Why:  "a requester who sends cc_can_reply is refused 400 bad_request, whatever the value"},
