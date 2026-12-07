@@ -390,6 +390,20 @@ func (q *Queries) CountSearchUsersAdmin(ctx context.Context, arg CountSearchUser
 	return count, err
 }
 
+const countStaffGrantedCopyRows = `-- name: CountStaffGrantedCopyRows :one
+SELECT count(*)::bigint FROM ticket_ccs
+WHERE user_id = $1 AND staff_grant
+`
+
+// How many copy rows name this account and hold a staff grant: the rows whose
+// tier a role change moves (T4). Counts only; no address is read.
+func (q *Queries) CountStaffGrantedCopyRows(ctx context.Context, userID uuid.NullUUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countStaffGrantedCopyRows, userID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countUsers = `-- name: CountUsers :one
 SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT service_account
 `
@@ -1183,6 +1197,40 @@ func (q *Queries) LiveUserHoldsEmail(ctx context.Context, lower string) (bool, e
 	return exists, err
 }
 
+const lockAdminsForRoleChange = `-- name: LockAdminsForRoleChange :many
+SELECT u.id FROM users u
+WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
+ORDER BY u.id
+FOR UPDATE
+`
+
+// The administrator rows SetUserRoleUnlessLastAdmin locks, in the same order
+// (id), taken first by a role change that reads the account's role before it
+// writes. Keeping that order means a read-then-write cannot deadlock with the
+// guarded statements, which all lock the administrators before the account.
+func (q *Queries) LockAdminsForRoleChange(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, lockAdminsForRoleChange)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockUserForConnectionEnd = `-- name: LockUserForConnectionEnd :exec
 SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
 `
@@ -1265,6 +1313,20 @@ func (q *Queries) LockUserForFactorWrite(ctx context.Context, arg LockUserForFac
 	var current bool
 	err := row.Scan(&current)
 	return current, err
+}
+
+const lockUserRoleForChange = `-- name: LockUserRoleForChange :one
+SELECT u.role FROM users u WHERE u.id = $1 FOR UPDATE
+`
+
+// The role an account holds, read under its row lock, so the role a change
+// writes in its audit entry is the one it replaces. Run after
+// LockAdminsForRoleChange (see there).
+func (q *Queries) LockUserRoleForChange(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRowContext(ctx, lockUserRoleForChange, id)
+	var role string
+	err := row.Scan(&role)
+	return role, err
 }
 
 const lookupRequesterByEmail = `-- name: LookupRequesterByEmail :one

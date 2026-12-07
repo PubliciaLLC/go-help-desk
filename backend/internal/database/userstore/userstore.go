@@ -477,11 +477,30 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 	var changed bool
 	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonRoleChange,
 		func(q *dbgen.Queries) (int64, int64, error) {
+			// The administrators first, then the account, the order the guarded
+			// statements lock in (see LockAdminsForRoleChange). The role before
+			// the change is read under the account's lock, so the entry names the
+			// role the change replaces.
+			if _, err := q.LockAdminsForRoleChange(ctx); err != nil {
+				return 0, 0, fmt.Errorf("locking the administrators: %w", err)
+			}
+			before, err := q.LockUserRoleForChange(ctx, id)
+			if err != nil {
+				return 0, 0, fmt.Errorf("reading the role before the change: %w", err)
+			}
 			row, err := q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{
 				ID: id, Role: role, KeepScopes: keepScopes,
 			})
+			if err != nil {
+				return 0, 0, err
+			}
 			changed = row.RoleChanged
-			return row.KeysRevoked, row.ConnectionsRevoked, err
+			if changed {
+				if err := s.writeRoleChanged(ctx, q, id, actorID, before, role); err != nil {
+					return 0, 0, err
+				}
+			}
+			return row.KeysRevoked, row.ConnectionsRevoked, nil
 		},
 		func(q *dbgen.Queries) (int64, error) {
 			return q.RevokeAPIKeysOutsideScopes(ctx, dbgen.RevokeAPIKeysOutsideScopesParams{
@@ -494,6 +513,40 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 			}
 			return q.DeleteUserConnections(ctx, id)
 		})
+}
+
+// writeRoleChanged writes the user.role_changed entry for a change that applied,
+// in the change's own transaction. It counts the account's copy rows with a staff
+// grant, the only rows whose tier a crossing of the staff line moves (T4). Counts
+// only: no address is written.
+func (s *Store) writeRoleChanged(ctx context.Context, q *dbgen.Queries, id uuid.UUID, actorID *uuid.UUID, before, after string) error {
+	granted, err := q.CountStaffGrantedCopyRows(ctx, uuid.NullUUID{UUID: id, Valid: true})
+	if err != nil {
+		return fmt.Errorf("counting the copy rows a role change moves: %w", err)
+	}
+	var widened, narrowed int64
+	switch fromStaffLine, toStaffLine := staffLine(before), staffLine(after); {
+	case !fromStaffLine && toStaffLine:
+		widened = granted
+	case fromStaffLine && !toStaffLine:
+		narrowed = granted
+	}
+	if err := auditstore.New(q).Create(ctx, audit.Entry{
+		ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
+		Action: "user.role_changed",
+		Before: map[string]any{"role": before},
+		After: map[string]any{"role": after,
+			"cc_grants_widened": widened, "cc_grants_narrowed": narrowed},
+	}); err != nil {
+		return fmt.Errorf("writing the role change entry: %w", err)
+	}
+	return nil
+}
+
+// staffLine reports whether a role sees what staff see on a ticket (staff and
+// administrators), the line a copy's tier changes across (T4).
+func staffLine(role string) bool {
+	return role == string(user.RoleStaff) || role == string(user.RoleAdmin)
 }
 
 // sweepConnections is lifecycleWrite's step 3 for id's account.

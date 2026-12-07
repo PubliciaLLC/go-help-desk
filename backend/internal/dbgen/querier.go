@@ -229,6 +229,9 @@ type Querier interface {
 	// on the policy (#261) -- the same reason CountStatusHistoryByStatus exists.
 	CountSLARecordsByPolicy(ctx context.Context, policyID uuid.UUID) (int64, error)
 	CountSearchUsersAdmin(ctx context.Context, arg CountSearchUsersAdminParams) (int64, error)
+	// How many copy rows name this account and hold a staff grant: the rows whose
+	// tier a role change moves (T4). Counts only; no address is read.
+	CountStaffGrantedCopyRows(ctx context.Context, userID uuid.NullUUID) (int64, error)
 	// Rows in ticket_status_history that reference a status, in either direction.
 	// ticket_status_history has foreign keys to statuses with no ON DELETE action,
 	// so a status with zero CURRENT tickets can still be undeletable because a past
@@ -1281,6 +1284,11 @@ type Querier interface {
 	// unknown zone (SQLSTATE 22023) fails here, and the store maps it to
 	// ErrUnknownTimeZone. tz is only ever a parameter of AT TIME ZONE.
 	LocalToday(ctx context.Context, arg LocalTodayParams) (time.Time, error)
+	// The administrator rows SetUserRoleUnlessLastAdmin locks, in the same order
+	// (id), taken first by a role change that reads the account's role before it
+	// writes. Keeping that order means a read-then-write cannot deadlock with the
+	// guarded statements, which all lock the administrators before the account.
+	LockAdminsForRoleChange(ctx context.Context) ([]uuid.UUID, error)
 	// Every definition, locked, in id order (the order LockCustomFieldDefsForShare
 	// takes them in). Reordering rewrites all the numbers, so it holds them all.
 	LockAllCustomFieldDefsForUpdate(ctx context.Context) ([]CustomFieldDef, error)
@@ -1387,6 +1395,10 @@ type Querier interface {
 	// write runs after it, and finds its own row gone if the write ended it
 	// (sessionstore.Rotate). A rotation that finds no account returns no row.
 	LockUserForKeyShare(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// The role an account holds, read under its row lock, so the role a change
+	// writes in its audit entry is the one it replaces. Run after
+	// LockAdminsForRoleChange (see there).
+	LockUserRoleForChange(ctx context.Context, id uuid.UUID) (string, error)
 	LookupConnectionToken(ctx context.Context, tokenHash string) (LookupConnectionTokenRow, error)
 	// The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
 	// disabled or service account is not an account to file for, so the address is
