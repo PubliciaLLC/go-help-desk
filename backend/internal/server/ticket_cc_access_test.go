@@ -160,6 +160,54 @@ func TestMCP_StaffCCCannotAssignOrSetStatusOrPostNote(t *testing.T) {
 	}
 }
 
+// TestMCP_StaffCopyGetsTheCopyView: over both MCP transports, get_ticket answers
+// a staff member copied out of scope with the copy view (P1, P3). Without a
+// staff grant the internal note and the requester line are absent. With a staff
+// grant the note appears, and the requester line stays absent. A copy's read
+// must not depend on which transport carries it.
+func TestMCP_StaffCopyGetsTheCopyView(t *testing.T) {
+	for _, grant := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no staff grant", true: "staff grant"}[grant], func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			ctx := context.Background()
+			tk := ticketFor(t, h, "MCP copy view", h.userID)
+			id := tk.ID.String()
+			const note = "SECRET-NOTE-MCP"
+			res := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+id+"/replies", map[string]any{"body": note, "internal": true})
+			require.Equal(t, http.StatusCreated, res.StatusCode, copyBody(t, res))
+
+			enableScope(t, h)
+			require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCEnabled, true))
+			addedBy := "requester"
+			if grant {
+				addedBy = "staff"
+			}
+			_, err := h.ticketStore.InsertCC(ctx, ticketstore.CC{
+				ID: uuid.New(), TicketID: tk.ID, Email: "copied-staff@example.test",
+				UserID: uuid.NullUUID{UUID: h.staffID, Valid: true}, AddedBy: addedBy,
+				CanReply: true, StaffGrant: grant,
+			})
+			require.NoError(t, err)
+
+			for _, tr := range mcpTransports {
+				t.Run(tr.name, func(t *testing.T) {
+					c := tr.open(t, h, h.apiKey)
+					text, isErr := mcpToolText(t, c.call(t, "get_ticket", map[string]any{"id": id}))
+					require.False(t, isErr, text)
+					require.NotContains(t, text, `"requester"`, "a copy read the requester line")
+					require.NotContains(t, text, `"reporter_user_id"`, "a copy read the reporter")
+					if grant {
+						require.Contains(t, text, note, "a staff-granted copy reads internal notes")
+					} else {
+						require.NotContains(t, text, note, "a copy without a grant read an internal note")
+					}
+				})
+			}
+		})
+	}
+}
+
 // copyBody reads a response body and closes it.
 func copyBody(t *testing.T, r *http.Response) string {
 	t.Helper()
