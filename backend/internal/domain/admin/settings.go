@@ -556,6 +556,10 @@ const (
 type SettingPolicy struct {
 	Writer Writer
 	Dump   Dump
+	// SessionRead: a machine credential is not shown this setting by the dump,
+	// its flag either. The SSO configuration is read in a session only, as it
+	// is written.
+	SessionRead bool
 }
 
 // settingPolicy is every setting there is (docs/DESIGN.md, API hardening ->
@@ -569,22 +573,25 @@ type SettingPolicy struct {
 // of them was ordinary configuration. A fourth Writer would be added the day
 // one is.
 func settingPolicy() map[string]SettingPolicy {
-	session := SettingPolicy{WriterSession, DumpShown}
+	session := SettingPolicy{Writer: WriterSession, Dump: DumpShown}
 	// Changing these decides who may sign in or how, what the instance will
 	// accept and keep, or sends data to a place of the caller's choosing: a
 	// session is not enough, it must have proved itself lately.
-	stepUp := SettingPolicy{WriterStepUp, DumpShown}
+	stepUp := SettingPolicy{Writer: WriterStepUp, Dump: DumpShown}
 	// A secret nobody may read back: the dump says only whether one is stored.
-	secret := func(w Writer) SettingPolicy { return SettingPolicy{w, DumpFlag} }
+	secret := func(w Writer) SettingPolicy { return SettingPolicy{Writer: w, Dump: DumpFlag} }
+	// The identity provider's address, its metadata and its client: a map of the
+	// sign-in, so a key may not read it either (the dedicated routes refuse it too).
+	sessionOnly := func(p SettingPolicy) SettingPolicy { p.SessionRead = true; return p }
 	// Written by the server alone, and never shown (the settings page sends the
 	// dump back on save).
-	server := SettingPolicy{WriterServer, DumpHidden}
+	server := SettingPolicy{Writer: WriterServer, Dump: DumpHidden}
 
 	return map[string]SettingPolicy{
-		KeySAMLEnabled: stepUp, KeySAMLMetadataURL: stepUp, KeySAMLMetadataXML: stepUp,
-		KeySAMLCertPEM: stepUp, KeySAMLKeyPEM: secret(WriterStepUp),
-		KeyOIDCEnabled: stepUp, KeyOIDCIssuerURL: stepUp, KeyOIDCClientID: stepUp,
-		KeyOIDCClientSecret: secret(WriterStepUp), KeyOIDCRedirectURL: stepUp,
+		KeySAMLEnabled: sessionOnly(stepUp), KeySAMLMetadataURL: sessionOnly(stepUp), KeySAMLMetadataXML: sessionOnly(stepUp),
+		KeySAMLCertPEM: sessionOnly(stepUp), KeySAMLKeyPEM: sessionOnly(secret(WriterStepUp)),
+		KeyOIDCEnabled: sessionOnly(stepUp), KeyOIDCIssuerURL: sessionOnly(stepUp), KeyOIDCClientID: sessionOnly(stepUp),
+		KeyOIDCClientSecret: sessionOnly(secret(WriterStepUp)), KeyOIDCRedirectURL: sessionOnly(stepUp),
 		KeyMFAEnabled: stepUp, KeyMFAEnforcedRoles: stepUp, KeyPasskeyRequiredRoles: stepUp,
 		KeyAllowedEmailDomains: stepUp, KeySelfSignupEnabled: stepUp, KeyOpenRegistrationEnabled: stepUp,
 		KeyStaffCanCreateAPIKeys: stepUp, KeyAPIKeyMaxLifetimeYears: stepUp, KeyPasswordRehashGraceDays: stepUp,

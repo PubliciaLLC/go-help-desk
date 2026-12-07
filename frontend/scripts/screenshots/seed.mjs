@@ -90,10 +90,16 @@ async function reauth(ctx) {
   await call(ctx, 'POST', '/api/v1/me/reauth', { password: PASSWORD }, 204)
 }
 
+// The seed signs in with the password alone, so the sign-in must be complete: no
+// second step owed, whether an authenticator, a passkey or enrolment. An account
+// that holds a factor is asked for it at sign-in (the setting does not matter),
+// and a half-signed-in session cannot make the calls below. Shot 22 enrols a
+// passkey for Sam, so it runs after the extras seed (see capture.mjs).
 async function login(email) {
   const c = await newContext()
   const r = await call(c, 'POST', '/api/v1/auth/local/login', { email, password: PASSWORD }, 200)
-  if (r?.mfa_needed) throw new Error(`${email}: MFA is enabled; the seed expects it off`)
+  const owed = ['mfa_needed', 'passkey_needed', 'mfa_enrollment_needed', 'passkey_enrollment_needed'].filter((k) => r?.[k])
+  if (owed.length) throw new Error(`${email}: sign-in owes a second step (${owed.join(', ')}); the seed signs in with a password alone`)
   return c
 }
 

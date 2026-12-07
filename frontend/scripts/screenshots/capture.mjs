@@ -12,7 +12,7 @@
 // The order of a full run (scripts/screenshots.sh):
 //   1. capture pre-setup      the empty instance: 15, 15m
 //   2. seed.mjs               users, groups, ten tickets
-//   3. capture main           01 to 28 except 02, then 08, 09, 14, 19, 23, 25
+//   3. capture main           01 to 28 except 02 and 22, then 08, 09, 14, 19, 23, 25
 //   4. seed.mjs --extras      a phone-call ticket, custom fields, a retired
 //                             category; and the history of two months: SLA
 //                             tracking and policies, about seventy tickets, a
@@ -25,13 +25,18 @@
 //                             42 to 52 (the ticket list, Reports, the
 //                             mobile dashboard and the settings pages that
 //                             need it), 53 to 55 (followers and category
-//                             descriptions, which seed.mjs --extras adds) and,
-//                             last, 57, 58 and 56 (SAML: "Require SAML" is on
+//                             descriptions, which seed.mjs --extras adds),
+//                             57, 58 and 56 (SAML: "Require SAML" is on
 //                             for 57 and 58, so no staff or user can sign in
-//                             with a password until 56 turns it off)
+//                             with a password until 56 turns it off) and,
+//                             last, 22 (the passkeys: see below)
 // Shot 02 is in phase extras for that reason: its counts, health card and
-// trend exist only after steps 4 and 5. No shot of 01 to 28 changes because of
-// them, except that 02 is no longer a main shot. Output is
+// trend exist only after steps 4 and 5. Shot 22 is in phase extras for another:
+// its registration gives Sam a passkey, and from then on a password sign-in by
+// Sam is only half done (the second step is owed). The extras seed signs Sam in
+// with a password for its history, so 22 must come after that seed. No shot of
+// 01 to 28 changes because of them, except that 02 and 22 are no longer main
+// shots. Output is
 // $SHOTS_OUT/png/*.png (default ${TMPDIR:-/tmp}/ghd-shots), plus
 // $SHOTS_OUT/manifest.txt listing exactly the PNG files this invocation wrote, one
 // name per line (overwritten by each invocation). Env: SHOTS_BASE_URL (pre-setup only; main reads seed.json),
@@ -49,7 +54,8 @@
 //
 // Design: scratchpad design-shots.md sections 2 and 4.4. Shot order matters:
 // the passkey shot (22) registers a credential that revokes Sam's sessions, so
-// it always runs last.
+// it runs last in its phase, and it is in the extras phase, after every seed
+// step that signs Sam in with a password.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -402,7 +408,7 @@ const SHOTS = [
     },
   },
   {
-    file: '22-account-passkeys.png', phase: 'main', role: 'sam', path: '/account', vp: DESK,
+    file: '22-account-passkeys.png', phase: 'extras', role: 'sam', path: '/account', vp: DESK,
     passkey: true,
     target: { tall: 4000 },
     async prepare(page, ctx) {
@@ -1324,7 +1330,7 @@ const browser = await chromium.launch({
   env: { ...process.env },
 })
 
-// Passkey shot last: its registration revokes Sam's sessions (design 3.6, section 7.3).
+// Passkey shot last in its phase: its registration revokes Sam's sessions (design 3.6, section 7.3).
 const queue = SHOTS.filter((x) => x.phase === phase && selected(x)).sort((a, b) => Number(!!a.passkey) - Number(!!b.passkey))
 
 let failed = 0
