@@ -1989,6 +1989,27 @@ func (s *Service) AddGuestReply(ctx context.Context, ticketID uuid.UUID, body st
 		})
 }
 
+// AddCopyReplyByLink appends a reply from a copy recipient that came by its own
+// link (WP-11b 2). The row is the one the link names: its tier is what the row
+// gives on the ticket, so a read-only copy is refused (ErrForbidden), and the
+// reply is the copy's: it names the row, and it is on the copy side. The
+// lifecycle is the requester's (a Closed ticket, or a Resolved one past its
+// window, takes no reply). A row that is not on this ticket is ErrNotFound.
+func (s *Service) AddCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UUID, body string, format TextFormat, reopenWindowDays int, reopenTargetStatusID uuid.UUID) (Reply, error) {
+	rows, err := s.store.ListCCs(ctx, ticketID)
+	if err != nil {
+		return Reply{}, fmt.Errorf("reading copy recipients: %w", err)
+	}
+	row, ok := findCC(rows, ccID)
+	if !ok {
+		return Reply{}, ErrNotFound
+	}
+	// A link carries no signed-in role, so the row's own tier is all it gives.
+	id := row.ID
+	actor := Actor{Role: user.RoleUser, CCID: &id, CCTier: EffectiveCCAccess(ccRowOf(row), viewer.Requester)}
+	return s.addReply(ctx, ticketID, body, format, false, false, "", actor, reopenWindowDays, reopenTargetStatusID, nil)
+}
+
 // CanUploadAttachment reports whether actor may attach a file to this ticket
 // right now — the same rule addReply enforces for a written reply, reused
 // rather than duplicated: an attachment is the same kind of update, so a

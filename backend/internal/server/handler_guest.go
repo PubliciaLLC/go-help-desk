@@ -471,16 +471,11 @@ func guestWriteError(w http.ResponseWriter, err error) {
 // POST /api/v1/guest/replies
 func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	// A CC's link does not reply yet: a reply by a copy row needs its tier and
-	// its attribution (cc_id, by_cc), which the guest reply path does not carry.
-	// Refused as the generic 404 until that lands. The guest's own link replies
-	// in guest submission, as before.
-	if !s.guestOwnLinkMayReach(r) {
-		Error(w, http.StatusNotFound, "not_found", "not found")
-		return
-	}
+	// The guest's own link replies in guest submission; a copy's link replies
+	// while its position admits it on this kind of ticket, and a read-only copy
+	// is refused below (WP-11b 2).
 	t, ok := s.guestTicketFromRequest(r)
-	if !ok {
+	if !ok || !s.guestLinkMayReach(r, t) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -505,9 +500,21 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	reply, err := s.tickets.AddGuestReply(ctx, t.ID, body.Body, format,
-		s.adminSvc.ReopenWindowDays(ctx), reopenStatusID)
+	window := s.adminSvc.ReopenWindowDays(ctx)
+	var reply ticket.Reply
+	if ownGuestLink(r) {
+		reply, err = s.tickets.AddGuestReply(ctx, t.ID, body.Body, format, window, reopenStatusID)
+	} else {
+		reply, err = s.tickets.AddCopyReplyByLink(ctx, t.ID, authmw.GetViewer(r).GuestCCID,
+			body.Body, format, window, reopenStatusID)
+	}
 	if err != nil {
+		// A read-only copy's link reads the ticket but writes nothing: its refusal is
+		// the generic 404, as a guest's refusal of what is not theirs is.
+		if !ownGuestLink(r) && errors.Is(err, ticket.ErrForbidden) {
+			Error(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
 		guestWriteError(w, err)
 		return
 	}

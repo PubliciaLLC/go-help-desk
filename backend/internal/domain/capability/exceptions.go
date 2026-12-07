@@ -170,6 +170,23 @@ var Exceptions = concat(
 		{Route: "GET /api/v1/guest/ticket", Cap: TicketRead, Persona: Guest, Answer: "404:not_found",
 			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
 			Why:  "a copy's link reads nothing while copy recipients are off: the switch ends every CC link (ccLinkMayReach)"},
+		// A copy's link replies (WP-11b 2): while the copy switch is off the link reads
+		// nothing, so its reply is the generic 404 (ccLinkMayReach); with the switch on, and
+		// guest submission off (the third position), a copy's link replies on an account's
+		// ticket. A read-only copy is refused the reply by its row, which the matrix declares
+		// (parityDeclaredAnswers), since a tier is not a state an Exception can name.
+		{Route: "POST /api/v1/guest/replies", Cap: TicketReplyPublic, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
+			Why:  "a copy's link replies nothing while copy recipients are off: the switch ends every CC link (ccLinkMayReach), so the reply is the generic 404"},
+		{Route: "POST /api/v1/guest/replies#expired", Cap: TicketReplyPublic, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
+			Why:  "a copy's link answers a reply in a Resolved-past-window state with the generic 404 while copy recipients are off: the switch ends the link first"},
+		{Route: "POST /api/v1/guest/replies", Cap: TicketReplyPublic, Persona: Guest, Answer: "2xx",
+			When: Condition{Gates: []GateState{{"guest_submission_enabled", false}, {"guest_cc_enabled", true}, {"ticket_cc_enabled", true}}, State: "the link is a copy's"},
+			Why:  "in the third guest position a copy's link replies on an account's ticket, though the guest cells are closed: the copy's reply is the copy's own write (ccLinkMayReach)"},
+		{Route: "POST /api/v1/guest/replies#expired", Cap: TicketReplyPublic, Persona: Guest, Answer: "2xx",
+			When: Condition{Gates: []GateState{{"guest_submission_enabled", false}, {"guest_cc_enabled", true}, {"ticket_cc_enabled", true}}, State: "the link is a copy's"},
+			Why:  "the #expired variant sends the same reply: a copy's link on an account's ticket, which is not past its window, is accepted in the third guest position"},
 		// A copy's own link never follows up: the follow-up is the guest's, and the copy's
 		// answer is the generic 404 (handleGuestFollowUp).
 		{Route: "POST /api/v1/guest/follow-up", Cap: TicketFollowUp, Persona: Guest, Answer: "404:not_found",
@@ -184,10 +201,10 @@ var Exceptions = concat(
 			Why: "a copy removes itself only; another row is 403 forbidden"},
 		{Route: "POST /api/v1/tickets/{id}/ccs#can_reply", Cap: TicketCCsGrantReply, Persona: Requester, Answer: "400:bad_request",
 			Why: "the Can reply box is an input refusal, not a permission: a requester who sends it is answered 400 bad_request, as for #phone"},
-		{Route: "POST /api/v1/tickets/{id}/ccs#can_reply", Cap: TicketCCsGrantReply, Persona: CC, Answer: "400:bad_request",
-			Why: "the Can reply box is an input refusal for a copy too: 400 bad_request, as for a requester"},
 		// Answered only while copy recipients are on: with the switch off the create is refused
 		// first (refuseCCsOff), so the input refusal is not what a caller sees there.
+		{Route: "POST /api/v1/tickets/{id}/ccs#can_reply", Cap: TicketCCsGrantReply, Persona: CC, Answer: "400:bad_request",
+			Why: "the Can reply box is an input refusal for a copy too: 400 bad_request, as for a requester"},
 		{Route: "POST /api/v1/tickets#cc_can_reply", Cap: TicketCCsGrantReply, Persona: Requester, Answer: "400:bad_request",
 			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}}},
 			Why:  "a requester who sends cc_can_reply is refused 400 bad_request, whatever the value"},
