@@ -132,32 +132,38 @@ WITH reply_hits AS (
     SELECT r.ticket_id
     FROM ticket_replies r
     JOIN tickets rt ON rt.id = r.ticket_id
-    WHERE $34::bool
-      AND $33::text <> ''
-      AND r.body_tsv @@ to_tsquery('english', $33::text)
-      AND ($35::bool OR NOT r.internal)
+    WHERE $36::bool
+      AND $35::text <> ''
+      AND r.body_tsv @@ to_tsquery('english', $35::text)
+      AND ($37::bool OR NOT r.internal)
       AND (
         $4::bool
-        OR ($5::bool AND rt.reporter_user_id = $6::uuid)
+        OR (
+          $5::bool
+          AND (
+            (NOT $6::bool AND rt.reporter_user_id = $7::uuid)
+            OR rt.id = ANY($8::uuid[])
+          )
+        )
         OR (
           NOT $4::bool
           AND NOT $5::bool
           AND (
-            rt.reporter_user_id = $6::uuid
-            OR rt.assignee_user_id = $6::uuid
+            rt.reporter_user_id = $7::uuid
+            OR rt.assignee_user_id = $7::uuid
             -- The same arrays as the main query's scope below, for the same reason
             -- given there, and the same rule.
-            OR rt.assignee_group_id = ANY($7::uuid[])
-            OR rt.category_id = ANY($8::uuid[])
-            OR (rt.type_id = ANY($9::uuid[])
+            OR rt.assignee_group_id = ANY($9::uuid[])
+            OR rt.category_id = ANY($10::uuid[])
+            OR (rt.type_id = ANY($11::uuid[])
                 AND (rt.category_id, rt.type_id) IN (SELECT c.id, ty.id
-                    FROM unnest($10::uuid[]) WITH ORDINALITY AS c(id, n)
-                    JOIN unnest($9::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                    FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
+                    JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
           )
         )
       )
     ORDER BY r.created_at DESC, r.id
-    LIMIT $36
+    LIMIT $38
   ) m
 )
 SELECT count(*)
@@ -199,14 +205,17 @@ WHERE
     $4::bool
     OR (
       $5::bool
-      AND t.reporter_user_id = $6::uuid
+      AND (
+        (NOT $6::bool AND t.reporter_user_id = $7::uuid)
+        OR t.id = ANY($8::uuid[])
+      )
     )
     OR (
       NOT $4::bool
       AND NOT $5::bool
       AND (
-        t.reporter_user_id = $6::uuid
-        OR t.assignee_user_id = $6::uuid
+        t.reporter_user_id = $7::uuid
+        OR t.assignee_user_id = $7::uuid
         -- The caller's groups and the categories and types those groups cover
         -- arrive as plain arrays, read by the store just before this runs, for
         -- the reason given at mine_group_ids below. As subqueries the planner
@@ -218,17 +227,17 @@ WHERE
         -- use an index (reporter, assignee, group, category).
         -- TestListFiltered_ScopedVisibility holds the rule to a hand-derived answer
         -- over every kind of scope.
-        OR t.assignee_group_id = ANY($7::uuid[])
-        OR t.category_id = ANY($8::uuid[])
+        OR t.assignee_group_id = ANY($9::uuid[])
+        OR t.category_id = ANY($10::uuid[])
         -- One type of a category: the type conjunct is what lets an index
         -- (tickets_type_id_idx) serve the arm, and the pair test is the rule.
         -- The conjunct is implied by the pair, so it never changes the answer.
         -- A ticket with no type never matches the row comparison, as it never
         -- matched gs.type_id = t.type_id.
-        OR (t.type_id = ANY($9::uuid[])
+        OR (t.type_id = ANY($11::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($10::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($9::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
@@ -237,13 +246,13 @@ WHERE
   -- the handler, never the caller. (#676: assigned_to_me and my_groups are the two
   -- halves of mine; held_by below splits my_groups three ways.)
   AND (
-    $11::text = 'any'
-    OR ($11::text = 'unassigned'
+    $13::text = 'any'
+    OR ($13::text = 'unassigned'
         AND t.assignee_user_id IS NULL AND t.assignee_group_id IS NULL)
-    OR ($11::text = 'assigned_to_me'
-        AND t.assignee_user_id = $6::uuid)
-    OR ($11::text = 'my_groups'
-        AND t.assignee_group_id = ANY($12::uuid[]))
+    OR ($13::text = 'assigned_to_me'
+        AND t.assignee_user_id = $7::uuid)
+    OR ($13::text = 'my_groups'
+        AND t.assignee_group_id = ANY($14::uuid[]))
     -- mine_group_ids is the caller's groups, read by the store just before this
     -- runs and passed as a plain array. That is deliberate: the planner cannot
     -- know how many groups a subquery will return, assumes a lot, and then walks
@@ -251,28 +260,28 @@ WHERE
     -- assignments does not have (83-95 ms at 200k tickets for an administrator).
     -- Given the array itself it sees an empty or two-element list, and drives the
     -- queue from the two assignee indexes instead (0.8 ms).
-    OR ($11::text = 'mine' AND (
-        t.assignee_user_id = $6::uuid
-        OR t.assignee_group_id = ANY($12::uuid[])))
+    OR ($13::text = 'mine' AND (
+        t.assignee_user_id = $7::uuid
+        OR t.assignee_group_id = ANY($14::uuid[])))
   )
-  AND (cardinality($13::uuid[]) = 0 OR t.status_id = ANY($13::uuid[]))
+  AND (cardinality($15::uuid[]) = 0 OR t.status_id = ANY($15::uuid[]))
   -- IS DISTINCT FROM, not <>: if the Closed status were ever missing the
   -- subquery is NULL, and <> would then exclude every ticket.
-  AND (NOT $14::bool
+  AND (NOT $16::bool
        OR t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed' AND s.kind = 'system'))
-  AND (cardinality($15::text[]) = 0 OR t.priority = ANY($15::text[]))
-  AND ($16::uuid IS NULL OR t.category_id = $16::uuid)
-  AND ($17::uuid IS NULL OR t.type_id = $17::uuid)
-  AND ($18::uuid IS NULL OR t.item_id = $18::uuid)
-  AND ($19::uuid IS NULL OR t.assignee_user_id = $19::uuid)
-  AND ($20::uuid IS NULL OR t.assignee_group_id = $20::uuid)
+  AND (cardinality($17::text[]) = 0 OR t.priority = ANY($17::text[]))
+  AND ($18::uuid IS NULL OR t.category_id = $18::uuid)
+  AND ($19::uuid IS NULL OR t.type_id = $19::uuid)
+  AND ($20::uuid IS NULL OR t.item_id = $20::uuid)
+  AND ($21::uuid IS NULL OR t.assignee_user_id = $21::uuid)
+  AND ($22::uuid IS NULL OR t.assignee_group_id = $22::uuid)
   -- held_by (#676): who personally holds the ticket, relative to the caller.
   -- '' is no restriction. Only the assignee user is read, never the group.
-  AND ($21::text = ''
-       OR ($21::text = 'nobody' AND t.assignee_user_id IS NULL)
-       OR ($21::text = 'me' AND t.assignee_user_id = $6::uuid)
-       OR ($21::text = 'others' AND t.assignee_user_id IS NOT NULL
-           AND t.assignee_user_id <> $6::uuid))
+  AND ($23::text = ''
+       OR ($23::text = 'nobody' AND t.assignee_user_id IS NULL)
+       OR ($23::text = 'me' AND t.assignee_user_id = $7::uuid)
+       OR ($23::text = 'others' AND t.assignee_user_id IS NOT NULL
+           AND t.assignee_user_id <> $7::uuid))
   -- awaiting_reply (#675): not Resolved or Closed, and the newest public reply
   -- is not the help desk's (no reply, a guest reply with no author, or an
   -- author who is a requester, all wait for staff). The author's role is read
@@ -281,7 +290,7 @@ WHERE
   -- (by_cc): a copy does not answer for the help desk, nor does it leave it to
   -- answer. Staff and administrators only: the gate is Filter.AllowedFor, not
   -- this clause.
-  AND (NOT $22::bool OR (
+  AND (NOT $24::bool OR (
     t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
     AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
     AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
@@ -290,25 +299,25 @@ WHERE
                       ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
   -- reopened_after (#675): server-set, the dashboard's recently reopened
   -- window. NULL is not filtered, and a never-reopened ticket has no instant.
-  AND ($23::timestamptz IS NULL OR t.last_reopened_at >= $23::timestamptz)
-  AND ($24::uuid IS NULL OR t.reporter_user_id = $24::uuid)
+  AND ($25::timestamptz IS NULL OR t.last_reopened_at >= $25::timestamptz)
+  AND ($26::uuid IS NULL OR t.reporter_user_id = $26::uuid)
   -- requester_pattern is '%' || LIKE-escaped text || '%', built in the store.
   -- It matches the ticket's guest fields and the reporting account's name and
   -- email. Deleted and disabled accounts are included on purpose: their tickets
   -- still exist and the ticket page still names them.
-  AND ($25::text IS NULL
-       OR t.guest_name ILIKE $25::text
-       OR t.guest_email ILIKE $25::text
+  AND ($27::text IS NULL
+       OR t.guest_name ILIKE $27::text
+       OR t.guest_email ILIKE $27::text
        -- ARRAY(subquery), not IN (subquery), so all three arms can be indexes
        -- feeding one BitmapOr (see the queue arm above for the same reason).
        OR t.reporter_user_id = ANY(ARRAY(SELECT u.id FROM users u
-                                         WHERE u.display_name ILIKE $25::text
-                                            OR u.email ILIKE $25::text)))
-  AND ($26::timestamptz IS NULL OR t.created_at >= $26::timestamptz)
-  AND ($27::timestamptz IS NULL OR t.created_at < $27::timestamptz)
-  AND ($28::timestamptz IS NULL OR t.updated_at >= $28::timestamptz)
-  AND ($29::timestamptz IS NULL OR t.updated_at < $29::timestamptz)
-  AND (cardinality($30::text[]) = 0 OR t.source_channel = ANY($30::text[]))
+                                         WHERE u.display_name ILIKE $27::text
+                                            OR u.email ILIKE $27::text)))
+  AND ($28::timestamptz IS NULL OR t.created_at >= $28::timestamptz)
+  AND ($29::timestamptz IS NULL OR t.created_at < $29::timestamptz)
+  AND ($30::timestamptz IS NULL OR t.updated_at >= $30::timestamptz)
+  AND ($31::timestamptz IS NULL OR t.updated_at < $31::timestamptz)
+  AND (cardinality($32::text[]) = 0 OR t.source_channel = ANY($32::text[]))
   AND ($2::text = ''
        OR ($2::text = 'breached' AND sb.bucket = 0)
        OR ($2::text = 'at_risk' AND sb.bucket = 1))
@@ -319,11 +328,11 @@ WHERE
   -- though each one matched. A search that tokenises to nothing must match on
   -- the tracking number or not at all.
   AND (
-    NOT $31::bool
-    OR t.tracking_number ILIKE $32::text
+    NOT $33::bool
+    OR t.tracking_number ILIKE $34::text
     OR (
-      $33::text <> ''
-      AND t.search_vector @@ to_tsquery('english', $33::text)
+      $35::text <> ''
+      AND t.search_vector @@ to_tsquery('english', $35::text)
     )
     OR t.id IN (SELECT ticket_id FROM reply_hits)
   )
@@ -335,7 +344,9 @@ type CountTicketsFilteredParams struct {
 	SortKey              string         `json:"sort_key"`
 	Unrestricted         bool           `json:"unrestricted"`
 	ReporterOnly         bool           `json:"reporter_only"`
+	ExcludeReported      bool           `json:"exclude_reported"`
 	ActorID              uuid.UUID      `json:"actor_id"`
+	CopiedTicketIds      []uuid.UUID    `json:"copied_ticket_ids"`
 	ScopeGroupIds        []uuid.UUID    `json:"scope_group_ids"`
 	ScopeCategoryIds     []uuid.UUID    `json:"scope_category_ids"`
 	ScopeTypeIds         []uuid.UUID    `json:"scope_type_ids"`
@@ -404,7 +415,9 @@ func (q *Queries) CountTicketsFiltered(ctx context.Context, arg CountTicketsFilt
 		arg.SortKey,
 		arg.Unrestricted,
 		arg.ReporterOnly,
+		arg.ExcludeReported,
 		arg.ActorID,
+		pq.Array(arg.CopiedTicketIds),
 		pq.Array(arg.ScopeGroupIds),
 		pq.Array(arg.ScopeCategoryIds),
 		pq.Array(arg.ScopeTypeIds),
@@ -981,8 +994,8 @@ const kPICreatedByCategory = `-- name: KPICreatedByCategory :many
 WITH w AS (
   -- since_at is the instant from_day begins in tz, until_at the instant the day
   -- after to_day begins: every range test is >= since_at AND < until_at.
-  SELECT ($12::date)::timestamp AT TIME ZONE $11::text AS since_at,
-         (($13::date + 1)::timestamp) AT TIME ZONE $11::text AS until_at
+  SELECT ($14::date)::timestamp AT TIME ZONE $13::text AS since_at,
+         (($15::date + 1)::timestamp) AT TIME ZONE $13::text AS until_at
 )
 SELECT t.category_id, c.name, count(*)::bigint AS n
 FROM tickets t
@@ -994,27 +1007,30 @@ WHERE
     $1::bool
     OR (
       $2::bool
-      AND t.reporter_user_id = $3::uuid
+      AND (
+        (NOT $3::bool AND t.reporter_user_id = $4::uuid)
+        OR t.id = ANY($5::uuid[])
+      )
     )
     OR (
       NOT $1::bool
       AND NOT $2::bool
       AND (
-        t.reporter_user_id = $3::uuid
-        OR t.assignee_user_id = $3::uuid
-        OR t.assignee_group_id = ANY($4::uuid[])
-        OR t.category_id = ANY($5::uuid[])
-        OR (t.type_id = ANY($6::uuid[])
+        t.reporter_user_id = $4::uuid
+        OR t.assignee_user_id = $4::uuid
+        OR t.assignee_group_id = ANY($6::uuid[])
+        OR t.category_id = ANY($7::uuid[])
+        OR (t.type_id = ANY($8::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($7::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($6::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($9::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($8::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
   -- visibility: end
-  AND ($8::uuid IS NULL OR t.category_id = $8::uuid)
-  AND (cardinality($9::text[]) = 0 OR t.priority = ANY($9::text[]))
-  AND ($10::uuid IS NULL OR t.assignee_group_id = $10::uuid)
+  AND ($10::uuid IS NULL OR t.category_id = $10::uuid)
+  AND (cardinality($11::text[]) = 0 OR t.priority = ANY($11::text[]))
+  AND ($12::uuid IS NULL OR t.assignee_group_id = $12::uuid)
   AND t.created_at >= w.since_at AND t.created_at < w.until_at
 GROUP BY t.category_id, c.name
 ORDER BY n DESC, c.name, t.category_id
@@ -1023,7 +1039,9 @@ ORDER BY n DESC, c.name, t.category_id
 type KPICreatedByCategoryParams struct {
 	Unrestricted         bool          `json:"unrestricted"`
 	ReporterOnly         bool          `json:"reporter_only"`
+	ExcludeReported      bool          `json:"exclude_reported"`
 	ActorID              uuid.UUID     `json:"actor_id"`
+	CopiedTicketIds      []uuid.UUID   `json:"copied_ticket_ids"`
 	ScopeGroupIds        []uuid.UUID   `json:"scope_group_ids"`
 	ScopeCategoryIds     []uuid.UUID   `json:"scope_category_ids"`
 	ScopeTypeIds         []uuid.UUID   `json:"scope_type_ids"`
@@ -1049,7 +1067,9 @@ func (q *Queries) KPICreatedByCategory(ctx context.Context, arg KPICreatedByCate
 	rows, err := q.db.QueryContext(ctx, kPICreatedByCategory,
 		arg.Unrestricted,
 		arg.ReporterOnly,
+		arg.ExcludeReported,
 		arg.ActorID,
+		pq.Array(arg.CopiedTicketIds),
 		pq.Array(arg.ScopeGroupIds),
 		pq.Array(arg.ScopeCategoryIds),
 		pq.Array(arg.ScopeTypeIds),
@@ -1086,8 +1106,8 @@ const kPICreatedByPriority = `-- name: KPICreatedByPriority :many
 WITH w AS (
   -- since_at is the instant from_day begins in tz, until_at the instant the day
   -- after to_day begins: every range test is >= since_at AND < until_at.
-  SELECT ($12::date)::timestamp AT TIME ZONE $11::text AS since_at,
-         (($13::date + 1)::timestamp) AT TIME ZONE $11::text AS until_at
+  SELECT ($14::date)::timestamp AT TIME ZONE $13::text AS since_at,
+         (($15::date + 1)::timestamp) AT TIME ZONE $13::text AS until_at
 )
 SELECT t.priority, count(*)::bigint AS n
 FROM tickets t, w
@@ -1097,27 +1117,30 @@ WHERE
     $1::bool
     OR (
       $2::bool
-      AND t.reporter_user_id = $3::uuid
+      AND (
+        (NOT $3::bool AND t.reporter_user_id = $4::uuid)
+        OR t.id = ANY($5::uuid[])
+      )
     )
     OR (
       NOT $1::bool
       AND NOT $2::bool
       AND (
-        t.reporter_user_id = $3::uuid
-        OR t.assignee_user_id = $3::uuid
-        OR t.assignee_group_id = ANY($4::uuid[])
-        OR t.category_id = ANY($5::uuid[])
-        OR (t.type_id = ANY($6::uuid[])
+        t.reporter_user_id = $4::uuid
+        OR t.assignee_user_id = $4::uuid
+        OR t.assignee_group_id = ANY($6::uuid[])
+        OR t.category_id = ANY($7::uuid[])
+        OR (t.type_id = ANY($8::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($7::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($6::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($9::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($8::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
   -- visibility: end
-  AND ($8::uuid IS NULL OR t.category_id = $8::uuid)
-  AND (cardinality($9::text[]) = 0 OR t.priority = ANY($9::text[]))
-  AND ($10::uuid IS NULL OR t.assignee_group_id = $10::uuid)
+  AND ($10::uuid IS NULL OR t.category_id = $10::uuid)
+  AND (cardinality($11::text[]) = 0 OR t.priority = ANY($11::text[]))
+  AND ($12::uuid IS NULL OR t.assignee_group_id = $12::uuid)
   AND t.created_at >= w.since_at AND t.created_at < w.until_at
 GROUP BY t.priority
 ORDER BY n DESC, t.priority
@@ -1126,7 +1149,9 @@ ORDER BY n DESC, t.priority
 type KPICreatedByPriorityParams struct {
 	Unrestricted         bool          `json:"unrestricted"`
 	ReporterOnly         bool          `json:"reporter_only"`
+	ExcludeReported      bool          `json:"exclude_reported"`
 	ActorID              uuid.UUID     `json:"actor_id"`
+	CopiedTicketIds      []uuid.UUID   `json:"copied_ticket_ids"`
 	ScopeGroupIds        []uuid.UUID   `json:"scope_group_ids"`
 	ScopeCategoryIds     []uuid.UUID   `json:"scope_category_ids"`
 	ScopeTypeIds         []uuid.UUID   `json:"scope_type_ids"`
@@ -1151,7 +1176,9 @@ func (q *Queries) KPICreatedByPriority(ctx context.Context, arg KPICreatedByPrio
 	rows, err := q.db.QueryContext(ctx, kPICreatedByPriority,
 		arg.Unrestricted,
 		arg.ReporterOnly,
+		arg.ExcludeReported,
 		arg.ActorID,
+		pq.Array(arg.CopiedTicketIds),
 		pq.Array(arg.ScopeGroupIds),
 		pq.Array(arg.ScopeCategoryIds),
 		pq.Array(arg.ScopeTypeIds),
@@ -1194,27 +1221,30 @@ WHERE
     $2::bool
     OR (
       $3::bool
-      AND t.reporter_user_id = $4::uuid
+      AND (
+        (NOT $4::bool AND t.reporter_user_id = $5::uuid)
+        OR t.id = ANY($6::uuid[])
+      )
     )
     OR (
       NOT $2::bool
       AND NOT $3::bool
       AND (
-        t.reporter_user_id = $4::uuid
-        OR t.assignee_user_id = $4::uuid
-        OR t.assignee_group_id = ANY($5::uuid[])
-        OR t.category_id = ANY($6::uuid[])
-        OR (t.type_id = ANY($7::uuid[])
+        t.reporter_user_id = $5::uuid
+        OR t.assignee_user_id = $5::uuid
+        OR t.assignee_group_id = ANY($7::uuid[])
+        OR t.category_id = ANY($8::uuid[])
+        OR (t.type_id = ANY($9::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($8::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($7::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($10::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($9::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
   -- visibility: end
-  AND ($9::uuid IS NULL OR t.category_id = $9::uuid)
-  AND (cardinality($10::text[]) = 0 OR t.priority = ANY($10::text[]))
-  AND ($11::uuid IS NULL OR t.assignee_group_id = $11::uuid)
+  AND ($11::uuid IS NULL OR t.category_id = $11::uuid)
+  AND (cardinality($12::text[]) = 0 OR t.priority = ANY($12::text[]))
+  AND ($13::uuid IS NULL OR t.assignee_group_id = $13::uuid)
   AND COALESCE(t.resolved_at, t.closed_at) IS NULL
 GROUP BY 1
 ORDER BY 1
@@ -1224,7 +1254,9 @@ type KPIOpenByAgeParams struct {
 	Now                  time.Time     `json:"now"`
 	Unrestricted         bool          `json:"unrestricted"`
 	ReporterOnly         bool          `json:"reporter_only"`
+	ExcludeReported      bool          `json:"exclude_reported"`
 	ActorID              uuid.UUID     `json:"actor_id"`
+	CopiedTicketIds      []uuid.UUID   `json:"copied_ticket_ids"`
 	ScopeGroupIds        []uuid.UUID   `json:"scope_group_ids"`
 	ScopeCategoryIds     []uuid.UUID   `json:"scope_category_ids"`
 	ScopeTypeIds         []uuid.UUID   `json:"scope_type_ids"`
@@ -1248,7 +1280,9 @@ func (q *Queries) KPIOpenByAge(ctx context.Context, arg KPIOpenByAgeParams) ([]K
 		arg.Now,
 		arg.Unrestricted,
 		arg.ReporterOnly,
+		arg.ExcludeReported,
 		arg.ActorID,
+		pq.Array(arg.CopiedTicketIds),
 		pq.Array(arg.ScopeGroupIds),
 		pq.Array(arg.ScopeCategoryIds),
 		pq.Array(arg.ScopeTypeIds),
@@ -1288,27 +1322,30 @@ WHERE
     $1::bool
     OR (
       $2::bool
-      AND t.reporter_user_id = $3::uuid
+      AND (
+        (NOT $3::bool AND t.reporter_user_id = $4::uuid)
+        OR t.id = ANY($5::uuid[])
+      )
     )
     OR (
       NOT $1::bool
       AND NOT $2::bool
       AND (
-        t.reporter_user_id = $3::uuid
-        OR t.assignee_user_id = $3::uuid
-        OR t.assignee_group_id = ANY($4::uuid[])
-        OR t.category_id = ANY($5::uuid[])
-        OR (t.type_id = ANY($6::uuid[])
+        t.reporter_user_id = $4::uuid
+        OR t.assignee_user_id = $4::uuid
+        OR t.assignee_group_id = ANY($6::uuid[])
+        OR t.category_id = ANY($7::uuid[])
+        OR (t.type_id = ANY($8::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($7::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($6::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($9::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($8::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
   -- visibility: end
-  AND ($8::uuid IS NULL OR t.category_id = $8::uuid)
-  AND (cardinality($9::text[]) = 0 OR t.priority = ANY($9::text[]))
-  AND ($10::uuid IS NULL OR t.assignee_group_id = $10::uuid)
+  AND ($10::uuid IS NULL OR t.category_id = $10::uuid)
+  AND (cardinality($11::text[]) = 0 OR t.priority = ANY($11::text[]))
+  AND ($12::uuid IS NULL OR t.assignee_group_id = $12::uuid)
   AND COALESCE(t.resolved_at, t.closed_at) IS NULL
 GROUP BY t.assignee_user_id, u.display_name
 `
@@ -1316,7 +1353,9 @@ GROUP BY t.assignee_user_id, u.display_name
 type KPIOpenByAssigneeParams struct {
 	Unrestricted         bool          `json:"unrestricted"`
 	ReporterOnly         bool          `json:"reporter_only"`
+	ExcludeReported      bool          `json:"exclude_reported"`
 	ActorID              uuid.UUID     `json:"actor_id"`
+	CopiedTicketIds      []uuid.UUID   `json:"copied_ticket_ids"`
 	ScopeGroupIds        []uuid.UUID   `json:"scope_group_ids"`
 	ScopeCategoryIds     []uuid.UUID   `json:"scope_category_ids"`
 	ScopeTypeIds         []uuid.UUID   `json:"scope_type_ids"`
@@ -1339,7 +1378,9 @@ func (q *Queries) KPIOpenByAssignee(ctx context.Context, arg KPIOpenByAssigneePa
 	rows, err := q.db.QueryContext(ctx, kPIOpenByAssignee,
 		arg.Unrestricted,
 		arg.ReporterOnly,
+		arg.ExcludeReported,
 		arg.ActorID,
+		pq.Array(arg.CopiedTicketIds),
 		pq.Array(arg.ScopeGroupIds),
 		pq.Array(arg.ScopeCategoryIds),
 		pq.Array(arg.ScopeTypeIds),
@@ -1379,27 +1420,30 @@ WHERE
     $1::bool
     OR (
       $2::bool
-      AND t.reporter_user_id = $3::uuid
+      AND (
+        (NOT $3::bool AND t.reporter_user_id = $4::uuid)
+        OR t.id = ANY($5::uuid[])
+      )
     )
     OR (
       NOT $1::bool
       AND NOT $2::bool
       AND (
-        t.reporter_user_id = $3::uuid
-        OR t.assignee_user_id = $3::uuid
-        OR t.assignee_group_id = ANY($4::uuid[])
-        OR t.category_id = ANY($5::uuid[])
-        OR (t.type_id = ANY($6::uuid[])
+        t.reporter_user_id = $4::uuid
+        OR t.assignee_user_id = $4::uuid
+        OR t.assignee_group_id = ANY($6::uuid[])
+        OR t.category_id = ANY($7::uuid[])
+        OR (t.type_id = ANY($8::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($7::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($6::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($9::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($8::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
   -- visibility: end
-  AND ($8::uuid IS NULL OR t.category_id = $8::uuid)
-  AND (cardinality($9::text[]) = 0 OR t.priority = ANY($9::text[]))
-  AND ($10::uuid IS NULL OR t.assignee_group_id = $10::uuid)
+  AND ($10::uuid IS NULL OR t.category_id = $10::uuid)
+  AND (cardinality($11::text[]) = 0 OR t.priority = ANY($11::text[]))
+  AND ($12::uuid IS NULL OR t.assignee_group_id = $12::uuid)
   AND COALESCE(t.resolved_at, t.closed_at) IS NULL
 GROUP BY t.assignee_group_id, g.name
 `
@@ -1407,7 +1451,9 @@ GROUP BY t.assignee_group_id, g.name
 type KPIOpenByGroupParams struct {
 	Unrestricted         bool          `json:"unrestricted"`
 	ReporterOnly         bool          `json:"reporter_only"`
+	ExcludeReported      bool          `json:"exclude_reported"`
 	ActorID              uuid.UUID     `json:"actor_id"`
+	CopiedTicketIds      []uuid.UUID   `json:"copied_ticket_ids"`
 	ScopeGroupIds        []uuid.UUID   `json:"scope_group_ids"`
 	ScopeCategoryIds     []uuid.UUID   `json:"scope_category_ids"`
 	ScopeTypeIds         []uuid.UUID   `json:"scope_type_ids"`
@@ -1429,7 +1475,9 @@ func (q *Queries) KPIOpenByGroup(ctx context.Context, arg KPIOpenByGroupParams) 
 	rows, err := q.db.QueryContext(ctx, kPIOpenByGroup,
 		arg.Unrestricted,
 		arg.ReporterOnly,
+		arg.ExcludeReported,
 		arg.ActorID,
+		pq.Array(arg.CopiedTicketIds),
 		pq.Array(arg.ScopeGroupIds),
 		pq.Array(arg.ScopeCategoryIds),
 		pq.Array(arg.ScopeTypeIds),
@@ -1474,27 +1522,30 @@ WITH w AS (
     $4::bool
     OR (
       $5::bool
-      AND t.reporter_user_id = $6::uuid
+      AND (
+        (NOT $6::bool AND t.reporter_user_id = $7::uuid)
+        OR t.id = ANY($8::uuid[])
+      )
     )
     OR (
       NOT $4::bool
       AND NOT $5::bool
       AND (
-        t.reporter_user_id = $6::uuid
-        OR t.assignee_user_id = $6::uuid
-        OR t.assignee_group_id = ANY($7::uuid[])
-        OR t.category_id = ANY($8::uuid[])
-        OR (t.type_id = ANY($9::uuid[])
+        t.reporter_user_id = $7::uuid
+        OR t.assignee_user_id = $7::uuid
+        OR t.assignee_group_id = ANY($9::uuid[])
+        OR t.category_id = ANY($10::uuid[])
+        OR (t.type_id = ANY($11::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($10::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($9::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
   -- visibility: end
-  AND ($11::uuid IS NULL OR t.category_id = $11::uuid)
-  AND (cardinality($12::text[]) = 0 OR t.priority = ANY($12::text[]))
-  AND ($13::uuid IS NULL OR t.assignee_group_id = $13::uuid)
+  AND ($13::uuid IS NULL OR t.category_id = $13::uuid)
+  AND (cardinality($14::text[]) = 0 OR t.priority = ANY($14::text[]))
+  AND ($15::uuid IS NULL OR t.assignee_group_id = $15::uuid)
   AND t.created_at >= w.since_at AND t.created_at < w.until_at
 ), done AS (
   SELECT GREATEST(0, EXTRACT(EPOCH FROM COALESCE(t.resolved_at, t.closed_at) - t.created_at)::bigint
@@ -1519,27 +1570,30 @@ WITH w AS (
     $4::bool
     OR (
       $5::bool
-      AND t.reporter_user_id = $6::uuid
+      AND (
+        (NOT $6::bool AND t.reporter_user_id = $7::uuid)
+        OR t.id = ANY($8::uuid[])
+      )
     )
     OR (
       NOT $4::bool
       AND NOT $5::bool
       AND (
-        t.reporter_user_id = $6::uuid
-        OR t.assignee_user_id = $6::uuid
-        OR t.assignee_group_id = ANY($7::uuid[])
-        OR t.category_id = ANY($8::uuid[])
-        OR (t.type_id = ANY($9::uuid[])
+        t.reporter_user_id = $7::uuid
+        OR t.assignee_user_id = $7::uuid
+        OR t.assignee_group_id = ANY($9::uuid[])
+        OR t.category_id = ANY($10::uuid[])
+        OR (t.type_id = ANY($11::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($10::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($9::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
   -- visibility: end
-  AND ($11::uuid IS NULL OR t.category_id = $11::uuid)
-  AND (cardinality($12::text[]) = 0 OR t.priority = ANY($12::text[]))
-  AND ($13::uuid IS NULL OR t.assignee_group_id = $13::uuid)
+  AND ($13::uuid IS NULL OR t.category_id = $13::uuid)
+  AND (cardinality($14::text[]) = 0 OR t.priority = ANY($14::text[]))
+  AND ($15::uuid IS NULL OR t.assignee_group_id = $15::uuid)
   AND COALESCE(t.resolved_at, t.closed_at) >= w.since_at
   AND COALESCE(t.resolved_at, t.closed_at) < w.until_at
 )
@@ -1563,7 +1617,9 @@ type KPIPeriodParams struct {
 	ToDay                time.Time     `json:"to_day"`
 	Unrestricted         bool          `json:"unrestricted"`
 	ReporterOnly         bool          `json:"reporter_only"`
+	ExcludeReported      bool          `json:"exclude_reported"`
 	ActorID              uuid.UUID     `json:"actor_id"`
+	CopiedTicketIds      []uuid.UUID   `json:"copied_ticket_ids"`
 	ScopeGroupIds        []uuid.UUID   `json:"scope_group_ids"`
 	ScopeCategoryIds     []uuid.UUID   `json:"scope_category_ids"`
 	ScopeTypeIds         []uuid.UUID   `json:"scope_type_ids"`
@@ -1607,7 +1663,9 @@ func (q *Queries) KPIPeriod(ctx context.Context, arg KPIPeriodParams) (KPIPeriod
 		arg.ToDay,
 		arg.Unrestricted,
 		arg.ReporterOnly,
+		arg.ExcludeReported,
 		arg.ActorID,
+		pq.Array(arg.CopiedTicketIds),
 		pq.Array(arg.ScopeGroupIds),
 		pq.Array(arg.ScopeCategoryIds),
 		pq.Array(arg.ScopeTypeIds),
@@ -1953,32 +2011,38 @@ WITH reply_hits AS (
     SELECT r.ticket_id
     FROM ticket_replies r
     JOIN tickets rt ON rt.id = r.ticket_id
-    WHERE $37::bool
-      AND $33::text <> ''
-      AND r.body_tsv @@ to_tsquery('english', $33::text)
-      AND ($38::bool OR NOT r.internal)
+    WHERE $39::bool
+      AND $35::text <> ''
+      AND r.body_tsv @@ to_tsquery('english', $35::text)
+      AND ($40::bool OR NOT r.internal)
       AND (
         $4::bool
-        OR ($5::bool AND rt.reporter_user_id = $6::uuid)
+        OR (
+          $5::bool
+          AND (
+            (NOT $6::bool AND rt.reporter_user_id = $7::uuid)
+            OR rt.id = ANY($8::uuid[])
+          )
+        )
         OR (
           NOT $4::bool
           AND NOT $5::bool
           AND (
-            rt.reporter_user_id = $6::uuid
-            OR rt.assignee_user_id = $6::uuid
+            rt.reporter_user_id = $7::uuid
+            OR rt.assignee_user_id = $7::uuid
             -- The same arrays as the main query's scope below, for the same reason
             -- given there, and the same rule.
-            OR rt.assignee_group_id = ANY($7::uuid[])
-            OR rt.category_id = ANY($8::uuid[])
-            OR (rt.type_id = ANY($9::uuid[])
+            OR rt.assignee_group_id = ANY($9::uuid[])
+            OR rt.category_id = ANY($10::uuid[])
+            OR (rt.type_id = ANY($11::uuid[])
                 AND (rt.category_id, rt.type_id) IN (SELECT c.id, ty.id
-                    FROM unnest($10::uuid[]) WITH ORDINALITY AS c(id, n)
-                    JOIN unnest($9::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                    FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
+                    JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
           )
         )
       )
     ORDER BY r.created_at DESC, r.id
-    LIMIT $39
+    LIMIT $41
   ) m
 )
 SELECT t.id, t.tracking_number, t.subject, t.description, t.category_id, t.type_id, t.item_id, t.priority, t.status_id, t.assignee_user_id, t.assignee_group_id, t.reporter_user_id, t.guest_email, t.resolution_notes, t.resolved_at, t.closed_at, t.created_at, t.updated_at, t.guest_name, t.guest_phone, t.pending_since, t.sla_paused_seconds, t.reopen_count, t.last_reopened_at, t.paused_seconds_at_last_reopen, t.description_format, t.source_channel
@@ -2020,14 +2084,17 @@ WHERE
     $4::bool
     OR (
       $5::bool
-      AND t.reporter_user_id = $6::uuid
+      AND (
+        (NOT $6::bool AND t.reporter_user_id = $7::uuid)
+        OR t.id = ANY($8::uuid[])
+      )
     )
     OR (
       NOT $4::bool
       AND NOT $5::bool
       AND (
-        t.reporter_user_id = $6::uuid
-        OR t.assignee_user_id = $6::uuid
+        t.reporter_user_id = $7::uuid
+        OR t.assignee_user_id = $7::uuid
         -- The caller's groups and the categories and types those groups cover
         -- arrive as plain arrays, read by the store just before this runs, for
         -- the reason given at mine_group_ids below. As subqueries the planner
@@ -2039,17 +2106,17 @@ WHERE
         -- use an index (reporter, assignee, group, category).
         -- TestListFiltered_ScopedVisibility holds the rule to a hand-derived answer
         -- over every kind of scope.
-        OR t.assignee_group_id = ANY($7::uuid[])
-        OR t.category_id = ANY($8::uuid[])
+        OR t.assignee_group_id = ANY($9::uuid[])
+        OR t.category_id = ANY($10::uuid[])
         -- One type of a category: the type conjunct is what lets an index
         -- (tickets_type_id_idx) serve the arm, and the pair test is the rule.
         -- The conjunct is implied by the pair, so it never changes the answer.
         -- A ticket with no type never matches the row comparison, as it never
         -- matched gs.type_id = t.type_id.
-        OR (t.type_id = ANY($9::uuid[])
+        OR (t.type_id = ANY($11::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($10::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($9::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
@@ -2058,13 +2125,13 @@ WHERE
   -- the handler, never the caller. (#676: assigned_to_me and my_groups are the two
   -- halves of mine; held_by below splits my_groups three ways.)
   AND (
-    $11::text = 'any'
-    OR ($11::text = 'unassigned'
+    $13::text = 'any'
+    OR ($13::text = 'unassigned'
         AND t.assignee_user_id IS NULL AND t.assignee_group_id IS NULL)
-    OR ($11::text = 'assigned_to_me'
-        AND t.assignee_user_id = $6::uuid)
-    OR ($11::text = 'my_groups'
-        AND t.assignee_group_id = ANY($12::uuid[]))
+    OR ($13::text = 'assigned_to_me'
+        AND t.assignee_user_id = $7::uuid)
+    OR ($13::text = 'my_groups'
+        AND t.assignee_group_id = ANY($14::uuid[]))
     -- mine_group_ids is the caller's groups, read by the store just before this
     -- runs and passed as a plain array. That is deliberate: the planner cannot
     -- know how many groups a subquery will return, assumes a lot, and then walks
@@ -2072,28 +2139,28 @@ WHERE
     -- assignments does not have (83-95 ms at 200k tickets for an administrator).
     -- Given the array itself it sees an empty or two-element list, and drives the
     -- queue from the two assignee indexes instead (0.8 ms).
-    OR ($11::text = 'mine' AND (
-        t.assignee_user_id = $6::uuid
-        OR t.assignee_group_id = ANY($12::uuid[])))
+    OR ($13::text = 'mine' AND (
+        t.assignee_user_id = $7::uuid
+        OR t.assignee_group_id = ANY($14::uuid[])))
   )
-  AND (cardinality($13::uuid[]) = 0 OR t.status_id = ANY($13::uuid[]))
+  AND (cardinality($15::uuid[]) = 0 OR t.status_id = ANY($15::uuid[]))
   -- IS DISTINCT FROM, not <>: if the Closed status were ever missing the
   -- subquery is NULL, and <> would then exclude every ticket.
-  AND (NOT $14::bool
+  AND (NOT $16::bool
        OR t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed' AND s.kind = 'system'))
-  AND (cardinality($15::text[]) = 0 OR t.priority = ANY($15::text[]))
-  AND ($16::uuid IS NULL OR t.category_id = $16::uuid)
-  AND ($17::uuid IS NULL OR t.type_id = $17::uuid)
-  AND ($18::uuid IS NULL OR t.item_id = $18::uuid)
-  AND ($19::uuid IS NULL OR t.assignee_user_id = $19::uuid)
-  AND ($20::uuid IS NULL OR t.assignee_group_id = $20::uuid)
+  AND (cardinality($17::text[]) = 0 OR t.priority = ANY($17::text[]))
+  AND ($18::uuid IS NULL OR t.category_id = $18::uuid)
+  AND ($19::uuid IS NULL OR t.type_id = $19::uuid)
+  AND ($20::uuid IS NULL OR t.item_id = $20::uuid)
+  AND ($21::uuid IS NULL OR t.assignee_user_id = $21::uuid)
+  AND ($22::uuid IS NULL OR t.assignee_group_id = $22::uuid)
   -- held_by (#676): who personally holds the ticket, relative to the caller.
   -- '' is no restriction. Only the assignee user is read, never the group.
-  AND ($21::text = ''
-       OR ($21::text = 'nobody' AND t.assignee_user_id IS NULL)
-       OR ($21::text = 'me' AND t.assignee_user_id = $6::uuid)
-       OR ($21::text = 'others' AND t.assignee_user_id IS NOT NULL
-           AND t.assignee_user_id <> $6::uuid))
+  AND ($23::text = ''
+       OR ($23::text = 'nobody' AND t.assignee_user_id IS NULL)
+       OR ($23::text = 'me' AND t.assignee_user_id = $7::uuid)
+       OR ($23::text = 'others' AND t.assignee_user_id IS NOT NULL
+           AND t.assignee_user_id <> $7::uuid))
   -- awaiting_reply (#675): not Resolved or Closed, and the newest public reply
   -- is not the help desk's (no reply, a guest reply with no author, or an
   -- author who is a requester, all wait for staff). The author's role is read
@@ -2102,7 +2169,7 @@ WHERE
   -- (by_cc): a copy does not answer for the help desk, nor does it leave it to
   -- answer. Staff and administrators only: the gate is Filter.AllowedFor, not
   -- this clause.
-  AND (NOT $22::bool OR (
+  AND (NOT $24::bool OR (
     t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
     AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
     AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
@@ -2111,25 +2178,25 @@ WHERE
                       ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
   -- reopened_after (#675): server-set, the dashboard's recently reopened
   -- window. NULL is not filtered, and a never-reopened ticket has no instant.
-  AND ($23::timestamptz IS NULL OR t.last_reopened_at >= $23::timestamptz)
-  AND ($24::uuid IS NULL OR t.reporter_user_id = $24::uuid)
+  AND ($25::timestamptz IS NULL OR t.last_reopened_at >= $25::timestamptz)
+  AND ($26::uuid IS NULL OR t.reporter_user_id = $26::uuid)
   -- requester_pattern is '%' || LIKE-escaped text || '%', built in the store.
   -- It matches the ticket's guest fields and the reporting account's name and
   -- email. Deleted and disabled accounts are included on purpose: their tickets
   -- still exist and the ticket page still names them.
-  AND ($25::text IS NULL
-       OR t.guest_name ILIKE $25::text
-       OR t.guest_email ILIKE $25::text
+  AND ($27::text IS NULL
+       OR t.guest_name ILIKE $27::text
+       OR t.guest_email ILIKE $27::text
        -- ARRAY(subquery), not IN (subquery), so all three arms can be indexes
        -- feeding one BitmapOr (see the queue arm above for the same reason).
        OR t.reporter_user_id = ANY(ARRAY(SELECT u.id FROM users u
-                                         WHERE u.display_name ILIKE $25::text
-                                            OR u.email ILIKE $25::text)))
-  AND ($26::timestamptz IS NULL OR t.created_at >= $26::timestamptz)
-  AND ($27::timestamptz IS NULL OR t.created_at < $27::timestamptz)
-  AND ($28::timestamptz IS NULL OR t.updated_at >= $28::timestamptz)
-  AND ($29::timestamptz IS NULL OR t.updated_at < $29::timestamptz)
-  AND (cardinality($30::text[]) = 0 OR t.source_channel = ANY($30::text[]))
+                                         WHERE u.display_name ILIKE $27::text
+                                            OR u.email ILIKE $27::text)))
+  AND ($28::timestamptz IS NULL OR t.created_at >= $28::timestamptz)
+  AND ($29::timestamptz IS NULL OR t.created_at < $29::timestamptz)
+  AND ($30::timestamptz IS NULL OR t.updated_at >= $30::timestamptz)
+  AND ($31::timestamptz IS NULL OR t.updated_at < $31::timestamptz)
+  AND (cardinality($32::text[]) = 0 OR t.source_channel = ANY($32::text[]))
   AND ($2::text = ''
        OR ($2::text = 'breached' AND sb.bucket = 0)
        OR ($2::text = 'at_risk' AND sb.bucket = 1))
@@ -2140,39 +2207,39 @@ WHERE
   -- though each one matched. A search that tokenises to nothing must match on
   -- the tracking number or not at all.
   AND (
-    NOT $31::bool
-    OR t.tracking_number ILIKE $32::text
+    NOT $33::bool
+    OR t.tracking_number ILIKE $34::text
     OR (
-      $33::text <> ''
-      AND t.search_vector @@ to_tsquery('english', $33::text)
+      $35::text <> ''
+      AND t.search_vector @@ to_tsquery('english', $35::text)
     )
     OR t.id IN (SELECT ticket_id FROM reply_hits)
   )
 ORDER BY
-  CASE WHEN $3::text = 'relevance' AND $33::text <> ''
-       THEN ts_rank(t.search_vector, to_tsquery('english', $33::text)) END DESC,
-  CASE WHEN $3::text = 'number' AND $34::text = 'asc' THEN t.tracking_number END ASC,
-  CASE WHEN $3::text = 'number' AND $34::text = 'desc' THEN t.tracking_number END DESC,
-  CASE WHEN $3::text = 'subject' AND $34::text = 'asc' THEN lower(t.subject) END ASC,
-  CASE WHEN $3::text = 'subject' AND $34::text = 'desc' THEN lower(t.subject) END DESC,
+  CASE WHEN $3::text = 'relevance' AND $35::text <> ''
+       THEN ts_rank(t.search_vector, to_tsquery('english', $35::text)) END DESC,
+  CASE WHEN $3::text = 'number' AND $36::text = 'asc' THEN t.tracking_number END ASC,
+  CASE WHEN $3::text = 'number' AND $36::text = 'desc' THEN t.tracking_number END DESC,
+  CASE WHEN $3::text = 'subject' AND $36::text = 'asc' THEN lower(t.subject) END ASC,
+  CASE WHEN $3::text = 'subject' AND $36::text = 'desc' THEN lower(t.subject) END DESC,
   -- Status order is each status's place in (sort_order, name), looked up in an
   -- array built once per query. A join or a subquery per ticket cost 85 to
   -- 684 ms at 200k when sorting by status, and a join cost every other list too.
   CASE WHEN $3::text = 'status'
        THEN array_position((SELECT array_agg(s.id ORDER BY s.sort_order, s.name) FROM statuses s), t.status_id)
-            * CASE WHEN $34::text = 'asc' THEN 1 ELSE -1 END END ASC,
+            * CASE WHEN $36::text = 'asc' THEN 1 ELSE -1 END END ASC,
   CASE WHEN $3::text = 'priority'
        THEN (CASE t.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END)
-            * CASE WHEN $34::text = 'asc' THEN 1 ELSE -1 END END ASC,
+            * CASE WHEN $36::text = 'asc' THEN 1 ELSE -1 END END ASC,
   CASE WHEN $3::text = 'sla'
-       THEN COALESCE(sb.bucket, 2) * CASE WHEN $34::text = 'asc' THEN 1 ELSE -1 END END ASC,
-  CASE WHEN $3::text = 'created' AND $34::text = 'asc' THEN t.created_at END ASC,
-  CASE WHEN $3::text = 'created' AND $34::text = 'desc' THEN t.created_at END DESC,
-  CASE WHEN $3::text = 'updated' AND $34::text = 'asc' THEN t.updated_at END ASC,
-  CASE WHEN $3::text = 'updated' AND $34::text = 'desc' THEN t.updated_at END DESC,
+       THEN COALESCE(sb.bucket, 2) * CASE WHEN $36::text = 'asc' THEN 1 ELSE -1 END END ASC,
+  CASE WHEN $3::text = 'created' AND $36::text = 'asc' THEN t.created_at END ASC,
+  CASE WHEN $3::text = 'created' AND $36::text = 'desc' THEN t.created_at END DESC,
+  CASE WHEN $3::text = 'updated' AND $36::text = 'asc' THEN t.updated_at END ASC,
+  CASE WHEN $3::text = 'updated' AND $36::text = 'desc' THEN t.updated_at END DESC,
   t.created_at DESC,
   t.id
-LIMIT $36 OFFSET $35
+LIMIT $38 OFFSET $37
 `
 
 type ListTicketsFilteredParams struct {
@@ -2181,7 +2248,9 @@ type ListTicketsFilteredParams struct {
 	SortKey              string         `json:"sort_key"`
 	Unrestricted         bool           `json:"unrestricted"`
 	ReporterOnly         bool           `json:"reporter_only"`
+	ExcludeReported      bool           `json:"exclude_reported"`
 	ActorID              uuid.UUID      `json:"actor_id"`
+	CopiedTicketIds      []uuid.UUID    `json:"copied_ticket_ids"`
 	ScopeGroupIds        []uuid.UUID    `json:"scope_group_ids"`
 	ScopeCategoryIds     []uuid.UUID    `json:"scope_category_ids"`
 	ScopeTypeIds         []uuid.UUID    `json:"scope_type_ids"`
@@ -2289,6 +2358,14 @@ type ListTicketsFilteredRow struct {
 // main query still applies visibility and every filter itself, so this can
 // only narrow what it returns. Keep the two predicates in step: a store test
 // searches as a scoped member of staff and a requester with a cap of one.
+//
+// exclude_reported and copied_ticket_ids are the picker's `relation` (design 2.8).
+// A requester's arm is their own reported tickets, unless exclude_reported is set
+// (relation=cc), and the tickets they are linked to as a copy recipient, read by
+// the store (ListCopiedTicketIDs) only while CCs are on and the request takes
+// them. Staff and administrators pass exclude_reported false and an empty array,
+// and their arms do not use either. The dashboard passes the same empty array:
+// it counts only the caller's own tickets.
 // Single values are NULL-means-absent and arrays are cardinality(...) = 0, so
 // one prepared statement serves every combination. The store always passes a
 // non-nil array.
@@ -2325,7 +2402,9 @@ func (q *Queries) ListTicketsFiltered(ctx context.Context, arg ListTicketsFilter
 		arg.SortKey,
 		arg.Unrestricted,
 		arg.ReporterOnly,
+		arg.ExcludeReported,
 		arg.ActorID,
+		pq.Array(arg.CopiedTicketIds),
 		pq.Array(arg.ScopeGroupIds),
 		pq.Array(arg.ScopeCategoryIds),
 		pq.Array(arg.ScopeTypeIds),
@@ -2474,27 +2553,30 @@ WITH w AS (
     $4::bool
     OR (
       $5::bool
-      AND t.reporter_user_id = $6::uuid
+      AND (
+        (NOT $6::bool AND t.reporter_user_id = $7::uuid)
+        OR t.id = ANY($8::uuid[])
+      )
     )
     OR (
       NOT $4::bool
       AND NOT $5::bool
       AND (
-        t.reporter_user_id = $6::uuid
-        OR t.assignee_user_id = $6::uuid
-        OR t.assignee_group_id = ANY($7::uuid[])
-        OR t.category_id = ANY($8::uuid[])
-        OR (t.type_id = ANY($9::uuid[])
+        t.reporter_user_id = $7::uuid
+        OR t.assignee_user_id = $7::uuid
+        OR t.assignee_group_id = ANY($9::uuid[])
+        OR t.category_id = ANY($10::uuid[])
+        OR (t.type_id = ANY($11::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($10::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($9::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
   -- visibility: end
-  AND ($11::uuid IS NULL OR t.category_id = $11::uuid)
-  AND (cardinality($12::text[]) = 0 OR t.priority = ANY($12::text[]))
-  AND ($13::uuid IS NULL OR t.assignee_group_id = $13::uuid)
+  AND ($13::uuid IS NULL OR t.category_id = $13::uuid)
+  AND (cardinality($14::text[]) = 0 OR t.priority = ANY($14::text[]))
+  AND ($15::uuid IS NULL OR t.assignee_group_id = $15::uuid)
   AND t.created_at >= w.since_at AND t.created_at < w.until_at
   UNION ALL
   SELECT (COALESCE(t.resolved_at, t.closed_at) AT TIME ZONE $3::text)::date, 0, 1
@@ -2505,27 +2587,30 @@ WITH w AS (
     $4::bool
     OR (
       $5::bool
-      AND t.reporter_user_id = $6::uuid
+      AND (
+        (NOT $6::bool AND t.reporter_user_id = $7::uuid)
+        OR t.id = ANY($8::uuid[])
+      )
     )
     OR (
       NOT $4::bool
       AND NOT $5::bool
       AND (
-        t.reporter_user_id = $6::uuid
-        OR t.assignee_user_id = $6::uuid
-        OR t.assignee_group_id = ANY($7::uuid[])
-        OR t.category_id = ANY($8::uuid[])
-        OR (t.type_id = ANY($9::uuid[])
+        t.reporter_user_id = $7::uuid
+        OR t.assignee_user_id = $7::uuid
+        OR t.assignee_group_id = ANY($9::uuid[])
+        OR t.category_id = ANY($10::uuid[])
+        OR (t.type_id = ANY($11::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($10::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($9::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
   -- visibility: end
-  AND ($11::uuid IS NULL OR t.category_id = $11::uuid)
-  AND (cardinality($12::text[]) = 0 OR t.priority = ANY($12::text[]))
-  AND ($13::uuid IS NULL OR t.assignee_group_id = $13::uuid)
+  AND ($13::uuid IS NULL OR t.category_id = $13::uuid)
+  AND (cardinality($14::text[]) = 0 OR t.priority = ANY($14::text[]))
+  AND ($15::uuid IS NULL OR t.assignee_group_id = $15::uuid)
   AND COALESCE(t.resolved_at, t.closed_at) >= w.since_at AND COALESCE(t.resolved_at, t.closed_at) < w.until_at
 )
 SELECT d::date AS day, COALESCE(sum(e.created), 0)::bigint AS created, COALESCE(sum(e.resolved), 0)::bigint AS resolved
@@ -2540,7 +2625,9 @@ type TicketVolumeByDayParams struct {
 	Tz                   string        `json:"tz"`
 	Unrestricted         bool          `json:"unrestricted"`
 	ReporterOnly         bool          `json:"reporter_only"`
+	ExcludeReported      bool          `json:"exclude_reported"`
 	ActorID              uuid.UUID     `json:"actor_id"`
+	CopiedTicketIds      []uuid.UUID   `json:"copied_ticket_ids"`
 	ScopeGroupIds        []uuid.UUID   `json:"scope_group_ids"`
 	ScopeCategoryIds     []uuid.UUID   `json:"scope_category_ids"`
 	ScopeTypeIds         []uuid.UUID   `json:"scope_type_ids"`
@@ -2573,7 +2660,9 @@ func (q *Queries) TicketVolumeByDay(ctx context.Context, arg TicketVolumeByDayPa
 		arg.Tz,
 		arg.Unrestricted,
 		arg.ReporterOnly,
+		arg.ExcludeReported,
 		arg.ActorID,
+		pq.Array(arg.CopiedTicketIds),
 		pq.Array(arg.ScopeGroupIds),
 		pq.Array(arg.ScopeCategoryIds),
 		pq.Array(arg.ScopeTypeIds),

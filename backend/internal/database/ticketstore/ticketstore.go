@@ -1023,6 +1023,8 @@ func (s *Store) VolumeByDay(ctx context.Context, f ticket.Filter, tz string, now
 		Priorities:           []string{},
 		Unrestricted:         p.Unrestricted,
 		ReporterOnly:         p.ReporterOnly,
+		ExcludeReported:      p.ExcludeReported,
+		CopiedTicketIds:      p.CopiedTicketIds,
 		ActorID:              p.ActorID,
 		ScopeGroupIds:        p.ScopeGroupIds,
 		ScopeCategoryIds:     p.ScopeCategoryIds,
@@ -1048,6 +1050,8 @@ func countParams(p dbgen.ListTicketsFilteredParams) dbgen.CountTicketsFilteredPa
 		SortKey:              p.SortKey,
 		Unrestricted:         p.Unrestricted,
 		ReporterOnly:         p.ReporterOnly,
+		ExcludeReported:      p.ExcludeReported,
+		CopiedTicketIds:      p.CopiedTicketIds,
 		ActorID:              p.ActorID,
 		ScopeGroupIds:        p.ScopeGroupIds,
 		ScopeCategoryIds:     p.ScopeCategoryIds,
@@ -1088,18 +1092,22 @@ func countParams(p dbgen.ListTicketsFilteredParams) dbgen.CountTicketsFilteredPa
 func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time) (dbgen.ListTicketsFilteredParams, error) {
 	sortKey, sortDir := f.ResolvedSort()
 	p := dbgen.ListTicketsFilteredParams{
-		Now:           now,
-		Sla:           string(f.SLA),
-		SortKey:       string(sortKey),
-		SortDir:       string(sortDir),
-		Unrestricted:  f.Visibility == ticket.VisibilityAll,
-		ReporterOnly:  f.Visibility == ticket.VisibilityReporter,
-		ActorID:       f.ActorID,
-		Queue:         queueName(f.Queue),
-		HeldBy:        string(f.HeldBy),
-		ExcludeClosed: f.ExcludeClosed,
-		AwaitingReply: f.AwaitingReply,
-		ReopenedAfter: database.NullTime(f.ReopenedAfter),
+		Now:          now,
+		Sla:          string(f.SLA),
+		SortKey:      string(sortKey),
+		SortDir:      string(sortDir),
+		Unrestricted: f.Visibility == ticket.VisibilityAll,
+		ReporterOnly: f.Visibility == ticket.VisibilityReporter,
+		// The picker's relation (design 2.8). Zero values are today's list: the
+		// caller's own tickets and no copies. Set below from the store's read.
+		ExcludeReported: !f.TakesReported(),
+		CopiedTicketIds: []uuid.UUID{},
+		ActorID:         f.ActorID,
+		Queue:           queueName(f.Queue),
+		HeldBy:          string(f.HeldBy),
+		ExcludeClosed:   f.ExcludeClosed,
+		AwaitingReply:   f.AwaitingReply,
+		ReopenedAfter:   database.NullTime(f.ReopenedAfter),
 		// Arrays are never nil: the SQL guard is cardinality(), and an absent
 		// filter is an empty array, not a NULL one.
 		StatusIds:      f.AllStatusIDs(),
@@ -1173,6 +1181,15 @@ func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time
 	}
 	if r := strings.TrimSpace(f.Requester); r != "" {
 		p.RequesterPattern = sql.NullString{String: "%" + likeEscaper.Replace(r) + "%", Valid: true}
+	}
+	// The copied tickets are read only for a requester whose request takes them
+	// (relation cc or all, with copies on). Everything else binds an empty array.
+	if f.Visibility == ticket.VisibilityReporter && f.TakesCopied() {
+		ids, err := s.q.ListCopiedTicketIDs(ctx, f.ActorID)
+		if err != nil {
+			return p, fmt.Errorf("listing the caller's copied tickets: %w", err)
+		}
+		p.CopiedTicketIds = append(p.CopiedTicketIds, ids...)
 	}
 	return p, nil
 }

@@ -23,8 +23,8 @@ func linkCC(t *testing.T, f *replySearchFixture, tk ticket.Ticket, u user.User) 
 	t.Helper()
 	_, err := f.ts.InsertCC(context.Background(), ticket.CCRecord{
 		ID: uuid.New(), TicketID: tk.ID, Email: u.Email,
-		UserID:   uuid.NullUUID{UUID: u.ID, Valid: true},
-		AddedBy:  "requester", CanReply: true, StaffGrant: false,
+		UserID:  uuid.NullUUID{UUID: u.ID, Valid: true},
+		AddedBy: "requester", CanReply: true, StaffGrant: false,
 		CreatedAt: time.Now().UTC(),
 	})
 	require.NoError(t, err)

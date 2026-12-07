@@ -156,6 +156,37 @@ func (q *Queries) InsertTicketCC(ctx context.Context, arg InsertTicketCCParams) 
 	return result.RowsAffected()
 }
 
+const listCopiedTicketIDs = `-- name: ListCopiedTicketIDs :many
+SELECT ticket_id FROM ticket_ccs WHERE user_id = $1::uuid ORDER BY ticket_id
+`
+
+// The tickets a signed-in account is linked to as a copy recipient: the picker's
+// copied arm (relation=cc, design 2.8). Linked rows only: an email-only row is
+// not the account's, and a deleted or disabled account signs in no more. The
+// visibility rule of the list still applies to each ticket.
+func (q *Queries) ListCopiedTicketIDs(ctx context.Context, dollar_1 uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, listCopiedTicketIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var ticket_id uuid.UUID
+		if err := rows.Scan(&ticket_id); err != nil {
+			return nil, err
+		}
+		items = append(items, ticket_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTicketCCs = `-- name: ListTicketCCs :many
 SELECT id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at
 FROM ticket_ccs

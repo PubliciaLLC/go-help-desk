@@ -71,3 +71,10 @@ WHERE c.ticket_id = $1
   AND u.deleted_at IS NULL
   AND NOT u.disabled
   AND NOT u.service_account;
+
+-- name: ListCopiedTicketIDs :many
+-- The tickets a signed-in account is linked to as a copy recipient: the picker's
+-- copied arm (relation=cc, design 2.8). Linked rows only: an email-only row is
+-- not the account's, and a deleted or disabled account signs in no more. The
+-- visibility rule of the list still applies to each ticket.
+SELECT ticket_id FROM ticket_ccs WHERE user_id = $1::uuid ORDER BY ticket_id;

@@ -1058,6 +1058,11 @@ type Querier interface {
 	ListAuditByEntityActions(ctx context.Context, arg ListAuditByEntityActionsParams) ([]AuditLog, error)
 	ListCannedResponses(ctx context.Context) ([]CannedResponse, error)
 	ListCategories(ctx context.Context, dollar_1 bool) ([]Category, error)
+	// The tickets a signed-in account is linked to as a copy recipient: the picker's
+	// copied arm (relation=cc, design 2.8). Linked rows only: an email-only row is
+	// not the account's, and a deleted or disabled account signs in no more. The
+	// visibility rule of the list still applies to each ticket.
+	ListCopiedTicketIDs(ctx context.Context, dollar_1 uuid.UUID) ([]uuid.UUID, error)
 	// place_count is how many places the field is attached to, counted in this one
 	// query so the admin list does not ask once per field. It counts exactly what
 	// ListAssignmentsForFieldDef returns: an attachment whose category, type or item
@@ -1234,6 +1239,14 @@ type Querier interface {
 	// main query still applies visibility and every filter itself, so this can
 	// only narrow what it returns. Keep the two predicates in step: a store test
 	// searches as a scoped member of staff and a requester with a cap of one.
+	//
+	// exclude_reported and copied_ticket_ids are the picker's `relation` (design 2.8).
+	// A requester's arm is their own reported tickets, unless exclude_reported is set
+	// (relation=cc), and the tickets they are linked to as a copy recipient, read by
+	// the store (ListCopiedTicketIDs) only while CCs are on and the request takes
+	// them. Staff and administrators pass exclude_reported false and an empty array,
+	// and their arms do not use either. The dashboard passes the same empty array:
+	// it counts only the caller's own tickets.
 	// Single values are NULL-means-absent and arrays are cardinality(...) = 0, so
 	// one prepared statement serves every combination. The store always passes a
 	// non-nil array.

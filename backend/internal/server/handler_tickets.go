@@ -214,6 +214,8 @@ func writeFilterError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusForbidden, "forbidden", fe.Msg)
 	case ticket.FilterMissingScope:
 		Error(w, http.StatusForbidden, "insufficient_scope", fe.Msg)
+	case ticket.FilterSessionRequired:
+		Error(w, http.StatusForbidden, "session_required", fe.Msg)
 	default:
 		Error(w, http.StatusBadRequest, "bad_request", fe.Msg)
 	}

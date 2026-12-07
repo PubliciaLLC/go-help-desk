@@ -307,6 +307,14 @@ WHERE gm.user_id = $1;
 -- main query still applies visibility and every filter itself, so this can
 -- only narrow what it returns. Keep the two predicates in step: a store test
 -- searches as a scoped member of staff and a requester with a cap of one.
+--
+-- exclude_reported and copied_ticket_ids are the picker's `relation` (design 2.8).
+-- A requester's arm is their own reported tickets, unless exclude_reported is set
+-- (relation=cc), and the tickets they are linked to as a copy recipient, read by
+-- the store (ListCopiedTicketIDs) only while CCs are on and the request takes
+-- them. Staff and administrators pass exclude_reported false and an empty array,
+-- and their arms do not use either. The dashboard passes the same empty array:
+-- it counts only the caller's own tickets.
 WITH reply_hits AS (
   SELECT DISTINCT m.ticket_id FROM (
     SELECT r.ticket_id
@@ -318,7 +326,13 @@ WITH reply_hits AS (
       AND (sqlc.arg(include_internal)::bool OR NOT r.internal)
       AND (
         sqlc.arg(unrestricted)::bool
-        OR (sqlc.arg(reporter_only)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR (
+          sqlc.arg(reporter_only)::bool
+          AND (
+            (NOT sqlc.arg(exclude_reported)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
+            OR rt.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+          )
+        )
         OR (
           NOT sqlc.arg(unrestricted)::bool
           AND NOT sqlc.arg(reporter_only)::bool
@@ -400,7 +414,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -578,7 +595,13 @@ WITH reply_hits AS (
       AND (sqlc.arg(include_internal)::bool OR NOT r.internal)
       AND (
         sqlc.arg(unrestricted)::bool
-        OR (sqlc.arg(reporter_only)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR (
+          sqlc.arg(reporter_only)::bool
+          AND (
+            (NOT sqlc.arg(exclude_reported)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
+            OR rt.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+          )
+        )
         OR (
           NOT sqlc.arg(unrestricted)::bool
           AND NOT sqlc.arg(reporter_only)::bool
@@ -660,7 +683,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -824,7 +850,10 @@ WITH w AS (
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -855,7 +884,10 @@ WITH w AS (
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -911,7 +943,10 @@ WITH w AS (
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -956,7 +991,10 @@ WITH w AS (
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -1013,7 +1051,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -1056,7 +1097,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -1095,7 +1139,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -1133,7 +1180,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -1169,7 +1219,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
