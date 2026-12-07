@@ -4159,7 +4159,7 @@ The request-tracking cookie is `SameSite=None; Secure` when the base URL is http
 
 ### OIDC (Optional, Off by Default)
 
-- Configured under **Admin → System → Authentication** (`PUT /api/v1/admin/oidc`, refused to machine credentials; `GET` blanks the secret): `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret` (write-only; a blank secret on save keeps the stored one) and `oidc_redirect_url`. `PUT /admin/oidc` takes no redirect URL: the stored value is kept, or `{BASE_URL}/api/v1/auth/oidc/callback` is filled in when there is none, and that is what the identity provider must allow. The provider is found by OIDC discovery from the issuer URL and reloaded without a restart. Enabling it with a blank issuer, client id or secret is refused (`400`).
+- Configured under **Admin → System → Authentication** (`PUT /api/v1/admin/oidc`, and `GET` likewise, refused to machine credentials; `GET` blanks the secret): `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret` (write-only; a blank secret on save keeps the stored one) and `oidc_redirect_url`. `PUT /admin/oidc` takes no redirect URL: the stored value is kept, or `{BASE_URL}/api/v1/auth/oidc/callback` is filled in when there is none, and that is what the identity provider must allow. The provider is found by OIDC discovery from the issuer URL and reloaded without a restart. Enabling it with a blank issuer, client id or secret is refused (`400`).
 - Sign-in is the authorization-code flow with PKCE (S256), a `state` and a nonce, scopes `openid profile email`. `GET /api/v1/auth/oidc/login` redirects to the provider; `GET /api/v1/auth/oidc/callback` finishes it and redirects to `/`. A refused callback redirects to `/login?error=<code>`, as SAML does, so the login page can say why. A missing or mismatched `state` is `invalid_state`, and a missing session is `invalid_session`. The routes answer `503 oidc_not_configured` while no provider is loaded. The login page shows a **Sign in with OIDC** button when `GET /auth/providers` reports it enabled, which means the provider is loaded. `GET /admin/oidc` and `GET /admin/saml` carry two facts: `configured` (the saved settings are complete) and `live` (the provider is loaded now), so "saved, not working" is `configured: true, live: false` (#421).
 - **Only a verified email counts.** An address the provider has not marked `email_verified` is dropped: it cannot be used to adopt an account or provision one. A subject already bound to an account still signs in; a first-time login with no verified email is refused (`email_not_verified`), and one whose address needs quotation marks with `invalid_email` (see Guest Submission).
 - **Require SAML covers OIDC.** With `saml_enabled` on ("Require SAML for staff and users"), only an administrator may sign in through OIDC, as only an administrator may use a password (`user.MaySignInWithoutSAML`, the rule `user.IsLocalAuthAllowed` uses). Anyone else is refused at the callback with `/login?error=saml_required`, no session is set, and nothing is written: a first sign-in is not provisioned and an existing local account is not adopted, because the check runs before `UpsertOIDCUser`. The check asks who the subject is already bound to; an unknown subject can only become a `User` (never an administrator), so it is refused. A disabled administrator is refused as `account_disabled`, as before. With the setting off nothing changes. The check is made at sign-in only: sessions already issued when the setting is turned on are not revoked, which is the same for passwords. The row that gets the session is checked again after the upsert, so an administrator demoted in between does not sign in as staff, and each refusal is logged at info level with the role and a short hash of the subject (never the address). A blank subject is `invalid_id_token`, not `saml_required`.
@@ -6356,7 +6356,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 | `tags` | Tag administration |
 | `canned_responses` | Canned response templates |
 | `sla` | SLA policies |
-| `settings` | Reading instance settings, statuses, and SAML/OIDC configuration. **Read only for keys:** since 1.3.0 no setting, logo, icon or status is machine-writable, so `settings:write` is no longer offered by the catalogue or the pickers, and a new key cannot carry it (`400 invalid_scope`). It still parses, so a stored key keeps working: write has always implied read, so such a key reads settings and writes nothing (owner ruling) |
+| `settings` | Reading instance settings and statuses. The SAML and OIDC configuration is not readable by a key at all: it is a session action, read and written alike (`GET` and `PUT /admin/saml` and `/admin/oidc`). **Read only for keys:** since 1.3.0 no setting, logo, icon or status is machine-writable, so `settings:write` is no longer offered by the catalogue or the pickers, and a new key cannot carry it (`400 invalid_scope`). It still parses, so a stored key keeps working: write has always implied read, so such a key reads settings and writes nothing (owner ruling) |
 | `plugins` | Plugin administration |
 | `webhooks` | Webhook subscriptions |
 | `credentials` | API keys and OAuth clients |
@@ -6454,8 +6454,11 @@ Four more things are off limits to a machine credential, for the same reason:
   administrator session — and it is also the last way a credential could make
   the server fetch a URL of the caller's choosing on the internal network.
   Blocked on both doors: the dedicated config routes and the `saml_*` / `oidc_*`
-  settings keys. Reading the configuration stays available to automation, since
-  the handlers already blank the secrets.
+  settings keys. Reading the configuration is session-only too: `GET /admin/saml`
+  and `GET /admin/oidc` refuse a key holding `settings:read` with `403
+  session_required`. The handlers blank the secrets, but the identity provider's
+  address and metadata are still a map of the sign-in, so the read is no longer
+  automation's to have.
 - **Changing any instance setting** (1.3.0 hardening). `PATCH /admin/settings`
   and the logo and icon uploads carry `DenyMachineCredentials`; a key with
   `settings:read` still reads the dump. Before, the rule was a list of
@@ -7457,7 +7460,7 @@ each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table is `routePolicy` in
 `internal/server/route_policy_test.go`; at the beta it was 189 routes, 117 of them
 machine-reachable; with the rulings below and the routes merged since (the icon
-and branding routes, `PATCH /me/appearance`) it is 210 routes (the eleven of MCP connections included), 107 of them
+and branding routes, `PATCH /me/appearance`) it is 210 routes (the eleven of MCP connections included), 105 of them
 machine-reachable (the `machine` class). A route that fails the walk for having
 no row prints the line to paste, as the router measures it. The counts of
 `always` (21) and `conditional` (3) rows stay pinned in

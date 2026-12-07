@@ -397,11 +397,16 @@ func TestMachineCredential_CannotSetLoginProvidersByAnyRoute(t *testing.T) {
 		}
 	})
 
-	t.Run("reading the configuration is still allowed", func(t *testing.T) {
-		// Monitoring and backup tooling legitimately reads this, and the
-		// handler already blanks the secrets.
+	t.Run("reading the configuration is refused too", func(t *testing.T) {
+		// The configuration is read in a session only, like its writes: a key
+		// holding settings:read used to read it, and that is closed. The
+		// handler blanks the secrets, but the rest (the IdP's address, the
+		// metadata) is the attacker's map of the sign-in.
 		resp := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/oidc", nil)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+		resp = h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/saml", nil)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	})
 }
 

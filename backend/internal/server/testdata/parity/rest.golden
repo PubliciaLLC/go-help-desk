@@ -4764,7 +4764,7 @@ GET /api/v1/admin/oidc	admin_key:none	base	403:insufficient_scope	error,error.co
 GET /api/v1/admin/oidc	admin_key:plugins:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/oidc	admin_key:plugins:write	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/oidc	admin_key:requester_search:read	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/oidc	admin_key:settings:read	base	2xx	client_id,client_secret,configured,enabled,issuer_url,live,redirect_url
+GET /api/v1/admin/oidc	admin_key:settings:read	base	403:session_required	error,error.code,error.message
 GET /api/v1/admin/oidc	admin_key:sla:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/oidc	admin_key:sla:write	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/oidc	admin_key:tags:read	base	403:insufficient_scope	error,error.code,error.message
@@ -5103,7 +5103,7 @@ GET /api/v1/admin/saml	admin_key:none	base	403:insufficient_scope	error,error.co
 GET /api/v1/admin/saml	admin_key:plugins:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/saml	admin_key:plugins:write	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/saml	admin_key:requester_search:read	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/saml	admin_key:settings:read	base	2xx	cert_generated,cert_not_after,cert_pem,configured,live,metadata_url,metadata_xml,sp_acs_url,sp_metadata_url
+GET /api/v1/admin/saml	admin_key:settings:read	base	403:session_required	error,error.code,error.message
 GET /api/v1/admin/saml	admin_key:sla:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/saml	admin_key:sla:write	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/saml	admin_key:tags:read	base	403:insufficient_scope	error,error.code,error.message

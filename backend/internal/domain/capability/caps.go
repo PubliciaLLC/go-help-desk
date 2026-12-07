@@ -89,6 +89,7 @@ const (
 
 	AdminSettingsRead       Cap = "admin.settings.read"
 	AdminSettingsWrite      Cap = "admin.settings.write"
+	AdminSSORead            Cap = "admin.sso.read"
 	AdminSSOWrite           Cap = "admin.sso.write"
 	AdminWebhooksRead       Cap = "admin.webhooks.read"
 	AdminWebhooksCreate     Cap = "admin.webhooks.create"
