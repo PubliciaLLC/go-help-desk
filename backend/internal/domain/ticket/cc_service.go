@@ -250,24 +250,14 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 	staff := actor.staffSide()
 	var (
 		out  []CCAddOutcome
-		days []ccDayUnit // taken by the current attempt
+		days = &copyDays{s: s}
 	)
-	// refundDays gives back the day units of an attempt that did not commit.
-	refundDays := func() error {
-		for _, d := range days {
-			if err := refundCCUnit(ctx, s.cc.Daily, d.key, d.taken); err != nil {
-				return err
-			}
-		}
-		days = nil
-		return nil
-	}
 	err := s.atomic.InTx(ctx, func(st Store, au audit.Store, _ *notification.Changes) error {
 		// An earlier attempt that the transaction retried did not commit.
-		if err := refundDays(); err != nil {
+		if err := days.refund(ctx); err != nil {
 			return err
 		}
-		out = out[:0]
+		out = nil
 		t, err := st.GetByIDForUpdate(ctx, ticketID)
 		if err != nil {
 			return fmt.Errorf("reading the ticket: %w", err)
@@ -278,84 +268,147 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 		if s.IsClosed(t) {
 			return ErrClosed
 		}
-		addrs := make([]string, 0, len(emails))
-		for _, raw := range emails {
-			email, err := normaliseCCAddress(raw)
-			if err != nil {
-				return ErrCCInvalidAddress
-			}
-			addrs = append(addrs, email)
-		}
-		rows, err := st.ListCCs(ctx, ticketID)
+		plans, err := s.planCopies(ctx, st, t, emails, canReply, actor, staff, days)
 		if err != nil {
-			return fmt.Errorf("listing copies: %w", err)
+			return err
 		}
-		lim := s.ccLimits(ctx)
-		var plans []ccPlan
-		for _, email := range addrs {
-			p, err := s.planCopy(ctx, st, t, email, rows, canReply, actor, staff, lim)
-			if err != nil {
-				return err
-			}
-			plans = append(plans, p)
-			if p.isNew {
-				rows = append(rows, p.row)
-			}
-		}
-		if lim.MaxPerTicket > 0 {
-			n, err := st.CountCCs(ctx, ticketID)
-			if err != nil {
-				return fmt.Errorf("counting copies: %w", err)
-			}
-			newRows := 0
-			for _, p := range plans {
-				if p.isNew {
-					newRows++
-				}
-			}
-			if n+newRows > lim.MaxPerTicket {
-				return ErrCCLimit
-			}
-		}
-		// The whole-add checks have passed: now the addresses' days are taken, and
-		// only this transaction's commit keeps them.
-		for _, p := range plans {
-			if !p.day {
-				continue
-			}
-			key := "cc-target:" + addressDigest(p.row.Email)
-			taken, err := takeCCUnit(ctx, s.cc.Daily, key, lim.NewPerAddressPerDay)
-			if err != nil {
-				return err
-			}
-			if !taken.Allowed {
-				// Neutral, not a 429: a 429 would say others copy this address. The
-				// refused unit is not spent.
-				if err := refundCCUnit(ctx, s.cc.Daily, key, taken); err != nil {
-					return err
-				}
-				return ErrCCAddressUnavailable
-			}
-			days = append(days, ccDayUnit{key: key, taken: taken})
-		}
-		for _, p := range plans {
-			changed, err := s.writeCopy(ctx, st, au, t, p, actor, staff)
-			if err != nil {
-				return err
-			}
-			id := p.row.ID
-			if !p.isNew {
-				id = p.prev.ID
-			}
-			out = append(out, CCAddOutcome{ID: id, Changed: changed})
-		}
-		return nil
+		out, err = s.writeCopies(ctx, st, au, t, plans, actor, staff)
+		return err
 	})
 	if err != nil {
-		if rerr := refundDays(); rerr != nil {
+		if rerr := days.refund(ctx); rerr != nil {
 			return nil, errors.Join(fmt.Errorf("adding copies: %w", err), rerr)
 		}
 		return nil, fmt.Errorf("adding copies: %w", err)
+	}
+	return out, nil
+}
+
+// CCFieldError says which address of a copy request refused it. Index is the
+// address's place in the request's list: the field "cc[n]" on a create, and the
+// position in emails on an add. It unwraps to the refusal, so errors.Is still
+// names the reason.
+type CCFieldError struct {
+	Index int
+	Err   error
+}
+
+func (e *CCFieldError) Error() string { return e.Err.Error() }
+func (e *CCFieldError) Unwrap() error { return e.Err }
+
+// ccFieldErr names the address at index i when err is one of its refusals. A
+// budget or a database error is returned as it is: it is not the address's fault.
+func ccFieldErr(i int, err error) error {
+	for _, refusal := range []error{ErrCCInvalidAddress, ErrCCIsRequester, ErrCCAddressUnavailable, ErrCCNeedsAccount} {
+		if errors.Is(err, refusal) {
+			return &CCFieldError{Index: i, Err: err}
+		}
+	}
+	return err
+}
+
+// copyDays holds the day units one attempt has taken, one per new requester-side
+// copy. They are given back unless the attempt commits, so a create or an add that
+// does not commit never uses up an address's day for anyone else.
+type copyDays struct {
+	s     *Service
+	units []ccDayUnit
+}
+
+// refund gives back every unit taken so far, and forgets them.
+func (d *copyDays) refund(ctx context.Context) error {
+	for _, u := range d.units {
+		if err := refundCCUnit(ctx, d.s.cc.Daily, u.key, u.taken); err != nil {
+			return err
+		}
+	}
+	d.units = nil
+	return nil
+}
+
+// planCopies decides every address of one request, in order, and takes the day
+// units of its new requester-side copies into days. The syntax of every address
+// is checked before any is looked up or charged, so a malformed address refuses
+// the request with nothing spent. Nothing is written: writeCopies does that once
+// the whole request has passed.
+func (s *Service) planCopies(ctx context.Context, st Store, t Ticket, emails []string, canReply bool,
+	actor Actor, staff bool, days *copyDays) ([]ccPlan, error) {
+	addrs := make([]string, 0, len(emails))
+	for i, raw := range emails {
+		email, err := normaliseCCAddress(raw)
+		if err != nil {
+			return nil, &CCFieldError{Index: i, Err: ErrCCInvalidAddress}
+		}
+		addrs = append(addrs, email)
+	}
+	rows, err := st.ListCCs(ctx, t.ID)
+	if err != nil {
+		return nil, fmt.Errorf("listing copies: %w", err)
+	}
+	lim := s.ccLimits(ctx)
+	plans := make([]ccPlan, 0, len(addrs))
+	for i, email := range addrs {
+		p, err := s.planCopy(ctx, st, t, email, rows, canReply, actor, staff, lim)
+		if err != nil {
+			return nil, ccFieldErr(i, err)
+		}
+		plans = append(plans, p)
+		if p.isNew {
+			rows = append(rows, p.row)
+		}
+	}
+	if lim.MaxPerTicket > 0 {
+		n, err := st.CountCCs(ctx, t.ID)
+		if err != nil {
+			return nil, fmt.Errorf("counting copies: %w", err)
+		}
+		newRows := 0
+		for _, p := range plans {
+			if p.isNew {
+				newRows++
+			}
+		}
+		if n+newRows > lim.MaxPerTicket {
+			return nil, ErrCCLimit
+		}
+	}
+	// The whole request has passed its checks: now the addresses' days are taken.
+	for i, p := range plans {
+		if !p.day {
+			continue
+		}
+		key := "cc-target:" + addressDigest(p.row.Email)
+		taken, err := takeCCUnit(ctx, s.cc.Daily, key, lim.NewPerAddressPerDay)
+		if err != nil {
+			return nil, err
+		}
+		if !taken.Allowed {
+			// Neutral, not a 429: a 429 would say others copy this address. The
+			// refused unit is not spent.
+			if err := refundCCUnit(ctx, s.cc.Daily, key, taken); err != nil {
+				return nil, err
+			}
+			return nil, &CCFieldError{Index: i, Err: ErrCCAddressUnavailable}
+		}
+		days.units = append(days.units, ccDayUnit{key: key, taken: taken})
+	}
+	return plans, nil
+}
+
+// writeCopies writes the planned addresses in order, and returns what each did.
+func (s *Service) writeCopies(ctx context.Context, st Store, au audit.Store, t Ticket, plans []ccPlan,
+	actor Actor, staff bool) ([]CCAddOutcome, error) {
+	out := make([]CCAddOutcome, 0, len(plans))
+	for _, p := range plans {
+		changed, err := s.writeCopy(ctx, st, au, t, p, actor, staff)
+		if err != nil {
+			return nil, err
+		}
+		id := p.row.ID
+		if !p.isNew {
+			id = p.prev.ID
+		}
+		out = append(out, CCAddOutcome{ID: id, Changed: changed})
 	}
 	return out, nil
 }
@@ -456,18 +509,20 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string
 		p.row.AddedBy = string(AddedByRequester)
 		p.row.CanReply = true
 	}
-	if p.row.UserID.Valid && holder != nil {
-		p.outside, err = s.outsideScope(ctx, t, holder)
-		if err != nil {
-			return ccPlan{}, err
-		}
-	}
 	return p, nil
 }
 
 // writeCopy writes one planned address and audits what it changed. It returns
-// whether anything was written.
+// whether anything was written. The scope a new linked copy is audited with is
+// read here, not while planning: a create plans before its ticket exists.
 func (s *Service) writeCopy(ctx context.Context, st Store, au audit.Store, t Ticket, p ccPlan, actor Actor, staff bool) (bool, error) {
+	if p.isNew && p.row.UserID.Valid && p.holder != nil {
+		outside, err := s.outsideScope(ctx, t, p.holder)
+		if err != nil {
+			return false, err
+		}
+		p.outside = outside
+	}
 	if !staff {
 		if !p.isNew {
 			return false, nil

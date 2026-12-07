@@ -297,8 +297,20 @@ type CreateInput struct {
 	// Requester says the filer is a requester, who is held to the classification
 	// their form offers: an active category, and a type of it that is active.
 	// Only meaningful with Door; staff are held to the archived check every
-	// create makes, in the service's words.
+	// create makes, in the service's words. It also says which side CCs are added
+	// on: a requester's copies are the requester side's, a staff member's are staff's.
 	Requester bool
+
+	// CCs are the addresses copied on the new ticket (1.3.0, design §2.5). They are
+	// added in the create's transaction, all or nothing: one refused address
+	// refuses the create, with a CCFieldError naming it. The filer must be a
+	// signed-in person, since a guest or a script has no one to charge the copy
+	// budgets to.
+	CCs []string
+	// CCCanReply is staff's "Can reply" box for the addresses in CCs (T1). An
+	// account's copy can always reply, and a requester's copies always can, so the
+	// box matters only for a guest copied by staff.
+	CCCanReply bool
 
 	// TrackingPrefix is the instance's configured tracking-number prefix.
 	// Empty falls back to DefaultTrackingPrefix, so a caller that does not
@@ -822,6 +834,10 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 	if in.ReporterUserID == nil && (in.GuestEmail == nil || *in.GuestEmail == "") {
 		return Ticket{}, fmt.Errorf("reporter user or guest email is required: %w", ErrValidation)
 	}
+	if len(in.CCs) > 0 && actor.UserID == nil {
+		// A guest or a script has no account to charge the copy budgets to.
+		return Ticket{}, ErrForbidden
+	}
 	// A guest address is a stored recipient, so it goes through the same gate
 	// as an account's address. Nothing checked it before: any string was
 	// accepted, written to the row, and handed to the mailer — including one
@@ -903,9 +919,22 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		UpdatedAt:         now,
 	}
 
+	// The copies are the filer's, on the side the filer is. Their actor carries
+	// the role that side reads (a requester's copies are requester adds).
+	ccStaff := !in.Requester
+	ccActor := Actor{UserID: actor.UserID, Role: user.RoleUser}
+	if ccStaff {
+		ccActor.Role = user.RoleStaff
+	}
+	ccDays := &copyDays{s: s}
+
 	// The ticket, its opening status-history row and its audit entry commit
 	// together or not at all.
 	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
+		// An earlier attempt that the transaction retried did not commit.
+		if err := ccDays.refund(ctx); err != nil {
+			return err
+		}
 		// A requester's follow-up is decided again on the locked original: it
 		// is still Closed, and no follow-up appeared since the check before the
 		// tracking number was taken (two clicks, two requests).
@@ -920,6 +949,17 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 			if err := s.refuseSecondFollowUp(ctx, st, followUpOf.ID); err != nil {
 				return err
 			}
+		}
+		// The copies are decided before the number is drawn, so a refused copy
+		// costs no tracking number. Their day units are taken with the plan and
+		// given back if this attempt does not commit.
+		var plans []ccPlan
+		if len(in.CCs) > 0 {
+			ps, err := s.planCopies(ctx, st, t, in.CCs, in.CCCanReply, ccActor, ccStaff, ccDays)
+			if err != nil {
+				return err
+			}
+			plans = ps
 		}
 		// The number is drawn here, after the locked check, so a request that
 		// loses a race for a requester's one follow-up never takes one (#625),
@@ -971,6 +1011,12 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		}
 		if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, "created", nil, after)); err != nil {
 			return fmt.Errorf("auditing ticket creation: %w", err)
+		}
+		// The copies commit with the ticket: one transaction, one change.
+		if len(plans) > 0 {
+			if _, err := s.writeCopies(ctx, st, au, t, plans, ccActor, ccStaff); err != nil {
+				return err
+			}
 		}
 		// Routing is the system's act, as it was when it was a second write:
 		// its own audit entry, with no person behind it.
@@ -1060,6 +1106,9 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		}
 		return nil
 	}); err != nil {
+		if rerr := ccDays.refund(ctx); rerr != nil {
+			return Ticket{}, errors.Join(err, rerr)
+		}
 		return Ticket{}, err
 	}
 
