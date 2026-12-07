@@ -1,0 +1,103 @@
+---
+title: "ADR-0019: Every setting key is one row that says who may write it and what the dump shows"
+type: adr
+area: decisions
+owner_area: security
+status: draft
+verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+reviewed_by: ""
+code_sources:
+  - backend/internal/domain/admin/settings.go
+  - backend/internal/server/handler_admin_settings.go
+design_sections:
+  - "Settings: one table (C-04, DE-9, C-20)"
+migrations: []
+openapi_tags: []
+aliases: [ADR-0019, settings one table]
+---
+# ADR-0019: Every setting key is one row that says who may write it and what the dump shows
+
+- **Decision status:** Proposed
+- **Date:** 2026-11-28 (the table first appears in source in commit 0eae6ddd, "feat(settings): one settings table; no setting is machine-writable; step-up keys; allow-list dump; security warnings (C-04, DE-9, C-20)"; the date the decision was taken is not recorded)
+- **Decided by:** not recorded. The specification cites review items C-04, DE-9 and C-20 for the decision. It does not name a decider.
+
+## Context
+
+Before 1.3.0, only the keys that decided who could sign in were refused to a machine credential. Other keys could still change the sign-in page's name, the ticket numbering, who may reopen a ticket and what mail staff must receive. The 1.3.0 review ruled that none of these was ordinary configuration. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
+
+## Decision
+
+`settingPolicy` holds one row for each setting key. A row holds two decisions. (A third field, `SessionRead`, came later; see Since then.) (src: backend/internal/domain/admin/settings.go#SettingPolicy)
+
+- **Writer.** Who may change the key through `PATCH /admin/settings`. There are three values: `session` (a signed-in session), `step-up` (a session that proved itself in the last 15 minutes) and `server` (nobody; the server writes it). (src: backend/internal/domain/admin/settings.go#Writer)
+- **Dump.** What `GET /admin/settings` shows. There are three values: `shown` (the value), `flag` (a write-only secret, reported only as `<key>_set`) and `hidden`. (src: backend/internal/domain/admin/settings.go#Dump)
+
+The table holds 73 keys. Counted in the map at the pinned commit: 27 are step-up (25 plain, 2 secret), 3 are server-written, and 43 are session (38 plain, 5 secret). The 27 step-up keys are not listed here; they are the rows whose writer is `step-up`. No key is writable by a machine credential. The code comment says the review found nine keys that decided who may reopen, what mail staff receive, what the sign-in page says and how tickets are numbered, and that none of them was ordinary configuration. The specification says "the eleven keys a key could change until now" and lists eleven. The code comment and the specification disagree on the count.
+
+> [!question] The code comment in `settingPolicy` says nine keys, and the specification's "Settings: one table (C-04, DE-9, C-20)" section says eleven. This note quotes the code comment and does not decide which count is right. The owner should confirm. (src: backend/internal/domain/admin/settings.go#settingPolicy) (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
+
+How a `PATCH` is handled:
+
+1. The route class is `session`, so a machine credential is refused by the route. (src: backend/internal/server/route_policy_test.go#routePolicy)
+2. The handler refuses a machine credential with `403 session_required` before it reads the body, as its own check. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
+3. The body is decoded into a map, so the decoder's `unknown_field` answer never applies. A key the server keeps, or a key ending in `_set`, is refused with `400 readonly_setting`, naming the key. This check runs before the unknown-key check, so a body holding one such key and one unknown key is answered `readonly_setting`. (src: backend/internal/domain/admin/settings.go#IsServerKeptKey) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
+4. Any key that is not a row is refused by name with `400 unknown_setting`. The whole body is refused, nothing is written. (src: backend/internal/domain/admin/settings.go#IsKnownKey)
+5. If the body names a step-up key, the request needs a recent proof of identity. Otherwise it is refused. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
+
+`GET /admin/settings/policy` returns the step-up keys and the server-kept keys from the same table, so a page can show which keys need a fresh proof. (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSettingsPolicy) The dump is an allow-list: a stored row with no table entry is left out of it, not echoed. (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
+
+`audit_retention_days` is step-up because it is "the one setting that destroys evidence". (src: backend/internal/domain/admin/settings.go#settingPolicy)
+
+**Since then.** Two later changes touch the table without adding a row.
+
+- **Session-only reads (#730).** `SettingPolicy` has a `SessionRead` field. The ten SSO rows (the SAML and OIDC keys, five each, two of them secret) carry it. The dump does not show them to a machine credential, and it leaves out their `<key>_set` flags too. The dedicated routes `GET /admin/saml` and `GET /admin/oidc` refuse a machine credential with `403 session_required`, as their writes always did. A session still sees the rows. The rule is that the SSO configuration is a map of the sign-in, so a key may not read it, and the handler is not the only layer that says so. (src: backend/internal/domain/admin/settings.go#SettingPolicy) (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSettings) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed)
+- **Secrets sealed at rest (#729).** A row whose `Dump` is `flag` is stored sealed under `SESSION_SECRET`. `IsSecretKey` reports that, and the store seals and opens the value. The dump still shows only the presence flag. The write-only rule did not change. (src: backend/internal/domain/admin/settings.go#IsSecretKey) (src: backend/internal/database/adminstore/adminstore.go#Store.seal) (see [[adr-0031-secrets-sealed-under-session-secret]])
+
+The counts above are unchanged at HEAD: 73 keys, 27 step-up (25 plain, 2 secret), 3 server-written and 43 session (38 plain, 5 secret).
+
+## Consequences
+
+- A new setting needs one line in the table, with both a writer and a dump. A `Key` constant without a row fails a test.
+- DESIGN lists four planned `ticket_cc_*` keys for a later feature. They are not rows at this commit, and a row is added with the feature. Nobody should add them as missing rows before then. (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
+- A setting that a machine credential needs to change is not possible under this decision. A machine credential can read the settings it has the scope for, through `GET /admin/settings`, except the SSO rows described under Since then. (src: backend/internal/server/route_policy_test.go#routePolicy)
+- A `PATCH` that touches a step-up key asks for a fresh proof, even from a signed-in session.
+
+## Alternatives rejected
+
+- **Refusing only the keys that decide sign-in, as before 1.3.0.** The review found the other keys were not ordinary configuration. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
+- **A second "auth-critical keys" list beside the table.** The table holds both decisions, so a second list is a second place to get them wrong. (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
+- **A machine writer for some keys.** The code comment says a fourth writer would be added the day one key needs it. No machine writer exists now. (src: backend/internal/domain/admin/settings.go#settingPolicy)
+
+## Code that enforces it
+
+- The rows and the two decisions each one holds: (src: backend/internal/domain/admin/settings.go#settingPolicy), (src: backend/internal/domain/admin/settings.go#SettingPolicy).
+- The unknown-key and server-kept-key checks: (src: backend/internal/domain/admin/settings.go#IsKnownKey), (src: backend/internal/domain/admin/settings.go#IsServerKeptKey).
+- The `PATCH` handler, which refuses machines and asks for a fresh proof for step-up keys: (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings).
+- The route class that refuses machine credentials: (src: backend/internal/server/route_policy_test.go#routePolicy).
+
+## Tests that pin it
+
+- `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow`: every `Key` constant has a row.
+- `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_SecretLookingKeysAreFlaggedOrExempt`: a key whose name looks like a secret is a write-only flag, or is on the short exempt list.
+- `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_AuthKeysAreStepUp`: the keys that decide sign-in need a fresh proof to change.
+- `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_TheDecisions`: the three lists of decisions are pinned by name, so a key that moves between them shows in a test.
+
+## Do not "fix"
+
+Do not add a machine writer for a setting to make an integration easier. Do not move a step-up key to `session` to make a test pass. Do not show a secret key in the dump, and do not echo a key that has no row. Do not write a second list of keys that need a fresh proof.
+
+## What would reverse it
+
+A decision to let a machine credential write some settings would reverse it. That adds a fourth writer, as the code comment anticipates, and needs a new ADR that supersedes this one.
+
+## Sources
+
+- (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
+- (src: backend/internal/domain/admin/settings.go#settingPolicy)
+- (src: backend/internal/domain/admin/settings.go#SettingPolicy)
+- (src: backend/internal/domain/admin/settings.go#IsKnownKey)
+- (src: backend/internal/domain/admin/settings.go#IsServerKeptKey)
+- (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSettingsPolicy)
+- (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
+- (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow)
+- (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_TheDecisions)
