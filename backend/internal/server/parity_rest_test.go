@@ -1103,6 +1103,17 @@ func TestParityBodyFault(t *testing.T) {
 		{"the demoted administrator is in no group", "demoted_admin_key", "GET /api/v1/tickets/{id}", "scope_on", "404:not_found", false},
 		{"anon on a guest route is no guest", "anon", "POST /api/v1/guest/replies", "guests_on", "404:not_found", false},
 		{"a guest on a guest route is one", "guest", "POST /api/v1/guest/replies", "guests_on", "404:not_found", true},
+
+		// A copy is judged in the CC column on its ticket's keys (PersonaFor), as the guard judges it.
+		{"a copy follows up: the CC column refuses", "cc", "POST /api/v1/tickets/{id}/follow-up", "cc_on", "404:not_found", false},
+		{"a copy's reply to a Closed ticket is the requester's refusal", "cc", "POST /api/v1/tickets/{id}/replies#closed", "cc_on", "409:ticket_closed", false},
+		{"staff copied out of scope is the CC column", "staff@cc", "POST /api/v1/tickets/{id}/replies#expired", "cc_scope_on", "409:reopen_window_closed", false},
+		{"and staff where it is not a copy", "staff@cc", "POST /api/v1/tickets/{id}/replies#expired", "base", "409:reopen_window_closed", true},
+		{"a read-only copy's link is refused the upload", "cc_link_ro", "POST /api/v1/guest/attachments", "cc_on", "404:not_found", false},
+		{"a copy's link is dead while copies are off", "cc_link", "POST /api/v1/guest/attachments", "guests_attach", "404:not_found", false},
+		// WP-21 owns this row through the ledger, never through a declaration: a declaration
+		// would outlive WP-21 and hide a tier-1 copy that cannot upload.
+		{"a reply-tier copy's link refused the upload is no declared answer", "cc_link", "POST /api/v1/guest/attachments", "cc_on", "404:not_found", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
