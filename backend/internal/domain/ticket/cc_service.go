@@ -472,11 +472,11 @@ func (s *Service) planCopies(ctx context.Context, st Store, t Ticket, emails []s
 // guestDayUnits are the guest side's day units for one new copy: the whole
 // guest side's, and the client's share of it.
 func guestDayUnits(budget *ratelimit.Limiter, actor Actor, lim CCLimits) []ccUnit {
-	units := []ccUnit{{budget, "all", lim.GuestAddsPerDay}}
-	if actor.ClientKey != "" {
-		units = append(units, ccUnit{budget, "client:" + actor.ClientKey, guestClientShare(lim.GuestAddsPerDay)})
+	return []ccUnit{
+		{budget, "all", lim.GuestAddsPerDay},
+		// A key-less guest actor shares the one "client:" share (fails closed).
+		{budget, "client:" + actor.ClientKey, guestClientShare(lim.GuestAddsPerDay)},
 	}
-	return units
 }
 
 // guestClientShare is one client's part of the guest side's day: a quarter of
@@ -521,9 +521,10 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string
 	if staff {
 		units = []ccUnit{{s.cc.Staff, actor.budgetKey(t), CCStaffAddsPerHour}}
 	}
-	if actor.isGuest() && actor.ClientKey != "" {
+	if actor.isGuest() {
 		// A guest is also counted under the client address, since the guest
-		// address is free to mint (WP-11b addendum 2).
+		// address is free to mint (WP-11b addendum 2). A guest with no client key
+		// shares the one "ip:" bucket: it fails closed, never unlimited (addendum 5(b)).
 		units = append(units, ccUnit{s.cc.Hourly, "ip:" + actor.ClientKey, lim.AddsPerHour})
 	}
 	if _, err := takeCCUnits(ctx, units); err != nil {

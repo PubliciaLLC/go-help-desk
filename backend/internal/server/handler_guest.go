@@ -998,7 +998,9 @@ func (s *Server) handleGuestAddCC(w http.ResponseWriter, r *http.Request) {
 // DELETE /api/v1/guest/ccs/{ccId}
 //
 // The guest's own link removes the rows it added. A copy's link removes its own
-// row. Any other row, and a row of another ticket, is the generic 404.
+// row. A row of another ticket, or a row the link may not reach, is the generic
+// 404. A row of this ticket the link may not remove (one staff added) is a 403:
+// the guest already sees it in the list, so the refusal says nothing new.
 func (s *Server) handleGuestRemoveCC(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	t, ok := s.guestTicketFromRequest(r)
