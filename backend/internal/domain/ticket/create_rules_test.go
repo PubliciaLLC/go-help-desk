@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
@@ -321,6 +322,36 @@ func TestCreatedTicket_MarshalJSON(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.want, string(got))
 			require.True(t, json.Valid(got))
+		})
+	}
+}
+
+// Copies on a create (design §2.5, T1): cc_can_reply is staff's "Can reply" box.
+// A requester who sends it is refused with 400 whatever value it carries, and
+// the requester's copies always reply.
+func TestCreate_RequesterCCCanReplyIs400(t *testing.T) {
+	cases := []struct {
+		name string
+		box  bool
+	}{
+		{"ticked", true},
+		{"unticked", false},
+	}
+	all := catalogue.Levels{Types: true, Items: true}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			box := tc.box
+			req := ticket.CreateRequest{Subject: "Printer", CategoryID: uuid.New(),
+				CCs: []string{"copy@external.example"}, CCCanReply: &box}
+
+			_, err := ticket.ShapeCreate(shapeViewer(viewer.Requester, catalogue.Levels{Types: true}, false, viewer.ViaWeb), req)
+			require.ErrorIs(t, err, ticket.ErrValidation)
+
+			out, err := ticket.ShapeCreate(shapeViewer(viewer.Staff, all, false, viewer.ViaWeb), req)
+			require.NoError(t, err)
+			require.NotNil(t, out.Request.CCCanReply)
+			assert.Equal(t, tc.box, *out.Request.CCCanReply)
+			assert.Equal(t, req.CCs, out.Request.CCs)
 		})
 	}
 }
