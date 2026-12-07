@@ -84,6 +84,8 @@ var Exceptions = concat(
 			Why:  "with users_show_items off an item is not applied and the answer reports it under warnings (reason not_offered), where the gated cell would refuse"},
 		{Route: "POST /api/v1/tickets/{id}/replies#silent", Cap: TicketReplySilent, Persona: Requester, Answer: "2xx",
 			Why: "a requester's notify_customer false is not honoured: the reply is stored with notify_customer true and the answer carries warnings (field notify_customer, reason not_offered)"},
+		{Route: "POST /api/v1/tickets/{id}/replies#silent", Cap: TicketReplySilent, Persona: CC, Answer: "2xx",
+			Why: "a copy's notify_customer false is not honoured, as a requester's is: the reply is stored with notify_customer true and the answer carries warnings (not_offered)"},
 		{Route: "POST /api/v1/guest/tickets#priority", Cap: TicketCreatePriority, Persona: Guest, Answer: "2xx",
 			When: Condition{Gates: []GateState{{"guest_submission_enabled", true}}},
 			Why:  "the guest form's priority is accepted and ignored (D7): the ticket is filed without it"},
@@ -155,11 +157,24 @@ var Exceptions = concat(
 	each404("GET /api/v1/guest/ccs", TicketCCsRead, "ticket_cc_enabled"),
 	each404("POST /api/v1/guest/ccs", TicketCCsAdd, "ticket_cc_enabled"),
 	each404("DELETE /api/v1/guest/ccs/{ccId}", TicketCCsRemove, "ticket_cc_enabled"),
+	each404("DELETE /api/v1/guest/ccs/{ccId}#other", TicketCCsRemove, "guest_submission_enabled"),
+	each404("DELETE /api/v1/guest/ccs/{ccId}#other", TicketCCsRemove, "ticket_cc_enabled"),
 	[]Exception{
 		// A copy's own link is refused every other row, and the add (the generic 404).
 		{Route: "POST /api/v1/guest/ccs", Cap: TicketCCsAdd, Persona: Guest, Answer: "404:not_found",
 			When: Condition{State: "the link is a copy's"},
 			Why:  "a copy's own link never adds: the guest's generic 404, as for the guest's follow-up"},
+		// A copy's link is dead while copy recipients are off: every guest route it reaches
+		// answers the generic 404 then (TestCCLink_DiesWhenTicketCCIsOff), where the guest's
+		// own link reads its ticket in guest submission.
+		{Route: "GET /api/v1/guest/ticket", Cap: TicketRead, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
+			Why:  "a copy's link reads nothing while copy recipients are off: the switch ends every CC link (ccLinkMayReach)"},
+		// A copy's own link never follows up: the follow-up is the guest's, and the copy's
+		// answer is the generic 404 (handleGuestFollowUp).
+		{Route: "POST /api/v1/guest/follow-up", Cap: TicketFollowUp, Persona: Guest, Answer: "404:not_found",
+			When: Condition{State: "the link is a copy's"},
+			Why:  "a copy's link does not follow up: the guest's generic 404, as for a guest's second follow-up"},
 		{Route: "DELETE /api/v1/guest/ccs/{ccId}#other", Cap: TicketCCsRemove, Persona: Guest, Answer: "404:not_found",
 			When: Condition{State: "the link is a copy's"},
 			Why:  "a copy's own link removes only its own row; another row is the generic 404, the same as no row"},
@@ -171,10 +186,14 @@ var Exceptions = concat(
 			Why: "the Can reply box is an input refusal, not a permission: a requester who sends it is answered 400 bad_request, as for #phone"},
 		{Route: "POST /api/v1/tickets/{id}/ccs#can_reply", Cap: TicketCCsGrantReply, Persona: CC, Answer: "400:bad_request",
 			Why: "the Can reply box is an input refusal for a copy too: 400 bad_request, as for a requester"},
+		// Answered only while copy recipients are on: with the switch off the create is refused
+		// first (refuseCCsOff), so the input refusal is not what a caller sees there.
 		{Route: "POST /api/v1/tickets#cc_can_reply", Cap: TicketCCsGrantReply, Persona: Requester, Answer: "400:bad_request",
-			Why: "a requester who sends cc_can_reply is refused 400 bad_request, whatever the value"},
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}}},
+			Why:  "a requester who sends cc_can_reply is refused 400 bad_request, whatever the value"},
 		{Route: "POST /api/v1/tickets#cc_can_reply", Cap: TicketCCsGrantReply, Persona: CC, Answer: "400:bad_request",
-			Why: "a copy who sends cc_can_reply is refused 400 bad_request"},
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}}},
+			Why:  "a copy who sends cc_can_reply is refused 400 bad_request"},
 	},
 
 	// ---- The consent page's routes answer 404 unavailable, with their own code, for
