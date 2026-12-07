@@ -196,9 +196,11 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 // stops. userID is uuid.Nil for an address with no account, which is logged
 // and never audited.
 //
-// The log names the account by id and the limiter key by its hash, never the
-// typed address or password. The response is the caller's and is not changed
-// here: whatever the budget says, the client sees what it always saw.
+// The log names the account by id when the address matched one, and the client
+// address; it never carries the limiter key (a hash of the typed address, which
+// is dictionary-attackable), the typed address, or the password. The response
+// is the caller's and is not changed here: whatever the budget says, the client
+// sees what it always saw.
 func (s *Server) countFailedSignIn(w http.ResponseWriter, r *http.Request, key string, userID uuid.UUID) bool {
 	ctx := r.Context()
 	tk, err := s.loginLimiter.Take(ctx, key)
@@ -206,7 +208,7 @@ func (s *Server) countFailedSignIn(w http.ResponseWriter, r *http.Request, key s
 		handleError(w, err)
 		return false
 	}
-	attrs := []any{"key", key, "client_addr", authmw.ClientAddr(r)}
+	attrs := []any{"client_addr", authmw.ClientAddr(r)}
 	if userID != uuid.Nil {
 		attrs = append(attrs, "user_id", userID)
 	}

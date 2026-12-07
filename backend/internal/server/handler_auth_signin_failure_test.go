@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -183,4 +184,48 @@ func TestLoginThrottle_NonexistentAddressIsNeverAudited(t *testing.T) {
 	page, err := h.auditStore.Search(context.Background(), audit.Filter{Action: "login_throttled"}, 50, 0)
 	require.NoError(t, err)
 	require.Empty(t, page.Entries)
+}
+
+// The failed-sign-in log carries no value derived from the typed address: not
+// the limiter key (an unsalted hash of the address, dictionary-attackable), not
+// the address itself in any casing or padding. A known account is named by its
+// id; an unknown one is named by nothing but the reason and the client address.
+func TestLocalSignInFailure_LogCarriesNoValueDerivedFromTheTypedAddress(t *testing.T) {
+	hexKey := regexp.MustCompile(`[0-9a-f]{64}`)
+	cases := []struct {
+		name    string
+		typed   string
+		wantUID bool
+	}{
+		{name: "known account, unusual casing and padding", typed: "  STAFF@Test.Local ", wantUID: true},
+		{name: "unknown address, unusual casing and padding", typed: "\tGhost@TEST.local  ", wantUID: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarnessWithRateLimit(t, 10)
+			defer cleanup()
+			buf := captureSignInLog(t)
+			s := &session{h: h}
+
+			res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+				map[string]any{"email": tc.typed, "password": "wrong"})
+			require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+
+			lines := signInFailureLines(buf.String())
+			require.Len(t, lines, 1)
+			line := lines[0]
+			require.Contains(t, line, "reason=invalid_credentials")
+			require.Contains(t, line, "client_addr=")
+			require.NotRegexp(t, hexKey, line, "no hash of the address, the limiter key included")
+			require.NotRegexp(t, hexKey, buf.String())
+			for _, form := range []string{tc.typed, strings.TrimSpace(tc.typed), strings.ToLower(strings.TrimSpace(tc.typed))} {
+				require.NotContains(t, buf.String(), form, "the typed address is never logged")
+			}
+			if tc.wantUID {
+				require.Contains(t, line, "user_id="+h.staffID.String())
+			} else {
+				require.NotContains(t, line, "user_id=")
+			}
+		})
+	}
 }
