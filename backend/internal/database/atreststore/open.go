@@ -321,6 +321,11 @@ func open(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location) (Re
 	if err := sealLocations(ctx, q, key, locs, &rep); err != nil {
 		return Report{}, err
 	}
+	if rep.Sealed > 0 {
+		if err := recordSealed(ctx, q, rep.Sealed); err != nil {
+			return Report{}, err
+		}
+	}
 	return rep, commit(tx)
 }
 

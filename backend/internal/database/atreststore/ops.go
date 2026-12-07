@@ -94,6 +94,16 @@ func begin(ctx context.Context, db *sql.DB) (*sql.Tx, *dbgen.Queries, error) {
 // so an entry never describes a change that did not commit. The entity is the
 // instance, which has no row. After holds counts and ids, never a value.
 func record(ctx context.Context, q *dbgen.Queries, action string, after map[string]any) error {
+	return recordVia(ctx, q, audit.ViaCLI, action, after)
+}
+
+// recordSealed writes the secrets_sealed entry a start owes when it sealed
+// legacy plaintext (DESIGN 5.2). It is the server's own work, so Via is system.
+func recordSealed(ctx context.Context, q *dbgen.Queries, sealed int) error {
+	return recordVia(ctx, q, audit.ViaSystem, "secrets_sealed", map[string]any{"sealed": sealed})
+}
+
+func recordVia(ctx context.Context, q *dbgen.Queries, via, action string, after map[string]any) error {
 	err := auditstore.New(q).Create(ctx, audit.Entry{
 		ID:         uuid.New(),
 		EntityType: "secrets",
@@ -101,7 +111,7 @@ func record(ctx context.Context, q *dbgen.Queries, action string, after map[stri
 		Action:     action,
 		After:      after,
 		CreatedAt:  time.Now(),
-		Via:        audit.ViaCLI,
+		Via:        via,
 	})
 	if err != nil {
 		return fmt.Errorf("writing the %s audit entry: %w", action, err)

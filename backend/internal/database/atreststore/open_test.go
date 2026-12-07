@@ -341,3 +341,39 @@ func TestOpen_RefusalMessageNamesTheCommandsAndNoSecret(t *testing.T) {
 		require.False(t, strings.Contains(msg, secret), "the message carries no secret material")
 	}
 }
+
+// DESIGN 5.2: a start that seals anything writes a secrets_sealed audit entry
+// (counts only, Via system). A start that seals nothing writes none.
+func TestOpen_SealingWritesAnAuditEntry(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	key := mustKey(t, secretA)
+
+	_, err := Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+	require.Equal(t, 0, countSealedAudit(t, db), "a first start with nothing to seal writes no entry")
+
+	seedPlainSetting(t, db, "oidc_client_secret", "client-secret")
+	rep, err := Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+	require.Equal(t, 1, rep.Sealed)
+
+	var via, after string
+	require.NoError(t, db.SQL.QueryRow(`SELECT via, after::text FROM audit_log
+		WHERE entity_type = 'secrets' AND action = 'secrets_sealed'`).Scan(&via, &after))
+	require.Equal(t, "system", via, "the start is the server's own work, not an operator's command")
+	require.JSONEq(t, `{"sealed": 1}`, after, "counts only, never a value")
+
+	_, err = Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+	require.Equal(t, 1, countSealedAudit(t, db), "a start that seals nothing adds no entry")
+}
+
+func countSealedAudit(t *testing.T, db *testutil.DB) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.SQL.QueryRow(`SELECT count(*) FROM audit_log
+		WHERE entity_type = 'secrets' AND action = 'secrets_sealed'`).Scan(&n))
+	return n
+}
