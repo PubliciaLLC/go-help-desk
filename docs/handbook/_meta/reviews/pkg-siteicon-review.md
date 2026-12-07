@@ -1,0 +1,127 @@
+---
+title: "Review: pkg-siteicon"
+type: review
+area: meta
+status: draft
+verified_at: e732b69b64130313d8a4959069e1ff855a217956
+reviewed_by: fable
+aliases: []
+---
+# Review: pkg-siteicon
+
+Accuracy review of [[pkg-siteicon]] at the pinned commit. Reviewer: Fable. Not a zero-tolerance area.
+
+## Summary verdict
+
+**FAIL.**
+
+The sizes, names and digest are right. The trouble is in what the note says about tests and imports: three "no test pins this" statements are untrue or half true (the tests exist and were not read), the import list names the wrong standard-library packages and omits the one third-party module, and four constants a rebuilder needs are missing. Five defects in 17 sampled claims.
+
+Counts: 17 claims checked, 1 wrong, 4 imprecise, 0 unverifiable.
+
+Method: code read at the worktree HEAD (the pinned commit). No Go test was run: the shared Postgres is in use by another agent. Test bodies were read instead. Numbers were recounted with `ls`, `grep -c`, `wc -l`, `find` and `go list`. Files opened: `siteicon.go`, `render.go` and `ico.go` (declarations), `siteicon_test.go` in `backend/internal/domain/siteicon`; `backend/internal/server/handler_site_icon.go`; `backend/internal/database/siteiconstore/siteiconstore.go` and its test (by `grep`). `go list -f '{{.Imports}}'` was run.
+
+## Claims
+
+| # | Claim | Where in the note | Verdict | Evidence | Fix |
+|---|---|---|---|---|---|
+| 1 | `MinSide` 512, `MaxSide` 4096 | key table | TRUE | constants in `siteicon.go` | none |
+| 2 | `Master` is `master.png` | key table | TRUE | `const Master = "master.png"` | none |
+| 3 | `Served` holds seven files | key table | TRUE | seven names, in the order the note's rule 4 lists them | none |
+| 4 | Rule 1 and 2: not square is `NotSquare`; under 512 `TooSmall`; over 4096 `TooLarge` | Rules | TRUE | `CheckSide`; shape is judged first | none |
+| 5 | Rule 3: `ParseBackground` accepts `#` and six hex digits in either case and returns lower case | Rules | TRUE | `len(s) != 7`, digit loop, `strings.ToLower` | none |
+| 6 | Rule 4: the sizes of each served file | Rules | TRUE | `Sizes`: 16/32/48, 16, 32, 180, 192, 512, 512; nil otherwise | none |
+| 7 | Rule 5: `ContentType` is false for `master.png` | Rules | TRUE | only the seven served names answer true | none |
+| 8 | Rule 6: served URLs carry the digest as `?v=` | Rules | IMPRECISE | true, but the cited handler does not build a URL. `handleServeSiteIcon` READS `v` and compares it with the stored version (line 92). The URLs are built in `buildManifest` (line 154), `shellHeadBlock` (lines 252 to 255) and `siteIconStatusOf` (line 311) | cite those three functions; say what the serving handler does with `v` |
+| 9 | Rule 7: the digest is 16 lower-case hex characters, order-independent, and leaves out the master | Rules | TRUE | `Version` hashes name, a zero byte and the SHA-256 of each file in `Served` order, then takes 16 hex characters | none |
+| 10 | The imports are `audit` and the standard library (`image`, `image/color`, `image/png`, `errors`, `fmt`, `strings`), and "no other module package" | Imports | IMPRECISE | `go list`: `bytes`, `context`, `crypto/sha256`, `encoding/binary`, `encoding/hex`, `errors`, `fmt`, `image`, `image/color`, `image/png`, `strings`, `time`, the `audit` package, and `golang.org/x/image/draw`. The third-party scaler is the package's one external dependency and is not named | see fix 1 |
+| 11 | Edge case 1: "No test pins the 511/512 boundary" | Edge cases | WRONG | `TestCheckSide` has `{"smallest", 512, 512, 0}`, `{"one under the minimum", 511, 511, TooSmall}`, `{"largest", 4096, 4096, 0}` and `{"one over the maximum", 4097, 4097, TooLarge}`. The note's own Tests section says this test was read in part | see fix 2 |
+| 12 | Edge case 2: a three-digit `#FFF` is refused; "No test pins this in the package by name" | Edge cases | IMPRECISE | `TestParseBackground` requires `ErrInvalidBackground` for `"#fff"` (and nine other bad inputs) | see fix 3 |
+| 13 | Edge case 3: a recolour to the stored background is `ErrUnchanged`; "No test pins this" | Edge cases | IMPRECISE | the handler returns `ErrUnchanged` from its `decide` function (`handler_site_icon.go` line 567); the store treats it as no error (`siteiconstore.go` line 113), and `siteiconstore_test.go` line 181 pins that ("ErrUnchanged is not an error") | see fix 4 |
+| 14 | `Store` has `Get`, `File`, `FileSizes`, `Replace`, `Delete`, `Update` | key table | TRUE | six methods | none |
+| 15 | The handlers are `handleUploadSiteIcon`, `handleUpdateSiteIcon`, `handleDeleteSiteIcon`, `handleServeSiteIcon`, `handleGetSiteIcon` | Who calls it, REST | TRUE | all five are declared in `handler_site_icon.go`; `handleServeManifest` is a sixth and is not named | none |
+| 16 | `cmd/server/main.go` passes the store with `WithSiteIcons` | Who calls it | TRUE | `main.go` line 512: `server.WithSiteIcons(siteiconstore.NewWithDB(sqlDB))` | none |
+| 17 | The served files are generated by `Render`, not copied from the upload | Security notes | TRUE | `Render(master, background)` returns the `Files` set; the handler stores that | none |
+
+## Gaps a rebuilder would have to guess
+
+- `MaxUploadBytes` is `5 << 20` (5 MiB). Not in the note. A rebuilder would guess the upload cap.
+- `MasterSide` is 512: the master is always stored at 512 pixels whatever the upload size. Not in the note.
+- `MaskableContent` is 410 and `MaskableOffset` is 51: the safe zone of the maskable icon. Not in the note.
+- `DefaultBackground` is `#ffffff`. Not in the note.
+- Without `WithSiteIcons` the icon routes answer 404 (comment on `WithSiteIcons`). Not in the note.
+- The frontmatter has `migrations: []`. The icon has its own tables, added by migration 000070 (`000070_site_icon.up.sql`); the frontmatter should name it.
+
+## Diagram check
+
+No diagram in the note (Flows is marked not applicable). Nothing to check.
+
+## Citations and uncited statements
+
+Rule 6's citation does not support the sentence (claim 8). Rules 8 to 10 carry a test citation only; that is allowed for an edge case, and a rule should also cite the code.
+
+## Open questions in the note
+
+The one open question (tests not all read) is real, and claims 11 to 13 are what it cost.
+
+## Required fixes
+
+1. Imports (claim 10).
+
+Old:
+
+````text
+- Allowed: `internal/domain/audit` (for the audit entry the store writes with a change), the standard library (`image`, `image/color`, `image/png`, `errors`, `fmt`, `strings`). The package imports no other module package in its non-test files as far as the `Store` signature shows.
+````
+
+New:
+
+````text
+- Allowed: `internal/domain/audit` (for the audit entry the store writes with a change), `golang.org/x/image/draw` (the scaler `render.go` uses), and the standard library (`bytes`, `context`, `crypto/sha256`, `encoding/binary`, `encoding/hex`, `errors`, `fmt`, `image`, `image/color`, `image/png`, `strings`, `time`). Measured with `go list`.
+````
+
+2. Edge case 1 and its callout (claim 11).
+
+Old:
+
+````text
+1. An upload 511 pixels square: `TooSmall`. (src: backend/internal/domain/siteicon/siteicon.go#CheckSide) — the `CheckSide` table test was not read; no test named here pins the boundary.
+````
+
+New:
+
+````text
+1. An upload 511 pixels square: `TooSmall`; 512 is accepted; 4096 is accepted; 4097 is `TooLarge`. (test: backend/internal/domain/siteicon/siteicon_test.go#TestCheckSide)   [and delete the callout that follows]
+````
+
+3. Edge case 2 (claim 12).
+
+Old:
+
+````text
+2. A background of `#FFF` (three digits): refused with `ErrInvalidBackground`. No test pins this in the package by name; `TestParseBackground` exists and was not read.
+````
+
+New:
+
+````text
+2. A background of three digits (`#fff`): refused with `ErrInvalidBackground`. (test: backend/internal/domain/siteicon/siteicon_test.go#TestParseBackground)
+````
+
+4. Edge case 3 callout (claim 13).
+
+Old:
+
+````text
+> [!question] No test pins this. The use of `ErrUnchanged` is in the store or handler; the test for the refusal was not located.
+````
+
+New:
+
+````text
+The handler's `decide` function returns `ErrUnchanged`, and the store answers it as "nothing written, no error". The store side is pinned in `backend/internal/database/siteiconstore/siteiconstore_test.go` (the test that requires "ErrUnchanged is not an error"); cite that test by its name.
+````
+
+## What could not be checked
+
+No test was run. `render.go` and `ico.go` bodies were not read, so rules 9 and 10 (opaque home-screen icons, `Recolour`) were checked only as far as the named tests exist. The name of the siteiconstore test function was not read.
