@@ -82,6 +82,12 @@ const (
 	// at_risk_targets on a breach), policy_id and record_id, and no actor.
 	EventSLABreached EventType = "sla.breached"
 	EventSLAAtRisk   EventType = "sla.at_risk"
+
+	// EventTicketCCAdded names a copy recipient being added (#696). It is
+	// internal: the "you were copied" mail and the requester's notice are rows
+	// made from it, and no hook is ever told of it, so it is in neither
+	// KindOrder nor WebhookEvents.
+	EventTicketCCAdded EventType = "ticket.cc_added"
 )
 
 // IsSLA reports whether e is one of the two events the SLA sweep raises.
@@ -152,6 +158,17 @@ type Event struct {
 	// the outbox codec like FollowUp and excluded from JSON like it: the
 	// webhook body carries the same facts as Payload keys.
 	SLA *SLAAlert `json:"-"`
+
+	// Copy recipients (#696), ids only: an address is read when the mail is
+	// sent. CCMail are the copies mailed about this change (the writer of a
+	// reply excluded by the splitter); CCAdded are the copies this change added;
+	// CCNotifyRequester asks that the requester be told a copy was added on
+	// their behalf; CCWriter is the copy who wrote the change, uuid.Nil for none.
+	// Excluded from JSON: the webhook body does not change.
+	CCMail            []uuid.UUID `json:"-"`
+	CCAdded           []uuid.UUID `json:"-"`
+	CCNotifyRequester bool        `json:"-"`
+	CCWriter          uuid.UUID   `json:"-"`
 
 	// Kinds is everything that happened in the change this event announces,
 	// as the existing event names, in KindOrder (#506). Consumers match on it:

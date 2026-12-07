@@ -84,6 +84,7 @@ func TestEvent_CCFieldsAreNotJSON(t *testing.T) {
 	ev := Event{Type: EventTicketReplied, CCMail: []uuid.UUID{uuid.New()}, CCNotifyRequester: true, CCWriter: uuid.New()}
 	b, err := json.Marshal(ev)
 	require.NoError(t, err)
-	require.NotContains(t, string(b), "cc")
-	require.NotContains(t, string(b), "CC")
+	for _, key := range []string{"CCMail", "CCAdded", "CCNotifyRequester", "CCWriter"} {
+		require.NotContains(t, string(b), key)
+	}
 }

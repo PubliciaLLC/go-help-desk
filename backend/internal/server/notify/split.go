@@ -57,7 +57,40 @@ func (d *ChangeSplitter) Dispatch(ctx context.Context, ev notification.Event) er
 	if err := fan.Dispatch(ctx, ev); err != nil {
 		return err
 	}
-	return d.queue(ctx, col.got)
+	return d.queue(ctx, append(col.got, copyMails(ev)...))
+}
+
+// copyMails are the copy rows of a change, each built fresh from the change's
+// ids and its typed ticket fields, and nothing else of it: one copy mail per
+// copy to be mailed (the copy who wrote the change excluded), one "you were
+// copied" mail per copy added, and one notice to the requester when a copy was
+// added on their behalf (#696). A copy's address is read when its mail is sent.
+// A change with no kind that has a requester's mail sends no copy mail.
+func copyMails(ev notification.Event) []notification.Event {
+	base := notification.Event{TicketID: ev.TicketID, OccurredAt: ev.OccurredAt, TrackingNumber: ev.TrackingNumber}
+	var out []notification.Event
+	if kind, ok := templateKind(ev.AllKinds()); ok {
+		for _, id := range ev.CCMail {
+			if id == ev.CCWriter {
+				continue
+			}
+			e := base
+			e.Type, e.CCMail = kind, []uuid.UUID{id}
+			out = append(out, e)
+		}
+	}
+	for _, id := range ev.CCAdded {
+		e := base
+		e.Type, e.CCAdded = notification.EventTicketCCAdded, []uuid.UUID{id}
+		out = append(out, e)
+	}
+	if ev.CCNotifyRequester && (ev.Recipient != "" || ev.GuestLink) {
+		e := base
+		e.Type, e.Recipient, e.GuestLink = notification.EventTicketCCAdded, ev.Recipient, ev.GuestLink
+		e.CCNotifyRequester, e.CCAdded = true, ev.CCAdded
+		out = append(out, e)
+	}
+	return out
 }
 
 // queue writes all the mails and settles the change's row in one step where the
@@ -96,11 +129,18 @@ func (d *ChangeSplitter) queue(ctx context.Context, mails []notification.Event) 
 	return nil
 }
 
-// childKey names a child within its parent: one requester mail, and one mail
-// per staff member.
+// childKey names a child within its parent: one requester mail, one mail per
+// staff member, and the copy rows (#696), each by the copy it is for.
 func childKey(ev notification.Event) []byte {
-	if ev.StaffUserID != nil {
+	switch {
+	case ev.StaffUserID != nil:
 		return append([]byte("staff:"), ev.StaffUserID[:]...)
+	case ev.CCNotifyRequester:
+		return []byte("cc-notice")
+	case len(ev.CCAdded) > 0:
+		return append([]byte("cc-added:"), ev.CCAdded[0][:]...)
+	case len(ev.CCMail) > 0:
+		return append([]byte("cc:"), ev.CCMail[0][:]...)
 	}
 	return []byte("requester")
 }
