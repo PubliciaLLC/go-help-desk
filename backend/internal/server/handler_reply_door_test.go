@@ -540,6 +540,35 @@ func TestDoors_RefuseATicketTheViewerMayNotOpen(t *testing.T) {
 	})
 }
 
+// A staff member who reaches a ticket only as a copy is a copy at the door even
+// when the caller hands over a viewer nothing has shaped (CopyViewer not run).
+// The door reads the copy row itself, so a surface that forgets the shaping gets
+// the copy's refusals and writes the copy's reply, never a staff note.
+func TestDoors_ACopyReachedUnshapedIsStillACopy(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	tk := copiedStaffTicket(t, h)
+	unshaped := h.viewerOfRole(viewer.Staff, viewer.ViaMCP)
+	unshaped.Scope = viewer.Scope{Enforced: true}
+	unshaped.TicketCCEnabled = true
+
+	t.Run("an internal note is refused and nothing is written", func(t *testing.T) {
+		_, err := h.srv.AddReply(ctx, unshaped, tk, ticket.ReplyRequest{Body: "PROBE-NOTE", Format: ticket.TextFormatPlain, Internal: true})
+		require.ErrorIs(t, err, capability.ErrForbidden)
+		require.Empty(t, repliesOf(t, h, tk.ID), "nothing was written")
+	})
+	t.Run("a public reply is written by the copy", func(t *testing.T) {
+		_, err := h.srv.AddReply(ctx, unshaped, tk, ticket.ReplyRequest{Body: "hello", Format: ticket.TextFormatPlain})
+		require.NoError(t, err)
+		rs := repliesOf(t, h, tk.ID)
+		require.Len(t, rs, 1)
+		require.True(t, rs[0].ByCC, "the reply is on the copy's side")
+		require.NotNil(t, rs[0].CCID, "the reply names the copy row")
+		require.False(t, rs[0].Internal)
+	})
+}
+
 // A guest link has its own routes (/guest/replies, /guest/follow-up) and is not a
 // caller of these doors. A Guest viewer that reaches one is told the ticket is not
 // there for it, and not that its credential lacks a user: it has no ticket here
