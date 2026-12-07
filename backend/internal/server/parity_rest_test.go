@@ -83,7 +83,7 @@ func parityProfileSelection(c parityCaller, profile string) []string {
 		// The base is where every caller sends every key. Elsewhere staff@out is staff
 		// except in scope_on, and req@other is not found for the ticket in any profile, so
 		// the keys under a ticket are sent in all of them (R.21, S1).
-		if profile != "scope_on" && c.Persona != capability.Requester {
+		if profile != "scope_on" && profile != "cc_scope_on" && c.Persona != capability.Requester {
 			return nil
 		}
 		var out []string
@@ -97,6 +97,19 @@ func parityProfileSelection(c parityCaller, profile string) []string {
 	set := map[string]bool{}
 	for _, k := range parityProfileKeys(profile, c.Persona) {
 		set[k] = true
+	}
+	if c.ID == "cc" {
+		// A signed-in copy is read as the CC column on every ticket key (PersonaFor), and
+		// the copy switch changes those cells: every object-checked key is sent to it, and
+		// the keys the CC column's own cells and Exceptions say something about.
+		for _, key := range parityRouteKeys() {
+			if _, skipped := harnessSkips[key]; !skipped && capability.ObjectChecked(key) {
+				set[key] = true
+			}
+		}
+		for _, k := range parityProfileKeys(profile, capability.CC) {
+			set[k] = true
+		}
 	}
 	if c.Persona == capability.Anonymous {
 		for _, k := range parityProfileKeys(profile, capability.Guest) {
@@ -417,7 +430,7 @@ func parityRestRun(e *parityEnv, ssoRows bool, deadline time.Time, after func(pr
 					pr = parityBuild(p.Key, p.Caller, e.fx)
 				}
 				out = append(out, leakResult{C: p.Caller, Key: p.Key, Profile: profile, Class: row.Class, Code: parityErrorCode(res.Body),
-					State: leakStateSent(e.fx, p.Key, pr.Path), Path: pr.Path, Sent: parityBodySent(pr), Status: res.Status, Type: res.ContentType, Body: res.Body,
+					State: leakStateFor(p.Caller, e.fx, p.Key, pr.Path), Path: pr.Path, Sent: parityBodySent(pr), Status: res.Status, Type: res.ContentType, Body: res.Body,
 					Saw: seen.Saw, Probe: seen.Bad})
 			}
 			if after != nil {
@@ -835,6 +848,13 @@ var parityStrictSettings = map[string]map[string]string{
 	"POST /api/v1/connect/request": {"mcp_connections_enabled": "true"},
 	"POST /api/v1/connect/approve": {"mcp_connections_enabled": "true"},
 	"POST /api/v1/connect/deny":    {"mcp_connections_enabled": "true"},
+	// The copy routes answer 403 (or 404, on a guest route) while copy recipients are off,
+	// before they decode a body.
+	"POST /api/v1/tickets/{id}/ccs":           {"ticket_cc_enabled": "true"},
+	"POST /api/v1/tickets/{id}/ccs#can_reply": {"ticket_cc_enabled": "true"},
+	"POST /api/v1/tickets#cc":                 {"ticket_cc_enabled": "true"},
+	"POST /api/v1/tickets#cc_can_reply":       {"ticket_cc_enabled": "true"},
+	"POST /api/v1/guest/ccs":                  {"ticket_cc_enabled": "true"},
 }
 
 // parityStrictAlt is the routes whose body is a map (a settings patch, a ticket's

@@ -207,14 +207,30 @@ func TestLeakCanaries_WhoMayRead(t *testing.T) {
 		{"form-hidden field name", "admin", "base", true},
 		{"form-hidden field name", "req", "users_items", false},
 		{"form-hidden field name", "guest", "guests_types_items", false},
+
+		// The copy recipients (DESIGN §5): a copy's address is the requester's, staff's and an
+		// administrator's, and a read-only link's own; a copy's account is staff's and an
+		// administrator's alone.
+		{"copy address", "req", "cc_on", true},
+		{"copy address", "staff", "base", true},
+		{"copy address", "admin", "base", true},
+		{"copy address", "cc_link_ro", "cc_on", true},
+		{"copy address", "cc", "cc_on", false},
+		{"copy address", "cc_link", "cc_on", false},
+		{"copy address", "anon", "base", false},
+		{"copy account", "staff", "cc_on", true},
+		{"copy account", "admin", "base", true},
+		{"copy account", "req", "cc_on", false},
+		{"copy account", "cc", "cc_on", false},
+		{"copy account", "cc_link", "cc_on", false},
 	}
 	for _, tc := range cases {
 		c, ok := byName[tc.canary]
 		require.True(t, ok, tc.canary)
 		require.Equal(t, tc.may, c.May(row(tc.caller, tc.profile)), "%s / %s / %s", tc.canary, tc.caller, tc.profile)
 	}
-	// H5.4's six, the two archived entries and the two field names.
-	require.Len(t, byName, 10)
+	// H5.4's six, the two archived entries, the two field names and the two copy canaries.
+	require.Len(t, byName, 12)
 }
 
 func TestLeakEcho_AnErrorThatGivesBackTheCallersOwnPath(t *testing.T) {

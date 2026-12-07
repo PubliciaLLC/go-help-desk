@@ -61,7 +61,7 @@ func TestParityCallers_AreWhoTheTableDeclares(t *testing.T) {
 		"oauth": {capability.Staff, true}, "admin": {capability.Admin, false}, "admin_key:none": {capability.Admin, true},
 		"admin_stale": {capability.Admin, false}, "half": {capability.Requester, false},
 		"demoted_admin_key": {capability.Staff, true},
-		"cc": {capability.Requester, false}, "cc_link": {capability.Guest, false},
+		"cc":                {capability.Requester, false}, "cc_link": {capability.Guest, false},
 		"cc_link_ro": {capability.Guest, false}, "staff@cc": {capability.Staff, false},
 	} {
 		require.Equal(t, want.p, byID[id].Persona, id)
@@ -91,7 +91,7 @@ func parityHarnessEveryCallerIsWhoItSaysItIs(t *testing.T, e *parityEnv) {
 			_ = json.Unmarshal(res.Body, &got)
 
 			switch c.Kind {
-			case "none", "guest", "disabled_key", "demoted_key", "connection", "demoted_connection":
+			case "none", "guest", "cc_link", "disabled_key", "demoted_key", "connection", "demoted_connection":
 				require.Equal(t, http.StatusUnauthorized, res.Status, "%s: %s", c.ID, res.Body)
 				return
 			case "half_session":

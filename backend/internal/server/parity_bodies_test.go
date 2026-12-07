@@ -516,6 +516,9 @@ func parityBuild(key string, c parityCaller, fx *parityFixture) parityReq {
 		query = variant[1:]
 	}
 	f, ok := parityBodies[key]
+	if g, cp := parityCopyBodies[key]; cp && !ok {
+		f, ok = g, true
+	}
 	if g, out := parityOutBodies[key]; out && c.Out {
 		f, ok = g, true
 	}
@@ -596,6 +599,8 @@ func parityParam(prev, name, route, variant string, c parityCaller, fx *parityFi
 			return parityID(fx.typAssign)
 		}
 		return parityID(fx.catAssign)
+	case "ccId":
+		return parityID(copyRowFor(c, fx, variant))
 	case "attachId":
 		switch {
 		case c.Out:
@@ -795,6 +800,10 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 		Why: "as /connect/request: no handle of the matrix names a request, and approving one is pinned by TestConsent_*"}},
 	"DELETE /api/v1/me/passkeys/{id}": {{Class: "404:not_found",
 		Why: "a passkey on a fixture account changes how every session of it is treated (a session that has not proved the key is refused the removal), so none is held; the route says there is no such passkey on the account"}},
+	// ---- A guest names a copy row, and its ticket has none: the copy row is another
+	// ticket's, which the route answers as no row (TestGuestRemoveCC_AnotherTicketsRowIsTheSame404).
+	"DELETE /api/v1/guest/ccs/{ccId}": {{Class: "404:not_found", For: parityPersonaIs(capability.Guest),
+		Why: "the guest's ticket has no copy rows, and the row the matrix names is another ticket's: the route answers it as no row, the same 404"}},
 	"DELETE /api/v1/me/api-keys/{id}": {{Class: "404:not_found", For: func(c parityCaller) bool { return c.Role == user.RoleUser },
 		Why: "a requester cannot own an API key (creation refuses it), so there is none for them to revoke"}},
 }
@@ -810,13 +819,19 @@ func parityOutOfGroup(c parityCaller) bool { return c.Out || c.ID == "demoted_ad
 // others staff may open any ticket), and a requester sent another requester's ticket in
 // every run (a requester opens what they reported, and settings do not change that).
 func parityOutOfReach(c parityCaller, profile string) bool {
+	switch c.ID {
+	case "cc", "cc_link", "cc_link_ro", "staff@cc":
+		return parityCopyOutOfReach(c, profile)
+	}
 	switch {
 	case !c.Out:
 		return false
 	case c.Persona == capability.Requester:
 		return true
 	}
-	return profile == "scope_on"
+	// Scope is enforced in scope_on and in cc_scope_on: the out-of-scope ticket is out of
+	// reach to a staff member who is not copied on it (staff@cc is, and is handled above).
+	return capability.GateOpen(profile, "ticket_scope_enforced", capability.Staff)
 }
 
 // parityBodyFaultStatuses are the statuses that, to a caller the cell lets
@@ -941,6 +956,12 @@ func parityAddExtras(e *parityEnv) {
 	// keys, so the matrix cannot add one (POST /me/api-keys would answer 409
 	// too_many_keys). A requester cannot own a key, so there is none for them.
 	x.ownKey[fx.staffID] = fx.keyID
+	// The copy staff account owns one key of its own, for the matrix's own-key rows.
+	e.keyFor(fx.cc.staff.ID, user.RoleStaff, []string{"tickets:read"})
+	copyKeys, err := h.authStore.ListByUser(ctx, fx.cc.staff.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, copyKeys)
+	x.ownKey[fx.cc.staff.ID] = copyKeys[0].ID
 	keys, err := h.authStore.ListByUser(ctx, fx.adminID)
 	require.NoError(t, err)
 	require.NotEmpty(t, keys)
@@ -1021,6 +1042,12 @@ func parityAddExtras(e *parityEnv) {
 
 // parityAccountOf is the account a session caller acts as, by its role.
 func parityAccountOf(c parityCaller, fx *parityFixture) uuid.UUID {
+	switch c.ID {
+	case "cc":
+		return fx.cc.account.ID
+	case "staff@cc":
+		return fx.cc.staff.ID
+	}
 	switch c.Role {
 	case user.RoleAdmin:
 		return fx.adminID

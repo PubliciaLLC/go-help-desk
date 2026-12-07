@@ -165,6 +165,17 @@ func parityCallers() []parityCaller {
 			Scopes: []string{"tickets:read", "tickets:write"}, How: "a connection token of the seeded administrator holding both scopes"},
 		parityCaller{ID: "req_oauth/demoted", Persona: capability.Staff, Machine: true, Kind: "demoted_connection", Role: user.RoleStaff,
 			Scopes: []string{"tickets:read"}, How: "a staff member's connection token after userSvc.SetRole(user): the connection is deleted with the role, so 401 in every profile"},
+
+		// The copy recipients (DESIGN §5). Persona is the column they are read as where the
+		// ticket is not object-checked; PersonaFor says the rest by profile.
+		parityCaller{ID: "cc", Persona: capability.Requester, Kind: "cc_account", Role: user.RoleUser,
+			How: "a signed-in account copied on the requester's ticket (tier 1), with no second factor (fx.cc.account)"},
+		parityCaller{ID: "cc_link", Persona: capability.Guest, Kind: "cc_link",
+			How: "a copy's own link on the requester's ticket (tier 1: email-only, added by the requester)"},
+		parityCaller{ID: "cc_link_ro", Persona: capability.Guest, Kind: "cc_link",
+			How: "a copy's own link on the requester's ticket, read-only (tier 3: email-only, added by staff)"},
+		parityCaller{ID: "staff@cc", Persona: capability.Staff, Kind: "staff_copy", Role: user.RoleStaff, Out: true,
+			How: "the out-of-scope staff member, copied on the out-of-scope ticket by staff (tier 2, linked); a CC only where scope is enforced and copies are on"},
 	)
 	return cs
 }
@@ -187,7 +198,7 @@ func parityNoRESTCredential(c parityCaller) bool {
 // connections are off (every profile but connections_on).
 func parityMCPDead(c parityCaller, profile string) bool {
 	switch c.Kind {
-	case "none", "guest", "disabled_key", "demoted_key", "demoted_connection":
+	case "none", "guest", "cc_link", "disabled_key", "demoted_key", "demoted_connection":
 		return true
 	case "connection":
 		return !capability.GateOpen(profile, "mcp_connections_enabled", c.Persona)
@@ -253,6 +264,8 @@ type parityFixture struct {
 	// told is held to the tickets it may be counted for (R.21, S4: M07 and M08).
 	statusTotals map[string]int
 
+	cc parityCopies // the copy rows the copy callers are (parity_copies_test.go)
+
 	parityExtras // what the requests of step 2 need that step 1's fixture did not hold (parity_bodies_test.go)
 }
 
@@ -307,6 +320,7 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 	_, err = h.ticketSvc.AddReply(ctx, fx.tkIn, canaryNote, ticket.TextFormatPlain, true, false, "", staff, 0, uuid.Nil)
 	require.NoError(t, err)
+	parityAddCopies(t, h, fx)
 
 	// The field only the item level supplies holds the hidden canary: a requester
 	// with Items off is not to read its name or its value (#711).
@@ -614,6 +628,14 @@ func (e *parityEnv) mint(c parityCaller) func(*http.Request) {
 		require.NoError(t, h.userSvc.SetRole(ctx, u.ID, user.RoleUser, &h.adminID))
 		e.owner[c.ID] = u.ID
 		return bearer(tok.Access)
+	case "cc_account":
+		e.owner[c.ID] = e.fx.cc.account.ID
+		return sessionOf(e.fx.cc.account.ID, user.RoleUser, auth.SessionData{MFAPassed: true})
+	case "cc_link":
+		return e.copyLinkCred(c)
+	case "staff_copy":
+		e.owner[c.ID] = e.fx.cc.staff.ID
+		return sessionOf(e.fx.cc.staff.ID, user.RoleStaff, auth.SessionData{MFAPassed: true})
 	case "demoted_admin_key":
 		u := e.account("demoted-admin@test.local", user.RoleAdmin)
 		raw := e.keyFor(u.ID, user.RoleAdmin, c.Scopes)
