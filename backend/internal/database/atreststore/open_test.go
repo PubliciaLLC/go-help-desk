@@ -2,11 +2,11 @@ package atreststore
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -223,26 +223,16 @@ func TestOpen_WrongKeyWithNothingSealedRekeysCanary(t *testing.T) {
 	require.Equal(t, canaryPlain, got)
 }
 
-func TestOpen_ConcurrentFirstStartsWriteOneCanary(t *testing.T) {
-	db, closeDB := testutil.NewIsolatedDB(t)
-	defer closeDB()
-	ctx := context.Background()
+// concurrentStarts runs starts Opens at once against db and returns how many
+// wrote the canary. A gate releases them together so they race for the lock.
+// The whole run is bounded: if a start is still blocked after 30 seconds the
+// test fails with the reason, rather than hanging until the package timeout.
+func concurrentStarts(t *testing.T, db *testutil.DB, starts int) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	key := mustKey(t, secretA)
 
-	// A gate releases all starts at once, so they really race for the lock. Six
-	// connections are opened first and kept idle, so no start queues behind
-	// connection setup and lets the first one finish alone.
-	const starts = 6
-	db.SQL.SetMaxIdleConns(starts)
-	conns := make([]*sql.Conn, starts)
-	for i := range conns {
-		c, err := db.SQL.Conn(ctx)
-		require.NoError(t, err)
-		conns[i] = c
-	}
-	for _, c := range conns {
-		require.NoError(t, c.Close())
-	}
 	var wg sync.WaitGroup
 	gate := make(chan struct{})
 	reps := make([]Report, starts)
@@ -256,7 +246,16 @@ func TestOpen_ConcurrentFirstStartsWriteOneCanary(t *testing.T) {
 		}()
 	}
 	close(gate)
-	wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatalf("concurrent starts did not finish within 30s: a start is blocked on a connection or the advisory lock")
+	}
 
 	created := 0
 	for i := range starts {
@@ -265,11 +264,37 @@ func TestOpen_ConcurrentFirstStartsWriteOneCanary(t *testing.T) {
 			created++
 		}
 	}
+	return created
+}
+
+// The database/sql pool is capped by the test so that the number of
+// connections does not depend on the CI machine. pgxpool's own default is
+// max(4, NumCPU), so a 4-vCPU runner holds 4 connections, not 6.
+func TestOpen_ConcurrentFirstStartsWriteOneCanary(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	const starts = 6
+	db.SQL.SetMaxOpenConns(starts)
+
+	created := concurrentStarts(t, db, starts)
 	require.Equal(t, 1, created, "exactly one start writes the canary")
 
 	var n int
 	require.NoError(t, db.SQL.QueryRow(`SELECT count(*) FROM secret_key_check`).Scan(&n))
 	require.Equal(t, 1, n)
+}
+
+// Open holds one transaction connection for its whole run, so a start must not
+// need a second connection from the pool. With two connections, six starts
+// still all finish: the lock holder completes on its own connection.
+func TestOpen_TwoConnectionPoolStartsAllFinish(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	const starts = 6
+	db.SQL.SetMaxOpenConns(2)
+
+	created := concurrentStarts(t, db, starts)
+	require.Equal(t, 1, created, "exactly one start writes the canary")
 }
 
 func TestOpen_TamperedCanaryRefuses(t *testing.T) {
