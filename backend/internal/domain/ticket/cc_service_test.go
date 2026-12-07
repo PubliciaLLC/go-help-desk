@@ -56,6 +56,9 @@ type ccEnv struct {
 	reporter uuid.UUID
 	holders  map[string]*user.User
 	limits   ticket.CCLimits
+	// lookups counts the holder lookups the copy writes ran: an address that
+	// reached one has spent its units.
+	lookups int
 }
 
 func newCCEnv(t *testing.T, holders ...*user.User) *ccEnv {
@@ -75,11 +78,14 @@ func newCCEnv(t *testing.T, holders ...*user.User) *ccEnv {
 	}
 	h.svc.SetUserEmailLookup(func(context.Context, uuid.UUID) (string, error) { return ccRequester, nil })
 	h.svc.SetCCDeps(ticket.CCDeps{
-		Limits:        func(context.Context) ticket.CCLimits { return env.limits },
-		Hourly:        ratelimit.New(env.mem, "cc-add", 1, time.Hour),
-		Daily:         ratelimit.New(env.mem, "cc-target", 1, 24*time.Hour),
-		Staff:         ratelimit.New(env.mem, "cc-add-staff", 1, time.Hour),
-		LookupHolder:  func(_ context.Context, email string) (*user.User, error) { return env.holders[email], nil },
+		Limits: func(context.Context) ticket.CCLimits { return env.limits },
+		Hourly: ratelimit.New(env.mem, "cc-add", 1, time.Hour),
+		Daily:  ratelimit.New(env.mem, "cc-target", 1, 24*time.Hour),
+		Staff:  ratelimit.New(env.mem, "cc-add-staff", 1, time.Hour),
+		LookupHolder: func(_ context.Context, email string) (*user.User, error) {
+			env.lookups++
+			return env.holders[email], nil
+		},
 		EmailOnlyOK:   func(context.Context, ticket.Ticket) bool { return true },
 		SenderAddress: ccSender,
 	})
@@ -240,11 +246,12 @@ func TestAddCCs_NeutralRefusalSpendsTheUnit(t *testing.T) {
 	spent, _ := env.mem.Spent(context.Background(), key, time.Now())
 	assert.Equal(t, 1, spent, "a neutral refusal keeps its unit")
 
-	// A refusal that says nothing about the address gives the unit back.
+	// The sender's address is a syntactically valid address, so it reaches a
+	// holder lookup, and a refusal after that keeps the unit.
 	_, err = env.add(req, false, ccSender)
 	assert.ErrorIs(t, err, ticket.ErrCCInvalidAddress)
 	spent, _ = env.mem.Spent(context.Background(), key, time.Now())
-	assert.Equal(t, 1, spent, "an invalid address is refunded")
+	assert.Equal(t, 2, spent, "a refusal after the holder lookup keeps its unit")
 }
 
 func TestAddCCs_PerAddressDayIsTheNeutral422(t *testing.T) {
@@ -370,5 +377,92 @@ func TestAudit_CCFieldsHoldNoAddress(t *testing.T) {
 	assert.Nil(t, before)
 	for _, k := range []string{"cc_id", "cc_added_by", "cc_can_reply", "cc_staff_grant", "cc_access"} {
 		assert.Contains(t, after, k, "cc_added does not show %s", k)
+	}
+}
+
+// A malformed address is refused before any address in the add is looked up or
+// charged, so a requester cannot mix a malformed address with probes and have
+// the probes priced, then refunded.
+func TestAddCCs_MalformedAddressSpendsNothing(t *testing.T) {
+	cases := []struct {
+		name   string
+		emails []string
+	}{
+		{"malformed after two probes", []string{"probe1@external.example", "probe2@external.example", "not an address"}},
+		{"malformed before a probe", []string{"not an address", "probe1@external.example"}},
+		{"display name", []string{"probe1@external.example", "Bob <bob@external.example>"}},
+		{"retired address", []string{"probe1@external.example", "deleted-x@invalid"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newCCEnv(t)
+			req := env.requester()
+
+			_, err := env.add(req, false, tc.emails...)
+			assert.ErrorIs(t, err, ticket.ErrCCInvalidAddress)
+			assert.Zero(t, env.lookups, "no address is looked up")
+			spent, _ := env.mem.Spent(context.Background(), "cc-add:"+env.reporter.String(), time.Now())
+			assert.Zero(t, spent, "no unit is spent")
+			assert.Empty(t, env.rows(t))
+		})
+	}
+}
+
+// The units of addresses that reached a holder lookup stay spent when the add
+// then fails: a cap, a refusal after the lookup, or the requester's own hourly
+// budget running out on a later address. Nothing is refunded once a lookup ran.
+func TestAddCCs_UnitsOfAddressesThatReachALookupStaySpent(t *testing.T) {
+	cases := []struct {
+		name            string
+		limits          func(*ticket.CCLimits)
+		emails          []string
+		wantErr         error
+		wantRateLimited bool
+		wantSpent       int
+		wantLookups     int
+	}{
+		{
+			name:        "ticket cap after probes",
+			limits:      func(l *ticket.CCLimits) { l.MaxPerTicket = 1 },
+			emails:      []string{"probe1@external.example", "probe2@external.example"},
+			wantErr:     ticket.ErrCCLimit,
+			wantSpent:   2,
+			wantLookups: 2,
+		},
+		{
+			name:        "refusal after a probe",
+			emails:      []string{"probe1@external.example", ccSender},
+			wantErr:     ticket.ErrCCInvalidAddress,
+			wantSpent:   2,
+			wantLookups: 2,
+		},
+		{
+			name:            "hourly budget runs out on the third address",
+			limits:          func(l *ticket.CCLimits) { l.AddsPerHour = 2 },
+			emails:          []string{"probe1@external.example", "probe2@external.example", "probe3@external.example"},
+			wantRateLimited: true,
+			wantSpent:       2,
+			wantLookups:     2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newCCEnv(t)
+			if tc.limits != nil {
+				tc.limits(&env.limits)
+			}
+			req := env.requester()
+
+			_, err := env.add(req, false, tc.emails...)
+			if tc.wantRateLimited {
+				var limited *ticket.CCRateLimited
+				assert.True(t, errors.As(err, &limited), "want a budget refusal, got %v", err)
+			} else {
+				assert.ErrorIs(t, err, tc.wantErr)
+			}
+			assert.Equal(t, tc.wantLookups, env.lookups)
+			spent, _ := env.mem.Spent(context.Background(), "cc-add:"+env.reporter.String(), time.Now())
+			assert.Equal(t, tc.wantSpent, spent, "the units of looked-up addresses are kept")
+		})
 	}
 }
