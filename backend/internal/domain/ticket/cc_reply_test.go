@@ -143,3 +143,57 @@ func TestAsCopy_CarriesTheTier(t *testing.T) {
 	require.Equal(t, row, v.CC.RowID)
 	require.Equal(t, viewer.CCReply, v.CC.Access)
 }
+
+// A link's reply is labelled per viewer. Only the viewer's own words are from_you;
+// side says who wrote each reply from the viewer's seat: you, the requester, a
+// copy recipient, or support. Rows are the viewer's own copy row, another copy's
+// row, and a reply with no author that the guest wrote.
+func TestGuestReply_SideAndFromYouPerViewer(t *testing.T) {
+	row, other, account, staffID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	viewers := map[string]viewer.Viewer{
+		"guest link": {Kind: viewer.Guest, GuestTicketID: uuid.New()},
+		"copy link":  {Kind: viewer.Guest, GuestTicketID: uuid.New(), GuestCCID: row},
+	}
+	replies := map[string]ticket.Reply{
+		"guest reply":         {},
+		"this copy's":         {ByCC: true, CCID: &row},
+		"another copy's":      {ByCC: true, CCID: &other},
+		"account requester's": {AuthorID: &account, AuthorIsRequester: true},
+		"staff's":             {AuthorID: &staffID},
+	}
+	cases := []struct {
+		viewer, reply string
+		side          string
+	}{
+		{"guest link", "guest reply", "you"},
+		{"guest link", "this copy's", "copy"},
+		{"guest link", "another copy's", "copy"},
+		{"guest link", "account requester's", "requester"},
+		{"guest link", "staff's", "support"},
+		{"copy link", "guest reply", "requester"},
+		{"copy link", "this copy's", "you"},
+		{"copy link", "another copy's", "copy"},
+		{"copy link", "account requester's", "requester"},
+		{"copy link", "staff's", "support"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.viewer+" / "+tc.reply, func(t *testing.T) {
+			r := replies[tc.reply]
+			r.ID, r.Body, r.BodyFormat, r.CreatedAt = uuid.New(), "b", ticket.TextFormatPlain, time.Now()
+			m := keysOfMap(t, ticket.ReplyFor(viewers[tc.viewer], r))
+			require.Equal(t, tc.side, m["side"])
+			require.Equal(t, tc.side == "you", m["from_you"])
+			require.Equal(t, []string{"body", "body_format", "created_at", "from_you", "id", "side"}, sorted(keysOf(t, m)))
+		})
+	}
+}
+
+// keysOfMap is the JSON object of one reply as a map of its values.
+func keysOfMap(t *testing.T, raw any) map[string]any {
+	t.Helper()
+	b, err := json.Marshal(raw)
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(b, &m))
+	return m
+}

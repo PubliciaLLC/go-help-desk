@@ -284,6 +284,9 @@ type Reply struct {
 	CCEmail string `json:"-"`
 	// ByCC is true when a copy recipient wrote the reply. Set at write, never changed.
 	ByCC bool `json:"-"`
+	// AuthorIsRequester is true when the reply's author is the ticket's reporter:
+	// the account that asked. Read with the reply, never sent as a key.
+	AuthorIsRequester bool `json:"-"`
 	// CopyRecipient is what a viewer is told about the copy that wrote the reply:
 	// nil for a reply nobody copied wrote. It is set by the view, per viewer, and
 	// never stored.
