@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -342,6 +343,28 @@ func TestGuestRemoveCC_AnotherTicketsRowIsTheSame404(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, cross.status, string(cross.raw))
 	require.Equal(t, http.StatusNotFound, missing.status, string(missing.raw))
 	require.Equal(t, string(missing.raw), string(cross.raw), "another ticket's row answers the same as no row")
+}
+
+// TestGuestRemoveCC_AStaffRowOnTheSameTicketIsTheSame404 pins S12: a guest's
+// own link may not remove a row staff added, even on its own ticket. The
+// refusal is the generic 404, byte-identical to a row that does not exist, and
+// not a 403 that tells the guest the row is there.
+func TestGuestRemoveCC_AStaffRowOnTheSameTicketIsTheSame404(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posSubmission)
+	setTicketCC(t, h, true)
+	mine, own := guestOwnedTicket(t, h)
+	staffRow := uuid.New()
+	_, err := h.ticketStore.InsertCC(context.Background(), ticketstore.CC{
+		ID: staffRow, TicketID: mine.ID, Email: "staffed@test.local",
+		AddedBy: "staff", CanReply: false, StaffGrant: true})
+	require.NoError(t, err)
+
+	staff := ccRead(t, h.doGuest(t, http.MethodDelete, "/api/v1/guest/ccs/"+staffRow.String(), own, nil))
+	missing := ccRead(t, h.doGuest(t, http.MethodDelete, "/api/v1/guest/ccs/"+uuid.New().String(), own, nil))
+	require.Equal(t, http.StatusNotFound, staff.status, string(staff.raw))
+	require.Equal(t, string(missing.raw), string(staff.raw), "a staff row on this ticket answers the same as no row")
 }
 
 // A requester files a ticket with copies (route #cc): the copies are the
