@@ -1630,7 +1630,7 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 
 **Migrations 000072 to 000074** are the API hardening: 000072 deletes the API keys of deleted, disabled and requester owners and writes an audit entry per account (irreversible; run the query in *Keys follow their owner* first), 000073 stores signup-link tokens hashed (stop every 1.2 replica before migrating; its rollback deletes the pending signups made since), and 000074 adds `oauth_clients.last_used_at`. The two after them, the audit trail's provenance and the MCP connections' tables, are described under *Migrations in this release*. The runner never applies a version below the one a database is already at: a beta database that saw other numbers for the same features must be rebuilt.
 
-**Migration 000079 `ticket_ccs`** creates the copy recipient tables and the columns on guest links, replies, attachments and password reset links (see *Copy Recipients (CC)*). It has no data step: no copy exists until someone adds one, and no settings row is written.
+**Migration 000079 `ticket_ccs`** creates the copy recipient tables and the columns on guest links, replies, attachments and password reset links (see *Copy Recipients (CC)*). It has no data step: no copy exists until someone adds one, and no settings row is written. Copies stay off after the upgrade because `ticket_cc_enabled` is absent, and an absent value reads as off.
 
 A database that ran a 1.3.0 beta build containing `000046` before `000043` to `000045` were merged would skip them: see *Ticket Followers (#441)*.
 
