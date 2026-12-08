@@ -131,10 +131,11 @@ test.describe('copy recipients', () => {
     await expect(page.getByRole('heading', { name: 'You were copied on this ticket' })).toBeVisible()
     const reply = page.getByRole('textbox', { name: 'Add a reply' })
     await expect(reply).toBeVisible()
-    // The rich editor takes keystrokes, not fill(): the send button stays off
-    // until the editor has reported the text.
+    // The rich editor takes keystrokes, not fill(). Wait for the whole line to
+    // be in it before sending: the send button turns on at the first letter.
     await reply.click()
     await reply.pressSequentially('Still jammed after the reset')
+    await expect(reply).toContainText('Still jammed after the reset')
     const send = page.getByRole('button', { name: 'Send reply' })
     await expect(send).toBeEnabled()
     await send.click()
