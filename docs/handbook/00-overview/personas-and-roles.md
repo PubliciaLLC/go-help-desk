@@ -85,7 +85,7 @@ Other terms: [[glossary#Requester]], [[glossary#Staff]], [[glossary#Administrato
 3. A role the code does not recognise is a `requester` everywhere, never staff. (src: backend/internal/domain/viewer/viewer.go#KindOfRole) (test: backend/internal/domain/ticket/visibility_test.go#TestTicketVisibility_UnknownRoleIsReporter) (spec: DESIGN.md, section "One rule per question: the viewer layer (1.3.0)")
 4. A request with no credential is `anonymous`, the zero value, which sees least; on the public catalogue (only while guest submission is on) the caller with no credential is a `guest`. (src: backend/internal/domain/viewer/viewer.go#Kind) (src: backend/internal/server/viewer.go#Server.buildCatalogueViewer)
 5. A request carrying a valid guest link is a `guest` viewer bound to exactly one ticket (`GuestTicketID`), with no account (`UserID` is nil). (src: backend/internal/middleware/guestauth.go#GuestAuth) (spec: DESIGN.md, section "One rule per question: the viewer layer (1.3.0)")
-6. The capability table has six persona columns: anonymous, guest, requester, CC, staff, administrator. CC is a party on one ticket, not a viewer kind, and the column has cells but no caller yet (#696). (src: backend/internal/domain/capability/capability.go#Persona) (src: backend/internal/domain/capability/capability.go#PersonaOf) (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)")
+6. The capability table has six persona columns: anonymous, guest, requester, CC, staff, administrator. CC is a party on one ticket, not a viewer kind. A signed-in requester or staff member with a live, linked copy row on a ticket, while `ticket_cc_enabled` is on and the ticket is outside their own reach, is answered the CC persona for that ticket (`ticket.Service.Access`, step 2; `PersonaOf` with `PartyCC`). The handlers' `Require` still reads the Requester column for a copy (see [[capability-table]] rule 9). (src: backend/internal/domain/capability/capability.go#PersonaOf) (CC build, #696, not on beta yet: `backend/internal/domain/ticket/visibility.go#Service.Access`) (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)")
 7. A viewer kind nobody defined maps to the anonymous persona, so a forgotten case reads the least. (src: backend/internal/domain/capability/capability.go#PersonaOf) (test: backend/internal/domain/capability/capability_test.go#TestPersonaOf)
 8. A machine credential acts at its owner's current role: an API key at its owner's role, an OAuth client at its service user's role, a connection token at the role of the person who approved it. Its viewer has `Machine` set and its `Via` is `api` (REST) or `mcp`. A signed-in session on the MCP routes also has the door `mcp`. A machine credential always has `MFAPassed` set on the actor it attaches, so it is never the half-signed-in requester. (src: backend/internal/server/viewer.go#Server.buildViewer) (spec: DESIGN.md, section "One rule per question: the viewer layer (1.3.0)")
 9. A requester can never own an API key: the scope ceiling for the `user` role is empty, and a key whose owner's role holds no scope authenticates nobody. (src: backend/internal/domain/auth/scope.go#ScopesForRole) (src: backend/internal/middleware/auth.go#APIKeyAuth) (test: backend/internal/server/apikey_role_scopes_test.go#TestScopesForRole_RequesterGetsNone)
@@ -95,6 +95,7 @@ Other terms: [[glossary#Requester]], [[glossary#Staff]], [[glossary#Administrato
 13. A staff member's scope comes only from group membership; items do not factor into scope. (src: backend/internal/domain/viewer/viewer.go#Scope) (spec: DESIGN.md, section "Groups & Scope")
 14. A requester sees only an allowed list of a ticket's keys; a field added later is hidden from requesters until added on purpose. A guest sees a strict subset of that list. (src: backend/internal/domain/ticket/requester_view.go#FilterForViewer) (src: backend/internal/domain/ticket/requester_view.go#FilterForGuest) (test: backend/internal/domain/ticket/requester_view_test.go#TestRequesterKeys_EveryTicketKeyIsClassified) (spec: DESIGN.md, section "What a requester sees of a ticket")
 15. With `saml_enabled` on ("Require SAML for staff and users"), only an administrator may sign in with a password or through OIDC. (src: backend/internal/domain/user/user.go#MaySignInWithoutSAML) (spec: DESIGN.md, section "Local Auth (Default)")
+16. A copy recipient (a CC, 1.3.0) is a person on one ticket and never a role. Only an account with the `user` role is ever a CC party. A staff member or administrator who is copied keeps their staff access where it reaches (scope wins, rule 1 of `Access`), and outside it is a requester-shaped copy for that ticket only: a staff-only action there answers `403 forbidden`. A copy's reply is labelled as the requester's side (`by_cc`), and a copy never adds copies, opens a follow-up or changes status. (CC build, #696, not on beta yet: `backend/internal/domain/ticket/visibility.go#Service.Access`) (CC build, #696, not on beta yet: `backend/internal/domain/ticket/visibility.go#Access.AsCopy`) (CC build, #696: DESIGN.md, "Ticket CC recipients") (spec: DESIGN.md, section "Users & Roles")
 
 ## Edge cases
 
@@ -119,7 +120,7 @@ flowchart TD
     RO -->|user or unknown| RQ
     AD --> P[Capability persona]
     ST --> P
-    RQ -->|party CC on this ticket| CC[CC persona, planned]
+    RQ -->|party CC on this ticket| CC[CC persona]
     RQ --> P
     GU --> P
     AN --> P
@@ -136,7 +137,7 @@ anonymous (rule 4). (src: backend/internal/domain/viewer/viewer.go#KindOfRole) (
 |---|---|---|---|
 | anonymous | Anonymous | no credential (public routes only) | no |
 | guest | Guest | `Authorization: Guest <token>` on the guest routes; or no credential on the public catalogue | no |
-| requester | Requester, or CC on a ticket where the party is answered (planned) | `user` role, unknown role, or any half-signed-in session; also a `user`-role service user or a connection token of a requester | yes |
+| requester | Requester, or CC on a ticket where the party is answered (a linked copy row, `Access` step 2) | `user` role, unknown role, or any half-signed-in session; also a `user`-role service user or a connection token of a requester | yes |
 | staff | Staff | `staff` role, fully signed in | yes |
 | admin | Administrator | `admin` role, fully signed in | yes |
 
@@ -149,7 +150,7 @@ A credential kind is recorded beside the viewer: `session`, `api_key`, `oauth_cl
 
 This is a summary for orientation. The capability table is the one statement of who may do what;
 the router's role gates and the doors enforce it, and the parity matrix holds them to it. Read
-[[capability-table]] for the 101 rows and their cells.
+[[capability-table]] for the 109 rows and their cells.
 
 | Area | Anonymous | Guest | Requester | Staff | Administrator |
 |---|---|---|---|---|---|
@@ -187,6 +188,7 @@ dropdown; it does not define permissions. See [[users-and-user-management]].
 - `saml_enabled` limits password and OIDC sign-in to administrators.
 - `staff_can_create_api_keys` lets staff create API keys for themselves. An administrator can still issue a key for a staff member without it.
 - `guest_submission_enabled` turns the guest persona on.
+- `ticket_cc_enabled` gives a linked copy the CC persona on the tickets they are copied on; with it off, a copy has no access and the copy's row is kept. `guest_cc_enabled` ("Copy recipients only") lets a guest be copied without filing. See [[settings-keys]].
 - `mfa_enforced_roles` and `passkey_required_roles` decide which roles owe a second factor.
 
 ## Events and audit
@@ -229,4 +231,4 @@ included) and the keys its new role could not hold. See [[credential-lifecycle]]
 
 > [!question] DESIGN.md "Users & Roles" names the third role **User**, the code calls it `user`, and the viewer, the capability table and most of DESIGN call that person a **requester**. The handbook uses "requester" for the person and `user` for the stored value. Confirm this is the intended vocabulary.
 
-> [!question] The plan's persona list for this note includes "CC". At `verified_at` nothing sets a CC party (#696); the column exists in the capability table with cells and no caller. This note describes it as planned.
+> [!question] The CC persona is live as of the 1.3.0 copy-recipients build (#696): `ticket.Access` sets the party for a linked copy and `PersonaOf` maps it. The residual that `Require` reads the Requester column for a copy is recorded in [[capability-table]] rule 9; the owner has not yet decided whether to make the CC column live in `Require`.

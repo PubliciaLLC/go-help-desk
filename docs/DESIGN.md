@@ -889,7 +889,10 @@ keeps their staff access and nothing more, and **their reply is a staff reply**
   invite more guests is a spam relay. Adding is session-only: an API key or
   OAuth client is refused with `403 session_required` (`DenyMachineCredentials`),
   as for followers. A ticket that is **Closed** refuses an add with
-  `409 ticket_closed` (removing still works). The public guest form (`/submit`,
+  `409 ticket_closed` for the requester's side signed in, and a guest's add through
+  its link gets the generic guest `404`, as every guest write does (#349,
+  `TestGuest_EveryWriteRouteRefusesAClosedTicketWithTheGenericNotFound`). Removing
+  still works. The public guest form (`/submit`,
   `POST /guest/tickets`) has **no** CC field: an anonymous form that mails
   arbitrary addresses is a relay. The new-ticket form for signed-in people does
   (`cc` on `POST /tickets`, below).
