@@ -16454,7 +16454,7 @@ GET /api/v1/tickets/{id}/replies	req_oauth/write	base	401:unauthorized	error,err
 GET /api/v1/tickets/{id}/replies	staff	base	2xx	[].author_id,[].author_name,[].body,[].body_format,[].copy_recipient,[].created_at,[].id,[].internal,[].notify_customer,[].ticket_id
 GET /api/v1/tickets/{id}/replies	staff	scope_on	2xx	[].author_id,[].author_name,[].body,[].body_format,[].copy_recipient,[].created_at,[].id,[].internal,[].notify_customer,[].ticket_id
 GET /api/v1/tickets/{id}/replies	staff@cc	base	2xx	[].author_id,[].author_name,[].body,[].body_format,[].copy_recipient,[].created_at,[].id,[].internal,[].notify_customer,[].ticket_id
-GET /api/v1/tickets/{id}/replies	staff@cc	cc_scope_on	2xx	[].author_name,[].body,[].body_format,[].copy_recipient,[].created_at,[].id
+GET /api/v1/tickets/{id}/replies	staff@cc	cc_scope_on	2xx	[].author_name,[].body,[].body_format,[].copy_recipient,[].created_at,[].id,[].internal
 GET /api/v1/tickets/{id}/replies	staff@cc	scope_on	404:not_found	error,error.code,error.message
 GET /api/v1/tickets/{id}/replies	staff@out	base	2xx	[].author_id,[].author_name,[].body,[].body_format,[].copy_recipient,[].created_at,[].id,[].internal,[].notify_customer,[].ticket_id
 GET /api/v1/tickets/{id}/replies	staff@out	cc_scope_on	404:not_found	error,error.code,error.message

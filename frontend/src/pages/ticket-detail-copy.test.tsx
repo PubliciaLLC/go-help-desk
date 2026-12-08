@@ -39,7 +39,9 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 interface ServeOpts {
-  access?: 'read' | 'reply'
+  access?: 'read' | 'reply' | 'reply_notes'
+  // The replies the server answers for the ticket.
+  replies?: unknown[]
   // The copy list the server answers. Default: the viewer's own copy row.
   ccs?: unknown[]
   ccsOn?: boolean
@@ -59,6 +61,9 @@ function serve(opts: ServeOpts = {}) {
     }
     if (url === `/tickets/${TICKET_ID}/ccs`) {
       return Promise.resolve({ data: { ccs, total: ccs.length } })
+    }
+    if (url === `/tickets/${TICKET_ID}/replies`) {
+      return Promise.resolve({ data: opts.replies ?? [] })
     }
     if (url === '/site') {
       return Promise.resolve({ data: { ticket_cc_enabled: opts.ccsOn ?? true } })
@@ -159,5 +164,23 @@ describe('the composer copy note on the ticket page', () => {
 
     expect(await screen.findByRole('button', { name: 'Save entry' })).toBeTruthy()
     expect(screen.queryByText(/will be emailed this reply/)).toBeNull()
+  })
+})
+
+// S4: a copy at reply_notes reads the internal notes, and the server marks each
+// reply internal, so the page labels a note as one. A copy at reply reads none.
+describe('internal notes on a copy\'s ticket page', () => {
+  const replies = [
+    { id: 'r-pub', author_name: 'Sam Staff', body: 'Public answer', body_format: 'plain', created_at: '2026-09-21T10:00:00Z', internal: false },
+    { id: 'r-note', author_name: 'Sam Staff', body: 'Private note', body_format: 'plain', created_at: '2026-09-21T11:00:00Z', internal: true },
+  ]
+
+  it('marks a note a copy at reply_notes can read as an internal note', async () => {
+    serve({ access: 'reply_notes', replies })
+    renderWithQuery(<TicketDetailPage />)
+
+    expect(await screen.findByText('Private note')).toBeTruthy()
+    expect(screen.getAllByText('Internal note')).toHaveLength(1)
+    expect(screen.getByText('Public answer')).toBeTruthy()
   })
 })

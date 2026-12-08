@@ -224,6 +224,14 @@ var requesterReplyKeys = []string{"id", "body", "body_format", "created_at", "au
 //	notify_customer  staff's mail choice
 var requesterNeverReplyKeys = []string{"author_id", "ticket_id", "internal", "notify_customer"}
 
+// copyNotesReply is the reply a copy at reply_notes is given: the requester's
+// keys, plus internal, so the copy can tell a note it may read from a public
+// reply. A requester never gets internal, so requesterReply keeps its own keys.
+type copyNotesReply struct {
+	requesterReply
+	Internal bool `json:"internal"`
+}
+
 // unknownAuthor stands in for an author's name a requester cannot be given.
 const unknownAuthor = "Unknown user"
 
@@ -376,8 +384,12 @@ func replyView(v viewer.Viewer, r Reply) any {
 	if name == "" {
 		name = unknownAuthor
 	}
-	return requesterReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, AuthorName: name,
+	rr := requesterReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, AuthorName: name,
 		CopyRecipient: requesterCopy(v, r)}
+	if v.CC != nil && seesNotes(v) {
+		return copyNotesReply{requesterReply: rr, Internal: r.Internal}
+	}
+	return rr
 }
 
 // ── attachments ──────────────────────────────────────────────────────────────

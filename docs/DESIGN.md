@@ -1226,7 +1226,10 @@ they attempt answers `403` (owner default, R0 Q1).
   answer says nothing about accounts there either. In the conversation a CC's reply is labelled with the CC's
   address for the requester, "You" for the CC who wrote it, and "Another copy
   recipient" for other CCs; staff see the address and, for a linked CC, the
-  account's name. On a link the reply carries `side`, from the viewer's seat:
+  account's name. A copy at `reply_notes` is shown the internal notes, and
+  every reply it is shown carries `internal` (true for a note), so it can tell a
+  note from a public reply; a copy at `reply` gets no `internal` key at all. On
+  a link the reply carries `side`, from the viewer's seat:
   `you` (the viewer's own words, the only `from_you`), `requester` (the account
   or guest who asked), `copy` (another copy recipient) or `support` (staff). A
   reply's author is the requester when it is the ticket's reporter (the

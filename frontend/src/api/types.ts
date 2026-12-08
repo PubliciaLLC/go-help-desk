@@ -615,8 +615,8 @@ export interface Reply {
   body: string
   // How body is shown (#443).
   body_format: TextFormat
-  // Staff and administrators only: a requester is never sent an internal note,
-  // so for them the key is absent and the reply is public.
+  // Sent to staff, administrators and a copy at reply_notes, who read the notes:
+  // for everybody else the key is absent and the reply is public.
   internal?: boolean
   // Staff and administrators only.
   notify_customer?: boolean
