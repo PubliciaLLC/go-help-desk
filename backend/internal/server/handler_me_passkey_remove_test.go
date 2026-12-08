@@ -27,10 +27,8 @@ func signedInWithKey(t *testing.T) (*harness, *session, uuid.UUID) {
 	keepLastCookies(s)
 
 	require.NoError(t, h.passkeyStore.Create(context.Background(), passkeyFor(h.staffID, "second-key")))
-	creds, err := h.passkeyStore.ListByUser(context.Background(), h.staffID)
-	require.NoError(t, err)
-	require.Len(t, creds, 2)
-	return h, s, creds[1].ID
+	require.EqualValues(t, 2, passkeysOnAccount(t, h))
+	return h, s, keyIDOf(t, h, []byte("second-key"))
 }
 
 // Case 3 (S1): the key this session signed in with is removed while another

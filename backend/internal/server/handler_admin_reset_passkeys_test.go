@@ -106,7 +106,7 @@ func TestEnrollConfirm_FirstEnrolmentLosesToARivalLandingAfterTheGuard(t *testin
 	fn := "rival_enrol_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	_, err = h.tx.ExecContext(ctx, `
 		CREATE FUNCTION `+fn+`() RETURNS trigger AS $$
-		BEGIN NEW.mfa_enabled := true; NEW.mfa_secret := 'RIVAL'; RETURN NEW; END $$ LANGUAGE plpgsql;
+		BEGIN NEW.mfa_enabled := true; NEW.mfa_secret := 'RIVAL'; NEW.mfa_fp := left(encode(sha256(convert_to('RIVAL','UTF8')),'hex'),16); RETURN NEW; END $$ LANGUAGE plpgsql;
 		CREATE TRIGGER `+fn+` BEFORE UPDATE ON users FOR EACH ROW
 		WHEN (OLD.id = '`+h.userID.String()+`' AND NOT OLD.mfa_enabled AND NOT NEW.mfa_enabled)
 		EXECUTE FUNCTION `+fn+`()`)

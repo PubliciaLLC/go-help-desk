@@ -884,6 +884,16 @@ const DefaultSiteName = "Go Help Desk"
 // setting is unset, which is not a fault. Any other error from Get is.
 var ErrSettingNotFound = errors.New("setting not set")
 
+// ErrSecretUnreadable is what a Store's Get wraps when a secret setting is
+// stored but does not open: the value was damaged, moved, or sealed under
+// another SESSION_SECRET. It is not unset. Callers read it as unset, and the
+// settings warnings say why.
+var ErrSecretUnreadable = errors.New("secret setting cannot be read")
+
+// ErrSecretKeyMissing is what a Store refuses with when it has no key to seal a
+// secret setting with, so the value is not written in clear.
+var ErrSecretKeyMissing = errors.New("no key to seal a secret setting with")
+
 // SiteName returns the configured site name, trimmed, defaulting to
 // "Go Help Desk" when it is unset, blank or unreadable.
 func (s *Service) SiteName(ctx context.Context) string {

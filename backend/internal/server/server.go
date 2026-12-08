@@ -21,6 +21,7 @@ import (
 	"github.com/gorilla/sessions"
 	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
@@ -365,6 +366,12 @@ type Server struct {
 	// host (the security warning trusted_proxies_unset). Per process.
 	trustedProxiesUnset atomic.Bool
 
+	// secretsAtRest is what this process's start found about the stored secrets
+	// (the secrets_at_rest security warning). Set once by main, before the
+	// listener, and nil in a server that was not started that way (tests). Per
+	// process: each replica reports the state it started with.
+	secretsAtRest atomic.Pointer[atreststore.Report]
+
 	// rateStore is where every limiter above counts. See WithRateLimitStore.
 	rateStore ratelimit.Store
 
@@ -412,9 +419,14 @@ type Server struct {
 	// passkeys is nil when BASE_URL cannot be a relying-party id (#494);
 	// passkeysAvailable is the only way to ask, and every route that would
 	// reach the service sits behind requirePasskeys.
-	passkeys        *webauthn.Service
-	passkeysReason  string
-	passkeyStore    webauthn.Store
+	passkeys       *webauthn.Service
+	passkeysReason string
+	passkeyStore   webauthn.Store
+	// bg counts the background writes handlers start (a passkey sign-in
+	// records its key's last use off the response path). Nothing reads it in
+	// production; tests wait on it so a write cannot outlive the request that
+	// started it (WaitBackgroundForTest).
+	bg              sync.WaitGroup
 	groups          *group.Service
 	tags            *tag.Service
 	allowProbe      *chi.Mux // every route flat, for the Allow header of a 405 (see buildAllowProbe)

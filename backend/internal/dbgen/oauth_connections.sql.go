@@ -907,6 +907,22 @@ func (q *Queries) ListGrantsForUser(ctx context.Context, userID uuid.UUID) ([]Li
 	return items, nil
 }
 
+const lockAllUsersForConnectionEnd = `-- name: LockAllUsersForConnectionEnd :exec
+SELECT id FROM users ORDER BY id FOR NO KEY UPDATE
+`
+
+// First statement of an org-wide disconnect (DELETE /admin/connections, with or
+// without an app). Takes EVERY account's row FOR NO KEY UPDATE, the lock an
+// approval holds (LockUserForGrant), in id order: an approval in flight on any
+// account is waited for, so the delete that follows sees its connection, and
+// one that comes after is the person's own. Every account, not only those with
+// a connection: a first approval is the case this exists for. Ordered by id so
+// two of these cannot deadlock with each other.
+func (q *Queries) LockAllUsersForConnectionEnd(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, lockAllUsersForConnectionEnd)
+	return err
+}
+
 const lockGrantOfCode = `-- name: LockGrantOfCode :one
 SELECT g.id FROM oauth_authorization_requests r
 JOIN oauth_grants g ON g.id = r.grant_id

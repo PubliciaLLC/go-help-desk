@@ -46,7 +46,7 @@ func newKeyFixture(t *testing.T) *keyFixture {
 	t.Cleanup(closeDB)
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	t.Cleanup(rollback)
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	f := &keyFixture{
 		t: t, ctx: context.Background(), tx: tx, store: store,
 		svc: user.NewService(store, auth.KeyCeiling, user.WithAuditStore(auditstore.New(q)), user.WithBcryptCost(4)),
@@ -193,7 +193,7 @@ func TestSetRole_LastAdminRefusalRevokesNothing(t *testing.T) {
 	// the one made here would not be the last.
 	_, err := tx.ExecContext(context.Background(), `UPDATE users SET disabled = TRUE WHERE role = 'admin'`)
 	require.NoError(t, err)
-	f := &keyFixture{t: t, ctx: context.Background(), tx: tx, store: userstore.New(q)}
+	f := &keyFixture{t: t, ctx: context.Background(), tx: tx, store: userstore.New(q).WithKey(testAtRestKey())}
 	f.svc = user.NewService(f.store, auth.KeyCeiling)
 	sole := f.person(user.RoleAdmin)
 	f.key(sole, "settings:write")
@@ -283,7 +283,7 @@ func TestKeyRevocation_AuditIsInTheSameTransaction(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	t.Cleanup(closeDB)
 	ctx := context.Background()
-	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL)
+	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(testAtRestKey())
 	// Deliberately no audit store on the service: whatever lands in audit_log
 	// was written by the store.
 	svc := user.NewService(store, auth.KeyCeiling, user.WithBcryptCost(4))

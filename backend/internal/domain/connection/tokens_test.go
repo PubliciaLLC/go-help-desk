@@ -736,6 +736,53 @@ func TestRevokeAll(t *testing.T) {
 	}
 }
 
+// An org-wide delete takes the accounts' rows before it reads or deletes, the
+// lock an approval holds: an approval in flight is waited for, and a lock that
+// fails deletes nothing.
+func TestOrgWideRevokeLocksTheAccountsFirst(t *testing.T) {
+	e := newEnv(t)
+	c := e.register("Claude", webRedirect)
+	admin := e.f.addUser(user.RoleAdmin)
+	e.connect(e.user, c, webRedirect)
+	e.f.s.audit = nil
+
+	calls := func(name string) int {
+		for i, call := range e.f.calls {
+			if call == name {
+				return i
+			}
+		}
+		return -1
+	}
+	cases := []struct {
+		name   string
+		revoke func() (int64, error)
+		delete string
+	}{
+		{"every connection", func() (int64, error) { return e.svc.RevokeAll(ctx, admin.id) }, "DeleteAllGrants"},
+		{"one app", func() (int64, error) { return e.svc.RevokeAllForClient(ctx, admin.id, c.ID) }, "DeleteGrantsForClient"},
+	}
+	for _, tc := range cases {
+		e.connect(e.user, c, webRedirect)
+		e.f.calls = nil
+		if _, err := tc.revoke(); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		lock, del := calls("LockAccountsForConnectionEnd"), calls(tc.delete)
+		if lock < 0 || del < 0 || lock > del {
+			t.Errorf("%s: calls = %v: the accounts are locked before the delete", tc.name, e.f.calls)
+		}
+	}
+
+	e.connect(e.user, c, webRedirect)
+	e.f.fail["LockAccountsForConnectionEnd"] = errFault
+	for _, tc := range cases {
+		if _, err := tc.revoke(); !errors.Is(err, errFault) || len(e.f.s.grants) != 1 {
+			t.Errorf("%s: a failed lock: err=%v grants=%d, want the fault and nothing deleted", tc.name, err, len(e.f.s.grants))
+		}
+	}
+}
+
 // ---- Hygiene ----
 
 var hex64 = regexp.MustCompile(`[0-9a-f]{64}`)

@@ -88,3 +88,13 @@ func TestRedact_SAMLCertificateKeysAreShown(t *testing.T) {
 		}
 	}
 }
+
+// The sign-in throttle entry (login_throttled) shows its count and the window
+// it was spent in. Both survive Redact, so the audit view can show them.
+func TestRedact_LoginThrottleKeysAreShown(t *testing.T) {
+	after := map[string]any{"count": 5, "window_seconds": 60}
+	_, got := Redact(nil, after)
+	if got["count"] != 5 || got["window_seconds"] != 60 {
+		t.Fatalf("login_throttled keys dropped by Redact: %v", got)
+	}
+}

@@ -2,7 +2,7 @@
 #
 # Regenerates the website screenshots from a freshly seeded 1.3.0 instance.
 # A run is three captures with two seeds between them: the empty instance (15),
-# the main seed (01 to 28 except 02), then the extras seed (02, and 29 and later).
+# the main seed (01 to 28 except 02 and 22), then the extras seed (02, 22, and 29 and later).
 # The extras come last because they file a ticket, archive a category and change settings, which
 # would show in the older shots.
 #
@@ -10,8 +10,8 @@
 # need: two months of tickets with SLA tracking, one breached and one at risk.
 # The API cannot backdate, so one step in between moves those tickets in time
 # with SQL (frontend/scripts/screenshots/backdate.sql, against the screenshot
-# database only). The order is: capture 15, seed, capture 01 to 28 except 02, seed the
-# extras, backdate, capture 02 and 29 and later. The older shots are taken
+# database only). The order is: capture 15, seed, capture 01 to 28 except 02 and 22,
+# seed the extras, backdate, capture 02, 22 and 29 and later. The older shots are taken
 # before any history exists, so they look as they always did.
 #
 #   ./scripts/screenshots.sh                    build, seed and capture into a new output directory

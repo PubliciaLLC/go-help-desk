@@ -35,6 +35,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -1810,6 +1811,28 @@ func TestOpenAPISpec_AdminUserSummaryHasNoTheme(t *testing.T) {
 	for _, r := range req {
 		if r == "theme" {
 			t.Error("AdminUserSummary requires theme: the handler does not return it")
+		}
+	}
+}
+
+// GET /admin/settings is read by a session and by a machine credential, and a
+// machine credential is not sent the SSO secret flags. A flag listed as required
+// is one every reader is promised, so no SSO flag may be required there.
+func TestOpenAPISpec_SettingsDumpRequiresOnlyWhatAKeyIsSent(t *testing.T) {
+	doc := loadSpec(t)
+	o, ok := doc.ops["GET /api/v1/admin/settings"]
+	if !ok {
+		t.Fatal("GET /api/v1/admin/settings is not in the spec")
+	}
+	var required []string
+	parts, _ := specResponse200(o)["allOf"].([]any)
+	for _, p := range parts {
+		m, _ := p.(map[string]any)
+		required = append(required, stringList(m["required"])...)
+	}
+	for _, k := range admin.SecretKeys() {
+		if p, _ := admin.Policy(k); p.SessionRead && slices.Contains(required, k+"_set") {
+			t.Errorf("GET /admin/settings requires %s_set, but a machine credential is not sent it", k)
 		}
 	}
 }

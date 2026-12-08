@@ -230,3 +230,16 @@ func TestUpdateCheckKeys(t *testing.T) {
 	require.True(t, admin.IsServerKeptKey(admin.KeySiteLogoURL))
 	require.False(t, admin.IsServerKeptKey(admin.KeyUpdateCheckEnabled))
 }
+
+// The SSO configuration is read in a session only, and the rule is the prefix:
+// every saml_* and oidc_* setting carries SessionRead, and nothing else does. A
+// new SSO key without the flag would be shown to a key by the settings dump, and
+// nothing else would say so.
+func TestSettingPolicy_SSOKeysAreSessionReadOnly(t *testing.T) {
+	for _, k := range admin.KnownKeys() {
+		p, _ := admin.Policy(k)
+		sso := strings.HasPrefix(k, "saml_") || strings.HasPrefix(k, "oidc_")
+		require.Equal(t, sso, p.SessionRead,
+			"%s: SessionRead must be %v (the saml_* and oidc_* settings are read in a session only)", k, sso)
+	}
+}

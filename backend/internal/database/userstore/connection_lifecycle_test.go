@@ -279,7 +279,7 @@ func TestLifecycle_LastAdminRefusalDeletesNothing(t *testing.T) {
 	t.Cleanup(rollback)
 	_, err := tx.ExecContext(context.Background(), `UPDATE users SET disabled = TRUE WHERE role = 'admin'`)
 	require.NoError(t, err)
-	f := &keyFixture{t: t, ctx: context.Background(), tx: tx, store: userstore.New(q)}
+	f := &keyFixture{t: t, ctx: context.Background(), tx: tx, store: userstore.New(q).WithKey(testAtRestKey())}
 	f.svc = user.NewService(f.store, auth.KeyCeiling, user.WithAuditStore(auditstore.New(q)), user.WithBcryptCost(4))
 	sole := f.person(user.RoleAdmin)
 	app, clientID := f.app()

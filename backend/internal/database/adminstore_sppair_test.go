@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
@@ -32,7 +33,9 @@ func newSPPairFx(t *testing.T) *spPairFx {
 	t.Helper()
 	db, cleanup := testutil.NewIsolatedDB(t)
 	t.Cleanup(cleanup)
-	store := adminstore.NewWithDB(db.Queries, db.SQL)
+	key, err := atrest.DeriveKey("0123456789abcdef0123456789abcdef-sppair-test")
+	require.NoError(t, err)
+	store := adminstore.NewWithDB(db.Queries, db.SQL).WithKey(key)
 	return &spPairFx{ctx: context.Background(), store: store, svc: admin.NewService(store), au: auditstore.New(db.Queries)}
 }
 

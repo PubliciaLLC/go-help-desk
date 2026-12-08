@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/reputation"
 	"github.com/publiciallc/go-help-desk/backend/internal/updatecheck"
@@ -190,6 +191,16 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	// The flag says whether a non-empty value is stored and nothing else. It
 	// cannot be used to confirm a guess at the value, which is what echoing
 	// the secret itself would allow.
+	//
+	// A machine credential is not shown the session-only rows (the SSO
+	// configuration), flags included: the dump is the same page's read, and
+	// that page is a session's.
+	a := authmw.GetActor(r)
+	machine := a != nil && a.Machine
+	hidden := func(k string) bool {
+		p, _ := admin.Policy(k)
+		return machine && p.SessionRead
+	}
 	secrets := admin.SecretKeys()
 	out := make(map[string]json.RawMessage, len(all)+len(secrets))
 
@@ -199,11 +210,13 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	// the UI back where it started, unable to tell "not configured" from
 	// "the server did not say".
 	for _, k := range secrets {
-		out[k+"_set"] = json.RawMessage("false")
+		if !hidden(k) {
+			out[k+"_set"] = json.RawMessage("false")
+		}
 	}
 	for k, v := range all {
 		p, ok := admin.Policy(k)
-		if !ok {
+		if !ok || hidden(k) {
 			continue
 		}
 		switch p.Dump {
@@ -1347,6 +1360,10 @@ type securityWarnings struct {
 	// the visitor. A per-process flag that stays until restart. Always present.
 	TrustedProxiesUnset bool `json:"trusted_proxies_unset"`
 
+	// SecretsAtRest is what this process's start found about the stored secrets.
+	// Always present; see secretsAtRestStatus. Per process, like the flag above.
+	SecretsAtRest secretsAtRestStatus `json:"secrets_at_rest"`
+
 	// Update is set when the opt-in update check (#170) has found a release
 	// newer than the one running. Absent otherwise, including while the check
 	// is off. Read from the stored answer: this endpoint never causes a request.
@@ -1601,7 +1618,53 @@ func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Reques
 		WebhookShortSecret:        s.webhooksWithShortSecret(r.Context()),
 		MCPConnectionsNeedHTTPS:   s.connectionsNeedHTTPS(r.Context()),
 		TrustedProxiesUnset:       s.trustedProxiesUnset.Load(),
+		SecretsAtRest:             s.secretsAtRestStatus(),
 	})
+}
+
+// secretsAtRestStatus is the start-time report of secrets at rest, as the
+// security warnings show it. Names and counts only: never a value or ciphertext.
+type secretsAtRestStatus struct {
+	// KeyID names the SESSION_SECRET key this process started under (16 hex
+	// characters). Empty when the process did not run the start check.
+	KeyID string `json:"key_id"`
+
+	// Plaintext is how many stored secrets were found in clear at the start and
+	// sealed then. Nonzero after a start means a value was written in clear
+	// (before the upgrade, or by hand) and has since been sealed.
+	Plaintext int `json:"plaintext"`
+
+	// Unreadable names the stored secrets that do not open under this key: each
+	// reads as unset, and a webhook is paused. Locations, not values: for
+	// example settings/oidc_client_secret or webhook_configs.secret/<id>. Always
+	// an array.
+	Unreadable []string `json:"unreadable"`
+
+	// UnreadableTOTPAccounts counts the users.mfa_secret entries of Unreadable.
+	UnreadableTOTPAccounts int `json:"unreadable_totp_accounts"`
+}
+
+// SetSecretsAtRest records what the start found about the stored secrets. main
+// calls it once, after the start check and before the listener.
+func (s *Server) SetSecretsAtRest(r atreststore.Report) {
+	s.secretsAtRest.Store(&r)
+}
+
+func (s *Server) secretsAtRestStatus() secretsAtRestStatus {
+	out := secretsAtRestStatus{Unreadable: []string{}}
+	rep := s.secretsAtRest.Load()
+	if rep == nil {
+		return out
+	}
+	out.KeyID = rep.KeyID
+	out.Plaintext = rep.Sealed
+	out.Unreadable = append(out.Unreadable, rep.Unreadable...)
+	for _, loc := range rep.Unreadable {
+		if strings.HasPrefix(loc, "users.mfa_secret/") {
+			out.UnreadableTOTPAccounts++
+		}
+	}
+	return out
 }
 
 // samlRequiredStatus says why SAML is not loaded: "incomplete" when the stored

@@ -43,7 +43,7 @@ func TestLookupRequesters_OneQueryTenEnabledAccounts(t *testing.T) {
 	defer closeDB()
 	ctx := context.Background()
 	counter := &queryCounter{DB: db.SQL}
-	store := userstore.New(dbgen.New(counter))
+	store := userstore.New(dbgen.New(counter)).WithKey(testAtRestKey())
 
 	// 60 matches, only the multiples of 7 enabled (9 of them); and one match
 	// each that is deleted and a service identity, which are never found.
@@ -111,7 +111,7 @@ func TestLookupRequesterByID_ExcludesWhatTheSearchExcludes(t *testing.T) {
 	db, closeDB := freshDatabase(t)
 	defer closeDB()
 	ctx := context.Background()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 
 	live := user.User{
 		ID: uuid.New(), Email: "byid-live@test.local", DisplayName: "ById Live",
@@ -154,7 +154,7 @@ func TestLookupRequesterByEmail_ExcludesWhatTheSearchExcludes(t *testing.T) {
 	db, closeDB := freshDatabase(t)
 	defer closeDB()
 	ctx := context.Background()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 
 	live := user.User{
 		ID: uuid.New(), Email: "bymail-live@test.local", DisplayName: "ByMail Live",
@@ -195,7 +195,7 @@ func TestLookupRequesterByEmail_LegacyMixedCase(t *testing.T) {
 	db, closeDB := freshDatabase(t)
 	defer closeDB()
 	ctx := context.Background()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 
 	insert := func(id uuid.UUID, email, created string) {
 		t.Helper()

@@ -722,17 +722,34 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Recorded off the response path: a sign-in must not wait on a timestamp
-	// or fail because of one. The same shape webhook dispatch uses.
-	go func(id uuid.UUID, count int64) {
-		if err := s.passkeyStore.Touch(context.WithoutCancel(r.Context()), id, count); err != nil {
-			slog.Warn("recording passkey use failed", "credential", id, "error", err)
-		}
-	}(used.ID, used.SignCount)
+	// Recorded off the response path, and started only as the handler returns:
+	// the write must not overlap this handler's own queries on a connection
+	// they share.
+	defer s.recordPasskeyUse(r.Context(), used.ID, used.SignCount)
 
 	if err := s.writeSession(w, r, passkeyLoginSession(sd, a, time.Now(), used.ID)); err != nil {
 		handleError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// backgroundWriteTimeout bounds a background write (a key's last use, a failed
+// sign-in's audit entry), so a hung database cannot hold a goroutine (or a
+// test's WaitBackgroundForTest) forever.
+const backgroundWriteTimeout = 10 * time.Second
+
+// recordPasskeyUse notes a sign-in's last use of its key in the background. A
+// sign-in must not wait on a timestamp or fail because of one. The same shape
+// webhook dispatch uses. s.bg lets a test wait for it (WaitBackgroundForTest).
+func (s *Server) recordPasskeyUse(ctx context.Context, id uuid.UUID, count int64) {
+	s.bg.Add(1)
+	go func() {
+		defer s.bg.Done()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundWriteTimeout)
+		defer cancel()
+		if err := s.passkeyStore.Touch(ctx, id, count); err != nil {
+			slog.Warn("recording passkey use failed", "credential", id, "error", err)
+		}
+	}()
 }

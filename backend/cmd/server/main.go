@@ -11,14 +11,17 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
 	"syscall"
 	"time"
 
 	"github.com/gorilla/sessions"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/cannedresponsestore"
@@ -94,6 +97,15 @@ func main() {
 		code := prepareReplySearchCommand(ctx, os.Args[2:], os.Stdout)
 		stop()
 		os.Exit(code)
+	}
+	if len(os.Args) > 1 && slices.Contains(secretsSubcommands, os.Args[1]) {
+		// Operator commands on the secrets at rest: one run, then exit, so a
+		// refused or failed change never starts a server (see secrets.go).
+		if err := secretsCommand(context.Background(), os.Args[1], os.Args[2:], os.Stdout); err != nil {
+			slog.Error(os.Args[1], "error", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "unlock" {
 		var email string
@@ -222,7 +234,7 @@ func run() error {
 	}
 	slog.Info(migrated.String(), "from", migrated.From, "to", migrated.To)
 
-	pool, err := database.New(ctx, cfg.DatabaseURL)
+	pool, err := database.New(ctx, cfg.DatabaseURL, "go-help-desk")
 	if err != nil {
 		return fmt.Errorf("connecting to database: %w", err)
 	}
@@ -231,6 +243,31 @@ func run() error {
 	// sqlc requires a database/sql-compatible interface; wrap the pgxpool.
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	q := dbgen.New(sqlDB)
+
+	// ── Secrets at rest ────────────────────────────────────────────────────────
+	// Before any store or listener: a SESSION_SECRET that does not open the
+	// stored secrets stops the start, and changes nothing (see atreststore).
+	atKey, err := atrest.DeriveKey(cfg.SessionSecret)
+	if err != nil {
+		return fmt.Errorf("deriving secrets key: %w", err)
+	}
+	atRep, err := atreststore.Open(ctx, sqlDB, atKey)
+	if err != nil {
+		return fmt.Errorf("checking secrets at rest: %w", err)
+	}
+	if atRep.Created {
+		slog.Info("secrets at rest: key check written", "key_id", atRep.KeyID)
+	}
+	if atRep.Rekeyed {
+		slog.Warn("stored secrets key changed; no stored secrets were affected", "key_id", atRep.KeyID)
+	}
+	if atRep.Sealed > 0 {
+		slog.Info("secrets at rest: stored secrets sealed", "count", atRep.Sealed)
+	}
+	if len(atRep.Unreadable) > 0 {
+		slog.Warn("secrets at rest: stored secrets cannot be read and read as unset",
+			"count", len(atRep.Unreadable), "locations", atRep.Unreadable)
+	}
 
 	// ── JWT Secret ─────────────────────────────────────────────────────────────
 	// Resolve the JWT signing key. If cfg.JWTSecret is 32+ bytes, use it as-is.
@@ -251,14 +288,14 @@ func run() error {
 	}
 
 	// ── Stores ────────────────────────────────────────────────────────────────
-	uStore := userstore.NewWithDB(q, sqlDB)
+	uStore := userstore.NewWithDB(q, sqlDB).WithKey(atKey)
 	tStore := ticketstore.NewWithDB(q, sqlDB)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
-	aStore := adminstore.NewWithDB(q, sqlDB)
+	aStore := adminstore.NewWithDB(q, sqlDB).WithKey(atKey)
 	auStore := auditstore.New(q)
 	slStore := slastore.New(q)
-	authStore := authstore.NewWithDB(q, sqlDB)
+	authStore := authstore.NewWithDB(q, sqlDB).WithKey(atKey)
 	cfStore := customfieldstore.New(q, sqlDB)
 	regStore := registrationstore.New(q)
 	crStore := cannedresponsestore.New(q)
@@ -515,6 +552,9 @@ func run() error {
 		server.WithSetupStore(setupstore.New(q, sqlDB)),
 		server.WithConnections(connectionSvc),
 	)
+
+	// What the start found about the stored secrets, for the security warnings.
+	srv.SetSecretsAtRest(atRep)
 
 	srv.InitSAML(ctx)
 	if err := srv.InitOIDC(ctx); err != nil {

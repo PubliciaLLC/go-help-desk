@@ -18,7 +18,7 @@ type failingFirstMFA struct{ *fakeUserStore }
 
 var errFirstMFA = errors.New("connection refused")
 
-func (failingFirstMFA) SetSessionMFA(context.Context, uuid.UUID, string, int64, bool, string, user.FactorChangeEnds) (bool, user.FactorChangeResult, error) {
+func (failingFirstMFA) SetSessionMFA(context.Context, uuid.UUID, string, int64, int64, bool, string, user.FactorChangeEnds) (bool, user.FactorChangeResult, error) {
 	return false, user.FactorChangeResult{}, errFirstMFA
 }
 

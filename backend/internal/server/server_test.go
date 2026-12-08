@@ -306,13 +306,13 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	}
 
 	// Stores
-	uStore := userstore.New(q)
+	uStore := userstore.New(q).WithKey(harnessAtRestKey(t))
 	tStore := ticketstore.New(q).WithReplyLimits(ticketstore.DefaultReplyCap, harnessReplyTimeout)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
-	aStore := adminstore.NewWithDB(q, adminDB)
+	aStore := adminstore.NewWithDB(q, adminDB).WithKey(harnessAtRestKey(t))
 	auStore := auditstore.New(q)
-	authSt := authstore.New(q)
+	authSt := authstore.New(q).WithKey(harnessAtRestKey(t))
 	cfStore := customfieldstore.New(q, nil)
 	tagSt := tagstore.New(q)
 	crStore := cannedresponsestore.New(q)
@@ -2092,13 +2092,13 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 
 	ctx := context.Background()
 
-	uStore := userstore.New(q)
+	uStore := userstore.New(q).WithKey(harnessAtRestKey(t))
 	tStore := ticketstore.New(q)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
-	aStore := adminstore.New(q)
+	aStore := adminstore.New(q).WithKey(harnessAtRestKey(t))
 	auStore := auditstore.New(q)
-	authSt := authstore.New(q)
+	authSt := authstore.New(q).WithKey(harnessAtRestKey(t))
 	cfStore := customfieldstore.New(q, nil)
 	tagSt := tagstore.New(q)
 	crStore := cannedresponsestore.New(q)
@@ -2261,6 +2261,35 @@ func enrollMFA(t *testing.T, ctx context.Context, userSvc *user.Service, id uuid
 	code, err := totp.GenerateCode(secret, time.Now())
 	require.NoError(t, err)
 	require.NoError(t, userSvc.ConfirmMFAEnrollment(ctx, id, code))
+}
+
+// freshTOTPCode returns a code for secret that the account has not used yet
+// (S-21): the current step, unless the account last accepted that step or a
+// later one, in which case the next step. A test that needs a third code in
+// one window fails here instead of being given one: restructure the test.
+func freshTOTPCode(t *testing.T, h *harness, secret string) string {
+	t.Helper()
+	var last sql.NullInt64
+	var err error
+	if h.tx != nil {
+		err = h.tx.QueryRowContext(context.Background(),
+			`SELECT totp_last_step FROM users WHERE mfa_fp = $1 AND deleted_at IS NULL LIMIT 1`, auth.TOTPFingerprint(secret)).Scan(&last)
+	} else {
+		err = h.sqlDB.QueryRowContext(context.Background(),
+			`SELECT totp_last_step FROM users WHERE mfa_fp = $1 AND deleted_at IS NULL LIMIT 1`, auth.TOTPFingerprint(secret)).Scan(&last)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("reading the last TOTP step: %v", err)
+	}
+	now := time.Now().Unix() / 30
+	step := now
+	if last.Valid && last.Int64 >= now {
+		step = last.Int64 + 1
+	}
+	require.LessOrEqual(t, step, now+1, "a third code in one window: the test must be restructured")
+	code, err := totp.GenerateCode(secret, time.Unix(step*30, 0))
+	require.NoError(t, err)
+	return code
 }
 
 // ── MFA Enable vs Require ─────────────────────────────────────────────────────

@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 
@@ -27,11 +29,23 @@ type Store struct {
 	q  *dbgen.Queries
 	db *sql.DB // nil: SetSessionMFA runs on q as it is; see database.InTx
 
+	// key seals TOTP secrets and opens them. nil: a secret cannot be written,
+	// and a sealed one reads as unset (see sealMFA and revealMFA).
+	key *atrest.Key
+
 	// retryPause replaces the wait between lifecycleWrite attempts. Nil in
 	// production, which waits a jittered 10-50 ms; a test sets it to hold the
 	// next attempt until the transaction that killed the last one has
 	// finished, because a fixed delay cannot promise that on a loaded runner.
 	retryPause func(ctx context.Context) error
+}
+
+// WithKey returns a Store that seals TOTP secrets under k and opens them. The
+// key is never stored.
+func (s *Store) WithKey(k *atrest.Key) *Store {
+	c := *s
+	c.key = k
+	return &c
 }
 
 // New returns a Store backed by the given Queries.
@@ -43,7 +57,7 @@ func New(q *dbgen.Queries) *Store { return &Store{q: q} }
 func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 
 func (s *Store) Create(ctx context.Context, u user.User) error {
-	return create(ctx, s.q, u)
+	return create(ctx, s.q, s.key, u)
 }
 
 // CreateReleasingDeleted frees the address and creates the account in one
@@ -72,7 +86,7 @@ func (s *Store) CreateReleasingDeleted(ctx context.Context, u user.User, samlCre
 		if held {
 			return user.ErrEmailTaken
 		}
-		return create(ctx, q, u)
+		return create(ctx, q, s.key, u)
 	})
 	if err != nil {
 		return nil, err
@@ -86,7 +100,7 @@ func (s *Store) GetByEmailAnyState(ctx context.Context, email string) (user.User
 	if err != nil {
 		return user.User{}, wrapNotFound(err, "user by email", email)
 	}
-	return fromRow(row), nil
+	return s.fromRow(row), nil
 }
 
 // RelinkSAMLSubject: see the RelinkSAMLSubject query.
@@ -97,26 +111,31 @@ func (s *Store) RelinkSAMLSubject(ctx context.Context, id uuid.UUID, subject, di
 	})
 	switch {
 	case err == nil:
-		return fromRow(row), true, nil
+		return s.fromRow(row), true, nil
 	case errors.Is(err, sql.ErrNoRows):
 		return user.User{}, false, nil
 	}
 	return user.User{}, false, fmt.Errorf("relinking SAML subject: %w", err)
 }
 
-func create(ctx context.Context, q *dbgen.Queries, u user.User) error {
+func create(ctx context.Context, q *dbgen.Queries, k *atrest.Key, u user.User) error {
+	sealed, fp, err := sealMFA(k, u.ID, u.MFASecret)
+	if err != nil {
+		return err
+	}
 	return q.CreateUser(ctx, dbgen.CreateUserParams{
 		ID:           u.ID,
 		Email:        u.Email,
 		DisplayName:  u.DisplayName,
 		Role:         string(u.Role),
 		PasswordHash: u.PasswordHash,
-		MfaSecret:    u.MFASecret,
+		MfaSecret:    sealed,
 		MfaEnabled:   u.MFAEnabled,
 		SamlSubject:  u.SAMLSubject,
 		OidcSubject:  u.OIDCSubject,
 		CreatedAt:    u.CreatedAt,
 		UpdatedAt:    u.UpdatedAt,
+		MfaFp:        fp,
 	})
 }
 
@@ -125,7 +144,7 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (user.User, error) {
 	if err != nil {
 		return user.User{}, wrapNotFound(err, "user", id.String())
 	}
-	return fromRow(row), nil
+	return s.fromRow(row), nil
 }
 
 func (s *Store) GetByIDs(ctx context.Context, ids []uuid.UUID) ([]user.User, error) {
@@ -135,7 +154,7 @@ func (s *Store) GetByIDs(ctx context.Context, ids []uuid.UUID) ([]user.User, err
 	}
 	out := make([]user.User, len(rows))
 	for i, r := range rows {
-		out[i] = fromRow(r)
+		out[i] = s.fromRow(r)
 	}
 	return out, nil
 }
@@ -145,7 +164,7 @@ func (s *Store) GetByEmail(ctx context.Context, email string) (user.User, error)
 	if err != nil {
 		return user.User{}, wrapNotFound(err, "user by email", email)
 	}
-	return fromRow(row), nil
+	return s.fromRow(row), nil
 }
 
 // ServiceAccountName returns the display name (the OAuth client's name) of the
@@ -164,7 +183,7 @@ func (s *Store) GetBySAMLSubject(ctx context.Context, subject string) (user.User
 	if err != nil {
 		return user.User{}, wrapNotFound(err, "user by SAML subject", subject)
 	}
-	return fromRow(row), nil
+	return s.fromRow(row), nil
 }
 
 func (s *Store) GetByOIDCSubject(ctx context.Context, subject string) (user.User, error) {
@@ -175,21 +194,26 @@ func (s *Store) GetByOIDCSubject(ctx context.Context, subject string) (user.User
 		return user.User{}, wrapNotFound(err, "user by OIDC subject", subject)
 	}
 
-	return fromRow(row), nil
+	return s.fromRow(row), nil
 }
 
 func (s *Store) Update(ctx context.Context, u user.User) error {
-	err := s.q.UpdateUser(ctx, dbgen.UpdateUserParams{
+	sealed, fp, err := sealMFA(s.key, u.ID, u.MFASecret)
+	if err != nil {
+		return err
+	}
+	err = s.q.UpdateUser(ctx, dbgen.UpdateUserParams{
 		ID:           u.ID,
 		Email:        u.Email,
 		DisplayName:  u.DisplayName,
 		Role:         string(u.Role),
 		PasswordHash: u.PasswordHash,
-		MfaSecret:    u.MFASecret,
+		MfaSecret:    sealed,
 		MfaEnabled:   u.MFAEnabled,
 		SamlSubject:  u.SAMLSubject,
 		OidcSubject:  u.OIDCSubject,
 		UpdatedAt:    time.Now(),
+		MfaFp:        fp,
 	})
 	return inertViolation(err)
 }
@@ -210,7 +234,7 @@ func (s *Store) GetByIDAdmin(ctx context.Context, id uuid.UUID) (user.User, erro
 	if err != nil {
 		return user.User{}, wrapNotFound(err, "user", id.String())
 	}
-	return fromRow(row), nil
+	return s.fromRow(row), nil
 }
 
 func (s *Store) SoftDelete(ctx context.Context, id uuid.UUID) error {
@@ -312,6 +336,19 @@ func (s *Store) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
 	return s.q.ClearMFAFailures(ctx, id)
 }
 
+// AcceptTOTPStep records step as the account's last accepted TOTP step and
+// clears the attempt count, in one statement (S-21). It reports whether it
+// did: false when the step is not after the last one, or the secret is no
+// longer the account's (compared by fingerprint, since the stored value is
+// sealed).
+func (s *Store) AcceptTOTPStep(ctx context.Context, id uuid.UUID, secret string, step int64) (bool, error) {
+	n, err := s.q.AcceptTOTPStep(ctx, dbgen.AcceptTOTPStepParams{ID: id, Fp: auth.TOTPFingerprint(secret), Step: step})
+	if err != nil {
+		return false, fmt.Errorf("accepting TOTP step: %w", err)
+	}
+	return n == 1, nil
+}
+
 func (s *Store) GetMFALock(ctx context.Context, id uuid.UUID) (int, *time.Time, error) {
 	row, err := s.q.GetMFALock(ctx, id)
 	if err != nil {
@@ -359,7 +396,7 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]user.User, error
 	}
 	out := make([]user.User, len(rows))
 	for i, r := range rows {
-		out[i] = fromRow(r)
+		out[i] = s.fromRow(r)
 	}
 	return out, nil
 }
@@ -390,7 +427,7 @@ func (s *Store) SearchAdmin(ctx context.Context, role, q string, serviceAccount 
 	}
 	out := make([]user.User, len(rows))
 	for i, r := range rows {
-		out[i] = fromRow(r)
+		out[i] = s.fromRow(r)
 	}
 	return out, total, nil
 }
@@ -405,7 +442,7 @@ func (s *Store) LookupRequesters(ctx context.Context, q string) ([]user.User, er
 	}
 	out := make([]user.User, len(rows))
 	for i, r := range rows {
-		out[i] = fromRow(r)
+		out[i] = s.fromRow(r)
 	}
 	return out, nil
 }
@@ -417,7 +454,7 @@ func (s *Store) LookupRequesterByID(ctx context.Context, id uuid.UUID) (user.Use
 	if err != nil {
 		return user.User{}, wrapNotFound(err, "requester", id.String())
 	}
-	return fromRow(row), nil
+	return s.fromRow(row), nil
 }
 
 // LookupRequesterByEmail is LookupRequesterByID for a typed address, compared
@@ -427,7 +464,7 @@ func (s *Store) LookupRequesterByEmail(ctx context.Context, email string) (user.
 	if err != nil {
 		return user.User{}, wrapNotFound(err, "requester by email", email)
 	}
-	return fromRow(row), nil
+	return s.fromRow(row), nil
 }
 
 func (s *Store) Count(ctx context.Context) (int64, error) {
@@ -664,7 +701,7 @@ func (s *Store) ListActiveAdmins(ctx context.Context) ([]user.User, error) {
 	}
 	out := make([]user.User, len(rows))
 	for i, r := range rows {
-		out[i] = fromRow(r)
+		out[i] = s.fromRow(r)
 	}
 	return out, nil
 }
@@ -786,7 +823,11 @@ func (s *Store) FactorHoldersByRole(ctx context.Context) (map[user.Role]int, err
 }
 
 func (s *Store) SetMFA(ctx context.Context, id uuid.UUID, secret string, enabled bool) error {
-	if err := s.q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: secret, MfaEnabled: enabled}); err != nil {
+	sealed, fp, err := sealMFA(s.key, id, secret)
+	if err != nil {
+		return err
+	}
+	if err := s.q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: sealed, MfaEnabled: enabled, MfaFp: fp, TotpLastStep: sql.NullInt64{}}); err != nil {
 		return fmt.Errorf("setting MFA: %w", inertViolation(err))
 	}
 	return nil
@@ -920,9 +961,11 @@ func (s *Store) CountAll(ctx context.Context) (int64, error) {
 
 // FromRow is fromRow for a store that reads a user row as part of a larger
 // query (authstore's client-with-user lookup) and must not copy the mapping.
-func FromRow(r dbgen.User) user.User { return fromRow(r) }
+func FromRow(k *atrest.Key, r dbgen.User) user.User { return convertRow(k, r) }
 
-// fromRow converts a dbgen.User to domain user.User.
+// fromRow is FromRow with the store's key.
+func (s *Store) fromRow(r dbgen.User) user.User { return convertRow(s.key, r) }
+
 // Unlock re-enables the account, clears its MFA lockout and installs hash as
 // its password, marked to be changed at the next sign-in. It is the account
 // half of /app/server unlock (#497); factors and sessions are ClearFactors'.
@@ -942,14 +985,16 @@ func (s *Store) Unlock(ctx context.Context, id uuid.UUID, hash string) error {
 	return nil
 }
 
-func fromRow(r dbgen.User) user.User {
+// convertRow converts a dbgen.User to domain user.User. The TOTP secret is
+// revealed with k; one that does not open reads as unset (see revealMFA).
+func convertRow(k *atrest.Key, r dbgen.User) user.User {
 	return user.User{
 		ID:                 r.ID,
 		Email:              r.Email,
 		DisplayName:        r.DisplayName,
 		Role:               user.Role(r.Role),
 		PasswordHash:       r.PasswordHash,
-		MFASecret:          r.MfaSecret,
+		MFASecret:          revealMFA(k, r.ID, r.MfaSecret),
 		MFAEnabled:         r.MfaEnabled,
 		SAMLSubject:        r.SamlSubject,
 		OIDCSubject:        r.OidcSubject,

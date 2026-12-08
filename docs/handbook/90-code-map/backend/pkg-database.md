@@ -1,0 +1,207 @@
+---
+title: "Package database"
+type: package
+area: code-map
+status: draft
+verified_at: 77ea943e4f5d8972c9df203dafea4d00cc39ee6a
+reviewed_by: ""
+owner_area: backend
+code_sources:
+  - backend/internal/database/db.go
+  - backend/internal/database/migrate.go
+  - backend/internal/database/tx.go
+  - backend/internal/database/secretstore.go
+  - backend/internal/database/convert.go
+  - backend/internal/database/dbretry/**
+  - backend/internal/database/migrations/**
+design_sections: []
+migrations: []
+openapi_tags: []
+aliases: [database core, migrate, tx helpers, dbretry]
+---
+# Package database
+
+`backend/internal/database` (the core files), with its sub-package `backend/internal/database/dbretry`
+
+## Responsibility
+
+The core package opens the Postgres pool, runs the embedded migrations, and provides the transaction helpers, the instance-secret store and the nullable-column converters that every store package uses. It owns no business rule. Its sub-package `dbretry` owns one rule: when an aborted database write is run again. The stores themselves are in [[pkg-database-stores]]; the generated query code they call is in [[pkg-dbgen]]; the transaction runner that drives several stores is `backend/internal/database/txrunner`, listed in [[pkg-database-stores]].
+
+**Spec:** no DESIGN.md heading names this package. Schema and migration rules are in [[schema-conventions]] and [[migration-history]]. DESIGN.md wins on conflict.
+
+## Imports
+
+- Allowed: `github.com/jackc/pgx/v5/pgxpool` (the pool), `github.com/golang-migrate/migrate/v4` and its `iofs` and pgx5 drivers (through `migrate.go`), `github.com/google/uuid`, `database/sql`, `embed`, `io/fs`, and the module's `internal/dbgen` (for `Queries`). This is the L2 layer: it may import `dbgen` and nothing from the domain.
+- Forbidden: `internal/domain/...`, `internal/server`, `internal/config`. The package takes the URL and the queries as arguments and never reads the environment. (src: backend/internal/database/db.go#New)
+- `dbretry` imports only `github.com/jackc/pgx/v5/pgconn` and the standard library. It imports no module package.
+
+## Key types and functions
+
+| Symbol | Kind | What it does |
+|---|---|---|
+| `New` | func | Opens a `pgxpool.Pool` on a URL with `application_name` set to its `appName` argument, pings it, and returns it. It closes the pool if the ping fails. (src: backend/internal/database/db.go#New) |
+| `migrateReport` | func | `MigrateReport` on a given migration file system, so a test can run an older set of files. It refuses a database newer than the highest file. (src: backend/internal/database/migrate.go#migrateReport) |
+| `latestVersion` | func | The highest version number among the `*.up.sql` files of a file system. (src: backend/internal/database/migrate.go#latestVersion) |
+| `MigrateURL` | func | Rewrites a `postgres://` or `postgresql://` URL to the `pgx5://` scheme the migrate driver needs. Other strings are returned unchanged. (src: backend/internal/database/migrate.go#MigrateURL) |
+| `Migration` | type | `From` and `To`, the schema versions a migrate call started and ended on. (src: backend/internal/database/migrate.go#Migration) |
+| `Migrate` | func | Runs `MigrateReport` and discards the report. (src: backend/internal/database/migrate.go#Migrate) |
+| `MigrateReport` | func | Runs every pending up migration and returns the versions before and after. It passes the embedded `MigrationFiles` to `migrateReport`. (src: backend/internal/database/migrate.go#MigrateReport) |
+| `schemaVersion` | func | Reads the current version, and 0 when none is recorded. (src: backend/internal/database/migrate.go#schemaVersion) |
+| `MigrationFiles` | func | Returns the embedded migration files, rooted at `migrations`, for the test harness. (src: backend/internal/database/migrate.go#MigrationFiles) |
+| `ReplySearchSchemaSQL` | func | Returns the SQL of migration 000062, read from the embedded files, for the pre-build command. (src: backend/internal/database/migrate.go#ReplySearchSchemaSQL) |
+| `migrationsFS` | var | The embedded `migrations/*.sql` files. (src: backend/internal/database/migrate.go#migrationsFS) |
+| `InTx` | func | Runs a function in one read-write transaction, committing on success and rolling back on any error. With a nil `*sql.DB` it runs the function on the queries as they are. (src: backend/internal/database/tx.go#InTx) |
+| `InSnapshot` | func | Runs a function in one read-only REPEATABLE READ transaction that is always rolled back. (src: backend/internal/database/tx.go#InSnapshot) |
+| `LockForFactorWrite` | func | Locks the account row and reports whether the session's security epoch still matches. (src: backend/internal/database/tx.go#LockForFactorWrite) |
+| `LockForCredentialWrite` | func | Reads the account row FOR SHARE and reports whether the session's security epoch still matches, for a credential that is not a factor (src: backend/internal/database/tx.go#LockForCredentialWrite) |
+| `SecretStore` | type | A wrapper over the instance-secret queries. (src: backend/internal/database/secretstore.go#SecretStore) |
+| `NewSecretStore` | func | Builds a `SecretStore` on the queries. (src: backend/internal/database/secretstore.go#NewSecretStore) |
+| `SecretStore.InsertIfAbsent` | method | Inserts a named secret, doing nothing when the name exists. (src: backend/internal/database/secretstore.go#SecretStore.InsertIfAbsent) |
+| `SecretStore.Get` | method | Reads a named secret. (src: backend/internal/database/secretstore.go#SecretStore.Get) |
+| `NullUUID`, `NullString`, `NullBool`, `NullTime`, `NullInt64` | funcs | Convert a pointer to the `sql.Null*` type; a nil pointer becomes an invalid value. (src: backend/internal/database/convert.go#NullUUID) (src: backend/internal/database/convert.go#NullString) (src: backend/internal/database/convert.go#NullBool) (src: backend/internal/database/convert.go#NullTime) (src: backend/internal/database/convert.go#NullInt64) |
+| `UUIDPtr`, `StringPtr`, `BoolPtr`, `TimePtr`, `Int64Ptr` | funcs | The reverse: an invalid `sql.Null*` becomes nil. (src: backend/internal/database/convert.go#UUIDPtr) (src: backend/internal/database/convert.go#StringPtr) (src: backend/internal/database/convert.go#BoolPtr) (src: backend/internal/database/convert.go#TimePtr) (src: backend/internal/database/convert.go#Int64Ptr) |
+| `dbretry.Attempts` | const | How many times a retryable write is tried: 3. (src: backend/internal/database/dbretry/dbretry.go#Attempts) |
+| `dbretry.IsRetryable` | func | True when the error wraps a `pgconn.PgError` with SQLSTATE `40P01` (deadlock) or `40001` (serialization failure). (src: backend/internal/database/dbretry/dbretry.go#IsRetryable) |
+| `dbretry.Pause` | func | Waits 10 ms plus a random 0 to 40 ms, or returns the context error. (src: backend/internal/database/dbretry/dbretry.go#Pause) |
+| `dbretry.Do` | func | Runs a function up to `Attempts` times, pausing between tries, and returns the last error. (src: backend/internal/database/dbretry/dbretry.go#Do) |
+
+## Who calls it
+
+- `cmd/server/main.go` calls `MigrateReport` (with `MigrateURL`), `New`, and `NewSecretStore`. The resolution of the JWT key reads the secret store. (src: backend/cmd/server/main.go#run)
+- `cmd/server/unlock.go`, `resetfactors.go`, `secrets.go` and `prepare_reply_search.go` call `New`; the last also calls `ReplySearchSchemaSQL`.
+- `internal/testutil` calls `New`, `Migrate` and `MigrationFiles` to build the test databases. (src: backend/internal/testutil/testdb.go#NewDB)
+- The store packages call `InTx`, `InSnapshot`, `LockForFactorWrite` and the converters. Nine store packages and `txrunner` import `dbretry`; see [[pkg-database-stores]].
+
+## Rules
+
+1. `New` parses the URL with `pgxpool.ParseConfig`, sets the `application_name` runtime parameter to `appName`, opens the pool with `pgxpool.NewWithConfig`, pings it, and closes the pool before returning an error if the ping fails. A URL that does not parse is an error before any pool is opened. The `appName` values in use are `go-help-desk` (the server), `go-help-desk-cli` (the operator commands) and `go-help-desk-test` (tests). The secrets commands refuse to run while a connection named `go-help-desk` is open (`serverAppName` in `atreststore/ops.go`), so the server's name is part of that fence. (src: backend/internal/database/db.go#New) (test: backend/internal/database/db_test.go#TestNew_SetsApplicationName)
+2. `MigrateURL` changes the scheme of a `postgres://` or `postgresql://` URL to `pgx5://`. Any other string, including a `pgx5://` URL, is returned as it is. (src: backend/internal/database/migrate.go#MigrateURL)
+3. The migrations are compiled in with `embed` from `migrations/*.sql`. `MigrationFiles` returns that directory as a file system rooted at `migrations`, and the migrate source reads from its root. (src: backend/internal/database/migrate.go#migrationsFS) (src: backend/internal/database/migrate.go#MigrationFiles)
+4. `MigrateReport` runs `Up` once. `ErrNoChange` is not an error. (src: backend/internal/database/migrate.go#MigrateReport)
+4a. Before `Up`, `migrateReport` reads the highest version in the build's files (`latestVersion`). When the database's schema version is greater, it refuses with an error that names both versions, and it changes nothing. golang-migrate also refuses such a database by itself, because no file has the database's version. This check runs first so that the refusal names both versions and nothing is touched. (src: backend/internal/database/migrate.go#migrateReport) (src: backend/internal/database/migrate.go#latestVersion) (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema) (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceAcceptsItsOwnSchema)
+5. When `Up` makes no change, `From` is set to `To`, so a replica that waited on the lock reports nothing applied. (src: backend/internal/database/migrate.go#MigrateReport) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_OnlyTheReplicaThatMigratedSaysSo)
+6. A database that has never been migrated reports version 0 as `From`. (src: backend/internal/database/migrate.go#schemaVersion) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_NewDatabaseStartsFromZero)
+7. The doc comment of `Migrate` says it uses an advisory lock, so several replicas can start at once. This file takes no lock itself; the lock comes from the migrate driver that `migrate.go` imports (`github.com/golang-migrate/migrate/v4/database/pgx/v5`). (src: backend/internal/database/migrate.go#Migrate)
+8. `InTx` commits when the function returns nil and rolls back otherwise, and a rollback after a commit is a no-op. A commit error is wrapped as `committing`. (src: backend/internal/database/tx.go#InTx)
+9. A nil `*sql.DB` makes `InTx` and `InSnapshot` run the function on the queries directly, with no transaction. The comment says this is the test harness mode. (src: backend/internal/database/tx.go#InTx) (src: backend/internal/database/tx.go#InSnapshot)
+10. `InSnapshot` opens a transaction at REPEATABLE READ and read-only, and always rolls back. (src: backend/internal/database/tx.go#InSnapshot) (test: backend/internal/database/tx_snapshot_test.go#TestInSnapshot)
+11. `LockForFactorWrite` treats `sql.ErrNoRows` from the lock query as "session ended" and returns false with no error. Any other error is wrapped as `locking account`. (src: backend/internal/database/tx.go#LockForFactorWrite)
+12. `SecretStore.InsertIfAbsent` is a no-op on an existing name (the query uses `ON CONFLICT (name) DO NOTHING`). (src: backend/internal/database/secretstore.go#SecretStore.InsertIfAbsent) (src: backend/queries/instance_secrets.sql:2) (test: backend/internal/database/secretstore_test.go#TestSecretStore_InsertIfAbsentAndGet)
+13. The converters map a nil pointer to an invalid `sql.Null*` and back. (src: backend/internal/database/convert.go#NullString) (src: backend/internal/database/convert.go#StringPtr)
+14. `dbretry.IsRetryable` matches only SQLSTATE `40P01` and `40001`. Any other error, including a wrapped one that is not a `PgError`, is not retryable. (src: backend/internal/database/dbretry/dbretry.go#IsRetryable) (test: backend/internal/database/dbretry/dbretry_test.go#TestIsRetryable)
+15. `dbretry.Do` runs the function at most `Attempts` (3) times. It returns the first error that is not retryable, the error of the last attempt, or the context error if the pause is cancelled. (src: backend/internal/database/dbretry/dbretry.go#Do) (test: backend/internal/database/dbretry/dbretry_test.go#TestDo_Attempts) (test: backend/internal/database/dbretry/dbretry_test.go#TestDo_ACancelledContextStopsTheRetries)
+16. `dbretry.Do` uses `Pause` between attempts when the caller passes a nil pause. The pause is random between 10 and 50 ms. (src: backend/internal/database/dbretry/dbretry.go#Pause)
+17. `LockForCredentialWrite` reads the account row FOR SHARE in the transaction it runs in, and reports whether the account still has the session's security epoch. `sql.ErrNoRows` (the account is missing or soft-deleted) gives false with no error; a moved epoch returns a row whose `current` is false, which is also returned as false. Any other error is wrapped as `locking account`. (src: backend/internal/database/tx.go#LockForCredentialWrite) (test: backend/internal/database/authstore/oauth_client_epoch_test.go#TestOAuthClientWritesFromSession_WaitForARecoveryOfTheActor) (DB test)
+
+## Edge cases
+
+1. A `pgx5://` URL passed to `MigrateURL`: returned unchanged. No test pins this. (src: backend/internal/database/migrate.go#MigrateURL)
+
+> [!question] No test pins this. The function has a branch for `pgx5://` by falling through, and no test passes that form.
+
+2. A database that is already at the latest version: `From` and `To` are equal, and the result says no migrations were needed. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
+2a. A database whose schema is newer than the build's highest migration (for example a 1.2 build on a 78 schema): refused before anything runs (Rule 4a). (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
+3. A dirty database: `MigrateReport` refuses to run. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase)
+4. A deadlock (`40P01`) on the first attempt and success on the second: `Do` returns nil. (test: backend/internal/database/dbretry/dbretry_test.go#TestDo_Attempts)
+5. A context cancelled during the pause: `Do` returns the context error, not the last database error. (test: backend/internal/database/dbretry/dbretry_test.go#TestDo_ACancelledContextStopsTheRetries)
+6. A third consecutive `40P01` abort: returned, not retried again. (src: backend/internal/database/dbretry/dbretry.go#Do) (test: backend/internal/database/dbretry/dbretry_test.go#TestDo_Attempts)
+7. A name outside the database's allowed list is refused on insert by a CHECK constraint, not by this package. (test: backend/internal/database/secretstore_test.go#TestSecretStore_UnknownName)
+8. `SecretStore.Get` on a name with no row: returns an error wrapping the query's error. No test pins this. (src: backend/internal/database/secretstore.go#SecretStore.Get)
+
+> [!question] No test pins this. `TestSecretStore_UnknownName` pins the CHECK refusal on insert, not the read. (src: backend/internal/database/secretstore.go#SecretStore.Get)
+9. `InSnapshot` with a nil database runs without a transaction. No test pins this. (src: backend/internal/database/tx.go#InSnapshot)
+
+> [!question] No test pins this. Rule 9 is stated in the comment; the isolation level is not exercised in harness mode, as the comment says.
+
+## Flows
+
+```mermaid
+sequenceDiagram
+    participant M as cmd/server main
+    participant D as database.MigrateReport
+    participant G as golang-migrate
+    participant P as pgxpool
+    M->>D: MigrateURL(DATABASE_URL)
+    D->>G: NewWithSourceInstance (embedded migrations)
+    D->>G: schemaVersion
+    D->>D: refuse if the database is newer than the build's files
+    D->>G: Up (advisory lock in driver)
+    D->>G: schemaVersion
+    alt ErrNoChange
+        D-->>M: From = To
+    else applied
+        D-->>M: From, To
+    end
+    M->>P: New(DATABASE_URL, appName) pings the pool
+```
+
+Startup order for the schema and the pool: migrations run first, then the pool is opened (`cmd/server/main.go`, function `run`). The pool is opened separately from the migrate connection. Drawn from `MigrateReport` and `New`. (src: backend/internal/database/migrate.go#MigrateReport) (src: backend/internal/database/db.go#New)
+
+## Interfaces
+
+### REST
+
+Not applicable: no routes.
+
+### MCP tools
+
+Not applicable.
+
+### UI
+
+Not applicable.
+
+## Configuration
+
+- `DATABASE_URL` (required, no default): read by `cmd/server` and passed to `New` and `MigrateURL`. See [[env-vars]] and [[pkg-config]].
+- Pool sizing: `New` sets `application_name` and nothing else on the pool config; the pool's own defaults apply, and no setting in this package changes them. (src: backend/internal/database/db.go#New)
+
+## Events and audit
+
+Not applicable: the package writes no events and no audit entries.
+
+## Security notes
+
+- The migrate and pool calls take the URL as given. This package has no log call in its non-test files, so it does not log the URL.
+- `SecretStore` holds the JWT key and other instance secrets as bytes in `instance_secrets`. The stored key is unencrypted, as [[adr-0012-jwt-key-stored-unencrypted]] records. The secrets-at-rest work (migration 000078, `atreststore`) seals the secret settings, the webhook signing secrets and the TOTP secrets, and does not cover `instance_secrets`. (src: backend/internal/database/atreststore/open.go#allLocations)
+- `InSnapshot` and `InTx` run the function as one database transaction, so a partial write inside the function does not persist. Each store chooses whether to use them.
+
+## Tests that pin it
+
+- `backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan`: from 21 to the latest version, and the message text.
+- `backend/internal/database/migrate_report_test.go#TestMigrateReport_NewDatabaseStartsFromZero`: a new database reports 0.
+- `backend/internal/database/migrate_report_test.go#TestMigrateReport_OnlyTheReplicaThatMigratedSaysSo`: concurrent replicas; only the one that applied the migrations reports a change.
+- `backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase`: a dirty database is refused and the error says dirty, without the caller's prefix.
+- `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`: a set of files up to 77 refuses a database at 78, and the message names both versions.
+- `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceAcceptsItsOwnSchema`: the embedded files start and re-run on their own schema.
+- `backend/internal/database/db_test.go#TestNew_SetsApplicationName`: `application_name` is the `appName` argument (needs Postgres).
+- `backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_DownRefusesWhileSealed`: the down migration refuses while a secret is sealed (needs Postgres; the body is cited, not run here).
+- `backend/internal/database/tx_test.go#TestInTx`: the transaction helper (name only; body not read for this note).
+- `backend/internal/database/tx_snapshot_test.go#TestInSnapshot`: a second read in the snapshot does not see a row committed between the two reads.
+- `backend/internal/database/secretstore_test.go#TestSecretStore_InsertIfAbsentAndGet`: insert, then read back the same bytes.
+- `backend/internal/database/secretstore_test.go#TestSecretStore_InsertIfAbsentRaceCondition`: concurrent inserts (name only; body not read for this note).
+- `backend/internal/database/secretstore_test.go#TestResolveJWTSecret_AgainstRealStore_SurvivesRestart`: the JWT key survives a restart (name only; body not read for this note).
+- `backend/internal/database/dbretry/dbretry_test.go#TestIsRetryable`, `#TestDo_Attempts`, `#TestDo_ACancelledContextStopsTheRetries`: the retry rule.
+
+Only the `dbretry` tests are DB-free; the others need Postgres and are cited by body or name as marked. The converters have no test (Rule 13).
+
+## Rebuild checklist
+
+- [ ] C1 n/a: the package touches `instance_secrets` only through `SecretStore`; the table is listed in [[data-instance-and-misc]]
+- [ ] C2 n/a: no routes
+- [ ] C3 n/a: no MCP tools
+- [ ] C4 `DATABASE_URL` linked to [[env-vars]]
+- [ ] C5 rules and edge cases numbered and cited
+- [ ] C6 n/a: no events or audit
+- [ ] C7 n/a: no pages
+- [ ] C8 pinning tests named
+- [ ] C9 related ADRs: [[adr-0012-jwt-key-stored-unencrypted]]
+- [ ] C10 open questions flagged
+- [ ] C11 the retry rule (three attempts, two SQLSTATEs), the migration report, and the transaction modes are stated here
+- [ ] A rebuild embeds the migration files, runs them once at start with a report of the versions, and retries only `40P01` and `40001`, three times.
+
+## Open questions
+
+> [!question] The converters in `convert.go` have no test. Their behaviour (nil to invalid, and back) is read from the code only. (src: backend/internal/database/convert.go#NullString)
+
+> [!question] `dbretry.Attempts` is documented as three because a third abort in a row is "a lock-order bug, and it is returned". Whether any caller should treat a third abort differently is not stated. (src: backend/internal/database/dbretry/dbretry.go#Attempts)

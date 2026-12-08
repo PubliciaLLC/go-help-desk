@@ -122,7 +122,7 @@ func newLifecycleEnv(t *testing.T) *lifecycleEnv {
 	t.Helper()
 	db, closeDB := freshDatabase(t)
 	t.Cleanup(closeDB)
-	store := userstore.NewWithDB(db.Queries, db.SQL)
+	store := userstore.NewWithDB(db.Queries, db.SQL).WithKey(testAtRestKey())
 	e := &lifecycleEnv{
 		t: t, db: db, store: store,
 		svc: user.NewService(store, auth.KeyCeiling, user.WithAuditStore(auditstore.New(db.Queries)), user.WithBcryptCost(4)),

@@ -6,10 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
@@ -81,9 +79,7 @@ func totpCodeFor(t *testing.T, h *harness, id uuid.UUID) string {
 	t.Helper()
 	u, err := h.userSvc.GetByID(context.Background(), id)
 	require.NoError(t, err)
-	code, err := totp.GenerateCode(u.MFASecret, time.Now())
-	require.NoError(t, err)
-	return code
+	return freshTOTPCode(t, h, u.MFASecret)
 }
 
 func TestLogin_PasskeyRequiredRole_TOTPOnlyVerifiesThenRegistersAKey(t *testing.T) {

@@ -27,7 +27,7 @@ import (
 func TestClearMFA_ReportsNotFoundForANonexistentUser(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 
 	err := store.ClearMFA(context.Background(), uuid.New())
 
@@ -40,7 +40,7 @@ func TestClearMFA_ReportsNotFoundForANonexistentUser(t *testing.T) {
 func TestUpdateProfile_ReportsNotFoundForANonexistentUser(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 
 	err := store.UpdateProfile(context.Background(), uuid.New(), "new@test.local", "New")
 
@@ -50,7 +50,7 @@ func TestUpdateProfile_ReportsNotFoundForANonexistentUser(t *testing.T) {
 func TestAdminSetPassword_ReportsNotFoundForANonexistentUser(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 
 	err := store.AdminSetPassword(context.Background(), uuid.New(), "$2a$10$somehashsomehashsomehashsomehashsomehash", nil, false)
 
@@ -66,7 +66,7 @@ func TestSetPasswordHash_ReportsNotFoundForADeletedAccount(t *testing.T) {
 	defer closeDB()
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 	u := user.User{ID: uuid.New(), Email: "gone-" + uuid.NewString() + "@test.local", DisplayName: "Gone",
 		Role: user.RoleStaff, PasswordHash: "$2a$10$theoldhashtheoldhashtheoldhashtheoldhash"}

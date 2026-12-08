@@ -7,7 +7,7 @@ import (
 
 // serverSubcommands are the arguments the binary understands. Anything else is
 // a mistake, and a server must not start on a mistake.
-var serverSubcommands = []string{"reset-factors", "unlock", "prepare-reply-search"}
+var serverSubcommands = []string{"reset-factors", "unlock", "prepare-reply-search", "rotate-secrets", "adopt-secrets-key", "unseal-secrets"}
 
 // serverArgsProblem says what is wrong with the command line, or "" if it is fine.
 //

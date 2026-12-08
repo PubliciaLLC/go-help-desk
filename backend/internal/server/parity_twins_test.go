@@ -616,6 +616,7 @@ func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
 	tw := &twinRun{e: e, m: newParityMCP(e)}
 	used := map[int]bool{}
 	compared, dropped, ordered := 0, 0, 0
+	orderedBy := map[string]int{} // the refusal-order rows, per tool
 	for _, profile := range twinProfiles() {
 		run := func() {
 			for _, cell := range mcpCells(profile) {
@@ -634,6 +635,7 @@ func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
 				}
 				if r.Order {
 					ordered++
+					orderedBy[cell.Key.Tool]++
 				}
 				dropped += r.Dropped
 			}
@@ -647,6 +649,11 @@ func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
 	t.Logf("%d answers held to their twin's by value", compared)
 	require.Positive(t, compared)
 	require.Positive(t, ordered, "the declared difference of refusal order never happened: req@other is not sent the tools it is refused")
+	// Each tool that declares the difference must show it: a total across the tools
+	// lets one tool's row carry a declaration that another tool no longer keeps.
+	for _, tool := range []string{"assign_ticket", "update_ticket_status", "add_reply"} {
+		require.Positive(t, orderedBy[tool], "%s declares the refusal order difference and never showed it: its req@other answer is no longer the declared pair", tool)
+	}
 	for i, a := range twinAllows {
 		if !used[i] {
 			t.Errorf("the declared difference %s/%q (%s) excused nothing: take it out, or the difference is gone", a.Tool, a.What, a.Path)

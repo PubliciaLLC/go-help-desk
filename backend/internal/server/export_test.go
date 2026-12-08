@@ -39,6 +39,12 @@ func (failingUserLookup) GetByID(context.Context, uuid.UUID) (user.User, error) 
 	return user.User{}, errors.New("injected user lookup failure")
 }
 
+// WaitBackgroundForTest blocks until the background writes the handlers have
+// started so far (a passkey sign-in's last-use record) have finished. A test
+// that shares its one connection with the server must call it before using
+// that connection again.
+func (s *Server) WaitBackgroundForTest() { s.bg.Wait() }
+
 // PasskeyStartHandlersForTest returns the two passkey handlers that look the
 // account up before doing anything else, so a test can drive them with an
 // actor the router never produces (a service user, whose session cannot load).

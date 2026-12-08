@@ -39,7 +39,7 @@ func TestVerifyPasswordForSignIn_BeforeDeadlineRehashes(t *testing.T) {
 	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
 	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(futureDeadline()))
 
-	_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
+	_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse", false)
 	require.NoError(t, err)
 	require.Equal(t, 6, storedCost(t, store, u.ID))
 }
@@ -49,7 +49,7 @@ func TestVerifyPasswordForSignIn_AfterDeadlineRefusesOldHash(t *testing.T) {
 	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
 	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
-	got, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
+	got, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse", false)
 	require.ErrorIs(t, err, user.ErrPasswordResetRequired)
 	require.Equal(t, u.ID, got.ID, "the account is returned with the refusal so the caller can apply its own sign-in rules first")
 	require.Zero(t, store.rehashCalls, "a refused sign-in must not quietly upgrade the hash")
@@ -61,7 +61,7 @@ func TestVerifyPasswordForSignIn_AfterDeadlineWrongPasswordIsStillInvalidCredent
 	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
 	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
-	_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "wrong")
+	_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "wrong", false)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, user.ErrPasswordResetRequired,
 		"the reset message is only for someone who knows the password; a guesser must not learn the hash is old")
@@ -72,7 +72,7 @@ func TestVerifyPasswordForSignIn_AfterDeadlineCurrentCostSignsIn(t *testing.T) {
 	u := seedWithCost(t, store, "new@example.com", "correct horse", 6)
 	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
-	_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
+	_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse", false)
 	require.NoError(t, err)
 }
 
@@ -84,11 +84,11 @@ func TestVerifyPasswordForSignIn_RehashedAccountIsUnaffectedAfterDeadline(t *tes
 	ctx := context.Background()
 
 	before := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(futureDeadline()))
-	_, err := before.VerifyPasswordForSignIn(ctx, u.Email, "correct horse")
+	_, err := before.VerifyPasswordForSignIn(ctx, u.Email, "correct horse", false)
 	require.NoError(t, err)
 
 	after := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
-	_, err = after.VerifyPasswordForSignIn(ctx, u.Email, "correct horse")
+	_, err = after.VerifyPasswordForSignIn(ctx, u.Email, "correct horse", false)
 	require.NoError(t, err)
 }
 
@@ -102,7 +102,7 @@ func TestVerifyPasswordForSignIn_AllAdministratorsAreExempt(t *testing.T) {
 	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
 	for _, u := range []user.User{a, b} {
-		_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
+		_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse", false)
 		require.NoError(t, err, u.Email)
 		require.Equal(t, 6, storedCost(t, store, u.ID), "an exempt administrator is rehashed as before")
 	}
@@ -117,7 +117,7 @@ func TestVerifyPasswordForSignIn_StaffAndRequestersAreStillRefused(t *testing.T)
 		u.Role = role
 		store.seed(u)
 		svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
-		_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
+		_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse", false)
 		require.ErrorIs(t, err, user.ErrPasswordResetRequired, string(role))
 	}
 }
@@ -131,7 +131,7 @@ func TestVerifyPasswordForSignIn_NoDeadlineNoRefusal(t *testing.T) {
 		"no policy":       user.NewService(store, testCeiling, user.WithBcryptCost(6)),
 		"policy, no date": user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(fixedExpiry{})),
 	} {
-		_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse")
+		_, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse", false)
 		require.NoError(t, err, name)
 	}
 }
@@ -164,17 +164,17 @@ func TestVerifyPasswordForSignIn_RefusalSpendsTheSameWorkAsAWrongPassword(t *tes
 	})
 
 	work = 0
-	_, err := svc.VerifyPasswordForSignIn(context.Background(), "old@example.com", "wrong guess")
+	_, err := svc.VerifyPasswordForSignIn(context.Background(), "old@example.com", "wrong guess", false)
 	require.Error(t, err)
 	wrong := work
 
 	work = 0
-	_, err = svc.VerifyPasswordForSignIn(context.Background(), "nobody@example.com", "wrong guess")
+	_, err = svc.VerifyPasswordForSignIn(context.Background(), "nobody@example.com", "wrong guess", false)
 	require.Error(t, err)
 	unknown := work
 
 	work = 0
-	_, err = svc.VerifyPasswordForSignIn(context.Background(), "old@example.com", "correct horse")
+	_, err = svc.VerifyPasswordForSignIn(context.Background(), "old@example.com", "correct horse", false)
 	require.ErrorIs(t, err, user.ErrPasswordResetRequired)
 
 	require.Equal(t, 1<<target, wrong)
@@ -191,8 +191,92 @@ func TestVerifyPasswordForSignIn_ServiceAccountIsNeverAffected(t *testing.T) {
 	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
 
 	for _, pw := range []string{"anything", user.DummyPassword, ""} {
-		_, err := svc.VerifyPasswordForSignIn(context.Background(), "oauth-1@service-account.invalid", pw)
+		_, err := svc.VerifyPasswordForSignIn(context.Background(), "oauth-1@service-account.invalid", pw, false)
 		require.Error(t, err)
 		require.NotErrorIs(t, err, user.ErrPasswordResetRequired)
 	}
+}
+
+// Under saml_enabled a non-administrator cannot sign in with a password at
+// all, so a right password for them is refused as ErrLocalAuthNotAllowed, which
+// the caller answers as a wrong password (S-19). The rule is applied here, in
+// the password check, before the hash is rehashed.
+func TestVerifyPasswordForSignIn_SAMLRequiredRefusesARightPassword(t *testing.T) {
+	store := newFakeUserStore()
+	u := seedWithCost(t, store, "old@example.com", "correct horse", 4)
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(futureDeadline()))
+
+	got, err := svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse", true)
+	require.ErrorIs(t, err, user.ErrLocalAuthNotAllowed)
+	require.Equal(t, u.ID, got.ID, "the account is returned with the refusal, for the caller's log")
+	require.Zero(t, store.rehashCalls, "a refused sign-in must not rehash the hash")
+	require.Equal(t, 4, storedCost(t, store, u.ID))
+}
+
+// The refusal must spend what a wrong password spends, so a right password for
+// a SAML-only account takes the same time as a wrong one or an unknown address.
+func TestVerifyPasswordForSignIn_SAMLRefusalSpendsTheSameWorkAsAWrongPassword(t *testing.T) {
+	const target = 6
+	store := newFakeUserStore()
+	seedWithCost(t, store, "old@example.com", "correct horse", 4)
+
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(target), user.WithPasswordExpiry(futureDeadline()))
+	var work int
+	user.SetCompareHook(svc, func(hash, plain []byte) error {
+		if c, err := bcrypt.Cost(hash); err == nil {
+			work += 1 << c
+		}
+		return bcrypt.CompareHashAndPassword(hash, plain)
+	})
+
+	work = 0
+	_, err := svc.VerifyPasswordForSignIn(context.Background(), "old@example.com", "wrong guess", true)
+	require.Error(t, err)
+	wrong := work
+
+	work = 0
+	_, err = svc.VerifyPasswordForSignIn(context.Background(), "nobody@example.com", "wrong guess", true)
+	require.Error(t, err)
+	unknown := work
+
+	work = 0
+	_, err = svc.VerifyPasswordForSignIn(context.Background(), "old@example.com", "correct horse", true)
+	require.ErrorIs(t, err, user.ErrLocalAuthNotAllowed)
+
+	require.Equal(t, 1<<target, wrong)
+	require.Equal(t, wrong, unknown)
+	require.Equal(t, wrong, work, "the SAML refusal must cost what a wrong password costs")
+}
+
+// The SAML refusal comes before the reset refusal: a non-administrator under
+// SAML is never told to reset a password they cannot use.
+func TestVerifyPasswordForSignIn_SAMLRefusalComesBeforeTheResetRefusal(t *testing.T) {
+	store := newFakeUserStore()
+	seedWithCost(t, store, "old@example.com", "correct horse", 4)
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(pastDeadline()))
+
+	_, err := svc.VerifyPasswordForSignIn(context.Background(), "old@example.com", "correct horse", true)
+	require.ErrorIs(t, err, user.ErrLocalAuthNotAllowed)
+	require.NotErrorIs(t, err, user.ErrPasswordResetRequired)
+}
+
+// Administrators keep signing in by password under SAML (MaySignInWithoutSAML).
+func TestVerifyPasswordForSignIn_SAMLRequiredAdministratorSignsIn(t *testing.T) {
+	store := newFakeUserStore()
+	seedAdminWithCost(t, store, "admin@example.com", "correct horse", 4)
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6), user.WithPasswordExpiry(futureDeadline()))
+
+	_, err := svc.VerifyPasswordForSignIn(context.Background(), "admin@example.com", "correct horse", true)
+	require.NoError(t, err)
+}
+
+// VerifyPassword (password change, step-up) never applies the SAML rule: it is
+// not an anonymous sign-in.
+func TestVerifyPassword_NeverAppliesTheSAMLRule(t *testing.T) {
+	store := newFakeUserStore()
+	seedWithCost(t, store, "staff@example.com", "correct horse", 6)
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6))
+
+	_, err := svc.VerifyPassword(context.Background(), "staff@example.com", "correct horse")
+	require.NoError(t, err)
 }

@@ -32,7 +32,7 @@ func NewDB(t *testing.T) (*DB, func()) {
 	}
 
 	ctx := context.Background()
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
 	if err != nil {
 		t.Fatalf("open db pool: %v", err)
 	}

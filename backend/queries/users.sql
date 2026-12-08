@@ -10,9 +10,10 @@ INSERT INTO users (
     saml_subject,
     oidc_subject,
     created_at,
-    updated_at
+    updated_at,
+    mfa_fp
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: GetUserByID :one
 SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL;
@@ -66,7 +67,8 @@ SET email = $2, display_name = $3, role = $4, password_hash = $5,
     mfa_enabled = $7,
     saml_subject = $8,
     oidc_subject = $9,
-    updated_at = $10
+    updated_at = $10,
+    mfa_fp = $11
 WHERE id = $1 AND deleted_at IS NULL;
 
 -- name: SoftDeleteUser :exec
@@ -184,12 +186,31 @@ SET password_hash = $3
 WHERE id = $1 AND password_hash = $2 AND deleted_at IS NULL;
 
 -- name: SetUserMFA :exec
--- Writes only the TOTP secret and whether it is enabled. Same reason: the
--- enrolment confirmation read the whole row, checked a code, and wrote every
--- column back over whatever had happened in between.
+-- Writes only the TOTP secret, its fingerprint, whether it is enabled, and the
+-- step the code that confirmed it matched (S-21). Same reason: the enrolment
+-- confirmation read the whole row, checked a code, and wrote every column back
+-- over whatever had happened in between.
 UPDATE users
-SET mfa_secret = $2, mfa_enabled = $3, updated_at = now()
+SET mfa_secret = $2, mfa_enabled = $3, mfa_fp = $4, totp_last_step = $5, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL;
+
+-- name: SetUserMFASecret :execrows
+-- Replaces only the stored secret, with the sealed value of the same plaintext.
+-- The start-time seal (atreststore) uses it: it must not touch the fingerprint,
+-- which was taken over the plaintext, nor the account's timestamps.
+UPDATE users SET mfa_secret = $2 WHERE id = $1 AND mfa_secret <> '';
+
+-- name: GetUserMFASecretsForUpdate :many
+-- Every stored TOTP secret, under a row lock, for the start-time seal.
+SELECT id, mfa_secret FROM users WHERE mfa_secret <> '' ORDER BY id FOR UPDATE;
+
+-- name: ClearUnreadableMFA :execrows
+-- Adoption, for an account whose TOTP secret cannot be opened. The secret and its
+-- fingerprint go together (users_mfa_fp_matches keeps them matched). The epoch
+-- bump refuses the account's sessions from now on, as the other factor clears do.
+UPDATE users
+SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+WHERE id = $1 AND mfa_secret <> '';
 
 -- name: SyncFederatedUser :exec
 -- What a federated login is allowed to change about an account it recognises:
@@ -643,9 +664,10 @@ UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1;
 -- only the last held the account. Under READ COMMITTED a second UPDATE waits
 -- on the first's row lock and re-evaluates this WHERE against the committed
 -- row, so exactly one confirm matches. Zero rows means somebody else enrolled
--- first. Rotation of an existing secret uses SetUserMFA.
+-- first. Rotation of an existing secret uses SetUserMFA. The step is the one
+-- the confirming code matched (S-21).
 UPDATE users
-SET mfa_secret = $2, mfa_enabled = true, updated_at = now()
+SET mfa_secret = $2, mfa_fp = $3, mfa_enabled = true, totp_last_step = sqlc.arg(totp_last_step)::bigint, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL AND NOT mfa_enabled;
 
 -- name: LockUserForFactorWrite :one
@@ -703,7 +725,7 @@ FROM users WHERE id = sqlc.arg(id) AND deleted_at IS NULL FOR SHARE;
 -- Ends the account's MCP connections like the other recovery statements,
 -- and returns how many, with no row when nothing matched.
 WITH upd AS (
-    UPDATE users SET mfa_secret = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+    UPDATE users SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = $1
     RETURNING users.id
 ), ended AS (
@@ -746,7 +768,7 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (
@@ -810,6 +832,29 @@ WITH connections AS (
     DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1 RETURNING r.id
 )
 SELECT (SELECT count(*) FROM connections)::bigint AS connections_revoked;
+
+-- name: AcceptTOTPStep :execrows
+-- Accepts a TOTP code (S-21): records the step it matched as the last one and
+-- clears the attempt count (NIST SP 800-63B, as ClearMFAFailures), in one
+-- statement, and only while (a) the account still holds the secret the code
+-- was checked against, enabled, and (b) the step is after the last accepted
+-- one. The secret is matched by its fingerprint, mfa_fp: the stored secret is
+-- sealed (AES-GCM, a fresh nonce each time), so it cannot be compared with the
+-- plaintext the code was checked against. Zero rows: the code was used already, or an MFA reset or rotation
+-- landed after the row was read. Two requests with one code both claim an
+-- attempt, both validate, and both reach this UPDATE: the second waits on the
+-- first's row lock and, under READ COMMITTED, re-evaluates this WHERE against
+-- the committed row, so exactly one matches.
+UPDATE users
+SET totp_last_step = sqlc.arg(step)::bigint,
+    mfa_failed_attempts = 0,
+    mfa_locked_until = NULL,
+    updated_at = now()
+WHERE id = sqlc.arg(id)
+  AND deleted_at IS NULL
+  AND mfa_enabled
+  AND mfa_fp = sqlc.arg(fp)
+  AND (totp_last_step IS NULL OR totp_last_step < sqlc.arg(step)::bigint);
 
 -- name: ClaimMFAAttempt :one
 -- Takes one attempt off the account's TOTP budget, and reports what is left.

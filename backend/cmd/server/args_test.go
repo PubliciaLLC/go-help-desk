@@ -44,6 +44,17 @@ func TestServerArgsProblem(t *testing.T) {
 		"and says why the repeated binary is wrong")
 }
 
+// The secrets commands are server arguments too, so a stray argument check
+// cannot refuse them, and each of them is a word the binary knows.
+func TestServerArgs_KnowsSecretsSubcommands(t *testing.T) {
+	for _, c := range secretsSubcommands {
+		require.Empty(t, serverArgsProblem([]string{c}), c)
+		require.Contains(t, serverSubcommands, c, "the stray-argument guard lists it")
+	}
+	require.Empty(t, serverArgsProblem([]string{"rotate-secrets", "--confirm"}))
+	require.Empty(t, serverArgsProblem([]string{"unseal-secrets", "--confirm"}))
+}
+
 // The function is tested above; this tests that main() calls it, which is what
 // keeps a stray argument from starting a server. The test binary runs main()
 // itself, as a child process with the arguments in an environment variable and

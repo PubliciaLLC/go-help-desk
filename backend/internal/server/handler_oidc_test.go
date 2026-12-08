@@ -1039,11 +1039,11 @@ func TestGetOIDCConfig_NeverReturnsClientSecret(t *testing.T) {
 	oh, cleanup := newOIDCHarness(t)
 	defer cleanup()
 
-	resp := oh.doAsAdmin(t, http.MethodGet, "/api/v1/admin/oidc", nil)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
+	res, raw := signInAsAdmin(t, oh.harness).send(t, http.MethodGet, "/api/v1/admin/oidc", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", raw)
 
 	var body map[string]any
-	decodeJSON(t, resp, &body)
+	require.NoError(t, json.Unmarshal(raw, &body))
 	require.Equal(t, "", body["client_secret"])
 	require.Equal(t, true, body["configured"])
 	require.Equal(t, oh.idp.clientID, body["client_id"])

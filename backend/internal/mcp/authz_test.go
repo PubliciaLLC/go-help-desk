@@ -83,6 +83,20 @@ func TestAssignAndStatus_RefuseARequester(t *testing.T) {
 	}
 }
 
+// An internal note is refused to a requester by the capability table before the
+// ticket is looked up, for any id, as assign_ticket and update_ticket_status are.
+// The ticket service is nil: a lookup would panic rather than pass.
+func TestAddReply_InternalNoteAsksTheCapabilityBeforeTheTicket(t *testing.T) {
+	s := &Server{doors: &doorSpy{}}
+	for _, id := range []string{uuid.NewString(), "not-a-real-ticket"} {
+		res, err := s.handleAddReply(ctxAs(user.RoleUser), callToolRequest("add_reply", map[string]any{
+			"ticket_id": id, "body": "x", "internal": true}))
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		require.Equal(t, "only staff can post internal notes", resultText(t, res))
+	}
+}
+
 // A viewer on the context that is not an account (a credential with no user
 // behind it) is refused by the two write tools that need one, with the words of
 // the door's own refusal, before a ticket is looked up.

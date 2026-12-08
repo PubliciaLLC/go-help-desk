@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/webauthnstore"
@@ -37,7 +38,7 @@ func (f *keyFixture) seedAccount(owner user.User, totp bool) string {
 	if !totp {
 		return ""
 	}
-	_, err := f.tx.ExecContext(f.ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = $2 WHERE id = $1`, owner.ID, oldSecret)
+	_, err := f.tx.ExecContext(f.ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = $2, mfa_fp = $3 WHERE id = $1`, owner.ID, oldSecret, auth.TOTPFingerprint(oldSecret))
 	require.NoError(f.t, err)
 	return auth.TOTPFingerprint(oldSecret)
 }
@@ -99,7 +100,9 @@ func (f *keyFixture) totpSecret(owner user.User) string {
 	f.t.Helper()
 	var s string
 	require.NoError(f.t, f.tx.QueryRowContext(f.ctx, `SELECT mfa_secret FROM users WHERE id = $1`, owner.ID).Scan(&s))
-	return s
+	plain, err := atrest.Reveal(testAtRestKey(), "users.mfa_secret/"+owner.ID.String(), s)
+	require.NoError(f.t, err)
+	return plain
 }
 
 // auditAfter is the after-state of the newest audit entry of action on owner.
@@ -513,7 +516,7 @@ func TestRemoveOwnPasskey_AppsBoxDisconnectsWithReason(t *testing.T) {
 func TestRemoveOwnPasskey_ConcurrentLastTwoPasskeysExactlyOneGoes(t *testing.T) {
 	r := newFactorRig(t)
 	ctx := context.Background()
-	_, err := r.db.SQL.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = 'CONCURRENT-SECRET' WHERE id = $1`, r.userID)
+	_, err := r.db.SQL.ExecContext(ctx, `UPDATE users SET mfa_enabled = true, mfa_secret = 'CONCURRENT-SECRET', mfa_fp = left(encode(sha256(convert_to('CONCURRENT-SECRET','UTF8')),'hex'),16) WHERE id = $1`, r.userID)
 	require.NoError(t, err)
 	for range 2 {
 		require.NoError(t, r.keys.Create(ctx, r.newPasskey()))
@@ -571,7 +574,7 @@ func TestSetSessionMFA_Replace_EndsTiedAndUnprovenKeepsPasskeyProved(t *testing.
 	sso := f.sessionOf(owner, verified(owner, "sso"))
 	epoch := f.epochOf(owner)
 
-	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", epoch, true, caller, user.FactorChangeEnds{})
+	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", 0, epoch, true, caller, user.FactorChangeEnds{})
 
 	require.NoError(t, err)
 	require.True(t, adopted)
@@ -597,7 +600,7 @@ func TestSetSessionMFA_Replace_EndsAHalfSignedInSessionTiedToTheOldTOTP(t *testi
 	caller := f.sessionOf(owner, verified(owner, "totp:"+fp))
 	halfSigned := f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, FactorVerified: true, ProvedWith: "totp:" + fp})
 
-	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", f.epochOf(owner), true, caller, user.FactorChangeEnds{})
+	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", 0, f.epochOf(owner), true, caller, user.FactorChangeEnds{})
 
 	require.NoError(t, err)
 	require.True(t, adopted)
@@ -626,7 +629,7 @@ func TestSetSessionMFA_Replace_Case2_TiedSessionsDeleted(t *testing.T) {
 			tied := f.sessionOf(owner, verified(owner, "totp:"+fp))
 			onKey := f.sessionOf(owner, verified(owner, "passkey:"+key.String()))
 
-			adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", f.epochOf(owner), true, caller, user.FactorChangeEnds{})
+			adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", 0, f.epochOf(owner), true, caller, user.FactorChangeEnds{})
 
 			require.NoError(t, err)
 			require.True(t, adopted)
@@ -647,7 +650,7 @@ func TestSetSessionMFA_Replace_LegacySessionsDeleted(t *testing.T) {
 	caller := f.sessionOf(owner, verified(owner, ""))
 	legacy := f.sessionOf(owner, verified(owner, ""))
 
-	_, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", f.epochOf(owner), true, caller, user.FactorChangeEnds{})
+	_, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", 0, f.epochOf(owner), true, caller, user.FactorChangeEnds{})
 
 	require.NoError(t, err)
 	require.Equal(t, 1, res.SessionsEnded)
@@ -665,7 +668,7 @@ func TestSetSessionMFA_Replace_OtherSessionsBox(t *testing.T) {
 	other := f.sessionOf(owner, verified(owner, "totp:"+fp))
 	before := f.epochOf(owner)
 
-	_, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", before, true, caller, user.FactorChangeEnds{OtherSessions: true})
+	_, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", 0, before, true, caller, user.FactorChangeEnds{OtherSessions: true})
 
 	require.NoError(t, err)
 	require.Equal(t, before+1, res.Epoch)
@@ -691,7 +694,7 @@ func TestSetSessionMFA_FirstFactor_EndsEveryOtherUnprovenSessionKeepsSSO(t *test
 	undecodable := f.undecodableSession(owner)
 	epoch := f.epochOf(owner)
 
-	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", epoch, false, caller, user.FactorChangeEnds{})
+	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", 0, epoch, false, caller, user.FactorChangeEnds{})
 
 	require.NoError(t, err)
 	require.True(t, adopted)
@@ -716,7 +719,7 @@ func TestSetSessionMFA_FirstFactor_SettingOff_StillEndsUnproven(t *testing.T) {
 	caller := f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 	passwordOnly := f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 
-	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", f.epochOf(owner), false, caller, user.FactorChangeEnds{})
+	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", 0, f.epochOf(owner), false, caller, user.FactorChangeEnds{})
 
 	require.NoError(t, err)
 	require.True(t, adopted)
@@ -736,7 +739,7 @@ func TestSetSessionMFA_FirstFactor_FromAFactorVerifiedCallerOnAnEmptyAccount(t *
 	caller := f.sessionOf(owner, verified(owner, "totp:"+gone))
 	passwordOnly := f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 
-	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", f.epochOf(owner), true, caller, user.FactorChangeEnds{})
+	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", 0, f.epochOf(owner), true, caller, user.FactorChangeEnds{})
 
 	require.NoError(t, err)
 	require.True(t, adopted)
@@ -755,7 +758,7 @@ func TestSetSessionMFA_LaterAdd_EndsNothing(t *testing.T) {
 	caller := f.sessionOf(owner, verified(owner, "passkey:"+key.String()))
 	passwordOnly := f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 
-	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "ADDED-SECRET", f.epochOf(owner), true, caller, user.FactorChangeEnds{})
+	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "ADDED-SECRET", 0, f.epochOf(owner), true, caller, user.FactorChangeEnds{})
 
 	require.NoError(t, err)
 	require.True(t, adopted)
@@ -773,7 +776,7 @@ func TestSetSessionMFA_FirstFactor_AppsBox(t *testing.T) {
 	f.connection(owner, app, clientID)
 	caller := f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 
-	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", f.epochOf(owner), false, caller, user.FactorChangeEnds{Apps: true})
+	adopted, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", 0, f.epochOf(owner), false, caller, user.FactorChangeEnds{Apps: true})
 
 	require.NoError(t, err)
 	require.True(t, adopted)
@@ -790,7 +793,7 @@ func TestSetSessionMFA_StaleEpochChangesNothing(t *testing.T) {
 	caller := f.sessionOf(owner, verified(owner, "passkey:"+f.addKey(owner).String()))
 	tied := f.sessionOf(owner, verified(owner, "totp:"+fp))
 
-	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", f.epochOf(owner)-1, true, caller, user.FactorChangeEnds{})
+	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", 0, f.epochOf(owner)-1, true, caller, user.FactorChangeEnds{})
 
 	require.ErrorIs(t, err, user.ErrSessionStale)
 	require.Equal(t, oldSecret, f.totpSecret(owner))
@@ -853,7 +856,7 @@ func TestOwnFactorWrite_LeavesNoOtherSessionRestricted(t *testing.T) {
 			f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 			f.sessionOf(owner, verified(owner, ""))
 			return caller, func() error {
-				_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", f.epochOf(owner), false, caller, user.FactorChangeEnds{})
+				_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", 0, f.epochOf(owner), false, caller, user.FactorChangeEnds{})
 				return err
 			}
 		}},
@@ -865,7 +868,7 @@ func TestOwnFactorWrite_LeavesNoOtherSessionRestricted(t *testing.T) {
 			f.sessionOf(owner, verified(owner, "passkey:"+key.String()))
 			f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 			return caller, func() error {
-				_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", f.epochOf(owner), true, caller, user.FactorChangeEnds{})
+				_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", 0, f.epochOf(owner), true, caller, user.FactorChangeEnds{})
 				return err
 			}
 		}},
@@ -876,7 +879,7 @@ func TestOwnFactorWrite_LeavesNoOtherSessionRestricted(t *testing.T) {
 			f.sessionOf(owner, verified(owner, "totp:"+fp))
 			f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 			return caller, func() error {
-				_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", f.epochOf(owner), true, caller, user.FactorChangeEnds{})
+				_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", 0, f.epochOf(owner), true, caller, user.FactorChangeEnds{})
 				return err
 			}
 		}},
@@ -1119,7 +1122,7 @@ func TestSetSessionMFA_CallerEndedInFlightWritesNothing(t *testing.T) {
 	require.False(t, f.exists(attacker), "precondition: the owner's removal ended the attacker's session")
 	require.Equal(t, epoch, f.epochOf(owner), "precondition: no box, the epoch is unchanged")
 
-	adopted, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "ATTACKER-SECRET", epoch, true, attacker, user.FactorChangeEnds{})
+	adopted, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "ATTACKER-SECRET", 0, epoch, true, attacker, user.FactorChangeEnds{})
 	require.ErrorIs(t, err, user.ErrSessionStale)
 	require.False(t, adopted)
 	require.Equal(t, oldSecret, f.totpSecret(owner))
@@ -1157,7 +1160,7 @@ func TestRemoveOwnPasskey_RestrictedCallerRemovesNothing(t *testing.T) {
 	attacker := f.sessionOf(owner, verified(owner, "totp:"+fp))
 	epoch := f.epochOf(owner)
 
-	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-OWNER-SECRET", epoch, true, ownerSess, user.FactorChangeEnds{})
+	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-OWNER-SECRET", 0, epoch, true, ownerSess, user.FactorChangeEnds{})
 	require.NoError(t, err)
 	require.False(t, f.exists(attacker), "precondition: the replacement ended the tied session")
 
@@ -1175,10 +1178,10 @@ func TestSetSessionMFA_RestrictedCallerReplacesNothing(t *testing.T) {
 	attacker := f.sessionOf(owner, verified(owner, "totp:"+fp))
 	epoch := f.epochOf(owner)
 
-	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-OWNER-SECRET", epoch, true, ownerSess, user.FactorChangeEnds{})
+	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-OWNER-SECRET", 0, epoch, true, ownerSess, user.FactorChangeEnds{})
 	require.NoError(t, err)
 
-	_, _, err = f.store.SetSessionMFA(f.ctx, owner.ID, "ATTACKER-SECRET", epoch, true, attacker, user.FactorChangeEnds{})
+	_, _, err = f.store.SetSessionMFA(f.ctx, owner.ID, "ATTACKER-SECRET", 0, epoch, true, attacker, user.FactorChangeEnds{})
 	require.ErrorIs(t, err, user.ErrSessionStale)
 	require.Equal(t, "NEW-OWNER-SECRET", f.totpSecret(owner))
 }
@@ -1221,7 +1224,7 @@ func TestCreateFromSession_RestrictedCallerWritesNothing(t *testing.T) {
 
 	// The owner replaces the TOTP the attacker proved. The attacker's session is
 	// ended, and its in-flight passkey add must fail.
-	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-OWNER-SECRET", epoch, true, ownerSess, user.FactorChangeEnds{})
+	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-OWNER-SECRET", 0, epoch, true, ownerSess, user.FactorChangeEnds{})
 	require.NoError(t, err)
 	require.False(t, f.exists(attacker), "precondition: the replacement ended the tied session")
 
@@ -1365,7 +1368,7 @@ func TestSetSessionMFA_FirstFactor_WritesSessionsRevokedByOwnerFirstFactor(t *te
 	caller := f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 	f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 
-	_, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", f.epochOf(owner), false, caller, user.FactorChangeEnds{})
+	_, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", 0, f.epochOf(owner), false, caller, user.FactorChangeEnds{})
 
 	require.NoError(t, err)
 	require.Equal(t, 1, res.SessionsEnded)
@@ -1384,7 +1387,7 @@ func TestSetSessionMFA_FirstFactor_NoEntryWhenNothingEnded(t *testing.T) {
 	caller := f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, MFAPassed: true, ProvedWith: "password"})
 	f.sessionOf(owner, verified(owner, "sso"))
 
-	_, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", f.epochOf(owner), false, caller, user.FactorChangeEnds{})
+	_, res, err := f.store.SetSessionMFA(f.ctx, owner.ID, "FIRST-SECRET", 0, f.epochOf(owner), false, caller, user.FactorChangeEnds{})
 
 	require.NoError(t, err)
 	require.Zero(t, res.SessionsEnded)
@@ -1437,7 +1440,7 @@ func TestLiveCaller_HalfSignedInWithLostProofIsStale(t *testing.T) {
 	retired := auth.TOTPFingerprint("RETIRED-TOTP-SECRET")
 	halfSigned := f.sessionOf(owner, auth.SessionData{UserID: owner.ID, Role: owner.Role, FactorVerified: true, ProvedWith: "totp:" + retired})
 
-	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", f.epochOf(owner), true, halfSigned, user.FactorChangeEnds{})
+	_, _, err := f.store.SetSessionMFA(f.ctx, owner.ID, "NEW-TOTP-SECRET", 0, f.epochOf(owner), true, halfSigned, user.FactorChangeEnds{})
 
 	require.ErrorIs(t, err, user.ErrSessionStale, "a half-signed-in session whose proof is lost must not write")
 	require.Equal(t, oldSecret, f.totpSecret(owner), "the refused replacement writes nothing")

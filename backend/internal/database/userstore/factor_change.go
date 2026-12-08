@@ -67,7 +67,7 @@ func accountFactors(ctx context.Context, q *dbgen.Queries, id uuid.UUID) (auth.A
 	}
 	a := auth.AccountFactors{TOTP: u.MfaEnabled}
 	if u.MfaEnabled {
-		a.TOTPFingerprint = auth.TOTPFingerprint(u.MfaSecret)
+		a.TOTPFingerprint = u.MfaFp
 	}
 	for _, c := range creds {
 		a.Passkeys = append(a.Passkeys, c.ID)
@@ -397,11 +397,15 @@ func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID uuid.UUI
 //
 // ends.Apps disconnects the connections in both cases, when the write happened.
 // The replacement's audit entry mfa_replaced is written here.
-func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, epoch int64, replace bool,
+func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, step int64, epoch int64, replace bool,
 	callerSession string, ends user.FactorChangeEnds) (bool, user.FactorChangeResult, error) {
 	var adopted bool
 	var res user.FactorChangeResult
-	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+	sealed, fp, err := sealMFA(s.key, id, secret)
+	if err != nil {
+		return false, user.FactorChangeResult{}, err
+	}
+	err = database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
 		adopted = false
 		res = user.FactorChangeResult{Epoch: epoch}
 		current, err := database.LockForFactorWrite(ctx, q, id, epoch)
@@ -428,12 +432,12 @@ func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, 
 		after := auth.AccountFactors{TOTP: true, TOTPFingerprint: auth.TOTPFingerprint(secret), Passkeys: before.Passkeys}
 
 		if replace {
-			if err := q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: secret, MfaEnabled: true}); err != nil {
+			if err := q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: sealed, MfaEnabled: true, MfaFp: fp, TotpLastStep: sql.NullInt64{Int64: step, Valid: true}}); err != nil {
 				return err
 			}
 			adopted = true
 		} else {
-			n, err := q.SetFirstUserMFA(ctx, dbgen.SetFirstUserMFAParams{ID: id, MfaSecret: secret})
+			n, err := q.SetFirstUserMFA(ctx, dbgen.SetFirstUserMFAParams{ID: id, MfaSecret: sealed, MfaFp: fp, TotpLastStep: step})
 			if err != nil {
 				return err
 			}

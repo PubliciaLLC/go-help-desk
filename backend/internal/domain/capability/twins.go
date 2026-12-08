@@ -101,7 +101,7 @@ var Twins = []Twin{
 			UntrustedText,
 			{"text format", "the body is Markdown by default over MCP and plain over REST (#443; D9)"},
 			{"notify_customer", "the tool has no notify_customer argument, so a silent reply cannot be asked for over MCP and its warning cannot arise (R.7)"},
-			{"refusal order", "a requester who cannot open the ticket is told by REST that it is not found (requireTicketAccess looks the ticket up before the route's role check) and by the tool that the action is forbidden (the capability check comes first, for a persona the cell refuses, and answers the same sentence for any id): neither says anything of this ticket. Who is refused is the same; the class of the refusal is not (R.21, S1)"},
+			{"refusal order", "a requester who asks for an internal note on a ticket that is not theirs is told by the tool that the action is forbidden (the capability check comes first, before the ticket is looked up, and answers the same sentence for any id) and by REST that it is not found (requireTicketAccess looks the ticket up before the route's role check and the internal-note check). REST stays 404-first by design, as on every /tickets/{id} route. Neither says anything of this ticket. Who is refused is the same; the class of the refusal is not (R.21, S1)"},
 		},
 	},
 	{

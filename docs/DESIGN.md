@@ -3551,10 +3551,11 @@ Each can be overturned in one line.
 ### Local Auth (Default)
 
 - Username/password with bcrypt hashing at **cost 12** (`user.ProductionBcryptCost`, #453). Releases up to 1.2 hashed at cost 10; a hash made at a lower cost is replaced at that account's next successful password sign-in, with a write conditional on the old hash so a password changed in between is never overwritten. The upgrade is best effort: a failure is logged and the sign-in still succeeds. While accounts are still on a lower cost, a wrong password for such an account spends the extra comparisons needed to cost as much as one at cost 12, so it takes as long to refuse as an address with no account. An account with no password (one that signs in only through SSO) or with a hash bcrypt cannot read is refused after the same comparison an unknown address gets, so a wrong password does not say which addresses belong to SSO-only accounts (#476). A hash at a higher cost than this one still takes longer to refuse; none is ever written. A password is 8 to 72 **bytes**, the same rule wherever one is set: first-run setup, admin create, admin reset, the account page and signup verification (`user.ValidatePassword`, #368). The upper bound is bcrypt's: it reads only the first 72 bytes and refuses to hash more. It counts bytes, not characters, so accented letters take 2 bytes each and most other non-Latin characters 3 or 4, and a 25-character passphrase in Chinese is already too long. A password over the limit is refused with a 400 that names it (`bad_request`, or `password_too_long` at signup verification). Sign-in applies no maximum, so a hash made elsewhere by a bcrypt that silently truncated still accepts its owner's full password: only the first 72 bytes are compared, as bcrypt always has. A missing or wrong **current** password on `PATCH /me/password` is `400 invalid_current_password`, not 401 (#555): the session is good, and the web client reads every 401 as an expired session and signs the person out. Wrong guesses are throttled per user with a budget the size of sign-in's, counted separately (key `change-password:<user id>`, failures only, same `AUTH_THROTTLE_DELAY` tarpit: the right password always works).
-- **Old hashes stop working after N days (#453).** Rehash at sign-in only reaches accounts that sign in, so a hash made below cost 12 is refused too once the grace period ends. `admin.KeyPasswordRehashStartedAt` (`password_rehash_started_at`) holds the moment 1.3.0 first ran against the database, written once by migration 000044 (`ON CONFLICT DO NOTHING`; a fresh install has no old hashes, so its date changes nothing). It is a settings row rather than an `instance_secrets` row: that table is for secrets (a name allowlist and at least 32 bytes), and a date is not one. It is a known key only because the migration test requires every seeded key to be one; `PATCH /admin/settings` refuses it with `readonly_setting`, it is auth-critical, and the settings dump leaves it out, so nobody can restart the clock. N is `password_rehash_grace_days` (Authentication page, default **30**, 1 to 365 enforced when saved; an unreadable or out-of-range stored value reads as 30). Sign-in only: `user.Service.VerifyPasswordForSignIn` returns `ErrPasswordResetRequired` for a **correct** password on a hash below the current cost once `started_at + N days` has passed, and the handler answers 403 `password_reset_required` (the reset link is sent, or the message says what to do instead; see below). A wrong password still answers 401 `invalid_credentials`, so a guesser learns nothing about the hash. The refusal spends the same bcrypt work as a wrong password on that hash (it burns the cost difference instead of the rehash), pinned by a work-counting test next to #475's. `VerifyPassword` (confirming the current password while changing it) never refuses, since changing the password is the cure. No deadline recorded, or one that cannot be read, means no refusal. **Every administrator is exempt** (rehashed at sign-in as before): administrators are who reset everyone else, setup does not reopen, and email may be off. An earlier version exempted only the last active administrator, which still locked out the others; Erik widened it. Staff and requesters are refused. The SAML restriction (`saml_required`, password sign-in limited to administrators) is checked first, so a non-administrator under SAML gets that refusal rather than a reset instruction. When the server can send email (`passwordResetAvailable()`), the refusal also sends the reset link, through the same code path as "Forgot password" (`requestPasswordReset`, see below), and the message says to check email; Erik's ruling of 2026-10-19, replacing "refuse and point at Forgot password". It is sent only after the password was verified and after the SAML check, so a wrong password or a SAML refusal sends nothing. It spends the same per-address budget as `POST /auth/forgot-password` (`forgotPasswordKey`), and the per-account limit applies when the worker sends. Over the budget, or if the queue insert fails, nothing is queued and the message says "We could not send a reset link just now. Try again in a minute, or ask an administrator." rather than claiming a mail was sent; the code stays `password_reset_required`. The work added to the request is one outbox insert; the mail is sent by the worker. When email is off nothing is sent and the message points at an administrator. The sign-in page shows the "Forgot password?" link in the email-on case (#451).
+- **Old hashes stop working after N days (#453).** Rehash at sign-in only reaches accounts that sign in, so a hash made below cost 12 is refused too once the grace period ends. `admin.KeyPasswordRehashStartedAt` (`password_rehash_started_at`) holds the moment 1.3.0 first ran against the database, written once by migration 000044 (`ON CONFLICT DO NOTHING`; a fresh install has no old hashes, so its date changes nothing). It is a settings row rather than an `instance_secrets` row: that table is for secrets (a name allowlist and at least 32 bytes), and a date is not one. It is a known key only because the migration test requires every seeded key to be one; `PATCH /admin/settings` refuses it with `readonly_setting`, it is auth-critical, and the settings dump leaves it out, so nobody can restart the clock. N is `password_rehash_grace_days` (Authentication page, default **30**, 1 to 365 enforced when saved; an unreadable or out-of-range stored value reads as 30). Sign-in only: `user.Service.VerifyPasswordForSignIn` returns `ErrPasswordResetRequired` for a **correct** password on a hash below the current cost once `started_at + N days` has passed, and the handler answers 403 `password_reset_required` (the reset link is sent, or the message says what to do instead; see below). A wrong password still answers 401 `invalid_credentials`, so a guesser learns nothing about the hash. The refusal spends the same bcrypt work as a wrong password on that hash (it burns the cost difference instead of the rehash), pinned by a work-counting test next to #475's. `VerifyPassword` (confirming the current password while changing it) never refuses, since changing the password is the cure. No deadline recorded, or one that cannot be read, means no refusal. **Every administrator is exempt** (rehashed at sign-in as before): administrators are who reset everyone else, setup does not reopen, and email may be off. An earlier version exempted only the last active administrator, which still locked out the others; Erik widened it. Staff and requesters are refused. The SAML restriction (password sign-in limited to administrators) is checked first, inside `VerifyPasswordForSignIn`, so a non-administrator under SAML gets `401 invalid_credentials`, as for a wrong password, rather than a reset instruction (S-19). When the server can send email (`passwordResetAvailable()`), the refusal also sends the reset link, through the same code path as "Forgot password" (`requestPasswordReset`, see below), and the message says to check email; Erik's ruling of 2026-10-19, replacing "refuse and point at Forgot password". It is sent only after the password was verified and after the SAML check, so a wrong password or a SAML refusal sends nothing. It spends the same per-address budget as `POST /auth/forgot-password` (`forgotPasswordKey`), and the per-account limit applies when the worker sends. Over the budget, or if the queue insert fails, nothing is queued and the message says "We could not send a reset link just now. Try again in a minute, or ask an administrator." rather than claiming a mail was sent; the code stays `password_reset_required`. The work added to the request is one outbox insert; the mail is sent by the worker. When email is off nothing is sent and the message points at an administrator. The sign-in page shows the "Forgot password?" link in the email-on case (#451).
 - Available for all roles by default. With `saml_enabled` on, only administrators keep it (see SAML below).
 - **MFA** (admin setting **Require a second step**, key `mfa_enabled`): a person who sets up a second factor is always asked for it at a password sign-in, whatever the setting says; the setting makes the ticked roles set one up. A second factor is **either** a TOTP authenticator app (Google Authenticator, Authy, etc., enrolled by QR code) **or** a registered passkey (below). Admin can enforce MFA for specific roles (`mfa_enforced_roles`) or all users, and can require a passkey, instead of TOTP being enough, for specific roles (`passkey_required_roles`, an auth-critical setting; see "Passkey required for roles (#616 part c)"; a listed role is MFA-enforced as well, and the settings page shows its MFA box checked and disabled); an enforced user with no factor is sent to enrolment at sign-in, and right after verifying a self-service signup.
 - **A half-signed-in session expires** (#452). After the password is accepted but before the second factor is done, the session is good for **5 minutes** when a code from an existing factor is owed (TOTP or passkey) and **15 minutes** for first-time enrolment, which takes longer (installing an app, scanning a code). The limit is chosen when the session is created (`auth.PendingDeadline`) and stored as `SessionData.PendingUntil`; saving a staged enrolment secret does not extend it. Past it, `SessionAuth` deletes the session row and the request carries no actor, so the route answers its usual 401 and the person signs in with their password again; a refused code is never checked, so it does not use up an MFA attempt. The cookie and row are also given that lifetime so an abandoned sign-in clears itself. A pending session with no `PendingUntil` (saved before this existed) counts as expired, so anyone mid-sign-in at upgrade signs in once more. A fully signed-in session is not affected. Enrolment stays outside `RequireMFA`, so the password is still a way in: the sole administrator can always sign in again and recover (`TestSoleAdministrator_CanSelfRecoverWithNoSecondFactor`).
+- **A TOTP code is accepted once (S-21).** `users.totp_last_step` (migration 000077) holds the time step of the last code the account accepted: the step the code matched (now, or one either side, as `pquerna/otp` allows), not the server's clock. `POST /auth/local/mfa/verify` (sign-in, the restricted-session verify, the passkey-required code step and the step-up confirm all use it) refuses a code whose step is at or before it with `401 invalid_mfa_code` and the message "That code has already been used. Wait for your authenticator app to show a new code, then enter it." The refusal spends an attempt. The step is written by the statement that accepts the code (`AcceptTOTPStep`), together with clearing the attempt count, and only while the account still holds the secret the code was checked against. So two requests carrying one code cannot both pass, and a reset that lands mid-request wins. Enrolment confirm (`/me/mfa/enroll/confirm`) records the step of the code that confirmed the new secret, in the statement that adopts it, and does not compare it with the old secret's step. Reset MFA (and reset-factors and unlock, through `ClearFactors`) sets the column to NULL. Visible effect: the same code cannot be used twice, for example to sign in on two browsers or to confirm again right after signing in. The person waits for the next code.
 
 ### Forgot password (#451)
 
@@ -3599,6 +3600,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 - **Fails closed.** A counter that cannot be read or written is an error and never an allow: the route answers `500` and nothing is filed or mailed (`TestRateLimits_FailClosedWhenTheCounterCannotBeUsed`). The forgot-password send returns the error so the worker retries it. The sign-in tarpit is the one exception: it only delays, so a count that cannot be read there is logged and the delay skipped, because refusing would keep somebody out of their own account over a database fault, and the wrong guess that follows has to be counted and so refuses anyway.
 - **Bounded.** A key used again after its window ended is replaced in place, and rows whose window has ended are deleted every five minutes by the sweep in `cmd/server/main.go` (`DeleteExpired`, in batches of 5,000 so a large backlog is many short statements; `window_end` is indexed). The table therefore holds about one row per key used in the last window. Some keys are chosen by the caller (an email address typed into the sign-in form, a source address), so a burst of made-up keys is a burst of rows, gone at the first sweep after their minute ends (`TestSweepDeletesExpiredRowsAndOnlyThose`, `TestAnExpiredWindowIsReplacedNotAdded`).
 - **Not here.** The MFA failed-attempt count is on the user row with its own escalating lock. The sign-in tarpit's queue of waiting requests stays in memory: it is who is waiting in this process now, not a count. The attachment reputation lookup's daily budget stays in memory, a courtesy cap and not a control (see Reputation lookup).
+- **A failed sign-in leaves a trace (S-22).** Every failed local password sign-in writes one server log line at info, `local sign-in failed`, with `reason` (`invalid_credentials`, or `locked` when the budget refused it), `client_addr` (the client address, as the request has it) and `user_id` when the address matched an account. The line carries no value derived from the typed address: not the limiter key, which is an unsalted hash of it and dictionary-attackable, so it is absent on purpose. The typed password and address are never logged, and a malformed address is not an error. A store fault reading the account is logged at error with its SQLSTATE alone (`sqlstate`), because the store's own error names the address it was looking up, and a right password for a SAML-only account logs as `invalid_credentials`, like a wrong one. The response does not change. When a failure is the one that takes an account's count to the limit (`ratelimit.Taken.Reached`, once per window), the server writes one audit entry, `entity_type: "user"`, `action: "login_throttled"`, **no actor**, `after: {count, window_seconds}`, on that account, written in the background as a key's last use is (so the response does not wait for it). Further refusals in the same window add nothing, and an address with no account is never audited.
 - **Wiring.** `cmd/server` passes the store with `WithRateLimitStore`. A server built without one has no in-memory fallback: a limiter that is on refuses every request, so a deployment that forgot the wiring fails loudly and a test that never reaches a limiter is unaffected.
 
 ### Passkeys (WebAuthn)
@@ -4119,10 +4121,12 @@ carries it.
 | `""` | a session saved before the field existed |
 
 `GetSession` returns what the load rule needs in the same row: `u.mfa_enabled`,
-`totp_fp` (`left(encode(sha256(convert_to(u.mfa_secret,'UTF8')),'hex'),16)`, when
-`mfa_enabled`), `passkey_ids` (the account's credential ids). The fingerprint is
-over the stored secret. If the secret is ever encrypted at rest, the fingerprint
-must then be taken over the plaintext, or every TOTP session is restricted once.
+`totp_fp` (`u.mfa_fp`, when `mfa_enabled`), `passkey_ids` (the account's credential
+ids). The fingerprint is over the plaintext secret and is stored in `users.mfa_fp`
+(1.3.0). The secret itself is sealed at rest (see Secrets at rest), so SQL cannot
+compute the fingerprint from the stored value. Migration 000078 backfills the column
+over the plaintext, and every writer sets it in the same statement as the sealed
+secret, so no TOTP session is restricted by the upgrade or by sealing.
 
 **The rule.** One pure function, `auth.Restricted(sd, AccountFactors)`, decides it,
 both at load and inside each change's transaction:
@@ -4189,7 +4193,7 @@ now, and carry on. Nothing else is opened:
 
 - **TOTP.** `handleMFAVerify` checks the code against the current secret. It spends
   the account's durable attempt budget before it checks (`ClaimMFAAttempt`, and
-  `429` once locked). In a role that `passkey_required_roles` names (while passkeys
+  `429` once locked). It also refuses a code whose time step is already used (see *A TOTP code is accepted once*). In a role that `passkey_required_roles` names (while passkeys
   are available), a restricted session's code is refused `403 passkey_required`
   before the attempt is spent when the account holds a passkey: the role asks for the
   key, and the cleanup screen offers it. When the account holds none, the code is
@@ -4349,8 +4353,8 @@ administrator's reset ends every session anyway.
   has no passkey to fall back on for `MFALockDuration`.
 - **Case 3 signs the caller out of full access.** The dialog warns, and the caller can
   verify with another factor.
-- **The fingerprint is over the stored secret.** Encrypting it at rest later would
-  restrict every TOTP session once.
+- **The fingerprint is over the plaintext secret.** It is stored in `users.mfa_fp`,
+  so sealing the secret at rest (1.3.0) does not restrict every TOTP session once.
 - **Legacy `""` sessions** are trusted at load until the person's first own change.
   A legacy session whose factor an administrator replaced by a direct database edit
   would not be restricted. Administrator resets through the app end everything anyway.
@@ -4539,6 +4543,14 @@ on a passkey-grade assertion, otherwise a passkey step follows the SSO.
 
 ### SAML (Optional, Off by Default)
 
+**Recovery (1.3.0).** The SP private key (`saml_key_pem`) is sealed at rest and also
+signs the SAML hand-over cookie. If `SESSION_SECRET` is lost and the old key is
+adopted with `server adopt-secrets-key`, the key is cleared and SAML stops loading.
+With "Require SAML" on, the standing `saml_required_not_loaded` warning shows, and
+administrators keep password sign-in. The fix is `PUT /admin/saml` with
+`regenerate_cert`. The SP certificate then changes, so the IdP must be given the new
+SP metadata. The certificate itself is public and is not sealed.
+
 - Configured under **Admin → System → Authentication** with the IdP's metadata, given as a URL the server fetches or as the metadata XML pasted or uploaded on the settings page (readable after saving: it is public data), and a service-provider certificate and key, which the server generates (see **The service-provider certificate and key are generated** below; the key is write-only and never shown). The IdP registers this instance from `GET /api/v1/auth/saml/metadata`. Sign-in starts at `GET /api/v1/auth/saml/login`, which always opens a new request at the IdP (even when the browser still holds a hand-over cookie) and accepts no return address. It returns to `POST /api/v1/auth/saml/acs`, then always to `GET /api/v1/auth/saml/complete` ([#390](https://github.com/PubliciaLLC/go-help-desk/issues/390); pinned by `TestSAMLLogin_RedirectsToTheIdP`, `TestSAMLLogin_IgnoresReturnToParameters` and `TestSAMLLogin_StartsFreshEvenWithAHandoverCookie`). IdP-initiated sign-in is not accepted. The login page shows a **Sign in with SAML** button, a plain link to `GET /api/v1/auth/saml/login`, when `GET /auth/providers` reports SAML enabled (the middleware is loaded, whatever `saml_enabled` says) ([#393](https://github.com/PubliciaLLC/go-help-desk/issues/393), [#421](https://github.com/PubliciaLLC/go-help-desk/issues/421)).
 - **SAML runs whenever the IdP metadata (a URL or XML), the certificate and the key are all set**; otherwise its routes answer `503 saml_not_configured`. There is no on/off switch for SAML itself: **"Save SAML config" (`PUT /admin/saml`) is what switches SAML on**. The settings page therefore **always shows the SAML form** (IdP metadata, the service-provider certificate section, and "Save SAML config"), whatever `saml_enabled` says. It also always shows the two values the administrator gives the identity provider: the **Entity ID** (`<BASE_URL>/api/v1/auth/saml/metadata`, the SP metadata URL) and the **ACS URL** (`<BASE_URL>/api/v1/auth/saml/acs`), each with a copy button. `GET /admin/saml` returns both, built from the server's base URL: `sp_metadata_url` and `sp_acs_url`. The toggle is a separate posture, labelled "Require SAML for staff and users" (see `saml_enabled` below); it is saved by the page's own Save, not by "Save SAML config".
 - **The service-provider certificate and key are generated; an administrator never runs `openssl`.** SAML needs a certificate and private key of this instance: the certificate is published in the SP metadata as both the signing and the encryption key, and the key decrypts encrypted assertions (an IdP such as Microsoft Entra ID encrypts to the certificate's RSA key) and signs the SAML library's own cookies (the hand-over `token` and the request-tracking cookie). AuthnRequests are **not** signed, and nothing here changes that. Before this, an administrator had to create the pair and upload both halves, and SAML did not load without them.
@@ -4565,7 +4577,7 @@ on a passkey-grade assertion, otherwise a passkey step follows the SSO.
   - A `saml_metadata_refresh` of `entity_id_changed` or `new_certificate` clears on the next commit of any kind: the administrator's re-save, or a later refresh that passes (for instance when the added certificate is withdrawn).
   - Pinned by `TestRefreshSAML_*` and `TestNewSAMLMiddleware_HTTPSOnly`.
 - **Reloads are serialised (#619).** Reading the stored settings, building from them (a network fetch of up to 15 seconds) and committing are done under one lock per provider (`samlReloadMu`, `oidcReloadMu`), held by startup, the hourly refresh, the `PATCH /admin/settings` reload, and the `PUT /admin/saml` and `PUT /admin/oidc` saves. An older reload therefore cannot commit after a newer one and put the old configuration back live (pinned by `TestReloadSAML_ANewerReloadIsNotOverwrittenByAnOlderSlowOne` and `TestReloadOIDC_ANewerReloadIsNotOverwrittenByAnOlderSlowOne`). The hourly refresh holds the SAML lock across its metadata fetch, so a SAML save or a settings PATCH that reloads can wait up to 15 seconds, about once an hour; the lock is deliberately not narrowed to the commit.
-- **`saml_enabled`** (the "Require SAML for staff and users" toggle) is a separate, stricter posture an operator opts into: it removes password login for non-administrators (`user.IsLocalAuthAllowed`; refused with `403 saml_required`) and OIDC sign-in for them too (see **Require SAML covers OIDC** under OIDC), and `GET /auth/providers` says so with `local_admin_only` (true exactly when `saml_enabled` is on; `local` stays true, since the password form is still offered). `GET /auth/providers` is JSON, and its `saml` and `oidc` entries mean *loaded and able to sign someone in now*, not *switched on*: an identity provider that did not answer no longer gets a button that leads to a 503 (#421). The toggle's hint says that SAML is switched on by "Save SAML config", and that this switch only turns off password and OIDC sign-in for staff and users (administrators keep both). **A save that leaves it on while SAML is not loaded still succeeds, with a warning.** Then every staff and user password sign-in is refused and `GET /auth/providers` offers no SAML button, so those accounts have no way in. `PATCH /admin/settings` answers `200 {"warning": "..."}` (the same field the stranding and OAuth-client warnings use) when, after the save has been applied and SAML reloaded, `saml_enabled` is true, SAML is not loaded, and the body set `saml_enabled` or any SAML metadata, certificate or key field (so removing the SAML config while the switch is on says so too). `PUT /admin/saml` adds the same sentence when its save leaves SAML not loaded while `saml_enabled` is true. It is a warning and not a refusal: administrators are unaffected (they keep password sign-in), so no instance is locked out, and the setting is the administrator's to choose; the settings page shows the warning after its Save. No warning when SAML is loaded, and none when `saml_enabled` is false. Pinned by `TestPatchSettings_SAMLEnabledWithoutLiveSAMLWarns`.
+- **`saml_enabled`** (the "Require SAML for staff and users" toggle) is a separate, stricter posture an operator opts into: it removes password login for non-administrators (`user.IsLocalAuthAllowed`; a right password for them is answered exactly as a wrong one, `401 invalid_credentials`, counted against the address's sign-in budget and tarpitted, so the answer does not say whether the password was right (S-19). The refusal spends what a wrong password spends and does not rehash, and the server logs it at info with the account id; the login page keeps its SAML button, which comes from `GET /auth/providers`, not from this answer) and OIDC sign-in for them too (see **Require SAML covers OIDC** under OIDC), and `GET /auth/providers` says so with `local_admin_only` (true exactly when `saml_enabled` is on; `local` stays true, since the password form is still offered). `GET /auth/providers` is JSON, and its `saml` and `oidc` entries mean *loaded and able to sign someone in now*, not *switched on*: an identity provider that did not answer no longer gets a button that leads to a 503 (#421). The toggle's hint says that SAML is switched on by "Save SAML config", and that this switch only turns off password and OIDC sign-in for staff and users (administrators keep both). **A save that leaves it on while SAML is not loaded still succeeds, with a warning.** Then every staff and user password sign-in fails as a wrong password and `GET /auth/providers` offers no SAML button, so those accounts have no way in. `PATCH /admin/settings` answers `200 {"warning": "..."}` (the same field the stranding and OAuth-client warnings use) when, after the save has been applied and SAML reloaded, `saml_enabled` is true, SAML is not loaded, and the body set `saml_enabled` or any SAML metadata, certificate or key field (so removing the SAML config while the switch is on says so too). `PUT /admin/saml` adds the same sentence when its save leaves SAML not loaded while `saml_enabled` is true. It is a warning and not a refusal: administrators are unaffected (they keep password sign-in), so no instance is locked out, and the setting is the administrator's to choose; the settings page shows the warning after its Save. No warning when SAML is loaded, and none when `saml_enabled` is false. Pinned by `TestPatchSettings_SAMLEnabledWithoutLiveSAMLWarns`.
 - **A server problem while `saml_enabled` is on and SAML is not loaded.** The save-time warning above is said once, to whoever saved. The state it describes outlasts the save (the identity provider can stop answering, a restart can find it down, another administrator can remove the key), so it is also a standing server problem, listed with the others. It is the only one of its kind: **a problem is something broken now, or a switch an administrator set whose purpose the current state defeats.** A feature left unset is not (the same rule as email, which is a warning only once signup or guest submission needs it, and as the attachment scanner, which is quiet when its policy is "off"). So there is nothing to say while `saml_enabled` is off, **whatever state the SAML fields are in**: complete or not, loaded or not, the instance works and the page already shows `configured` and `live`. (A half-filled SAML form with the switch off is an operator part-way through setting it up.)
   - **Condition**, read on each `GET /admin/security-warnings` from live state (`adminSvc.SAMLEnabled` and `samlReachableNow()`, the same two facts the save warning uses), so it clears by itself the moment SAML loads, the switch is turned off, or a save removes the requirement, with no restart and no timer, like `attachment_storage`: `saml_enabled` is on **and** SAML is not loaded. The four combinations: enabled and not loaded, a problem; enabled and loaded, none; disabled and not loaded, none; disabled and loaded, none. A metadata URL that fails to load, or metadata that is refused, while the switch is on is the first case (SAML is then not loaded); the hourly refresh retries it and the problem clears when it loads.
   - **Field**: `saml_required_not_loaded: {reason}`, an object present only while the condition holds (absent otherwise, as `saml_idp_certificate` is). `reason` is `incomplete` when the stored IdP metadata (URL or XML), certificate or key is missing (`samlFieldsLookConfigured` is false), and `not_loaded` when all are saved but the middleware is not running (the metadata did not load, or the pair is unusable). Additive; an older frontend ignores it, a newer one reading an older server sees no field and shows nothing.
@@ -4641,7 +4653,13 @@ The request-tracking cookie is `SameSite=None; Secure` when the base URL is http
 
 ### OIDC (Optional, Off by Default)
 
-- Configured under **Admin → System → Authentication** (`PUT /api/v1/admin/oidc`, refused to machine credentials; `GET` blanks the secret): `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret` (write-only; a blank secret on save keeps the stored one) and `oidc_redirect_url`. `PUT /admin/oidc` takes no redirect URL: the stored value is kept, or `{BASE_URL}/api/v1/auth/oidc/callback` is filled in when there is none, and that is what the identity provider must allow. The provider is found by OIDC discovery from the issuer URL and reloaded without a restart. Enabling it with a blank issuer, client id or secret is refused (`400`).
+**Recovery (1.3.0).** The client secret (`oidc_client_secret`) is sealed at rest. If
+it cannot be opened, OIDC reads as not configured and the sign-in button is gone, so
+OIDC-only users cannot sign in, and an OIDC-only administrator uses `server unlock`.
+After a lost key is adopted, generate a new client secret at the IdP and save it with
+`PUT /api/v1/admin/oidc`.
+
+- Configured under **Admin → System → Authentication** (`PUT /api/v1/admin/oidc`, and `GET` likewise, refused to machine credentials; `GET` blanks the secret): `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret` (write-only; a blank secret on save keeps the stored one) and `oidc_redirect_url`. `PUT /admin/oidc` takes no redirect URL: the stored value is kept, or `{BASE_URL}/api/v1/auth/oidc/callback` is filled in when there is none, and that is what the identity provider must allow. The provider is found by OIDC discovery from the issuer URL and reloaded without a restart. Enabling it with a blank issuer, client id or secret is refused (`400`).
 - Sign-in is the authorization-code flow with PKCE (S256), a `state` and a nonce, scopes `openid profile email`. `GET /api/v1/auth/oidc/login` redirects to the provider; `GET /api/v1/auth/oidc/callback` finishes it and redirects to `/`. A refused callback redirects to `/login?error=<code>`, as SAML does, so the login page can say why. A missing or mismatched `state` is `invalid_state`, and a missing session is `invalid_session`. The routes answer `503 oidc_not_configured` while no provider is loaded. The login page shows a **Sign in with OIDC** button when `GET /auth/providers` reports it enabled, which means the provider is loaded. `GET /admin/oidc` and `GET /admin/saml` carry two facts: `configured` (the saved settings are complete) and `live` (the provider is loaded now), so "saved, not working" is `configured: true, live: false` (#421).
 - **Only a verified email counts.** An address the provider has not marked `email_verified` is dropped: it cannot be used to adopt an account or provision one. A subject already bound to an account still signs in; a first-time login with no verified email is refused (`email_not_verified`), and one whose address needs quotation marks with `invalid_email` (see Guest Submission).
 - **Require SAML covers OIDC.** With `saml_enabled` on ("Require SAML for staff and users"), only an administrator may sign in through OIDC, as only an administrator may use a password (`user.MaySignInWithoutSAML`, the rule `user.IsLocalAuthAllowed` uses). Anyone else is refused at the callback with `/login?error=saml_required`, no session is set, and nothing is written: a first sign-in is not provisioned and an existing local account is not adopted, because the check runs before `UpsertOIDCUser`. The check asks who the subject is already bound to; an unknown subject can only become a `User` (never an administrator), so it is refused. A disabled administrator is refused as `account_disabled`, as before. With the setting off nothing changes. The check is made at sign-in only: sessions already issued when the setting is turned on are not revoked, which is the same for passwords. The row that gets the session is checked again after the upsert, so an administrator demoted in between does not sign in as staff, and each refusal is logged at info level with the role and a short hash of the subject (never the address). A blank subject is `invalid_id_token`, not `saml_required`.
@@ -5923,6 +5941,8 @@ accident:
 | `required` | Refused with `503` and `Retry-After`. **Default wherever an address is configured.** |
 | `permissive` | Accepted, with a warning logged. |
 
+A reply counts only when it ends in clamd's NUL terminator. A read that fails, before or after some of the reply has arrived, is *unavailable* and goes to the policy. Before the fix recorded in the 1.3.0 upgrade notes, a reply cut off after the text `OK` was taken as clean.
+
 `required` is the default because configuring a scanner and then accepting
 files it could not check is not a position anyone holds deliberately. It is
 also what makes the first few minutes of a fresh `docker compose up` safe:
@@ -6680,7 +6700,7 @@ Inside `/api/v1`, `POST /connect/request` and `POST /connect/deny` (the consent 
 
 **Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 no_such_route` (`not_found` is kept for a thing that was named and is not there, so a client may read it as "already gone"), a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy). The exceptions are listed there too (One error shape).
 
-**Settings dump and choice-list settings.** Six settings take one value from a fixed list: `closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_reputation_refresh`. `PATCH /admin/settings` refuses any other value, `null` and a non-string included. `GET /admin/settings` reports each one as the value in force, not the stored bytes. A stored value the `PATCH` would refuse (only a direct database edit can put one there) is reported as what the server does with it instead: `off`, `everywhere`, `refuse`, `refuse` and `biweekly` respectively. The exception is `attachment_scan_policy`, which is reported as unset, because an unrecognised scan policy follows the scanner address exactly as an unset one does. Echoing the stored value made every save on every tab fail until someone changed that one dropdown, because the settings page sent every setting on each save ([#383](https://github.com/PubliciaLLC/go-help-desk/issues/383)). The page now sends only the settings the operator changed ([#394](https://github.com/PubliciaLLC/go-help-desk/issues/394)), so a damaged value of any kind blocks only a save that changes it. The dump still reports the value in force, for clients that send it back whole. An unset setting stays absent from the dump.
+**Settings dump and choice-list settings.** Six settings take one value from a fixed list: `closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_reputation_refresh`. `PATCH /admin/settings` refuses any other value, `null` and a non-string included. `GET /admin/settings` reports each one as the value in force, not the stored bytes. A stored value the `PATCH` would refuse (only a direct database edit can put one there) is reported as what the server does with it instead: `off`, `everywhere`, `refuse`, `refuse` and `biweekly` respectively. The exception is `attachment_scan_policy`, which is reported as unset, because an unrecognised scan policy follows the scanner address exactly as an unset one does. Echoing the stored value made every save on every tab fail until someone changed that one dropdown, because the settings page sent every setting on each save ([#383](https://github.com/PubliciaLLC/go-help-desk/issues/383)). The page now sends only the settings the operator changed ([#394](https://github.com/PubliciaLLC/go-help-desk/issues/394)), so a damaged value of any kind blocks only a save that changes it. The dump still reports the value in force, for clients that send it back whole. An unset setting stays absent from the dump. A machine credential is also not shown the session-only rows (`SessionRead` in the settings table): the SAML and OIDC configuration, the two secret flags included, so the dump is no wider for a key than the dedicated SSO routes.
 
 ### MCP Interface
 
@@ -6779,8 +6799,10 @@ the last 15 minutes. Both are in API hardening below.
 
 **The generated JWT signing key is stored unencrypted in `instance_secrets`,
 on purpose (#454).** When `JWT_SECRET` is unset or under 32 bytes, the server
-generates a random 32-byte key once and keeps it in that table. Do not
-"fix" this by encrypting it:
+generates a random 32-byte key once and keeps it in that table. The reason is
+that the server regenerates the key silently when it cannot read it, and its
+tokens last one hour. The other stored secrets are sealed under `SESSION_SECRET`
+(see Secrets at rest below), but do not "fix" this key the same way:
 
 - It sits in the same database as session tokens, which are more sensitive: a
   reader of this table could already act as any signed-in user.
@@ -6796,6 +6818,86 @@ token signed with it would prove nothing. `SESSION_SECRET` has no such fallback
 and is still flagged, not discarded. A long `JWT_SECRET` that merely looks like a
 placeholder without being an exact example is used (it is the key), so it is
 flagged in the admin warnings like `SESSION_SECRET`.
+
+#### Secrets at rest (1.3.0)
+
+Every secret the server must hold in clear is stored sealed (AES-256-GCM) under a
+key derived from `SESSION_SECRET`, and each value is bound to its row. The sealed
+set is: webhook signing secrets (`webhook_configs.secret`); the seven write-only
+setting secrets (`saml_key_pem`, `oidc_client_secret`, the reputation keys and the
+two deprecated ones, which are `secret(...)` rows like the rest); and TOTP secrets
+(`users.mfa_secret`). The TOTP fingerprint is kept in `users.mfa_fp` over the
+plaintext, so a session proved by TOTP is not restricted by sealing (see
+Restricted sessions). Not sealed, and why: the JWT key above; `SMTP_PASSWORD` and
+the other environment-only values (never stored); passkeys (public keys); API keys,
+tokens and codes (already SHA-256, ADR-0008); the SAML certificate (public);
+webhook URLs (AR-38: for Slack, Teams and Discord the URL is the credential, and a
+random nonce would break the SQL match on `url`); and the staged values in
+`sessions.data` (AR-39). The decision record is ADR-0031.
+
+- **Key.** HKDF-SHA256 of `SESSION_SECRET` with the label `ghd secrets at rest v1`,
+  32 bytes. The key id is a separate HKDF output (`ghd secrets key id v1`), 16 hex
+  characters, published in every envelope. Nothing in the database can open a
+  value, so a copy of the database alone is useless. The key needs `SESSION_SECRET`
+  at least 32 bytes long, as the session keys do.
+- **Envelope.** `enc:v1:<key id>:<base64url(nonce || ciphertext || tag)>`, with a
+  random 12-byte nonce per seal. The associated data is the envelope header and the
+  row location (`settings/<key>`, `webhook_configs.secret/<id>`,
+  `users.mfa_secret/<id>`), so an edited value, or one copied to another row or
+  setting, does not open. A value with no `enc:v1:` prefix is legacy plaintext: it
+  is accepted on read and sealed at the next start. The empty string stays empty,
+  because "unset" is `""` in four places.
+- **Guard.** Migration 000078 adds the single-row `secret_key_check` table, holding
+  a canary sealed under the current key and the key id. Every start runs one
+  transaction under an advisory lock, before any listener opens:
+  - no check row: write the canary, seal all legacy plaintext, start;
+  - check row under this key and the canary opens: seal any plaintext left, start;
+  - check row under another key, and no stored value sealed under that key: re-key
+    the canary, log a WARN, start (there is nothing to lose);
+  - check row under another key, with a value sealed under it, or a canary that
+    does not open: **refuse to start**. Nothing is written. The message names the
+    two key ids and the commands below, never a secret.
+- **Changing `SESSION_SECRET`.** It already signs every session out, because the
+  cookie keys change. Once any secret is stored it also needs `server rotate-secrets`,
+  or the server will not start. Back up `SESSION_SECRET` separately from the
+  database: a `pg_dump` holds ciphertext, and a restore needs the same value.
+- **While running.** A value that cannot be opened reads as unset. An unreadable
+  setting reads as unset, so OIDC and SAML show as not configured. An unreadable
+  webhook secret pauses the hook (reason: "Its signing secret cannot be read; set a
+  new one"); a paused hook is not sent at all, so nothing goes out unsigned or with the
+  wrong key. An unreadable TOTP
+  secret fails verification closed. `GET /admin/security-warnings` reports
+  `secrets_at_rest` (`key_id`, `plaintext`, `unreadable`,
+  `unreadable_totp_accounts`) from the report each replica took at its own start.
+  `plaintext` is how many values that start found in clear and sealed. The banner
+  shows a line when something is unreadable, and a line when `plaintext` is
+  nonzero: those values are sealed now and nothing needs doing. The report is a
+  snapshot, so a fix made through the API shows after the next restart. Secrets stay write-only: no response carries a secret or a ciphertext.
+- **Commands.** All three refuse while another connection named `go-help-desk` is
+  open to the database (the fence), so stop every replica first. None takes a
+  `--force`.
+  - `server rotate-secrets [--confirm]`: with `SESSION_SECRET` set to the new value
+    and `SESSION_SECRET_PREVIOUS` to the old one, re-seals every value and the canary
+    in one transaction. It is idempotent, and a failure rolls back, so a rerun
+    completes. Without `--confirm` it only reports what it would change. Start the
+    replicas with the new value, then remove `SESSION_SECRET_PREVIOUS`. Only
+    `rotate-secrets` reads `SESSION_SECRET_PREVIOUS`; the server and the other
+    commands never do.
+  - `server adopt-secrets-key [--confirm]`: for a lost old key. It lists what it
+    would discard, then discards only the values that do not open under the current
+    key. A webhook whose secret cannot be read has the secret cleared and the hook
+    disabled; a webhook with no secret is never touched. Re-enabling a cleared hook
+    with no new secret is accepted, and it then sends unsigned. The SAML key and the OIDC
+    client secret are cleared. Reputation keys are cleared and their providers
+    switched off. TOTP secrets are cleared with their fingerprints, and those users
+    enrol again. It refuses when the current key already opens the canary. The audit
+    entry holds counts and ids, never values.
+  - `server unseal-secrets [--confirm]`: the rollback path. It writes every value back
+    as plaintext and deletes the check row. It refuses, listing the values, if any
+    cannot be opened. The down migration of 000078 refuses while anything is sealed,
+    so run this first.
+- **Recovery** for each feature, and the lost-key consequences, are in the SAML and
+  OIDC sections, and in the upgrade notes for 1.3.0.
 
 **An unwritable `ATTACHMENT_DIR` disables uploads and nothing else (#458).**
 The directory is probed (a scratch file is created and removed) at startup,
@@ -6845,7 +6947,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 | `tags` | Tag administration |
 | `canned_responses` | Canned response templates |
 | `sla` | SLA policies |
-| `settings` | Reading instance settings, statuses, and SAML/OIDC configuration. **Read only for keys:** since 1.3.0 no setting, logo, icon or status is machine-writable, so `settings:write` is no longer offered by the catalogue or the pickers, and a new key cannot carry it (`400 invalid_scope`). It still parses, so a stored key keeps working: write has always implied read, so such a key reads settings and writes nothing (owner ruling) |
+| `settings` | Reading instance settings and statuses. The SAML and OIDC configuration is not readable by a key at all: it is a session action, read and written alike (`GET` and `PUT /admin/saml` and `/admin/oidc`), and the settings dump leaves its `saml_*` and `oidc_*` rows out for a key, their `_set` flags too (`SessionRead` in the settings table). **Read only for keys:** since 1.3.0 no setting, logo, icon or status is machine-writable, so `settings:write` is no longer offered by the catalogue or the pickers, and a new key cannot carry it (`400 invalid_scope`). It still parses, so a stored key keeps working: write has always implied read, so such a key reads settings and writes nothing (owner ruling) |
 | `plugins` | Plugin administration |
 | `webhooks` | Webhook subscriptions |
 | `credentials` | API keys and OAuth clients |
@@ -6943,11 +7045,15 @@ Four more things are off limits to a machine credential, for the same reason:
   administrator session — and it is also the last way a credential could make
   the server fetch a URL of the caller's choosing on the internal network.
   Blocked on both doors: the dedicated config routes and the `saml_*` / `oidc_*`
-  settings keys. Reading the configuration stays available to automation, since
-  the handlers already blank the secrets.
+  settings keys. Reading the configuration is session-only too: `GET /admin/saml`
+  and `GET /admin/oidc` refuse a key holding `settings:read` with `403
+  session_required`. The handlers blank the secrets, but the identity provider's
+  address and metadata are still a map of the sign-in, so the read is no longer
+  automation's to have. The settings dump is closed the same way: a key gets it
+  without those rows, a session gets all of it.
 - **Changing any instance setting** (1.3.0 hardening). `PATCH /admin/settings`
   and the logo and icon uploads carry `DenyMachineCredentials`; a key with
-  `settings:read` still reads the dump. Before, the rule was a list of
+  `settings:read` still reads the dump, less the SSO rows above. Before, the rule was a list of
   auth-critical keys and everything off it was writable by a key, which made "a
   key may" the default for every setting added later; the review found nine
   keys a key could change that decide who may reopen, what mail staff get,
@@ -7977,8 +8083,8 @@ each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table is `routePolicy` in
 `internal/server/route_policy_test.go`; at the beta it was 189 routes, 117 of them
 machine-reachable; with the rulings below and the routes merged since (the icon
-and branding routes, `PATCH /me/appearance`) it is 210 routes (the eleven of MCP connections included), 107 of them
-machine-reachable (the `machine` class). A route that fails the walk for having
+and branding routes, `PATCH /me/appearance`) it is 218 routes (the eleven of MCP connections and the seven copy-recipient
+routes included), 106 of them machine-reachable (the `machine` class). A route that fails the walk for having
 no row prints the line to paste, as the router measures it. The counts of
 `always` (21) and `conditional` (3) rows stay pinned in
 `TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
@@ -8014,8 +8120,25 @@ Rulings this package makes on machine access:
   on the caller, who may call them does not); webhook list, deliveries, redelivery and
   delete.
 
+**Write-only secrets are sealed at rest (1.3.0).** The seven `secret(...)` keys are
+stored as envelopes under the at-rest key, and `GET /admin/settings` still shows
+only `<key>_set`. A value that cannot be opened reads as unset: the dump shows
+`<key>_set: false`, and the feature it serves reads as not configured. The
+mechanism, the start guard and the commands are in Secrets at rest.
+
 #### Webhooks (C-08, DE-7, C-15)
 
+- **The signing secret is sealed at rest (1.3.0).** It is stored as an envelope
+  bound to its hook's id, and the API still returns no secret. A secret that cannot
+  be opened (after a lost `SESSION_SECRET`, or a row edited by hand) pauses the hook
+  with the reason "Its signing secret cannot be read; set a new one". The dispatcher
+  never sends a paused hook, so nothing goes out unsigned or with the wrong key.
+  `PATCH /admin/webhooks/{id}` on such a hook answers `409 webhook_secret_unreadable`
+  unless the body carries a `secret` (an empty string sends unsigned from then on,
+  and a new value re-signs). Adopting a lost key disables a hook whose secret cannot
+  be read and clears that secret; a hook with no secret is never disabled or changed
+  (see Secrets at rest). A cleared hook re-enabled with an empty secret is accepted
+  and sends unsigned: there is no marker and no refusal.
 - **Creating a hook and re-pointing one are session-only, with step-up**
   (owner decision, 2026-11-26). A hook is a standing channel that sends ticket
   data out and outlives the session or key that made it; a key that could make
@@ -9339,6 +9462,28 @@ holds that actor's row `FOR UPDATE` and waits for the first administrator's.
 Each of these writes is retried on a deadlock (`inTx`), so the outcome is a
 retry, not an error.
 
+**The org-wide disconnects** (`DELETE /admin/connections`, with or without
+`client`) take every account's row `FOR NO KEY UPDATE`, in id order, as the
+first statement of their transaction and before any read that decides what to
+delete. That is the lock an approval holds (`LockUserForGrant`), so an approval
+in flight on any account is waited for: its connection is deleted with the
+rest, and an approval that comes after is the person's own. The lock is on
+every account, not only those with a connection, because a first approval is
+the case that matters: a person with no connection yet has no row for the
+delete to find. The alternative, a per-instance advisory lock that approvals
+also take, was not chosen: it would be a second lock beside the row lock, taken
+by one path only, and it would not order the per-person writes, which already
+take the row. The cost is one short transaction holding every row of `users`
+`FOR NO KEY UPDATE`; a help desk's `users` table is small, and the per-person
+writes only wait while it lasts. Against the lifecycle statements (every
+administrator's row `FOR UPDATE`, then the target's) the two can cycle when the
+target is a non-administrator with a smaller id. Postgres breaks the cycle and
+the Runner retries the transaction that lost it, so the outcome is a retry, as
+above. Tests: `TestRevokeAll_WaitsForAnApprovalInFlight` (connectionstore, the
+approval staged open, the delete queued behind it) and
+`TestOrgWideRevokeLocksTheAccountsFirst` (connection domain, the order and a
+failed lock deleting nothing).
+
 **What is written.** The entry `connections_revoked` (entity `user`, with
 `connections_revoked` and `connection_reason`) is written by the store in the
 **same transaction** as the change, when any connection went; an entry that
@@ -9435,13 +9580,16 @@ hardening section's, with these additions.
   - **Disconnect everyone from this app** calls
     `DELETE /api/v1/admin/connections?client=<id>`, which is session only and
     step-up. It answers `{"revoked": n}` and writes one audit entry per
-    connection, `connection_reason` `admin_app`, in the same transaction.
+    connection, `connection_reason` `admin_app`, in the same transaction. The
+    transaction takes every account's row first (*Lock order*), so an approval
+    in flight for the app is deleted with the rest.
   - **Disconnect all connections** (shown while any connection exists) asks
     "Disconnect all connections?", naming the count, and calls
     `DELETE /api/v1/admin/connections` with no `client`, which is session only
     and step-up. It answers `{"revoked": n}` and writes **one**
     `all_connections_revoked` entry (entity `oauth_connections`,
-    `connections_revoked` the count) in the same transaction.
+    `connections_revoked` the count) in the same transaction. It takes every
+    account's row first (*Lock order*), as the app delete does.
   - This is how an administrator stops a malicious app that calls itself
     "Claude". The allow-list then stops it coming back.
 
@@ -10190,7 +10338,7 @@ and is not counted.
 ### The capability table and the parity matrix (1.3.0)
 
 **One table.** `internal/domain/capability` holds persona × capability as Go
-data: 101 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
+data: 109 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
 `ticket.create.item`, `catalogue.items`, `people.staff_list`,
 `list.available_queue`, `auth.sign_up`, …) and six personas (anonymous, guest,
 requester, CC (#696), staff,
@@ -10287,6 +10435,7 @@ internal note) check the capability before any ticket is looked up, so a request
 those tools refuse is told `refused:forbidden` whichever ticket they name, where
 REST looks the ticket up first and answers `404` for a ticket the requester cannot
 open; who is refused is the same, and neither answer says anything of the ticket).
+That split is by design: REST answers `404` first on every `/tickets/{id}` route (`OutOfReach`), and an MCP tool asks the capability first only where the refusal depends on the caller alone (the internal-note check does, the ticket's own scope does not). Each twin's Difference says which side answers first.
 Eleven twins, each tool once.
 
 **The parity matrix** (`TestParityMatrix_REST`, `TestParityMatrix_RESTSSO`,
@@ -10320,8 +10469,8 @@ sign-in, which the matrix does not do (its sessions are minted), and
 `TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees` holds that.
 Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
-`backend/internal/server/testdata/parity/rest.golden` (22,677 rows over 253 route
-keys) and `mcp.golden` (4,657 rows over 33 tool keys). **The cross product is committed, with no
+`backend/internal/server/testdata/parity/rest.golden` (28,918 rows over 266 route
+keys) and `mcp.golden` (5,128 rows over 33 tool keys). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
 `GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,

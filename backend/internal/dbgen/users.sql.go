@@ -14,6 +14,44 @@ import (
 	"github.com/lib/pq"
 )
 
+const acceptTOTPStep = `-- name: AcceptTOTPStep :execrows
+UPDATE users
+SET totp_last_step = $1::bigint,
+    mfa_failed_attempts = 0,
+    mfa_locked_until = NULL,
+    updated_at = now()
+WHERE id = $2
+  AND deleted_at IS NULL
+  AND mfa_enabled
+  AND mfa_fp = $3
+  AND (totp_last_step IS NULL OR totp_last_step < $1::bigint)
+`
+
+type AcceptTOTPStepParams struct {
+	Step int64     `json:"step"`
+	ID   uuid.UUID `json:"id"`
+	Fp   string    `json:"fp"`
+}
+
+// Accepts a TOTP code (S-21): records the step it matched as the last one and
+// clears the attempt count (NIST SP 800-63B, as ClearMFAFailures), in one
+// statement, and only while (a) the account still holds the secret the code
+// was checked against, enabled, and (b) the step is after the last accepted
+// one. The secret is matched by its fingerprint, mfa_fp: the stored secret is
+// sealed (AES-GCM, a fresh nonce each time), so it cannot be compared with the
+// plaintext the code was checked against. Zero rows: the code was used already, or an MFA reset or rotation
+// landed after the row was read. Two requests with one code both claim an
+// attempt, both validate, and both reach this UPDATE: the second waits on the
+// first's row lock and, under READ COMMITTED, re-evaluates this WHERE against
+// the committed row, so exactly one matches.
+func (q *Queries) AcceptTOTPStep(ctx context.Context, arg AcceptTOTPStepParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, acceptTOTPStep, arg.Step, arg.ID, arg.Fp)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const adminSetPassword = `-- name: AdminSetPassword :one
 WITH upd AS (
     UPDATE users SET password_hash = $2, session_epoch = session_epoch + 1, updated_at = now()
@@ -180,7 +218,7 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (
@@ -234,7 +272,7 @@ func (q *Queries) ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFact
 
 const clearMFA = `-- name: ClearMFA :one
 WITH upd AS (
-    UPDATE users SET mfa_secret = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+    UPDATE users SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = $1
     RETURNING users.id
 ), ended AS (
@@ -281,6 +319,23 @@ WHERE id = $1
 func (q *Queries) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.ExecContext(ctx, clearMFAFailures, id)
 	return err
+}
+
+const clearUnreadableMFA = `-- name: ClearUnreadableMFA :execrows
+UPDATE users
+SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+WHERE id = $1 AND mfa_secret <> ''
+`
+
+// Adoption, for an account whose TOTP secret cannot be opened. The secret and its
+// fingerprint go together (users_mfa_fp_matches keeps them matched). The epoch
+// bump refuses the account's sessions from now on, as the other factor clears do.
+func (q *Queries) ClearUnreadableMFA(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearUnreadableMFA, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const countAllUsers = `-- name: CountAllUsers :one
@@ -433,9 +488,10 @@ INSERT INTO users (
     saml_subject,
     oidc_subject,
     created_at,
-    updated_at
+    updated_at,
+    mfa_fp
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 `
 
 type CreateUserParams struct {
@@ -450,6 +506,7 @@ type CreateUserParams struct {
 	OidcSubject  string    `json:"oidc_subject"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+	MfaFp        string    `json:"mfa_fp"`
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
@@ -465,6 +522,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 		arg.OidcSubject,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.MfaFp,
 	)
 	return err
 }
@@ -705,7 +763,7 @@ func (q *Queries) GetServiceAccountNameByEmail(ctx context.Context, email string
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users WHERE email = $1 AND deleted_at IS NULL AND NOT service_account
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users WHERE email = $1 AND deleted_at IS NULL AND NOT service_account
 `
 
 // This is the lookup behind password login, OIDC adoption by address and
@@ -742,12 +800,14 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.EmailNotifySla,
 		&i.Theme,
 		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
 	)
 	return i, err
 }
 
 const getUserByEmailAnyState = `-- name: GetUserByEmailAnyState :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users WHERE lower(email) = lower($1)
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users WHERE lower(email) = lower($1)
 ORDER BY (deleted_at IS NULL) DESC, (email = lower($1)) DESC, (saml_subject = '') DESC, created_at, id
 LIMIT 1
 `
@@ -794,12 +854,14 @@ func (q *Queries) GetUserByEmailAnyState(ctx context.Context, lower string) (Use
 		&i.EmailNotifySla,
 		&i.Theme,
 		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users WHERE id = $1 AND deleted_at IS NULL
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users WHERE id = $1 AND deleted_at IS NULL
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
@@ -829,12 +891,14 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.EmailNotifySla,
 		&i.Theme,
 		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
 	)
 	return i, err
 }
 
 const getUserByIDAdmin = `-- name: GetUserByIDAdmin :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users WHERE id = $1
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserByIDAdmin(ctx context.Context, id uuid.UUID) (User, error) {
@@ -864,13 +928,15 @@ func (q *Queries) GetUserByIDAdmin(ctx context.Context, id uuid.UUID) (User, err
 		&i.EmailNotifySla,
 		&i.Theme,
 		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
 	)
 	return i, err
 }
 
 const getUserByOIDCSubject = `-- name: GetUserByOIDCSubject :one
 
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users WHERE oidc_subject = $1 AND oidc_subject != '' AND deleted_at IS NULL AND NOT service_account
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users WHERE oidc_subject = $1 AND oidc_subject != '' AND deleted_at IS NULL AND NOT service_account
 `
 
 func (q *Queries) GetUserByOIDCSubject(ctx context.Context, oidcSubject string) (User, error) {
@@ -900,12 +966,14 @@ func (q *Queries) GetUserByOIDCSubject(ctx context.Context, oidcSubject string) 
 		&i.EmailNotifySla,
 		&i.Theme,
 		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
 	)
 	return i, err
 }
 
 const getUserBySAMLSubject = `-- name: GetUserBySAMLSubject :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users WHERE saml_subject = $1 AND saml_subject != '' AND deleted_at IS NULL AND NOT service_account
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users WHERE saml_subject = $1 AND saml_subject != '' AND deleted_at IS NULL AND NOT service_account
 `
 
 func (q *Queries) GetUserBySAMLSubject(ctx context.Context, samlSubject string) (User, error) {
@@ -935,12 +1003,47 @@ func (q *Queries) GetUserBySAMLSubject(ctx context.Context, samlSubject string) 
 		&i.EmailNotifySla,
 		&i.Theme,
 		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
 	)
 	return i, err
 }
 
+const getUserMFASecretsForUpdate = `-- name: GetUserMFASecretsForUpdate :many
+SELECT id, mfa_secret FROM users WHERE mfa_secret <> '' ORDER BY id FOR UPDATE
+`
+
+type GetUserMFASecretsForUpdateRow struct {
+	ID        uuid.UUID `json:"id"`
+	MfaSecret string    `json:"mfa_secret"`
+}
+
+// Every stored TOTP secret, under a row lock, for the start-time seal.
+func (q *Queries) GetUserMFASecretsForUpdate(ctx context.Context) ([]GetUserMFASecretsForUpdateRow, error) {
+	rows, err := q.db.QueryContext(ctx, getUserMFASecretsForUpdate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetUserMFASecretsForUpdateRow
+	for rows.Next() {
+		var i GetUserMFASecretsForUpdateRow
+		if err := rows.Scan(&i.ID, &i.MfaSecret); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getUsersByIDs = `-- name: GetUsersByIDs :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
 `
 
 func (q *Queries) GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]User, error) {
@@ -976,6 +1079,8 @@ func (q *Queries) GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]Us
 			&i.EmailNotifySla,
 			&i.Theme,
 			&i.SessionEpoch,
+			&i.TotpLastStep,
+			&i.MfaFp,
 		); err != nil {
 			return nil, err
 		}
@@ -991,7 +1096,7 @@ func (q *Queries) GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]Us
 }
 
 const listActiveAdmins = `-- name: ListActiveAdmins :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users
 WHERE role = 'admin'
   AND deleted_at IS NULL
   AND disabled = FALSE
@@ -1033,6 +1138,8 @@ func (q *Queries) ListActiveAdmins(ctx context.Context) ([]User, error) {
 			&i.EmailNotifySla,
 			&i.Theme,
 			&i.SessionEpoch,
+			&i.TotpLastStep,
+			&i.MfaFp,
 		); err != nil {
 			return nil, err
 		}
@@ -1114,7 +1221,7 @@ func (q *Queries) ListAssignableStaff(ctx context.Context) ([]ListAssignableStaf
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT service_account ORDER BY created_at DESC LIMIT $1 OFFSET $2
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT service_account ORDER BY created_at DESC LIMIT $1 OFFSET $2
 `
 
 type ListUsersParams struct {
@@ -1155,6 +1262,8 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 			&i.EmailNotifySla,
 			&i.Theme,
 			&i.SessionEpoch,
+			&i.TotpLastStep,
+			&i.MfaFp,
 		); err != nil {
 			return nil, err
 		}
@@ -1268,7 +1377,7 @@ func (q *Queries) LockUserForFactorWrite(ctx context.Context, arg LockUserForFac
 }
 
 const lookupRequesterByEmail = `-- name: LookupRequesterByEmail :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users
 WHERE lower(email) = lower($1) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account
 ORDER BY (email = lower($1)) DESC, created_at, id
 LIMIT 1
@@ -1310,12 +1419,14 @@ func (q *Queries) LookupRequesterByEmail(ctx context.Context, email string) (Use
 		&i.EmailNotifySla,
 		&i.Theme,
 		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
 	)
 	return i, err
 }
 
 const lookupRequesterByID = `-- name: LookupRequesterByID :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users
 WHERE id = $1
   AND deleted_at IS NULL
   AND disabled = FALSE
@@ -1353,12 +1464,14 @@ func (q *Queries) LookupRequesterByID(ctx context.Context, id uuid.UUID) (User, 
 		&i.EmailNotifySla,
 		&i.Theme,
 		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
 	)
 	return i, err
 }
 
 const lookupRequesters = `-- name: LookupRequesters :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users
 WHERE deleted_at IS NULL
   AND disabled = FALSE
   AND NOT service_account
@@ -1409,6 +1522,8 @@ func (q *Queries) LookupRequesters(ctx context.Context, q_ string) ([]User, erro
 			&i.EmailNotifySla,
 			&i.Theme,
 			&i.SessionEpoch,
+			&i.TotpLastStep,
+			&i.MfaFp,
 		); err != nil {
 			return nil, err
 		}
@@ -1547,7 +1662,7 @@ WHERE id = $3
   AND deleted_at IS NULL
   AND disabled = FALSE
   AND NOT service_account
-RETURNING id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch
+RETURNING id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp
 `
 
 type RelinkSAMLSubjectParams struct {
@@ -1590,6 +1705,8 @@ func (q *Queries) RelinkSAMLSubject(ctx context.Context, arg RelinkSAMLSubjectPa
 		&i.EmailNotifySla,
 		&i.Theme,
 		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
 	)
 	return i, err
 }
@@ -1628,7 +1745,7 @@ func (q *Queries) RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIK
 }
 
 const searchUsersAdmin = `-- name: SearchUsersAdmin :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch FROM users
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp FROM users
 WHERE deleted_at IS NULL
   AND ($1::text = '' OR role = $1::text)
   AND ($2::boolean IS NULL OR service_account = $2::boolean)
@@ -1690,6 +1807,8 @@ func (q *Queries) SearchUsersAdmin(ctx context.Context, arg SearchUsersAdminPara
 			&i.EmailNotifySla,
 			&i.Theme,
 			&i.SessionEpoch,
+			&i.TotpLastStep,
+			&i.MfaFp,
 		); err != nil {
 			return nil, err
 		}
@@ -1706,13 +1825,15 @@ func (q *Queries) SearchUsersAdmin(ctx context.Context, arg SearchUsersAdminPara
 
 const setFirstUserMFA = `-- name: SetFirstUserMFA :execrows
 UPDATE users
-SET mfa_secret = $2, mfa_enabled = true, updated_at = now()
+SET mfa_secret = $2, mfa_fp = $3, mfa_enabled = true, totp_last_step = $4::bigint, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL AND NOT mfa_enabled
 `
 
 type SetFirstUserMFAParams struct {
-	ID        uuid.UUID `json:"id"`
-	MfaSecret string    `json:"mfa_secret"`
+	ID           uuid.UUID `json:"id"`
+	MfaSecret    string    `json:"mfa_secret"`
+	MfaFp        string    `json:"mfa_fp"`
+	TotpLastStep int64     `json:"totp_last_step"`
 }
 
 // First enrolment only: adopts the secret if, and only if, the account still
@@ -1722,9 +1843,15 @@ type SetFirstUserMFAParams struct {
 // only the last held the account. Under READ COMMITTED a second UPDATE waits
 // on the first's row lock and re-evaluates this WHERE against the committed
 // row, so exactly one confirm matches. Zero rows means somebody else enrolled
-// first. Rotation of an existing secret uses SetUserMFA.
+// first. Rotation of an existing secret uses SetUserMFA. The step is the one
+// the confirming code matched (S-21).
 func (q *Queries) SetFirstUserMFA(ctx context.Context, arg SetFirstUserMFAParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setFirstUserMFA, arg.ID, arg.MfaSecret)
+	result, err := q.db.ExecContext(ctx, setFirstUserMFA,
+		arg.ID,
+		arg.MfaSecret,
+		arg.MfaFp,
+		arg.TotpLastStep,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -1766,22 +1893,51 @@ func (q *Queries) SetUserEmailPreferences(ctx context.Context, arg SetUserEmailP
 
 const setUserMFA = `-- name: SetUserMFA :exec
 UPDATE users
-SET mfa_secret = $2, mfa_enabled = $3, updated_at = now()
+SET mfa_secret = $2, mfa_enabled = $3, mfa_fp = $4, totp_last_step = $5, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL
 `
 
 type SetUserMFAParams struct {
-	ID         uuid.UUID `json:"id"`
-	MfaSecret  string    `json:"mfa_secret"`
-	MfaEnabled bool      `json:"mfa_enabled"`
+	ID           uuid.UUID     `json:"id"`
+	MfaSecret    string        `json:"mfa_secret"`
+	MfaEnabled   bool          `json:"mfa_enabled"`
+	MfaFp        string        `json:"mfa_fp"`
+	TotpLastStep sql.NullInt64 `json:"totp_last_step"`
 }
 
-// Writes only the TOTP secret and whether it is enabled. Same reason: the
-// enrolment confirmation read the whole row, checked a code, and wrote every
-// column back over whatever had happened in between.
+// Writes only the TOTP secret, its fingerprint, whether it is enabled, and the
+// step the code that confirmed it matched (S-21). Same reason: the enrolment
+// confirmation read the whole row, checked a code, and wrote every column back
+// over whatever had happened in between.
 func (q *Queries) SetUserMFA(ctx context.Context, arg SetUserMFAParams) error {
-	_, err := q.db.ExecContext(ctx, setUserMFA, arg.ID, arg.MfaSecret, arg.MfaEnabled)
+	_, err := q.db.ExecContext(ctx, setUserMFA,
+		arg.ID,
+		arg.MfaSecret,
+		arg.MfaEnabled,
+		arg.MfaFp,
+		arg.TotpLastStep,
+	)
 	return err
+}
+
+const setUserMFASecret = `-- name: SetUserMFASecret :execrows
+UPDATE users SET mfa_secret = $2 WHERE id = $1 AND mfa_secret <> ''
+`
+
+type SetUserMFASecretParams struct {
+	ID        uuid.UUID `json:"id"`
+	MfaSecret string    `json:"mfa_secret"`
+}
+
+// Replaces only the stored secret, with the sealed value of the same plaintext.
+// The start-time seal (atreststore) uses it: it must not touch the fingerprint,
+// which was taken over the plaintext, nor the account's timestamps.
+func (q *Queries) SetUserMFASecret(ctx context.Context, arg SetUserMFASecretParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setUserMFASecret, arg.ID, arg.MfaSecret)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setUserPasswordHash = `-- name: SetUserPasswordHash :one
@@ -2150,7 +2306,8 @@ SET email = $2, display_name = $3, role = $4, password_hash = $5,
     mfa_enabled = $7,
     saml_subject = $8,
     oidc_subject = $9,
-    updated_at = $10
+    updated_at = $10,
+    mfa_fp = $11
 WHERE id = $1 AND deleted_at IS NULL
 `
 
@@ -2165,6 +2322,7 @@ type UpdateUserParams struct {
 	SamlSubject  string    `json:"saml_subject"`
 	OidcSubject  string    `json:"oidc_subject"`
 	UpdatedAt    time.Time `json:"updated_at"`
+	MfaFp        string    `json:"mfa_fp"`
 }
 
 // Writes role among the rest and deletes no API key (C-03) and no MCP
@@ -2184,6 +2342,7 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) error {
 		arg.SamlSubject,
 		arg.OidcSubject,
 		arg.UpdatedAt,
+		arg.MfaFp,
 	)
 	return err
 }

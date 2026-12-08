@@ -27,7 +27,7 @@ func TestWebhook_PausedWhenOwnerDisabled(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as, us := authstore.New(q), userstore.New(q)
+	as, us := authstore.New(q).WithKey(testAtRestKey()), userstore.New(q)
 	svc := user.NewService(us, auth.KeyCeiling, user.WithAuditStore(auditstore.New(q)), user.WithBcryptCost(4))
 
 	seed(t, us, user.RoleAdmin) // so disabling the owner is not the last-admin refusal

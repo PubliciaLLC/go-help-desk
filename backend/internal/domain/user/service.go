@@ -59,6 +59,10 @@ type Service struct {
 	// same way webauthn.Service takes one, so this stays an explicit
 	// dependency rather than a hidden one.
 	log *slog.Logger
+
+	// now is the clock the TOTP checks read; time.Now outside tests (S-21).
+	// See SetClock in export_test.go.
+	now func() time.Time
 }
 
 // KeyCeiling is the scopes an API key owned by a role may hold: what the role
@@ -78,7 +82,7 @@ func NewService(store Store, ceiling KeyCeiling, opts ...Option) *Service {
 	if ceiling == nil {
 		panic("user.NewService: a key ceiling is required")
 	}
-	s := &Service{store: store, ceiling: ceiling, hashCost: ProductionBcryptCost, compare: bcrypt.CompareHashAndPassword, log: slog.Default()}
+	s := &Service{store: store, ceiling: ceiling, hashCost: ProductionBcryptCost, compare: bcrypt.CompareHashAndPassword, log: slog.Default(), now: time.Now}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -116,6 +120,18 @@ func (s *Service) compareAgainstDummyHash(plain string) {
 // correct password on a hash made below the current cost, once the grace
 // period has ended (#453). The caller tells the person to reset their password.
 var ErrPasswordResetRequired = errors.New("password reset required")
+
+// ErrLocalAuthNotAllowed is what VerifyPasswordForSignIn returns for a correct
+// password on an account that must sign in by SAML (saml_enabled, not an
+// administrator). The caller answers it exactly as a wrong password: a right
+// password must not be told apart from a wrong one for an account that cannot
+// use it (S-19). The account is returned with it, for the caller's log only.
+var ErrLocalAuthNotAllowed = errors.New("password sign-in is not allowed for this account")
+
+// ErrInvalidCredentials is what VerifyPasswordForSignIn returns for a wrong
+// password. The account is returned with it, so the caller can name it in its
+// log and audit without a second read of the row.
+var ErrInvalidCredentials = errors.New("invalid credentials")
 
 // PasswordExpiry supplies the date after which an old hash is refused. The
 // admin settings service implements it; this package cannot import that one.
@@ -544,19 +560,27 @@ func (s *Service) GetByEmail(ctx context.Context, email string) (User, error) {
 // It never refuses on the age of the hash: it is also how a signed-in person
 // proves their current password while changing it, and changing it is the cure.
 func (s *Service) VerifyPassword(ctx context.Context, email, plain string) (User, error) {
-	return s.verifyPassword(ctx, email, plain, false)
+	u, err := s.verifyPassword(ctx, email, plain, false, false)
+	if err != nil {
+		return User{}, err
+	}
+	return u, nil
 }
 
-// VerifyPasswordForSignIn is VerifyPassword for the sign-in form. After the
-// grace period a correct password on a hash below the current cost returns
+// VerifyPasswordForSignIn is VerifyPassword for the sign-in form. With
+// samlEnabled, a non-administrator's correct password returns
+// ErrLocalAuthNotAllowed, spending what a wrong password spends (S-19). After
+// the grace period a correct password on a hash below the current cost returns
 // ErrPasswordResetRequired instead of upgrading the hash (#453), unless the
-// account is an administrator. The account is returned with the error so the
-// caller can apply its own sign-in rules (SAML) before telling anyone to reset.
-func (s *Service) VerifyPasswordForSignIn(ctx context.Context, email, plain string) (User, error) {
-	return s.verifyPassword(ctx, email, plain, true)
+// account is an administrator. The account is returned with every error it was
+// found for (a wrong password, a disabled account, the two above), so the
+// caller can name it without reading the row again; it is zero when no account
+// holds the address.
+func (s *Service) VerifyPasswordForSignIn(ctx context.Context, email, plain string, samlEnabled bool) (User, error) {
+	return s.verifyPassword(ctx, email, plain, true, samlEnabled)
 }
 
-func (s *Service) verifyPassword(ctx context.Context, email, plain string, enforceExpiry bool) (User, error) {
+func (s *Service) verifyPassword(ctx context.Context, email, plain string, enforceExpiry, samlEnabled bool) (User, error) {
 	u, err := s.store.GetByEmail(ctx, strings.ToLower(strings.TrimSpace(email)))
 	if err != nil {
 		// Spend the same work on a miss as on a hit. Returning here without
@@ -568,11 +592,20 @@ func (s *Service) verifyPassword(ctx context.Context, email, plain string, enfor
 	}
 	if !u.IsActive() {
 		s.compareAgainstDummyHash(plain)
-		return User{}, fmt.Errorf("user account is disabled")
+		return u, ErrUserDisabled
 	}
 	if err := s.compare([]byte(u.PasswordHash), []byte(plain)); err != nil {
 		s.burnCostDifference(u.PasswordHash, plain)
-		return User{}, fmt.Errorf("invalid credentials")
+		return u, ErrInvalidCredentials
+	}
+	if enforceExpiry && !IsLocalAuthAllowed(u, samlEnabled) {
+		// The right password for an account that must use SAML. It is spent like
+		// a wrong password on this hash, in place of the rehash or the reset
+		// refusal below, so neither the answer nor its timing says the password
+		// was right (S-19). VerifyPassword never applies this rule: a signed-in
+		// person proving their password is not an anonymous sign-in.
+		s.burnCostDifference(u.PasswordHash, plain)
+		return u, ErrLocalAuthNotAllowed
 	}
 	if enforceExpiry && s.resetRequired(ctx, u) {
 		// Only reached with the right password, so it tells nobody anything
@@ -700,6 +733,15 @@ var (
 	ErrMFAInvalidCode = errors.New("invalid TOTP code")
 )
 
+// ErrMFACodeUsed: the code is right but its time step is at or before the last
+// one this account accepted (S-21), or the account's TOTP changed after it was
+// read. It is answered as a wrong code and still spends an attempt.
+var ErrMFACodeUsed = errors.New("this code has already been used")
+
+// ErrMFANotEnabled: the account has no MFA, so there is no code to check. The
+// HTTP boundary answers it as a wrong code, as it always has.
+var ErrMFANotEnabled = errors.New("MFA is not enabled")
+
 // EnrollMFA generates a new TOTP secret for a user and stores it.
 //
 // allowReenroll must be true to re-enrol an account that already has MFA
@@ -750,7 +792,8 @@ func (s *Service) ConfirmMFAEnrollmentChange(ctx context.Context, userID uuid.UU
 	if pendingSecret == "" {
 		return FactorChangeResult{}, ErrMFANotStarted
 	}
-	if !totp.Validate(code, pendingSecret) {
+	step, ok := matchTOTPStep(code, pendingSecret, s.now())
+	if !ok {
 		return FactorChangeResult{}, ErrMFAInvalidCode
 	}
 	if _, err := s.store.GetByID(ctx, userID); err != nil {
@@ -758,7 +801,7 @@ func (s *Service) ConfirmMFAEnrollmentChange(ctx context.Context, userID uuid.UU
 	}
 	// Only the secret and the flag: the same reason as SetPassword. This read
 	// the row, validated a code, and wrote everything back.
-	adopted, res, err := s.store.SetSessionMFA(ctx, userID, pendingSecret, epoch, allowReplace, callerSession, ends)
+	adopted, res, err := s.store.SetSessionMFA(ctx, userID, pendingSecret, step, epoch, allowReplace, callerSession, ends)
 	if err != nil {
 		return FactorChangeResult{}, err
 	}
@@ -864,18 +907,38 @@ func (s *Service) VerifyMFACode(ctx context.Context, userID uuid.UUID, code stri
 	return err
 }
 
-// VerifyMFACodeSecret is VerifyMFACode, and returns the secret the code was
-// checked against, so the caller can record which factor the code proved.
+// VerifyMFACodeSecret checks a sign-in or step-up TOTP code and returns the
+// secret the code was checked against, so the caller can record which factor
+// the code proved.
+//
+// A code is accepted once (S-21): the step it matched is recorded with the
+// attempt count cleared, in one statement, by AcceptTOTPStep. A code whose
+// step is at or before the last accepted one gets ErrMFACodeUsed. Callers must
+// not call ClearMFAFailures after this: it has done that already.
 func (s *Service) VerifyMFACodeSecret(ctx context.Context, userID uuid.UUID, code string) (string, error) {
 	u, err := s.store.GetByID(ctx, userID)
 	if err != nil {
 		return "", err
 	}
 	if !u.MFAEnabled {
-		return "", fmt.Errorf("MFA is not enabled")
+		return "", ErrMFANotEnabled
 	}
-	if !totp.Validate(code, u.MFASecret) {
-		return "", fmt.Errorf("invalid TOTP code")
+	// An empty secret means there is nothing to check against: an unreadable
+	// sealed value reads as unset. A code computed from the empty key is one
+	// anyone can compute, so it is refused as a wrong code.
+	if u.MFASecret == "" {
+		return "", ErrMFAInvalidCode
+	}
+	step, ok := matchTOTPStep(code, u.MFASecret, s.now())
+	if !ok {
+		return "", ErrMFAInvalidCode
+	}
+	accepted, err := s.store.AcceptTOTPStep(ctx, userID, u.MFASecret, step)
+	if err != nil {
+		return "", fmt.Errorf("accepting TOTP code: %w", err)
+	}
+	if !accepted {
+		return "", ErrMFACodeUsed
 	}
 	return u.MFASecret, nil
 }

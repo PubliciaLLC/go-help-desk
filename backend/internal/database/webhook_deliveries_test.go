@@ -41,7 +41,7 @@ func TestWebhookHistory_RetriesUpdateOneRow(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	hook := newHistoryHook(t, as, "https://example.com/h")
 
 	id := uuid.New()
@@ -69,7 +69,7 @@ func TestWebhookHistory_KeepsTheNewest25PerHook(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	busy := newHistoryHook(t, as, "https://example.com/busy")
 	quiet := newHistoryHook(t, as, "https://example.com/quiet")
 
@@ -104,7 +104,7 @@ func TestWebhookHistory_RefusesFreeText(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	hook := newHistoryHook(t, as, "https://example.com/h")
 
 	err := as.RecordWebhookAttempt(ctx,
@@ -120,7 +120,7 @@ func TestWebhookHistory_EventIsScopedToItsHook(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	a := newHistoryHook(t, as, "https://example.com/a")
 	b := newHistoryHook(t, as, "https://example.com/b")
 
@@ -141,7 +141,7 @@ func TestWebhookHistory_DeletedWithTheHook(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	hook := newHistoryHook(t, as, "https://example.com/h")
 	require.NoError(t, as.RecordWebhookAttempt(ctx, attempt(hook, uuid.New(), time.Now().UTC(), 200, "", false)))
 
@@ -160,7 +160,7 @@ func TestWebhookHistory_ClearedWhenTheURLChanges(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	hook := newHistoryHook(t, as, "https://example.com/h")
 	require.NoError(t, as.RecordWebhookAttempt(ctx, attempt(hook, uuid.New(), time.Now().UTC(), 200, "", false)))
 
@@ -185,7 +185,7 @@ func TestWebhookHistory_AcceptsEveryDeliveryClass(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	hook := newHistoryHook(t, as, "https://example.com/h")
 
 	for _, class := range append([]string{""}, notify.DeliveryErrors...) {
@@ -203,7 +203,7 @@ func TestWebhookHistory_MarkDroppedOnlyChangesARetryingEntry(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	hook := newHistoryHook(t, as, "https://example.com/h")
 	other := newHistoryHook(t, as, "https://example.com/other")
 	t0 := time.Now().UTC().Truncate(time.Millisecond)
@@ -252,7 +252,7 @@ func TestWebhookHistory_DropReasonsMatchTheCheck(t *testing.T) {
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	hook := newHistoryHook(t, as, "https://example.com/h")
 
 	for _, reason := range notify.DropReasons {

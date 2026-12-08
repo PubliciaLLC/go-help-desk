@@ -2,10 +2,9 @@ name: Handbook
 
 # Checks the handbook vault in docs/handbook/ on every pull request. It runs on
 # every PR, not only those that touch the handbook: a code change is what makes a
-# note stale, so the job must see it. Structural findings fail the job.
-# Coverage, staleness and the pull request prompt are warnings; the last
-# handbook PR makes coverage fail the job too (-errors structural,coverage).
-# Findings go to the job log and to the step summary.
+# note stale, so the job must see it. Structural findings and coverage fail the
+# job. Staleness and the pull request prompt are warnings. Findings go to the job
+# log and to the step summary.
 # See docs/handbook/_meta/conventions.md, "What the checker enforces".
 #
 # Uses `pull_request`, so fork PRs run with a read-only token and no secrets.
@@ -55,4 +54,4 @@ jobs:
             -base "origin/$BASE_REF" \
             -changed-from "origin/$BASE_REF" \
             -summary "$GITHUB_STEP_SUMMARY" \
-            -errors structural
+            -errors structural,coverage

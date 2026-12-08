@@ -54,7 +54,7 @@ func resetFactors(ctx context.Context, email string) error {
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	pool, err := database.New(ctx, cfg.DatabaseURL)
+	pool, err := database.New(ctx, cfg.DatabaseURL, "go-help-desk-cli")
 	if err != nil {
 		return fmt.Errorf("connecting to the database: %w", err)
 	}

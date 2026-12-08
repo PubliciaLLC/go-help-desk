@@ -245,8 +245,7 @@ func TestMFA_AbandonedEnrolmentLeavesTheCurrentAuthenticatorWorking(t *testing.T
 	s2.send(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email": "staff@test.local", "password": "password",
 	})
-	code, err = totp.GenerateCode(original.MFASecret, time.Now())
-	require.NoError(t, err)
+	code = freshTOTPCode(t, s2.h, original.MFASecret)
 	res, body = s2.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode,
 		"the authenticator the user still holds must keep working; body: %s", body)
@@ -363,8 +362,7 @@ func TestMFA_ConfirmCannotOverwriteAFactorAddedDuringEnrollment(t *testing.T) {
 	victim2.send(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email": "staff@test.local", "password": "password",
 	})
-	code, err := totp.GenerateCode(victimEnroll["secret"], time.Now())
-	require.NoError(t, err)
+	code := freshTOTPCode(t, victim2.h, victimEnroll["secret"])
 	res, body = victim2.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode,
 		"the victim's own authenticator must keep working; body: %s", body)

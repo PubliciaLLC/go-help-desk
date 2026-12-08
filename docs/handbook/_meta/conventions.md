@@ -407,8 +407,7 @@ at `verified_at` and are well formed; markdown links to repo files are refused i
 (inline, reference-style, HTML); screenshot references follow [[conventions#Screenshots]];
 code fences are closed; every Rules and Edge cases item
 carries a citation; the committed source map and status board match the notes. Coverage is
-a warning while the handbook is being merged in parts; the last handbook pull request
-makes it an error (the CI job then runs the checker with `-errors structural,coverage`): every DESIGN.md
+an error (the CI job runs the checker with `-errors structural,coverage`): every DESIGN.md
 heading is in [[design-map]]; every table is in one `data-*` note; every package under
 `backend/internal`, `backend/internal/domain` and `backend/cmd` has a code-map note named
 `pkg-<folder>` (`pkg-cmd-server` for `backend/cmd/server`); every OpenAPI tag is in some

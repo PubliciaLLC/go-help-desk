@@ -469,6 +469,19 @@ func (s *Store) EndSessions(ctx context.Context, userID uuid.UUID, from *int64) 
 	return epoch, true, nil
 }
 
+// LockAccountsForConnectionEnd takes every account's row (LockAllUsersForConnectionEnd),
+// the lock an approval holds, so the org-wide deletes that follow in the same
+// transaction wait for approvals in flight. Run it first, before any read that
+// decides what to delete. See connection.Store.
+func (s *Store) LockAccountsForConnectionEnd(ctx context.Context) error {
+	if err := s.q.LockAllUsersForConnectionEnd(ctx); err != nil {
+		return fmt.Errorf("locking the accounts: %w", err)
+	}
+	return nil
+}
+
+// DeleteGrantsForClient deletes every connection to one app. Only after
+// LockAccountsForConnectionEnd in the same transaction.
 func (s *Store) DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID) ([]connection.DeletedGrant, error) {
 	rows, err := s.q.DeleteGrantsForClient(ctx, clientRowID)
 	if err != nil {
@@ -481,6 +494,8 @@ func (s *Store) DeleteGrantsForClient(ctx context.Context, clientRowID uuid.UUID
 	return out, nil
 }
 
+// DeleteAllGrants deletes every connection of every person. Only after
+// LockAccountsForConnectionEnd in the same transaction.
 func (s *Store) DeleteAllGrants(ctx context.Context) (int64, error) {
 	n, err := s.q.DeleteAllGrants(ctx)
 	return n, wrap(err, "deleting all connections")
