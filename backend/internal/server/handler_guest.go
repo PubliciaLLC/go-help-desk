@@ -836,15 +836,16 @@ func (s *Server) PrepareGuestLink(ctx context.Context, ev notification.Event) (n
 }
 
 // prepareCCResend is the resend for a CC's own link: the address is a copy
-// row's on an account's ticket with that tracking number. It is sent when copy
-// recipients are on and the position admits a link on an account's ticket. It
-// is charged to that row's budget, once a match exists, as the guest's is.
+// row's on a ticket with that tracking number. It is sent when copy recipients
+// are on and the position admits a link on that kind of ticket (an account's,
+// or a guest's, which needs guest submission). It is charged to that row's
+// budget, once a match exists, as the guest's is.
 func (s *Server) prepareCCResend(ctx context.Context, ev notification.Event) (notification.Event, bool, error) {
-	tid, ccID, ok, err := s.tickets.CCLinkTargetFor(ctx, ticket.TrackingNumber(ev.TrackingNumber), ev.Recipient)
+	tid, ccID, guest, ok, err := s.tickets.CCLinkTargetFor(ctx, ticket.TrackingNumber(ev.TrackingNumber), ev.Recipient)
 	if err != nil {
 		return ev, false, err
 	}
-	if !ok || !ccLinkMayReach(s.adminSvc.TicketCCEnabled(ctx), s.adminSvc.GuestPosition(ctx), false) {
+	if !ok || !ccLinkMayReach(s.adminSvc.TicketCCEnabled(ctx), s.adminSvc.GuestPosition(ctx), guest) {
 		return ev, false, nil
 	}
 	allowed, err := allowOncePerRow(ctx, s.guestResendLimiter, "guest-resend:"+tid.String()+":"+ccID.String())

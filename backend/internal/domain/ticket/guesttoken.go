@@ -314,34 +314,35 @@ func (s *Service) IssueCCLink(ctx context.Context, ev notification.Event, ccID u
 }
 
 // CCLinkTargetFor finds the email-only copy a resend asks for: the row whose
-// address is email, on the account's ticket with that tracking number. A guest's
-// ticket never matches, because a copy's link is for an account's ticket (the
-// guest's own address is matched by GuestTicketIDFor). ok is false when nothing
-// matches. It runs at send time, never on the request.
-func (s *Service) CCLinkTargetFor(ctx context.Context, tn TrackingNumber, email string) (ticketID, ccID uuid.UUID, ok bool, err error) {
+// address is email, on the ticket with that tracking number. guest says whether
+// that ticket was submitted by a guest; the caller applies the position rule to
+// it (ccLinkMayReach). The guest's own address is never a copy here: it is matched
+// by GuestTicketIDFor. ok is false when nothing matches. It runs at send time,
+// never on the request.
+func (s *Service) CCLinkTargetFor(ctx context.Context, tn TrackingNumber, email string) (ticketID, ccID uuid.UUID, guest, ok bool, err error) {
 	if _, verr := user.ValidateEmail(email); verr != nil {
-		return uuid.Nil, uuid.Nil, false, nil
+		return uuid.Nil, uuid.Nil, false, false, nil
 	}
 	t, err := s.store.GetByTrackingNumber(ctx, tn)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return uuid.Nil, uuid.Nil, false, nil
+			return uuid.Nil, uuid.Nil, false, false, nil
 		}
-		return uuid.Nil, uuid.Nil, false, fmt.Errorf("finding ticket for copy link: %w", err)
+		return uuid.Nil, uuid.Nil, false, false, fmt.Errorf("finding ticket for copy link: %w", err)
 	}
-	if t.GuestEmail != nil {
-		return uuid.Nil, uuid.Nil, false, nil
+	if t.GuestEmail != nil && strings.EqualFold(*t.GuestEmail, email) {
+		return uuid.Nil, uuid.Nil, false, false, nil
 	}
 	rows, err := s.store.ListCCs(ctx, t.ID)
 	if err != nil {
-		return uuid.Nil, uuid.Nil, false, fmt.Errorf("reading copy recipients: %w", err)
+		return uuid.Nil, uuid.Nil, false, false, fmt.Errorf("reading copy recipients: %w", err)
 	}
 	for _, r := range rows {
 		if !r.UserID.Valid && strings.EqualFold(r.Email, email) {
-			return t.ID, r.ID, true, nil
+			return t.ID, r.ID, t.GuestEmail != nil, true, nil
 		}
 	}
-	return uuid.Nil, uuid.Nil, false, nil
+	return uuid.Nil, uuid.Nil, false, false, nil
 }
 
 // findCC is the copy row with id among rows.
