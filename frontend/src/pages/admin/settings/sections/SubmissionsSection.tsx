@@ -4,13 +4,17 @@ import { EmailStatusNote } from '@/pages/admin/settings/primitives'
 import { GuestSizeSlider } from '@/components/admin/GuestSizeSlider'
 import { BoundedNumberInput } from '@/components/admin/BoundedNumberInput'
 import { attachmentLimits } from '@/pages/admin/settings/sections/attachmentLimits'
+import { GuestPositionGroup } from '@/pages/admin/settings/GuestPositionGroup'
+import { guestLinksAllowed, guestPositionOf } from '@/pages/admin/settings/guestPosition'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 
 export function SubmissionsSection({ draft }: { draft: SettingsDraft }) {
   const { bool, setBool, num, setNum, has } = draft
   const { overallMB, guestValue } = attachmentLimits(draft)
-  // Why a guest level is unavailable, said in words and tied to its switch.
+  // The public form and its choices need submission; uploads and the link
+  // limits need guest links of some kind (design 3.2).
   const submissionOff = !bool('guest_submission_enabled')
+  const linksOff = !guestLinksAllowed((k) => bool(k))
   const typesOff = !bool('guests_show_types')
   const itemsWhy = submissionOff
     ? 'Unavailable while guest submission is off.'
@@ -19,23 +23,23 @@ export function SubmissionsSection({ draft }: { draft: SettingsDraft }) {
       : undefined
   return (
     <Section title="Submissions">
-      <SettingRow
-        label="Guest submission"
-        description="Allow unauthenticated users to submit a ticket using only their email address. They receive a tracking number to follow up without creating an account. Switching this off also suspends all active guest links until the setting is enabled again."
-      >
-        <Toggle checked={bool('guest_submission_enabled')} onChange={(v) => setBool('guest_submission_enabled', v)} />
-      </SettingRow>
-      <EmailStatusNote on={bool('guest_submission_enabled')} />
-      {/* Dependent on guest submission (#445): shown under it, unavailable
-          while it is off, and the server ignores it in that state too. */}
+      <div className="px-5 py-4">
+        <GuestPositionGroup
+          value={guestPositionOf((k) => bool(k))}
+          onChange={(writes) => Object.entries(writes).forEach(([k, v]) => setBool(k, v))}
+        />
+      </div>
+      <EmailStatusNote on={!linksOff} />
+      {/* Dependent on guest links (#445): shown under the guest choice, unavailable
+          while no guest link is allowed, and the server ignores it in that state too. */}
       <SettingRow
         label="Guests may attach files"
-        description="Let a guest add files to their ticket from the link they were emailed. Off by default, and it only takes effect while guest submission is on. Uploads are scanned and held to the same rules as everyone else's, and are download-only."
+        description="Let a guest add files to their ticket from the link they were emailed. Off by default, and it only takes effect while guest links of some kind are allowed: guest submission, or copy recipients only. Uploads are scanned and held to the same rules as everyone else's, and are download-only."
       >
         <Toggle
           label="Guests may attach files"
           checked={bool('guest_attachments_enabled')}
-          disabled={!bool('guest_submission_enabled')}
+          disabled={linksOff}
           onChange={(v) => setBool('guest_attachments_enabled', v)}
         />
       </SettingRow>
@@ -78,10 +82,10 @@ export function SubmissionsSection({ draft }: { draft: SettingsDraft }) {
           value={guestValue}
           onChange={(v) => setNum('guest_attachment_max_mb', v)}
           instanceMaxMB={overallMB}
-          disabled={!bool('guest_submission_enabled') || !bool('guest_attachments_enabled')}
+          disabled={linksOff || !bool('guest_attachments_enabled')}
         />
-        {!bool('guest_submission_enabled') && (
-          <p className="text-xs text-fg-faint">Unavailable while guest submission is off.</p>
+        {linksOff && (
+          <p className="text-xs text-fg-faint">Unavailable while guest links are off.</p>
         )}
       </div>
       <div className="border-t px-5 py-4 space-y-4">
@@ -97,7 +101,7 @@ export function SubmissionsSection({ draft }: { draft: SettingsDraft }) {
             max={50}
             value={has('guest_attachment_max_per_ticket') ? num('guest_attachment_max_per_ticket') : 5}
             onChange={(v) => setNum('guest_attachment_max_per_ticket', v)}
-            disabled={!bool('guest_submission_enabled') || !bool('guest_attachments_enabled')}
+            disabled={linksOff || !bool('guest_attachments_enabled')}
           />
           <BoundedNumberInput
             label="Uploads per guest link per hour"
@@ -106,7 +110,7 @@ export function SubmissionsSection({ draft }: { draft: SettingsDraft }) {
             max={30}
             value={has('guest_attachment_uploads_per_hour') ? num('guest_attachment_uploads_per_hour') : 3}
             onChange={(v) => setNum('guest_attachment_uploads_per_hour', v)}
-            disabled={!bool('guest_submission_enabled') || !bool('guest_attachments_enabled')}
+            disabled={linksOff || !bool('guest_attachments_enabled')}
           />
         </div>
       </div>

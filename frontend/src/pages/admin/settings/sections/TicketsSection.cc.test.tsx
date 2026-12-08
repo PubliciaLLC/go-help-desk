@@ -71,7 +71,11 @@ describe('TicketsSection.cc', () => {
 
   it('has no axe violations in the copy recipients section', async () => {
     await renderAt({})
-    const result = await axe.run(screen.getByRole('switch', { name: 'Allow copy recipients on tickets' }).closest('section') ?? document.body)
+    // The region rule asks for a landmark around the page, which a section
+    // rendered on its own does not have.
+    const result = await axe.run(screen.getByRole('switch', { name: 'Allow copy recipients on tickets' }).closest('section') ?? document.body, {
+      rules: { region: { enabled: false } },
+    })
     expect(result.violations).toEqual([])
   })
 })

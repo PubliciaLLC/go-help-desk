@@ -1,10 +1,14 @@
 import { Section } from '@/components/admin/Section'
 import { SettingRow, Toggle } from '@/pages/admin/settings/primitives'
 import { Input } from '@/components/ui/input'
+import { BoundedNumberInput } from '@/components/admin/BoundedNumberInput'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 
 export function TicketsSection({ draft }: { draft: SettingsDraft }) {
-  const { str, setStr, bool, setBool } = draft
+  const { str, setStr, bool, setBool, num, setNum, has } = draft
+  // Copy recipients (design 3.2): the master switch and three limits. Each limit
+  // reads its default when nothing is stored.
+  const limit = (k: string, fallback: number) => (has(k) ? num(k) : fallback)
   return (
     <Section title="Tickets">
       <SettingRow
@@ -30,6 +34,42 @@ export function TicketsSection({ draft }: { draft: SettingsDraft }) {
           onChange={(v) => setBool('users_show_items', v)}
         />
       </SettingRow>
+      <SettingRow
+        label="Allow copy recipients on tickets"
+        description="Let a requester or staff member copy other people on a ticket. Copied people are emailed each reply. A copied person without an account can read and reply from a link in their email. Off by default. Turning it on needs email to be set up."
+      >
+        <Toggle
+          label="Allow copy recipients on tickets"
+          checked={bool('ticket_cc_enabled')}
+          onChange={(v) => setBool('ticket_cc_enabled', v)}
+        />
+      </SettingRow>
+      <div className="border-t px-5 py-4 flex flex-wrap gap-x-8 gap-y-4">
+        <BoundedNumberInput
+          label="Most copy recipients on one ticket"
+          hint="1 to 25. Default 10."
+          min={1}
+          max={25}
+          value={limit('ticket_cc_max_per_ticket', 10)}
+          onChange={(v) => setNum('ticket_cc_max_per_ticket', v)}
+        />
+        <BoundedNumberInput
+          label="Copies added per hour"
+          hint="1 to 50. Default 10."
+          min={1}
+          max={50}
+          value={limit('ticket_cc_adds_per_hour', 10)}
+          onChange={(v) => setNum('ticket_cc_adds_per_hour', v)}
+        />
+        <BoundedNumberInput
+          label="New copy recipients per address per day"
+          hint="1 to 20. Default 3."
+          min={1}
+          max={20}
+          value={limit('ticket_cc_new_per_address_per_day', 3)}
+          onChange={(v) => setNum('ticket_cc_new_per_address_per_day', v)}
+        />
+      </div>
     </Section>
   )
 }

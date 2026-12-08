@@ -323,7 +323,7 @@ describe('the guest file uploads step', () => {
     expect(heading()).toBe('Copy recipients')
     expect(screen.getByText(/guest file uploads stay off/i)).toBeTruthy()
     expect(screen.getByText(/need guest submission/i)).toBeTruthy()
-    expect(screen.getByText(/turn it on under System, Guest Access,/)).toBeTruthy()
+    expect(screen.getByText(/turn one of them on under System, Guest Access,/)).toBeTruthy()
     expect(button('Finish')).toBeTruthy()
   })
 
