@@ -727,11 +727,10 @@ Environment variables that feed a setting: `SLA_ENABLED` pre-enables `sla_enable
 - [x] C9 Related ADR: [[adr-0019-settings-one-table]]
 - [x] C10 Open questions flagged below
 - [x] C11 Every fact a rebuilder needs is stated in the tables and rules, not only cited
-- [x] Feature-specific: each of the 73 keys has a row in the catalogue; the counts above match the code
+- [x] Feature-specific: each of the 79 keys has a row in the catalogue; the counts above match the code
 
 ## Open questions
 
-> [!question] DESIGN.md lists four `ticket_cc_*` keys (`ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day`) as "decided here" for the planned CC feature (#696). The code has no row for them, so the catalogue does not include them. That is consistent with the feature being planned, not with a disagreement, and the note should gain the four rows when the feature lands.
 
 > [!question] `mfa_enforced_roles` takes any array of strings. The PATCH does not check the role names, so a misspelt role is stored and silently matches nobody. Whether this should refuse unknown role names was not decided in DESIGN.md or the code comments.
 

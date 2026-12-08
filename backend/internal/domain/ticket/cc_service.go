@@ -466,7 +466,9 @@ func (s *Service) planCopies(ctx context.Context, st Store, t Ticket, emails []s
 		}
 		if !taken.Allowed {
 			// Neutral, not a 429: a 429 would say others copy this address. The
-			// refused unit is not spent.
+			// neutral answer hides the day from a single-address add only; an add that
+			// names a second address refused before the days shows that this one passed
+			// its own checks (DESIGN, Residuals). The refused unit is not spent.
 			if err := refundCCUnit(ctx, s.cc.Daily, key, taken); err != nil {
 				return nil, err
 			}

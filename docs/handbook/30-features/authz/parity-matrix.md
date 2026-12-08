@@ -166,7 +166,7 @@ Not applicable: test code.
 
 - `TEST_DATABASE_URL` (test only): the matrix needs Postgres and skips without it. (src: backend/internal/testutil/testdb.go#NewDB)
 - `-update-parity` (a `go test` flag registered in package `server_test`). (src: backend/internal/server/parity_golden_test.go#updateParity)
-- The profiles flip the settings keys `ticket_scope_enforced`, `available_queue_roles`, `guest_submission_enabled`, `guest_attachments_enabled`, `guests_show_types`, `guests_show_items`, `users_show_items`, `mcp_enabled`, `sla_enabled`, `closed_reopen_policy`, `staff_can_view_ticket_change_history`, `staff_can_view_follow_audit`, `staff_can_create_api_keys`, `audit_mask_requester_names`, `mcp_connections_enabled`, `open_registration_enabled`, `self_signup_enabled` ([[settings-keys]]). (src: backend/internal/domain/capability/routes.go#Profiles)
+- The profiles flip the settings keys `ticket_scope_enforced`, `available_queue_roles`, `guest_submission_enabled`, `guest_attachments_enabled`, `guests_show_types`, `guests_show_items`, `users_show_items`, `mcp_enabled`, `sla_enabled`, `closed_reopen_policy`, `staff_can_view_ticket_change_history`, `staff_can_view_follow_audit`, `staff_can_create_api_keys`, `audit_mask_requester_names`, `mcp_connections_enabled`, `open_registration_enabled`, `self_signup_enabled`, `ticket_cc_enabled`, `guest_cc_enabled` (19 keys, [[settings-keys]]). (src: backend/internal/domain/capability/routes.go#Profiles)
 
 ## Events and audit
 
@@ -195,7 +195,7 @@ Not applicable: rows may write audit entries and outbox rows, and every one is r
 - [x] C1 tables: none of its own; savepoints over every table; settings via `SetRaw` ([[data-instance-and-misc]])
 - [x] C2 routes: n/a, the matrix calls every route ([[route-map]])
 - [x] C3 MCP twins: rule 30; the twins themselves are in [[capability-table]]
-- [x] C4 settings keys: Configuration lists the 17 keys the profiles flip
+- [x] C4 settings keys: Configuration lists the 19 keys the profiles flip
 - [x] C5 rules and edge cases numbered and cited
 - [x] C6 events and audit: n/a (rolled back)
 - [x] C7 UI: n/a
@@ -203,7 +203,7 @@ Not applicable: rows may write audit entries and outbox rows, and every one is r
 - [x] C9 ADRs: [[adr-0016-parity-matrix-contract]], [[adr-0015-capability-table]], [[adr-0017-route-policy-table]]
 - [x] C10 open questions flagged
 - [x] C11 facts stated here
-- [ ] Feature-specific, how to add a route or tool: (1) `routePolicy` row as `TestRoutePolicy_EveryMachineRouteIsListed` prints it; (2) `RouteCaps` line as `TestCapability_EveryRouteHasACap` prints it; (3) a body in `parityBodies` and any new path parameter in `parityParam`; (4) the route in `docs/api/openapi.yaml`; (5) regenerate with `-update-parity`, rerun without it; (6) read the diff: a route no setting gates adds one REST row per caller (53 callers), and a new `GET` route adds more: `anon`, `guest`, `req` and `oauth_user_role` send every `GET` key in each of the 19 REST settings profiles as well. The 113 of the pre-CC count is not recounted here; see CONTRIBUTING.md step 6. A new tool also needs a `mcpKeys` entry with its twin, the literal counts in `mcpExpectedList` and the other count tests, and a `Twin`. The full step list is in [[capability-table#Adding a capability, a route or a tool]].
+- [ ] Feature-specific, how to add a route or tool: (1) `routePolicy` row as `TestRoutePolicy_EveryMachineRouteIsListed` prints it; (2) `RouteCaps` line as `TestCapability_EveryRouteHasACap` prints it; (3) a body in `parityBodies` and any new path parameter in `parityParam`; (4) the route in `docs/api/openapi.yaml`; (5) regenerate with `-update-parity`, rerun without it; (6) read the diff: a route no setting gates adds one REST row per caller (53 callers), and a new `GET` route adds more: `anon`, `guest`, `req` and `oauth_user_role` (the requester class, `parityRequesterClass`) send every `GET` key in each of the 19 REST settings profiles as well, and no other caller gets a row for a route that is not under `/api/v1/tickets/{id}` and that no setting gates. The pre-CC figure was 113 (49 + 4 × 16); by the same rule the CC build's is 129 (53 + 4 × 19), derived from the code and not run. See CONTRIBUTING.md step 6. A new tool also needs a `mcpKeys` entry with its twin, the literal counts in `mcpExpectedList` and the other count tests, and a `Twin`. The full step list is in [[capability-table#Adding a capability, a route or a tool]].
 
 ## Open questions
 

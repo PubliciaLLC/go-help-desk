@@ -126,7 +126,7 @@ Changes raise notification events (`events.go`, `SystemEvent`, and `statusKinds`
 
 ## Tests that pin it
 
-The package has 438 test functions. Named here, not read individually:
+The package has 554 test functions. Named here, not read individually:
 
 - `backend/internal/domain/ticket/closed_terminal_test.go`: closed tickets are terminal.
 - `backend/internal/domain/ticket/closed_reopen_policy_test.go`: the reopen policy.
@@ -155,4 +155,4 @@ The package has 438 test functions. Named here, not read individually:
 
 Rule 3 and [[adr-0002-close-skips-transition-check]] say `Close` and `AutoClose` do not check the transition by design. The test that pins it is `TestClose_BypassesTransitionRules` (test: backend/internal/domain/ticket/service_lifecycle_test.go#TestClose_BypassesTransitionRules).
 
-> [!question] The package is 438 tests and 17 files. Only the rules above were traced. The reopen window, the follow-up rules, and the visibility rules (`visibility.go`, `requester_view.go`) need their own reading before the note moves past draft.
+> [!question] The package is 554 tests and 22 source files. Only the rules above were traced. The reopen window, the follow-up rules, and the visibility rules (`visibility.go`, `requester_view.go`) need their own reading before the note moves past draft.

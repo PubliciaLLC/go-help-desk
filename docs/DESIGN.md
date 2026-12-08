@@ -988,7 +988,11 @@ they attempt answers `403` (owner default, R0 Q1).
     does not commit (a rollback, a retried attempt, a cancelled request), and an
     add whose commit outcome is unknown keeps it (fail closed: an occasional false
     spend, never a double spend). A refused day answers the neutral `422` and
-    gives its own unit back.
+    gives its own unit back. The neutral `422` hides the day only from a single-address
+    add: a second address in the same add that is refused before the days (its own
+    address, an opt-out, a service account, a requester-side address with no account)
+    or the cap answers for itself, so the requester learns that the first address passed
+    its own checks (see Residuals);
 
   There is no separate refusal budget: a refused address has already spent the
   units above, and those bound the probing.
@@ -8032,7 +8036,20 @@ ticket is the generic guest `404`; the requester's add on a closed ticket is
   address answers `200` with no new row. The requester can therefore learn the
   current address of that account, at the cost of one hourly unit per probe, and
   the case needs an address change;
-- a mail to a deleted account's address is sent, as an email-only CC (O2, §2.6).
+- a mail to a deleted account's address is sent, as an email-only CC (O2, §2.6);
+- the used-up address day can be told apart from the other neutral refusals when an add
+  names two addresses. The checks of an add run in order: every address's own checks,
+  then the cap, then each address's day. So an add of `[A]` answers the neutral `422` for
+  A whatever the reason, but an add of `[A, <the requester's own address>]` answers
+  `422 cc_address_unavailable` (`emails[0]`) when A is opted out, a service account or a
+  requester-side address with no account, and `409 cc_is_requester` (`emails[1]`) when A's
+  only refusal is its day. A requester who names A with a second address therefore learns
+  that others on the requester side newly copied A at least
+  `ticket_cc_new_per_address_per_day` times today. The cost is two hourly units a probe,
+  and A must be otherwise copyable. This follows from the order of the checks and is not
+  fixed: taking the day before the other addresses' checks would let an add that another
+  address then refuses spend the shared day, which is the shared-budget denial of service
+  the order exists to prevent.
   This is the privacy cost of the reversal, recorded in the upgrade notes.
 
 The icon branch's routes (`POST`, `PATCH` and `DELETE /admin/settings/icon`)
@@ -10411,8 +10428,8 @@ status history and the admin log, open to staff and administrators where
 it masks every view. `ticket.create.phone`
 is session only for staff and administrators.
 
-**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (210) and
-48 variants (a route called a particular way: `PATCH /tickets/{id}` with a
+**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (218) and
+53 variants (a route called a particular way: `PATCH /tickets/{id}` with a
 status, an assignee, a priority or a classification; a create with a priority,
 an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
 body members; `GET /admin/audit?via=`) to the capabilities it exercises. **The

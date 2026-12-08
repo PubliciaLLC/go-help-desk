@@ -85,7 +85,7 @@ type parityCaller struct {
 	How string
 }
 
-// parityCallers is the 49 callers, in a fixed order (DESIGN H5.3).
+// parityCallers is the 53 callers, in a fixed order (DESIGN H5.3).
 //
 // A caller that gets golden rows is added HERE, and nowhere else. The route-policy
 // check mints a few callers of its own (rp:user_read, rp:oauth_groups,

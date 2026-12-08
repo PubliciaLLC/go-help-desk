@@ -298,7 +298,7 @@ The test paths above are under `backend/internal/` (`server/`, `middleware/`,
 | Threat | Main answers |
 |---|---|
 | Spoofing | server-side sessions with rotation and epoch; hashed bearer secrets; PKCE; spent SAML hand-overs; verified OIDC email; per-account throttles; MFA and passkeys, asked of every account that holds one; restricted sessions |
-| Tampering | strict JSON bodies; origin guard; settings writable only by a session (27 of 73 keys need step-up); append-only replies; webhook V2 signatures |
+| Tampering | strict JSON bodies; origin guard; settings writable only by a session (27 of 79 keys need step-up); append-only replies; webhook V2 signatures |
 | Repudiation | audit entries stamped by the store with door and credential; detached writes for account recovery |
 | Information disclosure | viewer-keyed allow-lists for requesters and guests; same `404` for unseen and missing; download-only attachments; redacted audit diffs; no internal note in any webhook format |
 | Denial of service | durable rate limits; 1 MiB bodies; image decode caps; upload and registration caps; MFA lock that expires on its own |
