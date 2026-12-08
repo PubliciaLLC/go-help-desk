@@ -1220,7 +1220,10 @@ they attempt answers `403` (owner default, R0 Q1).
   requester's organisation, and the requester did not publish their
   correspondents to each other. Requester-side responses **never say whether
   an address has an account** (no `user_id`, no name, the same body and status
-  either way). In the conversation a CC's reply is labelled with the CC's
+  either way). That holds in the positions where a requester may copy. In the
+  guest position Off a requester cannot copy at all (S6): the add and the create
+  are refused in the copy-recipients-off words whatever the address, so the
+  answer says nothing about accounts there either. In the conversation a CC's reply is labelled with the CC's
   address for the requester, "You" for the CC who wrote it, and "Another copy
   recipient" for other CCs; staff see the address and, for a linked CC, the
   account's name.
@@ -1322,7 +1325,12 @@ email, and setup writes it true only when email is configured (N3). The seven gu
 position and ticket kind. The on-behalf path that files a guest ticket for an
 address with no account, and the public catalogue, stay tied to guest
 submission and do not move to the position. Off:
-  nobody can add (`403 forbidden` signed in, `404` through a link), no CC mail
+  a requester cannot add, and cannot create a ticket with copies (`403 forbidden`
+  in the words of copy recipients being off, signed in; `404` through a link),
+  whatever the address (S6, the owner's ruling: with no guest submission and no
+  guest copies, only staff copy). Staff can still add a copy that holds an
+  account in this position, and an address with no account is `422
+  cc_needs_account` for them. No CC mail
   is queued and queued CC mail is dropped at send, CC access and CC links are
   **suspended** (a CC is a stranger to the ticket again), and the rows are
   **kept**; staff can still list and remove them, and the requester's and CC's

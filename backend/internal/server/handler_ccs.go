@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
@@ -100,6 +101,15 @@ func refuseCCsOff(w http.ResponseWriter) {
 	Error(w, http.StatusForbidden, "forbidden", ccsOffWords)
 }
 
+// requesterCopiesOff says whether a requester (anyone but staff) may not copy at
+// all because the guest position is Off (S6, the owner's ruling): with no guest
+// submission and no guest copies, only staff copy. The refusal is the one copy
+// recipients being off gets, so the answer cannot say whether an address has an
+// account. Staff copy in every position.
+func (s *Server) requesterCopiesOff(ctx context.Context, v viewer.Viewer) bool {
+	return !v.IsStaff() && s.adminSvc.GuestPosition(ctx) == admin.GuestPositionOff
+}
+
 // GET /api/v1/tickets/{id}/ccs
 //
 // The copy list, in the caller's shape. A machine credential with tickets:read
@@ -138,7 +148,7 @@ func (s *Server) handleAddCCs(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusForbidden, "forbidden", ccsMayNotAddWords)
 		return
 	}
-	if !s.adminSvc.TicketCCEnabled(ctx) {
+	if !s.adminSvc.TicketCCEnabled(ctx) || s.requesterCopiesOff(ctx, v) {
 		refuseCCsOff(w)
 		return
 	}

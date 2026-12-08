@@ -97,6 +97,10 @@ var knownDepartures = []departure{
 	{route: "POST /api/v1/connect/deny", cap: capability.MCPConnectRequest, answer: "403:session_required", who: []capability.Persona{P.Req, P.Staff, P.Admin}, machine: true, evidence: "server/handler_connect.go connectOpen"},
 	{route: "POST /api/v1/auth/signup", cap: capability.AuthSignUp, answer: "403:signup_disabled", who: []capability.Persona{P.Anon, P.Guest, P.Req, P.CC, P.Staff, P.Admin}, evidence: "server/handler_signup.go signup_disabled"},
 	{route: "DELETE /api/v1/admin/api-keys/{id}#other_key", cap: capability.AdminCredentialsSession, answer: "404:not_found", who: []capability.Persona{P.Admin}, machine: true, state: "the key is another's", evidence: "server/handler_admin_credentials.go handleDeleteAPIKey"},
+	// S6: in the guest position Off a requester cannot copy (requesterCopiesOff), on the
+	// add or at creation; the refusal is the switch's own words.
+	{route: "POST /api/v1/tickets/{id}/ccs", cap: capability.TicketCCsAdd, answer: "403:forbidden", who: []capability.Persona{P.Req}, evidence: "server/handler_ccs.go requesterCopiesOff"},
+	{route: "POST /api/v1/tickets#cc", cap: capability.TicketCreateCC, answer: "403:forbidden", who: []capability.Persona{P.Req}, evidence: "server/handler_tickets.go requesterCopiesOff"},
 	{route: "POST /api/v1/me/api-keys", cap: capability.AccountAPIKeysCreate, answer: "403:api_keys_not_allowed", who: []capability.Persona{P.Staff}, evidence: "server/handler_me_apikeys.go api_keys_not_allowed"},
 }
 

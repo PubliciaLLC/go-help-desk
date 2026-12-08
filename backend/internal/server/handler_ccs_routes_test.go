@@ -259,7 +259,7 @@ func TestCCRoutes_OffClosesCopiesToRequestersOnly(t *testing.T) {
 	require.Equal(t, words, ccErrMessage(created.v))
 
 	staff := verifiedSession(t, h, h.staffID, user.RoleStaff)
-	sres, sb := staff.send(t, http.MethodPost, path, map[string]any{"emails": []string{"nobody@test.local"}})
+	sres, sb := staff.send(t, http.MethodPost, path, map[string]any{"emails": []string{staffU.Email}})
 	require.Equal(t, http.StatusOK, sres.StatusCode, string(sb))
 }
 

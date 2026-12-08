@@ -74,6 +74,10 @@ var Quirks = []Quirk{
 		"every caller is answered as the guest form's viewer (guestFormViewer), whatever credential it carries: a requester or a staff credential gets the guest's list of fields, not its own. The cells of the other personas are not read on this route; the body is the same for them all"},
 }
 
+// offPosition is the guest position Off: no guest submission and no guest copies.
+// It is the one position in which a requester cannot copy (S6).
+var offPosition = Condition{Gates: []GateState{{"guest_submission_enabled", false}, {"guest_cc_enabled", false}}}
+
 // Exceptions is every one, none undeclared. (R.5, R.6, R.8, R.4, R.14.)
 var Exceptions = concat(
 	[]Exception{
@@ -206,6 +210,16 @@ var Exceptions = concat(
 			Why: "a requester removes the rows it added; another row is 403 forbidden (the requester side may see the row, not remove it)"},
 		{Route: "DELETE /api/v1/tickets/{id}/ccs/{ccId}#other", Cap: TicketCCsRemove, Persona: CC, Answer: "403:forbidden",
 			Why: "a copy removes itself only; another row is 403 forbidden"},
+		// S6 (the owner's ruling): in the guest position Off, which is no guest
+		// submission and no guest copies, a requester cannot copy at all, on the add or
+		// at creation. The refusal is the switch's own words, whatever the address, so
+		// the answer says nothing about accounts. The cell stays open for a requester in
+		// the other positions, so the refusal is an Exception: a class the door answers
+		// in this position only. Staff copy in every position.
+		{Route: "POST /api/v1/tickets/{id}/ccs", Cap: TicketCCsAdd, Persona: Requester, When: offPosition, Answer: "403:forbidden",
+			Why: "a requester cannot add copies while the guest position is Off: refuseCCsOff, as with the switch off (requesterCopiesOff)"},
+		{Route: "POST /api/v1/tickets#cc", Cap: TicketCreateCC, Persona: Requester, When: offPosition, Answer: "403:forbidden",
+			Why: "a requester cannot copy at creation while the guest position is Off: refuseCCsOff before anything is read (handleCreateTicket)"},
 		{Route: "POST /api/v1/tickets/{id}/ccs#can_reply", Cap: TicketCCsGrantReply, Persona: Requester, Answer: "400:bad_request",
 			Why: "the Can reply box is an input refusal, not a permission: a requester who sends it is answered 400 bad_request, as for #phone"},
 		// Answered only while copy recipients are on: with the switch off the create is refused

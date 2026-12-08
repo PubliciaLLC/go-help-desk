@@ -60,23 +60,9 @@ func ccRefusalRows(t *testing.T) []ccRefusal {
 			},
 			status: http.StatusUnprocessableEntity, code: "cc_address_unavailable", field: "emails[0]", neutral: true,
 		},
-		{
-			name: "a service account",
-			before: func(t *testing.T, h *harness, tk ticketRef) []string {
-				_, err := h.tx.ExecContext(context.Background(), `INSERT INTO users (id, email, display_name, role, service_account)
-					VALUES ($1, 'service@test.local', 'Service', 'user', TRUE)`, uuid.New())
-				require.NoError(t, err)
-				return []string{"service@test.local"}
-			},
-			status: http.StatusUnprocessableEntity, code: "cc_address_unavailable", field: "emails[0]", neutral: true,
-		},
-		{
-			name: "no account, requester side",
-			before: func(t *testing.T, h *harness, tk ticketRef) []string {
-				return []string{"stranger@external.example"}
-			},
-			status: http.StatusUnprocessableEntity, code: "cc_address_unavailable", field: "emails[0]", neutral: true,
-		},
+		// "no account, requester side" and "a service account" are not rows any
+		// more: in position Off a requester cannot copy at all (S6), and in the
+		// copy-only position an address with no account is copied, by design.
 		{
 			name: "the address's day is used up",
 			before: func(t *testing.T, h *harness, tk ticketRef) []string {
@@ -135,8 +121,8 @@ func ccRefusalRows(t *testing.T) []ccRefusal {
 	}
 }
 
-// TestCCAdd_RefusalsOverHTTP is the wire half of the anti-oracle rule: the four
-// neutral refusals answer the same status, code, field and body, and the other
+// TestCCAdd_RefusalsOverHTTP is the wire half of the anti-oracle rule: the neutral
+// refusals answer the same status, code, field and body, and the other
 // refusals answer their own code and field, through the real add route.
 func TestCCAdd_RefusalsOverHTTP(t *testing.T) {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
@@ -149,7 +135,7 @@ func TestCCAdd_RefusalsOverHTTP(t *testing.T) {
 			wantNeutral++
 		}
 	}
-	require.Equal(t, 4, wantNeutral, "the table holds the four neutral refusals")
+	require.Equal(t, 2, wantNeutral, "the table holds the two neutral refusals a requester can reach in copy-only")
 
 	var neutral [][]byte
 	for _, row := range rows {
@@ -157,6 +143,7 @@ func TestCCAdd_RefusalsOverHTTP(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
 			setTicketCC(t, h, true)
+			setGuestPosition(t, h, posCopyOnly)
 			tk := ticketFor(t, h, "Copy refusal", h.userID)
 			emails := row.before(t, h, tk.ID)
 
@@ -192,15 +179,24 @@ func TestCCCreate_NeutralRefusalIsTheAddsAnswer(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posCopyOnly)
+	// The address's day is used up on three other tickets: the neutral refusal
+	// a requester reaches in copy-only (see TestCCAdd_RefusalsOverHTTP).
+	accountsFor(t, h, "busy@test.local")
+	for i := 0; i < 3; i++ {
+		other := ticketFor(t, h, "Other copy "+strconv.Itoa(i), h.userID)
+		res := ccRead(t, h.doAsUser(t, http.MethodPost, ccsPathOf(other.ID), map[string]any{"emails": []string{"busy@test.local"}}))
+		require.Equal(t, http.StatusOK, res.status, string(res.raw))
+	}
 	tk := ticketFor(t, h, "Copy refusal", h.userID)
 
-	add := ccRead(t, h.doAsUser(t, http.MethodPost, ccsPathOf(tk.ID), map[string]any{"emails": []string{"stranger@external.example"}}))
+	add := ccRead(t, h.doAsUser(t, http.MethodPost, ccsPathOf(tk.ID), map[string]any{"emails": []string{"busy@test.local"}}))
 	require.Equal(t, http.StatusUnprocessableEntity, add.status, string(add.raw))
 	require.Equal(t, "cc_address_unavailable", ccErrCode(add.v))
 
 	body := map[string]any{
 		"subject": "Printer jammed", "description": "again", "category_id": h.catID,
-		"cc": []string{"stranger@external.example"},
+		"cc": []string{"busy@test.local"},
 	}
 	created := ccRead(t, h.doAsUser(t, http.MethodPost, "/api/v1/tickets", body))
 	require.Equal(t, http.StatusUnprocessableEntity, created.status, string(created.raw))

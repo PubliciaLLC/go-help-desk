@@ -23426,7 +23426,7 @@ POST /api/v1/tickets#cc	anon	scope_on	401:unauthorized	error,error.code,error.me
 POST /api/v1/tickets#cc	cc	base	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc	cc	cc_guest_only	2xx	category_id,created_at,description,description_format,id,priority,status_id,subject,tracking_number
 POST /api/v1/tickets#cc	cc	cc_on	2xx	category_id,created_at,description,description_format,id,priority,status_id,subject,tracking_number
-POST /api/v1/tickets#cc	cc	cc_scope_on	2xx	category_id,created_at,description,description_format,id,priority,status_id,subject,tracking_number
+POST /api/v1/tickets#cc	cc	cc_scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc	cc	scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc	cc_link	base	401:unauthorized	error,error.code,error.message
 POST /api/v1/tickets#cc	cc_link	cc_on	401:unauthorized	error,error.code,error.message
@@ -23474,12 +23474,12 @@ POST /api/v1/tickets#cc	oauth	scope_on	403:forbidden	error,error.code,error.mess
 POST /api/v1/tickets#cc	oauth_user_role	base	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc	oauth_user_role	cc_guest_only	403:session_required	error,error.code,error.message
 POST /api/v1/tickets#cc	oauth_user_role	cc_on	403:session_required	error,error.code,error.message
-POST /api/v1/tickets#cc	oauth_user_role	cc_scope_on	403:session_required	error,error.code,error.message
+POST /api/v1/tickets#cc	oauth_user_role	cc_scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc	oauth_user_role	scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc	req	base	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc	req	cc_guest_only	2xx	category_id,created_at,description,description_format,id,priority,status_id,subject,tracking_number
 POST /api/v1/tickets#cc	req	cc_on	2xx	category_id,created_at,description,description_format,id,priority,status_id,subject,tracking_number
-POST /api/v1/tickets#cc	req	cc_scope_on	2xx	category_id,created_at,description,description_format,id,priority,status_id,subject,tracking_number
+POST /api/v1/tickets#cc	req	cc_scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc	req	scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc	req@other	base	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc	req_oauth/admin	base	401:unauthorized	error,error.code,error.message
@@ -23663,7 +23663,7 @@ POST /api/v1/tickets#cc_can_reply	anon	scope_on	401:unauthorized	error,error.cod
 POST /api/v1/tickets#cc_can_reply	cc	base	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	cc	cc_guest_only	400:bad_request	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	cc	cc_on	400:bad_request	error,error.code,error.message
-POST /api/v1/tickets#cc_can_reply	cc	cc_scope_on	400:bad_request	error,error.code,error.message
+POST /api/v1/tickets#cc_can_reply	cc	cc_scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	cc	scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	cc_link	base	401:unauthorized	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	cc_link	cc_on	401:unauthorized	error,error.code,error.message
@@ -23711,12 +23711,12 @@ POST /api/v1/tickets#cc_can_reply	oauth	scope_on	403:forbidden	error,error.code,
 POST /api/v1/tickets#cc_can_reply	oauth_user_role	base	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	oauth_user_role	cc_guest_only	403:session_required	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	oauth_user_role	cc_on	403:session_required	error,error.code,error.message
-POST /api/v1/tickets#cc_can_reply	oauth_user_role	cc_scope_on	403:session_required	error,error.code,error.message
+POST /api/v1/tickets#cc_can_reply	oauth_user_role	cc_scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	oauth_user_role	scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	req	base	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	req	cc_guest_only	400:bad_request	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	req	cc_on	400:bad_request	error,error.code,error.message
-POST /api/v1/tickets#cc_can_reply	req	cc_scope_on	400:bad_request	error,error.code,error.message
+POST /api/v1/tickets#cc_can_reply	req	cc_scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	req	scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	req@other	base	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets#cc_can_reply	req_oauth/admin	base	401:unauthorized	error,error.code,error.message
@@ -25235,7 +25235,7 @@ POST /api/v1/tickets/{id}/ccs	oauth_user_role	scope_on	403:session_required	erro
 POST /api/v1/tickets/{id}/ccs	req	base	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets/{id}/ccs	req	cc_guest_only	2xx	ccs,ccs[].added_by,ccs[].email,ccs[].id,ccs[].removable,total
 POST /api/v1/tickets/{id}/ccs	req	cc_on	2xx	ccs,ccs[].added_by,ccs[].email,ccs[].id,ccs[].removable,total
-POST /api/v1/tickets/{id}/ccs	req	cc_scope_on	2xx	ccs,ccs[].added_by,ccs[].email,ccs[].id,ccs[].removable,total
+POST /api/v1/tickets/{id}/ccs	req	cc_scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets/{id}/ccs	req	scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets/{id}/ccs	req@other	audit_mask_admin_log	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/ccs	req@other	audit_mask_ticket_log	404:not_found	error,error.code,error.message
@@ -25510,7 +25510,7 @@ POST /api/v1/tickets/{id}/ccs#can_reply	oauth_user_role	scope_on	403:session_req
 POST /api/v1/tickets/{id}/ccs#can_reply	req	base	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets/{id}/ccs#can_reply	req	cc_guest_only	400:bad_request	error,error.code,error.message
 POST /api/v1/tickets/{id}/ccs#can_reply	req	cc_on	400:bad_request	error,error.code,error.message
-POST /api/v1/tickets/{id}/ccs#can_reply	req	cc_scope_on	400:bad_request	error,error.code,error.message
+POST /api/v1/tickets/{id}/ccs#can_reply	req	cc_scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets/{id}/ccs#can_reply	req	scope_on	403:forbidden	error,error.code,error.message
 POST /api/v1/tickets/{id}/ccs#can_reply	req@other	audit_mask_admin_log	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/ccs#can_reply	req@other	audit_mask_ticket_log	404:not_found	error,error.code,error.message

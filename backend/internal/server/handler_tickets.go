@@ -268,7 +268,7 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	// Copies at creation are refused before anything else is read, as every
 	// refusal of the create door is, while copy recipients are off (WP-11).
-	if len(body.CC) > 0 && !s.adminSvc.TicketCCEnabled(r.Context()) {
+	if len(body.CC) > 0 && (!s.adminSvc.TicketCCEnabled(r.Context()) || s.requesterCopiesOff(r.Context(), authmw.GetViewer(r))) {
 		refuseCCsOff(w)
 		return
 	}
