@@ -1001,6 +1001,19 @@ they attempt answers `403` (owner default, R0 Q1).
 
   `429 rate_limited` with `Retry-After`. A counter that cannot be used fails
   closed (`500`).
+- **Copy mail and a copy's replies (S1).** A copy's reply mails the requester
+  and every other copy, so a copy's link looped would mail the other copies
+  without limit. Two budgets, per copy row, keyed on the row's id, with the
+  defaults chosen here (constants in `cc_mail.go`, not settings):
+  `cc-mail:<copy id>`, **10 an hour**, charged once per queued copy mail at send
+  in `PrepareCCMail` (`AllowOnce` on the outbox row, as the resend budget is). A
+  mail over it is settled unsent; the change is still stored. Staff changes
+  count too. `cc-reply:<copy id>`, **20 an hour**, charged at the guest reply
+  door for a copy's link before anything is written. A reply over it is
+  `429 rate_limited` with `Retry-After` and is not stored. A signed-in copy's
+  replies are not charged this budget in 1.3.0; the mail budget still bounds
+  the mail they cause, and the requester is bounded only by the per-minute
+  actor limit on that path (a residual, see the upgrade notes).
 - **The persona is decided once per request (R0 P1, Q1).** Access
   (`requireTicketAccess` and MCP `resolveTicket`) decides the party. When it
   returns the CC persona, the request's viewer and actor are replaced for the

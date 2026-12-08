@@ -3154,6 +3154,16 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
           $ref: '#/components/responses/GuestNotFound'
+        '429':
+          description: |
+            A copy's link only (S1): the copy row has made its 20 replies this hour. `rate_limited`, with
+            Retry-After. Nothing is written. A guest's own link is not charged this budget.
+          headers:
+            Retry-After:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '409':
           description: The ticket is Resolved and its reopen window has closed (reopen_window_closed).
           content:

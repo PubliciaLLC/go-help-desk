@@ -311,6 +311,14 @@ type Server struct {
 	// straight away, and turns a sustained lockout into an inconvenience.
 	guestResendLimiter *ratelimit.Limiter
 
+	// ccMailLimiter and ccReplyLimiter bound what one copy recipient's row can
+	// cause (S1), per copy row, keyed by the row's id: the mail a copy row is
+	// sent (charged at send in PrepareCCMail) and the replies its link makes
+	// (charged at the guest reply door). Their figures are the constants in
+	// cc_mail.go.
+	ccMailLimiter  *ratelimit.Limiter
+	ccReplyLimiter *ratelimit.Limiter
+
 	// onBehalfMailLimiter caps how many times one member of staff can use
 	// reporter_email in an hour (#290, #444): each one may mail a stranger the
 	// "we have received your ticket" message with a link, and each answers
@@ -705,6 +713,8 @@ func New(
 	s.loginThrottleDelay = cfg.AuthThrottleDelay
 	s.loginLimiter = ratelimit.New(s.rateStore, "auth", cfg.AuthRateLimitPerMinute, time.Minute)
 	s.guestResendLimiter = ratelimit.New(s.rateStore, "guest-resend", 1, 5*time.Minute)
+	s.ccMailLimiter = ratelimit.New(s.rateStore, "cc-mail", ccMailPerHour, time.Hour)
+	s.ccReplyLimiter = ratelimit.New(s.rateStore, "cc-reply", ccReplyPerHour, time.Hour)
 	// Keyed by ticket, with the figure read from the setting on each use
 	// (TakeWithLimit): the constructor's limit is not consulted.
 	s.guestUploadLimiter = ratelimit.New(s.rateStore, "guest-upload", 1, time.Hour)

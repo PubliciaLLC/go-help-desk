@@ -12,6 +12,22 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
+// The per-copy-row budgets of a copy's mail (S1). A copy's reply mails the
+// requester and every other copy, and nothing else bounded that: a copy link
+// could be looped, and each reply mailed every copy again. Both figures are
+// conservative defaults, recorded in DESIGN §2.9 and the upgrade notes.
+//
+// ccMailPerHour is the most mails one copy row is sent in an hour (staff
+// changes count too). A mail over it is settled unsent; the change itself is
+// still stored.
+//
+// ccReplyPerHour is the most replies one copy row's link may make in an hour.
+// A reply over it is refused with the rate-limit answer and is not stored.
+const (
+	ccMailPerHour  = 10
+	ccReplyPerHour = 20
+)
+
 // PrepareCCMail is the send-time step for a copy's mail (#696), run by the email
 // channel just before it sends, as PrepareGuestLink is for a guest's. It reads
 // what is true now: the copy row, the switch, the position for an email-only
@@ -79,6 +95,15 @@ func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (noti
 	emailOnlyOK := ccLinkMayReach(true, s.adminSvc.GuestPosition(ctx), guestTicket(t))
 	m, mail := ticket.DecideCopyMail(rec, acct, emailOnlyOK, taken...)
 	if !mail {
+		return ev, false, nil
+	}
+	// Charged once per queued row, so a retry of a row that was charged is not
+	// charged again, and an over-budget row is settled unsent (not retried).
+	allowed, err := allowOncePerRow(ctx, s.ccMailLimiter, ccID.String())
+	if err != nil {
+		return ev, false, err
+	}
+	if !allowed {
 		return ev, false, nil
 	}
 	if m.Own {
