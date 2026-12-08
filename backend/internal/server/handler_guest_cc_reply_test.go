@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -10,7 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 )
 
 // A copy's reply by its own link (WP-11b 2). A copy with "Can reply" answers 201
@@ -114,4 +117,44 @@ func TestGuestReplyByCCLink_IsRefusedWhereTheLinkDoesNotReach(t *testing.T) {
 		res.Body.Close()
 		require.Equal(t, http.StatusCreated, res.StatusCode, "guest submission: it does")
 	})
+}
+
+// TestCopyMail_ACopysRepliesCannotFloodTheOtherCopies pins S1. One copy's link
+// may reply as often as it likes within its reply budget (20 an hour per copy
+// row, charged at the door), and each reply mails another copy only inside that
+// copy row's mail budget (10 an hour per row, charged at send in PrepareCCMail).
+// A reply the mail budget skips is still stored; a reply over the reply budget
+// is refused with the usual rate-limit answer.
+func TestCopyMail_ACopysRepliesCannotFloodTheOtherCopies(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	_, copyA := ccLinkOn(t, h, tk.ID, "a@test.local")
+	otherB, _ := ccLinkOn(t, h, tk.ID, "b@test.local")
+	ctx := context.Background()
+
+	stored, mailed := 0, 0
+	for i := range 50 {
+		r := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyA, map[string]any{"body": fmt.Sprintf("reply %d", i)}))
+		switch r.status {
+		case http.StatusCreated:
+			stored++
+			// One outbox row per copy mail, as the splitter queues them.
+			ev := notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
+				CCMail: []uuid.UUID{otherB}, TrackingNumber: string(tk.TrackingNumber)}
+			_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(ctx, uuid.New(), 1), ev)
+			require.NoError(t, err)
+			if ok {
+				mailed++
+			}
+		case http.StatusTooManyRequests:
+			require.Equal(t, "rate_limited", ccErrCode(r.v), "the usual rate-limit answer: %s", string(r.raw))
+		default:
+			t.Fatalf("reply %d: status %d, want 201 or 429: %s", i, r.status, string(r.raw))
+		}
+	}
+	require.Equal(t, 20, stored, "the reply budget is 20 an hour per copy row; the rest are refused")
+	require.Equal(t, 10, mailed, "another copy is mailed at most 10 times an hour, whatever the replies")
 }
