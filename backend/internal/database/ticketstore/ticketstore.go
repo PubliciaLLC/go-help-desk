@@ -430,6 +430,7 @@ func (s *Store) CreateAttachment(ctx context.Context, a ticket.Attachment) error
 		VirusName:       database.NullString(a.VirusName),
 		ContentMismatch: database.NullBool(a.ContentMismatch),
 		UploadedByGuest: a.UploadedByGuest,
+		CcID:            database.NullUUID(a.CCID),
 	})
 }
 
@@ -464,6 +465,8 @@ func (s *Store) GetAttachmentByID(ctx context.Context, id uuid.UUID) (ticket.Att
 		SHA256:          database.StringPtr(r.Sha256),
 		VirusName:       database.StringPtr(r.VirusName),
 		ContentMismatch: database.BoolPtr(r.ContentMismatch),
+		CCID:            database.UUIDPtr(r.CcID),
+		CCEmail:         r.CcEmail.String,
 	}, nil
 }
 
@@ -495,6 +498,8 @@ func (s *Store) ListAttachments(ctx context.Context, ticketID uuid.UUID) ([]tick
 			SHA256:          database.StringPtr(r.Sha256),
 			VirusName:       database.StringPtr(r.VirusName),
 			ContentMismatch: database.BoolPtr(r.ContentMismatch),
+			CCID:            database.UUIDPtr(r.CcID),
+			CCEmail:         r.CcEmail.String,
 		}
 	}
 	return out, nil

@@ -456,8 +456,11 @@ func (q *Queries) CountTicketsFiltered(ctx context.Context, arg CountTicketsFilt
 
 const createAttachment = `-- name: CreateAttachment :exec
 INSERT INTO attachments (id, ticket_id, filename, mime_type, size_bytes, storage_path, created_at,
-                         detected_mime, sha256, virus_name, content_mismatch, uploaded_by_guest)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                         detected_mime, sha256, virus_name, content_mismatch, uploaded_by_guest,
+                         cc_id, cc_email)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+        $13::uuid,
+        (SELECT c.email FROM ticket_ccs c WHERE c.id = $13::uuid))
 `
 
 type CreateAttachmentParams struct {
@@ -473,8 +476,11 @@ type CreateAttachmentParams struct {
 	VirusName       sql.NullString `json:"virus_name"`
 	ContentMismatch sql.NullBool   `json:"content_mismatch"`
 	UploadedByGuest bool           `json:"uploaded_by_guest"`
+	CcID            uuid.NullUUID  `json:"cc_id"`
 }
 
+// A copy recipient's upload names its copy row (cc_id) and carries that row's
+// address for staff (cc_email), read from the row in the same statement (WP-20).
 func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error {
 	_, err := q.db.ExecContext(ctx, createAttachment,
 		arg.ID,
@@ -489,6 +495,7 @@ func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentPara
 		arg.VirusName,
 		arg.ContentMismatch,
 		arg.UploadedByGuest,
+		arg.CcID,
 	)
 	return err
 }

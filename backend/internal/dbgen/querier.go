@@ -339,6 +339,8 @@ type Querier interface {
 	// covered by the lifecycle statements (users.sql), which delete again, in a
 	// second statement of the same transaction, once they hold the owner's row.
 	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error)
+	// A copy recipient's upload names its copy row (cc_id) and carries that row's
+	// address for staff (cc_email), read from the row in the same statement (WP-20).
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
 	// via, credential_kind and credential_id are where the write came from (see
 	// audit.Provenance). All NULL when the write carried none, and NULL together or

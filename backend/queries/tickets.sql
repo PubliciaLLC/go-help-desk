@@ -216,9 +216,14 @@ WHERE r.ticket_id = $1
 ORDER BY r.created_at ASC;
 
 -- name: CreateAttachment :exec
+-- A copy recipient's upload names its copy row (cc_id) and carries that row's
+-- address for staff (cc_email), read from the row in the same statement (WP-20).
 INSERT INTO attachments (id, ticket_id, filename, mime_type, size_bytes, storage_path, created_at,
-                         detected_mime, sha256, virus_name, content_mismatch, uploaded_by_guest)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
+                         detected_mime, sha256, virus_name, content_mismatch, uploaded_by_guest,
+                         cc_id, cc_email)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+        sqlc.narg(cc_id)::uuid,
+        (SELECT c.email FROM ticket_ccs c WHERE c.id = sqlc.narg(cc_id)::uuid));
 
 -- name: CountGuestAttachments :one
 -- Only what a guest uploaded: staff and reporter files do not count toward the

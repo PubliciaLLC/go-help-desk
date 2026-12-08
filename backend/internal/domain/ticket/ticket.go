@@ -313,6 +313,14 @@ type Attachment struct {
 	UploadedByGuest bool      `json:"-"`
 	CreatedAt       time.Time `json:"created_at"`
 
+	// CCID is the copy row a copy uploaded the file through (WP-20), nil for
+	// the requester, staff and a guest's own link. CCEmail is that row's
+	// address, read from the row when the file is written. Neither is sent to
+	// clients: an address is never shown to a customer, and the row is not a
+	// thing a customer may name.
+	CCID    *uuid.UUID `json:"-"`
+	CCEmail string     `json:"-"`
+
 	// What the upload actually was, recorded when it arrived. All three are
 	// pointers because nil is a fact: the file predates the inspection, and
 	// "not recorded" must never be rendered as "nothing wrong".

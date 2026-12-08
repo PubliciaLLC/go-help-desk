@@ -2031,22 +2031,17 @@ func (s *Service) AddCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UU
 		reopenWindowDays, reopenTargetStatusID, nil)
 }
 
-// CanUploadAttachment reports whether actor may attach a file to this ticket
-// right now — the same rule addReply enforces for a written reply, reused
-// rather than duplicated: an attachment is the same kind of update, so a
-// reporting user must own the ticket, and neither a Closed ticket nor a
-// Resolved one past its reopen window accepts one from anybody but staff or
-// an admin.
-func (s *Service) CanUploadAttachment(ctx context.Context, ticketID uuid.UUID, actor Actor, reopenWindowDays int) error {
+// CanUploadAttachment reports whether the viewer, as access (how the viewer
+// reaches the ticket), may attach a file to it right now. It is the reply
+// door's rule (CanAccessUpdate), so an attachment and a reply cannot drift
+// apart: staff and administrators are not asked, the reporter and a copy are
+// asked the lifecycle, and a copy at read is refused.
+func (s *Service) CanUploadAttachment(ctx context.Context, ticketID uuid.UUID, access Access, reopenWindowDays int) error {
 	t, status, err := s.ticketAndStatus(ctx, ticketID)
 	if err != nil {
 		return err
 	}
-	u := user.User{Role: actor.Role}
-	if actor.UserID != nil {
-		u.ID = *actor.UserID
-	}
-	return CanUserUpdate(t, u, status, reopenWindowDays)
+	return CanAccessUpdate(t, access, status, reopenWindowDays)
 }
 
 // CanGuestUploadAttachment is CanUploadAttachment for a guest. The caller has
@@ -2198,7 +2193,7 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		// "Closed is read-only for requesters". The lock also orders this
 		// against the close: whichever commits first, the other sees it.
 		// Staff are not asked; they may annotate a closed ticket.
-		lockedByRequester, err := s.refuseRequesterOnClosed(ctx, st, ticketID, actor)
+		lockedByRequester, err := s.refuseRequesterOnClosed(ctx, st, ticketID, actor, reopenWindowDays)
 		if err != nil {
 			return fmt.Errorf("cannot reply to ticket: %w", err)
 		}
@@ -3648,9 +3643,9 @@ var ErrLookupFailed = errors.New("lookup failed")
 // scanned and written, which is the widest gap between a check and a write in
 // the system, and a close that committed in it must refuse the row. Returns
 // ErrClosed, and the caller removes the file. Staff are not asked.
-func (s *Service) CreateAttachment(ctx context.Context, a Attachment, actor Actor) error {
+func (s *Service) CreateAttachment(ctx context.Context, a Attachment, actor Actor, reopenWindowDays int) error {
 	return s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
-		locked, err := s.refuseRequesterOnClosed(ctx, st, a.TicketID, actor)
+		locked, err := s.refuseRequesterOnClosed(ctx, st, a.TicketID, actor, reopenWindowDays)
 		if err != nil {
 			return err
 		}
@@ -3664,6 +3659,9 @@ func (s *Service) CreateAttachment(ctx context.Context, a Attachment, actor Acto
 // are not locked), in which case it is read here, inside the transaction, so the
 // event describes the ticket the row was added to.
 func (s *Service) addAttachment(ctx context.Context, st Store, ch *notification.Changes, locked Ticket, a Attachment, actor Actor) error {
+	// The copy the upload came through is the actor's, not the caller's: the
+	// row names it so staff can tell which copy attached the file (WP-20).
+	a.CCID = actor.CCID
 	if err := st.CreateAttachment(ctx, a); err != nil {
 		return err
 	}
@@ -3687,12 +3685,12 @@ func (s *Service) addAttachment(ctx context.Context, st Store, ch *notification.
 //
 // The closure is safe to run again (the transaction runner retries a deadlock,
 // #541): it captures nothing it writes to; n and err are its own.
-func (s *Service) CreateGuestAttachment(ctx context.Context, a Attachment, actor Actor, max int) error {
+func (s *Service) CreateGuestAttachment(ctx context.Context, a Attachment, actor Actor, max, reopenWindowDays int) error {
 	return s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
 		// Takes the ticket's row lock (a guest is a requester), which is what
 		// serialises concurrent uploads: the second one's count below waits
 		// for the first to commit and sees its row.
-		locked, err := s.refuseRequesterOnClosed(ctx, st, a.TicketID, actor)
+		locked, err := s.refuseRequesterOnClosed(ctx, st, a.TicketID, actor, reopenWindowDays)
 		if err != nil {
 			return err
 		}
@@ -3707,12 +3705,17 @@ func (s *Service) CreateGuestAttachment(ctx context.Context, a Attachment, actor
 	})
 }
 
-// refuseRequesterOnClosed is closedRefusal for a write that is about to
-// happen: it takes the ticket's row lock and refuses a requester when the
-// locked row is Closed, returning the locked row for the caller to reuse. A
-// zero Ticket and nil for staff and admin, who are not locked out of a closed
-// ticket and so need no lock.
-func (s *Service) refuseRequesterOnClosed(ctx context.Context, st Store, ticketID uuid.UUID, actor Actor) (Ticket, error) {
+// refuseRequesterOnClosed is the lifecycle check for a requester-side write
+// that is about to happen. It takes the ticket's row lock and runs
+// lifecycleAllowsReply on the locked row, so a Closed ticket, and a Resolved
+// one past its reopen window, refuse the insert even when the check before it
+// passed (the race the reply, attachment and guest-attachment doors share).
+// It returns the locked row for the caller to reuse. Staff and administrators
+// take no lock and are not asked: a zero Ticket and nil. A copy is a requester
+// whatever its role. The lifecycle is asked of every requester-role actor: a
+// user who is not the reporter is refused upstream by Access, so nothing here
+// lets one through by skipping the check.
+func (s *Service) refuseRequesterOnClosed(ctx context.Context, st Store, ticketID uuid.UUID, actor Actor, reopenWindowDays int) (Ticket, error) {
 	if !actor.requesterRole() {
 		return Ticket{}, nil
 	}
@@ -3720,10 +3723,24 @@ func (s *Service) refuseRequesterOnClosed(ctx context.Context, st Store, ticketI
 	if err != nil {
 		return Ticket{}, err
 	}
-	if locked.StatusID == s.sys.closedID {
-		return Ticket{}, ErrClosed
+	if err := lifecycleAllowsReply(locked, s.lockedStatus(locked), reopenWindowDays); err != nil {
+		return Ticket{}, err
 	}
 	return locked, nil
+}
+
+// lockedStatus is the Status of a ticket's row for the lifecycle rule: the two
+// names it reads, from the ids the service fixed at start-up. The lock is held
+// while it is read, so it reads no table.
+func (s *Service) lockedStatus(t Ticket) Status {
+	st := Status{ID: t.StatusID}
+	switch t.StatusID {
+	case s.sys.closedID:
+		st.Name = StatusNameClosed
+	case s.sys.resolvedID:
+		st.Name = StatusNameResolved
+	}
+	return st
 }
 
 // AttachmentOn is the attachment attID on ticket ticketID. An attachment that

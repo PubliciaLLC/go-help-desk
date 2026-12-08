@@ -627,7 +627,7 @@ func (s *Server) handleGuestUploadAttachment(w http.ResponseWriter, r *http.Requ
 	// for, the second is not the guest's mistake but also not a reason to let a
 	// retry storm through.
 	rec := &refusalRecorder{ResponseWriter: w}
-	s.storeUploadedAttachment(rec, r, t.ID, ticket.Actor{Role: user.RoleUser}, s.guestAttachmentMaxBytes(ctx), maxFiles)
+	s.storeUploadedAttachment(rec, r, t.ID, ticket.Actor{Role: user.RoleUser}, s.guestAttachmentMaxBytes(ctx), maxFiles, reopenDays)
 	// Detached: the upload has already been answered, and a client that hung up
 	// must not leave the guest charged for a file that was never kept.
 	refundCtx := context.WithoutCancel(ctx)
