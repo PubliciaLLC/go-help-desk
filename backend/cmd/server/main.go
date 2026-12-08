@@ -180,6 +180,17 @@ func schedulerContext(ctx context.Context) (context.Context, context.CancelFunc)
 // past the reopen window flip to Closed on each tick.
 const autoCloseBatch = 500
 
+// secretsKey derives the at-rest key from SESSION_SECRET. It touches no
+// database, so run calls it before the migrations: a secret too short for the
+// key stops the start with the schema untouched.
+func secretsKey(cfg *config.Config) (*atrest.Key, error) {
+	key, err := atrest.DeriveKey(cfg.SessionSecret)
+	if err != nil {
+		return nil, fmt.Errorf("deriving secrets key: %w", err)
+	}
+	return key, nil
+}
+
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -188,6 +199,14 @@ func run() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
+	}
+
+	// ── Secrets key ───────────────────────────────────────────────────────────
+	// Before the database is touched: a SESSION_SECRET too short for the key
+	// stops the start with the schema as it was.
+	atKey, err := secretsKey(cfg)
+	if err != nil {
+		return err
 	}
 
 	// ── Logger ────────────────────────────────────────────────────────────────
@@ -247,10 +266,6 @@ func run() error {
 	// ── Secrets at rest ────────────────────────────────────────────────────────
 	// Before any store or listener: a SESSION_SECRET that does not open the
 	// stored secrets stops the start, and changes nothing (see atreststore).
-	atKey, err := atrest.DeriveKey(cfg.SessionSecret)
-	if err != nil {
-		return fmt.Errorf("deriving secrets key: %w", err)
-	}
 	atRep, err := atreststore.Open(ctx, sqlDB, atKey)
 	if err != nil {
 		return fmt.Errorf("checking secrets at rest: %w", err)
