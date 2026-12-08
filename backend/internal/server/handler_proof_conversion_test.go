@@ -142,6 +142,30 @@ func TestOIDC_UnverifiedNeverConverts(t *testing.T) {
 	require.True(t, copyAccount(t, oh.harness, row).Valid, "a verified address converts")
 }
 
+// TestOIDC_UnverifiedClaimForAKnownSubjectNeverConverts pins the other half of
+// the rule: the subject is already bound to the account (a verified sign-in
+// came first), so the sign-in is accepted, and the address the account holds
+// is the one the unverified claim carries. Only a verified address may convert,
+// so the copy stays a copy. Passing the claim's address in place of the
+// verified one would convert here, and no other test would notice.
+func TestOIDC_UnverifiedClaimForAKnownSubjectNeverConverts(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	const addr = "known-copy@test.local"
+	_, err := oh.userSvc.Create(ctx, user.CreateUserInput{Email: addr, DisplayName: "Known", Role: user.RoleUser, Password: "the-old-password"})
+	require.NoError(t, err)
+	oh.login(t, fakeOIDCClaims{Subject: "known-sub", Email: addr, EmailVerified: true, Name: "Known"})
+
+	_, row := emailOnlyCopy(t, oh.harness, addr)
+	oh.login(t, fakeOIDCClaims{Subject: "known-sub", Email: addr, EmailVerified: false, Name: "Known"})
+	require.False(t, copyAccount(t, oh.harness, row).Valid, "an unverified claim for a known subject never converts a copy")
+
+	// The control: the same subject, verified, converts the same copy.
+	oh.login(t, fakeOIDCClaims{Subject: "known-sub", Email: addr, EmailVerified: true, Name: "Known"})
+	require.True(t, copyAccount(t, oh.harness, row).Valid, "a verified address converts")
+}
+
 // samlSignIn runs the assertion through the ACS and then /complete, which is where
 // the sign-in is provisioned and its conversion runs. It returns /complete's answer.
 func samlSignIn(t *testing.T, h *harness, idp *fakeIdP) *http.Response {

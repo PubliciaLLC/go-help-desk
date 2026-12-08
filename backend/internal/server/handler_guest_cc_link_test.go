@@ -339,6 +339,33 @@ func TestGuestResend_CopyOnlyCCGetsItsLink(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode, "the link that was sent does not work")
 }
 
+// A copy's own resend is one per row per five minutes (the copy's budget,
+// guest-resend:<ticket>:<copy> in the limiter). Without it, anyone who knows a
+// tracking number and a copy's address could have that copy mailed a new link
+// per request, each one killing the link the copy holds. It spends nothing of
+// the guest's own budget on the ticket.
+func TestGuestResend_ACopysBudgetIsOnePerRowPerFiveMinutes(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	ccLinkOn(t, h, tk.ID, "copied@test.local")
+	ev := resendEvent(string(tk.TrackingNumber), "copied@test.local")
+
+	out, ok, err := h.srv.PrepareGuestLink(context.Background(), ev)
+	require.NoError(t, err)
+	require.True(t, ok, "the first resend of a copy's row is sent")
+	require.NotEmpty(t, out.GuestToken)
+
+	out, ok, err = h.srv.PrepareGuestLink(context.Background(), ev)
+	require.NoError(t, err)
+	require.False(t, ok, "a second resend of the same row inside five minutes is not sent")
+	require.Empty(t, out.GuestToken, "and no link was made, so the copy's link is not killed")
+
+	require.Empty(t, rateRows(t, h, "guest-resend:"+tk.ID.String()), "a copy's resend does not spend the guest's guest-resend:<ticket>")
+}
+
 // Copy recipients only sends nothing for a guest's own address: a guest ticket
 // gets no link in that position, whatever a resend asks for.
 func TestGuestResend_CopyOnlyNeverSendsAGuestTicketsLink(t *testing.T) {
