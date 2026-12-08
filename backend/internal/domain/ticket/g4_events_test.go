@@ -141,7 +141,7 @@ func TestCreateAttachment_AnnouncesAttachmentAdded(t *testing.T) {
 			tk := h.seedOpenTicket(owner)
 			att := ticket.Attachment{ID: uuid.New(), TicketID: tk.ID, Filename: "SECRET-NAME.pdf"}
 
-			require.NoError(t, h.svc.CreateAttachment(context.Background(), att, tc.actor))
+			require.NoError(t, h.svc.CreateAttachment(context.Background(), att, tc.actor, 7))
 
 			ev := only(t, h)
 			require.Equal(t, notification.EventTicketAttachmentAdded, ev.Type)
@@ -160,7 +160,7 @@ func TestCreateGuestAttachment_AnnouncesAttachmentAdded(t *testing.T) {
 	tk := h.seedOpenTicket(uuid.New())
 	att := ticket.Attachment{ID: uuid.New(), TicketID: tk.ID, UploadedByGuest: true}
 
-	require.NoError(t, h.svc.CreateGuestAttachment(context.Background(), att, ticket.Actor{Role: user.RoleUser}, 5))
+	require.NoError(t, h.svc.CreateGuestAttachment(context.Background(), att, ticket.Actor{Role: user.RoleUser}, 5, 7))
 
 	ev := only(t, h)
 	require.Equal(t, notification.EventTicketAttachmentAdded, ev.Type)
@@ -177,7 +177,7 @@ func TestCreateAttachment_RefusedOrFailedAnnouncesNothing(t *testing.T) {
 		tk := h.seedClosed()
 		owner := *tk.ReporterUserID
 		err := h.svc.CreateAttachment(context.Background(), ticket.Attachment{ID: uuid.New(), TicketID: tk.ID},
-			ticket.Actor{UserID: &owner, Role: user.RoleUser})
+			ticket.Actor{UserID: &owner, Role: user.RoleUser}, 7)
 		require.ErrorIs(t, err, ticket.ErrClosed)
 		require.Empty(t, h.dispatcher.events)
 	})
@@ -187,7 +187,7 @@ func TestCreateAttachment_RefusedOrFailedAnnouncesNothing(t *testing.T) {
 		staffID := uuid.New()
 		h.store.errCreateAttachment = errors.New("boom")
 		err := h.svc.CreateAttachment(context.Background(), ticket.Attachment{ID: uuid.New(), TicketID: tk.ID},
-			ticket.Actor{UserID: &staffID, Role: user.RoleStaff})
+			ticket.Actor{UserID: &staffID, Role: user.RoleStaff}, 7)
 		require.Error(t, err)
 		require.Empty(t, h.dispatcher.events)
 	})
@@ -195,7 +195,7 @@ func TestCreateAttachment_RefusedOrFailedAnnouncesNothing(t *testing.T) {
 		h := newHarness(t)
 		tk := h.seedOpenTicket(uuid.New())
 		err := h.svc.CreateGuestAttachment(context.Background(), ticket.Attachment{ID: uuid.New(), TicketID: tk.ID},
-			ticket.Actor{Role: user.RoleUser}, 0)
+			ticket.Actor{Role: user.RoleUser}, 0, 7)
 		require.ErrorIs(t, err, ticket.ErrGuestAttachmentLimit)
 		require.Empty(t, h.dispatcher.events)
 	})
