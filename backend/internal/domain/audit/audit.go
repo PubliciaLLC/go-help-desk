@@ -408,6 +408,9 @@ var shownKeys = map[string]bool{
 	"ccid": true, "ccuserid": true, "ccaddedby": true, "cccanreply": true,
 	"ccstaffgrant": true, "ccaccess": true, "ccuserrole": true, "ccoutsidescope": true,
 	"ccremovedby": true,
+	// cc_linked: whether a copy row merged into the account's existing row, and
+	// which proof converted it. Shown for every entity type, as above.
+	"merged": true, "cclinkedvia": true,
 }
 
 // Redact returns copies of before/after showing only allow-listed keys

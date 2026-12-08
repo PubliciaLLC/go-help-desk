@@ -9,6 +9,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // Atomic runs a set of writes against stores bound to a single transaction,
@@ -117,6 +118,16 @@ type Store interface {
 	// ClearCCOptOut removes an address's opt-out on a ticket, reporting whether
 	// one was there. A staff add does it.
 	ClearCCOptOut(ctx context.Context, ticketID uuid.UUID, email string) (bool, error)
+	// Conversion on proof (§2.3). CCAccount is a plain read of the account,
+	// deleted or not, and takes no lock: a proof must not queue behind the
+	// users row. EmailOnlyCCsForUpdate locks the copy rows for an address and
+	// nothing else. LinkCC reports false when the row is no longer email-only.
+	// RepointCCTokens moves a merged row's links to the surviving row, revoked.
+	CCAccount(ctx context.Context, userID uuid.UUID) (user.User, bool, error)
+	EmailOnlyCCsForUpdate(ctx context.Context, email string) ([]EmailOnlyCC, error)
+	LinkCC(ctx context.Context, ccID, userID uuid.UUID) (bool, error)
+	RevokeCCTokens(ctx context.Context, ccID uuid.UUID) error
+	RepointCCTokens(ctx context.Context, from, to uuid.UUID) error
 	// GuestLinkByToken resolves a token to its ticket and to the copy row it
 	// belongs to: the row is invalid for the guest's own link. A revoked or
 	// expired token is ErrGuestTokenNotFound.

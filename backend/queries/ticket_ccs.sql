@@ -78,3 +78,36 @@ WHERE c.ticket_id = $1
 -- not the account's, and a deleted or disabled account signs in no more. The
 -- visibility rule of the list still applies to each ticket.
 SELECT ticket_id FROM ticket_ccs WHERE user_id = $1::uuid ORDER BY ticket_id;
+
+-- name: EmailOnlyCCsForUpdate :many
+-- The email-only rows for one address, on every ticket, for the conversion
+-- (§2.3). Only the copy rows are locked (FOR UPDATE OF c). The ticket row is read
+-- for its requester and is not locked, so a proof never queues behind a ticket.
+SELECT c.id, c.ticket_id, t.reporter_user_id
+FROM ticket_ccs c
+JOIN tickets t ON t.id = c.ticket_id
+WHERE c.email = $1
+  AND c.user_id IS NULL
+ORDER BY c.created_at, c.id
+FOR UPDATE OF c;
+
+-- name: LinkTicketCC :execrows
+-- Converts an email-only row to an account. Returns 0 when the row is no longer
+-- email-only, so a second conversion of the same row changes nothing.
+UPDATE ticket_ccs SET user_id = $2 WHERE id = $1 AND user_id IS NULL;
+
+-- name: RevokeCCGuestTokens :exec
+-- A converted row's own links die: the account reads the ticket by its session.
+UPDATE guest_access_tokens
+SET revoked_at = now()
+WHERE cc_id = $1
+  AND revoked_at IS NULL;
+
+-- name: RepointCCGuestTokens :exec
+-- A merged row's links move to the surviving row for the same account on the
+-- same ticket, revoked, so the old link leads to the ticket through
+-- /me/cc-link and no longer opens it as a guest.
+UPDATE guest_access_tokens
+SET cc_id = $2,
+    revoked_at = COALESCE(revoked_at, now())
+WHERE cc_id = $1;

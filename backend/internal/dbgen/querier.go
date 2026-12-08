@@ -619,6 +619,10 @@ type Querier interface {
 	// the link failed at the end with "invalid or already used token" — which is
 	// exactly the dead end that check was added to prevent.
 	EmailIsTaken(ctx context.Context, email string) (bool, error)
+	// The email-only rows for one address, on every ticket, for the conversion
+	// (§2.3). Only the copy rows are locked (FOR UPDATE OF c). The ticket row is read
+	// for its requester and is not locked, so a proof never queues behind a ticket.
+	EmailOnlyCCsForUpdate(ctx context.Context, email string) ([]EmailOnlyCCsForUpdateRow, error)
 	// What the admin email warning reads (#456): email and signup-verification rows that are retrying after
 	// an error, or gave up in the last day, and the newest of their error texts.
 	// Delivered rows are deleted, so a healthy mailer leaves nothing to count, and
@@ -1005,6 +1009,9 @@ type Querier interface {
 	// TestSQL_DashboardQueriesShareTheListRule; the three filters are the list's,
 	// on the ticket's current values.
 	KPIPeriod(ctx context.Context, arg KPIPeriodParams) (KPIPeriodRow, error)
+	// Converts an email-only row to an account. Returns 0 when the row is no longer
+	// email-only, so a second conversion of the same row changes nothing.
+	LinkTicketCC(ctx context.Context, arg LinkTicketCCParams) (int64, error)
 	ListAPIKeysByUser(ctx context.Context, userID uuid.UUID) ([]ApiKey, error)
 	// key_id NULL lists every key; a value lists that one key. The owner comes
 	// from the same row set so the admin page can show whose each key is.
@@ -1588,6 +1595,10 @@ type Querier interface {
 	// indisvalid is false for the index a failed CREATE INDEX CONCURRENTLY leaves
 	// behind, which still exists under its name and must not count.
 	ReplySearchReady(ctx context.Context) (bool, error)
+	// A merged row's links move to the surviving row for the same account on the
+	// same ticket, revoked, so the old link leads to the ticket through
+	// /me/cc-link and no longer opens it as a guest.
+	RepointCCGuestTokens(ctx context.Context, arg RepointCCGuestTokensParams) error
 	// Tells "other browser" (handle live, binding wrong) from "not found".
 	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
 	// Clears a key's budget, after a successful sign-in.
@@ -1600,6 +1611,8 @@ type Querier interface {
 	// own CTE deletes them, but with the snapshot of a statement that starts after
 	// the account's row is held. See DisableUserUnlessLastAdmin. Returns how many.
 	RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIKeysOutsideScopesParams) (int64, error)
+	// A converted row's own links die: the account reads the ticket by its session.
+	RevokeCCGuestTokens(ctx context.Context, ccID uuid.NullUUID) error
 	// Replaces a row's event. The webhook dispatcher clears the content of a row
 	// whose delivery has finally failed, so it does not sit for the 30 days failed
 	// rows are kept (#448).

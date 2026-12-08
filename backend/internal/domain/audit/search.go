@@ -29,7 +29,7 @@ var searchSpellings = []string{
 	"type_id", "url_changed", "url_host", "visible_on_new", "visible_to_guests",
 	"field_def_id", "value_set",
 	"sessions_ended", "caller_restricted", "caller_ended", "scope", "count", "enrolment_required",
-	"cc_id", "cc_user_id", "cc_added_by", "cc_can_reply", "cc_staff_grant", "cc_access", "cc_user_role", "cc_outside_scope", "cc_removed_by",
+	"cc_id", "cc_user_id", "cc_added_by", "cc_can_reply", "cc_staff_grant", "cc_access", "cc_user_role", "cc_outside_scope", "cc_removed_by", "merged", "cc_linked_via",
 	"role", "cc_grants_widened", "cc_grants_narrowed",
 }
 

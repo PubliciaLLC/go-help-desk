@@ -78,6 +78,48 @@ func (q *Queries) DeleteTicketCCOptOut(ctx context.Context, arg DeleteTicketCCOp
 	return result.RowsAffected()
 }
 
+const emailOnlyCCsForUpdate = `-- name: EmailOnlyCCsForUpdate :many
+SELECT c.id, c.ticket_id, t.reporter_user_id
+FROM ticket_ccs c
+JOIN tickets t ON t.id = c.ticket_id
+WHERE c.email = $1
+  AND c.user_id IS NULL
+ORDER BY c.created_at, c.id
+FOR UPDATE OF c
+`
+
+type EmailOnlyCCsForUpdateRow struct {
+	ID             uuid.UUID     `json:"id"`
+	TicketID       uuid.UUID     `json:"ticket_id"`
+	ReporterUserID uuid.NullUUID `json:"reporter_user_id"`
+}
+
+// The email-only rows for one address, on every ticket, for the conversion
+// (§2.3). Only the copy rows are locked (FOR UPDATE OF c). The ticket row is read
+// for its requester and is not locked, so a proof never queues behind a ticket.
+func (q *Queries) EmailOnlyCCsForUpdate(ctx context.Context, email string) ([]EmailOnlyCCsForUpdateRow, error) {
+	rows, err := q.db.QueryContext(ctx, emailOnlyCCsForUpdate, email)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EmailOnlyCCsForUpdateRow
+	for rows.Next() {
+		var i EmailOnlyCCsForUpdateRow
+		if err := rows.Scan(&i.ID, &i.TicketID, &i.ReporterUserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getLinkedTicketCC = `-- name: GetLinkedTicketCC :one
 SELECT c.id, c.added_by, c.can_reply, c.staff_grant
 FROM ticket_ccs c
@@ -156,6 +198,25 @@ func (q *Queries) InsertTicketCC(ctx context.Context, arg InsertTicketCCParams) 
 	return result.RowsAffected()
 }
 
+const linkTicketCC = `-- name: LinkTicketCC :execrows
+UPDATE ticket_ccs SET user_id = $2 WHERE id = $1 AND user_id IS NULL
+`
+
+type LinkTicketCCParams struct {
+	ID     uuid.UUID     `json:"id"`
+	UserID uuid.NullUUID `json:"user_id"`
+}
+
+// Converts an email-only row to an account. Returns 0 when the row is no longer
+// email-only, so a second conversion of the same row changes nothing.
+func (q *Queries) LinkTicketCC(ctx context.Context, arg LinkTicketCCParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, linkTicketCC, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const listCopiedTicketIDs = `-- name: ListCopiedTicketIDs :many
 SELECT ticket_id FROM ticket_ccs WHERE user_id = $1::uuid ORDER BY ticket_id
 `
@@ -225,6 +286,39 @@ func (q *Queries) ListTicketCCs(ctx context.Context, ticketID uuid.UUID) ([]Tick
 		return nil, err
 	}
 	return items, nil
+}
+
+const repointCCGuestTokens = `-- name: RepointCCGuestTokens :exec
+UPDATE guest_access_tokens
+SET cc_id = $2,
+    revoked_at = COALESCE(revoked_at, now())
+WHERE cc_id = $1
+`
+
+type RepointCCGuestTokensParams struct {
+	CcID   uuid.NullUUID `json:"cc_id"`
+	CcID_2 uuid.NullUUID `json:"cc_id_2"`
+}
+
+// A merged row's links move to the surviving row for the same account on the
+// same ticket, revoked, so the old link leads to the ticket through
+// /me/cc-link and no longer opens it as a guest.
+func (q *Queries) RepointCCGuestTokens(ctx context.Context, arg RepointCCGuestTokensParams) error {
+	_, err := q.db.ExecContext(ctx, repointCCGuestTokens, arg.CcID, arg.CcID_2)
+	return err
+}
+
+const revokeCCGuestTokens = `-- name: RevokeCCGuestTokens :exec
+UPDATE guest_access_tokens
+SET revoked_at = now()
+WHERE cc_id = $1
+  AND revoked_at IS NULL
+`
+
+// A converted row's own links die: the account reads the ticket by its session.
+func (q *Queries) RevokeCCGuestTokens(ctx context.Context, ccID uuid.NullUUID) error {
+	_, err := q.db.ExecContext(ctx, revokeCCGuestTokens, ccID)
+	return err
 }
 
 const ticketCCOptedOut = `-- name: TicketCCOptedOut :one

@@ -13,6 +13,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // In-memory doubles for the four interfaces ticket.Service depends on.
@@ -1117,4 +1118,31 @@ func (f *fakeDispatcher) kinds() []notification.EventType {
 		out = append(out, e.AllKinds()...)
 	}
 	return out
+}
+
+// ── conversion of email-only copies on proof (cc_convert.go) ──────────────────
+//
+// The conversion is tested against the database in internal/database
+// (cc_convert_test.go), where the lock, the merge and the tokens are real. The
+// fake answers no account and refuses every write, so a domain test that
+// reaches conversion fails loudly rather than passing on a stub.
+
+var errConvertNotFaked = errors.New("conversion is tested against the database, not the fake store")
+
+func (f *fakeStore) CCAccount(context.Context, uuid.UUID) (user.User, bool, error) {
+	return user.User{}, false, nil
+}
+
+func (f *fakeStore) EmailOnlyCCsForUpdate(context.Context, string) ([]ticket.EmailOnlyCC, error) {
+	return nil, errConvertNotFaked
+}
+
+func (f *fakeStore) LinkCC(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, errConvertNotFaked
+}
+
+func (f *fakeStore) RevokeCCTokens(context.Context, uuid.UUID) error { return errConvertNotFaked }
+
+func (f *fakeStore) RepointCCTokens(context.Context, uuid.UUID, uuid.UUID) error {
+	return errConvertNotFaked
 }

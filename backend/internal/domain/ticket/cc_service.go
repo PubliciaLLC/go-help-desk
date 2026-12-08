@@ -126,6 +126,9 @@ type CCDeps struct {
 	// SenderAddress is the help desk's own sending address, which may not be a
 	// copy.
 	SenderAddress string
+	// AllowedDomains reads allowed_email_domains for the conversion of copies
+	// on proof (§2.3). Nil, or an empty list, means unrestricted.
+	AllowedDomains func(context.Context) []string
 }
 
 // SetCCDeps wires the copy writes. Called once at start-up, before the service
