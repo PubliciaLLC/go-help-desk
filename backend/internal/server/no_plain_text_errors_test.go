@@ -26,7 +26,7 @@ func TestNoPlainTextErrorWriters(t *testing.T) {
 	}{
 		"handler_logo.go":      {1, "the logo is an image; its 404 is http.NotFound by design"},
 		"handler_site_icon.go": {2, "the icon and manifest are files; their 404s are http.NotFound by design, pinned by handler_site_icon_test.go"},
-		"spa.go":               {2, "the SPA shell and static files are not /api/; their 404 is the file server's"},
+		"spa.go":               {3, "the SPA shell and static files are not /api/; their 404 is the file server's; a dotfile or restricted file name is a plain 404 by design (DESIGN.md, the SPA paragraph)"},
 	}
 	// The SAML plain-text answers (ACS 403, session, login 500) are written by
 	// the samlsp library, not by this code, so they need no entry here.

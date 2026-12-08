@@ -1942,6 +1942,10 @@ file is served as built. With no icon uploaded the icon link is exactly 1.2's
 new. Every value is HTML-escaped. If the settings cannot be read, the shell is
 served with the built-in block rather than failing. The shell is served with
 `Cache-Control: no-cache`.
+Only embedded files are served: the SPA handler reads nothing from outside the
+frontend build. A dotfile, a dot directory or a file of a restricted kind (`.env`,
+`.pem`, `.key`, `.sql`, `.db`, `.bak`, `.log`, source maps and the like) is a plain
+404, never the app shell.
 
 **Routes and caching.** The seven files are served by the public
 `GET /api/v1/branding/icons/{file}` (no session, no rate limit, as for the

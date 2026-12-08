@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/ui"
 )
 
 // themeInitPath is the same-origin script index.html loads to set the theme
@@ -82,6 +84,14 @@ func (s *SPAHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if restrictedRequest(r.URL.Path) {
+		// A dotfile, a dot directory or a file of a restricted kind is never
+		// served, and is not the app shell either: 404 before the fallback,
+		// whether or not the file exists in the FS.
+		http.NotFound(w, r)
+		return
+	}
+
 	// Check whether the file exists in the embedded FS.
 	path := strings.TrimPrefix(r.URL.Path, "/")
 	if path == "" {
@@ -123,6 +133,18 @@ func (s *SPAHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.root.ServeHTTP(w, r)
+}
+
+// restrictedRequest reports whether a request path names a dotfile or dot
+// directory (any element starting with '.', so "..", "/.env" and "/a/.git/config"
+// all count) or a file of a kind ui.RestrictedFile refuses.
+func restrictedRequest(p string) bool {
+	for _, el := range strings.Split(strings.TrimPrefix(p, "/"), "/") {
+		if strings.HasPrefix(el, ".") {
+			return true
+		}
+	}
+	return ui.RestrictedFile(p)
 }
 
 func (s *SPAHandler) serveShell(w http.ResponseWriter, r *http.Request) {
