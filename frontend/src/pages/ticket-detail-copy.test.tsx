@@ -3,10 +3,15 @@ import { screen } from '@testing-library/react'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
+import type { User } from '@/api/types'
 
 // WP-22: a person copied on a ticket (a user-role copy here) reads it through
 // the copy's tier. A read-only copy gets no reply composer and is told so; a
 // copy that may reply keeps it.
+//
+// G7 r1 (S1, S2): with copies off, a requester sees no Copied on card and no
+// error from a list they may not read; a staff member copied outside their
+// scope gets the requester's side of the page, with no staff controls.
 
 const TICKET_ID = 'tkt-1'
 
@@ -23,17 +28,25 @@ vi.mock('@tanstack/react-router', () => ({
 
 import { TicketDetailPage } from './TicketDetailPage'
 
+const BASE_USER: User = {
+  id: 'u-5', email: 'copy@example.com', display_name: 'Cora Copy', role: 'user', mfa_enabled: false,
+  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+}
+
 beforeEach(() => {
-  useAuthStore.setState({
-    user: {
-      id: 'u-5', email: 'copy@example.com', display_name: 'Cora Copy', role: 'user', mfa_enabled: false,
-      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
-    },
-  })
+  useAuthStore.setState({ user: BASE_USER })
 })
 afterEach(() => vi.restoreAllMocks())
 
-function serve(access: 'read' | 'reply') {
+interface ServeOpts {
+  access?: 'read' | 'reply'
+  // The copy list the server answers. Default: the viewer's own copy row.
+  ccs?: unknown[]
+  ccsOn?: boolean
+}
+
+function serve(opts: ServeOpts = {}) {
+  const ccs = opts.ccs ?? [{ id: 'c-self', email: 'copy@example.com', self: true, access: opts.access ?? 'reply' }]
   return vi.spyOn(api, 'get').mockImplementation(((url: string) => {
     if (url === `/tickets/${TICKET_ID}`) {
       return Promise.resolve({
@@ -45,9 +58,10 @@ function serve(access: 'read' | 'reply') {
       })
     }
     if (url === `/tickets/${TICKET_ID}/ccs`) {
-      return Promise.resolve({
-        data: { ccs: [{ id: 'c-self', email: 'copy@example.com', self: true, access }], total: 1 },
-      })
+      return Promise.resolve({ data: { ccs, total: ccs.length } })
+    }
+    if (url === '/site') {
+      return Promise.resolve({ data: { ticket_cc_enabled: opts.ccsOn ?? true } })
     }
     return Promise.resolve({ data: [] })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -56,7 +70,7 @@ function serve(access: 'read' | 'reply') {
 
 describe('the ticket page for a copy', () => {
   it('gives a read-only copy no reply composer, and says why', async () => {
-    serve('read')
+    serve({ access: 'read' })
     renderWithQuery(<TicketDetailPage />)
 
     expect(await screen.findByText('Copied ticket')).toBeTruthy()
@@ -65,9 +79,54 @@ describe('the ticket page for a copy', () => {
   })
 
   it('keeps the reply composer for a copy that may reply', async () => {
-    serve('reply')
+    serve({ access: 'reply' })
     renderWithQuery(<TicketDetailPage />)
 
     expect(await screen.findByRole('button', { name: 'Send reply' })).toBeTruthy()
+  })
+})
+
+describe('the ticket page with copy recipients switched off', () => {
+  it('shows a requester no Copied on card, no alert, and does not ask for the list', async () => {
+    const get = serve({ ccsOn: false })
+    renderWithQuery(<TicketDetailPage />)
+
+    expect(await screen.findByText('Copied ticket')).toBeTruthy()
+    expect(screen.queryByText('Copied on')).toBeNull()
+    expect(screen.queryByText('Could not load who is copied.')).toBeNull()
+    expect(screen.queryByRole('textbox', { name: /add an email/i })).toBeNull()
+    expect(get).not.toHaveBeenCalledWith(`/tickets/${TICKET_ID}/ccs`)
+  })
+
+  it('still shows staff the list to clear, with no add form', async () => {
+    useAuthStore.setState({ user: { ...BASE_USER, role: 'staff' } })
+    serve({ ccsOn: false, ccs: [{ id: 'c-1', email: 'old@example.com', added_by: 'staff', access: 'reply' }] })
+    renderWithQuery(<TicketDetailPage />)
+
+    expect(await screen.findByText('old@example.com')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Remove old@example.com' })).toBeTruthy()
+    expect(screen.queryByText('Add an email address')).toBeNull()
+  })
+})
+
+describe('a staff member copied outside their scope', () => {
+  beforeEach(() => {
+    useAuthStore.setState({ user: { ...BASE_USER, id: 'u-9', email: 'staff@example.com', display_name: 'Sam Staff', role: 'staff' } })
+  })
+
+  it('gets the copy\'s page, with no staff controls', async () => {
+    serve({
+      access: 'reply',
+      ccs: [{ id: 'c-self', email: 'staff@example.com', self: true, access: 'reply' }],
+    })
+    renderWithQuery(<TicketDetailPage />)
+
+    expect(await screen.findByText('You were copied on this ticket')).toBeTruthy()
+    expect(screen.queryByRole('combobox', { name: 'Ticket status' })).toBeNull()
+    expect(screen.queryByText('Assignee')).toBeNull()
+    expect(screen.queryByText('Add work log entry')).toBeNull()
+    expect(screen.queryByText('Insert canned response')).toBeNull()
+    expect(screen.queryByText('Followers')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Send reply' })).toBeTruthy()
   })
 })

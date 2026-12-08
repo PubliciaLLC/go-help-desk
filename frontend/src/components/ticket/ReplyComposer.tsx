@@ -88,6 +88,8 @@ function CannedResponsePicker({ responses, onSelect, onClose, containerRef }: Ca
 export interface ReplyComposerProps {
   ticketId: string
   isStaffOrAdmin: boolean
+  // The copy recipients on the ticket, for the note a public reply carries (G7 r1 S3).
+  copyCount?: number
 }
 
 /**
@@ -102,7 +104,7 @@ export interface ReplyComposerProps {
  * than alongside it: attachments belong to the ticket, and uploading them for
  * a reply that then fails to save would leave orphans.
  */
-export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) {
+export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0 }: ReplyComposerProps) {
   const qc = useQueryClient()
   const { user } = useAuthStore()
 
@@ -250,6 +252,13 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) 
               </label>
             )}
           </div>
+        )}
+
+        {/* A public reply that mails goes to every copy too (G7 r1 S3). */}
+        {isStaffOrAdmin && !internal && notify && copyCount > 0 && (
+          <p className="text-sm text-fg-soft">
+            {copyCount === 1 ? '1 person is' : `${copyCount} people are`} copied on this ticket and will be emailed this reply.
+          </p>
         )}
 
         {/* The reply API has no role gate on uploads (any authenticated

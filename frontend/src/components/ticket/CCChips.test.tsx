@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import axe from 'axe-core'
 import { renderWithQuery } from '@/test/render'
 import { CCChips } from './CCChips'
 
@@ -48,5 +49,20 @@ describe('CCChips', () => {
 
     await user.click(screen.getByRole('button', { name: 'Remove a@example.com' }))
     expect(onChange).toHaveBeenLastCalledWith([])
+  })
+
+  // G7 r1 (S4.3): the chips have an axe check, as WP-23 names.
+  it('has no axe violations with a marked chip', async () => {
+    const { container } = renderWithQuery(
+      <CCChips
+        value={['a@example.com', 'b@example.com']}
+        onChange={vi.fn()}
+        errorIndex={1}
+        errorMessage="That address cannot be copied on this ticket."
+      />,
+    )
+
+    const result = await axe.run(container)
+    expect(result.violations).toEqual([])
   })
 })

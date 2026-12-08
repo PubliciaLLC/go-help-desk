@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { addTicketCCs, listTicketCCs, removeTicketCC } from '@/api/tickets'
 import { extractError } from '@/api/client'
@@ -31,12 +31,18 @@ const STATE_LABEL: Record<string, string> = {
   disabled: 'Disabled account',
 }
 
-export function CopiedOnCard({ ticketId, view }: { ticketId: string; view: CopiedOnView }) {
+// canAdd is false while copy recipients are switched off: the list still shows
+// (staff may clear it) but the add form does not, because the server would refuse it.
+export function CopiedOnCard({ ticketId, view, canAdd = true }: { ticketId: string; view: CopiedOnView; canAdd?: boolean }) {
   const qc = useQueryClient()
   const key = ['ccs', ticketId]
   const [email, setEmail] = useState('')
   const [canReply, setCanReply] = useState(false)
   const [error, setError] = useState('')
+  // What a successful add or remove said, for the live region. Read by screen
+  // readers without moving focus.
+  const [notice, setNotice] = useState('')
+  const errorId = useId()
 
   const { data: rows = [], isLoading, isError } = useQuery({
     queryKey: key,
@@ -53,18 +59,26 @@ export function CopiedOnCard({ ticketId, view }: { ticketId: string; view: Copie
     // Only staff choose the box: a requester's add sends no can_reply at all.
     mutationFn: (address: string) =>
       addTicketCCs(ticketId, [address], view === 'staff' ? canReply : undefined),
-    onMutate: () => setError(''),
-    onSuccess: () => {
+    onMutate: () => {
+      setError('')
+      setNotice('')
+    },
+    onSuccess: (_data, address) => {
       setEmail('')
       setCanReply(false)
+      setNotice(`Added ${address}`)
     },
     onError: (err) => setError(extractError(err)),
     onSettled: refresh,
   })
 
   const remove = useMutation({
-    mutationFn: (ccId: string) => removeTicketCC(ticketId, ccId),
-    onMutate: () => setError(''),
+    mutationFn: (row: { id: string; email: string }) => removeTicketCC(ticketId, row.id),
+    onMutate: () => {
+      setError('')
+      setNotice('')
+    },
+    onSuccess: (_data, row) => setNotice(`Removed ${row.email}`),
     onError: (err) => setError(extractError(err)),
     onSettled: refresh,
   })
@@ -93,12 +107,13 @@ export function CopiedOnCard({ ticketId, view }: { ticketId: string; view: Copie
               variant="outline"
               size="sm"
               disabled={remove.isPending}
-              onClick={() => remove.mutate(self.id)}
+              onClick={() => remove.mutate({ id: self.id, email: self.email })}
             >
               Remove me
             </Button>
           )}
-          {error && <p role="alert" className="text-danger">{error}</p>}
+          <p role="status" className="sr-only">{notice}</p>
+          {error && <p id={errorId} role="alert" className="text-danger-fg">{error}</p>}
         </CardContent>
       </Card>
     )
@@ -113,7 +128,7 @@ export function CopiedOnCard({ ticketId, view }: { ticketId: string; view: Copie
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {isLoading && <p className="text-fg-soft">Loading…</p>}
-        {isError && <p role="alert" className="text-danger">Could not load who is copied.</p>}
+        {isError && <p role="alert" className="text-danger-fg">Could not load who is copied.</p>}
         {!isLoading && !isError && rows.length === 0 && (
           <p className="text-fg-soft">No one is copied on this ticket.</p>
         )}
@@ -125,28 +140,34 @@ export function CopiedOnCard({ ticketId, view }: { ticketId: string; view: Copie
                 row={r}
                 view={view}
                 pending={remove.isPending}
-                onRemove={() => remove.mutate(r.id)}
+                onRemove={() => remove.mutate({ id: r.id, email: r.email })}
               />
             ))}
           </ul>
         )}
 
-        <form onSubmit={submit} className="space-y-2">
-          <label className="block">
-            <span className="mb-1 block text-xs text-fg-soft">Add an email address</span>
-            <Input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="off"
-            />
-          </label>
-          {view === 'staff' && <CanReplyBox checked={canReply} onChange={setCanReply} />}
-          <Button type="submit" size="sm" disabled={add.isPending || email.trim() === ''}>
-            Add
-          </Button>
-          {error && <p role="alert" className="text-danger">{error}</p>}
-        </form>
+        <p role="status" className="sr-only">{notice}</p>
+
+        {canAdd && (
+          <form onSubmit={submit} className="space-y-2">
+            <label className="block">
+              <span className="mb-1 block text-xs text-fg-soft">Add an email address</span>
+              <Input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="off"
+                aria-describedby={error ? errorId : undefined}
+              />
+            </label>
+            {view === 'staff' && <CanReplyBox checked={canReply} onChange={setCanReply} />}
+            <Button type="submit" size="sm" disabled={add.isPending || email.trim() === ''}>
+              Add
+            </Button>
+            {error && <p id={errorId} role="alert" className="text-danger-fg">{error}</p>}
+          </form>
+        )}
+        {!canAdd && error && <p id={errorId} role="alert" className="text-danger-fg">{error}</p>}
       </CardContent>
     </Card>
   )
@@ -170,12 +191,12 @@ function CopyRow({
         <span className="font-medium text-fg wrap-anywhere">{row.email}</span>
         {state && <span className="text-xs text-fg-soft">{state}</span>}
         {view === 'staff' && (
-          <Button variant="ghost" size="sm" disabled={pending} onClick={onRemove}>
+          <Button variant="ghost" size="sm" disabled={pending} onClick={onRemove} aria-label={`Remove ${row.email}`}>
             Remove
           </Button>
         )}
         {view === 'requester' && row.removable && (
-          <Button variant="ghost" size="sm" disabled={pending} onClick={onRemove}>
+          <Button variant="ghost" size="sm" disabled={pending} onClick={onRemove} aria-label={`Remove ${row.email}`}>
             Remove
           </Button>
         )}

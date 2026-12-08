@@ -23,7 +23,7 @@ import { CopiedOnCard, type CopiedOnView } from '@/components/ticket/CopiedOnCar
 import { CustomFieldsPanel } from '@/components/ticket/CustomFieldsPanel'
 import { ReplyComposer } from '@/components/ticket/ReplyComposer'
 import { AttachmentList, QuarantineBanner } from '@/components/ticket/AttachmentList'
-import { listAssignableStaff, listStatuses, type AssignableStaff } from '@/api/admin'
+import { getSiteConfig, listAssignableStaff, listStatuses, type AssignableStaff } from '@/api/admin'
 import { listTicketCCs } from '@/api/tickets'
 import { apiRefusal, extractError } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
@@ -248,6 +248,33 @@ export function TicketDetailPage() {
     refetchInterval: (query) => (query.state.data?.sla != null ? 60_000 : false),
   })
 
+  // Copy recipients (G7 r1 S1, S2). Whether they are on comes from /site, the
+  // same read the other pages make. While they are off a requester is not
+  // asked for the list (the server refuses it with a 403), so the card and its
+  // alert stay away; staff still read it to clear it.
+  const { data: site } = useQuery({ queryKey: ['site-config'], queryFn: getSiteConfig, retry: false })
+  const ccsOn = site?.ticket_cc_enabled === true
+  const roleStaff = user?.role === 'staff' || user?.role === 'admin'
+
+  // WP-22: the viewer's own copy row, when they are copied on this ticket. The
+  // server answers a copy with its own row only, marked self, and a staff member
+  // in the copy persona gets the same. Its tier decides the page: a read-only copy
+  // gets no reply composer. The list is shared with the Copied on card.
+  const { data: copyRows = [] } = useQuery({
+    queryKey: ['ccs', id],
+    queryFn: () => listTicketCCs(id),
+    enabled: !!ticket && (ccsOn || roleStaff),
+  })
+  const selfCopy = copyRows.find((r) => r.self)
+  const readOnlyCopy = selfCopy?.access === 'read'
+
+  // G7 r1 (S2): a staff member copied outside their scope is the copy persona on
+  // that ticket (design §2.7): the requester's side, with no staff controls. The
+  // server answers them with a self row, so the self row decides it here.
+  const isStaffOrAdmin = roleStaff && !selfCopy
+  const isAdmin = user?.role === 'admin' && !selfCopy
+  const copiedView: CopiedOnView = selfCopy ? 'copy' : isStaffOrAdmin ? 'staff' : 'requester'
+
   const { data: replies = [] } = useQuery({
     queryKey: ['replies', id],
     queryFn: () => listReplies(id),
@@ -259,7 +286,7 @@ export function TicketDetailPage() {
     queryFn: () => listStatusHistory(id),
     // History is for staff (Erik, 2026-10-15): the API refuses a requester, and
     // the thread shows them the conversation only.
-    enabled: !!ticket && (user?.role === 'staff' || user?.role === 'admin'),
+    enabled: !!ticket && isStaffOrAdmin,
   })
 
   type TimelineItem =
@@ -276,20 +303,6 @@ export function TicketDetailPage() {
     queryFn: listStatuses,
   })
 
-  const isStaffOrAdmin = user?.role === 'staff' || user?.role === 'admin'
-  const isAdmin = user?.role === 'admin'
-
-  // WP-22: the viewer's own copy row, when they are copied on this ticket. The
-  // server answers a copy with its own row only, marked self, and a staff member
-  // in the copy persona gets the same. Its tier decides the page: a read-only copy
-  // gets no reply composer. The list is shared with the Copied on card.
-  const { data: copyRows = [] } = useQuery({
-    queryKey: ['ccs', id],
-    queryFn: () => listTicketCCs(id),
-  })
-  const selfCopy = copyRows.find((r) => r.self)
-  const readOnlyCopy = selfCopy?.access === 'read'
-  const copiedView: CopiedOnView = selfCopy ? 'copy' : isStaffOrAdmin ? 'staff' : 'requester'
 
   // The staff-readable list, not /admin/users.
   //
@@ -671,7 +684,7 @@ export function TicketDetailPage() {
                 {isClosed && (
                   <p className="text-sm text-fg-faint">Replying does not reopen this ticket.</p>
                 )}
-                <ReplyComposer ticketId={id} isStaffOrAdmin={isStaffOrAdmin} />
+                <ReplyComposer ticketId={id} isStaffOrAdmin={isStaffOrAdmin} copyCount={copyRows.length} />
               </>
             )}
           </div>
@@ -760,7 +773,9 @@ export function TicketDetailPage() {
 
             {isStaffOrAdmin && <LinkedTicketsPanel ticketId={id} />}
 
-            <CopiedOnCard ticketId={id} view={copiedView} />
+            {(ccsOn || isStaffOrAdmin || selfCopy) && (
+              <CopiedOnCard ticketId={id} view={copiedView} canAdd={ccsOn} />
+            )}
 
             {/* Staff always see who follows (#441); the API refuses a requester. */}
             {isStaffOrAdmin && <FollowersPanel ticketId={id} />}

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import axe from 'axe-core'
 import { renderWithQuery } from '@/test/render'
 import { CC_LINK_KEY } from '@/lib/ccLink'
 import type { User } from '@/api/types'
@@ -119,7 +120,21 @@ describe('GuestCC', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Remove me' })).toBeTruthy())
     expect(screen.queryByRole('textbox', { name: 'Add a reply' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Send reply' })).toBeNull()
+    // G7 r1 (M5): the attach control is absent, not merely refused by the server.
+    expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull()
     expect(document.body.textContent).toMatch(/can read/i)
+  })
+
+  // G7 r1 (S4.3): the copy notice has an axe check, as WP-24 names.
+  it('notice: the copy notice has no axe violations', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.listGuestCCs.mockResolvedValue({ ccs: [{ id: 'cc-1', email: 'me@example.com', self: true, access: 'reply' }], total: 1 })
+    renderWithQuery(<GuestTicketViewPage />)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove me' })).toBeTruthy())
+    const notice = document.getElementById('copy-notice')?.closest('section') as HTMLElement
+    const result = await axe.run(notice)
+    expect(result.violations).toEqual([])
   })
 
   it('notice: the guest\'s own link, which is not a copy, shows no notice', async () => {

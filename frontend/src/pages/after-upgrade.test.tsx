@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import axe from 'axe-core'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 
@@ -375,6 +376,18 @@ describe('AfterUpgrade.ccStepThenUploads', () => {
     await toCopyStep(user)
     await user.click(button('Next'))
     expect(await screen.findByRole('heading', { level: 2, name: 'Guest file uploads' })).toBeTruthy()
+  })
+
+  // G7 r1 (S4.3): the wizard's copy step has an axe check.
+  it('the copy step has no axe violations', async () => {
+    serve(UPGRADED)
+    const user = userEvent.setup()
+    const { container } = renderWithQuery(<AfterUpgradePage />)
+    await screen.findByRole('heading', { level: 2 })
+    await toCopyStep(user)
+
+    const result = await axe.run(container)
+    expect(result.violations).toEqual([])
   })
 
   it('Skip on the copy step leaves both keys and the uploads step as they were', async () => {

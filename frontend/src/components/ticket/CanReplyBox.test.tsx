@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
+import axe from 'axe-core'
 import { CopiedOnCard } from './CopiedOnCard'
 
 // WP-22: the "Can reply" box on the staff add form. Unticked by default, with
@@ -52,5 +53,17 @@ describe('the Can reply box', () => {
         can_reply: true,
       }),
     )
+  })
+})
+
+// G7 r1 (S4.3): the box has an axe check, as WP-22 names.
+describe('the Can reply box, accessibility', () => {
+  it('has no axe violations', async () => {
+    serve()
+    const { container } = renderWithQuery(<CopiedOnCard ticketId={TICKET_ID} view="staff" />)
+
+    await screen.findByRole('checkbox', { name: 'Can reply' })
+    const result = await axe.run(container)
+    expect(result.violations).toEqual([])
   })
 })
