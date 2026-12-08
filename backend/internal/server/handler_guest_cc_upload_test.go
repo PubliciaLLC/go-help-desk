@@ -113,9 +113,11 @@ func TestGuestUpload_ACCLinkSpendsTheGuestsHour(t *testing.T) {
 	atts, err := h.ticketSvc.ListAttachments(context.Background(), tk.ID)
 	require.NoError(t, err)
 	require.Len(t, atts, 2)
+	n, err := h.ticketStore.CountGuestAttachments(context.Background(), tk.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, n, "a copy's file counts in the guest cap, as the guest's does")
 	var copied int
 	for _, a := range atts {
-		require.True(t, a.UploadedByGuest, "a copy's file counts in the guest cap")
 		if a.CCID != nil {
 			copied++
 		}
