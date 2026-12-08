@@ -83,6 +83,21 @@ func TestCCMail_Dedupe(t *testing.T) {
 
 	_, ok = ticket.DecideCopyMail(copyRow(false, "requester", true, false), nil, true, requester)
 	require.True(t, ok, "a different address is mailed")
+
+	// Staff mail wins (S3): a copy at the address of a staff member the change
+	// mails is not mailed, whether the copy is email-only or a linked account.
+	const staffAddr = "staff@example.test"
+	staffCopy := copyRow(false, "requester", true, false)
+	staffCopy.Email = staffAddr
+	_, ok = ticket.DecideCopyMail(staffCopy, nil, true, requester, "STAFF@example.test")
+	require.False(t, ok, "a copy at a staff member's address is not mailed twice")
+
+	staffAcct := &user.User{ID: uuid.New(), Email: staffAddr, Role: user.RoleUser}
+	_, ok = ticket.DecideCopyMail(copyRow(true, "requester", true, false), staffAcct, true, requester, staffAddr)
+	require.False(t, ok, "a linked copy whose account the change mails to staff is not mailed twice")
+
+	_, ok = ticket.DecideCopyMail(copyRow(false, "requester", true, false), nil, true, requester, staffAddr)
+	require.True(t, ok, "a copy at another address is still mailed")
 }
 
 func TestCCMail_ReadOnlyNotice(t *testing.T) {

@@ -645,3 +645,71 @@ func TestEncodeEvent_CCRowsHoldNoToken(t *testing.T) {
 	_, err = encodeEvent(raw)
 	require.ErrorIs(t, err, notification.ErrRawGuestToken)
 }
+
+// A change's guest link is the requester's, and it stays on the requester's mail
+// only: no copy row is made with one, whatever the change carries (S2).
+func TestSplit_CCRowsNeverCarryAGuestLink(t *testing.T) {
+	ev := notification.Event{
+		Type: notification.EventTicketReplied, TicketID: uuid.New(), OccurredAt: time.Now(),
+		TrackingNumber: "GHD-2026-000012", Recipient: "guest@example.com", GuestLink: true,
+		Kinds:             []notification.EventType{notification.EventTicketReplied},
+		Payload:           map[string]any{"reply_id": uuid.New().String()},
+		CCMail:            []uuid.UUID{uuid.New()},
+		CCAdded:           []uuid.UUID{uuid.New()},
+		CCNotifyRequester: true,
+	}
+	outbox := newFakeOutbox()
+	split := NewChangeSplitter(&recorder{}, outbox, nil, newFakeStaffUsers(), fakeStaffGroups{}, fakeStaffFollowers{}, noOverrides, quietLog())
+	ctx := context.WithValue(context.Background(), rowKey{}, uuid.New())
+	require.NoError(t, split.Dispatch(ctx, ev))
+
+	copies := 0
+	for _, row := range outbox.rows {
+		got, err := notification.DecodeEvent(row.event)
+		require.NoError(t, err)
+		if len(got.CCMail) == 0 && len(got.CCAdded) == 0 && !got.CCNotifyRequester {
+			require.True(t, got.GuestLink, "the requester's own mail keeps its link")
+			continue
+		}
+		if got.CCNotifyRequester {
+			require.False(t, got.GuestLink, "the notice mints no link")
+			require.Empty(t, got.GuestToken)
+			continue
+		}
+		copies++
+		require.False(t, got.GuestLink, "a copy's row carries a guest link")
+		require.Empty(t, got.GuestToken, "a copy's row carries a token")
+	}
+	require.Equal(t, 2, copies, "the copy and the added copy; the notice is the requester's")
+}
+
+// A copy's row names the staff the change mails, so the send step can see that a
+// copy who is one of them is not mailed twice (S3). The row gains nothing else.
+func TestSplit_CCRowsNameTheStaffMailed(t *testing.T) {
+	assignee, follower := staffUser("assignee"), staffUser("follower")
+	copyID := uuid.New()
+	ev := changeRow("guest@example.com", &assignee.ID, nil, nil)
+	ev.CCMail = []uuid.UUID{copyID}
+	outbox := newFakeOutbox()
+	split := NewChangeSplitter(&recorder{}, outbox, nil, newFakeStaffUsers(assignee, follower), fakeStaffGroups{},
+		fakeStaffFollowers{ev.TicketID: {follower.ID}}, noOverrides, quietLog())
+	ctx := context.WithValue(context.Background(), rowKey{}, uuid.New())
+	require.NoError(t, split.Dispatch(ctx, ev))
+
+	var staffIDs []uuid.UUID
+	var copyRow *notification.Event
+	for _, row := range outbox.rows {
+		got, err := notification.DecodeEvent(row.event)
+		require.NoError(t, err)
+		switch {
+		case got.StaffUserID != nil:
+			staffIDs = append(staffIDs, *got.StaffUserID)
+		case len(got.CCMail) > 0:
+			copyRow = &got
+		}
+	}
+	require.NotEmpty(t, staffIDs, "the change mails staff")
+	require.NotNil(t, copyRow)
+	require.ElementsMatch(t, staffIDs, copyRow.CCStaff, "the copy's row names the staff the change mails")
+	require.Equal(t, []uuid.UUID{copyID}, copyRow.CCMail)
+}

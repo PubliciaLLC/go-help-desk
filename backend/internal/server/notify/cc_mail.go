@@ -34,6 +34,15 @@ func NewCCMailDispatcher(next notification.Dispatcher, prepare CCMailPrep) *CCMa
 	return &CCMailDispatcher{next: next, prepare: prepare, log: slog.Default()}
 }
 
+// NewEmailChannel is the send side of the email channel, in the order the worker
+// runs it: a staff row gets its address at send (#441), a guest's link is minted
+// (#164), a copy's mail is prepared (#696), and what is left is sent. The server
+// wires the channel through here, so a test can drive the same chain.
+func NewEmailChannel(send notification.Dispatcher, users StaffUsers, access StaffAccess,
+	guest func(context.Context, notification.Event) (notification.Event, bool, error), cc CCMailPrep) notification.Dispatcher {
+	return NewStaffMailDispatcher(NewGuestLinkDispatcher(NewCCMailDispatcher(send, cc), guest), users, access)
+}
+
 // isCopyMail reports whether ev is a copy's own mail: a row the splitter made
 // for one copy, either a copy of the change or "you were copied". The
 // requester's notice is not one (it names the requester's address).
@@ -48,6 +57,9 @@ func (d *CCMailDispatcher) Dispatch(ctx context.Context, ev notification.Event) 
 	if !isCopyMail(ev) {
 		return d.next.Dispatch(ctx, ev)
 	}
+	// A copy's mail carries no link but its own. Whatever the requester's link
+	// fields hold are cleared here, and prepare makes the copy's own (S2).
+	ev.GuestLink, ev.GuestToken = false, ""
 	sent, ok, err := d.prepare(ctx, ev)
 	if err != nil {
 		return err // retried by the worker

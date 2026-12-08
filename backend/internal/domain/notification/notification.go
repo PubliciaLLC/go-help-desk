@@ -169,6 +169,9 @@ type Event struct {
 	CCAdded           []uuid.UUID `json:"-"`
 	CCNotifyRequester bool        `json:"-"`
 	CCWriter          uuid.UUID   `json:"-"`
+	// CCStaff are the staff accounts the change mails, set on a copy's row by the
+	// splitter, so a copy who is one of them is not mailed twice (S3).
+	CCStaff []uuid.UUID `json:"-"`
 	// CCReadOnly is set on a copy's mail at send time, never stored: the copy
 	// reads the ticket and cannot reply, so its mail ends with the notice.
 	CCReadOnly bool `json:"-"`

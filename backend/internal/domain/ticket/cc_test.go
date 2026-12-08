@@ -1,7 +1,6 @@
 package ticket_test
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -311,94 +310,6 @@ func TestCCMayRemove_Table(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ticket.CCMayRemove(tc.by, tc.row, tc.self); got != tc.want {
 				t.Fatalf("CCMayRemove = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestCCMailSet_Table(t *testing.T) {
-	const (
-		staffA = "agent@help.example"
-		reqA   = "pat@customer.example"
-		copyA  = "boss@customer.example"
-		copyB  = "cc2@customer.example"
-	)
-	public := ticket.MailChange{NotifyCustomer: true}
-	all := []ticket.MailTarget{
-		{Address: copyA, To: ticket.MailCopy},
-		{Address: reqA, To: ticket.MailRequester},
-		{Address: staffA, To: ticket.MailStaff},
-		{Address: copyB, To: ticket.MailCopy},
-	}
-	cases := []struct {
-		name    string
-		change  ticket.MailChange
-		targets []ticket.MailTarget
-		want    []ticket.MailTarget
-	}{
-		{
-			name:    "public reply mails everyone, staff first",
-			change:  public,
-			targets: all,
-			want: []ticket.MailTarget{
-				{Address: staffA, To: ticket.MailStaff},
-				{Address: reqA, To: ticket.MailRequester},
-				{Address: copyA, To: ticket.MailCopy},
-				{Address: copyB, To: ticket.MailCopy},
-			},
-		},
-		{
-			name:    "an address on two lists is mailed once, as the higher one",
-			change:  public,
-			targets: []ticket.MailTarget{{Address: copyA, To: ticket.MailCopy}, {Address: strings.ToUpper(copyA), To: ticket.MailStaff}},
-			want:    []ticket.MailTarget{{Address: strings.ToUpper(copyA), To: ticket.MailStaff}},
-		},
-		{
-			name:    "staff beats the requester, the requester beats a copy",
-			change:  public,
-			targets: []ticket.MailTarget{{Address: copyA, To: ticket.MailCopy}, {Address: copyA, To: ticket.MailRequester}},
-			want:    []ticket.MailTarget{{Address: copyA, To: ticket.MailRequester}},
-		},
-		{
-			name:    "the writer is not mailed",
-			change:  ticket.MailChange{NotifyCustomer: true, WriterAddress: copyA},
-			targets: all,
-			want: []ticket.MailTarget{
-				{Address: staffA, To: ticket.MailStaff},
-				{Address: reqA, To: ticket.MailRequester},
-				{Address: copyB, To: ticket.MailCopy},
-			},
-		},
-		{
-			name:    "an internal note mails no copy",
-			change:  ticket.MailChange{Internal: true, NotifyCustomer: true},
-			targets: all,
-			want: []ticket.MailTarget{
-				{Address: staffA, To: ticket.MailStaff},
-				{Address: reqA, To: ticket.MailRequester},
-			},
-		},
-		{
-			name:    "a reply with notify_customer off mails no copy (S17)",
-			change:  ticket.MailChange{NotifyCustomer: false},
-			targets: all,
-			want: []ticket.MailTarget{
-				{Address: staffA, To: ticket.MailStaff},
-				{Address: reqA, To: ticket.MailRequester},
-			},
-		},
-		{
-			name:    "nothing to mail gives nothing",
-			change:  public,
-			targets: nil,
-			want:    nil,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := ticket.CCMailSet(tc.change, tc.targets)
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("CCMailSet = %+v, want %+v", got, tc.want)
 			}
 		})
 	}

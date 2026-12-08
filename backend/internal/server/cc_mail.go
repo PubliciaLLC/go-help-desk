@@ -56,14 +56,28 @@ func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (noti
 			acct = &a
 		}
 	}
+	// The addresses already mailed about this change: the requester's, and each
+	// staff member's the change mails (staff mail wins, design §3.4). A staff
+	// account is read now, as its address is what its mail goes to.
 	requester, err := s.requesterAddress(ctx, t)
 	if err != nil {
 		return ev, false, err
 	}
+	taken := []string{requester}
+	for _, id := range ev.CCStaff {
+		a, err := s.users.GetByID(ctx, id)
+		switch {
+		case errors.Is(err, user.ErrNotFound):
+			continue
+		case err != nil:
+			return ev, false, fmt.Errorf("reading staff address for copy mail: %w", err)
+		}
+		taken = append(taken, a.Email)
+	}
 	// An email-only copy follows the position as its link does; a linked copy
 	// is not paused by it.
 	emailOnlyOK := ccLinkMayReach(true, s.adminSvc.GuestPosition(ctx), guestTicket(t))
-	m, mail := ticket.DecideCopyMail(rec, acct, emailOnlyOK, requester)
+	m, mail := ticket.DecideCopyMail(rec, acct, emailOnlyOK, taken...)
 	if !mail {
 		return ev, false, nil
 	}

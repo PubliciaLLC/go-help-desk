@@ -938,6 +938,8 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		ccActor.Role = user.RoleStaff
 	}
 	ccDays := &copyDays{s: s}
+	// The copies this create wrote, announced on the ticket.created event (B1).
+	var ccAdded []uuid.UUID
 
 	// The ticket, its opening status-history row and its audit entry commit
 	// together or not at all.
@@ -946,6 +948,7 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		if err := ccDays.refund(ctx); err != nil {
 			return err
 		}
+		ccAdded = nil
 		// A requester's follow-up is decided again on the locked original: it
 		// is still Closed, and no follow-up appeared since the check before the
 		// tracking number was taken (two clicks, two requests).
@@ -1030,9 +1033,11 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		}
 		// The copies commit with the ticket: one transaction, one change.
 		if len(plans) > 0 {
-			if _, err := s.writeCopies(ctx, st, au, t, plans, ccActor, ccStaff); err != nil {
+			_, added, err := s.writeCopies(ctx, st, au, t, plans, ccActor, ccStaff)
+			if err != nil {
 				return err
 			}
+			ccAdded = added
 		}
 		// Routing is the system's act, as it was when it was a second write:
 		// its own audit entry, with no person behind it.
@@ -1100,6 +1105,10 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		created.Recipient = emailRecipient
 		created.GuestLink = guestLink
 		created.FollowUp = followUpOf != nil
+		// The copies ride on the create's own event: one transaction, one event
+		// (design §2.5). The requester is told when someone else filed for them.
+		created.CCAdded = ccAdded
+		created.CCNotifyRequester = len(ccAdded) > 0 && copyAddNotifiesRequester(t, actor)
 		ch.Raise(created)
 		if routed != nil {
 			assigned := raiseOn(t, actor, now)

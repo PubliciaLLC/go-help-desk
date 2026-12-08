@@ -31,13 +31,15 @@ type CopyMail struct {
 // linked row whose account is disabled, deleted, a service account or has no
 // address is not mailed (the mail is inert, as the row is at use). emailOnlyOK
 // is the guest position's answer for an email-only copy on this ticket, which
-// the caller computes from the switches and the ticket's kind. requester is the
-// ticket's requester address, or "" for none: a copy at that address is not
-// mailed, because the requester's mail already went to it.
+// the caller computes from the switches and the ticket's kind. taken are the
+// addresses already mailed about this change, "" ignored: a copy at one of them
+// is not mailed again. They are the requester's address and each staff member's
+// the change mails, since staff mail wins, then the requester's, then the copy's
+// (design §3.4).
 //
 // The tier is computed from the account's current role, as EffectiveCCAccess
 // does everywhere else, so a promotion or demotion changes the notice at once.
-func DecideCopyMail(r CCRecord, account *user.User, emailOnlyOK bool, requester string) (CopyMail, bool) {
+func DecideCopyMail(r CCRecord, account *user.User, emailOnlyOK bool, taken ...string) (CopyMail, bool) {
 	row := CCRow{Linked: r.UserID.Valid, AddedBy: CCAddedBy(r.AddedBy), CanReply: r.CanReply, StaffGrant: r.StaffGrant}
 	acting := viewer.Requester
 	var m CopyMail
@@ -58,8 +60,10 @@ func DecideCopyMail(r CCRecord, account *user.User, emailOnlyOK bool, requester 
 		}
 		m.Email, m.Own = strings.ToLower(r.Email), true
 	}
-	if requester != "" && m.Email == strings.ToLower(requester) {
-		return CopyMail{}, false
+	for _, addr := range taken {
+		if addr != "" && strings.EqualFold(m.Email, addr) {
+			return CopyMail{}, false
+		}
 	}
 	m.ReadOnly = EffectiveCCAccess(row, acting) == CCRead
 	return m, true

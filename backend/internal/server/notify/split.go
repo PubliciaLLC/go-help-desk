@@ -57,7 +57,13 @@ func (d *ChangeSplitter) Dispatch(ctx context.Context, ev notification.Event) er
 	if err := fan.Dispatch(ctx, ev); err != nil {
 		return err
 	}
-	return d.queue(ctx, append(col.got, copyMails(ev)...))
+	var staff []uuid.UUID
+	for _, m := range col.got {
+		if m.StaffUserID != nil {
+			staff = append(staff, *m.StaffUserID)
+		}
+	}
+	return d.queue(ctx, append(col.got, copyMails(ev, staff)...))
 }
 
 // copyMails are the copy rows of a change, each built fresh from the change's
@@ -66,8 +72,9 @@ func (d *ChangeSplitter) Dispatch(ctx context.Context, ev notification.Event) er
 // copied" mail per copy added, and one notice to the requester when a copy was
 // added on their behalf (#696). A copy's address is read when its mail is sent.
 // A change with no kind that has a requester's mail sends no copy mail, and
-// neither does one the requester is not mailed about.
-func copyMails(ev notification.Event) []notification.Event {
+// neither does one the requester is not mailed about. Each copy row names the
+// staff the change mails, so that a copy who is one of them is not mailed twice.
+func copyMails(ev notification.Event, staff []uuid.UUID) []notification.Event {
 	base := notification.Event{TicketID: ev.TicketID, OccurredAt: ev.OccurredAt, TrackingNumber: ev.TrackingNumber}
 	var out []notification.Event
 	// A copy hears about a change only when the requester does (S17): a reply
@@ -78,18 +85,20 @@ func copyMails(ev notification.Event) []notification.Event {
 				continue
 			}
 			e := base
-			e.Type, e.CCMail = kind, []uuid.UUID{id}
+			e.Type, e.CCMail, e.CCStaff = kind, []uuid.UUID{id}, staff
 			out = append(out, e)
 		}
 	}
 	for _, id := range ev.CCAdded {
 		e := base
-		e.Type, e.CCAdded = notification.EventTicketCCAdded, []uuid.UUID{id}
+		e.Type, e.CCAdded, e.CCStaff = notification.EventTicketCCAdded, []uuid.UUID{id}, staff
 		out = append(out, e)
 	}
 	if ev.CCNotifyRequester && (ev.Recipient != "" || ev.GuestLink) {
+		// No guest link: a mail that mints one rotates the guest's live link, the
+		// one that made the change, and the notice has no need of a link.
 		e := base
-		e.Type, e.Recipient, e.GuestLink = notification.EventTicketCCAdded, ev.Recipient, ev.GuestLink
+		e.Type, e.Recipient = notification.EventTicketCCAdded, ev.Recipient
 		e.CCNotifyRequester, e.CCAdded = true, ev.CCAdded
 		out = append(out, e)
 	}

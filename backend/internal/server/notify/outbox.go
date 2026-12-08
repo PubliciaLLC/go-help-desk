@@ -376,7 +376,9 @@ func NewGuestLinkDispatcher(next notification.Dispatcher,
 }
 
 func (d *GuestLinkDispatcher) Dispatch(ctx context.Context, ev notification.Event) error {
-	if !ev.GuestLink {
+	// A copy's mail is not the requester's, so the requester's link is never
+	// minted for it (S2): the copy step makes the copy's own link, if any.
+	if !ev.GuestLink || isCopyMail(ev) {
 		return d.next.Dispatch(ctx, ev)
 	}
 	sent, ok, err := d.prepare(ctx, ev)

@@ -134,3 +134,33 @@ func TestCCMail_GoldensExistingUnchanged(t *testing.T) {
 	require.True(t, names["ticket_cc_added_notice"])
 	require.True(t, names["ticket_replied"], "the existing copy of each kind is reused for a copy")
 }
+
+// A copy's mail never carries the requester's guest link (S2). The guest step
+// passes a copy's row by, so no link is minted for it; the copy step clears what
+// it finds on the row, and its own link is made by the prepare step alone.
+func TestCCMail_CopyRowNeverGetsAGuestLink(t *testing.T) {
+	ctx := context.Background()
+	row := notification.Event{Type: notification.EventTicketReplied, TicketID: uuid.New(),
+		Recipient: "copy@example.test", GuestLink: true, CCMail: []uuid.UUID{uuid.New()}}
+
+	minted := false
+	guest := func(_ context.Context, ev notification.Event) (notification.Event, bool, error) {
+		minted = true
+		ev.GuestToken = "the-requesters-own-link"
+		return ev, true, nil
+	}
+	var seen notification.Event
+	prep := func(_ context.Context, ev notification.Event) (notification.Event, bool, error) {
+		seen = ev
+		return ev, true, nil
+	}
+	next := &recorder{}
+	d := NewGuestLinkDispatcher(NewCCMailDispatcher(next, prep), guest)
+
+	require.NoError(t, d.Dispatch(ctx, row))
+	require.False(t, minted, "the guest step minted a link for a copy's mail")
+	require.False(t, seen.GuestLink, "the copy step handed its prepare a guest link")
+	require.Empty(t, seen.GuestToken)
+	require.Equal(t, 1, next.count())
+	require.Empty(t, next.got[0].GuestToken, "the copy's mail carries the requester's link")
+}

@@ -314,7 +314,7 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 		out  []CCAddOutcome
 		days = &copyDays{s: s}
 	)
-	err := s.atomic.InTx(ctx, func(st Store, au audit.Store, _ *notification.Changes) error {
+	err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
 		// An earlier attempt that the transaction retried did not commit.
 		if err := days.refund(ctx); err != nil {
 			return err
@@ -334,8 +334,12 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 		if err != nil {
 			return err
 		}
-		out, err = s.writeCopies(ctx, st, au, t, plans, actor, staff)
-		return err
+		var added []uuid.UUID
+		out, added, err = s.writeCopies(ctx, st, au, t, plans, actor, staff)
+		if err != nil {
+			return err
+		}
+		return s.raiseCopiesAdded(ctx, ch, t, actor, added)
 	})
 	if err != nil {
 		if rerr := days.refund(ctx); rerr != nil {
@@ -493,22 +497,59 @@ func guestClientShare(global int) int {
 	return 1
 }
 
-// writeCopies writes the planned addresses in order, and returns what each did.
+// writeCopies writes the planned addresses in order, and returns what each did
+// and the ids of the rows it created. An upgrade in place creates none.
 func (s *Service) writeCopies(ctx context.Context, st Store, au audit.Store, t Ticket, plans []ccPlan,
-	actor Actor, staff bool) ([]CCAddOutcome, error) {
+	actor Actor, staff bool) ([]CCAddOutcome, []uuid.UUID, error) {
 	out := make([]CCAddOutcome, 0, len(plans))
+	var added []uuid.UUID
 	for _, p := range plans {
 		changed, err := s.writeCopy(ctx, st, au, t, p, actor, staff)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		id := p.row.ID
 		if !p.isNew {
 			id = p.prev.ID
+		} else if changed {
+			added = append(added, p.row.ID)
 		}
 		out = append(out, CCAddOutcome{ID: id, Changed: changed})
 	}
-	return out, nil
+	return out, added, nil
+}
+
+// raiseCopiesAdded announces the copies one change created (B1, design §3.4): one
+// ticket.cc_added event on the ticket, carrying the new rows, and nothing when
+// it created none. The requester is told unless the copy was added from their
+// own signed-in session; a guest's link tells them, since a leaked link is the
+// case the notice is for (D13). The notice carries no guest link of its own: a
+// mail that minted one would rotate the guest's live link, the one that made the
+// add (the notice is a notice, and a guest asks for a fresh link when they want
+// one).
+func (s *Service) raiseCopiesAdded(ctx context.Context, ch *notification.Changes, t Ticket, actor Actor, added []uuid.UUID) error {
+	if len(added) == 0 {
+		return nil
+	}
+	ev := raiseOn(t, actor, time.Now())
+	ev.Kinds = []notification.EventType{notification.EventTicketCCAdded}
+	ev.CCAdded = added
+	if copyAddNotifiesRequester(t, actor) {
+		addr, err := s.requesterAddress(ctx, t)
+		if err != nil {
+			return err
+		}
+		ev.Recipient = addr
+		ev.CCNotifyRequester = true
+	}
+	ch.Raise(ev)
+	return nil
+}
+
+// copyAddNotifiesRequester is whether an add of copies tells the requester: every
+// add except one the requester makes from their own signed-in session.
+func copyAddNotifiesRequester(t Ticket, actor Actor) bool {
+	return actor.UserID == nil || t.ReporterUserID == nil || *t.ReporterUserID != *actor.UserID
 }
 
 // planCopy decides one normalised address. It spends the requester's or staff's
