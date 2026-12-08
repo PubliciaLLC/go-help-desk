@@ -574,3 +574,39 @@ func TestCCRoutes_CopyAddIsRefusedFirstWhateverTheBox(t *testing.T) {
 		require.Equal(t, "copy recipients cannot add others", ccErrMessage(v), name)
 	}
 }
+
+// A copy's "Remove me" answers on a Closed ticket: a copy is still mailed about
+// a reopen, so its link must be able to stop that (S10). The removal is a
+// read-side route for this reason, and is recorded as the copy's opt-out.
+func TestGuestCCs_ACopyRemovesItselfOnAClosedTicket(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	id, mine := ccLinkOn(t, h, tk.ID, "copied@test.local")
+	closeGuestTicket(t, h, tk)
+
+	del := h.doGuest(t, http.MethodDelete, "/api/v1/guest/ccs/"+id.String(), mine, nil)
+	del.Body.Close()
+	require.Equal(t, http.StatusNoContent, del.StatusCode, "a copy's remove on a Closed ticket")
+
+	opted, err := h.ticketStore.IsCCOptedOut(context.Background(), tk.ID, "copied@test.local")
+	require.NoError(t, err)
+	require.True(t, opted, "the copy's removal is recorded as its opt-out")
+}
+
+// The guest's own add stays the generic 404 on a Closed ticket: only the
+// remove is opened to a closed ticket (S10).
+func TestGuestCCs_AddOnAClosedTicketIs404(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posSubmission)
+	setTicketCC(t, h, true)
+	tk, own := guestOwnedTicket(t, h)
+	closeGuestTicket(t, h, tk)
+
+	add := h.doGuest(t, http.MethodPost, "/api/v1/guest/ccs", own, map[string]any{"emails": []string{"copied@test.local"}})
+	add.Body.Close()
+	require.Equal(t, http.StatusNotFound, add.StatusCode, "a guest's add on a Closed ticket")
+}
