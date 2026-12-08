@@ -68,6 +68,9 @@ func TestReplies_Tier2ReadsNotes_Tier1DoesNot(t *testing.T) {
 	var rows1 []map[string]any
 	require.NoError(t, json.Unmarshal(b, &rows1))
 	require.Len(t, rows1, 1, "tier 1 reads the public replies only")
+	require.Equal(t, sorted(asSet(ticket.RequesterReplyKeys())), sorted(keysOf(t, rows1[0])),
+		"tier 1 is shown the requester's keys, and no internal key")
+	require.NotContains(t, rows1[0], "internal")
 
 	tier2 := ticket.RepliesFor(copyViewerOf(account, row, viewer.CCReplyNotes), replies)
 	b, err = json.Marshal(tier2)
@@ -75,10 +78,14 @@ func TestReplies_Tier2ReadsNotes_Tier1DoesNot(t *testing.T) {
 	var rows2 []map[string]any
 	require.NoError(t, json.Unmarshal(b, &rows2))
 	require.Len(t, rows2, 2, "tier 2 reads the internal notes too")
+	// A tier-2 copy gets the requester's keys and internal, which says the note is one.
+	withInternal := append(ticket.RequesterReplyKeys(), "internal")
 	for _, m := range rows2 {
-		require.Equal(t, sorted(asSet(ticket.RequesterReplyKeys())), sorted(keysOf(t, m)),
-			"a copy is shown the requester's keys, never a staff member's")
+		require.Equal(t, sorted(asSet(withInternal)), sorted(keysOf(t, m)),
+			"a copy is shown the requester's keys and internal, never a staff member's")
 	}
+	require.Equal(t, false, rows2[0]["internal"], "the public reply is not internal")
+	require.Equal(t, true, rows2[1]["internal"], "the note is marked internal")
 }
 
 // copy_recipient: staff see the copy's address and whether it is the viewer;
