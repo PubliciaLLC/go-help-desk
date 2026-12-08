@@ -78,7 +78,7 @@ describe('turning on a feature that needs email', () => {
     await screen.findByRole('heading', { name: 'Guest Access' })
     await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull())
 
-    await userEvent.click(switchInRow('Guest submission'))
+    await userEvent.click(screen.getByRole('radio', { name: 'Guest submission' }))
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(patch).toHaveBeenCalled())
@@ -110,7 +110,7 @@ describe('turning on a feature that needs email', () => {
     await screen.findByRole('heading', { name: 'Guest Access' })
     await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull())
 
-    await userEvent.click(switchInRow('Guest submission'))
+    await userEvent.click(screen.getByRole('radio', { name: 'Guest submission' }))
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     expect(await screen.findByText('prefix is bad')).toBeTruthy()
