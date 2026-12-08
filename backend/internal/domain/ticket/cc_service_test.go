@@ -183,7 +183,7 @@ func (e *ccEnv) hourlySpent(t *testing.T, reporter uuid.UUID) int {
 func (e *ccEnv) dailySpent(t *testing.T, email string) int {
 	t.Helper()
 	sum := sha256.Sum256([]byte(email))
-	n, err := e.mem.Spent(context.Background(), "cc-target:cc-target:"+hex.EncodeToString(sum[:]), time.Now())
+	n, err := e.mem.Spent(context.Background(), "cc-target:"+hex.EncodeToString(sum[:]), time.Now())
 	require.NoError(t, err)
 	return n
 }
@@ -224,6 +224,20 @@ func TestAddCCs_RequesterSideEveryWriteAsCCRefused(t *testing.T) {
 	}
 	assert.Len(t, env.rows(t), before, "a copy wrote a row")
 	assert.Len(t, env.h.auditStore.entries, entries, "a copy wrote an audit entry")
+}
+
+// A user-role actor who is not the reporter is neither staff nor the requester
+// side, so AddCCs refuses it before any syntax, lookup or budget is touched
+// (the guard has no caller that reaches it today; this pins it).
+func TestAddCCs_UserRoleNotReporterIsForbidden(t *testing.T) {
+	env := newCCEnv(t)
+	other := uuid.New()
+	actor := ticket.Actor{UserID: &other, Role: user.RoleUser}
+	_, err := env.add(actor, false, "copy@external.example")
+	require.ErrorIs(t, err, ticket.ErrForbidden)
+	assert.Empty(t, env.rows(t), "a refused add wrote a row")
+	assert.Zero(t, env.lookups, "a refused add ran a holder lookup")
+	assert.Zero(t, env.hourlySpent(t, other), "a refused add spent the actor's unit")
 }
 
 func TestAddCCs_StaffReAddUpgradesNeverDowngrades(t *testing.T) {
@@ -550,7 +564,7 @@ func TestAddCCs_CapIsCheckedBeforeTheDayUnit(t *testing.T) {
 	_, err = env.add(env.requester(), false, addr)
 	require.ErrorIs(t, err, ticket.ErrCCLimit)
 	sum := sha256.Sum256([]byte(addr))
-	key := "cc-target:cc-target:" + hex.EncodeToString(sum[:])
+	key := "cc-target:" + hex.EncodeToString(sum[:])
 	assert.Zero(t, env.mem.takes[key], "a refused add took the address's day unit")
 }
 
