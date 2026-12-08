@@ -185,6 +185,18 @@ func TestSAML_DomainRecheckedAtConversion(t *testing.T) {
 	require.Equal(t, "/", res.Header.Get("Location"),
 		"the sign-in is accepted, so only the conversion's own check can refuse the copy")
 	require.False(t, copyAccount(t, h, row).Valid, "an address outside the list never converts a copy")
+
+	// The control: the list admits the address, and the same SAML sign-in converts
+	// the copy to the account it signed in as. Without this, deleting the SAML
+	// conversion hook would leave the refusal above passing.
+	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyAllowedEmailDomains, []byte(`["allowed.test","test.local"]`)))
+	res = samlSignIn(t, h, idp)
+	require.Equal(t, "/", res.Header.Get("Location"))
+	var acct uuid.UUID
+	require.NoError(t, h.tx.QueryRow(`SELECT id FROM users WHERE email = $1`, "sso@test.local").Scan(&acct))
+	linked := copyAccount(t, h, row)
+	require.True(t, linked.Valid, "a SAML sign-in on an admitted address converts the copy")
+	require.Equal(t, acct, linked.UUID)
 }
 
 // Changing an account's address never converts a copy for the new address: only
