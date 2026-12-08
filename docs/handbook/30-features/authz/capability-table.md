@@ -3,7 +3,7 @@ title: Capability table
 type: chapter
 area: features
 owner_area: security
-status: draft
+status: stale
 verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
 reviewed_by: ""
 code_sources:
@@ -25,6 +25,8 @@ cell, the MCP tool that mirrors it, the words of its refusal and the reason for 
 one. Services and doors ask it through `capability.Require`; the route and tool maps beside it say
 which capabilities each REST route and each MCP tool exercises; the parity matrix holds the live
 answers of every route and tool to it. There is no database storage and no editor.
+
+> [!warning] Stale: the CC build (`feat/cc-recipients-build` at 09f2dafe) adds 7 capabilities (102 to 109), 24 Exceptions (63 to 87) and 7 routes (211 to 218). The cell distribution and the Exceptions-by-class table below were counted at `verified_at` and have not been counted again; the totals above and in the diagram are the CC build's.
 
 **Spec:** `DESIGN.md`, section "The capability table and the parity matrix (1.3.0)". This note maps
 the spec to the code and states what a rebuilder needs. DESIGN.md wins on conflict.
@@ -63,7 +65,7 @@ table.
 
 | Type | Definition | Values |
 |---|---|---|
-| `Cap` | `string` | 102 constants in `caps.go`, one per row. |
+| `Cap` | `string` | 109 constants in `caps.go`, one per row. |
 | `Persona` | `int` | `Anonymous` 0, `Guest` 1, `Requester` 2, `CC` 3, `Staff` 4, `Admin` 5. `String()` gives `anonymous`, `guest`, `requester`, `cc`, `staff`, `admin`. |
 | `Party` | `int` | `PartyNone` 0, `PartyCC` 1: a viewer's relation to one ticket. |
 | `Cell` | `int` | The seven values below; `Refused` is 0. |
@@ -141,7 +143,7 @@ The read-only accessors are `Lookup(c, p)` (false for an unknown capability or p
 15. `RouteCaps` maps a key, `"METHOD /path"` or `"METHOD /path#variant"`, to its capabilities. It has 271 keys: 218 routes and 53 variants (counted from `routes.go` at the current commit; the copy routes of #696 are among them). The first capability of a key is its door (`Door`); the rest are body capabilities (`BodyCaps`), read from the answer's body by the matrix, and for that key they never decide whether the call is let through. Eight capabilities are body capabilities only (the rows marked "Body:" in the table). A test (`neverADoor`) holds seven of them to never being a door; `audit.requester_names` is not in its list. Seven others are a door on one key and a body capability on another: `fields.values.at_create`, `list.paging`, `ticket.create.item`, `ticket.create.priority`, `ticket.create.type`, `ticket.reply.internal` and `ticket.resolve`. (src: backend/internal/domain/capability/routes.go#RouteCaps) (src: backend/internal/domain/capability/routes.go#Door) (src: backend/internal/domain/capability/routes.go#BodyCaps) (test: backend/internal/domain/capability/doors_test.go#TestRouteCaps_NoBodyCapIsADoor) (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)")
 16. A variant's reach is its own door's reach AND its route's, kind by kind, so a variant is never reachable by a caller its route refuses. `ReachOf` reports four booleans: a caller with no credential (read as the persona `AnonymousAs` names: `Guest` for `POST /api/v1/guest/tickets` and `GET /api/v1/guest/fields`, else `Anonymous`), a guest, a session (true when the requester, staff or admin cell is `Yes`, `Own`, `InScope`, `Gated` or `SessionOnly`), and a machine credential (true when one of those three cells is `Yes`, `Own`, `InScope` or `Gated`). The CC column is not read. A no-credential or guest caller is let in by `Yes`, `Own`, `InScope` or `Gated`. (src: backend/internal/domain/capability/routes.go#ReachOf) (src: backend/internal/domain/capability/routes.go#AnonymousAs) (test: backend/internal/domain/capability/routes_test.go#TestReachOf)
 17. `ObjectChecked(key)` is true for every key under `/api/v1/tickets/{id}`, and `OutOfReach(key)` is then `404:not_found`: whatever the cell says, a caller who cannot open the ticket gets `404`. A test holds this to the routes the router puts behind `requireTicketAccess`, both ways. (src: backend/internal/domain/capability/routes.go#ObjectChecked) (src: backend/internal/domain/capability/routes.go#OutOfReach) (test: backend/internal/server/capability_routes_test.go#TestCapability_ObjectCheckedIsWhatTheRouterDoes)
-18. Every route the router serves has a `RouteCaps` entry and every entry's route is served; `RouteCaps` and `routePolicy` name the same 211 routes. (test: backend/internal/server/capability_routes_test.go#TestCapability_EveryRouteHasACap) (test: backend/internal/server/capability_routes_test.go#TestCapability_RoutePolicyAndRouteCapsNameTheSameRoutes)
+18. Every route the router serves has a `RouteCaps` entry and every entry's route is served; `RouteCaps` and `routePolicy` name the same 218 routes. (test: backend/internal/server/capability_routes_test.go#TestCapability_EveryRouteHasACap) (test: backend/internal/server/capability_routes_test.go#TestCapability_RoutePolicyAndRouteCapsNameTheSameRoutes)
 19. What the table says a route's door admits is what the router admits: a `public` route's door lets a caller with no credential in, a `guest` route's lets a guest in, a `session` route's door does not reach a machine credential, a `machine` route's does; and the roles a base door's cells admit equal the roles the router's own check admits, except four routes whose door is declared narrower than the router (`POST /tickets/{id}/close`, `POST /tickets/{id}/reopen`, `POST /tickets/{id}/resolve`, `PUT /tickets/{id}/custom-fields`). (test: backend/internal/server/capability_routes_test.go#TestCapability_RouteCapsAgreeWithRoutePolicy) (test: backend/internal/server/capability_routes_test.go#TestCapability_BaseDoorsAdmitWhatTheRouterAdmits)
 20. Machine scope is not in the table. `routePolicy` (a `_test.go` file in `internal/server`) gives each of the routes a class and a step-up mark. **The counts that follow were measured at the commit in `verified_at` (211 routes) and have not been re-measured for the CC build (218 routes now):** 28 `public`, 4 `guest`, 74 `session`, 105 `machine`; 21 routes `always` ask for a fresh proof and 3 are `conditional` (`PATCH /api/v1/admin/settings`, `PATCH /api/v1/admin/users/{id}`, `PATCH /api/v1/admin/webhooks/{id}`). A `machine` row names the scopes an API key needs and, separately, an OAuth client's; 69 of the 105 `machine` rows give no OAuth scopes (`oauthScopes` nil, the client's role refused). These counts, and the `RouteCaps` counts in rule 15, are from a throw-away in-package test that counted the maps at the commit in `verified_at`. (src: backend/internal/server/route_policy_test.go#routePolicy) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts) (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)")
 21. The seven `guest` routes are `GET /api/v1/guest/ticket`, `POST /api/v1/guest/follow-up`, `POST /api/v1/guest/replies`, `POST /api/v1/guest/attachments` and, from #696, `GET`, `POST /api/v1/guest/ccs` and `DELETE /api/v1/guest/ccs/{ccId}`. The three `public` routes are `POST /guest/tickets`, `GET /guest/fields` and `POST /guest/resend`. The first four and the upload have a door whose guest cell is gated on `guest_submission_enabled` (`guest_attachments_enabled` for the upload); the copy routes are gated on `ticket_cc_enabled` and on the guest position (`ccLinkMayReach`, `handler_guest_position.go`), not on submission alone. Each closed gate answers `404:not_found` for every caller (an Exception). (src: backend/internal/server/route_policy_test.go#routePolicy) (CC build, #696, not on beta yet: `backend/internal/server/handler_guest_position.go#ccLinkMayReach`) (src: backend/internal/server/route_policy_test.go#routePolicy) (test: backend/internal/domain/capability/doors_test.go#TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404)
@@ -234,15 +236,15 @@ passes a nil `open`. (src: backend/internal/domain/capability/capability.go#Requ
 
 ```mermaid
 flowchart LR
-    CAPS[caps.go: 102 Cap constants] --- TAB[table.go: buildTable rows]
-    TAB --- RC[routes.go: RouteCaps, 211 routes and 48 variants]
-    RC --- RP[route_policy_test.go: routePolicy, 211 rows]
+    CAPS[caps.go: 109 Cap constants] --- TAB[table.go: buildTable rows]
+    TAB --- RC[routes.go: RouteCaps, 218 routes and 53 variants]
+    RC --- RP[route_policy_test.go: routePolicy, 218 rows]
     RP --- RT[the chi router]
     TAB --- TC[tools.go: ToolCaps and ToolScopes, 11 tools]
     TC --- MT[mcp: registered tools]
     TC --- TW[twins.go: 11 Twins]
     TW --- RC
-    TAB --- EX[exceptions.go: 63 Exceptions, 1 Quirk]
+    TAB --- EX[exceptions.go: 87 Exceptions, 1 Quirk]
     EX --- PM[parity matrix: live answers of every route and tool]
     RC --- PM
     TC --- PM

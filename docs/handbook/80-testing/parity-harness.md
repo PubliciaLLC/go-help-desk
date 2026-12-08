@@ -187,7 +187,7 @@ Not applicable: the harness writes no event or audit row that outlives the savep
 
 ## Counts
 
-Counted at verified_at (77ea943e4f5d). The method is in brackets. The golden-file counts and the `RouteCaps` and `harnessSkips` counts were counted again at this sha and are unchanged by the 1.3.0 work. The other code counts in the last bullet are carried from the earlier sha and were not counted again.
+Counted at verified_at (77ea943e4f5d). The method is in brackets. The golden-file counts and the `harnessSkips` count was counted again at this sha and is unchanged by the 1.3.0 work; the `RouteCaps` count was counted again on the CC build (09f2dafe). The other code counts in the last bullet are carried from the earlier sha and were not counted again.
 
 - Callers: 49 [`TestParityCallers_AreWhoTheTableDeclares` run with no database; `awk -F'\t' '{print $2}' | sort -u | wc -l` on each golden gives 49].
 - Golden rows: `rest.golden` 22,726 lines, and `mcp.golden` 4,657 lines [`wc -l` and `grep -c .`; no blank or header lines; every line has five fields].
@@ -196,7 +196,7 @@ Counted at verified_at (77ea943e4f5d). The method is in brackets. The golden-fil
 - `rest.golden` rows by part: base 12,152 (49 by 248), settings profiles 10,280, `sso_on` 294 (49 by 6). Per profile: `scope_on` 3,210; `connections_on` 537; `audit_mask_admin_log` and `audit_mask_ticket_log` 524 each; `guests_on`, `guests_attach` and `guests_types_items` 531 each; `signup_on` 455; `reopen_staff` and `reopen_admin` 450 each; `available_staff`, `history_on`, `follow_audit_on` and `staff_keys_on` 425 each; `users_items` 424; `sla_on` 413 [`awk` on column 3].
 - `mcp.golden` rows: base and `mcp_off` 1,617 each (49 by 33); `connections_on` 234; `scope_on` 146; `guests_types_items` and `users_items` 90 each; `sla_on` 83; `available_staff`, `reopen_staff` and `reopen_admin` 76 each; the eight other profiles 69 each [`awk` on column 3].
 - Rows for the five connection callers: 1,240 in base and 30 in `sso_on` (1,270 in all) in `rest.golden`; 165 in base of 495 in `mcp.golden` [`awk -F'\t'`].
-- `RouteCaps` keys 259, `harnessSkips` 11 (6 with the single sign-on reason), unskipped `GET` keys 92, unskipped keys under `/api/v1/tickets/{id}` 45, `auth.All` scopes 22, `capability.Exceptions` 63, `parityUnexercised` 6, tool keys 32 of which 14 read, `leakCanaries` 10, `leakPins` 28, `parityArrange` 9, `parityOutBodies` 4, `parityProbes` 7, `leakHalfAdmitted` 10 [printed by a throwaway test file added with `go test -overlay`, no file written to the tree, run with no database; the same test rebuilt the REST plan (22,726 cells, the per-profile counts above) and the MCP plan (4,657 cells), which match the goldens].
+- `RouteCaps` keys 271, `harnessSkips` 11 (6 with the single sign-on reason), unskipped `GET` keys 92, unskipped keys under `/api/v1/tickets/{id}` 45, `auth.All` scopes 22, `capability.Exceptions` 87, `parityUnexercised` 7, tool keys 32 of which 14 read, `leakCanaries` 10, `leakPins` 28, `parityArrange` 9, `parityOutBodies` 4, `parityProbes` 7, `leakHalfAdmitted` 10 [printed by a throwaway test file added with `go test -overlay`, no file written to the tree, run with no database; the same test rebuilt the REST plan (22,726 cells, the per-profile counts above) and the MCP plan (4,657 cells), which match the goldens].
 
 The totals above are from the golden files as checked in. They change whenever a golden is regenerated.
 

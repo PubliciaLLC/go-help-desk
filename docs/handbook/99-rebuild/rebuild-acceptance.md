@@ -282,7 +282,7 @@ route fails them until the route exists.
 | (test: backend/internal/server/notify/outbox_test.go#TestWorker_RetriesWithBackoffThenFails) | a failed send is retried later and given up after the last attempt | - | M7 |
 | (test: backend/cmd/server/outbox_wiring_test.go#TestCheckOutboxWiring) | the start-up wiring check | - | M7 |
 | (test: backend/internal/server/notify/golden_test.go#TestGolden_EveryMailIsByteIdenticalWithNoOverride) | every mail, with no template edited, equals its golden file byte for byte | - | M7 |
-| (test: backend/internal/server/notify/golden_test.go#TestGolden_CoversEveryTemplate) | there are exactly 24 templates and each has a golden case | - | M7 |
+| (test: backend/internal/server/notify/golden_test.go#TestGolden_CoversEveryTemplate) | there are exactly 26 templates and each has a golden case | - | M7 |
 | (test: backend/internal/server/notify/staff_test.go#TestStaffFanout_EachSwitchIsHonoured) | each staff email switch decides its own events | - | M7 |
 | (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_AWildcardHookGetsOneDeliveryPerChange) | one webhook delivery per change | - | M7 |
 | (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_ReceiverRecomputesOverTimestampDeliveryAndBody) | a receiver recomputes the signature | - | M7 |

@@ -46,7 +46,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[attachment-reputation]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[attachment-scanning]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[attachment-upload-and-storage]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
-| [[capability-table]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
+| [[capability-table]] | stale | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
 | [[parity-matrix]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
 | [[viewer-layer]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[cti-linked-groups]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |

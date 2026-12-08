@@ -149,3 +149,31 @@ func TestInTx_PassesBothStores(t *testing.T) {
 		return nil
 	}))
 }
+
+// TestInTx_CommitFailureIsReportedAsUnknown pins the production half of the
+// commit-unknown rule (ticket.ErrCommitUnknown): when COMMIT itself fails, the
+// caller must be able to tell that the outcome is unknown, because the COMMIT
+// may have gone through. The domain tests use a fake Atomic that wraps the
+// error itself, so only this test would notice the runner dropping the wrap.
+//
+// The failure is made by cancelling the transaction's context after the write:
+// database/sql then refuses the COMMIT.
+func TestInTx_CommitFailureIsReportedAsUnknown(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+
+	r := txrunner.New(db.SQL, nil, nil)
+	entityID := uuid.New()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	err := r.InTx(ctx, func(_ ticket.Store, au audit.Store, _ *notification.Changes) error {
+		if err := au.Create(context.Background(), entry(entityID, "commit-fails")); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	})
+
+	require.ErrorIs(t, err, ticket.ErrCommitUnknown, "a failed COMMIT must be reported as an unknown outcome")
+}
