@@ -81,13 +81,19 @@ func TestCopyMail_ExactMailedSet(t *testing.T) {
 		id := uuid.New()
 		return ticket.Actor{UserID: &id, Role: user.RoleUser, CCID: &c.ID, CCTier: ticket.CCReply}
 	}
+	statusChange := func(env *ccEnv, tk ticket.Ticket, to uuid.UUID, actor ticket.Actor) error {
+		_, err := env.h.svc.UpdateStatus(ctx, tk.ID, to, actor)
+		return err
+	}
 	rows := []struct {
-		name    string
-		guest   bool
-		closed  bool
-		wantErr bool
-		want    mailedSet
-		run     func(env *ccEnv, tk ticket.Ticket, a ticket.CCRecord) error
+		name     string
+		guest    bool
+		closed   bool
+		resolved bool
+		policy   string
+		wantErr  bool
+		want     mailedSet
+		run      func(env *ccEnv, tk ticket.Ticket, a ticket.CCRecord) error
 	}{
 		{name: "staff reply, notify on", want: mailedSet{true, []string{"a", "b"}},
 			run: func(env *ccEnv, tk ticket.Ticket, _ ticket.CCRecord) error {
@@ -137,13 +143,44 @@ func TestCopyMail_ExactMailedSet(t *testing.T) {
 				_, err := env.h.svc.AddCopyReplyByLink(ctx, tk.ID, a.ID, "a reply", ticket.TextFormatPlain, 7, env.h.newStatus.ID)
 				return err
 			}},
+		// A status change mails the requester when the requester is mailed (S1 of
+		// the G4 round-2 review): the copies hear the same change.
+		{name: "staff resolves, guest ticket", guest: true, want: mailedSet{true, []string{"a", "b"}},
+			run: func(env *ccEnv, tk ticket.Ticket, _ ticket.CCRecord) error {
+				return statusChange(env, tk, env.h.resolvedStatus.ID, env.staff())
+			}},
+		{name: "staff reopens a resolved guest ticket", guest: true, resolved: true, want: mailedSet{true, []string{"a", "b"}},
+			run: func(env *ccEnv, tk ticket.Ticket, _ ticket.CCRecord) error {
+				return statusChange(env, tk, env.h.newStatus.ID, env.staff())
+			}},
+		{name: "staff force-reopens a closed guest ticket", guest: true, closed: true, policy: ticket.ReopenPolicyStaffAdmin,
+			want: mailedSet{true, []string{"a", "b"}},
+			run: func(env *ccEnv, tk ticket.Ticket, _ ticket.CCRecord) error {
+				_, err := env.h.svc.Reopen(ctx, tk.ID, env.h.newStatus.ID, env.staff())
+				return err
+			}},
+		{name: "staff closes a guest ticket", guest: true, want: mailedSet{},
+			run: func(env *ccEnv, tk ticket.Ticket, _ ticket.CCRecord) error {
+				return env.h.svc.Close(ctx, tk.ID, env.staff())
+			}},
+		{name: "staff resolves, account ticket", want: mailedSet{},
+			run: func(env *ccEnv, tk ticket.Ticket, _ ticket.CCRecord) error {
+				return statusChange(env, tk, env.h.resolvedStatus.ID, env.staff())
+			}},
 	}
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newCCEnv(t)
+			env.h.policy = tc.policy
 			tk := env.tk
 			if tc.guest {
 				tk, _ = guestTicket(t, env.h)
+			}
+			if tc.resolved {
+				stored := env.h.store.tickets[tk.ID]
+				stored.StatusID = env.h.resolvedStatus.ID
+				env.h.store.tickets[tk.ID] = stored
+				tk = stored
 			}
 			if tc.closed {
 				require.NoError(t, env.h.svc.Close(ctx, tk.ID, ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleStaff}))
@@ -164,4 +201,32 @@ func TestCopyMail_ExactMailedSet(t *testing.T) {
 			require.Equal(t, tc.want, mailedOf(ev, map[uuid.UUID]string{a.ID: "a", b.ID: "b"}))
 		})
 	}
+}
+
+// A staff member who holds a copy row and writes a public reply in the staff
+// persona (not as the copy) is not mailed a copy of their own reply (S2 of the
+// G4 round-2 review). The other copy still hears it.
+func TestCopyMail_StaffWriterWithACopyRowIsNotMailed(t *testing.T) {
+	env := newCCEnv(t)
+	ctx := context.Background()
+	st := env.staff()
+	mine := copyRowOn(env, env.tk, true)
+	other := copyRowOn(env, env.tk, true)
+	rows := env.h.store.ccs[env.tk.ID]
+	for i := range rows {
+		if rows[i].ID == mine.ID {
+			rows[i].UserID = uuid.NullUUID{UUID: *st.UserID, Valid: true}
+		}
+	}
+	env.h.dispatcher.events = nil
+
+	to := env.h.svc.ReplyRecipient(ctx, env.tk, st)
+	_, err := env.h.svc.AddReply(ctx, env.tk.ID, "a reply", ticket.TextFormatPlain, false, true, to, st, 7, env.h.newStatus.ID)
+	require.NoError(t, err)
+	evs := env.h.dispatcher.events
+	require.NotEmpty(t, evs)
+	ev := evs[len(evs)-1]
+	require.NotContains(t, ev.CCMail, mine.ID, "the writer's own copy row is not named for mail")
+	require.Equal(t, []uuid.UUID{other.ID}, ev.CCMail)
+	require.Equal(t, mailedSet{true, []string{"b"}}, mailedOf(ev, map[uuid.UUID]string{mine.ID: "a", other.ID: "b"}))
 }
