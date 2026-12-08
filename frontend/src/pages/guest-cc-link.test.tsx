@@ -189,7 +189,7 @@ describe('OldLink', () => {
     m.redeemCCLink.mockRejectedValue(axiosLike(404))
     renderWithQuery(<GuestTicketViewPage />)
 
-    expect(await screen.findByText(/no longer works/i)).toBeTruthy()
+    expect(await screen.findByText('This link no longer works.')).toBeTruthy()
     expect(sessionStorage.getItem(CC_LINK_KEY)).toBeNull()
   })
 
