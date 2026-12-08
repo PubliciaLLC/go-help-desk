@@ -225,6 +225,44 @@ func TestCCRoutes_OffIs403WithWords(t *testing.T) {
 	require.Equal(t, http.StatusOK, sres.StatusCode, string(sb))
 }
 
+// S6, the owner's ruling: in the guest position Off (no guest submission and no
+// guest copies) a requester cannot copy at all, on the add or on create, and is
+// refused in the words of copy recipients being off, whatever the address: one
+// with an account and one without get the same answer, so nothing about
+// accounts can be learned. Staff copy in every position.
+func TestCCRoutes_OffClosesCopiesToRequestersOnly(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posOff)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	path := ccsPathOf(tk.ID)
+	ctx := context.Background()
+	const words = "copy recipients are turned off on this help desk"
+	staffU, err := h.userSvc.GetByID(ctx, h.staffID)
+	require.NoError(t, err)
+
+	noAccount := ccRead(t, h.doAsUser(t, http.MethodPost, path, map[string]any{"emails": []string{"nobody@test.local"}}))
+	withAccount := ccRead(t, h.doAsUser(t, http.MethodPost, path, map[string]any{"emails": []string{staffU.Email}}))
+	for _, got := range []ccReply{noAccount, withAccount} {
+		require.Equal(t, http.StatusForbidden, got.status, string(got.raw))
+		require.Equal(t, "forbidden", ccErrCode(got.v))
+		require.Equal(t, words, ccErrMessage(got.v))
+	}
+	require.Equal(t, string(noAccount.raw), string(withAccount.raw), "an address with an account is answered as one without")
+
+	created := ccRead(t, h.doAsUser(t, http.MethodPost, "/api/v1/tickets", map[string]any{
+		"subject": "Printer jammed", "description": "again", "category_id": h.catID,
+		"cc": []string{"copied@test.local"},
+	}))
+	require.Equal(t, http.StatusForbidden, created.status, string(created.raw))
+	require.Equal(t, words, ccErrMessage(created.v))
+
+	staff := verifiedSession(t, h, h.staffID, user.RoleStaff)
+	sres, sb := staff.send(t, http.MethodPost, path, map[string]any{"emails": []string{"nobody@test.local"}})
+	require.Equal(t, http.StatusOK, sres.StatusCode, string(sb))
+}
+
 func TestCCRoutes_CanReplyIsStaffOnly(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
