@@ -55,6 +55,19 @@ func (s *Store) EmailOnlyCCsForUpdate(ctx context.Context, email string) ([]tick
 	return out, nil
 }
 
+// LockCCRow locks one copy row on a ticket until the transaction ends, and
+// reports whether it exists and whether it names an account.
+func (s *Store) LockCCRow(ctx context.Context, ticketID, ccID uuid.UUID) (bool, bool, error) {
+	uid, err := s.q.LockCCUserID(ctx, dbgen.LockCCUserIDParams{ID: ccID, TicketID: ticketID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("locking copy row: %w", err)
+	}
+	return true, uid.Valid, nil
+}
+
 // LinkCC gives an email-only copy row its account. It reports false when the
 // row already had one.
 func (s *Store) LinkCC(ctx context.Context, ccID, userID uuid.UUID) (bool, error) {

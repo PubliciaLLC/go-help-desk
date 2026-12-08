@@ -1137,6 +1137,16 @@ func (f *fakeStore) EmailOnlyCCsForUpdate(context.Context, string) ([]ticket.Ema
 	return nil, errConvertNotFaked
 }
 
+// LockCCRow reads the fake's rows; the fake has no concurrent transactions.
+func (f *fakeStore) LockCCRow(_ context.Context, ticketID, ccID uuid.UUID) (bool, bool, error) {
+	for _, r := range f.ccs[ticketID] {
+		if r.ID == ccID {
+			return true, r.UserID.Valid, nil
+		}
+	}
+	return false, false, nil
+}
+
 func (f *fakeStore) LinkCC(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
 	return false, errConvertNotFaked
 }

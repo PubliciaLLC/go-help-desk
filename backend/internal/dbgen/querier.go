@@ -1313,6 +1313,11 @@ type Querier interface {
 	// Every definition, locked, in id order (the order LockCustomFieldDefsForShare
 	// takes them in). Reordering rewrites all the numbers, so it holds them all.
 	LockAllCustomFieldDefsForUpdate(ctx context.Context) ([]CustomFieldDef, error)
+	// The copy row's account, read under the row's lock for the rest of the
+	// transaction. A send takes this lock before it rotates a link, so a conversion
+	// of the same row (EmailOnlyCCsForUpdate) either commits first, and the send
+	// sees the row linked, or waits for the send and its revoke covers the new link.
+	LockCCUserID(ctx context.Context, arg LockCCUserIDParams) (uuid.NullUUID, error)
 	// The exclusive side of the lock above. An admin change takes the definition
 	// FOR UPDATE and so waits for every value write that holds it FOR SHARE, and
 	// blocks every one that starts after, until it commits. What it checks (is the

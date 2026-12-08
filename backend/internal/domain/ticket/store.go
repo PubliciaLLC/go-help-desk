@@ -125,6 +125,11 @@ type Store interface {
 	// RepointCCTokens moves a merged row's links to the surviving row, revoked.
 	CCAccount(ctx context.Context, userID uuid.UUID) (user.User, bool, error)
 	EmailOnlyCCsForUpdate(ctx context.Context, email string) ([]EmailOnlyCC, error)
+	// LockCCRow locks one copy row for the rest of the transaction and reports
+	// whether it is on the ticket and whether it names an account. IssueCCLink
+	// uses it: a conversion locks only copy rows, so the ticket lock alone does
+	// not order a send against it (review G5 r2, S1).
+	LockCCRow(ctx context.Context, ticketID, ccID uuid.UUID) (found, linked bool, err error)
 	LinkCC(ctx context.Context, ccID, userID uuid.UUID) (bool, error)
 	RevokeCCTokens(ctx context.Context, ccID uuid.UUID) error
 	RepointCCTokens(ctx context.Context, from, to uuid.UUID) error

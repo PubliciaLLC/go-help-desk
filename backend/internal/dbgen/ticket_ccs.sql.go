@@ -315,6 +315,26 @@ func (q *Queries) ListTicketCCs(ctx context.Context, ticketID uuid.UUID) ([]Tick
 	return items, nil
 }
 
+const lockCCUserID = `-- name: LockCCUserID :one
+SELECT user_id FROM ticket_ccs WHERE id = $1 AND ticket_id = $2 FOR UPDATE
+`
+
+type LockCCUserIDParams struct {
+	ID       uuid.UUID `json:"id"`
+	TicketID uuid.UUID `json:"ticket_id"`
+}
+
+// The copy row's account, read under the row's lock for the rest of the
+// transaction. A send takes this lock before it rotates a link, so a conversion
+// of the same row (EmailOnlyCCsForUpdate) either commits first, and the send
+// sees the row linked, or waits for the send and its revoke covers the new link.
+func (q *Queries) LockCCUserID(ctx context.Context, arg LockCCUserIDParams) (uuid.NullUUID, error) {
+	row := q.db.QueryRowContext(ctx, lockCCUserID, arg.ID, arg.TicketID)
+	var user_id uuid.NullUUID
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
 const repointCCGuestTokens = `-- name: RepointCCGuestTokens :exec
 UPDATE guest_access_tokens
 SET cc_id = $2,

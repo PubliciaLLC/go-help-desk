@@ -270,13 +270,22 @@ func (s *Service) IssueCCLink(ctx context.Context, ev notification.Event, ccID u
 			}
 			return err
 		}
+		// The copy row is locked before it is read, so a conversion of it (which
+		// locks copy rows only) cannot commit between the check and the rotation
+		// (review G5 r2, S1). A row that became linked since the send decided on an
+		// email-only link gets none (review G4, N1).
+		onTicket, linked, err := st.LockCCRow(ctx, t.ID, ccID)
+		if err != nil {
+			return fmt.Errorf("locking CC recipient: %w", err)
+		}
+		if !onTicket || linked {
+			return nil
+		}
 		rows, err := st.ListCCs(ctx, t.ID)
 		if err != nil {
 			return fmt.Errorf("reading copy recipients: %w", err)
 		}
 		row, found := findCC(rows, ccID)
-		// Re-checked under the lock: a row that became a linked one since the send
-		// decided on an email-only link gets none (review G4, N1).
 		if !found || row.UserID.Valid {
 			return nil
 		}

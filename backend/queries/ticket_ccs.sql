@@ -91,6 +91,13 @@ WHERE c.email = $1
 ORDER BY c.created_at, c.id
 FOR UPDATE OF c;
 
+-- name: LockCCUserID :one
+-- The copy row's account, read under the row's lock for the rest of the
+-- transaction. A send takes this lock before it rotates a link, so a conversion
+-- of the same row (EmailOnlyCCsForUpdate) either commits first, and the send
+-- sees the row linked, or waits for the send and its revoke covers the new link.
+SELECT user_id FROM ticket_ccs WHERE id = $1 AND ticket_id = $2 FOR UPDATE;
+
 -- name: LinkTicketCC :execrows
 -- Converts an email-only row to an account. Returns 0 when the row is no longer
 -- email-only, so a second conversion of the same row changes nothing.
