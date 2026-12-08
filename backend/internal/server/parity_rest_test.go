@@ -865,7 +865,9 @@ var parityStrictSettings = map[string]map[string]string{
 	"POST /api/v1/tickets/{id}/ccs#can_reply": {"ticket_cc_enabled": "true"},
 	"POST /api/v1/tickets#cc":                 {"ticket_cc_enabled": "true"},
 	"POST /api/v1/tickets#cc_can_reply":       {"ticket_cc_enabled": "true"},
-	"POST /api/v1/guest/ccs":                  {"ticket_cc_enabled": "true"},
+	// The copy's own link answers 403 while copy recipients are off, before it decodes its body.
+	"POST /api/v1/me/cc-link": {"ticket_cc_enabled": "true"},
+	"POST /api/v1/guest/ccs":  {"ticket_cc_enabled": "true"},
 }
 
 // parityStrictAlt is the routes whose body is a map (a settings patch, a ticket's

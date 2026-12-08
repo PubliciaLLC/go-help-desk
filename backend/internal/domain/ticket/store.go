@@ -132,6 +132,9 @@ type Store interface {
 	// belongs to: the row is invalid for the guest's own link. A revoked or
 	// expired token is ErrGuestTokenNotFound.
 	GuestLinkByToken(ctx context.Context, hash string) (Ticket, uuid.NullUUID, error)
+	// RevokedCCLinkByToken resolves a copy's own link once it is revoked and not
+	// expired (POST /me/cc-link). Any other token is ErrCCLinkNotFound.
+	RevokedCCLinkByToken(ctx context.Context, hash string) (CCLink, error)
 	// CreateCCGuestToken stores the hash of a CC's own link; DeleteCCGuestTokens
 	// rotates that one CC's link and nothing else.
 	CreateCCGuestToken(ctx context.Context, id, ticketID, ccID uuid.UUID, hash string, expiresAt time.Time) error

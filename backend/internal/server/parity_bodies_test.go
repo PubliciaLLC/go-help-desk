@@ -167,6 +167,9 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/me/api-keys": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"name": "mine", "scopes": []string{"tickets:read"}, "expires_at": inYears(1)}}
 	},
+	"POST /api/v1/me/cc-link": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"token": fx.cc.link}}
+	},
 	"PATCH /api/v1/me/password": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"current_password": "password", "new_password": "a-different-password-1"}}
 	},
@@ -743,6 +746,14 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 	// ---- Requests that name a ticket in the state a write is refused in (R.21, S4): the
 	// rows exist to show the refusal, so it is the answer, and the cell is the requester's
 	// own ("own, not Closed": DESIGN's table), which says yes to a ticket that is open.
+	// A link that is not converted to the caller opens nothing (WP-19, design §4 route 7): every
+	// signed-in caller but the copy whose link it is gets the generic 404. The cell is open to
+	// all of them. This is declared here, not as a table Exception: the judge reads a 404 to an
+	// open cell as a body fault, and counts only the declared answers and the Exceptions of
+	// the state, so a table Exception would be exercised and never needed.
+	"POST /api/v1/me/cc-link": {{Class: "404:not_found", For: func(c parityCaller) bool { return c.ID != "cc" },
+		Why: "a link not converted to the caller opens nothing: handleMeCCLink answers the generic 404 not_found for every mismatch, staff included"}},
+
 	"POST /api/v1/tickets/{id}/replies#closed": {{Class: "409:ticket_closed", For: parityPersonaIs(capability.Requester, capability.CC),
 		Why: "a Closed ticket is read-only for its requester (#349): the reply is refused, whichever of the two checks (the first read, the locked row) says it. A copy is the requester's side (R0 P1, P2): the same lifecycle refusal."}},
 	"POST /api/v1/tickets/{id}/replies#expired": {{Class: "409:reopen_window_closed", For: parityPersonaIs(capability.Requester, capability.CC),

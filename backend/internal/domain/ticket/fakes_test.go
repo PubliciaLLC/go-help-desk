@@ -1146,3 +1146,10 @@ func (f *fakeStore) RevokeCCTokens(context.Context, uuid.UUID) error { return er
 func (f *fakeStore) RepointCCTokens(context.Context, uuid.UUID, uuid.UUID) error {
 	return errConvertNotFaked
 }
+
+// RevokedCCLinkByToken is not faked: this fake keeps no revocation, so it
+// answers no link. The revoked lookup is held by the server tests, against
+// Postgres (handler_me_cc_link_test.go).
+func (f *fakeStore) RevokedCCLinkByToken(context.Context, string) (ticket.CCLink, error) {
+	return ticket.CCLink{}, ticket.ErrCCLinkNotFound
+}

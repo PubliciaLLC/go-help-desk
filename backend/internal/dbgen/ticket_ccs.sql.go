@@ -158,6 +158,33 @@ func (q *Queries) GetLinkedTicketCC(ctx context.Context, arg GetLinkedTicketCCPa
 	return i, err
 }
 
+const getRevokedCCLinkByTokenHash = `-- name: GetRevokedCCLinkByTokenHash :one
+SELECT g.ticket_id, g.cc_id, c.user_id
+FROM guest_access_tokens g
+JOIN ticket_ccs c ON c.id = g.cc_id
+WHERE g.token_hash = $1
+  AND g.revoked_at IS NOT NULL
+  AND g.expires_at > clock_timestamp()
+`
+
+type GetRevokedCCLinkByTokenHashRow struct {
+	TicketID uuid.UUID     `json:"ticket_id"`
+	CcID     uuid.NullUUID `json:"cc_id"`
+	UserID   uuid.NullUUID `json:"user_id"`
+}
+
+// A copy's own link once it is revoked (its row converted to an account): the
+// ticket, the copy row and the row's account. Only a revoked link that has not
+// expired answers, so POST /me/cc-link works until the old link would have
+// expired (design O4). A live link, an unknown one and an expired one are all
+// no row.
+func (q *Queries) GetRevokedCCLinkByTokenHash(ctx context.Context, tokenHash string) (GetRevokedCCLinkByTokenHashRow, error) {
+	row := q.db.QueryRowContext(ctx, getRevokedCCLinkByTokenHash, tokenHash)
+	var i GetRevokedCCLinkByTokenHashRow
+	err := row.Scan(&i.TicketID, &i.CcID, &i.UserID)
+	return i, err
+}
+
 const insertTicketCC = `-- name: InsertTicketCC :execrows
 INSERT INTO ticket_ccs (id, ticket_id, email, user_id, added_by, can_reply, staff_grant, added_by_user_id, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())

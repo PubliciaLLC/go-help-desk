@@ -5087,6 +5087,71 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/me/cc-link:
+    post:
+      operationId: meCCLink
+      summary: Open the ticket that a converted copy link named.
+      description: |
+        A person who was copied on a ticket before they had an account, and who has since
+        proved the copied address (signup, a password reset, or a single sign-on provider), holds
+        an old copy link. The link was revoked when its copy converted to the account. This
+        route trades the revoked link for the ticket it opened, so the old link keeps leading
+        to the ticket after sign-in.
+
+        The answer is the ticket_id only when the link is revoked and not expired, its copy row
+        names the caller, and that row is still the caller's copy on the ticket. Every other
+        case is the one generic 404 not_found with the same bytes, so the answer does not say
+        whether the link was ever real. A staff or administrator account gets the same 404.
+        The link is not a guest link: a guest link is never accepted here. Copy recipients off
+        are answered 403 forbidden with the words "copy recipients are turned off on this help
+        desk", as the copy routes answer. A copy link that the position of the guest setting does
+        not reach is the generic 404.
+
+        Session only: refused to API keys and OAuth clients with 403 session_required. Behind
+        the second factor (RequireMFA): a restricted session is answered 403 mfa_cleanup_required
+        before the token is read, and is not on the cleanup screen's allow-list. The per-account
+        write limit applies.
+      tags: ['Account']
+      x-ghd-handler: handleMeCCLink
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  description: The copy link as it was sent. An empty token is the generic 404.
+      responses:
+        '200':
+          description: The ticket the link opened, as ticket_id.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket_id]
+                properties:
+                  ticket_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/me/sessions/end-unverified:
     post:
       operationId: endUnverifiedSessions

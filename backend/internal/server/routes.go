@@ -613,6 +613,10 @@ func (s *Server) meRouter() *chi.Mux {
 		r.Use(authmw.RequireMFA)
 		r.Get("/api-keys", s.handleListMyAPIKeys)
 		r.Delete("/api-keys/{id}", s.handleDeleteMyAPIKey)
+		// A copy's old link, traded for its ticket (WP-19, design §2.3). Session
+		// only, behind RequireMFA, and not on the cleanup allow-list: a restricted
+		// session is refused before the handler reads the token.
+		r.Post("/cc-link", s.handleMeCCLink)
 		// Connected apps: the person's own MCP connections. Session only for
 		// the reason the keys above are: an integration that could end connections
 		// could end the one it is running as. Not behind the switch: disconnecting

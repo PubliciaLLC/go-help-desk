@@ -219,3 +219,17 @@ func guestTicketRow(r dbgen.GetTicketByGuestTokenRow) ticketRow {
 		DescriptionFormat: r.DescriptionFormat, SourceChannel: r.SourceChannel,
 	}
 }
+
+// RevokedCCLinkByToken resolves a copy's own link once it is revoked and not
+// expired: the ticket, the copy row and the row's account. Any other token,
+// live or expired or unknown, is ticket.ErrCCLinkNotFound.
+func (s *Store) RevokedCCLinkByToken(ctx context.Context, hash string) (ticket.CCLink, error) {
+	r, err := s.q.GetRevokedCCLinkByTokenHash(ctx, hash)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ticket.CCLink{}, ticket.ErrCCLinkNotFound
+		}
+		return ticket.CCLink{}, fmt.Errorf("reading the revoked copy link: %w", err)
+	}
+	return ticket.CCLink{TicketID: r.TicketID, CCID: r.CcID.UUID, UserID: r.UserID}, nil
+}

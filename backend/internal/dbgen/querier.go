@@ -755,6 +755,12 @@ type Querier interface {
 	// The count in a key's live window, without counting an attempt. No row back
 	// (never used, or its window has ended) means nothing has been spent.
 	GetRateLimitCount(ctx context.Context, arg GetRateLimitCountParams) (int32, error)
+	// A copy's own link once it is revoked (its row converted to an account): the
+	// ticket, the copy row and the row's account. Only a revoked link that has not
+	// expired answers, so POST /me/cc-link works until the old link would have
+	// expired (design O4). A live link, an unknown one and an expired one are all
+	// no row.
+	GetRevokedCCLinkByTokenHash(ctx context.Context, tokenHash string) (GetRevokedCCLinkByTokenHashRow, error)
 	GetSLAPolicy(ctx context.Context, id uuid.UUID) (SlaPolicy, error)
 	// The CURRENT record: a superseded row (000043) is history and is never read
 	// as "the ticket's SLA". Every statement below that addresses a ticket's

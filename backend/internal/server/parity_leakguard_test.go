@@ -458,6 +458,13 @@ func leakStateOf(c parityCaller, key string) string {
 	switch {
 	case c.ID == "cc_link" || c.ID == "cc_link_ro":
 		return "the link is a copy's" // a copy's own link, read-only or not
+	case route == "POST /api/v1/me/cc-link":
+		// The link in the body is cc's own. Every other signed-in caller holds a link
+		// that is not converted to it (design §4 route 7).
+		if c.ID == "cc" {
+			return "converted to the caller"
+		}
+		return "not converted to the caller"
 	case strings.HasSuffix(route, "/reopen"):
 		return "the ticket is Closed"
 	case variant == "other_key":
@@ -469,7 +476,8 @@ func leakStateOf(c parityCaller, key string) string {
 // leakStateFor is the state a row is judged in: the caller's own state where it has
 // one (a copy's link), else the state of the ticket the request names.
 func leakStateFor(c parityCaller, fx *parityFixture, key, path string) string {
-	if s := leakStateOf(c, key); s != "" && (c.ID == "cc_link" || c.ID == "cc_link_ro") {
+	route, _ := capability.SplitKey(key)
+	if s := leakStateOf(c, key); s != "" && (c.ID == "cc_link" || c.ID == "cc_link_ro" || route == "POST /api/v1/me/cc-link") {
 		return s
 	}
 	return leakStateSent(fx, key, path)

@@ -111,3 +111,16 @@ UPDATE guest_access_tokens
 SET cc_id = $2,
     revoked_at = COALESCE(revoked_at, now())
 WHERE cc_id = $1;
+
+-- name: GetRevokedCCLinkByTokenHash :one
+-- A copy's own link once it is revoked (its row converted to an account): the
+-- ticket, the copy row and the row's account. Only a revoked link that has not
+-- expired answers, so POST /me/cc-link works until the old link would have
+-- expired (design O4). A live link, an unknown one and an expired one are all
+-- no row.
+SELECT g.ticket_id, g.cc_id, c.user_id
+FROM guest_access_tokens g
+JOIN ticket_ccs c ON c.id = g.cc_id
+WHERE g.token_hash = $1
+  AND g.revoked_at IS NOT NULL
+  AND g.expires_at > clock_timestamp();

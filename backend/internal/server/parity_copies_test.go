@@ -51,6 +51,7 @@ type parityCopies struct {
 	staffOn     uuid.UUID // staff@cc's row on tkOut: that account, added by staff (tier 2)
 	outRow      uuid.UUID // another email-only row on tkOut, added by staff
 	ccClosed    uuid.UUID // cc's row on tkClosed (tier 1, by the requester)
+	link        string    // cc's own link on ccRow, revoked as a conversion leaves it: the body of POST /me/cc-link
 	staffClosed uuid.UUID // staff@cc's row on tkOutClosed (tier 2, by staff)
 }
 
@@ -81,6 +82,13 @@ func parityAddCopies(t *testing.T, h *harness, fx *parityFixture) {
 	c.account = account("parity-cc@test.local", "Parity CC", user.RoleUser)
 	c.holder = account(parityHolderEmail, canaryCCAccount, user.RoleUser)
 	c.ccRow = insert(fx.tkIn, c.account.Email, uuid.NullUUID{UUID: c.account.ID, Valid: true}, "requester", true, false)
+	// cc's link, minted and then revoked as a conversion revokes it: POST /me/cc-link trades
+	// it for tkIn (WP-19). Only cc holds a link that opens a ticket for its caller.
+	raw, hashed, terr := auth.GenerateToken()
+	require.NoError(t, terr)
+	require.NoError(t, h.ticketStore.CreateCCGuestToken(ctx, uuid.New(), fx.tkIn, c.ccRow, hashed, time.Now().Add(ticket.GuestTokenTTL)))
+	require.NoError(t, h.ticketStore.RevokeCCTokens(ctx, c.ccRow))
+	c.link = raw
 	// cc is copied on the Closed ticket too, so that its #closed, reopen and follow-up rows
 	// meet a ticket it is a copy of (a copy not on the ticket is a stranger, whose 404 says
 	// nothing about a copy's rules).
