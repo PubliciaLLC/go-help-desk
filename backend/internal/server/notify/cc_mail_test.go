@@ -2,12 +2,15 @@ package notify
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/emailtemplate"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
@@ -163,4 +166,82 @@ func TestCCMail_CopyRowNeverGetsAGuestLink(t *testing.T) {
 	require.Empty(t, seen.GuestToken)
 	require.Equal(t, 1, next.count())
 	require.Empty(t, next.got[0].GuestToken, "the copy's mail carries the requester's link")
+}
+
+// unQP undoes quoted-printable soft line breaks, so a sentence the encoder
+// wrapped can be found in the raw message.
+func unQP(msg string) string { return strings.ReplaceAll(msg, "=\r\n", "") }
+
+// Every mail a copy receives ends with the notice (S5, DESIGN "The CC notice"):
+// a copy's reply, a read-only copy's reply and "you were copied" alike. The
+// read-only sentence comes before it.
+func TestCCMail_EveryCopyMailEndsWithTheNotice(t *testing.T) {
+	const notice = "You are receiving this because the Go Help Desk help desk added this address as a copy recipient on that ticket. To stop receiving email about this ticket, open the link above and choose \"Remove me\". To contact Go Help Desk, reply on the ticket through that link, or visit https://help.example.com."
+	copyReply := func(ro bool) func(d *EmailDispatcher) error {
+		return func(d *EmailDispatcher) error {
+			return d.Dispatch(context.Background(), notification.Event{
+				Type: notification.EventTicketReplied, TicketID: goldenTicketID, TrackingNumber: "GHD-2026-000042",
+				Recipient: "copy@example.test", GuestToken: "copy-token", CCMail: []uuid.UUID{uuid.New()}, CCReadOnly: ro,
+			})
+		}
+	}
+	copied := func(d *EmailDispatcher) error {
+		return d.Dispatch(context.Background(), notification.Event{
+			Type: notification.EventTicketCCAdded, TicketID: goldenTicketID, TrackingNumber: "GHD-2026-000042",
+			Recipient: "copy@example.test", GuestToken: "copy-token", CCAdded: []uuid.UUID{uuid.New()},
+		})
+	}
+	for name, send := range map[string]func(*EmailDispatcher) error{
+		"reply": copyReply(false), "read-only reply": copyReply(true), "you were copied": copied,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := strings.TrimSpace(unQP(captureMessage(t, send, nil)))
+			require.True(t, strings.HasSuffix(got, notice), "the copy's mail does not end with the notice:\n%s", got)
+		})
+	}
+	ro := strings.Index(unQP(captureMessage(t, copyReply(true), nil)), ccReadOnlyNotice)
+	require.GreaterOrEqual(t, ro, 0, "the read-only sentence is still there")
+	require.Less(t, ro, strings.Index(unQP(captureMessage(t, copyReply(true), nil)), "You are receiving this"))
+}
+
+// The notice names who added the copy, by role and never by name (S5): the
+// person who opened the ticket, or the help desk.
+func TestCCMail_NoticeNamesTheRequesterOrTheHelpDesk(t *testing.T) {
+	cases := []struct {
+		name        string
+		byRequester bool
+		want        string
+	}{
+		{"added by the requester", true, "You are receiving this because the person who opened ticket GHD-2026-000042 added this address"},
+		{"added by staff", false, "You are receiving this because the Go Help Desk help desk added this address"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := captureMessage(t, func(d *EmailDispatcher) error {
+				return d.Dispatch(context.Background(), notification.Event{
+					Type: notification.EventTicketReplied, TicketID: goldenTicketID, TrackingNumber: "GHD-2026-000042",
+					Recipient: "copy@example.test", GuestToken: "copy-token", CCMail: []uuid.UUID{uuid.New()},
+					CCAddedByRequester: c.byRequester,
+				})
+			}, nil)
+			require.Contains(t, unQP(got), c.want)
+		})
+	}
+}
+
+// A requester's mail never carries the notice: it is for the copies only.
+func TestCCMail_RequesterMailHasNoNotice(t *testing.T) {
+	got := captureMessage(t, goldenEvent(notification.EventTicketReplied, nil), nil)
+	require.NotContains(t, unQP(got), "You are receiving this because")
+}
+
+// The notice is measured by the size check of the HTML part (S5): a template
+// whose own HTML just fits does not fit once a copy's notice is joined to it.
+func TestCCMail_NoticeCountsAgainstTheSizeLimit(t *testing.T) {
+	def, ok := LookupTemplate("ticket_replied")
+	require.True(t, ok)
+	ovs := map[string]emailtemplate.Override{def.Name: {Name: def.Name, HTML: strings.Repeat("x", MaxRenderedHTMLBytes-1)}}
+	over := OverCapHTML(ovs, "Go Help Desk")
+	require.True(t, slices.ContainsFunc(over, func(o OverCap) bool { return o.Name == def.Name }),
+		"the notice a copy's mail adds is not counted: %+v", over)
 }

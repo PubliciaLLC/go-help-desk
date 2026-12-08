@@ -231,3 +231,35 @@ func TestEmailChannel_CopyMailGoesThroughItsPrepareStep(t *testing.T) {
 	require.Equal(t, "copied@test.local", rec.got[0].Recipient, "the address is the copy's, read at send")
 	require.NotEmpty(t, rec.got[0].GuestToken, "the copy is mailed its own link")
 }
+
+// The notice names who added a copy (S5): the requester's row says so, staff's
+// row says the help desk did. PrepareCCMail reads it from the row, which is
+// never changed after it is made.
+func TestPrepareCCMail_NoticeNamesWhoAddedTheCopy(t *testing.T) {
+	for _, by := range []ticket.CCAddedBy{ticket.AddedByRequester, ticket.AddedByStaff} {
+		t.Run(string(by), func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			ctx := context.Background()
+			setTicketCC(t, h, true)
+			setGuestPosition(t, h, posSubmission)
+			tk := ticketFor(t, h, "Account ticket", h.userID)
+			id := uuid.New()
+			row := ticketstore.CC{ID: id, TicketID: tk.ID, Email: ccPrepCopy, AddedBy: string(by), CanReply: true}
+			if by == ticket.AddedByStaff {
+				row.AddedByUserID = uuid.NullUUID{UUID: h.adminID, Valid: true}
+				row.StaffGrant = true
+			}
+			_, err := h.ticketStore.InsertCC(ctx, row)
+			require.NoError(t, err)
+
+			ev := notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
+				TrackingNumber: string(tk.TrackingNumber), Recipient: "requester@test.local",
+				Kinds: []notification.EventType{notification.EventTicketReplied}, CCMail: []uuid.UUID{id}}
+			sent, ok, err := h.srv.PrepareCCMail(ctx, ev)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, by == ticket.AddedByRequester, sent.CCAddedByRequester)
+		})
+	}
+}

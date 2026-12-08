@@ -175,6 +175,10 @@ type Event struct {
 	// CCReadOnly is set on a copy's mail at send time, never stored: the copy
 	// reads the ticket and cannot reply, so its mail ends with the notice.
 	CCReadOnly bool `json:"-"`
+	// CCAddedByRequester is set on a copy's mail at send time, never stored: the
+	// copy's row was added by the requester (not by staff), so its notice names
+	// the person who opened the ticket rather than the help desk (S5).
+	CCAddedByRequester bool `json:"-"`
 
 	// Kinds is everything that happened in the change this event announces,
 	// as the existing event names, in KindOrder (#506). Consumers match on it:
