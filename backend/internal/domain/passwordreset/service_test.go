@@ -20,15 +20,18 @@ import (
 // ── fakes ─────────────────────────────────────────────────────────────────────
 
 type fakeStore struct {
-	issuedFor  uuid.UUID
-	issuedHash string
-	issuedTTL  time.Duration
-	issues     int
+	issuedFor   uuid.UUID
+	issuedHash  string
+	issuedSent  string
+	issuedTTL   time.Duration
+	issues      int
 
 	redeemedHash     string
 	redeemedPassword string
 	redeems          int
 	redeemUser       uuid.UUID
+	redeemSentTo     string
+	redeemEmail      string
 	redeemErr        error
 
 	// dead makes IsLive say the link does not work; liveAsked counts the asks.
@@ -43,16 +46,16 @@ func (f *fakeStore) IsLive(_ context.Context, tokenHash string) (bool, error) {
 	return !f.dead, nil
 }
 
-func (f *fakeStore) Issue(_ context.Context, id uuid.UUID, tokenHash string, ttl time.Duration) error {
-	f.issuedFor, f.issuedHash, f.issuedTTL = id, tokenHash, ttl
+func (f *fakeStore) Issue(_ context.Context, id uuid.UUID, tokenHash, sentTo string, ttl time.Duration) error {
+	f.issuedFor, f.issuedHash, f.issuedSent, f.issuedTTL = id, tokenHash, sentTo, ttl
 	f.issues++
 	return nil
 }
 
-func (f *fakeStore) Redeem(_ context.Context, tokenHash, passwordHash string) (uuid.UUID, error) {
+func (f *fakeStore) Redeem(_ context.Context, tokenHash, passwordHash string) (Spent, error) {
 	f.redeems++
 	f.redeemedHash, f.redeemedPassword = tokenHash, passwordHash
-	return f.redeemUser, f.redeemErr
+	return Spent{UserID: f.redeemUser, SentTo: f.redeemSentTo, Email: f.redeemEmail}, f.redeemErr
 }
 
 // fakeUsers refuses a lookup unless it was told to expect one: Request must
@@ -296,7 +299,8 @@ func TestReset_SetsThePasswordAndRecordsIt(t *testing.T) {
 	r := newRig(u)
 	r.store.redeemUser = u.ID
 
-	require.NoError(t, r.svc.Reset(context.Background(), "the-raw-token", "a-new-long-password"))
+	_, err := r.svc.Reset(context.Background(), "the-raw-token", "a-new-long-password")
+	require.NoError(t, err)
 
 	require.Equal(t, auth.HashToken("the-raw-token"), r.store.redeemedHash, "only the hash reaches the store")
 	require.Equal(t, "hashed:a-new-long-password", r.store.redeemedPassword)
@@ -322,7 +326,7 @@ func TestReset_RefusesAPasswordTheRulesRefuseWithoutSpendingTheLink(t *testing.T
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig()
-			err := r.svc.Reset(context.Background(), "tok", tc.password)
+			_, err := r.svc.Reset(context.Background(), "tok", tc.password)
 			require.ErrorIs(t, err, tc.want)
 			require.Zero(t, r.store.redeems, "the link was used up by a password that was refused")
 		})
@@ -333,7 +337,7 @@ func TestReset_ALinkThatDoesNotWorkChangesNothing(t *testing.T) {
 	r := newRig()
 	r.store.redeemErr = ErrTokenInvalid
 
-	err := r.svc.Reset(context.Background(), "tok", "a-new-long-password")
+	_, err := r.svc.Reset(context.Background(), "tok", "a-new-long-password")
 
 	require.ErrorIs(t, err, ErrTokenInvalid)
 	require.Empty(t, r.audit.entries, "an audit entry for a reset that did not happen")
@@ -343,7 +347,7 @@ func TestReset_AFaultIsNotAVerdictOnTheLink(t *testing.T) {
 	r := newRig()
 	r.store.redeemErr = errors.New("connection reset")
 
-	err := r.svc.Reset(context.Background(), "tok", "a-new-long-password")
+	_, err := r.svc.Reset(context.Background(), "tok", "a-new-long-password")
 
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrTokenInvalid)
@@ -358,7 +362,8 @@ func TestReset_ALostAuditEntryDoesNotUndoTheReset(t *testing.T) {
 	r.store.redeemUser = u.ID
 	r.audit.err = errors.New("audit table unavailable")
 
-	require.NoError(t, r.svc.Reset(context.Background(), "tok", "a-new-long-password"))
+	_, err := r.svc.Reset(context.Background(), "tok", "a-new-long-password")
+	require.NoError(t, err)
 	require.Contains(t, r.logs.String(), "writing audit entry failed")
 }
 
@@ -371,7 +376,8 @@ func TestReset_TheAuditEntryIsWrittenEvenIfTheCallerHungUp(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.NoError(t, r.svc.Reset(ctx, "tok", "a-new-long-password"))
+	_, err := r.svc.Reset(ctx, "tok", "a-new-long-password")
+	require.NoError(t, err)
 	require.Len(t, r.audit.entries, 1)
 }
 
@@ -382,7 +388,7 @@ func TestReset_UnknownTokenDoesNoBcrypt(t *testing.T) {
 	r := newRig()
 	r.store.dead = true
 
-	err := r.svc.Reset(context.Background(), "made-up", "a-fine-new-password")
+	_, err := r.svc.Reset(context.Background(), "made-up", "a-fine-new-password")
 
 	require.ErrorIs(t, err, ErrTokenInvalid)
 	require.Zero(t, r.users.hashes, "an unknown link cost a password hash")
@@ -393,7 +399,7 @@ func TestReset_UnknownTokenDoesNoBcrypt(t *testing.T) {
 	t.Run("a refused password is refused before the link is looked at", func(t *testing.T) {
 		r := newRig()
 		r.store.dead = true
-		err := r.svc.Reset(context.Background(), "made-up", "short")
+		_, err := r.svc.Reset(context.Background(), "made-up", "short")
 		require.ErrorIs(t, err, user.ErrPasswordTooShort)
 		require.Zero(t, r.store.liveAsked)
 	})
@@ -406,7 +412,8 @@ func TestReset_LiveTokenStillRedeemedAtomically(t *testing.T) {
 	id := uuid.New()
 	r.store.redeemUser = id
 
-	require.NoError(t, r.svc.Reset(context.Background(), "good-token", "a-fine-new-password"))
+	_, err := r.svc.Reset(context.Background(), "good-token", "a-fine-new-password")
+	require.NoError(t, err)
 
 	require.Equal(t, 1, r.users.hashes)
 	require.Equal(t, 1, r.store.redeems)
@@ -417,8 +424,53 @@ func TestReset_LiveTokenStillRedeemedAtomically(t *testing.T) {
 	t.Run("a link that died between the check and the redeem is still refused", func(t *testing.T) {
 		r := newRig()
 		r.store.redeemErr = ErrTokenInvalid
-		err := r.svc.Reset(context.Background(), "tok", "a-fine-new-password")
+		_, err := r.svc.Reset(context.Background(), "tok", "a-fine-new-password")
 		require.ErrorIs(t, err, ErrTokenInvalid)
 		require.Empty(t, r.audit.entries)
 	})
+}
+
+// A copy added for an address with no account is linked when the account proves
+// that address (design §2.3). A reset proves the address the link was mailed to,
+// so the answer names it only when that is still the account's address at the
+// moment the reset completes. A link sent before the column existed proves
+// nothing.
+func TestReset_ConvertsOnlyWhenSentToIsCurrent(t *testing.T) {
+	cases := []struct {
+		name    string
+		sentTo  string
+		current string
+		want    string
+	}{
+		{"the address mailed is still the account's", "ada@example.com", "ada@example.com", "ada@example.com"},
+		{"the case differs", "Ada@Example.com", "ada@example.com", "ada@example.com"},
+		{"the account's address changed after the mail", "old@example.com", "new@example.com", ""},
+		{"a link sent before the address was recorded", "", "ada@example.com", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig()
+			id := uuid.New()
+			r.store.redeemUser = id
+			r.store.redeemSentTo = tc.sentTo
+			r.store.redeemEmail = tc.current
+
+			res, err := r.svc.Reset(context.Background(), "tok", "a-fine-new-password")
+
+			require.NoError(t, err)
+			require.Equal(t, id, res.UserID)
+			require.Equal(t, tc.want, res.ProvedAddress)
+		})
+	}
+}
+
+// The token is made at send, so the address it was mailed to is the account's
+// address then. Send records it with the token, for the proof at completion.
+func TestSend_RecordsTheAddressMailed(t *testing.T) {
+	u := account(user.RoleUser)
+	r := newRig(u)
+
+	require.NoError(t, r.svc.Send(context.Background(), request(t, r, u.Email), allow))
+
+	require.Equal(t, u.Email, r.store.issuedSent)
 }

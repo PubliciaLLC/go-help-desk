@@ -91,12 +91,12 @@ func TestPasswordResetStore_RedeemSetsThePasswordAndEndsEverySession(t *testing.
 	r.session(t, bob.ID)
 	require.NoError(t, r.query(`UPDATE users SET must_change_password = true WHERE id = $1 RETURNING id`, ada.ID).scan(new(uuid.UUID)))
 	before := r.hashOf(t, ada.ID)
-	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "hash-a", passwordreset.TokenTTL))
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "hash-a", "", passwordreset.TokenTTL))
 
 	got, err := r.store.Redeem(r.ctx, "hash-a", "new-hash")
 
 	require.NoError(t, err)
-	require.Equal(t, ada.ID, got)
+	require.Equal(t, ada.ID, got.UserID)
 	require.NotEqual(t, before, r.hashOf(t, ada.ID))
 	require.Equal(t, "new-hash", r.hashOf(t, ada.ID))
 	require.Zero(t, r.sessions(t, ada.ID), "a session survived the password change")
@@ -109,7 +109,7 @@ func TestPasswordResetStore_RedeemSetsThePasswordAndEndsEverySession(t *testing.
 func TestPasswordResetStore_ALinkWorksOnce(t *testing.T) {
 	r := newResetRig(t)
 	ada := r.account(t, "ada@reset.test")
-	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "hash-a", passwordreset.TokenTTL))
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "hash-a", "", passwordreset.TokenTTL))
 
 	_, err := r.store.Redeem(r.ctx, "hash-a", "first")
 	require.NoError(t, err)
@@ -122,8 +122,8 @@ func TestPasswordResetStore_ALinkWorksOnce(t *testing.T) {
 func TestPasswordResetStore_ANewLinkReplacesTheOldOne(t *testing.T) {
 	r := newResetRig(t)
 	ada := r.account(t, "ada@reset.test")
-	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "first", passwordreset.TokenTTL))
-	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "second", passwordreset.TokenTTL))
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "first", "", passwordreset.TokenTTL))
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "second", "", passwordreset.TokenTTL))
 
 	_, err := r.store.Redeem(r.ctx, "first", "x")
 	require.ErrorIs(t, err, passwordreset.ErrTokenInvalid, "the replaced link must not work")
@@ -136,7 +136,7 @@ func TestPasswordResetStore_AnExpiredLinkDoesNotWork(t *testing.T) {
 	ada := r.account(t, "ada@reset.test")
 	before := r.hashOf(t, ada.ID)
 	r.session(t, ada.ID)
-	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "late", -time.Minute))
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "late", "", -time.Minute))
 
 	_, err := r.store.Redeem(r.ctx, "late", "x")
 
@@ -149,7 +149,7 @@ func TestPasswordResetStore_AnUnknownLinkChangesNothing(t *testing.T) {
 	r := newResetRig(t)
 	ada := r.account(t, "ada@reset.test")
 	before := r.hashOf(t, ada.ID)
-	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "real", passwordreset.TokenTTL))
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "real", "", passwordreset.TokenTTL))
 
 	_, err := r.store.Redeem(r.ctx, "guess", "x")
 
@@ -172,7 +172,7 @@ func TestPasswordResetStore_ADisabledOrDeletedAccountIsNotChanged(t *testing.T) 
 			r := newResetRig(t)
 			ada := r.account(t, "ada@reset.test")
 			before := r.hashOf(t, ada.ID)
-			require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", passwordreset.TokenTTL))
+			require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", "", passwordreset.TokenTTL))
 			require.NoError(t, r.query(stmt, ada.ID).scan(new(uuid.UUID)))
 
 			_, err := r.store.Redeem(r.ctx, "tok", "x")
@@ -191,7 +191,7 @@ func TestPasswordResetStore_AnAccountWithNoPasswordIsNotChanged(t *testing.T) {
 	r := newResetRig(t)
 	ada := r.account(t, "ada@reset.test")
 	r.session(t, ada.ID)
-	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", passwordreset.TokenTTL))
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", "", passwordreset.TokenTTL))
 	require.NoError(t, r.query(
 		`UPDATE users SET password_hash = '', oidc_subject = 'oidc-ada' WHERE id = $1 RETURNING id`, ada.ID).scan(new(uuid.UUID)))
 
@@ -242,7 +242,7 @@ func TestPasswordResetStore_IsLiveAgreesWithRedeem(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newResetRig(t)
 			ada := r.account(t, "ada@reset.test")
-			require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", tc.ttl))
+			require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", "", tc.ttl))
 			if tc.setup != nil {
 				tc.setup(t, r, ada.ID)
 			}
@@ -273,7 +273,7 @@ func TestPasswordResetStore_IsLiveAgreesWithRedeem(t *testing.T) {
 	t.Run("an unknown link", func(t *testing.T) {
 		r := newResetRig(t)
 		ada := r.account(t, "ada@reset.test")
-		require.NoError(t, r.store.Issue(r.ctx, ada.ID, "real", passwordreset.TokenTTL))
+		require.NoError(t, r.store.Issue(r.ctx, ada.ID, "real", "", passwordreset.TokenTTL))
 		got, err := r.store.IsLive(r.ctx, "guess")
 		require.NoError(t, err)
 		require.False(t, got)
@@ -281,7 +281,7 @@ func TestPasswordResetStore_IsLiveAgreesWithRedeem(t *testing.T) {
 	t.Run("a spent link", func(t *testing.T) {
 		r := newResetRig(t)
 		ada := r.account(t, "ada@reset.test")
-		require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", passwordreset.TokenTTL))
+		require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", "", passwordreset.TokenTTL))
 		_, err := r.store.Redeem(r.ctx, "tok", "x")
 		require.NoError(t, err)
 		got, err := r.store.IsLive(r.ctx, "tok")
@@ -307,7 +307,7 @@ func TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent(t *testing.T) {
 			ada := r.account(t, "ada@reset.test")
 			raw, hashed, err := auth.GenerateToken()
 			require.NoError(t, err)
-			require.NoError(t, r.store.Issue(r.ctx, ada.ID, hashed, passwordreset.TokenTTL))
+			require.NoError(t, r.store.Issue(r.ctx, ada.ID, hashed, "", passwordreset.TokenTTL))
 			require.NoError(t, r.query(stmt, ada.ID).scan(new(uuid.UUID)))
 			svc := passwordreset.NewService(r.store, r.users, nil, nil, nil, nil, "https://help.test", nil)
 
@@ -317,4 +317,18 @@ func TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent(t *testing.T) {
 			require.Zero(t, r.links(t, ada.ID), "the link survived the attempt")
 		})
 	}
+}
+
+// The address a link was mailed to is kept with it, and Redeem returns it with
+// the account's address as it is when the link is spent. The comparison is the
+// domain's (Reset); the store reports both.
+func TestRedeem_ReturnsTheAddressMailedAndTheCurrentOne(t *testing.T) {
+	r := newResetRig(t)
+	ada := r.account(t, "ada@sentto.test")
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "hash-sent", "ada@sentto.test", passwordreset.TokenTTL))
+
+	got, err := r.store.Redeem(r.ctx, "hash-sent", "new-hash")
+
+	require.NoError(t, err)
+	require.Equal(t, passwordreset.Spent{UserID: ada.ID, SentTo: "ada@sentto.test", Email: "ada@sentto.test"}, got)
 }

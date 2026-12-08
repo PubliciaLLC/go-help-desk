@@ -39,7 +39,7 @@ func TestRedeem_SurvivesADeadlock(t *testing.T) {
 	store := passwordresetstore.NewWithDB(db.Queries, db.SQL)
 	_, hash, err := auth.GenerateToken()
 	require.NoError(t, err)
-	require.NoError(t, store.Issue(ctx, id, hash, time.Hour))
+	require.NoError(t, store.Issue(ctx, id, hash, "", time.Hour))
 
 	var superuser bool
 	require.NoError(t, db.SQL.QueryRowContext(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&superuser))
@@ -61,7 +61,7 @@ func TestRedeem_SurvivesADeadlock(t *testing.T) {
 	redeemed := make(chan answer, 1)
 	go func() {
 		got, err := store.Redeem(ctx, hash, "$2a$04$redeemedpasswordhashredeemedpasswordhashredeemedpas")
-		redeemed <- answer{got, err}
+		redeemed <- answer{got.UserID, err}
 	}()
 
 	// Redeem has spent the link's row and waits for the account's.
