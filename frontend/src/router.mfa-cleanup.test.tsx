@@ -75,3 +75,16 @@ describe('the cleanup route', () => {
     expect(v({ removedPasskey: 'yes' } as never)).toEqual({})
   })
 })
+
+describe('the guest copy link (WP-24)', () => {
+  it('/g has no guard, so a copy\'s own link opens with a restricted session in the browser', () => {
+    expect(routes['/g']).toBeDefined()
+    expect(routes['/g'].options.beforeLoad).toBeUndefined()
+  })
+
+  it('the cleanup screen is the only guarded place a restricted session is sent to, and /g is not it', async () => {
+    useAuthStore.setState({ user: { ...USER, mfa_cleanup_required: true } })
+    const thrown = (await guardOf('/tickets', HERE).catch((e) => e)) as { options: { to?: string } }
+    expect(thrown.options.to).toBe('/mfa-cleanup')
+  })
+})

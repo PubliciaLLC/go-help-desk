@@ -1,0 +1,217 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { renderWithQuery } from '@/test/render'
+import { CC_LINK_KEY } from '@/lib/ccLink'
+import type { User } from '@/api/types'
+
+// WP-24. A copy reaches /g with its own link: it sees the notice and Remove me,
+// a read-only copy gets no reply box, and an old link (one the copy was sent
+// before it was converted) keeps its token in this tab until the sign-in
+// round trip has redeemed it.
+
+const m = vi.hoisted(() => ({
+  getGuestTicket: vi.fn(),
+  listGuestCCs: vi.fn(),
+  removeGuestCC: vi.fn(),
+  getSiteConfig: vi.fn(),
+  getMe: vi.fn(),
+  redeemCCLink: vi.fn(),
+  openMfaCleanup: vi.fn(),
+}))
+
+vi.mock('@/api/guest', async (orig) => ({
+  ...(await orig<typeof import('@/api/guest')>()),
+  getGuestTicket: m.getGuestTicket,
+  listGuestCCs: m.listGuestCCs,
+  removeGuestCC: m.removeGuestCC,
+}))
+vi.mock('@/api/admin', async (orig) => ({
+  ...(await orig<typeof import('@/api/admin')>()),
+  getSiteConfig: m.getSiteConfig,
+}))
+vi.mock('@/api/auth', async (orig) => ({
+  ...(await orig<typeof import('@/api/auth')>()),
+  getMe: m.getMe,
+}))
+vi.mock('@/api/client', async (orig) => ({
+  ...(await orig<typeof import('@/api/client')>()),
+  redeemCCLink: m.redeemCCLink,
+}))
+vi.mock('@/lib/mfaCleanup', () => ({ openMfaCleanup: m.openMfaCleanup }))
+
+import { GuestTicketViewPage } from './GuestTicketViewPage'
+import { GuestLinkInvalid } from '@/api/guest'
+
+const original = window.location
+let assigned: string | undefined
+
+// A location the test controls: the page reads its hash and pathname, and a
+// redeemed ticket is sent to by assigning href.
+function stubLocation(hash: string) {
+  assigned = undefined
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    writable: true,
+    value: {
+      pathname: '/g',
+      search: '',
+      hash,
+      origin: 'http://localhost',
+      get href() { return `http://localhost/g${hash}` },
+      set href(v: string) { assigned = v },
+      assign: (v: string) => { assigned = v },
+    },
+  })
+}
+
+function ticket() {
+  return {
+    tracking_number: 'GHD-2026-000042',
+    subject: 'Printer jammed',
+    description: 'again',
+    status: 'In Progress',
+    created_at: '2026-09-20T10:00:00Z',
+    updated_at: '2026-09-20T10:00:00Z',
+    replies: [],
+  }
+}
+
+const USER: User = {
+  id: 'u-1', email: 'someone@example.com', display_name: 'Someone', role: 'user', mfa_enabled: false,
+  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+}
+
+function axiosLike(status: number) {
+  return Object.assign(new Error('refused'), { isAxiosError: true, response: { status } })
+}
+
+beforeEach(() => {
+  sessionStorage.clear()
+  for (const fn of Object.values(m)) fn.mockReset()
+  m.getSiteConfig.mockResolvedValue({})
+  m.listGuestCCs.mockRejectedValue(new Error('not a copy'))
+  stubLocation('#cc-token')
+})
+
+afterEach(() => {
+  Object.defineProperty(window, 'location', { value: original, writable: true, configurable: true })
+})
+
+describe('GuestCC', () => {
+  it('notice: a copy\'s own link says it was copied, and offers Remove me', async () => {
+    stubLocation('#cc-token')
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.listGuestCCs.mockResolvedValue({ ccs: [{ id: 'cc-1', email: 'me@example.com', self: true, access: 'reply' }], total: 1 })
+    renderWithQuery(<GuestTicketViewPage />)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove me' })).toBeTruthy())
+    expect(document.body.textContent).toMatch(/copied on this ticket/i)
+    expect(screen.queryByRole('textbox', { name: 'Add a reply' })).not.toBeNull()
+  })
+
+  it('notice: a read-only copy gets no reply box and no attach', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.getSiteConfig.mockResolvedValue({ guest_attachments_enabled: true, guest_attachment_max_bytes: 1000 })
+    m.listGuestCCs.mockResolvedValue({ ccs: [{ id: 'cc-1', email: 'me@example.com', self: true, access: 'read' }], total: 1 })
+    renderWithQuery(<GuestTicketViewPage />)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove me' })).toBeTruthy())
+    expect(screen.queryByRole('textbox', { name: 'Add a reply' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Send reply' })).toBeNull()
+    expect(document.body.textContent).toMatch(/can read/i)
+  })
+
+  it('notice: the guest\'s own link, which is not a copy, shows no notice', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.listGuestCCs.mockResolvedValue({ ccs: [{ id: 'cc-9', email: 'other@example.com', added_by: 'requester', removable: true }], total: 1 })
+    renderWithQuery(<GuestTicketViewPage />)
+
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Add a reply' })).not.toBeNull())
+    expect(screen.queryByRole('button', { name: 'Remove me' })).toBeNull()
+    expect(document.body.textContent).not.toMatch(/copied on this ticket/i)
+  })
+
+  it('notice: Remove me asks first, then removes the copy and says so', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.listGuestCCs.mockResolvedValue({ ccs: [{ id: 'cc-1', email: 'me@example.com', self: true, access: 'reply' }], total: 1 })
+    m.removeGuestCC.mockResolvedValue(undefined)
+    renderWithQuery(<GuestTicketViewPage />)
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Remove me' }))
+    expect(m.removeGuestCC).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Yes, remove me' }))
+
+    await waitFor(() => expect(m.removeGuestCC).toHaveBeenCalledWith('cc-token', 'cc-1'))
+    expect(await screen.findByRole('status')).toBeTruthy()
+  })
+})
+
+describe('OldLink', () => {
+  it('keepsTokenAcrossCleanup: a restricted session is sent to the cleanup screen and the stored link stays', async () => {
+    stubLocation('')
+    sessionStorage.setItem(CC_LINK_KEY, 'old-token')
+    m.getMe.mockResolvedValue({ ...USER, mfa_cleanup_required: true })
+    renderWithQuery(<GuestTicketViewPage />)
+
+    await waitFor(() => expect(m.openMfaCleanup).toHaveBeenCalled())
+    expect(m.redeemCCLink).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(CC_LINK_KEY)).toBe('old-token')
+  })
+
+  it('keepsTokenAcrossCleanup: a refusal that asks for cleanup keeps the stored link', async () => {
+    stubLocation('')
+    sessionStorage.setItem(CC_LINK_KEY, 'old-token')
+    m.getMe.mockResolvedValue(USER)
+    m.redeemCCLink.mockRejectedValue(axiosLike(403))
+    renderWithQuery(<GuestTicketViewPage />)
+
+    await waitFor(() => expect(m.redeemCCLink).toHaveBeenCalledWith('old-token'))
+    expect(sessionStorage.getItem(CC_LINK_KEY)).toBe('old-token')
+  })
+
+  it('a signed-in person with a stored link is taken to the ticket it opens, and the link is forgotten', async () => {
+    stubLocation('')
+    sessionStorage.setItem(CC_LINK_KEY, 'old-token')
+    m.getMe.mockResolvedValue(USER)
+    m.redeemCCLink.mockResolvedValue({ ticket_id: 't-9' })
+    renderWithQuery(<GuestTicketViewPage />)
+
+    await waitFor(() => expect(assigned).toBe('/tickets/t-9'))
+    expect(sessionStorage.getItem(CC_LINK_KEY)).toBeNull()
+  })
+
+  it('a stored link the server no longer answers for is forgotten and says so', async () => {
+    stubLocation('')
+    sessionStorage.setItem(CC_LINK_KEY, 'old-token')
+    m.getMe.mockResolvedValue(USER)
+    m.redeemCCLink.mockRejectedValue(axiosLike(404))
+    renderWithQuery(<GuestTicketViewPage />)
+
+    expect(await screen.findByText(/no longer works/i)).toBeTruthy()
+    expect(sessionStorage.getItem(CC_LINK_KEY)).toBeNull()
+  })
+
+  it('a person who is not signed in keeps the stored link and sees the sign-in line', async () => {
+    stubLocation('')
+    sessionStorage.setItem(CC_LINK_KEY, 'old-token')
+    m.getMe.mockRejectedValue(axiosLike(401))
+    renderWithQuery(<GuestTicketViewPage />)
+
+    expect(await screen.findByRole('link', { name: 'Sign in' })).toBeTruthy()
+    expect(m.redeemCCLink).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(CC_LINK_KEY)).toBe('old-token')
+  })
+
+  it('a dead link shows the sign-in line, and Sign in keeps the token for the round trip', async () => {
+    m.getGuestTicket.mockRejectedValue(new GuestLinkInvalid())
+    renderWithQuery(<GuestTicketViewPage />)
+
+    const signIn = await screen.findByRole('link', { name: 'Sign in' })
+    expect(signIn.getAttribute('href')).toBe('/login')
+    expect(document.body.textContent).toMatch(/copied on this ticket/i)
+    fireEvent.click(signIn)
+    expect(sessionStorage.getItem(CC_LINK_KEY)).toBe('cc-token')
+  })
+})
