@@ -646,6 +646,23 @@ func TestIssueCCLink_RotatesOnlyThatCC(t *testing.T) {
 
 // A CC's link on a closed ticket is added beside the others, not a rotation: a
 // closed ticket stops rotating (#349), so the link already sent keeps reading.
+// N1 (review G4): IssueCCLink re-reads the row under the ticket lock, so it must
+// re-check that the row is still email-only. A row that became linked (a
+// conversion between the send's decision and the mint) gets no token.
+func TestIssueCCLink_ALinkedRowGetsNoToken(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	tk, _ := guestTicket(t, h)
+	id := uuid.New()
+	h.store.ccs[tk.ID] = append(h.store.ccs[tk.ID], ticket.CCRecord{ID: id, TicketID: tk.ID, Email: "a@example.test",
+		UserID: uuid.NullUUID{UUID: uuid.New(), Valid: true}})
+
+	got, ok, err := h.svc.IssueCCLink(ctx, notification.Event{TicketID: tk.ID}, id)
+	require.NoError(t, err)
+	require.False(t, ok, "a linked row is not sent an email-only link")
+	require.Empty(t, got.GuestToken)
+}
+
 func TestIssueCCLink_ClosedTicketAddsBesideTheOthers(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
