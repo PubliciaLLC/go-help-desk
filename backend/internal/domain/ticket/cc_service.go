@@ -387,8 +387,11 @@ type copyDays struct {
 	units []ccDayUnit
 }
 
-// refund gives back every unit taken so far, and forgets them.
+// refund gives back every unit taken so far, and forgets them. It runs even when
+// ctx is cancelled (the client hung up): the attempt it gives back for did not
+// commit, and a refund that fails on a dead request keeps the address's day spent.
 func (d *copyDays) refund(ctx context.Context) error {
+	ctx = context.WithoutCancel(ctx)
 	for _, u := range d.units {
 		if err := refundCCUnit(ctx, u.budget, u.key, u.taken); err != nil {
 			return err
