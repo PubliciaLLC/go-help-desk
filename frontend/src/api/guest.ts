@@ -1,5 +1,6 @@
 import axios from 'axios'
 import type { GuestField, TextFormat } from './types'
+import { seg } from './seg'
 
 // A separate axios instance, not the shared `api`.
 //
@@ -145,4 +146,26 @@ export async function createGuestFollowUp(token: string): Promise<string> {
 // and the page must say the same thing either way.
 export async function resendGuestLink(trackingNumber: string, email: string): Promise<void> {
   await guestApi.post('/resend', { tracking_number: trackingNumber, email })
+}
+
+// A copy's own link: the copy list in the copy's shape. `self` marks the copy
+// this link belongs to; a guest's own link sees the requester's list instead,
+// which has no `self`. Refused (404) when copies are off.
+export interface GuestCopy {
+  id: string
+  email?: string
+  self?: boolean
+  access?: 'read' | 'reply' | 'reply_notes'
+  added_by?: string
+  removable?: boolean
+}
+
+export async function listGuestCCs(token: string): Promise<{ ccs: GuestCopy[]; total: number }> {
+  const res = await guestApi.get<{ ccs: GuestCopy[]; total: number }>('/ccs', auth(token))
+  return res.data
+}
+
+// Remove me: the copy takes itself off the ticket. Its link stops working.
+export async function removeGuestCC(token: string, ccId: string): Promise<void> {
+  await guestApi.delete(`/ccs/${seg(ccId)}`, auth(token))
 }

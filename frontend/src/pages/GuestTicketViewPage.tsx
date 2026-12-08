@@ -1,15 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import axios from 'axios'
 
+import { getMe } from '@/api/auth'
 import { getSiteConfig } from '@/api/admin'
+import { redeemCCLink } from '@/api/client'
 import {
   addGuestReply,
   createGuestFollowUp,
   getGuestTicket,
   GuestFollowUpRateLimited,
   GuestLinkInvalid,
+  listGuestCCs,
+  removeGuestCC,
   uploadGuestAttachment,
 } from '@/api/guest'
+import { forgetCCLink, keepCCLink, peekCCLink } from '@/lib/ccLink'
+import { openMfaCleanup } from '@/lib/mfaCleanup'
+import { rememberReturnTo } from '@/lib/returnTo'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
 import { Button } from '@/components/ui/button'
 import { TextLimit } from '@/components/TextLimit'
@@ -32,6 +40,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 export function GuestTicketViewPage() {
   const qc = useQueryClient()
   const [reply, setReply] = useState('')
+  const [removed, setRemoved] = useState(false)
+  const [confirmRemove, setConfirmRemove] = useState(false)
 
   // useMemo, not useState+useEffect: the value has to exist for the first
   // render's query, and the effect below wipes the source it is read from.
@@ -51,6 +61,25 @@ export function GuestTicketViewPage() {
     // No token, no request. A bare /g with nothing after the hash is someone
     // who lost the fragment, and the error branch below is the right answer.
     enabled: token !== '',
+  })
+
+  // A copy's own link (WP-24). The list answers with `self` on the copy this
+  // link belongs to; a guest's own link has no `self`, and a failed lookup
+  // (copies off, or not a copy) leaves the copy notice out.
+  const { data: copies } = useQuery({
+    queryKey: ['guest-ccs', token],
+    queryFn: () => listGuestCCs(token),
+    retry: false,
+    enabled: token !== '' && !!ticket,
+  })
+  const self = copies?.ccs.find((c) => c.self)
+  // A read-only copy (tier 3) reads the conversation and nothing else: no
+  // reply box and no attachment. The server refuses both anyway.
+  const readOnlyCopy = self?.access === 'read'
+
+  const removeMe = useMutation({
+    mutationFn: () => removeGuestCC(token, self!.id),
+    onSuccess: () => setRemoved(true),
   })
 
   // Whether this instance lets guests attach (#445), and the per-file limit
@@ -107,6 +136,55 @@ export function GuestTicketViewPage() {
   // whose own link is emailed. The response holds only its tracking number.
   const followUp = useMutation({ mutationFn: () => createGuestFollowUp(token) })
 
+  // An old copy link, kept across the sign-in round trip (WP-24). With no
+  // token in the address bar, a link kept in this tab is redeemed for the
+  // ticket it opens, once the person is signed in and not left needing a
+  // factor. A 403 for cleanup sends the browser to /mfa-cleanup and back here,
+  // and the link stays kept for the second visit.
+  const [redeem, setRedeem] = useState<'idle' | 'working' | 'signin' | 'gone' | 'failed'>(() =>
+    token === '' && peekCCLink() !== null ? 'working' : 'idle',
+  )
+  useEffect(() => {
+    if (token !== '') return
+    const link = peekCCLink()
+    if (link === null) return
+    let live = true
+    ;(async () => {
+      let me
+      try {
+        me = await getMe()
+      } catch {
+        if (live) setRedeem('signin')
+        return
+      }
+      if (me.mfa_cleanup_required) {
+        // Remembered by openMfaCleanup as this page, so a verified proof comes back here.
+        openMfaCleanup({ removedPasskey: false })
+        return
+      }
+      try {
+        const { ticket_id } = await redeemCCLink(link)
+        forgetCCLink()
+        window.location.href = `/tickets/${ticket_id}`
+      } catch (err) {
+        if (!live) return
+        const status = axios.isAxiosError(err) ? err.response?.status : undefined
+        if (status === 404) {
+          forgetCCLink()
+          setRedeem('gone')
+        } else if (status === 401) {
+          setRedeem('signin')
+        } else {
+          // Anything else keeps the link for another try.
+          setRedeem('failed')
+        }
+      }
+    })()
+    return () => {
+      live = false
+    }
+  }, [token])
+
   if (isLoading) {
     return <Shell><p className="text-sm text-fg-faint">Loading…</p></Shell>
   }
@@ -121,6 +199,12 @@ export function GuestTicketViewPage() {
   // /track, which ROTATES: they would destroy the working link they still have
   // in order to be sent another.
   if (token === '') {
+    if (redeem === 'working') {
+      return <Shell><p className="text-sm text-fg-faint">Loading…</p></Shell>
+    }
+    if (redeem === 'signin' || redeem === 'gone' || redeem === 'failed') {
+      return <Shell><BadLink token="" kind={redeem} /></Shell>
+    }
     return (
       <Shell>
         <Card>
@@ -143,25 +227,7 @@ export function GuestTicketViewPage() {
   }
 
   if (error || !ticket) {
-    return (
-      <Shell>
-        <Card>
-          <CardHeader><CardTitle className="text-lg">This link no longer works</CardTitle></CardHeader>
-          <CardContent className="space-y-3 text-sm text-fg-soft">
-            <p>
-              {error instanceof GuestLinkInvalid
-                ? 'Links are replaced each time we update your ticket, and stop working 30 days after they are sent.'
-                : 'We could not open that ticket.'}
-            </p>
-            <p>
-              You can{' '}
-              <a href="/track" className="text-link underline">request a new link</a>{' '}
-              with your tracking number and email address.
-            </p>
-          </CardContent>
-        </Card>
-      </Shell>
-    )
+    return <Shell><BadLink token={token} kind={error instanceof GuestLinkInvalid ? 'invalid' : 'failed'} /></Shell>
   }
 
   return (
@@ -176,6 +242,43 @@ export function GuestTicketViewPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <TicketText text={ticket.description} format={ticket.description_format} className="text-sm text-fg" />
+
+          {self && (
+            <section aria-labelledby="copy-notice" className="space-y-2 rounded-md border p-3 text-sm text-fg-soft">
+              <h2 id="copy-notice" className="font-medium text-fg">You were copied on this ticket</h2>
+              {removed ? (
+                <p role="status">You have been removed from this ticket. This link no longer works.</p>
+              ) : (
+                <>
+                  <p>
+                    {readOnlyCopy
+                      ? 'You can read this ticket. You cannot reply to it or add files.'
+                      : 'You will get updates on this ticket, and you can reply and add files.'}
+                  </p>
+                  {confirmRemove ? (
+                    <div className="space-y-2">
+                      <p>You will stop getting updates on this ticket, and this link will stop working.</p>
+                      <div className="flex gap-2">
+                        <Button type="button" variant="destructive" onClick={() => removeMe.mutate()} disabled={removeMe.isPending}>
+                          Yes, remove me
+                        </Button>
+                        <Button type="button" variant="outline" onClick={() => setConfirmRemove(false)}>
+                          Keep me copied
+                        </Button>
+                      </div>
+                      {removeMe.isError && (
+                        <p role="alert" className="text-danger-fg">We could not remove you. Please try again.</p>
+                      )}
+                    </div>
+                  ) : (
+                    <Button type="button" variant="outline" onClick={() => setConfirmRemove(true)}>
+                      Remove me
+                    </Button>
+                  )}
+                </>
+              )}
+            </section>
+          )}
 
           <div className="space-y-3 border-t pt-4">
             {ticket.replies.length === 0 && (
@@ -239,7 +342,7 @@ export function GuestTicketViewPage() {
                 </>
               )}
             </div>
-          ) : (
+          ) : readOnlyCopy ? null : (
             <form
               className="space-y-2 border-t pt-4"
               onSubmit={(e) => {
@@ -266,7 +369,7 @@ export function GuestTicketViewPage() {
             </form>
           )}
 
-          {ticket.status !== 'Closed' && canAttach && (
+          {ticket.status !== 'Closed' && !readOnlyCopy && canAttach && (
             <div className="space-y-2 border-t pt-4">
               {/* The page cannot see files from an earlier visit (the guest read
                   has no attachment list), so this counts this visit's only. The
@@ -303,6 +406,35 @@ export function GuestTicketViewPage() {
         </CardContent>
       </Card>
     </Shell>
+  )
+}
+
+// The bad-link card. The same words for every bad link, except the sign-in
+// line, which every bad link gets (a copy's old link is not told apart from any
+// other). A stored copy link is kept for the round trip when the person follows
+// Sign in.
+function BadLink({ token, kind }: { token: string; kind: 'invalid' | 'failed' | 'signin' | 'gone' }) {
+  const lead =
+    kind === 'signin' ? 'Sign in to open this ticket.'
+      : kind === 'gone' ? 'This link no longer works.'
+        : kind === 'failed' ? 'We could not open that ticket.'
+          : 'Links are replaced each time we update your ticket, and stop working 30 days after they are sent.'
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-lg">This link no longer works</CardTitle></CardHeader>
+      <CardContent className="space-y-3 text-sm text-fg-soft">
+        <p>{lead}</p>
+        <p>
+          If you were copied on this ticket, <a href="/login" className="text-link underline" onClick={() => { if (token !== '') keepCCLink(token); rememberReturnTo('/g') }}>Sign in</a>{' '}
+          to open it.
+        </p>
+        <p>
+          You can{' '}
+          <a href="/track" className="text-link underline">request a new link</a>{' '}
+          with your tracking number and email address.
+        </p>
+      </CardContent>
+    </Card>
   )
 }
 

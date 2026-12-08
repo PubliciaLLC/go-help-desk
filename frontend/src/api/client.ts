@@ -241,3 +241,12 @@ export function apiRefusal(err: unknown): { status?: number; message?: string } 
   const data = err.response?.data as ApiError | undefined
   return { status: err.response?.status, message: data?.error?.message }
 }
+
+// POST /me/cc-link: trades a converted copy's link for the ticket it opens
+// (WP-24). Session only. A restricted session is refused by the 403 handler
+// above before the caller sees it; a link that does not match answers the
+// generic 404.
+export async function redeemCCLink(token: string): Promise<{ ticket_id: string }> {
+  const res = await api.post<{ ticket_id: string }>('/me/cc-link', { token })
+  return res.data
+}
