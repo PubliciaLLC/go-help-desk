@@ -298,21 +298,24 @@ func seesNotes(v viewer.Viewer) bool {
 }
 
 // staffCopy is a reply as staff are given it: with the copy's address, when a
-// copy wrote it. Staff are never the copy, so Self stays false.
+// copy wrote it. The side is ByCC, which survives the copy's row being removed,
+// so the address is read from the stored column. Staff are never the copy, so
+// Self stays false.
 func staffCopy(r Reply) Reply {
-	if r.CCID != nil {
+	if r.ByCC {
 		r.CopyRecipient = &CopyRecipient{Email: r.CCEmail}
 	}
 	return r
 }
 
 // requesterCopy is the copy_recipient a requester is given: nothing about who
-// the copy is, only whether it is the viewer.
+// the copy is, only whether it is the viewer. A copy's reply is still labelled
+// after its row is removed (ByCC); only Self needs the row, and it is then false.
 func requesterCopy(v viewer.Viewer, r Reply) *CopyRecipient {
-	if r.CCID == nil {
+	if !r.ByCC {
 		return nil
 	}
-	return &CopyRecipient{Self: v.CC != nil && v.CC.RowID == *r.CCID}
+	return &CopyRecipient{Self: v.CC != nil && r.CCID != nil && v.CC.RowID == *r.CCID}
 }
 
 // RepliesFor is the one answer to "which replies, which keys of each".
