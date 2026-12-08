@@ -9339,7 +9339,7 @@ unchanged.
 - On REST every `req_oauth*` row is `401` with the body a caller with no
   credential gets, except on the public routes. No REST authenticator accepts a
   connection token, so no profile can change the answer, and these callers have
-  rows in the base profile (1,235) and, for the six single sign-on routes that
+  rows in the base profile (1,300) and, for the six single sign-on routes that
   run only there, in `sso_on` (30).
 - On MCP they are served only in the `connections_on` profile (the switch on).
   There a requester's read-only token lists six tools and one with write nine,
@@ -10465,7 +10465,7 @@ MCP tool and variant, except the five routes whose answer in the harness is a
 5xx "not available" (no mail server, no reputation provider, plugin upload and
 uninstall not built), each listed with its reason in `harnessSkips` and held to a
 real key that answers 5xx by `TestParityHarness_ReadingChecks/EverySkipIsARealKeyThatAnswers5xx`; the six
-single-sign-on routes run only in `sso_on`. The callers are **49**: no credential, a guest token, a requester
+single-sign-on routes run only in `sso_on`. The callers are **53**: no credential, a guest token, a requester
 session and a second requester's session sent the first one's ticket (`req@other`), an OAuth client whose service user
 has the user role, a staff session in scope and out of scope, a staff key with
 each of the four scopes a staff key holds, with none, with `*` and with a malformed list, an OAuth
@@ -10475,14 +10475,20 @@ key whose owner is disabled or was made a requester (both are deleted with the
 change, so the key answers `401`), an administrator's key after demotion to
 staff (it acts as staff), and five MCP connection tokens (`req_oauth/read`, `/write`, `/staff`, `/admin`
 and `/demoted`: a requester's with each scope, a staff member's, an administrator's, and one whose owner's role
-changed, which deleted the connection). It runs in **eighteen profiles** on REST (the base, `sso_on` and sixteen settings profiles):
+changed, which deleted the connection), and the four copy recipients: `cc`, a signed-in account copied on the
+requester's ticket (tier 1); `cc_link` and `cc_link_ro`, a copy's own link on that ticket (tier 1, and tier 3
+read-only, added by staff); and `staff@cc`, the out-of-scope staff member copied by staff on the out-of-scope
+ticket (tier 2). It runs in **twenty-one profiles** on REST (the base, `sso_on` and nineteen settings profiles):
 `base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
 `history_on`, `follow_audit_on`, `staff_keys_on`, `audit_mask_admin_log`,
-`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on) and `sso_on`, a
+`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the three copy profiles
+`cc_on` (copies on, with guest submission and attachments), `cc_guest_only` (copies on, with the guest copy switch
+alone) and `cc_scope_on` (copies on, with scope enforced), and `sso_on`, a
 server state with an identity provider wired, run on its own environment. MCP
-runs the seventeen profiles other than `sso_on`, and `mcp_off`, which only it has. A connection token is
-served only in `connections_on`: the REST rows of the five connection callers are the base's (1,235) and `sso_on`'s
+runs the twenty profiles other than `sso_on` (the base and nineteen settings profiles) and `mcp_off`, which only it
+has: 21 in all. A connection token is
+served only in `connections_on`: the REST rows of the five connection callers are the base's (1,300) and `sso_on`'s
 for the six single sign-on routes that run only there (30), because no REST route accepts the token.
 `audit_mask_requester_names` has two profiles, one for each view the mask leaves
 unmasked. `mfa_enforced_roles` and `passkey_required_roles` have none: they act at

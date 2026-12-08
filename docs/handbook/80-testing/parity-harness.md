@@ -24,7 +24,7 @@ aliases: [parity matrix tests, golden files, rest.golden, mcp.golden, -update-pa
 
 The parity harness is the set of Go tests in `backend/internal/server` that check the routes and
 the MCP tools against the capability table. In the base profile it sends every route key it does
-not skip and every tool key, as each of 49 callers; in each settings profile it sends a selection
+not skip and every tool key, as each of 53 callers; in each settings profile it sends a selection
 of keys per caller (Rules 1 and 28). It records the class of each answer and the keys of each
 body in two checked-in golden files. Guard tests then hold the answers to the capability table,
 to the route policy and to the MCP twins. This note describes how the harness is built and what
