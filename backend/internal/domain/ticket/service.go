@@ -2017,7 +2017,15 @@ func (s *Service) AddCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UU
 	// A link carries no signed-in role, so the row's own tier is all it gives.
 	id := row.ID
 	actor := Actor{Role: user.RoleUser, CCID: &id, CCTier: EffectiveCCAccess(ccRowOf(row), viewer.Requester)}
-	return s.addReply(ctx, ticketID, body, format, false, false, "", actor, reopenWindowDays, reopenTargetStatusID, nil)
+	// Mailed exactly as a signed-in copy's reply is (owner ruling S4): the
+	// requester is sent it at the address ReplyRecipient gives, and the other
+	// copies with them. The door decides nothing here; addReply decides who.
+	t, err := s.store.GetByID(ctx, ticketID)
+	if err != nil {
+		return Reply{}, err
+	}
+	return s.addReply(ctx, ticketID, body, format, false, true, s.ReplyRecipient(ctx, t, actor), actor,
+		reopenWindowDays, reopenTargetStatusID, nil)
 }
 
 // CanUploadAttachment reports whether actor may attach a file to this ticket
@@ -2294,11 +2302,12 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		ev.Kinds = []notification.EventType{replyKind}
 		ev.Recipient = reporterEmail
 		ev.GuestLink = guestLink
-		// Copy recipients (#696): a public reply is mailed to every copy on the
-		// ticket. The splitter mails none when the requester's mail is not
-		// sent (notify_customer off) and none for an internal note, and it
-		// leaves out the copy who wrote the reply.
-		if !internal {
+		// Copy recipients (#696, owner ruling S4): copies hear what the requester
+		// hears, and nothing else. A public reply by staff or by a copy names every
+		// copy, and the splitter mails them only when the requester is mailed too
+		// (notify_customer off mails none), leaving out the copy who wrote the
+		// reply. The requester's own reply names none: no copy is mailed about it.
+		if !internal && (actor.CCID != nil || !isRequester(t, actor)) {
 			rows, err := st.ListCCs(ctx, t.ID)
 			if err != nil {
 				return fmt.Errorf("reading copy recipients for the reply: %w", err)

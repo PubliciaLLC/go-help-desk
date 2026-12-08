@@ -275,7 +275,9 @@ func (s *Service) IssueCCLink(ctx context.Context, ev notification.Event, ccID u
 			return fmt.Errorf("reading copy recipients: %w", err)
 		}
 		row, found := findCC(rows, ccID)
-		if !found {
+		// Re-checked under the lock: a row that became a linked one since the send
+		// decided on an email-only link gets none (review G4, N1).
+		if !found || row.UserID.Valid {
 			return nil
 		}
 		raw, hashed, err := auth.GenerateToken()
