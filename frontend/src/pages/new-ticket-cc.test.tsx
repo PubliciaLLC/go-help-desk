@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import axios from 'axios'
 import { renderWithQuery } from '@/test/render'
 import { useAuthStore } from '@/store/auth'
 import * as ticketsApi from '@/api/tickets'
@@ -36,11 +37,15 @@ function signInAs(role: 'user' | 'staff') {
 }
 
 function site(ccOn: boolean) {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   vi.spyOn(adminApi, 'getSiteConfig').mockResolvedValue({
     name: 'Help', logo_url: '', version: 'test',
     ticket_cc_enabled: ccOn, ticket_cc_max_per_ticket: 10,
-  } as any)
+  })
+}
+
+// The chip that shows an address.
+function chip(address: string): HTMLElement {
+  return screen.getByText(address).closest('li') as HTMLElement
 }
 
 let createTicket: ReturnType<typeof vi.spyOn>
@@ -94,12 +99,15 @@ describe('the copy recipients field on a new ticket', () => {
   it('a 422 naming cc[1] marks the second chip and keeps what was typed', async () => {
     signInAs('staff')
     site(true)
-    createTicket.mockRejectedValueOnce({
-      response: {
-        status: 422,
-        data: { error: { code: 'cc_address_unavailable', message: 'That address cannot be copied.', field: 'cc[1]' } },
-      },
-    })
+    // An axios failure, as the client produces it: extractError reads only those.
+    createTicket.mockRejectedValueOnce(
+      Object.assign(new axios.AxiosError('Request failed with status code 422'), {
+        response: {
+          status: 422,
+          data: { error: { code: 'cc_address_unavailable', message: 'That address cannot be copied.', field: 'cc[1]' } },
+        },
+      }),
+    )
     const user = userEvent.setup()
     renderWithQuery(<NewTicketPage />)
     await fillTicket(user)
@@ -110,8 +118,8 @@ describe('the copy recipients field on a new ticket', () => {
     await user.click(screen.getByRole('button', { name: /submit ticket/i }))
 
     await screen.findByText('That address cannot be copied.')
-    expect(screen.getByText('bad@example.com').closest('li')).toHaveAttribute('data-invalid', 'true')
-    expect(screen.getByText('ok@example.com').closest('li')).not.toHaveAttribute('data-invalid')
-    expect(screen.getByLabelText(/subject/i)).toHaveValue('Printer on 3')
+    expect(chip('bad@example.com').getAttribute('data-invalid')).toBe('true')
+    expect(chip('ok@example.com').hasAttribute('data-invalid')).toBe(false)
+    expect((screen.getByLabelText(/subject/i) as HTMLInputElement).value).toBe('Printer on 3')
   })
 })

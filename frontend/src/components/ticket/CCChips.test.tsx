@@ -7,6 +7,11 @@ import { CCChips } from './CCChips'
 // WP-23: the "Copy recipients" chips on the new-ticket form. Each address is a
 // chip with its text; a 422 that names cc[n] marks chip n and no other.
 
+// The chip that shows an address.
+function chip(address: string): HTMLElement {
+  return screen.getByText(address).closest('li') as HTMLElement
+}
+
 describe('CCChips', () => {
   it('marksFieldError: the chip the server names is marked, and the others are not', () => {
     renderWithQuery(
@@ -18,16 +23,15 @@ describe('CCChips', () => {
       />,
     )
 
-    const marked = screen.getByText('b@example.com').closest('li')
-    expect(marked).toHaveAttribute('data-invalid', 'true')
-    expect(screen.getByText('a@example.com').closest('li')).not.toHaveAttribute('data-invalid')
-    expect(screen.getByText('c@example.com').closest('li')).not.toHaveAttribute('data-invalid')
+    expect(chip('b@example.com').getAttribute('data-invalid')).toBe('true')
+    expect(chip('a@example.com').hasAttribute('data-invalid')).toBe(false)
+    expect(chip('c@example.com').hasAttribute('data-invalid')).toBe(false)
 
     // The message is what the chip's remove button describes, so a screen
     // reader reaches the reason from the chip itself.
     const message = screen.getByText('That address cannot be copied on this ticket.')
     const remove = screen.getByRole('button', { name: 'Remove b@example.com' })
-    expect(remove).toHaveAttribute('aria-describedby', message.id)
+    expect(remove.getAttribute('aria-describedby')).toBe(message.id)
   })
 
   it('adds on Enter, refuses a duplicate, and removes by name', async () => {

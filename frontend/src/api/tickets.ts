@@ -24,6 +24,19 @@ export interface CreateTicketInput {
   // filing for the caller. Sent only with one of the two fields above, from the
   // web form; the server refuses it from an API key and without a requester.
   source_channel?: 'phone'
+  // Copy recipients (WP-23): addresses, in the order the chips show them. The
+  // server refuses the whole ticket if one is refused, and says which with
+  // `field: "cc[n]"` (see ccFieldIndex).
+  cc?: string[]
+}
+
+// The chip a create answer names, from `error.field: "cc[n]"`, or undefined when
+// the answer names no copy address. Anything else is left to extractError.
+export function ccFieldIndex(err: unknown): number | undefined {
+  const field = (err as { response?: { data?: { error?: { field?: unknown } } } })
+    ?.response?.data?.error?.field
+  const m = typeof field === 'string' ? /^cc\[(\d+)\]$/.exec(field) : null
+  return m ? Number(m[1]) : undefined
 }
 
 // A person the requester picker offers: all it draws, and no more.

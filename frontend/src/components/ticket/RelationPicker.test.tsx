@@ -15,17 +15,17 @@ describe('RelationPicker', () => {
     renderWithQuery(<RelationPicker value="mine" onChange={onChange} />)
 
     const group = screen.getByRole('radiogroup', { name: /tickets/i })
-    expect(group).toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: 'My requests' })).toHaveAttribute('aria-checked', 'true')
+    expect(group).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'My requests' }).getAttribute('aria-checked')).toBe('true')
 
     screen.getByRole('radio', { name: 'My requests' }).focus()
     await user.keyboard('{ArrowRight}')
     expect(onChange).toHaveBeenLastCalledWith('cc')
-    expect(screen.getByRole('radio', { name: 'Copied to me' })).toHaveFocus()
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Copied to me' }))
 
     await user.keyboard('{Home}')
     expect(onChange).toHaveBeenLastCalledWith('all')
-    expect(screen.getByRole('radio', { name: 'All' })).toHaveFocus()
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'All' }))
 
     await user.keyboard('{End}')
     expect(onChange).toHaveBeenLastCalledWith('cc')
@@ -33,9 +33,9 @@ describe('RelationPicker', () => {
 
   it('keyboard: the checked option is the only one in the tab order', () => {
     renderWithQuery(<RelationPicker value="cc" onChange={vi.fn()} />)
-    expect(screen.getByRole('radio', { name: 'Copied to me' })).toHaveAttribute('tabindex', '0')
-    expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('tabindex', '-1')
-    expect(screen.getByRole('radio', { name: 'My requests' })).toHaveAttribute('tabindex', '-1')
+    expect(screen.getByRole('radio', { name: 'Copied to me' }).getAttribute('tabindex')).toBe('0')
+    expect(screen.getByRole('radio', { name: 'All' }).getAttribute('tabindex')).toBe('-1')
+    expect(screen.getByRole('radio', { name: 'My requests' }).getAttribute('tabindex')).toBe('-1')
   })
 
   it('has no axe violations', async () => {
