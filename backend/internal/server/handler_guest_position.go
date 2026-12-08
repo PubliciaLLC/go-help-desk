@@ -52,6 +52,15 @@ func (s *Server) guestOwnLinkMayReach(r *http.Request) bool {
 	return ownGuestLink(r) && s.adminSvc.GuestSubmissionEnabled(r.Context())
 }
 
+// guestUploadsMayReach is the gate of an upload through a guest-token link
+// (design §2.4 step 2, GuestUploadsFor). The link must reach the ticket, as it
+// does for a read, and guest_attachments_enabled must be on. The guest's own
+// link also needs guest submission, through guestLinkMayReach; a copy's link
+// does not, and uploads where its position admits it.
+func (s *Server) guestUploadsMayReach(r *http.Request, t ticket.Ticket) bool {
+	return s.adminSvc.GuestUploadsSwitch(r.Context()) && s.guestLinkMayReach(r, t)
+}
+
 // guestLinkMayReach is the gate of a read on the ticket a guest-token request
 // reached. The guest's link reads in guest submission. A CC's link reads by the
 // position rule for the kind of ticket it is on.

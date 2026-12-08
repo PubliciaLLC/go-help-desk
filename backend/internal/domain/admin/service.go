@@ -283,6 +283,13 @@ func (s *Service) GuestAttachmentsEnabled(ctx context.Context) bool {
 	if !s.GuestSubmissionEnabled(ctx) {
 		return false
 	}
+	return s.GuestUploadsSwitch(ctx)
+}
+
+// GuestUploadsSwitch is guest_attachments_enabled alone. A copy's link uploads
+// on it without guest submission (WP-21, design §3.2), so the switch is read
+// by itself there; the guest's own link reads it through GuestAttachmentsEnabled.
+func (s *Service) GuestUploadsSwitch(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyGuestAttachmentsEnabled)
 	return v
 }

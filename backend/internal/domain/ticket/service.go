@@ -2044,6 +2044,28 @@ func (s *Service) CanUploadAttachment(ctx context.Context, ticketID uuid.UUID, a
 	return CanAccessUpdate(t, access, status, reopenWindowDays)
 }
 
+// CopyUploadActor is the actor a copy's own link uploads as (WP-21, design §2.4
+// step 3): the row the link names, on this ticket, at a tier that may attach.
+// A row not on the ticket is ErrNotFound and a read-only row is ErrForbidden;
+// the caller answers both with the generic 404, before any budget is spent or
+// any byte of the body is read.
+func (s *Service) CopyUploadActor(ctx context.Context, ticketID, ccID uuid.UUID) (Actor, error) {
+	rows, err := s.store.ListCCs(ctx, ticketID)
+	if err != nil {
+		return Actor{}, fmt.Errorf("reading copy recipients: %w", err)
+	}
+	row, ok := findCC(rows, ccID)
+	if !ok {
+		return Actor{}, ErrNotFound
+	}
+	tier := EffectiveCCAccess(ccRowOf(row), viewer.Requester)
+	if tier == CCRead {
+		return Actor{}, ErrForbidden
+	}
+	id := row.ID
+	return Actor{Role: user.RoleUser, CCID: &id, CCTier: tier}, nil
+}
+
 // CanGuestUploadAttachment is CanUploadAttachment for a guest. The caller has
 // already resolved a token to this one ticket — see AddGuestReply — so there
 // is no ownership left to check, only the lifecycle rule.

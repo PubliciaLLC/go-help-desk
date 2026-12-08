@@ -548,18 +548,27 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 // the instance-wide maximum.
 func (s *Server) handleGuestUploadAttachment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	// A CC's link does not upload yet: its tier (read, reply, or read-only)
-	// decides whether it may, and that check is not built (WP-21). The guest's
-	// own link uploads as before, while guest attachments are on (which implies
-	// guest submission).
-	if !ownGuestLink(r) || !s.adminSvc.GuestAttachmentsEnabled(ctx) {
+	// The principal decides who may upload (WP-21, design §2.4). The guest's own
+	// link uploads in guest submission. A copy's link uploads where its position
+	// admits it on this kind of ticket, and only at a tier that may attach: a
+	// read-only copy is refused here, before any budget is spent or byte read.
+	t, ok := s.guestTicketFromRequest(r)
+	if !ok || !s.guestUploadsMayReach(r, t) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
-	t, ok := s.guestTicketFromRequest(r)
-	if !ok {
-		Error(w, http.StatusNotFound, "not_found", "not found")
-		return
+	actor := ticket.Actor{Role: user.RoleUser}
+	if !ownGuestLink(r) {
+		var err error
+		actor, err = s.tickets.CopyUploadActor(ctx, t.ID, authmw.GetViewer(r).GuestCCID)
+		if errors.Is(err, ticket.ErrNotFound) || errors.Is(err, ticket.ErrForbidden) {
+			guestNotFound(w)
+			return
+		}
+		if err != nil {
+			handleError(w, err)
+			return
+		}
 	}
 
 	// The lifecycle half of CanUserUpdate — see AddGuestReply and
@@ -627,7 +636,7 @@ func (s *Server) handleGuestUploadAttachment(w http.ResponseWriter, r *http.Requ
 	// for, the second is not the guest's mistake but also not a reason to let a
 	// retry storm through.
 	rec := &refusalRecorder{ResponseWriter: w}
-	s.storeUploadedAttachment(rec, r, t.ID, ticket.Actor{Role: user.RoleUser}, s.guestAttachmentMaxBytes(ctx), maxFiles, reopenDays)
+	s.storeUploadedAttachment(rec, r, t.ID, actor, s.guestAttachmentMaxBytes(ctx), maxFiles, reopenDays)
 	// Detached: the upload has already been answered, and a client that hung up
 	// must not leave the guest charged for a file that was never kept.
 	refundCtx := context.WithoutCancel(ctx)
