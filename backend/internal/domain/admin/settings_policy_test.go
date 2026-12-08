@@ -144,7 +144,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 	require.Equal(t, secrets, admin.SecretKeys())
 
 	// The remainder is session. A count, so a key that moves is noticed even if
-	// a list above was edited to match: 27 step-up + 3 server + 43 session. A
+	// a list above was edited to match: 27 step-up + 3 server + 49 session. A
 	// branch that adds a session row (mcp_enabled, the ticket_cc_* keys) bumps
 	// this number in the same commit; a step-up row goes in the list above.
 	sessionKeys := 0

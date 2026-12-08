@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strconv"
 	"testing"
 
@@ -138,8 +139,20 @@ func ccRefusalRows(t *testing.T) []ccRefusal {
 // neutral refusals answer the same status, code, field and body, and the other
 // refusals answer their own code and field, through the real add route.
 func TestCCAdd_RefusalsOverHTTP(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
+	}
+	rows := ccRefusalRows(t)
+	wantNeutral := 0
+	for _, row := range rows {
+		if row.neutral {
+			wantNeutral++
+		}
+	}
+	require.Equal(t, 4, wantNeutral, "the table holds the four neutral refusals")
+
 	var neutral [][]byte
-	for _, row := range ccRefusalRows(t) {
+	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
@@ -162,7 +175,11 @@ func TestCCAdd_RefusalsOverHTTP(t *testing.T) {
 			}
 		})
 	}
-	require.Len(t, neutral, 4, "the four neutral refusals were all run")
+	// A -run filter that selects fewer than the four neutral rows has nothing to
+	// compare; a failed row has already failed the run above.
+	if len(neutral) != wantNeutral {
+		return
+	}
 	for i := 1; i < len(neutral); i++ {
 		require.Equal(t, string(neutral[0]), string(neutral[i]), "neutral refusal %d has the same body as the first", i)
 	}
