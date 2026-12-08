@@ -130,3 +130,34 @@ describe('a staff member copied outside their scope', () => {
     expect(screen.getByRole('button', { name: 'Send reply' })).toBeTruthy()
   })
 })
+
+// G7 r2 (S1): the composer's copy note counts the copies that will be mailed,
+// so it shows only while copy recipients are on.
+describe('the composer copy note on the ticket page', () => {
+  const twoCopies = [
+    { id: 'c-1', email: 'one@example.com', added_by: 'staff', access: 'reply' },
+    { id: 'c-2', email: 'two@example.com', added_by: 'staff', access: 'reply' },
+  ]
+
+  beforeEach(() => {
+    useAuthStore.setState({ user: { ...BASE_USER, role: 'staff' } })
+  })
+
+  it('tells staff how many copies will be emailed when copies are on', async () => {
+    serve({ ccsOn: true, ccs: twoCopies })
+    renderWithQuery(<TicketDetailPage />)
+
+    expect(await screen.findByRole('button', { name: 'Save entry' })).toBeTruthy()
+    expect(
+      await screen.findByText('2 people are copied on this ticket and will be emailed this reply.'),
+    ).toBeTruthy()
+  })
+
+  it('says nothing about mailing copies while copies are off', async () => {
+    serve({ ccsOn: false, ccs: twoCopies })
+    renderWithQuery(<TicketDetailPage />)
+
+    expect(await screen.findByRole('button', { name: 'Save entry' })).toBeTruthy()
+    expect(screen.queryByText(/will be emailed this reply/)).toBeNull()
+  })
+})

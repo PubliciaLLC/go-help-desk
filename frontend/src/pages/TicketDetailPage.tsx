@@ -684,7 +684,7 @@ export function TicketDetailPage() {
                 {isClosed && (
                   <p className="text-sm text-fg-faint">Replying does not reopen this ticket.</p>
                 )}
-                <ReplyComposer ticketId={id} isStaffOrAdmin={isStaffOrAdmin} copyCount={copyRows.length} />
+                <ReplyComposer ticketId={id} isStaffOrAdmin={isStaffOrAdmin} copyCount={ccsOn ? copyRows.length : 0} />
               </>
             )}
           </div>
