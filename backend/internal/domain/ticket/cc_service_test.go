@@ -91,23 +91,28 @@ func newCCEnv(t *testing.T, holders ...*user.User) *ccEnv {
 		env.holders[u.Email] = u
 	}
 	h.svc.SetUserEmailLookup(func(context.Context, uuid.UUID) (string, error) { return ccRequester, nil })
-	h.svc.SetCCDeps(ticket.CCDeps{
-		Limits:   func(context.Context) ticket.CCLimits { return env.limits },
-		Hourly:   ratelimit.New(env.mem, "cc-add", 1, time.Hour),
-		Daily:    ratelimit.New(env.mem, "cc-target", 1, 24*time.Hour),
-		Staff:    ratelimit.New(env.mem, "cc-add-staff", 1, time.Hour),
-		GuestDay: ratelimit.New(env.mem, "cc-add-guest", 1, 24*time.Hour),
+	env.wire(env.mem)
+	return env
+}
+
+// wire gives the service the copy budgets, all on one limiter store.
+func (e *ccEnv) wire(store ratelimit.Store) {
+	e.h.svc.SetCCDeps(ticket.CCDeps{
+		Limits:   func(context.Context) ticket.CCLimits { return e.limits },
+		Hourly:   ratelimit.New(store, "cc-add", 1, time.Hour),
+		Daily:    ratelimit.New(store, "cc-target", 1, 24*time.Hour),
+		Staff:    ratelimit.New(store, "cc-add-staff", 1, time.Hour),
+		GuestDay: ratelimit.New(store, "cc-add-guest", 1, 24*time.Hour),
 		LookupHolder: func(_ context.Context, email string) (*user.User, error) {
-			env.lookups++
-			return env.holders[email], nil
+			e.lookups++
+			return e.holders[email], nil
 		},
-		EmailOnlyOK: func(context.Context, ticket.Ticket) bool { return !env.noEmailOnly },
+		EmailOnlyOK: func(context.Context, ticket.Ticket) bool { return !e.noEmailOnly },
 		OutsideScope: func(_ context.Context, _ ticket.Ticket, id uuid.UUID) (bool, error) {
-			return env.outside[id], nil
+			return e.outside[id], nil
 		},
 		SenderAddress: ccSender,
 	})
-	return env
 }
 
 func (e *ccEnv) requester() ticket.Actor {
