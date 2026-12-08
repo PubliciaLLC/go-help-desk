@@ -3344,7 +3344,9 @@ paths:
         The guest's own link removes the rows it added. A copy's link removes its
         own row only (Remove me). Any other row, including a row a staff member
         added on the link's own ticket, and a row of another ticket, is the generic
-        404, the same answer as a row that does not exist.
+        404, the same answer as a row that does not exist. Removing works on a
+        Closed ticket too (a copy is still mailed about a reopen); a copy's removal
+        is recorded as its opt-out.
       tags: ['Guest']
       x-ghd-handler: handleGuestRemoveCC
       security:

@@ -687,6 +687,14 @@ func (s *Server) guestRouter() *chi.Mux {
 		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
 		r.Post("/follow-up", s.handleGuestFollowUp)
 	})
+	// A copy's "Remove me" (S10): a copy is still mailed about a reopen, so its
+	// link must stop that on a Closed ticket. It resolves for a READ, as the
+	// follow-up does, and RemoveCC allows a Closed ticket. A guest's remove of
+	// its own rows is here too; the guest's add stays in the write group.
+	r.Group(func(r chi.Router) {
+		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
+		r.Delete("/ccs/{ccId}", s.handleGuestRemoveCC)
+	})
 	// Every route that changes something resolves through the WRITE lookup,
 	// which refuses a closed ticket with the same 404 as a link that never
 	// existed. Grouped by middleware, like the tickets subtree, so a write
@@ -696,10 +704,9 @@ func (s *Server) guestRouter() *chi.Mux {
 		r.Use(authmw.GuestAuth(s.resolveGuestTokenForWrite, s.guestLevels))
 		r.Post("/replies", s.handleGuestAddReply)
 		r.Post("/attachments", s.handleGuestUploadAttachment)
-		// A guest's copies (WP-11, routes 5 and 6): the guest's own link adds and
-		// removes its own rows; a copy's link removes only itself.
+		// A guest's copies (WP-11, route 5): the guest's own link adds. The remove
+		// (route 6) is in the read group above, for the reason given there.
 		r.Post("/ccs", s.handleGuestAddCC)
-		r.Delete("/ccs/{ccId}", s.handleGuestRemoveCC)
 	})
 	return r
 }
