@@ -58,7 +58,7 @@ The counts above are unchanged at HEAD: 73 keys, 27 step-up (25 plain, 2 secret)
 ## Consequences
 
 - A new setting needs one line in the table, with both a writer and a dump. A `Key` constant without a row fails a test.
-- DESIGN lists four planned `ticket_cc_*` keys for a later feature. They are not rows at this commit, and a row is added with the feature. Nobody should add them as missing rows before then. (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
+- DESIGN lists four planned `ticket_cc_*` keys for a later feature. They are not rows at this commit, and a row is added with the feature. Nobody should add them as missing rows before then. (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)") Superseded (#696): the `ticket_cc_*` keys are rows since 1.3.0.
 - A setting that a machine credential needs to change is not possible under this decision. A machine credential can read the settings it has the scope for, through `GET /admin/settings`, except the SSO rows described under Since then. (src: backend/internal/server/route_policy_test.go#routePolicy)
 - A `PATCH` that touches a step-up key asks for a fresh proof, even from a signed-in session.
 

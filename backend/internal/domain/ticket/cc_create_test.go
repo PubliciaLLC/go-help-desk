@@ -209,6 +209,17 @@ func TestCreate_UncommittedCreateGivesBackTheDay(t *testing.T) {
 	assert.Equal(t, 1, env.hourlySpent(t, env.reporter), "a copy that reached a lookup gave back its hourly unit")
 }
 
+// The create path keeps the day too when its commit outcome is unknown (see
+// TestAddCCs_UnknownCommitKeepsTheDaySpent).
+func TestCreate_UnknownCommitKeepsTheDaySpent(t *testing.T) {
+	const addr = "unknown-create@external.example"
+	env := newCCEnv(t)
+	env.h.atomic.commitUnknown = errors.New("connection reset during COMMIT")
+	_, err := createWithCopies(t, env, false, ticket.CreateInput{CCs: []string{addr}})
+	require.ErrorIs(t, err, ticket.ErrCommitUnknown)
+	assert.Equal(t, 1, env.dailySpent(t, addr), "a create whose commit outcome is unknown gave the address's day back")
+}
+
 // A create that does not say its copies are staff's puts them on the requester
 // side: the zero value of CCStaff must not grant the staff side (its opt-out
 // bypass, its verdicts and its budget). The requester side's day and hour units

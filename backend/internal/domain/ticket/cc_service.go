@@ -345,6 +345,10 @@ func (s *Service) AddCCs(ctx context.Context, ticketID uuid.UUID, emails []strin
 		return s.raiseCopiesAdded(ctx, ch, t, actor, added)
 	})
 	if err != nil {
+		// An unknown commit outcome keeps the days spent (fail closed).
+		if errors.Is(err, ErrCommitUnknown) {
+			return nil, fmt.Errorf("adding copies: %w", err)
+		}
 		if rerr := days.refund(ctx); rerr != nil {
 			return nil, errors.Join(fmt.Errorf("adding copies: %w", err), rerr)
 		}

@@ -890,6 +890,10 @@ type fakeAtomic struct {
 	// writes outside the store (the rate-limit counters) are not rolled back, so
 	// a body that does not give back what its first attempt took is seen to.
 	retryFirst error
+	// commitUnknown, when set, is the next InTx's commit failing after fn
+	// succeeded: the writes stay (the commit went through on the server) and the
+	// error is the runner's commit-outcome-unknown error, as production wraps it.
+	commitUnknown error
 }
 
 // errRetryable stands in for a deadlock the runner retries.
@@ -960,6 +964,11 @@ func (a *fakeAtomic) attempt(ctx context.Context, fn func(ticket.Store, audit.St
 			counters[0], counters[1], counters[2], counters[3]
 		a.rollbacks++
 		return err
+	}
+
+	if cerr := a.commitUnknown; cerr != nil {
+		a.commitUnknown = nil
+		return fmt.Errorf("committing transaction: %w: %w", ticket.ErrCommitUnknown, cerr)
 	}
 
 	a.commits++

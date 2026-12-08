@@ -699,6 +699,21 @@ func TestAddCCs_RolledBackAddRefundsTheDay(t *testing.T) {
 	assert.Zero(t, env.dailySpent(t, "lost@external.example"))
 }
 
+// A commit whose outcome is unknown may have gone through: the add's row can be
+// on the server while the client is told it failed. The address's day stays
+// spent, because refunding it would let the same day be spent twice. Only an error
+// from inside the transaction, or a rollback, gives the day back.
+func TestAddCCs_UnknownCommitKeepsTheDaySpent(t *testing.T) {
+	env := newCCEnv(t)
+	const addr = "unknown-commit@external.example"
+	env.h.atomic.commitUnknown = errors.New("connection reset during COMMIT")
+
+	_, err := env.add(env.requester(), false, addr)
+	require.ErrorIs(t, err, ticket.ErrCommitUnknown)
+	assert.Equal(t, 1, env.dailySpent(t, addr), "an add whose commit outcome is unknown gave the address's day back")
+	assert.Equal(t, 1, env.hourlySpent(t, env.reporter))
+}
+
 // A deadlock retry runs the add again. The first attempt's day unit is given
 // back at the start of the retry, so the address is charged once for the add.
 func TestAddCCs_RetriedAttemptChargesTheDayOnce(t *testing.T) {

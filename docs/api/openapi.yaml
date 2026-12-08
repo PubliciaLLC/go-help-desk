@@ -5634,6 +5634,19 @@ paths:
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: true
       parameters:
+        - name: relation
+          in: query
+          required: false
+          description: |
+            Requesters only. mine (also the default when absent) is the tickets they reported; cc is the
+            tickets they are a copy on; all is both. Staff and administrators get 400 bad_request
+            ("relation applies to requesters only") for any value. A value other than these is 400
+            bad_request ("invalid relation"). With copy recipients off every valid value answers the
+            caller's own tickets. A machine credential may send only mine: cc or all is 403
+            session_required.
+          schema:
+            type: string
+            enum: [mine, cc, all]
         - name: q
           in: query
           required: false
@@ -6115,6 +6128,14 @@ paths:
                 guest_phone:
                   type: string
                   description: With reporter_email and no account behind it, the guest's phone. Optional.
+                cc:
+                  type: array
+                  items:
+                    type: string
+                  description: Copy recipients for the new ticket, each an address. Needs copy recipients on (403 forbidden when they are off). Each address follows the rules of adding a copy (the requester's own address is 409 cc_is_requester, a refused address is 422). A machine credential is refused (403 session_required), because a copy is a session act. Nothing is created when any address is refused.
+                cc_can_reply:
+                  type: boolean
+                  description: Staff and administrators only, the "Can reply" box for every copy on the new ticket. Sent by anyone else, it is 400 bad_request ("cc_can_reply is set by staff only") and nothing is written. A machine credential is refused (403 session_required).
       responses:
         '201':
           description: The ticket as created and routed, as the caller may read it (a requester's has no assignee keys), with `warnings` when anything the caller sent was not applied.
@@ -6148,7 +6169,7 @@ paths:
             reporter_email is not a plain address (reporter_email: ...), or
             reporter_email has no account and guest submission is off, or
             guest_name is missing or blank with reporter_email. source_channel
-            is sent when it may not be (see that field). 429
+            is sent when it may not be (see that field). `cc_can_reply` sent by anyone but staff and administrators, and a copy address that is malformed (named as `cc[n]` in the error's field), are also 400. 429
             rate_limited when the caller's 40 an hour for reporter_email are used.
           content:
             application/json:
@@ -6163,7 +6184,24 @@ paths:
             that arrives with no user behind it. An OAuth client always has one,
             its service user, so it is not refused this way. Or `forbidden`:
             reporter_user_id or reporter_email was sent by a caller who is not
-            staff or an administrator.
+            staff or an administrator. Also `forbidden` when cc is sent while copy recipients are off, and `session_required` when a machine credential sends cc or cc_can_reply (a copy is a session act).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: |
+            `cc_is_requester` when a copy address is the requester's own (the copy is named as `cc[n]`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: |
+            `cc_address_unavailable` (the neutral answer, the same for a service account, an address that
+            opted out of this ticket, or a refusal the help desk makes; it does not say which) and
+            `cc_needs_account` when copies to addresses without an account are off and no live account
+            holds the address. Nothing is created.
           content:
             application/json:
               schema:

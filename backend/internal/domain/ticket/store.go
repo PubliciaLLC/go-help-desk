@@ -34,6 +34,12 @@ type Atomic interface {
 	InTx(ctx context.Context, fn func(Store, audit.Store, *notification.Changes) error) error
 }
 
+// ErrCommitUnknown is wrapped into the error an Atomic returns when its COMMIT
+// failed after fn succeeded: the transaction may have gone through. A caller
+// that gives back a reservation taken for the attempt must not do so then, since
+// the change it reserved for may be on the server (fail closed).
+var ErrCommitUnknown = errors.New("the commit outcome is unknown")
+
 // Store is the persistence interface for tickets and their sub-resources.
 type Store interface {
 	// Ticket CRUD

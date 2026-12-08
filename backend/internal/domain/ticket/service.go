@@ -1131,6 +1131,10 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		}
 		return nil
 	}); err != nil {
+		// An unknown commit outcome keeps the days spent (fail closed).
+		if errors.Is(err, ErrCommitUnknown) {
+			return Ticket{}, err
+		}
 		if rerr := ccDays.refund(ctx); rerr != nil {
 			return Ticket{}, errors.Join(err, rerr)
 		}
