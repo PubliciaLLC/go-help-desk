@@ -3330,9 +3330,10 @@ paths:
       operationId: guestRemoveCC
       summary: Remove a copy recipient through a guest link.
       description: |
-        The guest's own link removes the rows it added (403 forbidden for a row a
-        staff member added). A copy's link removes its own row only (Remove me). Any
-        other row, and a row of another ticket, is the generic 404.
+        The guest's own link removes the rows it added. A copy's link removes its
+        own row only (Remove me). Any other row, including a row a staff member
+        added on the link's own ticket, and a row of another ticket, is the generic
+        404, the same answer as a row that does not exist.
       tags: ['Guest']
       x-ghd-handler: handleGuestRemoveCC
       security:
@@ -3340,8 +3341,6 @@ paths:
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
-        '403':
-          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/GuestNotFound'
   /api/v1/guest/fields:

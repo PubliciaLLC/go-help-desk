@@ -912,7 +912,9 @@ they attempt answers `403` (owner default, R0 Q1).
   stays until staff remove it). A CC: **only themselves** ("Remove me", which
   stops mail about **this ticket**; there is no "stop all mail from this help
   desk" in 1.3.0). Anyone else is refused with `403 forbidden` (signed in) or
-  the generic `404` (a link). Removing a row that is not there is `204`.
+  the generic `404` (a link). A link's refusal of a row staff added on its own
+  ticket is the same generic `404` as a row that does not exist, so a guest
+  learns nothing from it. Removing a row that is not there is `204`.
   Removal hard-deletes the row and every link it holds (`ON DELETE CASCADE`);
   the conversation keeps who wrote what (`ticket_replies.cc_email`, below).
 - **Addresses.** `user.ValidateEmail` (ASCII, no display name, no quoted local
