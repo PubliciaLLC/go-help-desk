@@ -824,6 +824,11 @@ func (s *Service) requesterAddress(ctx context.Context, t Ticket) (string, error
 		return "", nil
 	}
 	email, err := s.userEmail(ctx, *t.ReporterUserID)
+	if errors.Is(err, user.ErrNotFound) {
+		// A requester account that was deleted has no address to mail. The copy
+		// add still goes on, and no notice is sent to it.
+		return "", nil
+	}
 	if err != nil {
 		return "", fmt.Errorf("reading the requester's address: %w", err)
 	}

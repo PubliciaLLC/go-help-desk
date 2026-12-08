@@ -1403,6 +1403,9 @@ func (s *Service) updateStatusInTx(ctx context.Context, st Store, au audit.Store
 		ev.Recipient = guestNotifyTarget(t, closing)
 		ev.GuestLink = !closing && hasGuestRecipient(t)
 		ev.StatusName = newStatus.Name
+		if err := copiesOf(ctx, st, t, actor, &ev); err != nil {
+			return Ticket{}, time.Time{}, err
+		}
 		ch.Raise(ev)
 	}
 
@@ -2308,15 +2311,8 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		// (notify_customer off mails none), leaving out the copy who wrote the
 		// reply. The requester's own reply names none: no copy is mailed about it.
 		if !internal && (actor.CCID != nil || !isRequester(t, actor)) {
-			rows, err := st.ListCCs(ctx, t.ID)
-			if err != nil {
-				return fmt.Errorf("reading copy recipients for the reply: %w", err)
-			}
-			for _, r := range rows {
-				ev.CCMail = append(ev.CCMail, r.ID)
-			}
-			if actor.CCID != nil {
-				ev.CCWriter = *actor.CCID
+			if err := copiesOf(ctx, st, t, actor, &ev); err != nil {
+				return err
 			}
 		}
 		// A public reply by the requester is what staff mail is for (#441).
@@ -2393,6 +2389,36 @@ func isRequester(t Ticket, actor Actor) bool {
 		return actor.RequesterSide(t)
 	}
 	return t.ReporterUserID != nil && *t.ReporterUserID == *actor.UserID
+}
+
+// copiesOf names on ev the copies a change mails (owner ruling S4): every copy on
+// the ticket, except the one that made the change, which is named as CCWriter.
+// Call it where the requester's mail is set up, so that a copy is mailed exactly
+// when the requester is; the splitter decides whether that mail goes out.
+func copiesOf(ctx context.Context, st Store, t Ticket, actor Actor, ev *notification.Event) error {
+	rows, err := st.ListCCs(ctx, t.ID)
+	if err != nil {
+		return fmt.Errorf("reading copy recipients for the change: %w", err)
+	}
+	for _, r := range rows {
+		if isWriterRow(r, actor) {
+			ev.CCWriter = r.ID
+			continue
+		}
+		ev.CCMail = append(ev.CCMail, r.ID)
+	}
+	return nil
+}
+
+// isWriterRow is whether copy row r is the one the actor made the change as: the
+// copy the actor signed in as or came by a link to, or the row that names the
+// actor's own account (a staff member or user who also holds a copy, acting in
+// their own persona).
+func isWriterRow(r CCRecord, actor Actor) bool {
+	if actor.CCID != nil && *actor.CCID == r.ID {
+		return true
+	}
+	return actor.UserID != nil && r.UserID.Valid && r.UserID.UUID == *actor.UserID
 }
 
 // replyAccess is the persona an actor writes a reply as, for CanAccessUpdate.
@@ -2507,6 +2533,9 @@ func (s *Service) resolveInTx(ctx context.Context, st Store, au audit.Store, ch 
 	ev.Recipient = guestRecipient(t)
 	ev.GuestLink = hasGuestRecipient(t)
 	ev.StatusName = s.sys.resolved.Name
+	if err := copiesOf(ctx, st, t, actor, &ev); err != nil {
+		return Ticket{}, false, err
+	}
 	ch.Raise(ev)
 	return t, false, nil
 }
@@ -2936,6 +2965,9 @@ func (s *Service) Reopen(ctx context.Context, ticketID uuid.UUID, targetStatusID
 			ev.Recipient = guestRecipient(t)
 			ev.GuestLink = hasGuestRecipient(t)
 			ev.StatusName = target.Name
+			if err := copiesOf(ctx, st, t, actor, &ev); err != nil {
+				return err
+			}
 			ch.Raise(ev)
 		}
 		// After the status is raised, so the priority it may raise is the
