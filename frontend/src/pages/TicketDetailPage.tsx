@@ -19,10 +19,12 @@ import { LinkedTicketsPanel } from '@/components/ticket/LinkedTicketsPanel'
 import { PriorityControl } from '@/components/ticket/PriorityControl'
 import { AuditFeed } from '@/components/ticket/AuditFeed'
 import { FollowersPanel } from '@/components/ticket/FollowersPanel'
+import { CopiedOnCard, type CopiedOnView } from '@/components/ticket/CopiedOnCard'
 import { CustomFieldsPanel } from '@/components/ticket/CustomFieldsPanel'
 import { ReplyComposer } from '@/components/ticket/ReplyComposer'
 import { AttachmentList, QuarantineBanner } from '@/components/ticket/AttachmentList'
 import { listAssignableStaff, listStatuses, type AssignableStaff } from '@/api/admin'
+import { listTicketCCs } from '@/api/tickets'
 import { apiRefusal, extractError } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { useResolvedTheme } from '@/store/theme'
@@ -276,6 +278,18 @@ export function TicketDetailPage() {
 
   const isStaffOrAdmin = user?.role === 'staff' || user?.role === 'admin'
   const isAdmin = user?.role === 'admin'
+
+  // WP-22: the viewer's own copy row, when they are copied on this ticket. The
+  // server answers a copy with its own row only, marked self, and a staff member
+  // in the copy persona gets the same. Its tier decides the page: a read-only copy
+  // gets no reply composer. The list is shared with the Copied on card.
+  const { data: copyRows = [] } = useQuery({
+    queryKey: ['ccs', id],
+    queryFn: () => listTicketCCs(id),
+  })
+  const selfCopy = copyRows.find((r) => r.self)
+  const readOnlyCopy = selfCopy?.access === 'read'
+  const copiedView: CopiedOnView = selfCopy ? 'copy' : isStaffOrAdmin ? 'staff' : 'requester'
 
   // The staff-readable list, not /admin/users.
   //
@@ -647,7 +661,12 @@ export function TicketDetailPage() {
             {/* Reply / work log form */}
             {/* Staff and admin may reply to, annotate and attach to a closed
                 ticket: the API always allowed it (#625). Requesters cannot. */}
-            {(!isClosed || isStaffOrAdmin) && (
+            {readOnlyCopy && (
+              <p role="note" className="rounded-md border border-border bg-subtle p-3 text-sm text-fg-soft">
+                You can read this conversation. You were copied on it, so you cannot reply or attach files here.
+              </p>
+            )}
+            {(!isClosed || isStaffOrAdmin) && !readOnlyCopy && (
               <>
                 {isClosed && (
                   <p className="text-sm text-fg-faint">Replying does not reopen this ticket.</p>
@@ -740,6 +759,8 @@ export function TicketDetailPage() {
             </Card>
 
             {isStaffOrAdmin && <LinkedTicketsPanel ticketId={id} />}
+
+            <CopiedOnCard ticketId={id} view={copiedView} />
 
             {/* Staff always see who follows (#441); the API refuses a requester. */}
             {isStaffOrAdmin && <FollowersPanel ticketId={id} />}

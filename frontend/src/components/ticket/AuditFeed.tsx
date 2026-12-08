@@ -28,6 +28,10 @@ const ACTION_LABELS: Record<string, string> = {
   followed: 'Started following',
   unfollowed: 'Stopped following',
   custom_field_changed: 'Custom field changed',
+  // Copy recipients (WP-22). The entry holds ids and counts, never an address.
+  cc_added: 'Copy added',
+  cc_removed: 'Copy removed',
+  cc_access_changed: 'Copy access changed',
 }
 
 function labelFor(action: string): string {

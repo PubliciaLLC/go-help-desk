@@ -2,7 +2,7 @@ import { api } from './client'
 import { seg } from './seg'
 import axios from 'axios'
 import type { TicketListParams } from '@/lib/ticketSearch'
-import type { Ticket, Reply, TicketLink, LinkType, Tag, Attachment, Category, TicketType, TicketItem, StatusHistoryEntry, TicketAuditEntry, TicketFollower, Assignment, TicketFieldValue, CannedResponse, Priority } from './types'
+import type { Ticket, Reply, TicketLink, LinkType, Tag, Attachment, Category, TicketType, TicketItem, StatusHistoryEntry, TicketAuditEntry, TicketFollower, Assignment, TicketFieldValue, CannedResponse, Priority, CopyList, CopyRecipient } from './types'
 
 export interface CreateTicketInput {
   subject: string
@@ -193,6 +193,31 @@ export async function removeTicketFollower(ticketId: string, userId: string): Pr
 
 export async function unfollowTicket(ticketId: string): Promise<void> {
   await api.delete(`/tickets/${seg(ticketId)}/follow`)
+}
+
+// Copy recipients on a ticket (WP-22). The list is answered in the viewer's own
+// shape. The add is session only; `canReply` is sent only by staff, who alone may
+// choose it, and is left out of a requester's add (the server refuses it there).
+export async function listTicketCCs(ticketId: string): Promise<CopyRecipient[]> {
+  const res = await api.get<CopyList>(`/tickets/${seg(ticketId)}/ccs`)
+  return res.data.ccs ?? []
+}
+
+export async function addTicketCCs(
+  ticketId: string,
+  emails: string[],
+  canReply?: boolean,
+): Promise<CopyRecipient[]> {
+  const body: { emails: string[]; can_reply?: boolean } = { emails }
+  if (canReply !== undefined) body.can_reply = canReply
+  const res = await api.post<CopyList>(`/tickets/${seg(ticketId)}/ccs`, body)
+  return res.data.ccs ?? []
+}
+
+// Removes one copy row. A copy removes its own row ("Remove me"); a requester the
+// rows it added; staff any row in reach.
+export async function removeTicketCC(ticketId: string, ccId: string): Promise<void> {
+  await api.delete(`/tickets/${seg(ticketId)}/ccs/${seg(ccId)}`)
 }
 
 export async function listTicketAudit(ticketId: string): Promise<TicketAuditEntry[]> {

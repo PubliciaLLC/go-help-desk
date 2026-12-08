@@ -250,6 +250,36 @@ export interface TicketFollower {
   created_at: string
 }
 
+// What a copy on a ticket may do (WP-22). The server computes it per row and
+// per viewer: 'read' (the public conversation only), 'reply' (reply and attach)
+// or 'reply_notes' (reply and attach, and read internal notes, which a staff
+// row gives on its own ticket).
+export type CopyAccess = 'read' | 'reply' | 'reply_notes'
+
+// One copy row in the shape the viewer may see (GET /tickets/{id}/ccs). Which
+// fields are present depends on the viewer: a copy sees only its own row, marked
+// self; a requester sees removable and added_by; staff see the flags, the
+// account and its state. Nothing here is an address the viewer may not see.
+export interface CopyRecipient {
+  id: string
+  email: string
+  self?: boolean
+  added_by?: 'requester' | 'staff'
+  added_by_user_id?: string | null
+  created_at?: string
+  removable?: boolean
+  can_reply?: boolean
+  staff_grant?: boolean
+  user_id?: string
+  account?: { display_name: string; role: string; state: 'active' | 'disabled' | 'deleted' }
+  access?: CopyAccess
+}
+
+export interface CopyList {
+  ccs: CopyRecipient[]
+  total: number
+}
+
 export interface TicketAuditEntry {
   id: string
   action: string
