@@ -174,3 +174,30 @@ func ccRowFor(ticketID uuid.UUID, email string) ticketstore.CC {
 	return ticketstore.CC{ID: uuid.New(), TicketID: ticketID, Email: email,
 		AddedBy: "requester", CanReply: true}
 }
+
+// TestConvert_RequesterRowIsDeleted: the account is the ticket's requester, so
+// its email-only copy row merges away with its links. The requester reaches the
+// ticket without a copy, and the row and its links go.
+func TestConvert_RequesterRowIsDeleted(t *testing.T) {
+	f := newConvertFixture(t)
+	ctx := context.Background()
+	current := "req-" + f.acctID.String() + "@example.test"
+	f.addAccount(t, current)
+	_, err := f.db.SQL.ExecContext(ctx, `UPDATE tickets SET reporter_user_id = $1 WHERE id = $2`, f.acctID, f.tk.ID)
+	require.NoError(t, err)
+
+	emailOnly := ccRowFor(f.tk.ID, current)
+	_, err = f.ts.UpsertCC(ctx, emailOnly)
+	require.NoError(t, err)
+	require.NoError(t, f.ts.CreateCCGuestToken(ctx, uuid.New(), f.tk.ID, emailOnly.ID, "cc-requester", time.Now().Add(time.Hour)))
+
+	n, err := f.svc.ConvertEmailOnlyCCs(ctx, f.acctID, current, ticket.ConvertedByPasswordReset)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+
+	rows, err := f.ts.ListCCs(ctx, f.tk.ID)
+	require.NoError(t, err)
+	require.Empty(t, rows, "the requester's row is merged away")
+	_, _, err = f.ts.TicketAndCCByGuestToken(ctx, "cc-requester")
+	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "its links go with it")
+}
