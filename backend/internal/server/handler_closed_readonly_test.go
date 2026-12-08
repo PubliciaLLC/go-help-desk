@@ -221,6 +221,9 @@ func TestReporter_EveryWriteIsRefusedOnTheirClosedTicket(t *testing.T) {
 	require.NoError(t, err)
 	base := "/api/v1/tickets/" + tk.ID.String()
 	setTicketCC(t, h, true) // or the copy add's 403 is the switch's, not the closed ticket's
+	// A requester may copy only where the guest position is not Off (S6), so the
+	// copy add reaches the closed ticket's refusal only in copy-only.
+	setGuestPosition(t, h, posCopyOnly)
 
 	cases := []struct {
 		name   string
