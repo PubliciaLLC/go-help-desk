@@ -392,6 +392,32 @@ func TestGuestResend_CopyOnlyNeverSendsAGuestTicketsLink(t *testing.T) {
 	require.Empty(t, email.got, "copy recipients only sent a link on a guest ticket")
 }
 
+// A copy on a guest's ticket can ask for its own link again (S9): a copy whose
+// link expired or was lost has no other way back to the ticket until the next
+// mail. The guest ticket's position rule decides it: guest submission admits a
+// copy's link there, copy recipients only does not.
+func TestGuestResend_ACopyOnAGuestTicketGetsItsLink(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	setTicketCC(t, h, true)
+	tk, _ := guestOwnedTicket(t, h)
+	ccLinkOn(t, h, tk.ID, "copied@test.local")
+
+	setGuestPosition(t, h, posSubmission)
+	out, ok, err := h.srv.PrepareGuestLink(ctx, resendEvent(string(tk.TrackingNumber), "copied@test.local"))
+	require.NoError(t, err)
+	require.True(t, ok, "a copy on a guest's ticket is sent its own link in guest submission")
+	require.NotEmpty(t, out.GuestToken)
+	require.Equal(t, "copied@test.local", out.Recipient)
+
+	setGuestPosition(t, h, posCopyOnly)
+	out, ok, err = h.srv.PrepareGuestLink(ctx, resendEvent(string(tk.TrackingNumber), "copied@test.local"))
+	require.NoError(t, err)
+	require.False(t, ok, "copy recipients only sends nothing for a copy on a guest's ticket")
+	require.Empty(t, out.GuestToken)
+}
+
 func setTicketCC(t *testing.T, h *harness, on bool) {
 	t.Helper()
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyTicketCCEnabled, on))
