@@ -45,6 +45,9 @@ export interface SiteConfig {
   // ticket, and the most addresses one ticket may hold. Absent reads as off.
   ticket_cc_enabled?: boolean
   ticket_cc_max_per_ticket?: number
+  // The guest position's copy switch (S6): with guest submission off, it is what
+  // lets a requester copy (Copy recipients only). Off is both switches off.
+  guest_cc_enabled?: boolean
 }
 
 export async function getSiteConfig(): Promise<SiteConfig> {

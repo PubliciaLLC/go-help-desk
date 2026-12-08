@@ -14,6 +14,7 @@ import { extractError } from '@/api/client'
 import { getSiteConfig } from '@/api/admin'
 import { getMe } from '@/api/auth'
 import { useAuthStore } from '@/store/auth'
+import { mayAddCopies } from '@/lib/copyPosition'
 import { Layout } from '@/components/Layout'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
 import { RequesterPicker } from '@/components/ticket/RequesterPicker'
@@ -234,7 +235,7 @@ export function NewTicketPage() {
         item_id: canChooseItem ? (itemId || undefined) : undefined,
         priority: isStaffOrAdmin ? priority : undefined,
         custom_fields: Object.keys(customFieldValues).length > 0 ? customFieldValues : undefined,
-        cc: site?.ticket_cc_enabled && ccs.length > 0 ? ccs : undefined,
+        cc: mayAddCopies(site, isStaffOrAdmin) && ccs.length > 0 ? ccs : undefined,
       })
 
       if (files.length === 0) {
@@ -450,11 +451,11 @@ export function NewTicketPage() {
                 </div>
               )}
 
-              {site?.ticket_cc_enabled && (
+              {mayAddCopies(site, isStaffOrAdmin) && (
                 <CCChips
                   value={ccs}
                   onChange={setCcs}
-                  max={site.ticket_cc_max_per_ticket}
+                  max={site?.ticket_cc_max_per_ticket}
                   errorIndex={ccError?.index}
                   errorMessage={ccError?.message}
                   disabled={isUploading}

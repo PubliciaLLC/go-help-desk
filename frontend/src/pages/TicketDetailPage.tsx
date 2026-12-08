@@ -28,6 +28,7 @@ import { listTicketCCs } from '@/api/tickets'
 import { apiRefusal, extractError } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { useResolvedTheme } from '@/store/theme'
+import { mayAddCopies } from '@/lib/copyPosition'
 import { readableStatusColor } from '@/lib/statusColor'
 import { StatusDot } from '@/components/ticket/StatusDot'
 import { Layout } from '@/components/Layout'
@@ -774,7 +775,7 @@ export function TicketDetailPage() {
             {isStaffOrAdmin && <LinkedTicketsPanel ticketId={id} />}
 
             {(ccsOn || isStaffOrAdmin || selfCopy) && (
-              <CopiedOnCard ticketId={id} view={copiedView} canAdd={ccsOn} />
+              <CopiedOnCard ticketId={id} view={copiedView} canAdd={mayAddCopies(site, roleStaff)} />
             )}
 
             {/* Staff always see who follows (#441); the API refuses a requester. */}

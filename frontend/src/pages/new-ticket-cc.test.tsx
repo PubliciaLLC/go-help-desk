@@ -36,10 +36,14 @@ function signInAs(role: 'user' | 'staff') {
   })
 }
 
-function site(ccOn: boolean) {
+// The site, in the guest position Copy recipients only unless told otherwise:
+// there a requester may copy (S6). Off is no guest submission and no guest copies.
+function site(ccOn: boolean, position: 'copy_only' | 'off' = 'copy_only') {
   vi.spyOn(adminApi, 'getSiteConfig').mockResolvedValue({
     name: 'Help', logo_url: '', version: 'test',
     ticket_cc_enabled: ccOn, ticket_cc_max_per_ticket: 10,
+    guest_submission_enabled: false,
+    guest_cc_enabled: position === 'copy_only',
   })
 }
 
@@ -94,6 +98,25 @@ describe('the copy recipients field on a new ticket', () => {
     await fillTicket(user)
 
     expect(screen.queryByLabelText(/copy recipients/i)).toBeNull()
+  })
+
+  it('is hidden from a requester in the guest position Off, and still offered to staff', async () => {
+    signInAs('user')
+    site(true, 'off')
+    const user = userEvent.setup()
+    renderWithQuery(<NewTicketPage />)
+    await fillTicket(user)
+    await screen.findByRole('button', { name: /submit ticket/i })
+    expect(screen.queryByLabelText(/copy recipients/i)).toBeNull()
+  })
+
+  it('is offered to staff in the guest position Off', async () => {
+    signInAs('staff')
+    site(true, 'off')
+    const user = userEvent.setup()
+    renderWithQuery(<NewTicketPage />)
+    await fillTicket(user)
+    expect(await screen.findByLabelText(/copy recipients/i)).toBeTruthy()
   })
 
   it('a 422 naming cc[1] marks the second chip and keeps what was typed', async () => {
