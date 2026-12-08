@@ -1178,6 +1178,9 @@ type Querier interface {
 	//
 	// LEFT JOIN: author_id is NULL for a guest's reply, which is the one case
 	// where there is genuinely no account behind the message.
+	//
+	// author_is_requester is the reply's author being the ticket's reporter, the
+	// account that asked. A link's view needs it to tell the requester from support.
 	ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ListRepliesRow, error)
 	// status_id is the Resolved status's id. Without this filter, a row that
 	// satisfies resolved_at < $1 but sits in a different status (a legacy row

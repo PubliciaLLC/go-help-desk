@@ -3225,7 +3225,8 @@ paths:
       description: |
         Returns the ticket the token names, as the guest may see it. Assignee, group, reporter and resolution
         data are not included. Only replies the guest may see are included, with their author removed.
-        from_you is true for the guest's own replies.
+        from_you is true only for the viewer's own words: the guest's on the guest's link, the copy's on a copy's link.
+        side says who wrote each reply from the viewer's seat: you, requester, copy (another copy recipient) or support.
         A closed ticket can still be read. Closing stops links being rotated but does not revoke them, so
         the last link sent reads the archive until that link expires.
 
@@ -15336,15 +15337,16 @@ components:
         sort_order: {type: integer}
         created_at: {type: string, format: date-time}
     AccountGuestReply:
-      description: A reply as a guest sees it. Internal notes are never included and the author is not named. from_you is true for replies the guest wrote.
+      description: A reply as a guest, or a copy recipient on a link, sees it. Internal notes are never included and the author is not named. from_you is true only for the viewer's own words; side says who wrote it from the viewer's seat.
       type: object
-      required: [id, body, body_format, created_at, from_you]
+      required: [id, body, body_format, created_at, from_you, side]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         body: {type: string}
         body_format: {$ref: '#/components/schemas/TextFormat'}
         created_at: {type: string, format: date-time}
         from_you: {type: boolean}
+        side: {type: string, enum: [you, requester, copy, support]}
     Passkey:
       description: A registered passkey as GET /me/passkeys returns it. The authenticator's credential id, public key, sign count and model identifier are never returned.
       type: object

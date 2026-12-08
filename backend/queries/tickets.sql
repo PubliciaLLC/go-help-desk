@@ -209,8 +209,13 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
 --
 -- LEFT JOIN: author_id is NULL for a guest's reply, which is the one case
 -- where there is genuinely no account behind the message.
-SELECT r.*, u.display_name AS author_display_name
+--
+-- author_is_requester is the reply's author being the ticket's reporter, the
+-- account that asked. A link's view needs it to tell the requester from support.
+SELECT r.*, u.display_name AS author_display_name,
+       CAST(COALESCE(r.author_id = t.reporter_user_id, false) AS boolean) AS author_is_requester
 FROM ticket_replies r
+JOIN tickets t ON t.id = r.ticket_id
 LEFT JOIN users u ON u.id = r.author_id
 WHERE r.ticket_id = $1
 ORDER BY r.created_at ASC;

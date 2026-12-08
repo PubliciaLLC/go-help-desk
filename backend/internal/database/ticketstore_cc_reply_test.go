@@ -80,3 +80,26 @@ func TestListFiltered_AwaitingReply_CopyRepliesDoNotCount(t *testing.T) {
 	}
 	require.True(t, slices.Contains(names, tk.Subject), "a copy's staff reply must not clear awaiting: %v", names)
 }
+
+// author_is_requester is the reply's author being the ticket's reporter. A link's
+// view reads it to tell the requester's words from support's.
+func TestListReplies_AuthorIsRequesterIsTheReporter(t *testing.T) {
+	f := newSearchFixture(t)
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	tk := f.mk(spec{subject: "who asked", reporter: &f.bob, created: now.Add(-time.Hour)})
+
+	write := func(r ticket.Reply) {
+		r.ID, r.TicketID, r.Body, r.BodyFormat = uuid.New(), tk.ID, "b", ticket.TextFormatPlain
+		require.NoError(t, f.ts.CreateReply(f.ctx, r))
+	}
+	write(ticket.Reply{AuthorID: &f.bob.ID, CreatedAt: now})
+	write(ticket.Reply{AuthorID: &f.staff.ID, CreatedAt: now.Add(time.Minute)})
+	write(ticket.Reply{CreatedAt: now.Add(2 * time.Minute)})
+
+	got, err := f.ts.ListReplies(f.ctx, tk.ID)
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	require.True(t, got[0].AuthorIsRequester, "the reporter's own reply")
+	require.False(t, got[1].AuthorIsRequester, "a staff member's reply")
+	require.False(t, got[2].AuthorIsRequester, "a guest's reply has no author")
+}

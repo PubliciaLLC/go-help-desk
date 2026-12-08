@@ -199,7 +199,7 @@ func TestRepliesFor_GuestShape(t *testing.T) {
 	require.NoError(t, json.Unmarshal(b, &rows))
 	require.Len(t, rows, 2, "no internal note")
 	for _, row := range rows {
-		require.Equal(t, []string{"body", "body_format", "created_at", "from_you", "id"}, sorted(keysOf(t, row)))
+		require.Equal(t, []string{"body", "body_format", "created_at", "from_you", "id", "side"}, sorted(keysOf(t, row)))
 	}
 	require.Equal(t, true, rows[0]["from_you"])
 	require.Equal(t, false, rows[1]["from_you"])
@@ -227,7 +227,7 @@ func TestRepliesFor_AnythingButARequesterFailsClosedToTheGuestShape(t *testing.T
 			var rows []map[string]any
 			require.NoError(t, json.Unmarshal(b, &rows), string(b))
 			require.Len(t, rows, 1, name+" "+how)
-			require.Equal(t, []string{"body", "body_format", "created_at", "from_you", "id"}, sorted(keysOf(t, rows[0])), name+" "+how)
+			require.Equal(t, []string{"body", "body_format", "created_at", "from_you", "id", "side"}, sorted(keysOf(t, rows[0])), name+" "+how)
 			require.NotContains(t, string(b), "Ada Staff", name+" "+how)
 		}
 	}

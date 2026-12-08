@@ -22,6 +22,7 @@ import { AttachmentUpload, type UploadState } from '@/components/AttachmentUploa
 import { Button } from '@/components/ui/button'
 import { TextLimit } from '@/components/TextLimit'
 import { isOverLimit } from '@/lib/textLimit'
+import { guestReplyLabel } from '@/lib/guestReplyLabel'
 import { MarkdownEditor } from '@/components/editor/MarkdownEditor'
 import { TicketText } from '@/components/TicketText'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -296,7 +297,7 @@ export function GuestTicketViewPage() {
                 <p className="text-xs text-fg-muted mb-1">
                   {/* Staff are described, never named: the server sends no
                       identity for a reply that is not the guest's own. */}
-                  {r.from_you ? 'You' : 'Support'} ·{' '}
+                  {guestReplyLabel(r.side)} ·{' '}
                   {new Date(r.created_at).toLocaleString()}
                 </p>
                 <TicketText text={r.body} format={r.body_format} className="text-fg" />

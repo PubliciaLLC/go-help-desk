@@ -15,10 +15,16 @@ export interface GuestReply {
   body: string
   body_format: TextFormat
   created_at: string
-  // True for the guest's own messages. The server derives it from the reply
-  // having no author and sends no identity, so staff are never named.
+  // True only for the viewer's own words: the guest's on the guest's link, the
+  // copy's on a copy's link. The server sends no identity, so staff are never named.
   from_you: boolean
+  // Who wrote it, from this viewer's seat (see guestReplyLabel).
+  side: GuestReplySide
 }
+
+// you: the viewer; requester: the account or guest who asked; copy: another copy
+// recipient; support: staff.
+export type GuestReplySide = 'you' | 'requester' | 'copy' | 'support'
 
 export interface GuestTicket {
   tracking_number: string

@@ -217,7 +217,7 @@ func TestGuestReplies_OneShapeListedAndPosted(t *testing.T) {
 	res := h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", token, map[string]any{"body": "thanks", "internal": true})
 	posted := readAll(t, res)
 	require.Equal(t, http.StatusCreated, res.StatusCode, string(posted))
-	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "from_you"}, rawKeys(keysOfBody(t, posted)), string(posted))
+	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "from_you", "side"}, rawKeys(keysOfBody(t, posted)), string(posted))
 	require.JSONEq(t, "true", string(keysOfBody(t, posted)["from_you"]))
 	require.JSONEq(t, `"plain"`, string(keysOfBody(t, posted)["body_format"]))
 
@@ -230,7 +230,7 @@ func TestGuestReplies_OneShapeListedAndPosted(t *testing.T) {
 	require.NoError(t, json.Unmarshal(read, &page))
 	require.Len(t, page.Replies, 2, "the internal note is not shown, the guest's own reply is")
 	for _, r := range page.Replies {
-		require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "from_you"}, rawKeys(r))
+		require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "from_you", "side"}, rawKeys(r))
 	}
 	require.JSONEq(t, "false", string(page.Replies[0]["from_you"]))
 	require.JSONEq(t, "true", string(page.Replies[1]["from_you"]))

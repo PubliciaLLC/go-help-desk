@@ -244,15 +244,47 @@ type requesterReply struct {
 	CopyRecipient *CopyRecipient `json:"copy_recipient"`
 }
 
-// guestReply is a reply as a guest receives it. A reply with no author is the
-// guest's own (nothing else writes one), which is all a guest needs to tell the
-// two apart, and it names nobody.
+// guestReply is a reply as a guest, or a copy on a link, receives it. It names
+// nobody. from_you is true only for the viewer's own words, and side says who
+// wrote the reply from the viewer's seat: you, requester, copy or support.
 type guestReply struct {
 	ID         uuid.UUID  `json:"id"`
 	Body       string     `json:"body"`
 	BodyFormat TextFormat `json:"body_format"`
 	CreatedAt  time.Time  `json:"created_at"`
 	FromYou    bool       `json:"from_you"`
+	Side       string     `json:"side"`
+}
+
+// The sides a link's reply is labelled with.
+const (
+	sideYou       = "you"
+	sideRequester = "requester"
+	sideCopy      = "copy"
+	sideSupport   = "support"
+)
+
+// guestSide is who wrote a reply, from a link viewer's seat. The guest's own link
+// (GuestCCID is nil) and a copy's link differ only in which reply is "you": the
+// copy's own words on its link, the guest's words on the guest's. A reply with no
+// author and no copy row is the guest's (nothing else writes one).
+func guestSide(v viewer.Viewer, r Reply) string {
+	onCopyLink := v.GuestCCID != uuid.Nil
+	switch {
+	case r.ByCC:
+		if onCopyLink && r.CCID != nil && *r.CCID == v.GuestCCID {
+			return sideYou
+		}
+		return sideCopy
+	case r.AuthorID == nil:
+		if onCopyLink {
+			return sideRequester
+		}
+		return sideYou
+	case r.AuthorIsRequester:
+		return sideRequester
+	}
+	return sideSupport
 }
 
 // seesNotes says whether the viewer is shown internal notes. A copy is judged by
@@ -333,7 +365,9 @@ func ReplyFor(v viewer.Viewer, r Reply) any {
 // forgot to build a viewer cannot be handed a staff member's name.
 func replyView(v viewer.Viewer, r Reply) any {
 	if v.Kind != viewer.Requester {
-		return guestReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, FromYou: r.AuthorID == nil}
+		side := guestSide(v, r)
+		return guestReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt,
+			FromYou: side == sideYou, Side: side}
 	}
 	name := r.AuthorName
 	if name == "" {

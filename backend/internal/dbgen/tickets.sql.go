@@ -1772,8 +1772,10 @@ func (q *Queries) ListQuarantinedTicketIDs(ctx context.Context, ticketIds []uuid
 }
 
 const listReplies = `-- name: ListReplies :many
-SELECT r.id, r.ticket_id, r.author_id, r.body, r.internal, r.created_at, r.notify_customer, r.body_format, r.body_tsv, r.cc_id, r.cc_email, r.by_cc, u.display_name AS author_display_name
+SELECT r.id, r.ticket_id, r.author_id, r.body, r.internal, r.created_at, r.notify_customer, r.body_format, r.body_tsv, r.cc_id, r.cc_email, r.by_cc, u.display_name AS author_display_name,
+       CAST(COALESCE(r.author_id = t.reporter_user_id, false) AS boolean) AS author_is_requester
 FROM ticket_replies r
+JOIN tickets t ON t.id = r.ticket_id
 LEFT JOIN users u ON u.id = r.author_id
 WHERE r.ticket_id = $1
 ORDER BY r.created_at ASC
@@ -1793,6 +1795,7 @@ type ListRepliesRow struct {
 	CcEmail           sql.NullString `json:"cc_email"`
 	ByCc              bool           `json:"by_cc"`
 	AuthorDisplayName sql.NullString `json:"author_display_name"`
+	AuthorIsRequester bool           `json:"author_is_requester"`
 }
 
 // The author's display name comes back with the reply.
@@ -1805,6 +1808,9 @@ type ListRepliesRow struct {
 //
 // LEFT JOIN: author_id is NULL for a guest's reply, which is the one case
 // where there is genuinely no account behind the message.
+//
+// author_is_requester is the reply's author being the ticket's reporter, the
+// account that asked. A link's view needs it to tell the requester from support.
 func (q *Queries) ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ListRepliesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listReplies, ticketID)
 	if err != nil {
@@ -1828,6 +1834,7 @@ func (q *Queries) ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ListRe
 			&i.CcEmail,
 			&i.ByCc,
 			&i.AuthorDisplayName,
+			&i.AuthorIsRequester,
 		); err != nil {
 			return nil, err
 		}

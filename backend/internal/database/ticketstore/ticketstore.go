@@ -398,18 +398,19 @@ func (s *Store) ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ticket.R
 	out := make([]ticket.Reply, len(rows))
 	for i, r := range rows {
 		out[i] = ticket.Reply{
-			ID:             r.ID,
-			TicketID:       r.TicketID,
-			AuthorID:       database.UUIDPtr(r.AuthorID),
-			AuthorName:     r.AuthorDisplayName.String,
-			Body:           r.Body,
-			BodyFormat:     ticket.TextFormat(r.BodyFormat),
-			Internal:       r.Internal,
-			NotifyCustomer: r.NotifyCustomer,
-			CreatedAt:      r.CreatedAt,
-			CCID:           database.UUIDPtr(r.CcID),
-			CCEmail:        r.CcEmail.String,
-			ByCC:           r.ByCc,
+			ID:                r.ID,
+			TicketID:          r.TicketID,
+			AuthorID:          database.UUIDPtr(r.AuthorID),
+			AuthorName:        r.AuthorDisplayName.String,
+			Body:              r.Body,
+			BodyFormat:        ticket.TextFormat(r.BodyFormat),
+			Internal:          r.Internal,
+			NotifyCustomer:    r.NotifyCustomer,
+			CreatedAt:         r.CreatedAt,
+			CCID:              database.UUIDPtr(r.CcID),
+			CCEmail:           r.CcEmail.String,
+			ByCC:              r.ByCc,
+			AuthorIsRequester: r.AuthorIsRequester,
 		}
 	}
 	return out, nil

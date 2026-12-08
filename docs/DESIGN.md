@@ -1226,7 +1226,11 @@ they attempt answers `403` (owner default, R0 Q1).
   answer says nothing about accounts there either. In the conversation a CC's reply is labelled with the CC's
   address for the requester, "You" for the CC who wrote it, and "Another copy
   recipient" for other CCs; staff see the address and, for a linked CC, the
-  account's name.
+  account's name. On a link the reply carries `side`, from the viewer's seat:
+  `you` (the viewer's own words, the only `from_you`), `requester` (the account
+  or guest who asked), `copy` (another copy recipient) or `support` (staff). A
+  reply's author is the requester when it is the ticket's reporter (the
+  `author_is_requester` read), so support is never mislabelled as them.
 - **Links for email-only CCs.** A CC's link is a guest access token naming the
   ticket **and the CC** (`guest_access_tokens.cc_id`, which must name a CC of
   the same ticket). Every rule of the guest's link applies (Guest Submission):
@@ -1368,8 +1372,8 @@ submission and do not move to the position. Off:
   `ticket_cc_max_per_ticket` addresses) on `POST /tickets`, refused to a
   machine credential (`403 session_required`) and to a guest. The ticket
   object's fields do not change, so the requester and guest allowed lists and
-  their key tests do not either; replies gain `cc_id` and `cc_email`, and the
-  guest reply view `side`.
+  their key tests do not either; replies gain `copy_recipient` (a requester's
+  reply) and the guest reply view gains `side` (see the copy label above).
 - **Data.** `ticket_ccs`, `ticket_cc_optouts`, `guest_access_tokens.cc_id` and
   `.revoked_at`, `ticket_replies.cc_id` and `.cc_email`, `attachments.cc_id`
   and `.cc_email`, `password_reset_tokens.sent_to`, migration `000079_ticket_ccs`. Email

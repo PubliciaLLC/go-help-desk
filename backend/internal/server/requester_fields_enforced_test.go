@@ -69,9 +69,9 @@ func guestRules() fieldRules {
 	for _, k := range ticket.GuestTicketKeys() {
 		r.allowed[k] = true
 	}
-	// A guest's reply is {id, body, body_format, created_at, from_you}; no
+	// A guest's reply is {id, body, body_format, created_at, from_you, side}; no
 	// attachment is listed to a guest.
-	r.reply = map[string]bool{"id": true, "body": true, "body_format": true, "created_at": true, "from_you": true}
+	r.reply = map[string]bool{"id": true, "body": true, "body_format": true, "created_at": true, "from_you": true, "side": true}
 	r.replyNever = asKeySet(ticket.RequesterNeverReplyKeys())
 	r.attachment, r.attachmentNever = nil, nil
 	return r
