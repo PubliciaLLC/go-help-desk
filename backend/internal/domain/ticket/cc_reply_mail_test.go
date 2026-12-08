@@ -149,6 +149,13 @@ func TestCopyMail_ExactMailedSet(t *testing.T) {
 			run: func(env *ccEnv, tk ticket.Ticket, _ ticket.CCRecord) error {
 				return statusChange(env, tk, env.h.resolvedStatus.ID, env.staff())
 			}},
+		// The Resolve door (the UI's Resolve button) is a second route into
+		// resolveInTx; it must name the copies too (S1 of the G4 round-3 review).
+		{name: "staff resolves by the Resolve door, guest ticket", guest: true, want: mailedSet{true, []string{"a", "b"}},
+			run: func(env *ccEnv, tk ticket.Ticket, _ ticket.CCRecord) error {
+				_, err := env.h.svc.Resolve(ctx, tk.ID, "notes", env.staff())
+				return err
+			}},
 		{name: "staff reopens a resolved guest ticket", guest: true, resolved: true, want: mailedSet{true, []string{"a", "b"}},
 			run: func(env *ccEnv, tk ticket.Ticket, _ ticket.CCRecord) error {
 				return statusChange(env, tk, env.h.newStatus.ID, env.staff())
