@@ -110,6 +110,13 @@ test('an upgraded install is walked through the wizard once, at 320px', async ({
   await expect(page.getByText('12 accounts are still on an old password.')).toBeVisible()
   await expect(page.getByText(/email is not set up/i)).toBeVisible()
   await noHorizontalOverflow(page)
+  await page.getByRole('button', { name: 'Next' }).click()
+
+  // Step 6: copy recipients, the last step while guest links are off. Off after
+  // an upgrade, so the box starts unticked.
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText('Copy recipients')
+  await expect(page.getByLabel('Allow copy recipients on tickets')).not.toBeChecked()
+  await noHorizontalOverflow(page)
   await page.getByRole('button', { name: 'Finish' }).click()
 
   await expect(page).toHaveURL(/\/dashboard$/)
@@ -129,11 +136,11 @@ test('with guest submission on, the guest uploads step fits at 320px and saves',
 
   await page.goto('/dashboard')
   await expect(page).toHaveURL(/\/after-upgrade$/)
-  await expect(page.getByText('Step 1 of 6')).toBeVisible()
-  for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'Skip' }).click()
+  await expect(page.getByText('Step 1 of 7')).toBeVisible()
+  for (let i = 0; i < 6; i++) await page.getByRole('button', { name: 'Skip' }).click()
 
   await expect(page.getByRole('heading', { level: 2 })).toHaveText('Guest file uploads')
-  await expect(page.getByText('Step 6 of 6')).toBeVisible()
+  await expect(page.getByText('Step 7 of 7')).toBeVisible()
   await noHorizontalOverflow(page)
 
   const box = page.getByLabel('Guests may attach files')
@@ -153,8 +160,8 @@ test('with guest submission on, the guest uploads step fits at 320px and saves',
 test('with guest submission off there is no guest step, and the wizard says why', async ({ page }) => {
   await mockUpgradedInstall(page, { guest_submission_enabled: false })
   await page.goto('/dashboard')
-  await expect(page.getByText('Step 1 of 5')).toBeVisible()
-  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Skip' }).click()
+  await expect(page.getByText('Step 1 of 6')).toBeVisible()
+  for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'Skip' }).click()
   await expect(page.getByText(/guest file uploads stay off/i)).toBeVisible()
   await noHorizontalOverflow(page)
 })

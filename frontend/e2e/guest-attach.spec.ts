@@ -40,6 +40,9 @@ test('a guest attaches a small file at 320px', async ({ page, browserName }) => 
         tracking_number: 'GHD-2026-000042', subject: 'Printer jammed', description: 'again',
         status: 'In Progress', created_at: '2026-09-20T10:00:00Z', replies: [],
       } })
+    } else if (path === '/api/v1/guest/ccs') {
+      // The copy list the guest page reads: this link is the requester's, so no row is its own.
+      await route.fulfill({ json: { ccs: [], total: 0 } })
     } else if (path === '/api/v1/guest/attachments' && req.method() === 'POST') {
       uploaded = { auth: req.headers()['authorization'], body: req.postData() ?? '' }
       await route.fulfill({ status: 201, json: { id: 'a1', filename: 'printer.txt' } })
