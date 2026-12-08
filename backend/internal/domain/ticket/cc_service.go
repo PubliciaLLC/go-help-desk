@@ -104,7 +104,7 @@ type CCDeps struct {
 	// Hourly is the requester's per-address budget, keyed "cc-add:<user id>".
 	Hourly *ratelimit.Limiter
 	// Daily is the per-address budget for new copies on the requester side,
-	// keyed "cc-target:<sha256 of the address>".
+	// keyed by the sha256 of the address (stored as "cc-target:<sha256>").
 	Daily *ratelimit.Limiter
 	// Staff is the staff member's budget, keyed "cc-add-staff:<user id>",
 	// CCStaffAddsPerHour an hour.
@@ -249,9 +249,10 @@ func takeCCUnits(ctx context.Context, units []ccUnit) ([]ccDayUnit, error) {
 	return spent, nil
 }
 
-// refundCCUnit gives back a unit the budget refused. Nothing else is ever
-// refunded: a unit whose address reached a holder lookup stays spent, whatever
-// the add does after it (AddCCs), so a probe cannot be priced and then undone.
+// refundCCUnit gives back a unit the budget refused, or a day unit of an add
+// that did not commit (copyDays). No hourly unit is refunded after a lookup:
+// one whose address reached a holder lookup stays spent, whatever the add does
+// after it, so a probe cannot be priced and then undone.
 func refundCCUnit(ctx context.Context, l *ratelimit.Limiter, key string, t ratelimit.Taken) error {
 	if l == nil {
 		return nil
@@ -458,7 +459,7 @@ func (s *Service) planCopies(ctx context.Context, st Store, t Ticket, emails []s
 		if !p.day {
 			continue
 		}
-		key := "cc-target:" + addressDigest(p.row.Email)
+		key := addressDigest(p.row.Email)
 		taken, err := takeCCUnit(ctx, s.cc.Daily, key, lim.NewPerAddressPerDay)
 		if err != nil {
 			return nil, err

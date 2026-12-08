@@ -179,7 +179,7 @@ func (e *ccEnv) hourlySpent(t *testing.T, reporter uuid.UUID) int {
 }
 
 // dailySpent is the address's day count on the requester side (the Daily
-// limiter's key: its name, then cc-target:<sha256 of the address>).
+// limiter stores it as cc-target:<sha256 of the address>).
 func (e *ccEnv) dailySpent(t *testing.T, email string) int {
 	t.Helper()
 	sum := sha256.Sum256([]byte(email))

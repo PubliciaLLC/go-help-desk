@@ -6191,7 +6191,9 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: |
-            `cc_is_requester` when a copy address is the requester's own (the copy is named as `cc[n]`).
+            `cc_is_requester` when a copy address is the requester's own (the copy is named as `cc[n]`), and
+            `cc_limit` when the ticket already has the most copies it can have (a create whose copies would
+            pass the cap is refused whole).
           content:
             application/json:
               schema:
@@ -6211,7 +6213,18 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
-          $ref: '#/components/responses/TooManyRequests'
+          description: |
+            `rate_limited`, as for every write (see TooManyRequests), and also when a copy budget is spent
+            (the caller's hourly copy adds, or a guest's copy budgets, when cc is sent). Retry-After says when
+            to try again. A used-up per-address new-copy day is not this answer; it is the neutral 422. Nothing
+            is created.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/tickets/fields:
     get:
       operationId: resolveFieldsForCTI
