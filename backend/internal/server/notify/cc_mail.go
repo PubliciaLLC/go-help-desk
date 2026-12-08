@@ -2,7 +2,9 @@ package notify
 
 import (
 	"context"
+	"html"
 	"log/slog"
+	"strings"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
@@ -11,6 +13,36 @@ import (
 // It is a fixed sentence in code, never a template: a copy's mail is the
 // requester's mail for the change, with this added.
 const ccReadOnlyNotice = "You can read the conversation through the link above."
+
+// ccNotice is the notice every mail a copy receives ends with (DESIGN, "The CC
+// notice"): why they got it, who added them, and how to stop. It is built here
+// from three values the server chose (the site name, the tracking number and
+// BASE_URL) and the role of who added the copy, never a name: a display name is
+// text somebody chose, and mailing it to a stranger is the spoofing vector.
+func ccNotice(site, tracking, baseURL string, byRequester bool) string {
+	who := "the " + site + " help desk"
+	if byRequester {
+		who = "the person who opened ticket " + tracking
+	}
+	return "You are receiving this because " + who + " added this address as a copy recipient on that ticket. " +
+		"To stop receiving email about this ticket, open the link above and choose \"Remove me\". " +
+		"To contact " + site + ", reply on the ticket through that link, or visit " + baseURL + "."
+}
+
+// ccNoticeWorstBytes is how big the HTML paragraph of the longest notice is, with
+// the real site name and worst-case values for the rest. The save-time size check
+// counts it, so a template that just fits does not fail only on a copy's send.
+func ccNoticeWorstBytes(site string) int {
+	url := "https://" + strings.Repeat("h", worstURLBytes-len("https://"))
+	tracking := strings.Repeat("N", worstTrackingBytes)
+	return max(len(ccNoticeParagraph(ccNotice(site, tracking, url, true))),
+		len(ccNoticeParagraph(ccNotice(site, tracking, url, false))))
+}
+
+// ccNoticeParagraph is a notice as the HTML part's paragraph.
+func ccNoticeParagraph(line string) string {
+	return "<p>" + html.EscapeString(line) + "</p>"
+}
 
 // CCMailPrep is the send-time step for a copy's mail, run by the email channel
 // just before it sends. It re-reads the copy row, the switches and the account,

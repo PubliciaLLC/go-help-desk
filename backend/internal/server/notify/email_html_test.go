@@ -126,7 +126,8 @@ func TestHTML_EveryTemplateCanCarryAnHTMLPart(t *testing.T) {
 	// two parts and the HTML part holds the link the mail exists to deliver.
 	for _, c := range goldenCases() {
 		t.Run(c.file, func(t *testing.T) {
-			plainRaw := captureMessage(t, c.send, nil)
+			// The same site name on both sides: a copy's notice names it (S5).
+			plainRaw := captureMessage(t, c.send, with(overrides()))
 			_, plainParts := parts(t, plainRaw)
 			var rows []emailtemplate.Override
 			for _, def := range Templates() {

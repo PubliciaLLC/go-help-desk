@@ -104,24 +104,26 @@ func (d *EmailDispatcher) Dispatch(ctx context.Context, event notification.Event
 	}
 	// A copy's mail is automated and says so (#696). Nothing else is.
 	var headers []string
+	if event.CCReadOnly {
+		body, htmlBody = endWith(body, htmlBody, ccReadOnlyNotice)
+	}
 	if isCopyMail(event) {
 		headers = append(headers, "Auto-Submitted: auto-generated")
-	}
-	if event.CCReadOnly {
-		body, htmlBody = withReadOnlyNotice(body, htmlBody)
+		// Every copy's mail ends with the notice, read-only or not (S5).
+		notice := ccNotice(d.siteName(ctx), event.TrackingNumber, d.cfg.BaseURL, event.CCAddedByRequester)
+		body, htmlBody = endWith(body, htmlBody, notice)
 	}
 	return d.sendMessageWith(to, subject, body, htmlBody, headers)
 }
 
-// withReadOnlyNotice ends a read-only copy's mail with the notice: a line of
-// the text part, and a paragraph before the close of the HTML part when it has
-// one.
-func withReadOnlyNotice(body, htmlBody []byte) ([]byte, []byte) {
-	body = append(append(body, '\n'), []byte(ccReadOnlyNotice+"\n")...)
+// endWith ends a copy's mail with line: a line of the text part, and a
+// paragraph before the close of the HTML part when it has one.
+func endWith(body, htmlBody []byte, line string) ([]byte, []byte) {
+	body = append(append(body, '\n'), []byte(line+"\n")...)
 	if len(htmlBody) == 0 {
 		return body, htmlBody
 	}
-	para := []byte("<p>" + ccReadOnlyNotice + "</p>")
+	para := []byte(ccNoticeParagraph(line))
 	if i := bytes.LastIndex(htmlBody, []byte("</body>")); i >= 0 {
 		return body, append(append(append([]byte(nil), htmlBody[:i]...), para...), htmlBody[i:]...)
 	}

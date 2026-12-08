@@ -25,6 +25,9 @@ var brandedShell = []emailtemplate.Override{
 func TestHTMLAll_EveryMailGetsAnHTMLPartOnceTheShellHasHTML(t *testing.T) {
 	for _, c := range goldenCases() {
 		t.Run(c.file, func(t *testing.T) {
+			if copyGolden(c.file) {
+				t.Skip(copyNoticeSkip)
+			}
 			_, plain := parts(t, captureMessage(t, c.send, nil))
 			mt, _, _, ps := readMessage(t, captureMessage(t, c.send, with(overrides(brandedShell...))))
 			require.Equal(t, "multipart/alternative", mt)

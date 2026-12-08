@@ -24,6 +24,12 @@ import (
 
 var goldenTicketID = uuid.MustParse("11111111-2222-3333-4444-555555555555")
 
+// copyGolden is a copy's mail. Its notice follows the shared footer, which the
+// wrap tests do not model; TestCCMail_EveryCopyMailEndsWithTheNotice pins it.
+func copyGolden(file string) bool { return file == "ticket_cc_added" }
+
+const copyNoticeSkip = "a copy's notice follows the footer: see TestCCMail_EveryCopyMailEndsWithTheNotice"
+
 type goldenCase struct {
 	file string
 	send func(d *EmailDispatcher) error

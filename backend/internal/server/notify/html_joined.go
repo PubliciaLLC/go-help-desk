@@ -106,6 +106,9 @@ func OverCapHTML(ovs map[string]emailtemplate.Override, siteName string) []OverC
 	shellHTML := ovs[NameHeader].HTML != "" || ovs[NameFooter].HTML != ""
 	var out []OverCap
 	shells := 0
+	// A copy's mail ends with the notice, which is joined to every content
+	// template's HTML part (S5).
+	notice := ccNoticeWorstBytes(siteName)
 	if shellHTML {
 		for _, name := range []string{NameHeader, NameFooter} {
 			def, _ := LookupTemplate(name)
@@ -143,7 +146,7 @@ func OverCapHTML(ovs map[string]emailtemplate.Override, siteName string) []OverC
 		default:
 			continue
 		}
-		if total := shells + own; total > MaxRenderedHTMLBytes {
+		if total := shells + own + notice; total > MaxRenderedHTMLBytes {
 			out = append(out, OverCap{Name: def.Name, Label: def.Label, Bytes: total})
 		}
 	}

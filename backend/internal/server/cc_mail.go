@@ -117,6 +117,8 @@ func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (noti
 		ev.TrackingNumber = string(t.TrackingNumber)
 	}
 	ev.CCReadOnly = m.ReadOnly
+	// The notice names who added the copy: the requester, or the help desk (S5).
+	ev.CCAddedByRequester = ticket.CCAddedBy(rec.AddedBy) == ticket.AddedByRequester
 	return ev, true, nil
 }
 
