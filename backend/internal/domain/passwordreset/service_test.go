@@ -20,11 +20,11 @@ import (
 // ── fakes ─────────────────────────────────────────────────────────────────────
 
 type fakeStore struct {
-	issuedFor   uuid.UUID
-	issuedHash  string
-	issuedSent  string
-	issuedTTL   time.Duration
-	issues      int
+	issuedFor  uuid.UUID
+	issuedHash string
+	issuedSent string
+	issuedTTL  time.Duration
+	issues     int
 
 	redeemedHash     string
 	redeemedPassword string

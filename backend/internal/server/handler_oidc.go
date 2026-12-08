@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -313,6 +314,9 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		samlRequiredRefused(fail, claims.Subject, u.Role)
 		return
 	}
+	// email is empty unless the provider verified it and the domain list
+	// admits it (the checks above), so only a verified address converts.
+	s.convertCopies(r.Context(), u.ID, email, ticket.ConvertedByOIDC)
 
 	// Built fresh, as the SAML handler does. The session loaded above belongs
 	// to whatever this browser did before the redirect, and the login start

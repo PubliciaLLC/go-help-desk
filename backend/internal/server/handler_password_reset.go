@@ -10,6 +10,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/passwordreset"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
@@ -148,9 +149,12 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	err := s.passwordReset.Reset(r.Context(), body.Token, body.Password)
+	res, err := s.passwordReset.Reset(r.Context(), body.Token, body.Password)
 	switch {
 	case err == nil:
+		// The reset has committed. A copy converts only for the address the
+		// link was mailed to, and only while it is still the account's.
+		s.convertCopies(r.Context(), res.UserID, res.ProvedAddress, ticket.ConvertedByPasswordReset)
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, passwordreset.ErrPasswordTooShort):
 		Error(w, http.StatusBadRequest, "password_too_short", err.Error())

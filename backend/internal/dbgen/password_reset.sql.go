@@ -7,16 +7,19 @@ package dbgen
 
 import (
 	"context"
+	"database/sql"
 
 	uuid "github.com/google/uuid"
 )
 
 const issuePasswordResetToken = `-- name: IssuePasswordResetToken :exec
-INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
-VALUES ($1, $2, clock_timestamp() + make_interval(secs => $3::int))
+INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, sent_to)
+VALUES ($1, $2, clock_timestamp() + make_interval(secs => $3::int),
+        NULLIF($4::text, ''))
 ON CONFLICT (user_id) DO UPDATE
 SET token_hash = EXCLUDED.token_hash,
     expires_at = EXCLUDED.expires_at,
+    sent_to = EXCLUDED.sent_to,
     created_at = now()
 `
 
@@ -24,6 +27,7 @@ type IssuePasswordResetTokenParams struct {
 	UserID     uuid.UUID `json:"user_id"`
 	TokenHash  string    `json:"token_hash"`
 	TtlSeconds int32     `json:"ttl_seconds"`
+	SentTo     string    `json:"sent_to"`
 }
 
 // Makes the hash the account's one live token, replacing any earlier. Only the
@@ -32,8 +36,16 @@ type IssuePasswordResetTokenParams struct {
 // The lifetime is a duration in seconds, and the deadline is computed by the
 // database from clock_timestamp(), for the reason UpsertSession spells out: one
 // clock decides the lifetime, and now() would be the start of the transaction.
+//
+// sent_to is the address the link was mailed to (design §2.3). An empty value
+// stores NULL, which proves nothing when the link is spent.
 func (q *Queries) IssuePasswordResetToken(ctx context.Context, arg IssuePasswordResetTokenParams) error {
-	_, err := q.db.ExecContext(ctx, issuePasswordResetToken, arg.UserID, arg.TokenHash, arg.TtlSeconds)
+	_, err := q.db.ExecContext(ctx, issuePasswordResetToken,
+		arg.UserID,
+		arg.TokenHash,
+		arg.TtlSeconds,
+		arg.SentTo,
+	)
 	return err
 }
 
@@ -70,7 +82,7 @@ WITH spent AS (
     DELETE FROM password_reset_tokens
     WHERE password_reset_tokens.token_hash = $1
       AND password_reset_tokens.expires_at > clock_timestamp()
-    RETURNING password_reset_tokens.user_id
+    RETURNING password_reset_tokens.user_id, password_reset_tokens.sent_to
 ), changed AS (
     UPDATE users
     SET password_hash = $2, must_change_password = false, session_epoch = users.session_epoch + 1, updated_at = now()
@@ -80,7 +92,7 @@ WITH spent AS (
       AND NOT users.disabled
       AND NOT users.service_account
       AND users.password_hash <> ''
-    RETURNING users.id
+    RETURNING users.id, users.email
 ), ended AS (
     DELETE FROM sessions WHERE sessions.user_id IN (SELECT id FROM changed) RETURNING sessions.id
 ), connections AS (
@@ -91,7 +103,10 @@ WITH spent AS (
 ), pending AS (
     DELETE FROM oauth_authorization_requests r USING changed WHERE r.user_id = changed.id RETURNING r.id
 )
-SELECT changed.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM changed
+SELECT changed.id, changed.email, spent.sent_to,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM changed
+JOIN spent ON spent.user_id = changed.id
 `
 
 type RedeemPasswordResetTokenParams struct {
@@ -100,8 +115,10 @@ type RedeemPasswordResetTokenParams struct {
 }
 
 type RedeemPasswordResetTokenRow struct {
-	ID                 uuid.UUID `json:"id"`
-	ConnectionsRevoked int64     `json:"connections_revoked"`
+	ID                 uuid.UUID      `json:"id"`
+	Email              string         `json:"email"`
+	SentTo             sql.NullString `json:"sent_to"`
+	ConnectionsRevoked int64          `json:"connections_revoked"`
 }
 
 // Spends a reset link and applies it, as one statement (#451).
@@ -127,9 +144,16 @@ type RedeemPasswordResetTokenRow struct {
 //
 // Also clears must_change_password: this is the account holder choosing a
 // password, which is what that flag is waiting for (#497).
+// The address the link was sent to, and the account's address as it is now: the
+// caller compares them (a proof only when they match).
 func (q *Queries) RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (RedeemPasswordResetTokenRow, error) {
 	row := q.db.QueryRowContext(ctx, redeemPasswordResetToken, arg.TokenHash, arg.PasswordHash)
 	var i RedeemPasswordResetTokenRow
-	err := row.Scan(&i.ID, &i.ConnectionsRevoked)
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.SentTo,
+		&i.ConnectionsRevoked,
+	)
 	return i, err
 }

@@ -74,6 +74,11 @@ func (s *Server) ccDeps() ticket.CCDeps {
 			return !ticket.CanView(t, tv), nil
 		},
 		SenderAddress: s.sendingAddress(),
+		// Conversion of a copy on proof checks the list again (design §2.3). It
+		// is read at each conversion, as the limits are.
+		AllowedDomains: func(ctx context.Context) []string {
+			return s.adminSvc.AllowedEmailDomains(ctx)
+		},
 	}
 }
 

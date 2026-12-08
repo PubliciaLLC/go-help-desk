@@ -35,10 +35,11 @@ func New(q *dbgen.Queries) *Store { return &Store{q: q} }
 // uses it.
 func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 
-func (s *Store) Issue(ctx context.Context, userID uuid.UUID, tokenHash string, ttl time.Duration) error {
+func (s *Store) Issue(ctx context.Context, userID uuid.UUID, tokenHash, sentTo string, ttl time.Duration) error {
 	err := s.q.IssuePasswordResetToken(ctx, dbgen.IssuePasswordResetTokenParams{
 		UserID:     userID,
 		TokenHash:  tokenHash,
+		SentTo:     sentTo,
 		TtlSeconds: int32(ttl / time.Second),
 	})
 	if err != nil {
@@ -59,13 +60,13 @@ func (s *Store) Issue(ctx context.Context, userID uuid.UUID, tokenHash string, t
 //
 // A link the account could not take is still spent: the transaction commits
 // with that deletion and Redeem answers ErrTokenInvalid.
-func (s *Store) Redeem(ctx context.Context, tokenHash, passwordHash string) (uuid.UUID, error) {
+func (s *Store) Redeem(ctx context.Context, tokenHash, passwordHash string) (passwordreset.Spent, error) {
 	var (
-		id      uuid.UUID
+		spent   passwordreset.Spent
 		applied bool
 	)
 	err := dbretry.Do(ctx, nil, func() error {
-		id, applied = uuid.Nil, false
+		spent, applied = passwordreset.Spent{}, false
 		return database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
 			row, err := q.RedeemPasswordResetToken(ctx, dbgen.RedeemPasswordResetTokenParams{
 				TokenHash: tokenHash, PasswordHash: passwordHash,
@@ -89,17 +90,18 @@ func (s *Store) Redeem(ctx context.Context, tokenHash, passwordHash string) (uui
 					return fmt.Errorf("writing the connection revocation entry: %w", err)
 				}
 			}
-			id, applied = row.ID, true
+			spent = passwordreset.Spent{UserID: row.ID, SentTo: row.SentTo.String, Email: row.Email}
+			applied = true
 			return nil
 		})
 	})
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("redeeming password reset token: %w", err)
+		return passwordreset.Spent{}, fmt.Errorf("redeeming password reset token: %w", err)
 	}
 	if !applied {
-		return uuid.Nil, passwordreset.ErrTokenInvalid
+		return passwordreset.Spent{}, passwordreset.ErrTokenInvalid
 	}
-	return id, nil
+	return spent, nil
 }
 
 func (s *Store) IsLive(ctx context.Context, tokenHash string) (bool, error) {

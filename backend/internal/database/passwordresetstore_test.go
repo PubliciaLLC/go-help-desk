@@ -311,7 +311,7 @@ func TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent(t *testing.T) {
 			require.NoError(t, r.query(stmt, ada.ID).scan(new(uuid.UUID)))
 			svc := passwordreset.NewService(r.store, r.users, nil, nil, nil, nil, "https://help.test", nil)
 
-			err = svc.Reset(r.ctx, raw, "a-fine-new-password")
+			_, err = svc.Reset(r.ctx, raw, "a-fine-new-password")
 
 			require.ErrorIs(t, err, passwordreset.ErrTokenInvalid)
 			require.Zero(t, r.links(t, ada.ID), "the link survived the attempt")

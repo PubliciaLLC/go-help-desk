@@ -114,7 +114,8 @@ func (e *lifecycleEnv) emailedReset(u user.User) error {
 	if err := passwordresetstore.NewWithDB(e.db.Queries, e.db.SQL).Issue(context.Background(), u.ID, hash, "", time.Hour); err != nil {
 		return err
 	}
-	return e.reset.Reset(context.Background(), raw, "a-brand-new-passphrase")
+	_, err = e.reset.Reset(context.Background(), raw, "a-brand-new-passphrase")
+	return err
 }
 
 func newLifecycleEnv(t *testing.T) *lifecycleEnv {

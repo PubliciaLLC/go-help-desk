@@ -974,6 +974,9 @@ type Querier interface {
 	// The lifetime is a duration in seconds, and the deadline is computed by the
 	// database from clock_timestamp(), for the reason UpsertSession spells out: one
 	// clock decides the lifetime, and now() would be the start of the transaction.
+	//
+	// sent_to is the address the link was mailed to (design §2.3). An empty value
+	// stores NULL, which proves nothing when the link is spent.
 	IssuePasswordResetToken(ctx context.Context, arg IssuePasswordResetTokenParams) error
 	// The tickets created in the period, by category, named as the category is now
 	// (archived ones too: their tickets still exist). Largest first, then by name.
@@ -1493,6 +1496,8 @@ type Querier interface {
 	//
 	// Also clears must_change_password: this is the account holder choosing a
 	// password, which is what that flag is waiting for (#497).
+	// The address the link was sent to, and the account's address as it is now: the
+	// caller compares them (a proof only when they match).
 	RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (RedeemPasswordResetTokenRow, error)
 	// Gives back one attempt TakeRateLimit counted, for a caller that spent before
 	// the work and found the work did not happen. Only inside the window the attempt

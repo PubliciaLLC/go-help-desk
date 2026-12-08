@@ -142,6 +142,25 @@ func TestOIDC_UnverifiedNeverConverts(t *testing.T) {
 	require.True(t, copyAccount(t, oh.harness, row).Valid, "a verified address converts")
 }
 
+// samlSignIn runs the assertion through the ACS and then /complete, which is where
+// the sign-in is provisioned and its conversion runs. It returns /complete's answer.
+func samlSignIn(t *testing.T, h *harness, idp *fakeIdP) *http.Response {
+	t.Helper()
+	form, tracking := samlLoginStart(t, h, idp)
+	acs := acsPost(t, h, form, tracking)
+	require.Equal(t, http.StatusFound, acs.StatusCode)
+	var token *http.Cookie
+	for _, c := range acs.Cookies() {
+		if c.Name == "token" && c.Value != "" {
+			token = c
+		}
+	}
+	require.NotNil(t, token)
+	res := h.rawGet(t, "/api/v1/auth/saml/complete", []*http.Cookie{token})
+	res.Body.Close()
+	return res
+}
+
 // SAML converts on the asserted address, and the domain list is checked again at
 // conversion, whatever the upsert did for a subject it already knew. The list is
 // set after the subject is bound, so the second sign-in's upsert does not refuse
@@ -155,15 +174,16 @@ func TestSAML_DomainRecheckedAtConversion(t *testing.T) {
 	h.srv.InitSAML(ctx)
 
 	// First sign-in, no domain list: the subject is bound to sso@test.local.
-	form, tracking := samlLoginStart(t, h, idp)
-	require.Equal(t, http.StatusFound, acsPost(t, h, form, tracking).StatusCode)
+	res := samlSignIn(t, h, idp)
+	require.Equal(t, "/", res.Header.Get("Location"))
 
 	// The list now excludes the address; the copy is for that address.
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyAllowedEmailDomains, []byte(`["allowed.test"]`)))
 	_, row := emailOnlyCopy(t, h, "sso@test.local")
 
-	form, tracking = samlLoginStart(t, h, idp)
-	acsPost(t, h, form, tracking)
+	res = samlSignIn(t, h, idp)
+	require.Equal(t, "/", res.Header.Get("Location"),
+		"the sign-in is accepted, so only the conversion's own check can refuse the copy")
 	require.False(t, copyAccount(t, h, row).Valid, "an address outside the list never converts a copy")
 }
 
