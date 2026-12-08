@@ -108,7 +108,9 @@ describe('GuestCC', () => {
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Remove me' })).toBeTruthy())
     expect(document.body.textContent).toMatch(/copied on this ticket/i)
-    expect(screen.queryByRole('textbox', { name: 'Add a reply' })).not.toBeNull()
+    // The reply box is the rich editor, which mounts after its chunk loads and
+    // is labelled only once it has started: the notice can be on screen first.
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Add a reply' })).not.toBeNull())
   })
 
   it('notice: a read-only copy gets no reply box and no attach', async () => {
