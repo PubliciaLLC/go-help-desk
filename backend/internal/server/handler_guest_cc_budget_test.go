@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -175,4 +176,57 @@ func TestCopyBudget_ARefusedReplyDoesNotSpendTheHour(t *testing.T) {
 
 	r := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyA, guestReplyBody("a real reply")))
 	require.Equal(t, http.StatusCreated, r.status, "the first real reply is still allowed: %s", string(r.raw))
+}
+
+// copyMailRows returns, for each queued change that mails copy cc, the row the
+// worker would send it as, with the copy-caused flag the change carries.
+func copyMailRows(evs []notification.Event, tk uuid.UUID, tn string, cc uuid.UUID) []notification.Event {
+	var rows []notification.Event
+	for _, ev := range evs {
+		if !slices.Contains(ev.CCMail, cc) || ev.CCWriter == cc {
+			continue
+		}
+		if ev.Recipient == "" && !ev.GuestLink {
+			continue // the requester is not mailed, so no copy is
+		}
+		rows = append(rows, notification.Event{Type: notification.EventTicketReplied, TicketID: tk,
+			CCMail: []uuid.UUID{cc}, CCFromCopy: ev.CCFromCopy, TrackingNumber: tn})
+	}
+	return rows
+}
+
+// R7, mutant W9: a copy's link has no account, so only the copy row marks its
+// reply as copy-caused. Every reply by copy A that names copy B must carry the
+// mark and spend B's copy budget (10 an hour), while a staff reply after them
+// is still mailed to B on the staff budget.
+func TestCopyBudget_ALinkReplyIsChargedToTheCopyBudget(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	_, copyA := ccLinkOn(t, h, tk.ID, "a@test.local")
+	b, _ := ccLinkOn(t, h, tk.ID, "b@test.local")
+	tn := string(tk.TrackingNumber)
+	h.dispatcher.record = true
+
+	for i := range 11 {
+		mark := len(h.dispatcher.queued)
+		r := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyA, guestReplyBody(fmt.Sprintf("a %d", i))))
+		require.Equal(t, http.StatusCreated, r.status, "copy A reply %d: %s", i, string(r.raw))
+		rows := copyMailRows(h.dispatcher.queued[mark:], tk.ID, tn, b)
+		require.Len(t, rows, 1, "copy A's reply %d queues one mail to copy B", i)
+		require.True(t, rows[0].CCFromCopy, "copy A's link reply %d is copy-caused", i)
+		require.Equal(t, i < 10, sendCopyMail(t, h, rows[0]), "copy A's reply %d to B is mailed only within B's copy budget", i)
+	}
+
+	mark := len(h.dispatcher.queued)
+	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+tk.ID.String()+"/replies", map[string]any{"body": "staff", "notify_customer": true})
+	res.Body.Close()
+	require.Equal(t, http.StatusCreated, res.StatusCode)
+	rows := copyMailRows(h.dispatcher.queued[mark:], tk.ID, tn, b)
+	require.Len(t, rows, 1, "the staff reply queues one mail to copy B")
+	require.False(t, rows[0].CCFromCopy, "a staff reply is not copy-caused")
+	require.True(t, sendCopyMail(t, h, rows[0]), "the staff reply is mailed to B on the staff budget")
+	requireOneRow(t, h, "cc-mail-staff:"+b.String(), 1)
 }
