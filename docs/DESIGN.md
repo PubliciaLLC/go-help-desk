@@ -1023,10 +1023,11 @@ they attempt answers `403` (owner default, R0 Q1).
   is `429 rate_limited` with `Retry-After` and is not stored. A reply refused for
   its body (`400`), or by a read-only or absent copy row (the generic `404`),
   is not counted (nit 2). A closed ticket's refusal is still counted: it is
-  decided after the charge. A signed-in copy's
-  replies are not charged this budget in 1.3.0; the mail budget still bounds
-  the mail they cause, and the requester is bounded only by the per-minute
-  actor limit on that path (a residual, see the upgrade notes).
+  decided after the charge. The same budget covers a signed-in copy's reply on
+  the ticket route (`POST /api/v1/tickets/{id}/replies`, charged in `AddReply`
+  after `ShapeReply`), so the 20 an hour cover both doors for one copy row; a
+  refused signed-in reply is `429 rate_limited` and nothing is stored. Staff and
+  the requester are not charged it (`TestCopyBudget_StaffAndTheRequesterAreNotCharged`).
 - **The persona is decided once per request (R0 P1, Q1).** Access
   (`requireTicketAccess` and MCP `resolveTicket`) decides the party. When it
   returns the CC persona, the request's viewer and actor are replaced for the
@@ -3694,7 +3695,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 | CC link resend (#696) | `guest-resend:<ticket id>:<cc id>` | 1 per 5 minutes |
 | copy mail, for a change a copy made (S1, R2) | `cc-mail:<copy id>` | 10 an hour; once per queued row, charged at send |
 | copy mail, for any other change: staff's, the requester's (R2) | `cc-mail-staff:<copy id>` | 10 an hour; once per queued row, charged at send |
-| a copy's link replies (S1) | `cc-reply:<copy id>` | 20 an hour |
+| a copy's replies, by its link or signed in (S1) | `cc-reply:<copy id>` | 20 an hour, both doors |
 | a copy's link resend (S9) | `guest-resend:<ticket id>:<copy id>` | 1 per 5 minutes; once per queued row |
 
 - **One statement counts.** `TakeRateLimit` is a single `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`: the row lock serialises two attempts at once, so each is given its own count and both cannot be told they were the last one under the limit. There is no read followed by a write. Pinned by `TestConcurrentAttemptsCannotBothPassTheLimit` (four stores and a hundred goroutines against one key, exactly the budget gets through).

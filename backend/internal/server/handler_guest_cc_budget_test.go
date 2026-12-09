@@ -319,7 +319,9 @@ func TestCopyBudget_TheSignedInAndLinkRepliesShareOneBudget(t *testing.T) {
 	r.Body.Close()
 	res, _ := s.send(t, http.MethodPost, path, map[string]any{"body": "signed, the 21st"})
 	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "and so is the signed-in 21st reply")
-	requireOneRow(t, h, "cc-reply:"+cc.String(), 21)
+	// Both refused attempts were counted in the window, as a refused link reply is:
+	// twenty stored and two refused make 22.
+	requireOneRow(t, h, "cc-reply:"+cc.String(), 22)
 }
 
 // Staff and the requester are not charged the copy budget.

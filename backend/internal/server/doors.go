@@ -162,6 +162,14 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 	if err != nil {
 		return ticket.ReplyResult{}, err
 	}
+	// A signed-in copy's reply is charged the copy row's hour as its link's is
+	// (S1). It is charged after ShapeReply, so a refused body or a read-only copy
+	// spends nothing, and it is refused before anything is stored.
+	if v.CC != nil && !v.IsStaff() {
+		if err := s.chargeCopyReply(ctx, v.CC.RowID); err != nil {
+			return ticket.ReplyResult{}, err
+		}
+	}
 	// A copy recipient's reply is written with its copy row and its side: the
 	// viewer carries the row and tier (P1), and ActorOf turns them into the actor.
 	actor, ok := ticket.ActorOf(v)
@@ -527,6 +535,20 @@ func (e *FiledIncompleteError) Refusal() string { return e.Error() }
 // writeDoorError answers a refusal from a door: the ones a door has that
 // handleError does not know (no user identity, a refusal to file on someone's
 // behalf, a ticket filed without its required values), then handleError.
+// chargeCopyReply spends one of the copy row's replies in the hour (cc-reply),
+// the budget a copy's link reply is charged. A refusal is the door's 429, with
+// the time left in the window.
+func (s *Server) chargeCopyReply(ctx context.Context, ccID uuid.UUID) error {
+	t, err := s.ccReplyLimiter.Take(ctx, ccID.String())
+	if err != nil {
+		return fmt.Errorf("charging a copy's reply: %w", err)
+	}
+	if !t.Allowed {
+		return &OnBehalfError{Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfter: t.RetryAfter}
+	}
+	return nil
+}
+
 func writeDoorError(w http.ResponseWriter, err error) {
 	var onBehalf *OnBehalfError
 	var incomplete *FiledIncompleteError
