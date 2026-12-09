@@ -178,7 +178,9 @@ func unQP(msg string) string { return strings.ReplaceAll(msg, "=\r\n", "") }
 // a copy's reply, a read-only copy's reply and "you were copied" alike. The
 // read-only sentence comes before it.
 func TestCCMail_EveryCopyMailEndsWithTheNotice(t *testing.T) {
-	const notice = "You are receiving this because the Go Help Desk help desk added this address as a copy recipient on that ticket. To stop receiving email about this ticket, open the link above and choose \"Remove me\". To contact Go Help Desk, reply on the ticket through that link, or visit https://help.example.com."
+	const notice = "You are receiving this because the Go Help Desk added this address as a copy recipient on ticket GHD-2026-000042. To stop receiving email about this ticket, open the link above and choose \"Remove me\". To contact Go Help Desk, reply on the ticket through that link, or visit https://help.example.com."
+	// A read-only copy is not told it can reply through the link (R-nit 6).
+	const roNotice = "You are receiving this because the Go Help Desk added this address as a copy recipient on ticket GHD-2026-000042. To stop receiving email about this ticket, open the link above and choose \"Remove me\". To contact Go Help Desk, visit https://help.example.com."
 	copyReply := func(ro bool) func(d *EmailDispatcher) error {
 		return func(d *EmailDispatcher) error {
 			return d.Dispatch(context.Background(), notification.Event{
@@ -193,12 +195,18 @@ func TestCCMail_EveryCopyMailEndsWithTheNotice(t *testing.T) {
 			Recipient: "copy@example.test", GuestToken: "copy-token", CCAdded: []uuid.UUID{uuid.New()},
 		})
 	}
-	for name, send := range map[string]func(*EmailDispatcher) error{
-		"reply": copyReply(false), "read-only reply": copyReply(true), "you were copied": copied,
-	} {
-		t.Run(name, func(t *testing.T) {
-			got := strings.TrimSpace(unQP(captureMessage(t, send, nil)))
-			require.True(t, strings.HasSuffix(got, notice), "the copy's mail does not end with the notice:\n%s", got)
+	cases := []struct {
+		name, want string
+		send       func(*EmailDispatcher) error
+	}{
+		{"reply", notice, copyReply(false)},
+		{"read-only reply", roNotice, copyReply(true)},
+		{"you were copied", notice, copied},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := strings.TrimSpace(unQP(captureMessage(t, c.send, nil)))
+			require.True(t, strings.HasSuffix(got, c.want), "the copy's mail does not end with the notice:\n%s", got)
 		})
 	}
 	ro := strings.Index(unQP(captureMessage(t, copyReply(true), nil)), ccReadOnlyNotice)
@@ -215,7 +223,7 @@ func TestCCMail_NoticeNamesTheRequesterOrTheHelpDesk(t *testing.T) {
 		want        string
 	}{
 		{"added by the requester", true, "You are receiving this because the person who opened ticket GHD-2026-000042 added this address"},
-		{"added by staff", false, "You are receiving this because the Go Help Desk help desk added this address"},
+		{"added by staff", false, "You are receiving this because the Go Help Desk added this address as a copy recipient on ticket GHD-2026-000042."},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
