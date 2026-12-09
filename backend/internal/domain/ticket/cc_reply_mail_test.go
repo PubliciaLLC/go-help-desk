@@ -237,3 +237,35 @@ func TestCopyMail_StaffWriterWithACopyRowIsNotMailed(t *testing.T) {
 	require.Equal(t, []uuid.UUID{other.ID}, ev.CCMail)
 	require.Equal(t, mailedSet{true, []string{"b"}}, mailedOf(ev, map[uuid.UUID]string{mine.ID: "a", other.ID: "b"}))
 }
+
+// SF-1: only a copy acting as a copy makes a change copy-caused. A staff member
+// who also holds a copy row writes as staff: the row is the writer (so it is not
+// mailed its own reply), but the change is charged to the staff budget, not to
+// the copy budget that a copy's replies spend.
+func TestCCFromCopy_OnlyACopyActingAsACopyMarksTheChange(t *testing.T) {
+	ctx := context.Background()
+	agent := &user.User{ID: uuid.New(), Email: "agent@example.test", Role: user.RoleStaff}
+	env := newCCEnv(t, agent)
+	_, err := env.add(env.requester(), true, "agent@example.test", "b@example.test")
+	require.NoError(t, err)
+	agentRow := env.rowFor(t, "agent@example.test")
+	copyB := env.rowFor(t, "b@example.test")
+
+	staff := ticket.Actor{UserID: &agent.ID, Role: user.RoleStaff}
+	_, err = env.h.svc.AddReply(ctx, env.tk.ID, "from staff", ticket.TextFormatPlain, false, true,
+		env.h.svc.ReplyRecipient(ctx, env.tk, staff), staff, 7, env.h.newStatus.ID)
+	require.NoError(t, err)
+	evs := env.h.dispatcher.events
+	staffEv := evs[len(evs)-1]
+	require.Equal(t, agentRow.ID, staffEv.CCWriter, "the agent's own copy row is the writer, so it is not mailed")
+	require.Contains(t, staffEv.CCMail, copyB.ID)
+	require.False(t, staffEv.CCFromCopy, "staff wrote this change, so no copy made it")
+
+	id := uuid.New()
+	copyActor := ticket.Actor{UserID: &id, Role: user.RoleUser, CCID: &copyB.ID, CCTier: ticket.CCReply}
+	_, err = env.h.svc.AddReply(ctx, env.tk.ID, "from a copy", ticket.TextFormatPlain, false, true,
+		env.h.svc.ReplyRecipient(ctx, env.tk, copyActor), copyActor, 7, env.h.newStatus.ID)
+	require.NoError(t, err)
+	evs = env.h.dispatcher.events
+	require.True(t, evs[len(evs)-1].CCFromCopy, "a copy acting as itself made this change")
+}

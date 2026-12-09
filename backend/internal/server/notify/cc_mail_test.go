@@ -261,12 +261,21 @@ func TestCCMail_NoticeCountsAgainstTheSizeLimit(t *testing.T) {
 func TestCCMail_ACopyRowSaysWhetherACopyMadeTheChange(t *testing.T) {
 	a, b, writer := uuid.New(), uuid.New(), uuid.New()
 	ev := notification.Event{Type: notification.EventTicketReplied, Recipient: "req@example.test",
-		Kinds: []notification.EventType{notification.EventTicketReplied}, CCMail: []uuid.UUID{a, b}, CCWriter: writer}
+		Kinds: []notification.EventType{notification.EventTicketReplied}, CCMail: []uuid.UUID{a, b}, CCWriter: writer, CCFromCopy: true}
 
 	byCopy := copyRowsOf(t, ev)
 	require.Len(t, byCopy, 2)
 	for _, row := range byCopy {
 		require.True(t, row.CCFromCopy, "a copy wrote this change, so its copy rows are copy-caused")
+	}
+
+	// SF-1: a staff member who holds a copy row is the writer, but no copy made
+	// the change, so the copy rows are not charged to the copy budget.
+	ev.CCFromCopy = false
+	byStaffWriter := copyRowsOf(t, ev)
+	require.Len(t, byStaffWriter, 2)
+	for _, row := range byStaffWriter {
+		require.False(t, row.CCFromCopy, "staff wrote this change, though a copy row is the writer")
 	}
 
 	ev.CCWriter = uuid.Nil
