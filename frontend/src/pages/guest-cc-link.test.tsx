@@ -149,6 +149,29 @@ describe('GuestCC', () => {
     expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull()
   })
 
+  // R-nit 9: which switch applies is decided by the copy list, so until it answers
+  // neither switch offers Add files (the server would refuse a copy's upload on
+  // the guest switch alone). A refused list means a guest's own link.
+  it('uploads: no Add files while the copy list has not answered, whichever switch is on', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.getSiteConfig.mockResolvedValue({ guest_attachments_enabled: true, ticket_cc_attachments_enabled: true, guest_attachment_max_bytes: 5 * 1024 * 1024 })
+    m.listGuestCCs.mockReturnValue(new Promise(() => {}))
+    renderWithQuery(<GuestTicketViewPage />)
+
+    expect(await screen.findByText('Printer jammed')).toBeTruthy()
+    await waitFor(() => expect(m.getSiteConfig).toHaveBeenCalled())
+    await waitFor(() => expect(m.listGuestCCs).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull()
+  })
+
+  it('uploads: a guest\'s own link offers Add files on guest_attachments_enabled once the list is refused', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.getSiteConfig.mockResolvedValue({ guest_attachments_enabled: true, ticket_cc_attachments_enabled: false, guest_attachment_max_bytes: 5 * 1024 * 1024 })
+    renderWithQuery(<GuestTicketViewPage />)
+
+    expect(await screen.findByRole('button', { name: 'Add files' })).toBeTruthy()
+  })
+
   // G7 r1 (S4.3): the copy notice has an axe check, as WP-24 names.
   it('notice: the copy notice has no axe violations', async () => {
     m.getGuestTicket.mockResolvedValue(ticket())
