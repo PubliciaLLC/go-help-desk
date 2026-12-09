@@ -30,6 +30,7 @@ import { useAuthStore } from '@/store/auth'
 import { useResolvedTheme } from '@/store/theme'
 import { mayAddCopies } from '@/lib/copyPosition'
 import { readableStatusColor } from '@/lib/statusColor'
+import { replyByline } from '@/lib/replyByline'
 import { StatusDot } from '@/components/ticket/StatusDot'
 import { Layout } from '@/components/Layout'
 import { Button } from '@/components/ui/button'
@@ -624,8 +625,8 @@ export function TicketDetailPage() {
                             a bare UUID and nobody could tell who had said
                             what. A reply with no author came from a guest —
                             that is the only way it is null. */}
-                        <span className="min-w-0 wrap-anywhere" title={r.author_name || (r.author_id ? 'Unknown user' : 'Customer')}>
-                          {r.author_name || (r.author_id ? 'Unknown user' : 'Customer')}
+                        <span className="min-w-0 wrap-anywhere" title={replyByline(r)}>
+                          {replyByline(r)}
                         </span>
                         <span className="flex items-center gap-2">
                           {r.internal && <span className="text-warning-fg-strong font-medium">Internal note</span>}

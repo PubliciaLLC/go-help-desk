@@ -620,6 +620,10 @@ export interface Reply {
   internal?: boolean
   // Staff and administrators only.
   notify_customer?: boolean
+  // Null or absent for a reply no copy recipient wrote. Staff are sent the copy's
+  // email (kept after the copy's row is removed); a requester is sent only self,
+  // true when the viewer is the copy that wrote it.
+  copy_recipient?: { email?: string; self?: boolean } | null
   created_at: string
 }
 

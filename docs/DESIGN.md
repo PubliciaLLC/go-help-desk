@@ -1245,10 +1245,11 @@ they attempt answers `403` (owner default, R0 Q1).
   either way). That holds in the positions where a requester may copy. In the
   guest position Off a requester cannot copy at all (S6): the add and the create
   are refused in the copy-recipients-off words whatever the address, so the
-  answer says nothing about accounts there either. In the conversation a CC's reply is labelled with the CC's
-  address for the requester, "You" for the CC who wrote it, and "Another copy
-  recipient" for other CCs; staff see the address and, for a linked CC, the
-  account's name. A copy at `reply_notes` is shown the internal notes, and
+  answer says nothing about accounts there either. In the conversation a CC's reply is labelled by the CC
+  (`copy_recipient` on the reply; the ticket page's byline, R3). Staff are sent `copy_recipient: {email}` and the
+  page shows "Copy recipient (address)", with a linked CC's account name before it. A requester is sent
+  `copy_recipient: {self}` and no address: the page shows "You" when the viewer is the CC who wrote the reply,
+  and "Another copy recipient" for the others, with a linked CC's account name before either. A copy at `reply_notes` is shown the internal notes, and
   every reply it is shown carries `internal` (true for a note), so it can tell a
   note from a public reply; a copy at `reply` gets no `internal` key at all. On
   a link the reply carries `side`, from the viewer's seat:
