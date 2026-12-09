@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,7 +13,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 )
 
@@ -235,4 +240,103 @@ func TestCopyBudget_ALinkReplyIsChargedToTheCopyBudget(t *testing.T) {
 	require.False(t, rows[0].CCFromCopy, "a staff reply is not copy-caused")
 	require.True(t, sendCopyMail(t, h, rows[0]), "the staff reply is mailed to B on the staff budget")
 	requireOneRow(t, h, "cc-mail-staff:"+b.String(), 1)
+}
+
+// signedInCopyOn makes an account, and copies its address on the ticket. It
+// returns the copy row's id, that row's link token, and the account's session.
+func signedInCopyOn(t *testing.T, h *harness, tk ticket.Ticket, email string) (uuid.UUID, string, *session) {
+	t.Helper()
+	ctx := context.Background()
+	u, err := h.userSvc.Create(ctx, user.CreateUserInput{Email: email, DisplayName: "Signed in copy", Role: user.RoleUser})
+	require.NoError(t, err)
+	id := uuid.New()
+	_, err = h.ticketStore.InsertCC(ctx, ticketstore.CC{ID: id, TicketID: tk.ID, Email: email,
+		UserID: uuid.NullUUID{UUID: u.ID, Valid: true}, AddedBy: "requester", CanReply: true})
+	require.NoError(t, err)
+	raw, hashed, err := auth.GenerateToken()
+	require.NoError(t, err)
+	require.NoError(t, h.ticketStore.CreateCCGuestToken(ctx, uuid.New(), tk.ID, id, hashed, time.Now().Add(ticket.GuestTokenTTL)))
+	return id, raw, verifiedSession(t, h, u.ID, user.RoleUser)
+}
+
+// repliesStored counts the replies on a ticket, as staff read them.
+func repliesStored(t *testing.T, h *harness, tk ticket.Ticket) int {
+	t.Helper()
+	res := h.doAsAdmin(t, http.MethodGet, "/api/v1/tickets/"+tk.ID.String()+"/replies", nil)
+	defer res.Body.Close()
+	var out []map[string]any
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&out))
+	return len(out)
+}
+
+// A signed-in copy's reply spends the copy row's hour, as its link's does: the
+// twenty-first in an hour is 429 rate_limited and nothing is stored.
+func TestCopyBudget_ASignedInCopysReplyIsRefusedAfterTwentyAnHour(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	cc, _, s := signedInCopyOn(t, h, tk, "signed@test.local")
+	path := "/api/v1/tickets/" + tk.ID.String() + "/replies"
+
+	for i := range 20 {
+		res, b := s.send(t, http.MethodPost, path, map[string]any{"body": fmt.Sprintf("reply %d", i)})
+		require.Equal(t, http.StatusCreated, res.StatusCode, "reply %d: %s", i, b)
+	}
+	res, b := s.send(t, http.MethodPost, path, map[string]any{"body": "one too many"})
+	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "the 21st reply: %s", b)
+	require.NotEmpty(t, res.Header.Get("Retry-After"))
+	var v map[string]any
+	require.NoError(t, json.Unmarshal(b, &v))
+	require.Equal(t, "rate_limited", ccErrCode(v))
+	require.Equal(t, 20, repliesStored(t, h, tk), "the refused reply is not stored")
+	requireOneRow(t, h, "cc-reply:"+cc.String(), 21)
+}
+
+// The budget is per copy row and shared by that copy's link and its signed-in
+// reply: ten by each door spend the twenty, and then both doors are refused.
+func TestCopyBudget_TheSignedInAndLinkRepliesShareOneBudget(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	cc, copyToken, s := signedInCopyOn(t, h, tk, "shared@test.local")
+	path := "/api/v1/tickets/" + tk.ID.String() + "/replies"
+
+	for i := range 10 {
+		res, b := s.send(t, http.MethodPost, path, map[string]any{"body": fmt.Sprintf("signed %d", i)})
+		require.Equal(t, http.StatusCreated, res.StatusCode, "signed-in reply %d: %s", i, b)
+	}
+	for i := range 10 {
+		r := h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyToken, guestReplyBody(fmt.Sprintf("link %d", i)))
+		require.Equal(t, http.StatusCreated, r.StatusCode, "link reply %d", i)
+		r.Body.Close()
+	}
+	r := h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyToken, guestReplyBody("link, the 21st"))
+	require.Equal(t, http.StatusTooManyRequests, r.StatusCode, "the link's 21st reply is refused")
+	r.Body.Close()
+	res, _ := s.send(t, http.MethodPost, path, map[string]any{"body": "signed, the 21st"})
+	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "and so is the signed-in 21st reply")
+	requireOneRow(t, h, "cc-reply:"+cc.String(), 21)
+}
+
+// Staff and the requester are not charged the copy budget.
+func TestCopyBudget_StaffAndTheRequesterAreNotCharged(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	requester := verifiedSession(t, h, h.userID, user.RoleUser)
+	path := "/api/v1/tickets/" + tk.ID.String() + "/replies"
+
+	for i := range 21 {
+		res, b := requester.send(t, http.MethodPost, path, map[string]any{"body": fmt.Sprintf("req %d", i)})
+		require.Equal(t, http.StatusCreated, res.StatusCode, "requester reply %d: %s", i, b)
+		res = h.doAsAdmin(t, http.MethodPost, path, map[string]any{"body": fmt.Sprintf("staff %d", i)})
+		res.Body.Close()
+		require.Equal(t, http.StatusCreated, res.StatusCode, "staff reply %d", i)
+	}
+	require.Empty(t, rateRows(t, h, "cc-reply:"), "no copy row is charged for the requester's or staff's replies")
 }
