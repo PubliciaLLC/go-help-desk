@@ -45,6 +45,8 @@ interface ServeOpts {
   // The copy list the server answers. Default: the viewer's own copy row.
   ccs?: unknown[]
   ccsOn?: boolean
+  // ticket_cc_attachments_enabled on /site: whether a copy may upload.
+  uploadsOn?: boolean
 }
 
 function serve(opts: ServeOpts = {}) {
@@ -66,7 +68,9 @@ function serve(opts: ServeOpts = {}) {
       return Promise.resolve({ data: opts.replies ?? [] })
     }
     if (url === '/site') {
-      return Promise.resolve({ data: { ticket_cc_enabled: opts.ccsOn ?? true } })
+      return Promise.resolve({
+        data: { ticket_cc_enabled: opts.ccsOn ?? true, ticket_cc_attachments_enabled: opts.uploadsOn ?? false },
+      })
     }
     return Promise.resolve({ data: [] })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -182,5 +186,32 @@ describe('internal notes on a copy\'s ticket page', () => {
     expect(await screen.findByText('Private note')).toBeTruthy()
     expect(screen.getAllByText('Internal note')).toHaveLength(1)
     expect(screen.getByText('Public answer')).toBeTruthy()
+  })
+})
+
+// SF-A: a copy's signed-in upload follows ticket_cc_attachments_enabled (the
+// server answers 404 while it is off), so the composer offers Add files only
+// to a copy while it is on. The reporter keeps the control either way.
+describe('the upload control on the ticket page', () => {
+  it('offers a reply-tier copy no Add files while copy uploads are off, and keeps the reply', async () => {
+    serve({ access: 'reply', uploadsOn: false })
+    renderWithQuery(<TicketDetailPage />)
+
+    expect(await screen.findByRole('button', { name: 'Send reply' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull()
+  })
+
+  it('offers a reply-tier copy Add files while copy uploads are on', async () => {
+    serve({ access: 'reply', uploadsOn: true })
+    renderWithQuery(<TicketDetailPage />)
+
+    expect(await screen.findByRole('button', { name: 'Add files' })).toBeTruthy()
+  })
+
+  it('keeps Add files for the reporter while copy uploads are off', async () => {
+    serve({ ccs: [], uploadsOn: false })
+    renderWithQuery(<TicketDetailPage />)
+
+    expect(await screen.findByRole('button', { name: 'Add files' })).toBeTruthy()
   })
 })
