@@ -1028,10 +1028,11 @@ they attempt answers `403` (owner default, R0 Q1).
   its body (`400`), or by a read-only or absent copy row (the generic `404`),
   is not counted (nit 2). A closed ticket's refusal is still counted: it is
   decided after the charge. The same budget covers a signed-in copy's reply on
-  the ticket route (`POST /api/v1/tickets/{id}/replies`, charged in `AddReply`
-  after `ShapeReply`), so the 20 an hour cover both doors for one copy row; a
-  refused signed-in reply is `429 rate_limited` and nothing is stored. Staff and
-  the requester are not charged it (`TestCopyBudget_StaffAndTheRequesterAreNotCharged`).
+  the ticket route (`POST /api/v1/tickets/{id}/replies`), charged in `AddReply` after `ShapeReply` and the
+  body check, so the 20 an hour cover both doors for one copy row; a reply refused for its body or shape is
+  not counted (`TestCopyBudget_ASignedInReplyRefusedForItsBodyIsNotCharged`), and a refused signed-in reply
+  is `429 rate_limited` and nothing is stored. Staff and the requester are not charged it
+  (`TestCopyBudget_StaffAndTheRequesterAreNotCharged`).
 - **The persona is decided once per request (R0 P1, Q1).** Access
   (`requireTicketAccess` and MCP `resolveTicket`) decides the party. When it
   returns the CC persona, the request's viewer and actor are replaced for the
@@ -10870,7 +10871,7 @@ on the existing webhook feature instead of as plugins.
   **Guest tickets** carry a per-ticket link instead of a ticket id, so a
   recipient with no account reaches their own thread and nothing else.
 - **Editable email templates** ([#158](https://github.com/PubliciaLLC/go-help-desk/issues/158)).
-  An administrator edits the wording of all 26 emails under **Admin → System → Email → Templates** (`/admin/settings/email/templates`), and a shared **header** and **footer**
+  An administrator edits the wording of all 27 emails under **Admin → System → Email → Templates** (`/admin/settings/email/templates`), and a shared **header** and **footer**
   that wrap every mail. Each can also have an optional HTML part (see *The HTML
   part* below); without one, mail is plain text.
 
