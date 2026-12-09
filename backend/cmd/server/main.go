@@ -201,14 +201,6 @@ func run() error {
 		return fmt.Errorf("loading config: %w", err)
 	}
 
-	// ── Secrets key ───────────────────────────────────────────────────────────
-	// Before the database is touched: a SESSION_SECRET too short for the key
-	// stops the start with the schema as it was.
-	atKey, err := secretsKey(cfg)
-	if err != nil {
-		return err
-	}
-
 	// ── Logger ────────────────────────────────────────────────────────────────
 	var logLevel slog.Level
 	if err := logLevel.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
@@ -243,6 +235,15 @@ func run() error {
 			"secrets", insecure,
 			"impact", "anyone can forge sessions or API tokens for this instance",
 			"fix", "generate real values with: openssl rand -base64 32")
+	}
+
+	// ── Secrets key ───────────────────────────────────────────────────────────
+	// After the logger, so a refusal is a JSON ERROR line like every other
+	// fatal start, and before the database is touched: a SESSION_SECRET too
+	// short for the key stops the start with the schema as it was.
+	atKey, err := secretsKey(cfg)
+	if err != nil {
+		return err
 	}
 
 	// ── Database ─────────────────────────────────────────────────────────────
