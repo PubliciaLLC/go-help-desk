@@ -146,8 +146,14 @@ func TestCopyBudget_ACopysRepliesDoNotSpendTheStaffMailBudget(t *testing.T) {
 	}
 	require.False(t, sendCopyMail(t, h, mailFor(true)), "copy A's 11th mail to B is over the copy budget")
 
-	require.True(t, sendCopyMail(t, h, mailFor(false)), "a staff reply is still mailed to copy B")
-	requireOneRow(t, h, "cc-mail-staff:"+b.String(), 1)
+	// The staff budget is 10 an hour per copy row (R10): ten staff replies are
+	// mailed to copy B, and the eleventh is not. The counter counts every attempt,
+	// the refused eleventh included, so it reads 11.
+	for i := range 10 {
+		require.True(t, sendCopyMail(t, h, mailFor(false)), "staff reply %d is still mailed to copy B", i)
+	}
+	require.False(t, sendCopyMail(t, h, mailFor(false)), "the 11th staff reply to copy B is over the staff budget")
+	requireOneRow(t, h, "cc-mail-staff:"+b.String(), 11)
 	require.Equal(t, time.Hour, ccWindow(t, h, "cc-mail-staff:"+b.String()), "the staff budget's window")
 }
 
