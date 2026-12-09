@@ -7,7 +7,7 @@ import type { User } from '@/api/types'
 
 // R3: a reply a copy recipient wrote is labelled by the copy, on every view.
 // Staff see the copy's address and never "Customer"; the requester sees "You"
-// for the copy who wrote it and "Another copy recipient" for the others, and
+// for the copy who wrote it and "Copy recipient" for the others, and
 // never "Unknown user" for a guest copy.
 
 const TICKET_ID = 'tkt-1'
@@ -87,7 +87,7 @@ describe('the labels of a copy recipient\'s reply', () => {
     expect(await screen.findByText('Cora Copy · Copy recipient (cora@test.local)')).toBeTruthy()
   })
 
-  it('on the requester\'s view, "You" for the copy who wrote it and "Another copy recipient" for the others, never "Unknown user"', async () => {
+  it('on the requester\'s view, "You" for the copy who wrote it and "Copy recipient" for the others, never "Unknown user"', async () => {
     serve(REQUESTER, [
       { ...base, id: 'mine', body: 'mine', author_name: 'Cora Copy', copy_recipient: { self: true } },
       { ...base, id: 'other', body: 'theirs', created_at: '2026-09-21T11:00:00Z',
@@ -96,7 +96,8 @@ describe('the labels of a copy recipient\'s reply', () => {
     renderWithQuery(<TicketDetailPage />)
 
     expect(await screen.findByText('Cora Copy · You')).toBeTruthy()
-    expect(screen.getByText('Another copy recipient')).toBeTruthy()
+    expect(screen.getByText('Copy recipient')).toBeTruthy()
+    expect(screen.queryByText('Another copy recipient')).toBeNull()
     expect(screen.queryByText('Unknown user')).toBeNull()
   })
 })
