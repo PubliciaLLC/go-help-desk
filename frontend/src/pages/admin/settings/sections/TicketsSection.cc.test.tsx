@@ -102,7 +102,7 @@ describe('TicketsSection.cc', () => {
     await user.click(uploads)
     await user.click(save())
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
-    expect(patch).toHaveBeenCalledWith('/admin/settings', { ticket_cc_enabled: true, ticket_cc_attachments_enabled: true })
+    expect(patch).toHaveBeenCalledWith('/admin/settings', { ticket_cc_attachments_enabled: true })
   })
 
   it('has no axe violations in the copy recipients section', async () => {

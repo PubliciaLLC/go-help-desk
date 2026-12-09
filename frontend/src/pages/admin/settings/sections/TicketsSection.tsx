@@ -6,8 +6,8 @@ import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 
 export function TicketsSection({ draft }: { draft: SettingsDraft }) {
   const { str, setStr, bool, setBool, num, setNum, has } = draft
-  // Copy recipients (design 3.2): the master switch and three limits. Each limit
-  // reads its default when nothing is stored.
+  // Copy recipients (design 3.2): the master switch, the copies' upload switch
+  // (S8) and four limits. Each limit reads its default when nothing is stored.
   const limit = (k: string, fallback: number) => (has(k) ? num(k) : fallback)
   return (
     <Section title="Tickets">
@@ -44,6 +44,18 @@ export function TicketsSection({ draft }: { draft: SettingsDraft }) {
           onChange={(v) => setBool('ticket_cc_enabled', v)}
         />
       </SettingRow>
+      {bool('ticket_cc_enabled') && (
+        <SettingRow
+          label="Allow file uploads from copy recipients"
+          description="Let a copied person's own link upload files to the ticket, as a requester's can. Off by default. It is separate from Guests may attach files, which covers only the guest's own link: turning that on does not open uploads from copies. With it off, a copy's link still reads and replies."
+        >
+          <Toggle
+            label="Allow file uploads from copy recipients"
+            checked={bool('ticket_cc_attachments_enabled')}
+            onChange={(v) => setBool('ticket_cc_attachments_enabled', v)}
+          />
+        </SettingRow>
+      )}
       <div className="border-t px-5 py-4 flex flex-wrap gap-x-8 gap-y-4">
         <BoundedNumberInput
           label="Most copy recipients on one ticket"
@@ -68,6 +80,14 @@ export function TicketsSection({ draft }: { draft: SettingsDraft }) {
           max={20}
           value={limit('ticket_cc_new_per_address_per_day', 3)}
           onChange={(v) => setNum('ticket_cc_new_per_address_per_day', v)}
+        />
+        <BoundedNumberInput
+          label="Copies guests may add per day"
+          hint="4 to 1000. Default 100. The whole guest side shares it."
+          min={4}
+          max={1000}
+          value={limit('ticket_cc_guest_adds_per_day', 100)}
+          onChange={(v) => setNum('ticket_cc_guest_adds_per_day', v)}
         />
       </div>
     </Section>
