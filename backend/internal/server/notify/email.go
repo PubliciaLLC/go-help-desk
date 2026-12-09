@@ -110,7 +110,7 @@ func (d *EmailDispatcher) Dispatch(ctx context.Context, event notification.Event
 	if isCopyMail(event) {
 		headers = append(headers, "Auto-Submitted: auto-generated")
 		// Every copy's mail ends with the notice, read-only or not (S5).
-		notice := ccNotice(d.siteName(ctx), event.TrackingNumber, d.cfg.BaseURL, event.CCAddedByRequester)
+		notice := ccNotice(d.siteName(ctx), event.TrackingNumber, d.cfg.BaseURL, event.CCAddedByRequester, event.CCReadOnly)
 		body, htmlBody = endWith(body, htmlBody, notice)
 	}
 	return d.sendMessageWith(to, subject, body, htmlBody, headers)

@@ -1148,9 +1148,14 @@ they attempt answers `403` (owner default, R0 Q1).
 
   > You are receiving this because {the person who opened ticket
   > GHD-2026-000123 | the {SiteName} help desk} added this address as a copy
-  > recipient on that ticket. To stop receiving email about this ticket, open
+  > recipient {on that ticket | on ticket GHD-2026-000123}. To stop receiving email about this ticket, open
   > the link above and choose "Remove me". To contact {SiteName}, reply on the
   > ticket through that link, or visit {BASE_URL}.
+
+  The help-desk words are not doubled: a site named "... help desk" reads "the
+  {SiteName}" alone. A read-only copy is not told it can reply: its last
+  sentence is "To contact {SiteName}, visit {BASE_URL}.", and the mail carries
+  "You can read the conversation through the link above." before the notice.
 
   The save-time size check of the HTML part (`CheckJoinedHTML`) measures the
   longest notice too, so a template that just fits does not fail only on CC

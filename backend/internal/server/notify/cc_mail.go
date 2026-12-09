@@ -24,14 +24,26 @@ const ccReadOnlyNotice = "You can read the conversation through the link above."
 // from three values the server chose (the site name, the tracking number and
 // BASE_URL) and the role of who added the copy, never a name: a display name is
 // text somebody chose, and mailing it to a stranger is the spoofing vector.
-func ccNotice(site, tracking, baseURL string, byRequester bool) string {
-	who := "the " + site + " help desk"
+//
+// A site named "... help desk" is not given the words twice, and a read-only copy
+// is not told it can reply through the link (nit 6).
+func ccNotice(site, tracking, baseURL string, byRequester, readOnly bool) string {
+	who := "the " + site
+	if !strings.HasSuffix(strings.ToLower(site), "help desk") {
+		who += " help desk"
+	}
+	added := "on ticket " + tracking
 	if byRequester {
 		who = "the person who opened ticket " + tracking
+		added = "on that ticket"
 	}
-	return "You are receiving this because " + who + " added this address as a copy recipient on that ticket. " +
+	contact := "reply on the ticket through that link, or visit "
+	if readOnly {
+		contact = "visit "
+	}
+	return "You are receiving this because " + who + " added this address as a copy recipient " + added + ". " +
 		"To stop receiving email about this ticket, open the link above and choose \"Remove me\". " +
-		"To contact " + site + ", reply on the ticket through that link, or visit " + baseURL + "."
+		"To contact " + site + ", " + contact + baseURL + "."
 }
 
 // ccNoticeWorstBytes is how big the HTML paragraph of the longest notice is, with
@@ -40,8 +52,13 @@ func ccNotice(site, tracking, baseURL string, byRequester bool) string {
 func ccNoticeWorstBytes(site string) int {
 	url := "https://" + strings.Repeat("h", worstURLBytes-len("https://"))
 	tracking := strings.Repeat("N", worstTrackingBytes)
-	return max(len(ccNoticeParagraph(ccNotice(site, tracking, url, true))),
-		len(ccNoticeParagraph(ccNotice(site, tracking, url, false))))
+	worst := 0
+	for _, byRequester := range []bool{true, false} {
+		for _, readOnly := range []bool{true, false} {
+			worst = max(worst, len(ccNoticeParagraph(ccNotice(site, tracking, url, byRequester, readOnly))))
+		}
+	}
+	return worst
 }
 
 // ccNoticeParagraph is a notice as the HTML part's paragraph.
