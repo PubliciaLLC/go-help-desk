@@ -59,6 +59,7 @@ func TestCCSettings_RefusesWrongTypesAndOutOfRange(t *testing.T) {
 	}{
 		{"switch as a string", map[string]any{admin.KeyTicketCCEnabled: "yes"}},
 		{"switch as null", map[string]any{admin.KeyGuestCCEnabled: nil}},
+		{"copy uploads switch as a string", map[string]any{admin.KeyTicketCCAttachmentsEnabled: "yes"}},
 		{"max per ticket above range", map[string]any{admin.KeyTicketCCMaxPerTicket: 26}},
 		{"adds per hour below range", map[string]any{admin.KeyTicketCCAddsPerHour: 0}},
 		{"new per address per day above range", map[string]any{admin.KeyTicketCCNewPerAddressPerDay: 21}},
@@ -94,12 +95,15 @@ func TestSite_CarriesCCKeys(t *testing.T) {
 	require.Equal(t, false, cfg["guest_cc_enabled"])
 	require.Equal(t, false, cfg["ticket_cc_enabled"])
 	require.EqualValues(t, 10, cfg["ticket_cc_max_per_ticket"])
+	require.Equal(t, false, cfg["ticket_cc_attachments_enabled"])
 
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestCCEnabled, true))
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCEnabled, true))
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCAttachmentsEnabled, true))
 	require.NoError(t, h.adminSvc.SetInt(ctx, admin.KeyTicketCCMaxPerTicket, 4))
 	cfg = get()
 	require.Equal(t, true, cfg["guest_cc_enabled"])
 	require.Equal(t, true, cfg["ticket_cc_enabled"])
 	require.EqualValues(t, 4, cfg["ticket_cc_max_per_ticket"])
+	require.Equal(t, true, cfg["ticket_cc_attachments_enabled"])
 }

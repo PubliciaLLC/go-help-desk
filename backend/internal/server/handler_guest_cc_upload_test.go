@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 )
 
 // WP-21 (design §2.4 guest link, steps 2 and 3): a copy's own link uploads
@@ -59,6 +61,7 @@ func TestGuestUpload_ReadOnlyCCSpendsNothingReadsNothing(t *testing.T) {
 	setTicketCC(t, h, true)
 	setGuestPosition(t, h, posCopyOnly)
 	setGuestUploads(t, h, true)
+	setTicketCCUploads(t, h, true)
 	setInt(t, h, perTicketKey, 5)
 	setInt(t, h, perHourKey, 1)
 	tk := ticketFor(t, h, "Account ticket", h.userID)
@@ -95,6 +98,7 @@ func TestGuestUpload_ACCLinkSpendsTheGuestsHour(t *testing.T) {
 	setTicketCC(t, h, true)
 	setGuestPosition(t, h, posSubmission)
 	setGuestUploads(t, h, true)
+	setTicketCCUploads(t, h, true)
 	setInt(t, h, perTicketKey, 5)
 	setInt(t, h, perHourKey, 2)
 	tk, guestToken := guestOwnedTicket(t, h)
@@ -134,6 +138,7 @@ func TestGuestUpload_CopyLinkSharesTheCap(t *testing.T) {
 	setTicketCC(t, h, true)
 	setGuestPosition(t, h, posCopyOnly)
 	setGuestUploads(t, h, true)
+	setTicketCCUploads(t, h, true)
 	setInt(t, h, perTicketKey, 1)
 	setInt(t, h, perHourKey, 5)
 	tk := ticketFor(t, h, "Account ticket", h.userID)
@@ -146,18 +151,64 @@ func TestGuestUpload_CopyLinkSharesTheCap(t *testing.T) {
 	require.Equal(t, http.StatusConflict, res.StatusCode, "the ticket's one slot is taken: %s", readBody(t, res))
 }
 
-// TestGuestUpload_CopyLinkRefusedWhileUploadsAreOff: with guest_attachments_enabled
-// off, a copy's link is refused as a guest's is, whatever the position.
-func TestGuestUpload_CopyLinkRefusedWhileUploadsAreOff(t *testing.T) {
+// TestGuestUpload_CopyLinkRefusedWhileCopyUploadsAreOff: with the copy uploads
+// switch off, a copy's link is refused as a guest's is, whatever the position
+// and whatever guest_attachments_enabled says.
+func TestGuestUpload_CopyLinkRefusedWhileCopyUploadsAreOff(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	setTicketCC(t, h, true)
 	setGuestPosition(t, h, posCopyOnly)
-	setGuestUploads(t, h, false)
+	setGuestUploads(t, h, true)
+	setTicketCCUploads(t, h, false)
 	tk := ticketFor(t, h, "Account ticket", h.userID)
 	_, copyToken := ccLinkOn(t, h, tk.ID, "off-copy@test.local")
 
 	res, spy := guestUploadSpy(t, h, copyToken, "off.txt")
 	require.Equal(t, http.StatusNotFound, res.StatusCode, readBody(t, res))
 	require.False(t, spy.read)
+}
+
+// TestGuestUpload_CopySwitchIsIndependentOfTheGuestsSwitch: the copy uploads
+// switch admits a copy's link without guest_attachments_enabled, and does not
+// admit the guest's own link, which still needs its own switch.
+func TestGuestUpload_CopySwitchIsIndependentOfTheGuestsSwitch(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posSubmission)
+	setGuestUploads(t, h, false)
+	setTicketCCUploads(t, h, true)
+	tk, guestToken := guestOwnedTicket(t, h)
+	_, copyToken := ccLinkOn(t, h, tk.ID, "independent-copy@test.local")
+
+	res, spy := guestUploadSpy(t, h, copyToken, "copy.txt")
+	require.Equal(t, http.StatusCreated, res.StatusCode, "a copy's upload needs only the copy switch: %s", readBody(t, res))
+	require.True(t, spy.read)
+
+	res, spy = guestUploadSpy(t, h, guestToken, "guest.txt")
+	require.Equal(t, http.StatusNotFound, res.StatusCode, "the guest's own upload still needs guest_attachments_enabled: %s", readBody(t, res))
+	require.False(t, spy.read)
+}
+
+// TestGuestUpload_CopySwitchDefaultsOff: an install that has never set the copy
+// uploads switch refuses a copy's upload, even with guest uploads on.
+func TestGuestUpload_CopySwitchDefaultsOff(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posCopyOnly)
+	setGuestUploads(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	_, copyToken := ccLinkOn(t, h, tk.ID, "default-copy@test.local")
+
+	res, spy := guestUploadSpy(t, h, copyToken, "default.txt")
+	require.Equal(t, http.StatusNotFound, res.StatusCode, readBody(t, res))
+	require.False(t, spy.read)
+}
+
+// setTicketCCUploads turns the copy recipients' upload switch on or off.
+func setTicketCCUploads(t *testing.T, h *harness, on bool) {
+	t.Helper()
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyTicketCCAttachmentsEnabled, on))
 }
