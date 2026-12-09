@@ -26,7 +26,7 @@ one. Services and doors ask it through `capability.Require`; the route and tool 
 which capabilities each REST route and each MCP tool exercises; the parity matrix holds the live
 answers of every route and tool to it. There is no database storage and no editor.
 
-> [!warning] Stale: the CC build (`feat/cc-recipients-build`) adds 7 capabilities (102 to 109), 28 Exceptions (63 to 91) and 7 routes (211 to 218). The cell distribution (654 cells) was recounted from `table.go` for this note and agrees. The Exceptions-by-class table below was counted at `verified_at` and has not been counted again, so it does not reach 91; the totals above and in the diagram are the CC build's.
+> [!warning] Stale: the CC build (`feat/cc-recipients-build`) adds 7 capabilities (102 to 109), 31 Exceptions (63 to 94) and 7 routes (211 to 218). The cell distribution (654 cells) was recounted from `table.go` for this note and agrees. The Exceptions-by-class table below was counted at `verified_at` and has not been counted again, so it does not reach 94; the totals above and in the diagram are the CC build's.
 
 **Spec:** `DESIGN.md`, section "The capability table and the parity matrix (1.3.0)". This note maps
 the spec to the code and states what a rebuilder needs. DESIGN.md wins on conflict.
@@ -244,7 +244,7 @@ flowchart LR
     TC --- MT[mcp: registered tools]
     TC --- TW[twins.go: 11 Twins]
     TW --- RC
-    TAB --- EX[exceptions.go: 91 Exceptions, 1 Quirk]
+    TAB --- EX[exceptions.go: 94 Exceptions, 1 Quirk]
     EX --- PM[parity matrix: live answers of every route and tool]
     RC --- PM
     TC --- PM

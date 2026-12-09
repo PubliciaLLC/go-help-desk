@@ -287,8 +287,9 @@ func (s *Service) GuestAttachmentsEnabled(ctx context.Context) bool {
 }
 
 // GuestUploadsSwitch is guest_attachments_enabled alone. It governs the guest's
-// own link, which reads it through GuestAttachmentsEnabled. A copy's link does
-// not read it: it uploads on TicketCCAttachmentsEnabled (S8).
+// own link, which reads it through GuestAttachmentsEnabled. A copy's upload,
+// through its link or signed in, does not read it: it is governed by
+// TicketCCAttachmentsEnabled (S8).
 func (s *Service) GuestUploadsSwitch(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyGuestAttachmentsEnabled)
 	return v
@@ -372,8 +373,9 @@ func (s *Service) TicketCCEnabled(ctx context.Context) bool {
 	return v
 }
 
-// TicketCCAttachmentsEnabled is whether a copy recipient's own link may upload
-// files. Absent reads as off, so an upgrade changes nothing.
+// TicketCCAttachmentsEnabled is whether a copy recipient may upload files,
+// through its own link or signed in. Absent reads as off, so an upgrade changes
+// nothing.
 func (s *Service) TicketCCAttachmentsEnabled(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyTicketCCAttachmentsEnabled)
 	return v

@@ -24644,9 +24644,9 @@ POST /api/v1/tickets/{id}/attachments	cc	audit_mask_admin_log	404:not_found	erro
 POST /api/v1/tickets/{id}/attachments	cc	audit_mask_ticket_log	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments	cc	available_staff	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments	cc	base	404:not_found	error,error.code,error.message
-POST /api/v1/tickets/{id}/attachments	cc	cc_guest_only	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation_url,sha256,size_bytes,virus_name
+POST /api/v1/tickets/{id}/attachments	cc	cc_guest_only	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments	cc	cc_on	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation_url,sha256,size_bytes,virus_name
-POST /api/v1/tickets/{id}/attachments	cc	cc_scope_on	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation_url,sha256,size_bytes,virus_name
+POST /api/v1/tickets/{id}/attachments	cc	cc_scope_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments	cc	connections_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments	cc	follow_audit_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments	cc	guests_attach	404:not_found	error,error.code,error.message
@@ -24720,7 +24720,7 @@ POST /api/v1/tickets/{id}/attachments	req_oauth/write	base	401:unauthorized	erro
 POST /api/v1/tickets/{id}/attachments	staff	base	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
 POST /api/v1/tickets/{id}/attachments	staff	scope_on	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
 POST /api/v1/tickets/{id}/attachments	staff@cc	base	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
-POST /api/v1/tickets/{id}/attachments	staff@cc	cc_scope_on	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation_url,sha256,size_bytes,virus_name
+POST /api/v1/tickets/{id}/attachments	staff@cc	cc_scope_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments	staff@cc	scope_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments	staff@out	base	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
 POST /api/v1/tickets/{id}/attachments	staff@out	cc_scope_on	404:not_found	error,error.code,error.message
@@ -24799,9 +24799,9 @@ POST /api/v1/tickets/{id}/attachments#closed	cc	audit_mask_admin_log	404:not_fou
 POST /api/v1/tickets/{id}/attachments#closed	cc	audit_mask_ticket_log	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#closed	cc	available_staff	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#closed	cc	base	404:not_found	error,error.code,error.message
-POST /api/v1/tickets/{id}/attachments#closed	cc	cc_guest_only	409:ticket_closed	error,error.code,error.message
+POST /api/v1/tickets/{id}/attachments#closed	cc	cc_guest_only	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#closed	cc	cc_on	409:ticket_closed	error,error.code,error.message
-POST /api/v1/tickets/{id}/attachments#closed	cc	cc_scope_on	409:ticket_closed	error,error.code,error.message
+POST /api/v1/tickets/{id}/attachments#closed	cc	cc_scope_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#closed	cc	connections_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#closed	cc	follow_audit_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#closed	cc	guests_attach	404:not_found	error,error.code,error.message
@@ -24875,7 +24875,7 @@ POST /api/v1/tickets/{id}/attachments#closed	req_oauth/write	base	401:unauthoriz
 POST /api/v1/tickets/{id}/attachments#closed	staff	base	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
 POST /api/v1/tickets/{id}/attachments#closed	staff	scope_on	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
 POST /api/v1/tickets/{id}/attachments#closed	staff@cc	base	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
-POST /api/v1/tickets/{id}/attachments#closed	staff@cc	cc_scope_on	409:ticket_closed	error,error.code,error.message
+POST /api/v1/tickets/{id}/attachments#closed	staff@cc	cc_scope_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#closed	staff@cc	scope_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#closed	staff@out	base	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
 POST /api/v1/tickets/{id}/attachments#closed	staff@out	cc_scope_on	404:not_found	error,error.code,error.message
@@ -24954,9 +24954,9 @@ POST /api/v1/tickets/{id}/attachments#expired	cc	audit_mask_admin_log	404:not_fo
 POST /api/v1/tickets/{id}/attachments#expired	cc	audit_mask_ticket_log	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#expired	cc	available_staff	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#expired	cc	base	404:not_found	error,error.code,error.message
-POST /api/v1/tickets/{id}/attachments#expired	cc	cc_guest_only	409:reopen_window_closed	error,error.code,error.message
+POST /api/v1/tickets/{id}/attachments#expired	cc	cc_guest_only	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#expired	cc	cc_on	409:reopen_window_closed	error,error.code,error.message
-POST /api/v1/tickets/{id}/attachments#expired	cc	cc_scope_on	409:reopen_window_closed	error,error.code,error.message
+POST /api/v1/tickets/{id}/attachments#expired	cc	cc_scope_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#expired	cc	connections_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#expired	cc	follow_audit_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#expired	cc	guests_attach	404:not_found	error,error.code,error.message
@@ -25030,7 +25030,7 @@ POST /api/v1/tickets/{id}/attachments#expired	req_oauth/write	base	401:unauthori
 POST /api/v1/tickets/{id}/attachments#expired	staff	base	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
 POST /api/v1/tickets/{id}/attachments#expired	staff	scope_on	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
 POST /api/v1/tickets/{id}/attachments#expired	staff@cc	base	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
-POST /api/v1/tickets/{id}/attachments#expired	staff@cc	cc_scope_on	409:reopen_window_closed	error,error.code,error.message
+POST /api/v1/tickets/{id}/attachments#expired	staff@cc	cc_scope_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#expired	staff@cc	scope_on	404:not_found	error,error.code,error.message
 POST /api/v1/tickets/{id}/attachments#expired	staff@out	base	2xx	created_at,detected_mime,filename,id,mime_type,mismatch,quarantined,reputation,reputation_url,sha256,size_bytes,ticket_id,virus_name
 POST /api/v1/tickets/{id}/attachments#expired	staff@out	cc_scope_on	404:not_found	error,error.code,error.message

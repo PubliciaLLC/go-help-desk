@@ -71,6 +71,11 @@ var knownDepartures = []departure{
 	{route: "POST /api/v1/guest/replies#expired", cap: capability.TicketReplyPublic, answer: "404:not_found", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest_position.go guestLinkMayReach"},
 	{route: "POST /api/v1/guest/attachments", cap: capability.TicketAttach, answer: "404:not_found", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go handleGuestUploadAttachment"},
 	{route: "POST /api/v1/guest/attachments#expired", cap: capability.TicketAttach, answer: "404:not_found", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go handleGuestUploadAttachment"},
+	// A copy's signed-in upload is refused while ticket_cc_attachments_enabled is off, as its
+	// link is, and the refusal comes before the lifecycle (SF1).
+	{route: "POST /api/v1/tickets/{id}/attachments", cap: capability.TicketAttach, answer: "404:not_found", who: []capability.Persona{P.CC}, evidence: "server/handler_attachments.go handleUploadAttachment"},
+	{route: "POST /api/v1/tickets/{id}/attachments#closed", cap: capability.TicketAttach, answer: "404:not_found", who: []capability.Persona{P.CC}, evidence: "server/handler_attachments.go handleUploadAttachment"},
+	{route: "POST /api/v1/tickets/{id}/attachments#expired", cap: capability.TicketAttach, answer: "404:not_found", who: []capability.Persona{P.CC}, evidence: "server/handler_attachments.go handleUploadAttachment"},
 	{route: "POST /api/v1/guest/replies", cap: capability.TicketReplyPublic, answer: "2xx", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go handleGuestAddReply"},
 	{route: "POST /api/v1/guest/replies#expired", cap: capability.TicketReplyPublic, answer: "409:reopen_window_closed", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go guestWriteError"},
 	{route: "POST /api/v1/guest/ccs", cap: capability.TicketCCsAdd, answer: "404:not_found", who: []capability.Persona{P.Guest}, state: "the link is a copy's", evidence: "server/handler_guest.go handleGuestAddCC"},

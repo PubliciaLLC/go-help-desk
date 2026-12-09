@@ -203,6 +203,19 @@ var Exceptions = concat(
 		{Route: "POST /api/v1/guest/attachments#expired", Cap: TicketAttach, Persona: Guest, Answer: "404:not_found",
 			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}, {"ticket_cc_attachments_enabled", false}}, State: "the link is a copy's"},
 			Why:  "the #expired variant: the copy uploads switch ends the link before the lifecycle is read"},
+		// A copy's signed-in upload is governed by the same switch as its link (SF1): while
+		// ticket_cc_attachments_enabled is off it is the generic 404, before the lifecycle is
+		// read (handleUploadAttachment). The reporter and staff are not copies and are not
+		// governed by it; with the switch on the copy's cell stands.
+		{Route: "POST /api/v1/tickets/{id}/attachments", Cap: TicketAttach, Persona: CC, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_attachments_enabled", false}}},
+			Why:  "a copy's signed-in upload is refused while ticket_cc_attachments_enabled is off, as its link is: the generic 404 (handleUploadAttachment)"},
+		{Route: "POST /api/v1/tickets/{id}/attachments#closed", Cap: TicketAttach, Persona: CC, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_attachments_enabled", false}}},
+			Why:  "the #closed variant: the switch answers before the lifecycle is read, so a Closed ticket is the generic 404 too"},
+		{Route: "POST /api/v1/tickets/{id}/attachments#expired", Cap: TicketAttach, Persona: CC, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_attachments_enabled", false}}},
+			Why:  "the #expired variant: the switch answers before the lifecycle is read, so a Resolved-past-window ticket is the generic 404 too"},
 		{Route: "POST /api/v1/guest/replies", Cap: TicketReplyPublic, Persona: Guest, Answer: "2xx",
 			When: Condition{Gates: []GateState{{"guest_submission_enabled", false}, {"guest_cc_enabled", true}, {"ticket_cc_enabled", true}}, State: "the link is a copy's"},
 			Why:  "in the third guest position a copy's link replies on an account's ticket, though the guest cells are closed: the copy's reply is the copy's own write (ccLinkMayReach)"},

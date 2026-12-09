@@ -251,8 +251,14 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 		case parityStatusOf(class) == "400" || parityStatusOf(class) == "404" || parityStatusOf(class) == "409" ||
 			parityStatusOf(class) == "415" || parityStatusOf(class) == "422":
 			// What is wrong with the request, or its object: the body-fault rule, which
-			// reads the Exceptions and the declared answers itself.
-			bad = append(bad, parityBodyFault(c, key, profile, class)...)
+			// reads the Exceptions and the declared answers itself. A 404 the cell lets
+			// through and an Exception excuses (a copy refused by its switch, SF1) is
+			// still the Exception's row, so it is counted as needed when the rule passes it.
+			if bf := parityBodyFault(c, key, profile, class); len(bf) > 0 {
+				bad = append(bad, bf...)
+			} else {
+				excuse(class)
+			}
 		case parityStatusOf(class) >= "400" && parityStatusOf(class) < "500" && !leak401(class) && !parityRouterOwn[class]:
 			// Any other 4xx (a 405, a 413, a 429, a 403 with a code of its own) is the cell
 			// refusing a caller it admits, unless an Exception says it may.

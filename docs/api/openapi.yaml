@@ -2214,9 +2214,10 @@ paths:
                   ticket_cc_attachments_enabled:
                     type: boolean
                     description: |
-                      Whether a copy recipient's own link may upload a file (S8).
-                      Public, so the link page shows its upload control only when
-                      this is true. Always present; false when the setting is absent.
+                      Whether a copy recipient may upload a file, through its own
+                      link or signed in (S8). Public, so the link page shows its
+                      upload control only when this is true. Always present; false
+                      when the setting is absent.
                       It does not depend on guest_attachments_enabled.
                   ticket_cc_max_per_ticket:
                     type: integer
@@ -9357,6 +9358,11 @@ paths:
       description: |
         Multipart upload of one file in the field file, up to the per-file limit, attachment_max_mb (25 MB by default). The checks run
         in this order.
+        A copy recipient signed in to the ticket uploads only while
+        ticket_cc_attachments_enabled is on (S8). With it off a copy's upload is
+        the generic 404 not_found, the answer its own link gets, and it is refused
+        before the lifecycle is read, so a Closed ticket answers 404 too. The
+        requester and staff are not copies and are not governed by the switch.
         1. The body is capped at the per-file limit plus 1 MB for the multipart framing, and a
            file part that declares more than the per-file limit is refused (413 too_large). A body
            that is not multipart, or has no file field, is 400 bad_request.
@@ -16603,10 +16609,12 @@ components:
         ticket_cc_attachments_enabled:
           type: boolean
           description: |
-            Whether a copy recipient's own link may upload files (S8). Off when
-            absent, on a fresh install too: setup does not write it. Independent
-            of guest_attachments_enabled, which governs only the guest's own link
-            and guest submissions. Session-only. A JSON boolean only (null and
+            Whether a copy recipient may upload files, through the copy's own
+            link or signed in to the ticket (S8). Off when absent, on a fresh
+            install too: setup does not write it. Independent of
+            guest_attachments_enabled, which governs only the guest's own link
+            and guest submissions. The requester and staff are not copies and are
+            not governed by it. Session-only. A JSON boolean only (null and
             strings are refused 400 bad_request).
         ticket_cc_max_per_ticket:
           type: integer

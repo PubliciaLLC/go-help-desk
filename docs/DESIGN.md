@@ -1160,12 +1160,15 @@ they attempt answers `403` (owner default, R0 Q1).
   shows ticket ids. A CC may **reply** and **attach files** under the
   requester's lifecycle rules (Closed is read-only; a Resolved ticket inside
   the reopen window reopens on a CC's reply exactly as on the requester's,
-  #349), through its own link. A copy's link uploads only while
-  `ticket_cc_attachments_enabled` is on (S8: default off, and not governed by
+  #349), through its own link or signed in. A copy's upload, by either door, is
+  governed by `ticket_cc_attachments_enabled` (S8: default off, and not governed by
   `guest_attachments_enabled`, which stays the guest's own switch). The switch is
   read in every position where a copy's link exists: on an account's ticket with
   guest submission off, and on a guest's ticket with it on. With it off a copy's
-  upload is the generic `404`, before any budget is spent or any byte is read. The
+  upload is the generic `404`: through the link before any budget is spent or any
+  byte is read, and signed in before the lifecycle is read, so a Closed ticket is
+  `404` too. The reporter and staff are not copies and are not governed by the
+  switch. The
   per-ticket cap and the hourly budget are the **ticket's**,
   shared with the guest). An attachment through a CC's link records the CC
   (`attachments.cc_id`, `cc_email`). A CC may **not** open a follow-up
@@ -10546,7 +10549,7 @@ ticket (tier 2). It runs in **twenty-one profiles** on REST (the base, `sso_on` 
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
 `history_on`, `follow_audit_on`, `staff_keys_on`, `audit_mask_admin_log`,
 `audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the three copy profiles
-`cc_on` (copies on, with guest submission and attachments), `cc_guest_only` (copies on, with the guest copy switch
+`cc_on` (copies on, with guest submission, guest attachments and copy uploads), `cc_guest_only` (copies on, with the guest copy switch
 alone) and `cc_scope_on` (copies on, with scope enforced), and `sso_on`, a
 server state with an identity provider wired, run on its own environment. MCP
 runs the twenty profiles other than `sso_on` (the base and nineteen settings profiles) and `mcp_off`, which only it

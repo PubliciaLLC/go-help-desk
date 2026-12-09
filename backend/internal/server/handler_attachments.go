@@ -607,6 +607,14 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		handleError(w, err)
 		return
 	}
+	// A copy's upload is governed by ticket_cc_attachments_enabled as its link is
+	// (guestUploadsMayReach, S8, SF1). While it is off the copy gets the generic
+	// 404 its link gets, before the lifecycle is read. The reporter and staff are
+	// not copies and are not governed by it.
+	if acc.Persona == capability.CC && !v.TicketCCAttachmentsEnabled {
+		Error(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
 	reopenDays := s.adminSvc.ReopenWindowDays(r.Context())
 	if err := s.tickets.CanUploadAttachment(r.Context(), ticketID, acc, reopenDays); err != nil {
 		handleError(w, err)

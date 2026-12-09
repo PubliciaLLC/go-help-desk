@@ -146,7 +146,8 @@ type Viewer struct {
 	// A copy row reaches nothing while it is off.
 	TicketCCEnabled bool
 	// TicketCCAttachmentsEnabled is the ticket_cc_attachments_enabled switch as
-	// the viewer was built: a copy's link uploads only while it is on.
+	// the viewer was built: a copy's upload, through its link or signed in, is
+	// refused while it is off.
 	TicketCCAttachmentsEnabled bool
 }
 

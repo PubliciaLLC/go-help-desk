@@ -47,7 +47,7 @@ export function TicketsSection({ draft }: { draft: SettingsDraft }) {
       {bool('ticket_cc_enabled') && (
         <SettingRow
           label="Allow file uploads from copy recipients"
-          description="Let a copied person's own link upload files to the ticket, as a requester's can. Off by default. It is separate from Guests may attach files, which covers only the guest's own link: turning that on does not open uploads from copies. With it off, a copy's link still reads and replies."
+          description="Let a copied person upload files to the ticket, through their own link or signed in, as a requester can. Off by default. It is separate from Guests may attach files, which covers only the guest's own link: turning that on does not open uploads from copies. With it off, a copy's link still reads and replies."
         >
           <Toggle
             label="Allow file uploads from copy recipients"
