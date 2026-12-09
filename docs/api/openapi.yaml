@@ -2145,7 +2145,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, guests_show_types, guests_show_items, guest_cc_enabled, ticket_cc_enabled, ticket_cc_max_per_ticket]
+                required: [name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, guests_show_types, guests_show_items, guest_cc_enabled, ticket_cc_enabled, ticket_cc_attachments_enabled, ticket_cc_max_per_ticket]
                 properties:
                   name:
                     type: string
@@ -2210,6 +2210,13 @@ paths:
                     description: |
                       The master switch for copy recipients of every kind (1.3.0).
                       Public, as guest_submission_enabled is.
+                  ticket_cc_attachments_enabled:
+                    type: boolean
+                    description: |
+                      Whether a copy recipient's own link may upload a file (S8).
+                      Public, so the link page shows its upload control only when
+                      this is true. Always present; false when the setting is absent.
+                      It does not depend on guest_attachments_enabled.
                   ticket_cc_max_per_ticket:
                     type: integer
                     minimum: 1
@@ -8594,6 +8601,9 @@ paths:
         - guest_attachments_enabled must be a JSON boolean (null is refused). It
           is off unless set, upgrades included, and only takes effect while
           guest_submission_enabled is on.
+        - ticket_cc_attachments_enabled must be a JSON boolean (null is refused).
+          It is off unless set. It governs only a copy recipient's own link, not
+          guest_attachments_enabled.
         - users_show_items, guests_show_types and guests_show_items (#711) must be
           JSON booleans (null is refused). All are off unless set, upgrades included
           (no migration: an absent row reads off). The guest
@@ -9176,8 +9186,14 @@ paths:
         and the per-file limit, attachment_max_mb (25 MB by default). A stored file raises ticket.attachment_added
         with no actor and no email. Three things are specific to guests.
         Attaching is off unless an administrator has turned on
-        guest_attachments_enabled (#445): then the route answers the generic
-        404, byte-identical to a bad link. A guest's per-file limit is
+        guest_attachments_enabled (#445) for the guest's own link: then the route
+        answers the generic 404, byte-identical to a bad link. A copy
+        recipient's own link is governed by ticket_cc_attachments_enabled (S8)
+        instead, and not by guest_attachments_enabled: with that switch off (the
+        default) a copy's upload is the same generic 404, before any budget is
+        spent or any byte is read, and with it on the copy may upload wherever
+        its position admits its link (copy recipients on, and on a guest's ticket
+        guest submission too). A guest's per-file limit is
         guest_attachment_max_mb (default 5), never above the per-file limit, attachment_max_mb (25 MB by default). Two more
         limits follow the token and lifecycle checks: a ticket holds at most
         guest_attachment_max_per_ticket guest-uploaded files (409
@@ -16570,6 +16586,14 @@ components:
             when absent. Setup writes it on when email is configured. Turning
             it on while email is not configured is refused 400 email_required.
             A JSON boolean only.
+        ticket_cc_attachments_enabled:
+          type: boolean
+          description: |
+            Whether a copy recipient's own link may upload files (S8). Off when
+            absent, on a fresh install too: setup does not write it. Independent
+            of guest_attachments_enabled, which governs only the guest's own link
+            and guest submissions. Session-only. A JSON boolean only (null and
+            strings are refused 400 bad_request).
         ticket_cc_max_per_ticket:
           type: integer
           minimum: 1

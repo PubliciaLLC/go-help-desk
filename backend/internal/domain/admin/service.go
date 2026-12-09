@@ -286,9 +286,9 @@ func (s *Service) GuestAttachmentsEnabled(ctx context.Context) bool {
 	return s.GuestUploadsSwitch(ctx)
 }
 
-// GuestUploadsSwitch is guest_attachments_enabled alone. A copy's link uploads
-// on it without guest submission (WP-21, design §3.2), so the switch is read
-// by itself there; the guest's own link reads it through GuestAttachmentsEnabled.
+// GuestUploadsSwitch is guest_attachments_enabled alone. It governs the guest's
+// own link, which reads it through GuestAttachmentsEnabled. A copy's link does
+// not read it: it uploads on TicketCCAttachmentsEnabled (S8).
 func (s *Service) GuestUploadsSwitch(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyGuestAttachmentsEnabled)
 	return v
@@ -369,6 +369,13 @@ func (s *Service) GuestCCEnabled(ctx context.Context) bool {
 // Absent reads as off.
 func (s *Service) TicketCCEnabled(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyTicketCCEnabled)
+	return v
+}
+
+// TicketCCAttachmentsEnabled is whether a copy recipient's own link may upload
+// files. Absent reads as off, so an upgrade changes nothing.
+func (s *Service) TicketCCAttachmentsEnabled(ctx context.Context) bool {
+	v, _ := s.GetBool(ctx, KeyTicketCCAttachmentsEnabled)
 	return v
 }
 
@@ -533,6 +540,9 @@ func (n Snapshot) GuestsShowTypes(ctx context.Context) bool { return n.bool(ctx,
 func (n Snapshot) GuestsShowItems(ctx context.Context) bool { return n.bool(ctx, KeyGuestsShowItems) }
 func (n Snapshot) UsersShowItems(ctx context.Context) bool  { return n.bool(ctx, KeyUsersShowItems) }
 func (n Snapshot) TicketCCEnabled(ctx context.Context) bool { return n.bool(ctx, KeyTicketCCEnabled) }
+func (n Snapshot) TicketCCAttachmentsEnabled(ctx context.Context) bool {
+	return n.bool(ctx, KeyTicketCCAttachmentsEnabled)
+}
 
 // TicketScopeEnforced is Service.TicketScopeEnforced from the snapshot: no row
 // is off, and a stored value that does not parse is on.

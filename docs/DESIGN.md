@@ -1156,10 +1156,13 @@ they attempt answers `403` (owner default, R0 Q1).
   shows ticket ids. A CC may **reply** and **attach files** under the
   requester's lifecycle rules (Closed is read-only; a Resolved ticket inside
   the reopen window reopens on a CC's reply exactly as on the requester's,
-  #349), through a link under the guest upload rules (`guest_attachments_enabled`,
-  which only takes effect while guest submission is on, so on an account's
-  ticket with guest submission off a CC's link reads and replies but cannot
-  attach; the per-ticket cap and the hourly budget are the **ticket's**,
+  #349), through its own link. A copy's link uploads only while
+  `ticket_cc_attachments_enabled` is on (S8: default off, and not governed by
+  `guest_attachments_enabled`, which stays the guest's own switch). The switch is
+  read in every position where a copy's link exists: on an account's ticket with
+  guest submission off, and on a guest's ticket with it on. With it off a copy's
+  upload is the generic `404`, before any budget is spent or any byte is read. The
+  per-ticket cap and the hourly budget are the **ticket's**,
   shared with the guest). An attachment through a CC's link records the CC
   (`attachments.cc_id`, `cc_email`). A CC may **not** open a follow-up
   (`403 forbidden` signed in, the generic `404` through a link, and the link
@@ -1327,7 +1330,10 @@ they attempt answers `403` (owner default, R0 Q1).
 `guest_cc_enabled` true. Submission implies CC links; a CC's link on a guest's
 ticket needs submission, and a CC's link on an account's ticket needs neither.
 `guest_cc_enabled` is validated like `guest_submission_enabled`, is in the
-viewer snapshot (`server/viewer.go`), and is in `/site`. It is refused without
+viewer snapshot (`server/viewer.go`), and is in `/site`. `ticket_cc_attachments_enabled`
+(S8) is validated the same way and is in the viewer snapshot and `/site` too; the
+copy's upload gate reads it through `Service.TicketCCAttachmentsEnabled`, since a
+guest-token request builds no viewer. It is refused without
 email, and setup writes it true only when email is configured (N3). The seven guest gate sites decide by principal,
 position and ticket kind. The on-behalf path that files a guest ticket for an
 address with no account, and the public catalogue, stay tied to guest
@@ -2375,7 +2381,7 @@ Routing is best-effort in one respect: a candidate that cannot be given a ticket
 - **Site name** — the product name shown in the sidebar header and browser title. Defaults to "Go Help Desk".
 - **Logo** — uploaded via **Admin → System → Branding**. Accepted formats: PNG, JPEG, GIF. Max 2 MB. Images are proportionally scaled to fit within **320 × 64 px** and re-encoded as PNG. When set, the logo replaces the site name text in the sidebar. **SVG is not accepted** (#165): the logo is the only upload rendered inline in this origin, and pattern-matching SVG for scripts is a game you have to keep winning. An SVG logo uploaded by an earlier release stops being served after the upgrade — the route serves PNG and nothing else, so the sidebar falls back to the site name. The settings page says so where the logo would be: the file picker no longer offers SVG, a sentence explains why it went, and an instance whose stored logo can no longer be loaded is told that rather than shown an empty space.
 - Both are managed via **Admin → System → Branding**. The site name and the logo's URL are settings in the database; the logo image itself is a file, `ATTACHMENT_DIR/site/logo.png`, so it is backed up with the attachments volume, not with the database. (The icon below is kept differently, in the database, for the reasons given there.)
-- A public `GET /api/v1/site` endpoint returns `{name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, guests_show_types, guests_show_items}` (the last two, #711, are the effective values: `false` while guest submission is off, items also while types is, and they reveal only what opening `/submit` shows anyone), plus `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket` and `guest_attachment_uploads_per_hour` while guests may attach (#445) — no authentication required, so the shell and the login page render correctly before login (`guest_submission_enabled` is what decides whether the login page links to `/submit`; it reveals only what an unauthenticated `POST /guest/tickets` would reveal by answering 404). `guest_attachments_enabled` and the three figures are different: `POST /guest/attachments` answers the same `404` whether the setting or the token failed, so it never says whether uploads are on, but `/site` does, together with the effective per-file limit, to anyone. That disclosure was accepted (#445): it is low sensitivity, and it keeps the guest ticket response's allow-list unchanged.
+- A public `GET /api/v1/site` endpoint returns `{name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, ticket_cc_attachments_enabled, guests_show_types, guests_show_items}` (`ticket_cc_attachments_enabled` is the copy recipients' upload switch, S8, always present so the link page knows whether to show its control) (the last two, #711, are the effective values: `false` while guest submission is off, items also while types is, and they reveal only what opening `/submit` shows anyone), plus `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket` and `guest_attachment_uploads_per_hour` while guests may attach (#445) — no authentication required, so the shell and the login page render correctly before login (`guest_submission_enabled` is what decides whether the login page links to `/submit`; it reveals only what an unauthenticated `POST /guest/tickets` would reveal by answering 404). `guest_attachments_enabled` and the three figures are different: `POST /guest/attachments` answers the same `404` whether the setting or the token failed, so it never says whether uploads are on, but `/site` does, together with the effective per-file limit, to anyone. That disclosure was accepted (#445): it is low sensitivity, and it keeps the guest ticket response's allow-list unchanged.
 - A public `GET /api/v1/logo` endpoint serves the stored logo file with a 5-minute cache header. `logo_url` in the site response points here when a logo is uploaded. `site_logo_url` is written only by the upload and delete (server-kept since the 1.3.0 hardening: `PATCH /admin/settings` refuses it), and `/site` reports it only when it is the upload's own path (`/api/v1/logo`, optionally with a query, no control byte or backslash), because the content security policy blocks any other.
 - **Icon** and **home screen name** (#708, 1.3.0): below.
 
@@ -6737,7 +6743,7 @@ Serves both the frontend SPA and external integrations.
 
 **Public endpoints (no session or credential):**
 - `GET /health` — liveness, `{"status":"ok"}`. Outside `/api/v1`.
-- `GET /api/v1/site` — branding info, app version, `guest_submission_enabled`, `guests_show_types` and `guests_show_items` (#711) and the guest attachment setting (`guest_attachments_enabled`, `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket`, `guest_attachment_uploads_per_hour`), and whether copy recipients are on with their per-ticket limit (`ticket_cc_enabled`, `ticket_cc_max_per_ticket`, #696); used by the SPA shell and login page before authentication
+- `GET /api/v1/site` — branding info, app version, `guest_submission_enabled`, `guests_show_types` and `guests_show_items` (#711), `ticket_cc_attachments_enabled` (S8) and the guest attachment setting (`guest_attachments_enabled`, `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket`, `guest_attachment_uploads_per_hour`), and whether copy recipients are on with their per-ticket limit (`ticket_cc_enabled`, `ticket_cc_max_per_ticket`, #696); used by the SPA shell and login page before authentication
 - `GET /api/v1/logo` — the stored logo (PNG), with a 5-minute cache header
 - `GET /api/v1/branding/icons/{file}` — the uploaded site icon's generated files (#708), versioned with `?v=`; `404` while none is uploaded
 - `GET /api/v1/branding/manifest.webmanifest` — the web app manifest (#708), always served
@@ -8019,11 +8025,11 @@ writes it). There is no "machine" writer: the review ruled on every key a key
 could still change and none of them was ordinary configuration. A future key
 that is gets a fourth value then, by the same test.
 
-| Writer | Keys (79: 27 step-up, 3 server, 49 session) |
+| Writer | Keys (80: 27 step-up, 3 server, 50 session) |
 |---|---|
 | step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `mcp_connections_enabled` and `mcp_connection_redirect_hosts` (whether, and to which apps, a person may hand their account to an assistant: a standing channel), `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
-| session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced` and the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`), which stay session by the same review, and the eleven keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
+| session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced`, the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`) and `ticket_cc_attachments_enabled` (a copy's upload switch, S8), which stay session by the same review, and the eleven keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
 
 Rows whose reason is not obvious from the key:
 
@@ -8034,7 +8040,7 @@ Rows whose reason is not obvious from the key:
 | `mcp_enabled` | MCP can be turned off (see *MCP hardening*) | session; its reader treats an absent row as on, and a stored value that is not a boolean is an error, not a default | shown |
 | `mcp_connections_enabled` | people may connect AI assistants with their own account (see *MCP connections*) | step-up; absent reads as off (an upgraded install), setup writes it on when `BASE_URL` is usable, and a stored value that is not a boolean is an error | shown |
 | `mcp_connection_redirect_hosts` | which apps may be approved: a JSON list of at most 50 entries, each an exact callback address, an address prefix ending in `/`, a host, or `localhost` | step-up; absent or empty means any app, and an unreadable value fails closed | shown |
-| `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day`, `ticket_cc_guest_adds_per_day`, `guest_cc_enabled` (six keys, #696) | CC recipients. `ticket_cc_guest_adds_per_day` is 4 to 1000, default 100: the copies the whole guest side may add in a day. `guest_cc_enabled` is the guest position "Copy recipients only" (absent reads off; setup writes it true only when email is configured) | session | shown |
+| `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day`, `ticket_cc_guest_adds_per_day`, `guest_cc_enabled` (six keys, #696), `ticket_cc_attachments_enabled` (S8: a copy's own link may upload; a JSON boolean, absent reads off, so an upgrade and a fresh install both start with it off) | CC recipients. `ticket_cc_guest_adds_per_day` is 4 to 1000, default 100: the copies the whole guest side may add in a day. `guest_cc_enabled` is the guest position "Copy recipients only" (absent reads off; setup writes it true only when email is configured) | session | shown |
 | (none) | dark mode | the theme is a per-person preference on `PATCH /me/appearance`, not a setting | |
 
 **Guest copy budgets (#696).** A guest's copy adds are charged per attempt against the hourly budgets for the guest address and for the client, where an IPv6 client is its whole /64. A guest's new copy also takes the guest side's day, `ticket_cc_guest_adds_per_day`, and that client's quarter of it, but only when the add commits: a refused or failed attempt gives the day back, and

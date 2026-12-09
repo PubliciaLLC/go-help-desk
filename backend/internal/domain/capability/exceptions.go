@@ -193,6 +193,16 @@ var Exceptions = concat(
 		{Route: "POST /api/v1/guest/attachments#expired", Cap: TicketAttach, Persona: Guest, Answer: "404:not_found",
 			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
 			Why:  "the #expired variant of the same upload: the switch ends the link before the lifecycle is read"},
+		// A copy's link uploads only while ticket_cc_attachments_enabled is on (S8). It does
+		// not read guest_attachments_enabled: the guest's own cell is the guest column, and
+		// the copy's answer is this Exception. The #expired variant is the same, before the
+		// lifecycle is read.
+		{Route: "POST /api/v1/guest/attachments", Cap: TicketAttach, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}, {"ticket_cc_attachments_enabled", false}}, State: "the link is a copy's"},
+			Why:  "a copy's link uploads nothing while ticket_cc_attachments_enabled is off, whatever guest_attachments_enabled says (guestUploadsMayReach)"},
+		{Route: "POST /api/v1/guest/attachments#expired", Cap: TicketAttach, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}, {"ticket_cc_attachments_enabled", false}}, State: "the link is a copy's"},
+			Why:  "the #expired variant: the copy uploads switch ends the link before the lifecycle is read"},
 		{Route: "POST /api/v1/guest/replies", Cap: TicketReplyPublic, Persona: Guest, Answer: "2xx",
 			When: Condition{Gates: []GateState{{"guest_submission_enabled", false}, {"guest_cc_enabled", true}, {"ticket_cc_enabled", true}}, State: "the link is a copy's"},
 			Why:  "in the third guest position a copy's link replies on an account's ticket, though the guest cells are closed: the copy's reply is the copy's own write (ccLinkMayReach)"},

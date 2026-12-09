@@ -402,7 +402,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	// The copy-recipient switches (1.3.0) are JSON booleans, checked for the same
 	// reason: a string or null stored would read as off with no word said.
-	for _, key := range []string{admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled} {
+	for _, key := range []string{admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled, admin.KeyTicketCCAttachmentsEnabled} {
 		if raw, ok := body[key]; ok {
 			var on bool
 			if err := unmarshalSetting(raw, key, &on); err != nil {

@@ -1179,6 +1179,8 @@ func (s *Server) handleGetSiteConfig(w http.ResponseWriter, r *http.Request) {
 		"guest_cc_enabled":         s.adminSvc.GuestCCEnabled(r.Context()),
 		"ticket_cc_enabled":        s.adminSvc.TicketCCEnabled(r.Context()),
 		"ticket_cc_max_per_ticket": s.adminSvc.TicketCCMaxPerTicket(r.Context()),
+		// The link page offers its upload control only when this is on (S8).
+		"ticket_cc_attachments_enabled": s.adminSvc.TicketCCAttachmentsEnabled(r.Context()),
 		// The effective value (#711), so the guest form knows whether to offer
 		// a Type and an Item. What opening /submit shows anyone anyway.
 		"guests_show_types": guestLevels.Types,

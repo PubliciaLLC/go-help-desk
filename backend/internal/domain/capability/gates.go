@@ -32,6 +32,7 @@ var settingDefault = map[string]string{
 	"mcp_connections_enabled":              "false",        // absent is off: the matrix's database never went through /setup, which writes it on
 	"ticket_cc_enabled":                    "false",        // copy recipients: the master switch
 	"guest_cc_enabled":                     "false",        // copy recipients: a copy's address may be one without an account
+	"ticket_cc_attachments_enabled":        "false",        // copy recipients: a copy's own link may upload (S8); read by itself, the position is checked by the link
 	"open_registration_enabled":            "false",        // no cell is gated on it: signup_on sets it so that the accepting path answers 202 and not domain_not_allowed
 }
 

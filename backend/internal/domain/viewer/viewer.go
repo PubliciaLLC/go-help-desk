@@ -145,6 +145,9 @@ type Viewer struct {
 	// TicketCCEnabled is the ticket_cc_enabled switch as the viewer was built.
 	// A copy row reaches nothing while it is off.
 	TicketCCEnabled bool
+	// TicketCCAttachmentsEnabled is the ticket_cc_attachments_enabled switch as
+	// the viewer was built: a copy's link uploads only while it is on.
+	TicketCCAttachmentsEnabled bool
 }
 
 // IsStaff reports whether the caller is staff or an administrator.

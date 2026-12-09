@@ -56,6 +56,11 @@ const (
 	KeyTicketCCAddsPerHour         = "ticket_cc_adds_per_hour"           // int, 1 to 50, default 10
 	KeyTicketCCNewPerAddressPerDay = "ticket_cc_new_per_address_per_day" // int, 1 to 20, default 3
 	KeyTicketCCGuestAddsPerDay     = "ticket_cc_guest_adds_per_day"      // int, 4 to 1000, default 100
+	// Whether a copy recipient's own link may upload files (S8). Separate from
+	// guest_attachments_enabled, which governs the guest's own link and the
+	// guest's submissions: a copy's upload is off until this is turned on, and
+	// absent reads off. It is read in every position where copy links exist.
+	KeyTicketCCAttachmentsEnabled = "ticket_cc_attachments_enabled" // bool, default off
 
 	KeySLAEnabled             = "sla_enabled"
 	KeyMFAEnabled             = "mfa_enabled"
@@ -673,9 +678,9 @@ func settingPolicy() map[string]SettingPolicy {
 		KeyGuestAttachmentMaxPerTicket: session, KeyGuestAttachmentUploadsPerHour: session,
 		KeyGuestCCEnabled: session, KeyTicketCCEnabled: session,
 		KeyTicketCCMaxPerTicket: session, KeyTicketCCAddsPerHour: session, KeyTicketCCNewPerAddressPerDay: session,
-		KeyTicketCCGuestAddsPerDay: session,
-		KeyAttachmentMaxMB:         session,
-		KeySLAEnabled:              session, KeySLAAlertsEnabled: session,
+		KeyTicketCCGuestAddsPerDay: session, KeyTicketCCAttachmentsEnabled: session,
+		KeyAttachmentMaxMB: session,
+		KeySLAEnabled:      session, KeySLAAlertsEnabled: session,
 		KeyReopenWindowDays: session, KeyReopenTargetStatusName: session,
 		KeySiteName: session, KeySiteShortName: session,
 		KeyClosedReopenPolicy: session, KeyAuditMaskRequesterNames: session,
