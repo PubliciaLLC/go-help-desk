@@ -142,9 +142,10 @@ func TestCopyMail_ACopysRepliesCannotFloodTheOtherCopies(t *testing.T) {
 		switch r.status {
 		case http.StatusCreated:
 			stored++
-			// One outbox row per copy mail, as the splitter queues them.
+			// One outbox row per copy mail, as the splitter queues them. The
+			// change is copy-caused, so the rows spend the copy mail budget.
 			ev := notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
-				CCMail: []uuid.UUID{otherB}, TrackingNumber: string(tk.TrackingNumber)}
+				CCMail: []uuid.UUID{otherB}, CCFromCopy: true, TrackingNumber: string(tk.TrackingNumber)}
 			_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(ctx, uuid.New(), 1), ev)
 			if errors.Is(err, notify.ErrCCBudgetSpent) {
 				err = nil // the mail budget is spent: settled unsent, as the count below asserts
