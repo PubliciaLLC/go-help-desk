@@ -2035,6 +2035,39 @@ func (s *Service) AddCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UU
 		reopenWindowDays, reopenTargetStatusID, nil)
 }
 
+// checkReplyText is the body and format rule every reply door shares: what a
+// reply says is checked before anything else about it.
+func checkReplyText(body string, format TextFormat) error {
+	if err := checkReplyBody(body); err != nil {
+		return err
+	}
+	if err := CheckFreeText("body", body); err != nil {
+		return err
+	}
+	if len(body) > MaxReplyLength {
+		return fmt.Errorf("body must be at most %d bytes: %w: %w", MaxReplyLength, ErrReplyTooLong, ErrValidation)
+	}
+	if _, err := ParseTextFormat(string(format)); err != nil {
+		return fmt.Errorf("reply: %w", err)
+	}
+	return nil
+}
+
+// CheckCopyReplyByLink refuses a copy's reply by its link before anything is
+// written, for the handler to run before it spends the copy's reply budget (nit
+// 2): the body and format are checked as AddCopyReplyByLink checks them (400), and
+// the copy row must be on the ticket and able to reply (ErrNotFound and
+// ErrForbidden, the generic 404). The tier that may attach is the tier that may
+// reply, so CopyUploadActor decides the row. A closed ticket is refused by
+// AddCopyReplyByLink itself, after the charge.
+func (s *Service) CheckCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UUID, body string, format TextFormat) error {
+	if err := checkReplyText(body, format); err != nil {
+		return err
+	}
+	_, err := s.CopyUploadActor(ctx, ticketID, ccID)
+	return err
+}
+
 // CanUploadAttachment reports whether the viewer, as access (how the viewer
 // reaches the ticket), may attach a file to it right now. It is the reply
 // door's rule (CanAccessUpdate), so an attachment and a reply cannot drift
@@ -2102,17 +2135,8 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 	// A reply says something, for every door: ShapeReply asks it first for the
 	// ones that come through it, and this is the one for those that do not (the
 	// guest link) and for a door that forgets.
-	if err := checkReplyBody(body); err != nil {
+	if err := checkReplyText(body, format); err != nil {
 		return Reply{}, err
-	}
-	if err := CheckFreeText("body", body); err != nil {
-		return Reply{}, err
-	}
-	if len(body) > MaxReplyLength {
-		return Reply{}, fmt.Errorf("body must be at most %d bytes: %w: %w", MaxReplyLength, ErrReplyTooLong, ErrValidation)
-	}
-	if _, err := ParseTextFormat(string(format)); err != nil {
-		return Reply{}, fmt.Errorf("reply: %w", err)
 	}
 	t, err := s.store.GetByID(ctx, ticketID)
 	if err != nil {

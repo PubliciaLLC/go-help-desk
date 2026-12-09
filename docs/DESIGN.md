@@ -1017,8 +1017,12 @@ they attempt answers `403` (owner default, R0 Q1).
   "budget spent"; the change is still stored and the requester still mailed. So a
   copy's replies cannot use up the hour that staff's mail to that copy is sent
   from. `cc-reply:<copy id>`, **20 an hour**, charged at the guest reply
-  door for a copy's link before anything is written. A reply over it is
-  `429 rate_limited` with `Retry-After` and is not stored. A signed-in copy's
+  door for a copy's link once the reply's body is checked and the link is known
+  to reach a copy that may reply, and before anything is written. A reply over it
+  is `429 rate_limited` with `Retry-After` and is not stored. A reply refused for
+  its body (`400`), or by a read-only or absent copy row (the generic `404`),
+  is not counted (nit 2). A closed ticket's refusal is still counted: it is
+  decided after the charge. A signed-in copy's
   replies are not charged this budget in 1.3.0; the mail budget still bounds
   the mail they cause, and the requester is bounded only by the per-minute
   actor limit on that path (a residual, see the upgrade notes).

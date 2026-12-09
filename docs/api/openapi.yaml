@@ -3167,7 +3167,8 @@ paths:
         '429':
           description: |
             A copy's link only (S1): the copy row has made its 20 replies this hour. `rate_limited`, with
-            Retry-After. Nothing is written. A guest's own link is not charged this budget.
+            Retry-After. Nothing is written. A guest's own link is not charged this budget, and a reply
+            refused for its body or by a read-only copy's link is not counted against it (nit 2).
           headers:
             Retry-After:
               schema: {type: string}

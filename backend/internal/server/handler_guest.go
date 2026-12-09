@@ -506,13 +506,16 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 		reply, err = s.tickets.AddGuestReply(ctx, t.ID, body.Body, format, window, reopenStatusID)
 	} else {
 		// A copy's replies are budgeted per copy row (S1), before anything is
-		// written: an over-budget reply is refused and not stored.
+		// written: an over-budget reply is refused and not stored. The reply is
+		// checked first (nit 2), so a refused one does not spend the copy's hour.
 		ccID := authmw.GetViewer(r).GuestCCID
-		if !allowOrRefuse(ctx, w, s.ccReplyLimiter, ccID.String()) {
-			return
+		if err = s.tickets.CheckCopyReplyByLink(ctx, t.ID, ccID, body.Body, format); err == nil {
+			if !allowOrRefuse(ctx, w, s.ccReplyLimiter, ccID.String()) {
+				return
+			}
+			reply, err = s.tickets.AddCopyReplyByLink(ctx, t.ID, ccID,
+				body.Body, format, window, reopenStatusID)
 		}
-		reply, err = s.tickets.AddCopyReplyByLink(ctx, t.ID, ccID,
-			body.Body, format, window, reopenStatusID)
 	}
 	if err != nil {
 		// A read-only copy's link reads the ticket but writes nothing: its refusal is
