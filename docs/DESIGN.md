@@ -876,7 +876,7 @@ as the reporting account or holding the guest's own link) or `staff` (a staff
 member or administrator, including when filing a ticket for someone). A CC
 cannot add CCs, so "added by the requester's side" and `added_by = requester`
 are the same set. A **party** is a caller's relation to one ticket:
-requester, CC, or neither (`ticket.Service.PartyOf`). A staff member or administrator who is a CC keeps
+requester, CC, or neither (`ticket.Service.Access`). A staff member or administrator who is a CC keeps
 their staff access on that ticket, and **their reply is a staff reply** (no
 `cc_email`, not the requester's side). The exception is a staff member or
 administrator copied **outside their scope**: for that ticket they take the copy
@@ -901,12 +901,14 @@ they attempt answers `403` (owner default, R0 Q1).
 - **The requester is told when someone else adds a CC.** When a CC is added by
   anyone other than the requester's own signed-in session (staff, or anybody
   holding the guest's link), the requester is mailed `ticket_cc_added_notice`,
-  "A copy recipient was added to your ticket", with the requester's usual link
-  and no address in it. The notice carries no guest link, so adding a copy
-  neither rotates nor adds one, and the page a guest has open keeps working. The
-  mail says that asking for a new link (`/track`) cancels every earlier one, which
-  is how a guest cuts off a link that leaked. One per change, whatever the
-  number of CCs added.
+  "A copy recipient was added to your ticket", with no address in it. Its text
+  is `ticket_cc_added_notice.tmpl` as it stands: the tracking number and one
+  link, and nothing about asking for a new link (`/track`) or about earlier
+  links. The notice carries no guest link, so adding a copy neither rotates nor
+  adds one, and the page a guest has open keeps working. For a guest requester
+  the link is `/tickets/{id}`, a sign-in page, not the guest's own link: an open
+  residual (the owner decides whether the notice should carry the `/track`
+  address). One per change, whatever the number of CCs added.
 - **Who may remove.** Staff and administrators: **any** CC. The requester: only
   rows with `added_by = requester`, never one staff added (an escalation contact
   stays until staff remove it). A CC: **only themselves** ("Remove me", which
@@ -914,7 +916,8 @@ they attempt answers `403` (owner default, R0 Q1).
   desk" in 1.3.0). Anyone else is refused with `403 forbidden` (signed in) or
   the generic `404` (a link). A link's refusal of a row staff added on its own
   ticket is the same generic `404` as a row that does not exist, so a guest
-  learns nothing from it. Removing a row that is not there is `204`.
+  learns nothing from it. Removing a row that is not there is `404` `not_found`
+  (a link gets the generic `404`).
   Removal hard-deletes the row and every link it holds (`ON DELETE CASCADE`);
   the conversation keeps who wrote what (`ticket_replies.cc_email`, below).
 - **Addresses.** `user.ValidateEmail` (ASCII, no display name, no quoted local
@@ -929,8 +932,9 @@ they attempt answers `403` (owner default, R0 Q1).
   link) and works again if the account is re-enabled; it never becomes an
   email-only CC with a link of its own. A second address for an account that
   is already a CC of the ticket is the existing row for staff (`200`); the
-  requester's side is answered as below (`cc_address_unavailable`), so it is
-  not told that two addresses share an account.
+  requester's side is answered the same way (`200` with the existing row, nothing
+  written, as for any address already copied), so it is not told that two
+  addresses share an account.
 - **Addresses that can never be a CC.** Refused whoever adds them, at creation
   as well as later:
   - **an address in the reserved `.invalid` domain** (RFC 2606), which covers
@@ -944,8 +948,7 @@ they attempt answers `403` (owner default, R0 Q1).
     with words; the requester's side gets the neutral answer below;
   - for the requester's side only: **an address that removed itself from this
     ticket** ("Remove me"; staff may add it back, which clears the opt-out), a
-    second address of an account already copied (above), and an address that
-    has already been newly copied, by requesters anywhere on this help desk,
+    and an address that has already been newly copied, by requesters anywhere on this help desk,
     `ticket_cc_new_per_address_per_day` times in the last day (below).
 
   **An address that only a deleted account holds is not refused (owner, O2).**
@@ -1079,7 +1082,7 @@ they attempt answers `403` (owner default, R0 Q1).
   **both** the requester and the CC are accounts, and the **guest set**
   otherwise.
 
-  | Change | Account set (account requester, linked CC) | Guest set (guest requester, or an email-only CC) |
+  | Change | Account set (account requester, linked CC) | Guest set (guest requester, or an email-only CC; a copy is mailed a row only under the one mail rule below) |
   | --- | --- | --- |
   | CC added | `ticket_cc_added` | `ticket_cc_added` |
   | Ticket created (CCs named at creation) | `ticket_cc_added` only, never `ticket_created` | the same |
@@ -1115,11 +1118,12 @@ they attempt answers `403` (owner default, R0 Q1).
   unchanged). One mail per address per change: **staff mail wins, then the
   requester's, then a CC's** (an address that is a CC and also the assignee, a
   group member or a follower gets the staff mail only). A linked CC that is a
-  staff member or administrator is mailed the requester's mail only while they
-  can see the ticket (`CanViewTicket`); their staff mail switches do not apply
-  to it, because it is not staff mail. Nothing is mailed to a linked CC whose
-  account is disabled, deleted or a service account, or to an email-only CC
-  whose address a deleted account holds. Rows are made by the outbox worker
+  staff member or administrator is mailed the requester's mail whether or not
+  they can see the ticket (`DecideCopyMail` makes no `CanViewTicket` check: an
+  open residual for the owner); their staff mail switches do not apply to it,
+  because it is not staff mail. Nothing is mailed to a linked CC whose
+  account is disabled, deleted or a service account; an email-only CC is mailed
+  whatever account, deleted or not, holds its address (O2). Rows are made by the outbox worker
   when it splits the change, each built fresh (the CC, the ticket, the
   tracking number, never the change's recipient or guest-link flag), read
   again at send (a CC removed meanwhile is not mailed; the setting turned off
@@ -1151,8 +1155,8 @@ they attempt answers `403` (owner default, R0 Q1).
   account id (the never list above), and never another participant's account
   id (`author_id` is cleared on replies by anyone who is neither staff nor the
   viewer). A CC may **read** the ticket's custom fields (requester-visible data)
-  but **not change them**; a CC sees **no links** (the list is empty for them)
-  and may not add or remove one, because a link writes onto two tickets and
+  but **not change them**; a CC sees **no links**: the links routes are staff-only, so a copy's request
+  answers `403 forbidden`, and it may not add or remove one, because a link writes onto two tickets and
   shows ticket ids. A CC may **reply** and **attach files** under the
   requester's lifecycle rules (Closed is read-only; a Resolved ticket inside
   the reopen window reopens on a CC's reply exactly as on the requester's,
@@ -1166,7 +1170,8 @@ they attempt answers `403` (owner default, R0 Q1).
   shared with the guest). An attachment through a CC's link records the CC
   (`attachments.cc_id`, `cc_email`). A CC may **not** open a follow-up
   (`403 forbidden` signed in, the generic `404` through a link, and the link
-  page is never told whether one exists), change status, add CCs or remove
+  page's `has_follow_up` is sent to a copy's link too, so a copy can learn
+  whether one exists: an open residual), change status, add CCs or remove
   anyone but themselves. A CC's public reply **is the requester replying** for
   everything that asks (D16): staff are mailed "Requester replied"
   (`FromRequester`), it reopens a Resolved ticket inside the window,
@@ -1177,13 +1182,15 @@ they attempt answers `403` (owner default, R0 Q1).
   reach as a CC and expects a refusal for each one not listed above.
 - **Where a signed-in CC finds the ticket: the ticket list, with a picker.** A
   requester's ticket list (the sidebar item **Tickets**, `/tickets`) gets a
-  picker above it with three choices: **All** (the default), **My requests**
-  (tickets they are the requester of, what the list showed before) and
-  **Copied to me** (tickets they are a linked CC of). "My requests" rather
+  picker above it with two choices: **My requests** (the default: tickets they
+  are the requester of, what the list showed before) and **Copied to me**
+  (tickets they are a linked CC of). A copy therefore sees its copied tickets
+  only after it picks **Copied to me**. The picker offers no "All"; the API
+  accepts `relation=all` for both lists. "My requests" rather
   than "Mine" because a ticket staff filed for them is theirs too and a CC'd
   ticket is arguably "mine" as well; "Copied to me" because it is the words of
   the mail they were sent. The choice is in the address (`?relation=mine` or
-  `?relation=cc`; none is All), so it survives a reload and a shared link; the
+  `?relation=cc`; no parameter is `mine`), so it survives a reload and a shared link; the
   dashboard's "Your tickets" opens `?relation=mine`, the count it shows. The
   picker shows only for a requester while `ticket_cc_enabled` is on; staff
   lists are not affected. It is one list filter, `relation=all|mine|cc` on
@@ -1215,10 +1222,10 @@ they attempt answers `403` (owner default, R0 Q1).
   row: the address, the linked account's name and state, `added_by` and who
   added it. **The requester sees every address** on their ticket and which they
   may remove, because the requester must know who reads their conversation;
-  a row whose account has been deleted is left out of the requester's view and
-  count (it receives nothing), so it looks no different from a row staff
-  removed. **A CC sees only their own row and how many others there are** ("You
-  and 2 others are copied on this ticket"), not their addresses, for the same
+  every row is listed, including one whose account has been deleted (the row
+  receives nothing; the requester sees its address and no account state).
+  **A CC sees only its own row** (the copy list answers that row alone, with
+  `total: 1`), not the others' addresses, for the same
   reason a CC never sees the requester's address: a CC may be outside the
   requester's organisation, and the requester did not publish their
   correspondents to each other. Requester-side responses **never say whether
@@ -1334,7 +1341,7 @@ viewer snapshot (`server/viewer.go`), and is in `/site`. `ticket_cc_attachments_
 (S8) is validated the same way and is in the viewer snapshot and `/site` too; the
 copy's upload gate reads it through `Service.TicketCCAttachmentsEnabled`, since a
 guest-token request builds no viewer. It is refused without
-email, and setup writes it true only when email is configured (N3). The seven guest gate sites decide by principal,
+email. Setup does not write it: a fresh install starts with it off, as an upgrade does (N3). The seven guest gate sites decide by principal,
 position and ticket kind. The on-behalf path that files a guest ticket for an
 address with no account, and the public catalogue, stay tied to guest
 submission and do not move to the position. Off:
@@ -1351,19 +1358,21 @@ submission and do not move to the position. Off:
   `ticket_cc_max_per_ticket` so the new-ticket form knows whether to offer CCs.
 - **Audit.** `cc_added` (after: `cc_id`, `cc_user_id` when linked,
   `cc_added_by`), `cc_removed` (before: the same; after: `cc_removed_by`, one of
-  `staff`, `requester`, `self`) and `cc_linked` (after: `cc_id`, `cc_user_id`,
+  `staff`, `requester`, `copy`) and `cc_access_changed` (a staff write that changes an
+  existing copy's tier or can-reply: before and after carry `cc_id`, `cc_can_reply`,
+  `cc_staff_grant` and `cc_access`) and `cc_linked` (after: `cc_id`, `cc_user_id`,
   `cc_linked_via`, one of `signup`, `password_reset`, `oidc`, `saml`; `merged`
   true when the row was deleted into an existing one). The actor is the account
   that acted, NULL for a link. **Never the address**: ids and fixed values only,
   all on the `audit.Redact` allow-list and searchable. Opting out records
-  nothing more than `cc_removed` with `self`. CC entries are capped and merged
-  into the ticket's feed on their own like follow entries, so add/remove churn
-  cannot push real history off it; staff and administrators see them with no
-  extra setting, requesters never (the feed is staff-only). Feed labels: "Jane
-  added a copy recipient" (staff see "…added Bob (copy recipient)" for a linked
-  CC), "The requester added a copy recipient", "Jane removed a copy recipient",
-  "A copy recipient removed themselves", "A copy recipient signed up and was
-  linked to Bob".
+  nothing more than `cc_removed` with `copy`. CC entries are not capped or merged: they
+  sit in the ticket's feed beside every other entry, which is capped at 500 (`ticketAuditCap`);
+  staff and administrators see them with no extra setting, requesters never
+  (the feed is staff-only). The feed's labels are three generic ones, "Copy added",
+  "Copy removed" and "Copy access changed" (`AuditFeed.tsx`), and there is none for
+  `cc_linked`. Sentences that name the copy's role ("Jane added a copy
+  recipient", "A copy recipient removed themselves") were the 1.3.0 plan and are not
+  what the feed shows.
 - **Webhooks and MCP.** No new webhook event: adding or removing a CC is not a
   ticket change a hook subscribes to. The internal event `ticket.cc_added` is
   email-only, like `guest.link_resent`, is not in `WebhookEvents` and not in
@@ -1372,7 +1381,7 @@ submission and do not move to the position. Off:
   payload carries a CC's address. MCP has no CC tool. `get_ticket` and
   `list_attachments` admit a signed-in CC by the same rule as REST (with no
   links for a CC); MCP `add_reply` is open to any signed-in user, as it is over REST for
-  requesters (`mcp/server.go:856`), and admits a copy through the same Access as
+  requesters (the MCP `add_reply` tool), and admits a copy through the same Access as
   `POST /tickets/{id}/replies`.
 - **API.** `GET`, `POST /api/v1/tickets/{id}/ccs`, `DELETE
   /api/v1/tickets/{id}/ccs/{ccId}`; `GET`, `POST /api/v1/guest/ccs`, `DELETE
@@ -1382,7 +1391,8 @@ submission and do not move to the position. Off:
   machine credential (`403 session_required`) and to a guest. The ticket
   object's fields do not change, so the requester and guest allowed lists and
   their key tests do not either; replies gain `copy_recipient` (a requester's
-  reply) and the guest reply view gains `side` (see the copy label above).
+  reply: `{self}`, and `{email}` for staff) and the guest reply view gains `from_you`
+  and `side` (see the copy label above).
 - **Data.** `ticket_ccs`, `ticket_cc_optouts`, `guest_access_tokens.cc_id` and
   `.revoked_at`, `ticket_replies.cc_id` and `.cc_email`, `attachments.cc_id`
   and `.cc_email`, `password_reset_tokens.sent_to`, migration `000079_ticket_ccs`. Email
@@ -8040,7 +8050,7 @@ Rows whose reason is not obvious from the key:
 | `mcp_enabled` | MCP can be turned off (see *MCP hardening*) | session; its reader treats an absent row as on, and a stored value that is not a boolean is an error, not a default | shown |
 | `mcp_connections_enabled` | people may connect AI assistants with their own account (see *MCP connections*) | step-up; absent reads as off (an upgraded install), setup writes it on when `BASE_URL` is usable, and a stored value that is not a boolean is an error | shown |
 | `mcp_connection_redirect_hosts` | which apps may be approved: a JSON list of at most 50 entries, each an exact callback address, an address prefix ending in `/`, a host, or `localhost` | step-up; absent or empty means any app, and an unreadable value fails closed | shown |
-| `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day`, `ticket_cc_guest_adds_per_day`, `guest_cc_enabled` (six keys, #696), `ticket_cc_attachments_enabled` (S8: a copy's own link may upload; a JSON boolean, absent reads off, so an upgrade and a fresh install both start with it off) | CC recipients. `ticket_cc_guest_adds_per_day` is 4 to 1000, default 100: the copies the whole guest side may add in a day, with a field beside the other three limits on Admin → System → General → Tickets (S13). `guest_cc_enabled` is the guest position "Copy recipients only" (absent reads off; setup writes it true only when email is configured) | session | shown |
+| `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day`, `ticket_cc_guest_adds_per_day`, `guest_cc_enabled` (#696), `ticket_cc_attachments_enabled` (S8): seven copy-recipient keys (S8: a copy's own link may upload; a JSON boolean, absent reads off, so an upgrade and a fresh install both start with it off) | CC recipients. `ticket_cc_guest_adds_per_day` is 4 to 1000, default 100: the copies the whole guest side may add in a day, with a field beside the other three limits on Admin → System → General → Tickets (S13). `guest_cc_enabled` is the guest position "Copy recipients only" (absent reads off; setup writes it true only when email is configured) | session | shown |
 | (none) | dark mode | the theme is a per-person preference on `PATCH /me/appearance`, not a setting | |
 
 **Guest copy budgets (#696).** A guest's copy adds are charged per attempt against the hourly budgets for the guest address and for the client, where an IPv6 client is its whole /64. A guest's new copy also takes the guest side's day, `ticket_cc_guest_adds_per_day`, and that client's quarter of it, but only when the add commits: a refused or failed attempt gives the day back, and

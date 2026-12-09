@@ -210,7 +210,7 @@ Not applicable: rows may write audit entries and outbox rows, and every one is r
 **How the counts were taken** (re-taken at `0bf52a24`, in the worktree; the golden figures are from `backend/internal/server/testdata/parity/`, the rest from the source):
 
 - 53 callers: `cut -f2 rest.golden | sort -u | wc -l` and the same on `mcp.golden` both give 53. `TestParityCallers_AreWhoTheTableDeclares` (no database needed) passed; it asserts `require.Len(t, cs, 53)`.
-- 109 capabilities (`len(table)`), 87 Exceptions, 1 Quirk, 11 Twins, 271 `RouteCaps` keys (218 routes, 53 variants), 20 `Profiles`, 11 `ToolCaps`: printed by a throwaway test in package `capability`, deleted after the run. `grep -cE '^\s+[A-Za-z]+\s+Cap = "' caps.go` gives 109.
+- 109 capabilities (`len(table)`), 91 Exceptions, 1 Quirk, 11 Twins, 271 `RouteCaps` keys (218 routes, 53 variants), 20 `Profiles`, 11 `ToolCaps`: printed by a throwaway test in package `capability`, deleted after the run. `grep -cE '^\s+[A-Za-z]+\s+Cap = "' caps.go` gives 109.
 - `rest.golden`: 28,918 lines (`wc -l`), all five fields (`awk -F'\t' 'NF!=5'` prints none), 266 distinct keys (`cut -f1 | sort -u | wc -l`), 21 profiles, 13,780 `base` rows (= 53 × 260 keys; the 6 single sign-on keys are not in `base`), 318 `sso_on` rows (= 53 × 6), connection-token rows only in `base` (1,300) and `sso_on` (30). 28 distinct classes, among them 53 rows of `403:?` (the SAML ACS row) and no `5xx` or `429`.
 - `mcp.golden`: 5,128 lines, 33 distinct keys, 21 profiles (`base` and `mcp_off` 1,749 each = 53 × 33; no `sso_on`), 10 distinct classes. The connection-token rows are 165 each in `base`, `mcp_off` and `connections_on` (495).
 - `harnessSkips`: 11 entries, counted by reading the map (6 with `paritySSOWhy`).

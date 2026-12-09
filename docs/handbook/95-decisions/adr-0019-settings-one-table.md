@@ -53,7 +53,7 @@ How a `PATCH` is handled:
 - **Session-only reads (#730).** `SettingPolicy` has a `SessionRead` field. The ten SSO rows (the SAML and OIDC keys, five each, two of them secret) carry it. The dump does not show them to a machine credential, and it leaves out their `<key>_set` flags too. The dedicated routes `GET /admin/saml` and `GET /admin/oidc` refuse a machine credential with `403 session_required`, as their writes always did. A session still sees the rows. The rule is that the SSO configuration is a map of the sign-in, so a key may not read it, and the handler is not the only layer that says so. (src: backend/internal/domain/admin/settings.go#SettingPolicy) (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSettings) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed)
 - **Secrets sealed at rest (#729).** A row whose `Dump` is `flag` is stored sealed under `SESSION_SECRET`. `IsSecretKey` reports that, and the store seals and opens the value. The dump still shows only the presence flag. The write-only rule did not change. (src: backend/internal/domain/admin/settings.go#IsSecretKey) (src: backend/internal/database/adminstore/adminstore.go#Store.seal) (see [[adr-0031-secrets-sealed-under-session-secret]])
 
-The counts changed with the CC build: 79 keys, 27 step-up (25 plain, 2 secret), 3 server-written and 49 session (44 plain, 5 secret). The six copy-recipient keys of 1.3.0 are session keys.
+The counts changed with the CC build: 80 keys, 27 step-up (25 plain, 2 secret), 3 server-written and 50 session (45 plain, 5 secret). The seven copy-recipient keys of 1.3.0 are session keys.
 
 ## Consequences
 
