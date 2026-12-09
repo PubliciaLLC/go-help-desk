@@ -104,7 +104,7 @@ func (c *Changes) Raise(ev Event) {
 		first.Kinds = nil
 		first.Changes = nil
 		first.Payload = nil
-		first.CCMail, first.CCAdded, first.CCNotifyRequester, first.CCWriter = nil, nil, false, uuid.Nil
+		first.CCMail, first.CCAdded, first.CCNotifyRequester, first.CCWriter, first.CCFromCopy = nil, nil, false, uuid.Nil, false
 		dst = &first
 		c.byID[ev.TicketID] = dst
 		c.events = append(c.events, dst)
@@ -159,6 +159,7 @@ func (c *Changes) Raise(ev Event) {
 	if ev.CCWriter != uuid.Nil {
 		dst.CCWriter = ev.CCWriter
 	}
+	dst.CCFromCopy = dst.CCFromCopy || ev.CCFromCopy
 }
 
 // addIDs appends each id of add that have does not hold yet, keeping order.

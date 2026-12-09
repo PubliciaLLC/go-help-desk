@@ -169,8 +169,10 @@ type Event struct {
 	CCAdded           []uuid.UUID `json:"-"`
 	CCNotifyRequester bool        `json:"-"`
 	CCWriter          uuid.UUID   `json:"-"`
-	// CCFromCopy is set on a copy row by the splitter when a copy made the change
-	// (CCWriter is set): the copy row is then charged to the copy budget (R2).
+	// CCFromCopy is set when a copy, acting as itself, made the change: the domain
+	// sets it on the change, and the splitter copies it onto each copy row, which
+	// is then charged to the copy budget (R2). A staff member who holds a copy row
+	// is CCWriter but does not set it (SF-1).
 	CCFromCopy bool `json:"-"`
 	// CCStaff are the staff accounts the change mails, set on a copy's row by the
 	// splitter, so a copy who is one of them is not mailed twice (S3).

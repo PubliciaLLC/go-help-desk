@@ -1009,11 +1009,12 @@ they attempt answers `403` (owner default, R0 Q1).
   without limit. Budgets per copy row, keyed on the row's id, with the defaults
   chosen here (constants in `cc_mail.go`, not settings). A copy's mail is charged
   to one of two budgets, by who made the change: `cc-mail:<copy id>` when a copy
-  made it (its own replies), and `cc-mail-staff:<copy id>` for every other change
-  (staff's, and the requester's). Each is **10 an hour**, charged once per queued
+  made it acting as that copy (its own replies), and `cc-mail-staff:<copy id>` for
+  every other change (staff's, including a staff member who also holds a copy row,
+  and the requester's; SF-1). Each is **10 an hour**, charged once per queued
   copy mail at send in `PrepareCCMail` (`AllowOnce` on the outbox row, as the
-  resend budget is). The splitter says which on the copy row (`CCFromCopy`, stored
-  as `cc_from_copy`). A mail over its budget is settled unsent and logged as
+  resend budget is). The domain sets `CCFromCopy` only for a copy acting as itself,
+  and the splitter copies it onto the copy row (stored as `cc_from_copy`). A mail over its budget is settled unsent and logged as
   "budget spent"; the change is still stored and the requester still mailed. So a
   copy's replies cannot use up the hour that staff's mail to that copy is sent
   from. `cc-reply:<copy id>`, **20 an hour**, charged at the guest reply

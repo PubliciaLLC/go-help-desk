@@ -99,7 +99,7 @@ func requesterMail(ev notification.Event) (notification.Event, bool) {
 	// The copy fields are the copies' rows, not the requester's: they are left
 	// off so the requester's mail is exactly the mail it was before copies (#696).
 	ev.Type, ev.Kinds = k, nil
-	ev.CCMail, ev.CCAdded, ev.CCNotifyRequester, ev.CCWriter = nil, nil, false, uuid.Nil
+	ev.CCMail, ev.CCAdded, ev.CCNotifyRequester, ev.CCWriter, ev.CCFromCopy = nil, nil, false, uuid.Nil, false
 	return ev, true
 }
 

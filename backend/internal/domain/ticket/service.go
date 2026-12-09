@@ -2438,12 +2438,17 @@ func isRequester(t Ticket, actor Actor) bool {
 
 // copiesOf names on ev the copies a change mails (owner ruling S4): every copy on
 // the ticket, except the one that made the change, which is named as CCWriter.
+// A copy acting as itself also sets CCFromCopy (SF-1): a staff member who holds a
+// copy row is named as CCWriter but made the change as staff, so it does not.
 // Call it where the requester's mail is set up, so that a copy is mailed exactly
 // when the requester is; the splitter decides whether that mail goes out.
 func copiesOf(ctx context.Context, st Store, t Ticket, actor Actor, ev *notification.Event) error {
 	rows, err := st.ListCCs(ctx, t.ID)
 	if err != nil {
 		return fmt.Errorf("reading copy recipients for the change: %w", err)
+	}
+	if actor.CCID != nil {
+		ev.CCFromCopy = true
 	}
 	for _, r := range rows {
 		if isWriterRow(r, actor) {
