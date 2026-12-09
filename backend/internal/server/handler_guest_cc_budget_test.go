@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -341,4 +342,33 @@ func TestCopyBudget_StaffAndTheRequesterAreNotCharged(t *testing.T) {
 		require.Equal(t, http.StatusCreated, res.StatusCode, "staff reply %d", i)
 	}
 	require.Empty(t, rateRows(t, h, "cc-reply:"), "no copy row is charged for the requester's or staff's replies")
+}
+
+// A signed-in copy's reply that the body rules refuse (too long, or a NUL byte)
+// is refused before the copy's hour is spent, as a link reply's is: the refusal
+// is 400 and no cc-reply row is written.
+func TestCopyBudget_ASignedInReplyRefusedForItsBodyIsNotCharged(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"over the byte limit", strings.Repeat("x", ticket.MaxReplyLength+1)},
+		{"a NUL byte", "a\x00b"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			setGuestPosition(t, h, posCopyOnly)
+			setTicketCC(t, h, true)
+			tk := ticketFor(t, h, "Account ticket", h.userID)
+			cc, _, s := signedInCopyOn(t, h, tk, "refused@test.local")
+			path := "/api/v1/tickets/" + tk.ID.String() + "/replies"
+
+			res, b := s.send(t, http.MethodPost, path, map[string]any{"body": tc.body})
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, "the refused reply: %s", b)
+			require.Empty(t, rateRows(t, h, "cc-reply:"+cc.String()), "a refused body is not counted")
+			require.Equal(t, 0, repliesStored(t, h, tk), "the refused reply is not stored")
+		})
+	}
 }
