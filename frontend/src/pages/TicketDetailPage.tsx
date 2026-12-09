@@ -625,8 +625,8 @@ export function TicketDetailPage() {
                             a bare UUID and nobody could tell who had said
                             what. A reply with no author came from a guest —
                             that is the only way it is null. */}
-                        <span className="min-w-0 wrap-anywhere" title={replyByline(r)}>
-                          {replyByline(r)}
+                        <span className="min-w-0 wrap-anywhere" title={replyByline(r, copiedView === 'copy')}>
+                          {replyByline(r, copiedView === 'copy')}
                         </span>
                         <span className="flex items-center gap-2">
                           {r.internal && <span className="text-warning-fg-strong font-medium">Internal note</span>}

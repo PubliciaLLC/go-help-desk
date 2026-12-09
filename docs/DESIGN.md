@@ -1263,7 +1263,8 @@ they attempt answers `403` (owner default, R0 Q1).
   (`copy_recipient` on the reply; the ticket page's byline, R3). Staff are sent `copy_recipient: {email}` and the
   page shows "Copy recipient (address)", with a linked CC's account name before it. A requester is sent
   `copy_recipient: {self}` and no address: the page shows "You" when the viewer is the CC who wrote the reply,
-  and "Another copy recipient" for the others, with a linked CC's account name before either. A copy at `reply_notes` is shown the internal notes, and
+  and "Copy recipient" for the others (a requester is not a copy). A copy viewer is shown "Another copy recipient"
+  for the others. A linked CC's account name goes before either. A copy at `reply_notes` is shown the internal notes, and
   every reply it is shown carries `internal` (true for a note), so it can tell a
   note from a public reply; a copy at `reply` gets no `internal` key at all. On
   a link the reply carries `side`, from the viewer's seat:
