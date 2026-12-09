@@ -324,7 +324,7 @@ describe('the guest file uploads step', () => {
     expect(heading()).toBe('Copy recipients')
     expect(screen.getByText(/guest file uploads stay off/i)).toBeTruthy()
     expect(screen.getByText(/need guest submission/i)).toBeTruthy()
-    expect(screen.getByText(/turn one of them on under System, Guest Access,/)).toBeTruthy()
+    expect(screen.getByText(/turn it on under System, Guest Access,/)).toBeTruthy()
     expect(button('Finish')).toBeTruthy()
   })
 
@@ -376,7 +376,7 @@ describe('AfterUpgrade.ccStepThenUploads', () => {
     await opened()
     await toCopyStep(user)
     expect(screen.getByText(/uploads from copied people are a separate switch/i)).toBeTruthy()
-    expect(screen.getByText(/allow file uploads from copy recipients/i)).toBeTruthy()
+    expect(screen.getByText(/turn on allow file uploads from copy recipients/i)).toBeTruthy()
   })
 
   // S8: in the uploads step, the guest's own switch is unavailable outside guest

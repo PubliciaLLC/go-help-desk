@@ -8,13 +8,14 @@ const OPTIONS: Array<{ value: GuestPosition; label: string; description: string 
   {
     value: 'off',
     label: 'Off',
-    description: 'Only people with an account can file tickets or be copied on them.',
+    description:
+      'Only people with an account can file tickets. Only staff can copy people on tickets. A requester can copy people in Copy recipients only or Guest submission.',
   },
   {
     value: 'cc',
     label: 'Copy recipients only',
     description:
-      'People without an account can be copied on tickets and use the link they are emailed to read, reply and attach. The public guest form stays off.',
+      'People without an account can be copied on tickets and use the link they are emailed to read and reply. To attach files, a copied person needs Allow file uploads from copy recipients, under Tickets, which is off by default. The public guest form stays off.',
   },
   {
     value: 'submission',

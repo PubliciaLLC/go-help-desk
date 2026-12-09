@@ -275,6 +275,10 @@ function CopyRecipientsStep({ settings, get, set }: StepProps) {
         value={guestPositionOf(get)}
         onChange={(writes) => Object.entries(writes).forEach(([k, v]) => set(k, v))}
       />
+      <p className="text-sm text-fg-soft">
+        Uploads from copied people are a separate switch, off by default. It is not on this page: turn on Allow file
+        uploads from copy recipients under System, General, Tickets, once copy recipients are on.
+      </p>
     </div>
   )
 }
@@ -299,6 +303,12 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
   // The per-file limit (#673) is the slider's top. Nothing about it changed on
   // upgrade, so the wizard shows the stored figure and offers no control.
   const limitMB = shownAttachmentMaxMB(settings.attachment_max_mb)
+  // The guest's switch is effective only in guest submission (S8). The three
+  // limits are shared with copied people's uploads, so they follow either switch.
+  const submission = get('guest_submission_enabled') === true
+  const guestOn = submission && on
+  const copyOn = get('ticket_cc_enabled') === true && get('ticket_cc_attachments_enabled') === true
+  const limitsOn = guestOn || copyOn
   return (
     <div className="space-y-3">
       <p className="text-sm text-fg-soft">
@@ -315,12 +325,19 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
           type="checkbox"
           className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
           checked={on}
+          disabled={!submission}
           onChange={(e) => set('guest_attachments_enabled', e.target.checked)}
         />
         <label htmlFor="wiz-guest-uploads" className="text-sm font-medium text-fg">
           Guests may attach files
         </label>
       </div>
+      {!submission && (
+        <p className="text-sm text-fg-faint">
+          Available with guest submission only. Uploads from copied people are switched on separately, under System,
+          General, Tickets.
+        </p>
+      )}
       <p className="text-sm text-fg-faint">
         The largest file a guest may attach. It can never exceed the per-file limit for every upload, {limitMB} MB, set
         under System → File Attachments.
@@ -329,7 +346,7 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
         value={num('guest_attachment_max_mb', undefined)}
         onChange={(v) => set('guest_attachment_max_mb', v)}
         instanceMaxMB={limitMB}
-        disabled={!on}
+        disabled={!limitsOn}
       />
       <div className="flex flex-wrap gap-x-8 gap-y-4">
         <BoundedNumberInput
@@ -339,7 +356,7 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
           max={50}
           value={num('guest_attachment_max_per_ticket', 5) as number}
           onChange={(v) => set('guest_attachment_max_per_ticket', v)}
-          disabled={!on}
+          disabled={!limitsOn}
         />
         <BoundedNumberInput
           label="Uploads per guest link per hour"
@@ -348,7 +365,7 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
           max={30}
           value={num('guest_attachment_uploads_per_hour', 3) as number}
           onChange={(v) => set('guest_attachment_uploads_per_hour', v)}
-          disabled={!on}
+          disabled={!limitsOn}
         />
       </div>
     </div>
@@ -457,8 +474,8 @@ export function AfterUpgradePage() {
           />
           {last && guestStepHidden && (
             <p className="text-sm text-fg-faint">
-              Guest file uploads stay off. They need guest submission or copy recipients only, and both are off; turn one of
-              them on under System, Guest Access, and the upload switch and limits appear there.
+              Guest file uploads stay off. They need guest submission, and it is off; turn it on under System, Guest Access,
+              and the upload switch appears there.
             </p>
           )}
           {error && <p role="alert" className="break-words text-sm text-danger-fg">{error}</p>}

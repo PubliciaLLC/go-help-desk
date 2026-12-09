@@ -36,7 +36,7 @@ export function TicketsSection({ draft }: { draft: SettingsDraft }) {
       </SettingRow>
       <SettingRow
         label="Allow copy recipients on tickets"
-        description="Let a requester or staff member copy other people on a ticket. Copied people are emailed each reply. A copied person without an account can read and reply from a link in their email. Off by default. Turning it on needs email to be set up."
+        description="Let people copy others on a ticket. Copied people are emailed each reply. A copied person without an account can read and reply from a link in their email. Off by default. Turning it on needs email to be set up. Where the guest position is Off, only staff can copy. Requesters get the copy field in the other two positions (System, Guest Access)."
       >
         <Toggle
           label="Allow copy recipients on tickets"
