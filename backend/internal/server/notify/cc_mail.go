@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"html"
 	"log/slog"
 	"strings"
@@ -12,6 +13,10 @@ import (
 // ccReadOnlyNotice ends the mail of a copy who may read and not reply (#696).
 // It is a fixed sentence in code, never a template: a copy's mail is the
 // requester's mail for the change, with this added.
+// ErrCCBudgetSpent is what a CCMailPrep returns when the copy row's mail budget is
+// spent: the mail is settled unsent, not retried, and logged as spent (R2).
+var ErrCCBudgetSpent = errors.New("copy mail budget spent")
+
 const ccReadOnlyNotice = "You can read the conversation through the link above."
 
 // ccNotice is the notice every mail a copy receives ends with (DESIGN, "The CC

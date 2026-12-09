@@ -117,3 +117,31 @@ func TestCopyBudget_ARetryOfACharged_RowIsNotChargedAgain(t *testing.T) {
 	}
 	requireOneRow(t, h, "cc-mail:"+b.String(), 1)
 }
+
+// A copy's replies spend the copy-caused mail budget only (R2, probe P1): after
+// the copy's 10 replies have used its hour, a staff reply is still mailed to the
+// other copy, on the staff budget.
+func TestCopyBudget_ACopysRepliesDoNotSpendTheStaffMailBudget(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	_, copyA := ccLinkOn(t, h, tk.ID, "a@test.local")
+	b, _ := ccLinkOn(t, h, tk.ID, "b@test.local")
+	mailFor := func(byCopy bool) notification.Event {
+		return notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
+			CCMail: []uuid.UUID{b}, CCFromCopy: byCopy, TrackingNumber: string(tk.TrackingNumber)}
+	}
+
+	for i := range 10 {
+		r := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyA, guestReplyBody(fmt.Sprintf("a %d", i))))
+		require.Equal(t, http.StatusCreated, r.status, "copy A reply %d: %s", i, string(r.raw))
+		require.True(t, sendCopyMail(t, h, mailFor(true)), "copy A's reply %d is mailed to B", i)
+	}
+	require.False(t, sendCopyMail(t, h, mailFor(true)), "copy A's 11th mail to B is over the copy budget")
+
+	require.True(t, sendCopyMail(t, h, mailFor(false)), "a staff reply is still mailed to copy B")
+	requireOneRow(t, h, "cc-mail-staff:"+b.String(), 1)
+	require.Equal(t, time.Hour, ccWindow(t, h, "cc-mail-staff:"+b.String()), "the staff budget's window")
+}

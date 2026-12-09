@@ -1,7 +1,9 @@
 package notify
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -244,4 +246,43 @@ func TestCCMail_NoticeCountsAgainstTheSizeLimit(t *testing.T) {
 	over := OverCapHTML(ovs, "Go Help Desk")
 	require.True(t, slices.ContainsFunc(over, func(o OverCap) bool { return o.Name == def.Name }),
 		"the notice a copy's mail adds is not counted: %+v", over)
+}
+
+// The splitter says on each copy row whether a copy made the change (R2): a
+// copy's mail is charged to the copy budget, and a staff change's is not.
+func TestCCMail_ACopyRowSaysWhetherACopyMadeTheChange(t *testing.T) {
+	a, b, writer := uuid.New(), uuid.New(), uuid.New()
+	ev := notification.Event{Type: notification.EventTicketReplied, Recipient: "req@example.test",
+		Kinds: []notification.EventType{notification.EventTicketReplied}, CCMail: []uuid.UUID{a, b}, CCWriter: writer}
+
+	byCopy := copyRowsOf(t, ev)
+	require.Len(t, byCopy, 2)
+	for _, row := range byCopy {
+		require.True(t, row.CCFromCopy, "a copy wrote this change, so its copy rows are copy-caused")
+	}
+
+	ev.CCWriter = uuid.Nil
+	byStaff := copyRowsOf(t, ev)
+	require.Len(t, byStaff, 2)
+	for _, row := range byStaff {
+		require.False(t, row.CCFromCopy, "no copy wrote this change")
+	}
+}
+
+// A mail the budget drops is settled, not retried, and the log says the budget
+// was spent: "nobody to send it to" is wrong for it (R2, nit 1).
+func TestCCMail_ABudgetSpentIsLoggedAsSpent(t *testing.T) {
+	var logs bytes.Buffer
+	prep := func(context.Context, notification.Event) (notification.Event, bool, error) {
+		return notification.Event{}, false, ErrCCBudgetSpent
+	}
+	next := &recorder{}
+	d := NewCCMailDispatcher(next, prep)
+	d.log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	ev := notification.Event{Type: notification.EventTicketReplied, CCMail: []uuid.UUID{uuid.New()}}
+	require.NoError(t, d.Dispatch(context.Background(), ev), "settled, not retried")
+	require.Empty(t, next.got, "nothing is sent")
+	require.Contains(t, logs.String(), "budget", "the log says the budget was spent")
+	require.NotContains(t, logs.String(), "nobody to send it to")
 }
