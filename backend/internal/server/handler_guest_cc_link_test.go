@@ -411,9 +411,22 @@ func TestGuestResend_ACopyOnAGuestTicketGetsItsLink(t *testing.T) {
 	require.True(t, ok, "a copy on a guest's ticket is sent its own link in guest submission")
 	require.NotEmpty(t, out.GuestToken)
 	require.Equal(t, "copied@test.local", out.Recipient)
+}
+
+// The negative half of S9, on its own: in copy recipients only a copy on a
+// guest's ticket gets no link. It must not share a row with the test above,
+// because that test's send already spends the row's resend budget, and a
+// refusal from the budget would pass this assertion for the wrong reason.
+func TestGuestResend_ACopyOnAGuestTicketIsNotSentInCopyOnly(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	setTicketCC(t, h, true)
+	tk, _ := guestOwnedTicket(t, h)
+	ccLinkOn(t, h, tk.ID, "copied@test.local")
 
 	setGuestPosition(t, h, posCopyOnly)
-	out, ok, err = h.srv.PrepareGuestLink(ctx, resendEvent(string(tk.TrackingNumber), "copied@test.local"))
+	out, ok, err := h.srv.PrepareGuestLink(ctx, resendEvent(string(tk.TrackingNumber), "copied@test.local"))
 	require.NoError(t, err)
 	require.False(t, ok, "copy recipients only sends nothing for a copy on a guest's ticket")
 	require.Empty(t, out.GuestToken)
