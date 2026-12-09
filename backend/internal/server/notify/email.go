@@ -523,6 +523,11 @@ func (d *EmailDispatcher) eventToEmail(event notification.Event) (templateName, 
 	if event.GuestToken != "" && !isStaffMail(event.Type) {
 		path = "/g#" + event.GuestToken
 	}
+	// A guest requester is sent the page that asks for a fresh link (#696, the
+	// owner's ruling): minting one here would rotate the link they hold.
+	if event.CCNotifyRequester && event.CCRequesterGuest {
+		path = "/track"
+	}
 	view := map[string]string{
 		"TrackingNumber": event.TrackingNumber,
 		"TicketURL":      strings.TrimRight(d.cfg.BaseURL, "/") + path,
@@ -613,6 +618,9 @@ func emailTemplateFor(event notification.Event) (string, bool) {
 	case notification.EventTicketCCAdded:
 		// The requester is told a copy was added for them; the copy is told
 		// it was copied (#696).
+		if event.CCNotifyRequester && event.CCRequesterGuest {
+			return "ticket_cc_added_notice_guest.tmpl", true
+		}
 		if event.CCNotifyRequester {
 			return "ticket_cc_added_notice.tmpl", true
 		}

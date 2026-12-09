@@ -224,7 +224,7 @@ func TestValidate_TheSubjectFollowsTheSameRules(t *testing.T) {
 
 // ── the registry ─────────────────────────────────────────────────────────────
 
-func TestRegistry_HasTwentySixContentTemplatesAndTwoShells(t *testing.T) {
+func TestRegistry_HasTwentySevenContentTemplatesAndTwoShells(t *testing.T) {
 	var content, shells []string
 	for _, d := range Templates() {
 		if d.Shell {
@@ -306,7 +306,7 @@ func TestRegistry_VariableSetsArePinned(t *testing.T) {
 		sort.Strings(got)
 		require.Equal(t, want[def.Name], got, def.Name)
 	}
-	require.Len(t, want, 28)
+	require.Len(t, want, 29)
 }
 
 // The data the dispatcher actually hands a template has exactly the variables

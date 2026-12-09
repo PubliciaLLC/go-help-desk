@@ -104,7 +104,7 @@ func (c *Changes) Raise(ev Event) {
 		first.Kinds = nil
 		first.Changes = nil
 		first.Payload = nil
-		first.CCMail, first.CCAdded, first.CCNotifyRequester, first.CCWriter, first.CCFromCopy = nil, nil, false, uuid.Nil, false
+		first.CCMail, first.CCAdded, first.CCNotifyRequester, first.CCRequesterGuest, first.CCWriter, first.CCFromCopy = nil, nil, false, false, uuid.Nil, false
 		dst = &first
 		c.byID[ev.TicketID] = dst
 		c.events = append(c.events, dst)
@@ -156,6 +156,7 @@ func (c *Changes) Raise(ev Event) {
 	dst.CCMail = addIDs(dst.CCMail, ev.CCMail)
 	dst.CCAdded = addIDs(dst.CCAdded, ev.CCAdded)
 	dst.CCNotifyRequester = dst.CCNotifyRequester || ev.CCNotifyRequester
+	dst.CCRequesterGuest = dst.CCRequesterGuest || ev.CCRequesterGuest
 	if ev.CCWriter != uuid.Nil {
 		dst.CCWriter = ev.CCWriter
 	}

@@ -168,7 +168,11 @@ type Event struct {
 	CCMail            []uuid.UUID `json:"-"`
 	CCAdded           []uuid.UUID `json:"-"`
 	CCNotifyRequester bool        `json:"-"`
-	CCWriter          uuid.UUID   `json:"-"`
+	// CCRequesterGuest says the requester of a CCNotifyRequester notice is a guest,
+	// so the notice names the request page (/track) and not a sign-in link. Stored
+	// by the outbox codec; excluded from JSON like the rest of the copy fields.
+	CCRequesterGuest bool      `json:"-"`
+	CCWriter         uuid.UUID `json:"-"`
 	// CCFromCopy is set when a copy, acting as itself, made the change: the domain
 	// sets it on the change, and the splitter copies it onto each copy row, which
 	// is then charged to the copy budget (R2). A staff member who holds a copy row

@@ -153,6 +153,7 @@ var contentDefs = []struct {
 	// mail about a change reuses the change's own template.
 	{"ticket_cc_added", "Copied on a ticket", GroupRequester, "You have been copied on " + subjectRef, nil, ""},
 	{"ticket_cc_added_notice", "Copy recipient added", GroupRequester, "A copy recipient was added to " + subjectRef, nil, ""},
+	{"ticket_cc_added_notice_guest", "Copy recipient added (guest)", GroupRequester, "A copy recipient was added to " + subjectRef, nil, ""},
 
 	{"staff_assigned", "Assigned to you", GroupStaff, "A ticket is assigned to you: " + subjectRef, nil, ""},
 	{"staff_assigned_group", "Assigned to your group", GroupStaff, "A ticket is assigned to your group: " + subjectRef, nil, ""},

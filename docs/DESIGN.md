@@ -903,12 +903,16 @@ they attempt answers `403` (owner default, R0 Q1).
   holding the guest's link), the requester is mailed `ticket_cc_added_notice`,
   "A copy recipient was added to your ticket", with no address in it. Its text
   is `ticket_cc_added_notice.tmpl` as it stands: the tracking number and one
-  link, and nothing about asking for a new link (`/track`) or about earlier
-  links. The notice carries no guest link, so adding a copy neither rotates nor
-  adds one, and the page a guest has open keeps working. For a guest requester
-  the link is `/tickets/{id}`, a sign-in page, not the guest's own link: an open
-  residual (the owner decides whether the notice should carry the `/track`
-  address). One per change, whatever the number of CCs added.
+  link to `/tickets/{id}` (a sign-in page), and nothing about asking for a new
+  link. A **guest** requester (the event's `CCRequesterGuest`, set when the ticket
+  has a guest address) is sent `ticket_cc_added_notice_guest.tmpl` instead: the
+  tracking number, the words "Use your original link to open it, or request a
+  fresh one here:", and the request page `/track`, the public page that asks for
+  the address and mails the guest a fresh link (the owner's ruling). That mail
+  carries no token and no sign-in link. The notice carries no guest link, so
+  adding a copy neither rotates nor adds one, and the page a guest has open keeps
+  working: a guest gets a fresh link only by asking for one at `/track`, and
+  nothing rotates unless they do. One per change, whatever the number of CCs added.
 - **Who may remove.** Staff and administrators: **any** CC. The requester: only
   rows with `added_by = requester`, never one staff added (an escalation contact
   stays until staff remove it). A CC: **only themselves** ("Remove me", which
@@ -1427,8 +1431,11 @@ submission and do not move to the position. Off:
   and `.cc_email`, `password_reset_tokens.sent_to`, migration `000079_ticket_ccs`. Email
   templates `ticket_cc_added` ("You were copied on a ticket", to the CC) and
   `ticket_cc_added_notice` ("A copy recipient was added to your ticket", to
-  the requester), requester group, `TrackingNumber` and `TicketURL`: the
-  template count is 26.
+  the requester), requester group, `TrackingNumber` and `TicketURL`, and
+  `ticket_cc_added_notice_guest` ("Copy recipient added (guest)", to a guest
+  requester: the same variables, with `TicketURL` the request page `/track` and
+  the words "Use your original link to open it, or request a fresh one here:"):
+  the template count is 27.
 
 ### Ticket Activity Feed
 

@@ -554,6 +554,7 @@ func (s *Service) raiseCopiesAdded(ctx context.Context, ch *notification.Changes
 		}
 		ev.Recipient = addr
 		ev.CCNotifyRequester = true
+		ev.CCRequesterGuest = hasGuestRecipient(t)
 	}
 	ch.Raise(ev)
 	return nil

@@ -103,7 +103,7 @@ func copyMails(ev notification.Event, staff []uuid.UUID) []notification.Event {
 		// one that made the change, and the notice has no need of a link.
 		e := base
 		e.Type, e.Recipient = notification.EventTicketCCAdded, ev.Recipient
-		e.CCNotifyRequester, e.CCAdded = true, ev.CCAdded
+		e.CCNotifyRequester, e.CCAdded, e.CCRequesterGuest = true, ev.CCAdded, ev.CCRequesterGuest
 		out = append(out, e)
 	}
 	return out
