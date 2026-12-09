@@ -88,3 +88,17 @@ func TestEvent_CCFieldsAreNotJSON(t *testing.T) {
 		require.NotContains(t, string(b), key)
 	}
 }
+
+// The outbox keeps the guest-requester flag, so the send step knows which page
+// the requester's notice names, and the flag is not in the webhook body.
+func TestEvent_CCRequesterGuestSurvivesTheOutbox(t *testing.T) {
+	ev := Event{Type: EventTicketCCAdded, CCNotifyRequester: true, CCRequesterGuest: true, CCAdded: []uuid.UUID{uuid.New()}}
+	b, err := EncodeEvent(ev)
+	require.NoError(t, err)
+	got, err := DecodeEvent(b)
+	require.NoError(t, err)
+	require.True(t, got.CCRequesterGuest)
+	j, err := json.Marshal(ev)
+	require.NoError(t, err)
+	require.NotContains(t, string(j), "CCRequesterGuest")
+}

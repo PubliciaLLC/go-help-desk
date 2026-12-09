@@ -27,6 +27,7 @@ func TestAddCCs_RaisesCCAddedWithTheNewRowsOnly(t *testing.T) {
 	require.Equal(t, notification.EventTicketCCAdded, ev.Type)
 	require.Equal(t, []uuid.UUID{env.rowFor(t, addr).ID}, ev.CCAdded, "the new row, and only it")
 	require.False(t, ev.CCNotifyRequester, "the requester added it from their own session")
+	require.False(t, ev.CCRequesterGuest, "a signed-in requester is not a guest")
 
 	env.h.dispatcher.events = nil
 	_, err = env.add(env.requester(), true, addr)
@@ -72,6 +73,7 @@ func TestAddCCs_GuestLinkAddNotifiesTheRequester(t *testing.T) {
 	require.True(t, ev.CCNotifyRequester, "the guest link is not the requester's own session")
 	require.Equal(t, guest, ev.Recipient, "the notice goes to the guest's address")
 	require.False(t, ev.GuestLink, "the notice mints no link, so the guest's live link is not rotated")
+	require.True(t, ev.CCRequesterGuest, "a guest requester is sent the request page, not a sign-in link")
 	require.Equal(t, []uuid.UUID{env.h.store.ccs[tk.ID][0].ID}, ev.CCAdded)
 }
 

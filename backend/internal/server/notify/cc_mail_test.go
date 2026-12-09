@@ -114,6 +114,27 @@ func TestCCMail_AutoSubmittedOnCCOnly(t *testing.T) {
 	require.NotContains(t, captureMessage(t, notice, nil), "Auto-Submitted")
 }
 
+// A guest requester's notice names the page that asks for a fresh link, never
+// the sign-in page and never a token; a signed-in requester's notice is unchanged.
+func TestCCNotice_GuestRequesterIsSentTheRequestPage(t *testing.T) {
+	added := []uuid.UUID{uuid.New()}
+	notice := func(guest bool) string {
+		return captureMessage(t, goldenEvent(notification.EventTicketCCAdded, func(e *notification.Event) {
+			e.CCNotifyRequester, e.CCAdded, e.CCRequesterGuest = true, added, guest
+		}), nil)
+	}
+	g := notice(true)
+	require.Contains(t, g, "https://help.example.com/track")
+	require.NotContains(t, g, "/tickets/")
+	require.NotContains(t, g, "/g#")
+	require.Contains(t, g, "Use your original link")
+
+	s := notice(false)
+	require.Contains(t, s, "https://help.example.com/tickets/"+goldenTicketID.String())
+	require.NotContains(t, s, "/track")
+	require.NotContains(t, s, "Use your original link")
+}
+
 // A read-only copy's mail ends with the read-only notice, in the same place
 // whatever the template.
 func TestCCMail_ReadOnlyNoticeEndsTheMail(t *testing.T) {
@@ -134,7 +155,7 @@ func TestCCMail_GoldensExistingUnchanged(t *testing.T) {
 	for _, d := range Templates() {
 		names[d.Name] = true
 	}
-	require.Len(t, Templates(), 28, "24 mail templates before copy recipients, the two copy mails, and two shells")
+	require.Len(t, Templates(), 29, "24 mail templates before copy recipients, the three copy mails, and two shells")
 	require.True(t, names["ticket_cc_added"])
 	require.True(t, names["ticket_cc_added_notice"])
 	require.True(t, names["ticket_replied"], "the existing copy of each kind is reused for a copy")

@@ -233,7 +233,7 @@ func TestRegistry_HasTwentySixContentTemplatesAndTwoShells(t *testing.T) {
 			content = append(content, d.Name)
 		}
 	}
-	require.Len(t, content, 26, "24 mail templates, and the two copy mails (#696)")
+	require.Len(t, content, 27, "24 mail templates, and the three copy mails (#696)")
 	require.Equal(t, []string{"_header", "_footer"}, shells)
 }
 
@@ -290,7 +290,7 @@ func TestRegistry_VariableSetsArePinned(t *testing.T) {
 		"staff_assigned", "staff_assigned_group", "staff_assigned_follow",
 		"staff_requester_replied", "staff_requester_replied_group", "staff_requester_replied_follow",
 		"staff_reopened", "staff_reopened_group", "staff_reopened_follow",
-		"ticket_cc_added", "ticket_cc_added_notice",
+		"ticket_cc_added", "ticket_cc_added_notice", "ticket_cc_added_notice_guest",
 	} {
 		want[n] = []string{"TicketURL", "TrackingNumber"}
 	}
