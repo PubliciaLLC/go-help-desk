@@ -127,6 +127,28 @@ describe('GuestCC', () => {
     expect(document.body.textContent).toMatch(/can read/i)
   })
 
+  // S8: a copy's own link offers Add files on ticket_cc_attachments_enabled, and
+  // not on guest_attachments_enabled, which is the guest's own switch.
+  it('uploads: a copy\'s link offers Add files when the copy uploads switch is on', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.getSiteConfig.mockResolvedValue({ guest_attachments_enabled: false, ticket_cc_attachments_enabled: true, guest_attachment_max_bytes: 5 * 1024 * 1024 })
+    m.listGuestCCs.mockResolvedValue({ ccs: [{ id: 'cc-1', email: 'me@example.com', self: true, access: 'reply' }], total: 1 })
+    renderWithQuery(<GuestTicketViewPage />)
+
+    expect(await screen.findByRole('button', { name: 'Add files' })).toBeTruthy()
+  })
+
+  it('uploads: a copy\'s link offers no Add files on guest_attachments_enabled alone', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.getSiteConfig.mockResolvedValue({ guest_attachments_enabled: true, ticket_cc_attachments_enabled: false, guest_attachment_max_bytes: 5 * 1024 * 1024 })
+    m.listGuestCCs.mockResolvedValue({ ccs: [{ id: 'cc-1', email: 'me@example.com', self: true, access: 'reply' }], total: 1 })
+    renderWithQuery(<GuestTicketViewPage />)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove me' })).toBeTruthy())
+    await waitFor(() => expect(m.getSiteConfig).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull()
+  })
+
   // G7 r1 (S4.3): the copy notice has an axe check, as WP-24 names.
   it('notice: the copy notice has no axe violations', async () => {
     m.getGuestTicket.mockResolvedValue(ticket())

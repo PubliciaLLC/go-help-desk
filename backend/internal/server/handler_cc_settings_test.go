@@ -106,4 +106,10 @@ func TestSite_CarriesCCKeys(t *testing.T) {
 	require.Equal(t, true, cfg["ticket_cc_enabled"])
 	require.EqualValues(t, 4, cfg["ticket_cc_max_per_ticket"])
 	require.Equal(t, true, cfg["ticket_cc_attachments_enabled"])
+	// A copy's link needs the size limit with guest uploads off (copy recipients
+	// only), so /site carries the limits while either upload switch is on.
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestAttachmentsEnabled, false))
+	cfg = get()
+	require.Equal(t, true, cfg["ticket_cc_attachments_enabled"])
+	require.Contains(t, cfg, "guest_attachment_max_bytes")
 }

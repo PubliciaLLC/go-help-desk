@@ -55,6 +55,14 @@ describe('attaching files from the guest page', () => {
     expect(document.body.textContent).toMatch(/max 5\s*MB/)
   })
 
+  it('shows no control on the copy switch alone: that is the copy\'s, not the guest\'s', async () => {
+    getSiteConfig.mockResolvedValue({ name: 'x', logo_url: '', version: '1', guest_submission_enabled: true, guest_attachments_enabled: false, ticket_cc_attachments_enabled: true, guest_attachment_max_bytes: 5 * 1024 * 1024 })
+    renderWithQuery(<GuestTicketViewPage />)
+    await screen.findByRole('textbox', { name: 'Add a reply' })
+    await waitFor(() => expect(getSiteConfig).toHaveBeenCalled())
+    expect(addFiles()).toBeNull()
+  })
+
   it('offers none on a closed ticket, which nothing can be added to', async () => {
     getGuestTicket.mockResolvedValue(ticket('Closed'))
     getSiteConfig.mockResolvedValue({ name: 'x', logo_url: '', version: '1', guest_submission_enabled: true, guest_attachments_enabled: true, guest_attachment_max_bytes: 5 * 1024 * 1024 })
