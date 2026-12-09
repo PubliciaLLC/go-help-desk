@@ -107,7 +107,7 @@ Rows that pass after M1:
 - `TestResolveJWTSecret_ExampleValueNeverSigns` (M3): it issues and verifies an access token with `domain/auth`.
 - `TestHandleError_MapsSentinelsToStatus` (M8): its cases name errors of `domain/plugin` and `domain/sla`.
 - `TestRootMux_Paths` (M9): it opens the server harness, and it reads the OAuth metadata documents.
-- `TestNoPlainTextErrorWriters` (M10): it fails ("shrink the allow-list") until `handler_logo.go` holds exactly 1 plain-text writer, `handler_site_icon.go` 2 (both M8) and `spa.go` 2 (the SPA handler, M10).
+- `TestNoPlainTextErrorWriters` (M10): it fails ("shrink the allow-list") until `handler_logo.go` holds exactly 1 plain-text writer, `handler_site_icon.go` 2 (both M8) and `spa.go` 3 (the SPA handler, M10: the API, MCP and OAuth refusal, the dotfile and restricted-name refusal, and the missing `theme-init.js`).
 
 ### M2 Schema and stores
 

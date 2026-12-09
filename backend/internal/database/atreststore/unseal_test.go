@@ -82,3 +82,32 @@ func TestUnseal_WithoutConfirmChangesNothing(t *testing.T) {
 	require.Equal(t, 1, rep.Unsealed)
 	require.Equal(t, before, storedSecrets(t, db))
 }
+
+// A server holds the key it started under. Unsealing under it would write
+// plaintext the running server then reads as sealed, so unseal refuses while one
+// is connected, dry run too.
+func TestUnseal_RefusesWhileAServerIsConnected(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	key := mustKey(t, secretA)
+	_, err := Open(ctx, db.SQL, key)
+	require.NoError(t, err)
+	seedSealedSetting(t, db, key, "client-secret")
+	before := storedSecrets(t, db)
+
+	conn, err := db.SQL.Conn(ctx)
+	require.NoError(t, err)
+	defer func() {
+		_, _ = conn.ExecContext(ctx, "SET application_name = 'go-help-desk-test'")
+		require.NoError(t, conn.Close())
+	}()
+	_, err = conn.ExecContext(ctx, "SET application_name = 'go-help-desk'")
+	require.NoError(t, err)
+
+	_, err = Unseal(ctx, db.SQL, key, true)
+	require.ErrorIs(t, err, ErrServerConnected)
+	_, err = Unseal(ctx, db.SQL, key, false)
+	require.ErrorIs(t, err, ErrServerConnected, "a dry run is fenced too")
+	require.Equal(t, before, storedSecrets(t, db))
+}
