@@ -55,6 +55,7 @@ func TestAddCCs_StaffAddNotifiesTheRequester(t *testing.T) {
 	ev := env.h.dispatcher.events[0]
 	require.Equal(t, []uuid.UUID{env.rowFor(t, addr).ID}, ev.CCAdded)
 	require.True(t, ev.CCNotifyRequester, "staff added a copy on the requester's ticket")
+	require.False(t, ev.CCRequesterGuest, "an account ticket's requester is not a guest, so the notice names /tickets/{id}")
 }
 
 func TestAddCCs_GuestLinkAddNotifiesTheRequester(t *testing.T) {

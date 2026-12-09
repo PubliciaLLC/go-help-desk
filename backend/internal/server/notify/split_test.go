@@ -713,3 +713,44 @@ func TestSplit_CCRowsNameTheStaffMailed(t *testing.T) {
 	require.ElementsMatch(t, staffIDs, copyRow.CCStaff, "the copy's row names the staff the change mails")
 	require.Equal(t, []uuid.UUID{copyID}, copyRow.CCMail)
 }
+
+// The guest flag a copy-added notice carries is the one the change carries: a
+// guest requester's notice is the one that names the request page, and a
+// signed-in requester's notice does not. The splitter builds the notice row fresh
+// and must copy the flag onto it.
+func TestSplit_TheNoticeCarriesTheGuestFlag(t *testing.T) {
+	cases := []struct {
+		name  string
+		guest bool
+	}{
+		{"a guest requester", true},
+		{"a signed-in requester", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := notification.Event{
+				Type: notification.EventTicketCCAdded, TicketID: uuid.New(), OccurredAt: time.Now(),
+				TrackingNumber: "GHD-2026-000010", Recipient: "requester@example.com",
+				Kinds:             []notification.EventType{notification.EventTicketCCAdded},
+				CCAdded:           []uuid.UUID{uuid.New()},
+				CCNotifyRequester: true,
+				CCRequesterGuest:  tc.guest,
+			}
+			outbox := newFakeOutbox()
+			split := NewChangeSplitter(&recorder{}, outbox, nil, newFakeStaffUsers(), fakeStaffGroups{}, fakeStaffFollowers{}, noOverrides, quietLog())
+			ctx := context.WithValue(context.Background(), rowKey{}, uuid.New())
+			require.NoError(t, split.Dispatch(ctx, ev))
+
+			var notices []notification.Event
+			for _, row := range outbox.rows {
+				got, err := notification.DecodeEvent(row.event)
+				require.NoError(t, err)
+				if got.CCNotifyRequester {
+					notices = append(notices, got)
+				}
+			}
+			require.Len(t, notices, 1, "one notice to the requester")
+			require.Equal(t, tc.guest, notices[0].CCRequesterGuest)
+		})
+	}
+}
