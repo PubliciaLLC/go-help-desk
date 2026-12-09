@@ -403,7 +403,7 @@ The tests below fail until each step is done. The procedure is also in
 1. Add the `routePolicy` row the failing `TestRoutePolicy_EveryMachineRouteIsListed` prints (class, key scopes, OAuth scopes, step-up). A step-up route changes `TestRoutePolicy_StepUpCounts`.
 2. Add the `RouteCaps` line `TestCapability_EveryRouteHasACap` prints, door capability first. `TestCapability_RoutePolicyAndRouteCapsNameTheSameRoutes`, `TestCapability_RouteCapsAgreeWithRoutePolicy` and `TestCapability_BaseDoorsAdmitWhatTheRouterAdmits` then hold the door's cells to the router's class and roles; a door narrower than the router needs a `narrowerThanRouter` entry with a reason.
 3. A route under `/tickets/{id}` must sit behind `requireTicketAccess`: `TestCapability_ObjectCheckedIsWhatTheRouterDoes`.
-4. A `/guest/` route needs a door gated on guest submission and a `404` Exception for every caller: `TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404` (it also counts the seven guest routes).
+4. A `/guest/` route needs a door gated on guest submission and a `404` Exception for every caller: `TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404` (it also counts the ten guest routes).
 5. Add the route to `docs/api/openapi.yaml`: `TestOpenAPISpec_CoversEveryRoute`, `TestOpenAPISpec_AuthMatchesRouter`.
 6. Give it a body and a parameter in the parity harness, regenerate the golden, read the diff, and declare any answer that departs from its cell as an Exception traced to the code: `TestParityMatrix_REST`, `TestParityMatrix_GoldenAgreesWithCapabilityTable`, `TestExceptions_EveryOneIsTracedToTheCodeAndNoneIsMissing`, `TestParity_RoutePolicyAgreesWithMatrix`.
 

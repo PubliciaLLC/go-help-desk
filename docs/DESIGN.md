@@ -4257,8 +4257,9 @@ every request and overwrites any stored value, as it does for role and epoch.
 **The gate.** `middleware.CleanupOnlyGate(cleanupOnlyAllow())` runs after the
 authenticators, before routing and before the role and second-factor checks, on the
 `/api` chain and on the `/mcp` chain. A restricted session may reach only what the
-list names, and anything else answers `403 mfa_cleanup_required`. The list holds
-exact paths, with one prefix, `/branding/*`. It is a function that returns a fresh slice, so
+list names, and anything else answers `403 mfa_cleanup_required`. The list holds 21
+entries: exact paths, and two prefixes, `GET /api/v1/branding/*` and `DELETE /api/v1/guest/ccs/*`.
+It is a function that returns a fresh slice, so
 nothing can widen it in place, and `TestCleanupOnlyAllow_IsPinned` pins it:
 
 | Purpose | Entries |
@@ -4266,7 +4267,7 @@ nothing can widen it in place, and `TestCleanupOnlyAllow_IsPinned` pins it:
 | The cleanup screen, and the shell it runs in | `GET /health`, `GET /api/v1/site`, `GET /api/v1/logo`, `GET /api/v1/branding/*`, `GET /api/v1/setup/status`, `GET /api/v1/me` |
 | Ending | `POST /api/v1/me/sessions/end-unverified`, `POST /api/v1/auth/local/logout` |
 | Verifying: the one escape | `POST /api/v1/auth/local/mfa/verify`, `POST /api/v1/auth/local/passkey/start`, `POST /api/v1/auth/local/passkey/finish` |
-| The guest routes | the seven routes of the guest router, by exact path: `POST /api/v1/guest/tickets`, `GET /api/v1/guest/fields`, `POST /api/v1/guest/resend`, `GET /api/v1/guest/ticket`, `POST /api/v1/guest/follow-up`, `POST /api/v1/guest/replies`, `POST /api/v1/guest/attachments`. They never read the session, so a restricted browser's guest link works |
+| The guest routes | the ten guest routes: the seven of the guest router, by exact path: `POST /api/v1/guest/tickets`, `GET /api/v1/guest/fields`, `POST /api/v1/guest/resend`, `GET /api/v1/guest/ticket`, `POST /api/v1/guest/follow-up`, `POST /api/v1/guest/replies`, `POST /api/v1/guest/attachments`; and the three copy routes, `GET /api/v1/guest/ccs` and `POST /api/v1/guest/ccs` by exact path, and `DELETE /api/v1/guest/ccs/*` as a prefix (the remove route of a copy's link). They never read the session, so a restricted browser's guest link works |
 
 Nothing on the list changes a factor. Enrolment and passkey registration stay closed
 to a restricted session, so it cannot add a factor to escape. A gap in the list
@@ -4276,7 +4277,7 @@ session (the verify escape, below); the list itself is unchanged. The guest rout
 because they never use the session; the actor rate limit still counts a signed-in
 browser's guest writes against its owner's budget, as it does for every signed-in
 browser (`TestGuestWrites_CountAgainstTheSignedInAccountsBudget`).
-`TestGuestRoutes_AnswerTheSameWhateverTheSessionCookie` runs each of the seven with a
+`TestGuestRoutes_AnswerTheSameWhateverTheSessionCookie` runs each of the ten with a
 real guest token and a valid body, under a restricted session, a signed-in one and no
 cookie, and requires the same answers. `TestGuestHandlers_DoNotReadTheSession` refuses
 a guest handler that reads the session, in the source.
@@ -8115,7 +8116,8 @@ ticket is the generic guest `404`; the requester's add on a closed ticket is
   the case needs an address change;
 - a mail to a deleted account's address is sent, as an email-only CC (O2, §2.6);
 - the copy mail budget is per copy row, not per address (Fable round 2, nit 3). An
-  address copied on several tickets is mailed 10 an hour from each row, and the
+  address copied on several tickets is mailed up to 10 an hour from each row for
+  copy-made changes and up to 10 more for staff's and the requester's, and the
   rows stay until somebody removes them. Staff see every ticket and reply, and the
   address can "Remove me" per ticket; a requester can add a new address on
   `ticket_cc_new_per_address_per_day` tickets a day, so the total grows with the
@@ -8373,7 +8375,7 @@ new cases here.
   empty; an invalid entry stops the server at start, naming it). One
   middleware, first in `buildRouter` and in `ProtectMCP`, decides the client
   address once, and every address-keyed limit reads it through
-  `authmw.ClientAddr` (seven callers today, unchanged). The connecting address
+  `authmw.ClientAddr` (twelve callers today, one in each of twelve functions). The connecting address
   is unmapped (`::ffff:10.0.0.1` is `10.0.0.1`) and, when it is in the list,
   the client is found in `X-Forwarded-For`: **every** line of the header,
   joined in order and split on commas, read from the right, skipping entries

@@ -299,7 +299,7 @@ row is settled; an error is retried. (src: backend/internal/server/notify/outbox
 | POST | `/api/v1/guest/follow-up` | `guestFollowUp` | Guest token (read lookup, Closed only), `ticket.follow_up` gated on `guest_submission_enabled` | `201 {tracking_number}`; `400`, `404`, `429` |
 | POST | `/api/v1/guest/attachments` | `guestUploadAttachment` | Guest token (write lookup), `ticket.attach` gated on `guest_attachments_enabled` | `201` attachment row; `400`, `404`, `409`, `413`, `415`, `422`, `429`, `503` |
 
-Sources: (src: backend/internal/server/routes.go#Server.guestRouter) (src: docs/api/openapi.yaml#guestCreateTicket) (src: docs/api/openapi.yaml#guestListFields) (src: docs/api/openapi.yaml#guestResend) (src: docs/api/openapi.yaml#guestGetTicket) (src: docs/api/openapi.yaml#guestAddReply) (src: docs/api/openapi.yaml#guestFollowUp) (src: docs/api/openapi.yaml#guestUploadAttachment). The capability cells are in [[capability-table]]; each of the seven routes has an Exception that makes the closed gate `404:not_found` for every caller (src: backend/internal/domain/capability/exceptions.go#Exceptions). The upload's full status list is the pipeline's, in [[attachment-upload-and-storage]].
+Sources: (src: backend/internal/server/routes.go#Server.guestRouter) (src: docs/api/openapi.yaml#guestCreateTicket) (src: docs/api/openapi.yaml#guestListFields) (src: docs/api/openapi.yaml#guestResend) (src: docs/api/openapi.yaml#guestGetTicket) (src: docs/api/openapi.yaml#guestAddReply) (src: docs/api/openapi.yaml#guestFollowUp) (src: docs/api/openapi.yaml#guestUploadAttachment). The capability cells are in [[capability-table]]; each of the ten routes has an Exception that makes the closed gate `404:not_found` for every caller (src: backend/internal/domain/capability/exceptions.go#Exceptions). The upload's full status list is the pipeline's, in [[attachment-upload-and-storage]].
 
 ### MCP tools
 
@@ -399,7 +399,7 @@ origin), `SMTP_HOST` and `SMTP_FROM` (email on) (src: backend/internal/config/co
   per-ticket resend budget bounds the lockout this could cause on an open ticket.
 - **Attachments stay download-only**: a guest can upload but no guest route renders or lists a
   file. See [[adr-0004-attachments-download-only]].
-- **The origin guard runs before the guest token is read.** On every one of the seven guest routes a
+- **The origin guard runs before the guest token is read.** On every one of the ten guest routes a
   request whose `Origin` the policy does not allow answers `403 origin_not_allowed`, whatever
   credential it carries (src: backend/internal/server/origin_guard.go#originGuard.wrap).
 - Budgets count in the database ([[adr-0011-rate-limits-in-database]]); the route classes are in
@@ -422,7 +422,7 @@ origin), `SMTP_HOST` and `SMTP_FROM` (email on) (src: backend/internal/config/co
 - `backend/internal/server/handler_closed_readonly_test.go#TestGuest_EveryWriteRouteRefusesAClosedTicketWithTheGenericNotFound`: write routes on Closed.
 - `backend/internal/server/handler_guest_attachment_limits_test.go#TestGuestUploadLimits_RefusedAttemptsHaveTheirOwnBudget`: the refusal budget.
 - `backend/internal/server/handler_follow_up_requester_test.go#TestGuestFollowUp_EveryRefusalIsTheGenericNotFound`: follow-up refusals.
-- `backend/internal/domain/capability/doors_test.go#TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404`: seven routes, each gated with a 404 Exception.
+- `backend/internal/domain/capability/doors_test.go#TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404`: ten routes, each gated with a 404 Exception.
 
 ## Rebuild checklist
 
