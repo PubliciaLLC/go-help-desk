@@ -239,6 +239,26 @@ func TestCCMail_NoticeNamesTheRequesterOrTheHelpDesk(t *testing.T) {
 	}
 }
 
+// A site not named "... help desk" gets the words once (nit 6), and a site that
+// is named so is not given them twice. Every other test uses "Go Help Desk".
+func TestCCNotice_SiteNameDecidesWhetherTheHelpDeskWordsAreAdded(t *testing.T) {
+	const tail = `To stop receiving email about this ticket, open the link above and choose "Remove me". `
+	cases := []struct {
+		site string
+		want string
+	}{
+		{"Acme Support", "You are receiving this because the Acme Support help desk added this address as a copy recipient on ticket GHD-2026-000042. " +
+			tail + "To contact Acme Support, reply on the ticket through that link, or visit https://help.example.com."},
+		{"Go Help Desk", "You are receiving this because the Go Help Desk added this address as a copy recipient on ticket GHD-2026-000042. " +
+			tail + "To contact Go Help Desk, reply on the ticket through that link, or visit https://help.example.com."},
+	}
+	for _, c := range cases {
+		t.Run(c.site, func(t *testing.T) {
+			require.Equal(t, c.want, ccNotice(c.site, "GHD-2026-000042", "https://help.example.com", false, false))
+		})
+	}
+}
+
 // A requester's mail never carries the notice: it is for the copies only.
 func TestCCMail_RequesterMailHasNoNotice(t *testing.T) {
 	got := captureMessage(t, goldenEvent(notification.EventTicketReplied, nil), nil)
