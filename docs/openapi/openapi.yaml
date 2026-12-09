@@ -2145,7 +2145,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, guests_show_types, guests_show_items]
+                required: [name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, guests_show_types, guests_show_items, guest_cc_enabled, ticket_cc_enabled, ticket_cc_attachments_enabled, ticket_cc_max_per_ticket]
                 properties:
                   name:
                     type: string
@@ -2186,18 +2186,45 @@ paths:
                     description: |
                       The per-file limit that applies to a guest: the lower of
                       guest_attachment_max_mb and the per-file limit, attachment_max_mb (25 MB by default).
-                      Present only while guest_attachments_enabled is true. Public,
+                      Present only while guest_attachments_enabled or ticket_cc_attachments_enabled is true (S8). Public,
                       like the flag; disclosing the limit was accepted.
                   guest_attachment_uploads_per_hour:
                     type: integer
                     description: |
                       Uploads one guest link may make per hour (#445). Present
-                      only while guest_attachments_enabled is true.
+                      only while guest_attachments_enabled or ticket_cc_attachments_enabled is true (S8).
                   guest_attachment_max_per_ticket:
                     type: integer
                     description: |
                       The most files guests may attach to one ticket (#445).
-                      Present only while guest_attachments_enabled is true.
+                      Present only while guest_attachments_enabled or
+                      ticket_cc_attachments_enabled is true (S8).
+                  guest_cc_enabled:
+                    type: boolean
+                    description: |
+                      Whether guests may be copy recipients while guest submission
+                      is off (1.3.0). Public, so the ticket page can show the copy
+                      field to a guest's link. True alone is the copy-recipients-only
+                      position; submission implies it.
+                  ticket_cc_enabled:
+                    type: boolean
+                    description: |
+                      The master switch for copy recipients of every kind (1.3.0).
+                      Public, as guest_submission_enabled is.
+                  ticket_cc_attachments_enabled:
+                    type: boolean
+                    description: |
+                      Whether a copy recipient may upload a file, through its own
+                      link or signed in (S8). Public, so the link page shows its
+                      upload control only when this is true. Always present; false
+                      when the setting is absent.
+                      It does not depend on guest_attachments_enabled.
+                  ticket_cc_max_per_ticket:
+                    type: integer
+                    minimum: 1
+                    maximum: 25
+                    description: |
+                      The most copy recipients one ticket may have (1.3.0). Default 10.
   /health:
     get:
       operationId: health
@@ -3062,7 +3089,7 @@ paths:
         The link for the new ticket goes out by email and is not in the response.
         Only one follow-up can be opened from a closed ticket. Every refusal that would reveal the state of a
         link or a ticket is the same 404 not_found, including a ticket that is still open, a follow-up that
-        already exists, and guest submission being switched off. An archived category answers 400 and names
+        already exists, and guest submission being switched off. A copy's link never follows up: the same 404. An archived category answers 400 and names
         the reason. The per-client-address submission budget applies, and it is shared with POST /guest/tickets.
       tags: ['Guest']
       x-ghd-handler: handleGuestFollowUp
@@ -3094,8 +3121,9 @@ paths:
         A reply to a Resolved ticket inside the reopen window reopens the ticket to the configured reopen
         status. If no valid reopen status is configured, that reply is refused with 400 bad_request. A closed
         ticket answers 404, the same as a bad token. A Resolved ticket past its reopen window answers 409
-        reopen_window_closed. Answers 404 when guest submission is disabled, suspending all guest links until
-        the setting is enabled again.
+        reopen_window_closed. For the guest's own link, answers 404 when guest submission is disabled, suspending
+        that link until the setting is enabled again. A copy's link is answered while copy recipients are on and
+        the guest position admits it on this kind of ticket (see /guest/ccs); otherwise it is the generic 404.
       tags: ['Guest']
       x-ghd-handler: handleGuestAddReply
       security:
@@ -3136,6 +3164,17 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '404':
           $ref: '#/components/responses/GuestNotFound'
+        '429':
+          description: |
+            A copy's link only (S1): the copy row has made its 20 replies this hour. `rate_limited`, with
+            Retry-After. Nothing is written. A guest's own link is not charged this budget, and a reply
+            refused for its body or by a read-only copy's link is not counted against it (nit 2).
+          headers:
+            Retry-After:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '409':
           description: The ticket is Resolved and its reopen window has closed (reopen_window_closed).
           content:
@@ -3151,7 +3190,7 @@ paths:
       summary: Ask for a fresh guest link by email.
       description: |
         Asks for a new link to a ticket, given its tracking number and the address it was submitted with.
-        While guest submission is on, an empty body or any JSON body within the request budget answers 202 with an empty body,
+        Answers 404 only in the Off guest position, where no guest link is sent at all. In every other position an empty body or any JSON body within the request budget answers 202 with an empty body,
         whether or not anything matched, so the answer does not reveal whether a tracking number or an address exists. Matching
         happens later, when the email is prepared. Both fields are needed for any work to be queued.
         On an open ticket the new link replaces the previous one. On a closed ticket it is added beside the
@@ -3197,11 +3236,14 @@ paths:
       description: |
         Returns the ticket the token names, as the guest may see it. Assignee, group, reporter and resolution
         data are not included. Only replies the guest may see are included, with their author removed.
-        from_you is true for the guest's own replies.
+        from_you is true only for the viewer's own words: the guest's on the guest's link, the copy's on a copy's link.
+        side says who wrote each reply from the viewer's seat: you, requester, copy (another copy recipient) or support.
         A closed ticket can still be read. Closing stops links being rotated but does not revoke them, so
         the last link sent reads the archive until that link expires.
 
-        Answers 404 when guest submission is disabled, suspending all guest links until the setting is enabled again.
+        For the guest's own link, answers 404 when guest submission is disabled, suspending that link until the setting
+        is enabled again. A copy's link is answered while copy recipients are on and the guest position admits it on
+        this kind of ticket; otherwise it is the generic 404. A copy's link also carries has_follow_up.
       tags: ['Guest']
       x-ghd-handler: handleGuestGetTicket
       security:
@@ -3229,6 +3271,102 @@ paths:
                   replies:
                     type: array
                     items: {$ref: '#/components/schemas/AccountGuestReply'}
+        '404':
+          $ref: '#/components/responses/GuestNotFound'
+  /api/v1/guest/ccs:
+    get:
+      operationId: guestListCCs
+      summary: Read the copies a guest link may see.
+      description: |
+        A guest's own link lists the copies of its ticket in the requester's shape.
+        A copy's own link (a link sent to a copy recipient) lists only its own row,
+        with self true. A link is refused with the generic 404 while copy recipients
+        are off, and while guest submission is off for the guest's own link; a copy's
+        link also needs a position that lets it reach the ticket.
+      tags: ['Guest']
+      x-ghd-handler: handleGuestListCCs
+      security:
+        - guestToken: []
+      responses:
+        '200':
+          description: The copy list, as the link may see it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CCList'
+        '404':
+          $ref: '#/components/responses/GuestNotFound'
+    post:
+      operationId: guestAddCCs
+      summary: Add copy recipients to a guest's ticket.
+      description: |
+        Only the guest's own link adds; a copy's link is answered with the generic
+        404. The addresses are checked as the requester side checks them: a refused
+        address is the neutral 422 cc_address_unavailable, with its field, and is not
+        refunded. Each add is charged to the ticket's guest link, not to an account.
+        can_reply is not accepted here (400 for an unknown field).
+      tags: ['Guest']
+      x-ghd-handler: handleGuestAddCC
+      security:
+        - guestToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [emails]
+              additionalProperties: false
+              properties:
+                emails:
+                  type: array
+                  minItems: 1
+                  items: {type: string}
+      responses:
+        '200':
+          description: The copy list after the add, in the requester's shape.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CCList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/GuestNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/CCAddressRefused'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/v1/guest/ccs/{ccId}:
+    parameters:
+      - name: ccId
+        in: path
+        required: true
+        description: The copy row's id. Another ticket's row, and a row that does not exist, are the same 404.
+        schema: {type: string, format: uuid}
+    delete:
+      operationId: guestRemoveCC
+      summary: Remove a copy recipient through a guest link.
+      description: |
+        The guest's own link removes the rows it added. A copy's link removes its
+        own row only (Remove me). Any other row, including a row a staff member
+        added on the link's own ticket, and a row of another ticket, is the generic
+        404, the same answer as a row that does not exist. Removing works on a
+        Closed ticket too (a copy is still mailed about a reopen); a copy's removal
+        is recorded as its opt-out.
+      tags: ['Guest']
+      x-ghd-handler: handleGuestRemoveCC
+      security:
+        - guestToken: []
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
         '404':
           $ref: '#/components/responses/GuestNotFound'
   /api/v1/guest/fields:
@@ -4979,6 +5117,71 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/me/cc-link:
+    post:
+      operationId: meCCLink
+      summary: Open the ticket that a converted copy link named.
+      description: |
+        A person who was copied on a ticket before they had an account, and who has since
+        proved the copied address (signup, a password reset, or a single sign-on provider), holds
+        an old copy link. The link was revoked when its copy converted to the account. This
+        route trades the revoked link for the ticket it opened, so the old link keeps leading
+        to the ticket after sign-in.
+
+        The answer is the ticket_id only when the link is revoked and not expired, its copy row
+        names the caller, and that row is still the caller's copy on the ticket. Every other
+        case is the one generic 404 not_found with the same bytes, so the answer does not say
+        whether the link was ever real. A staff or administrator account gets the same 404.
+        The link is not a guest link: a guest link is never accepted here. Copy recipients off
+        are answered 403 forbidden with the words "copy recipients are turned off on this help
+        desk", as the copy routes answer. A copy link that the position of the guest setting does
+        not reach is the generic 404.
+
+        Session only: refused to API keys and OAuth clients with 403 session_required. Behind
+        the second factor (RequireMFA): a restricted session is answered 403 mfa_cleanup_required
+        before the token is read, and is not on the cleanup screen's allow-list. The per-account
+        write limit applies.
+      tags: ['Account']
+      x-ghd-handler: handleMeCCLink
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  description: The copy link as it was sent. An empty token is the generic 404.
+      responses:
+        '200':
+          description: The ticket the link opened, as ticket_id.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket_id]
+                properties:
+                  ticket_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/me/sessions/end-unverified:
     post:
       operationId: endUnverifiedSessions
@@ -5456,6 +5659,19 @@ paths:
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: true
       parameters:
+        - name: relation
+          in: query
+          required: false
+          description: |
+            Requesters only. mine (also the default when absent) is the tickets they reported; cc is the
+            tickets they are a copy on; all is both. Staff and administrators get 400 bad_request
+            ("relation applies to requesters only") for any value. A value other than these is 400
+            bad_request ("invalid relation"). With copy recipients off every valid value answers the
+            caller's own tickets. A machine credential may send only mine: cc or all is 403
+            session_required.
+          schema:
+            type: string
+            enum: [mine, cc, all]
         - name: q
           in: query
           required: false
@@ -5937,6 +6153,14 @@ paths:
                 guest_phone:
                   type: string
                   description: With reporter_email and no account behind it, the guest's phone. Optional.
+                cc:
+                  type: array
+                  items:
+                    type: string
+                  description: Copy recipients for the new ticket, each an address. Needs copy recipients on (403 forbidden when they are off). Each address follows the rules of adding a copy (the requester's own address is 409 cc_is_requester, a refused address is 422). A machine credential is refused (403 session_required), because a copy is a session act. Nothing is created when any address is refused.
+                cc_can_reply:
+                  type: boolean
+                  description: Staff and administrators only, the "Can reply" box for every copy on the new ticket. Sent by anyone else, it is 400 bad_request ("cc_can_reply is set by staff only") and nothing is written. A machine credential is refused (403 session_required).
       responses:
         '201':
           description: The ticket as created and routed, as the caller may read it (a requester's has no assignee keys), with `warnings` when anything the caller sent was not applied.
@@ -5970,7 +6194,7 @@ paths:
             reporter_email is not a plain address (reporter_email: ...), or
             reporter_email has no account and guest submission is off, or
             guest_name is missing or blank with reporter_email. source_channel
-            is sent when it may not be (see that field). 429
+            is sent when it may not be (see that field). `cc_can_reply` sent by anyone but staff and administrators, and a copy address that is malformed (named as `cc[n]` in the error's field), are also 400. 429
             rate_limited when the caller's 40 an hour for reporter_email are used.
           content:
             application/json:
@@ -5985,7 +6209,26 @@ paths:
             that arrives with no user behind it. An OAuth client always has one,
             its service user, so it is not refused this way. Or `forbidden`:
             reporter_user_id or reporter_email was sent by a caller who is not
-            staff or an administrator.
+            staff or an administrator. Also `forbidden` when cc is sent while copy recipients are off, and `session_required` when a machine credential sends cc or cc_can_reply (a copy is a session act).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: |
+            `cc_is_requester` when a copy address is the requester's own (the copy is named as `cc[n]`), and
+            `cc_limit` when the ticket already has the most copies it can have (a create whose copies would
+            pass the cap is refused whole).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: |
+            `cc_address_unavailable` (the neutral answer, the same for a service account, an address that
+            opted out of this ticket, or a refusal the help desk makes; it does not say which) and
+            `cc_needs_account` when copies to addresses without an account are off and no live account
+            holds the address. Nothing is created.
           content:
             application/json:
               schema:
@@ -5995,7 +6238,18 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
-          $ref: '#/components/responses/TooManyRequests'
+          description: |
+            `rate_limited`, as for every write (see TooManyRequests), and also when a copy budget is spent
+            (the caller's hourly copy adds, or a guest's copy budgets, when cc is sent). Retry-After says when
+            to try again. A used-up per-address new-copy day is not this answer; it is the neutral 422. Nothing
+            is created.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/tickets/fields:
     get:
       operationId: resolveFieldsForCTI
@@ -6431,6 +6685,158 @@ paths:
       security:
         - sessionCookie: []
       x-ghd-roles: [admin, staff]
+      x-ghd-mfa: true
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TicketNotFound'
+  /api/v1/tickets/{id}/ccs:
+    parameters:
+      - $ref: '#/components/parameters/TicketRef'
+    get:
+      operationId: listTicketCCs
+      summary: List the copy recipients of a ticket, in the caller's shape.
+      description: |
+        Copy recipients receive a ticket's public replies by mail. The answer
+        depends on who asks.
+
+        - Staff and administrators (a session, or a key with tickets:read) get every
+          row with its effective access (read, reply or reply_notes), can_reply and
+          staff_grant. A row with an account also carries user_id, and a session also
+          carries the account (display_name, role and state). A machine credential
+          gets no account.
+        - A requester gets each row's address, who added it, and whether they may
+          remove it (removable). Staff rows are not shown with their tier.
+        - A copy gets its own row only, with self true and its own access. It is
+          never shown another copy's address, and the total counts only its own row.
+
+        While copy recipients are off, a requester or a copy is answered 403
+        forbidden with the words "copy recipients are turned off on this help
+        desk"; staff are not refused. A ticket the caller may not see is 404
+        not_found, as for every ticket route.
+      tags: ['Tickets']
+      x-ghd-handler: handleListCCs
+      security:
+        - sessionCookie: []
+        - apiKey: ['tickets:read']
+        - oauthClient: ['tickets:read']
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      responses:
+        '200':
+          description: The copy list, as the caller may see it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CCList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TicketNotFound'
+    post:
+      operationId: addTicketCCs
+      summary: Add addresses as copy recipients of a ticket.
+      description: |
+        A signed-in session only: an API key or OAuth client is refused 403
+        session_required. The requester (on their own ticket), and staff in scope and
+        administrators, may add. A copy never adds: 403 forbidden.
+
+        The whole request is checked before anything is written; the first address
+        that is refused names its field (emails[n]) in a 422 or 400. An address
+        that already has a row changes nothing for a requester; for staff, a
+        re-add upgrades the row in place and is audited, and never downgrades it.
+
+        can_reply is staff's "Can reply" box. It applies to an address with no
+        account, and is ignored for an address that has one. A requester who sends
+        it (any value) is answered 400 bad_request, "can_reply is set by staff only".
+
+        While copy recipients are off, every caller is answered 403 forbidden with
+        the words "copy recipients are turned off on this help desk".
+
+        Errors: 400 bad_request for a malformed or .invalid address; 409
+        cc_is_requester for the requester's own address; 422 cc_address_unavailable
+        (the neutral answer for an address the requester side may not copy; it does
+        not say why, and does not refund the attempt); 422 cc_needs_account (staff,
+        with the guest position off, for an address that has no account); 409
+        cc_limit when the ticket has the most copies it can have; 409 ticket_closed;
+        429 rate_limited, with Retry-After, when a budget ran out.
+      tags: ['Tickets']
+      x-ghd-handler: handleAddCCs
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [emails]
+              additionalProperties: false
+              properties:
+                emails:
+                  type: array
+                  minItems: 1
+                  items: {type: string}
+                can_reply:
+                  type: boolean
+                  description: Staff only. Defaults to false. Applies to an address with no account.
+      responses:
+        '200':
+          description: The copy list after the add, in the caller's shape.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CCList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TicketNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/CCAddressRefused'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/v1/tickets/{id}/ccs/{ccId}:
+    parameters:
+      - $ref: '#/components/parameters/TicketRef'
+      - name: ccId
+        in: path
+        required: true
+        description: The copy row's id.
+        schema: {type: string, format: uuid}
+    delete:
+      operationId: removeTicketCC
+      summary: Remove a copy recipient from a ticket.
+      description: |
+        A signed-in session only (403 session_required for a key or an OAuth client).
+        A requester removes the rows it added; a copy removes itself (Remove me),
+        which also stops the help desk adding that address back on the requester
+        side; staff in scope and administrators remove any row. Another row is
+        403 forbidden for a requester or a copy. A row that is not on this ticket
+        is 404 not_found.
+      tags: ['Tickets']
+      x-ghd-handler: handleRemoveCC
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: true
       responses:
         '204':
@@ -7397,6 +7803,19 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/TicketNotFound'
+        '429':
+          description: |
+            A signed-in copy recipient only: the copy row has made its 20 replies this hour, whether by its
+            link or signed in (one budget, shared). `rate_limited`, with Retry-After. Nothing is written. A
+            reply refused for its body (400) or by a read-only copy (403) is not counted against it; staff and
+            the requester are never charged it.
+          headers:
+            Retry-After:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
           description: |
             `ticket_closed`: a reporting user is replying to a Closed ticket.
@@ -8201,6 +8620,9 @@ paths:
         - guest_attachments_enabled must be a JSON boolean (null is refused). It
           is off unless set, upgrades included, and only takes effect while
           guest_submission_enabled is on.
+        - ticket_cc_attachments_enabled must be a JSON boolean (null is refused).
+          It is off unless set. It governs only a copy recipient's own link, not
+          guest_attachments_enabled.
         - users_show_items, guests_show_types and guests_show_items (#711) must be
           JSON booleans (null is refused). All are off unless set, upgrades included
           (no migration: an absent row reads off). The guest
@@ -8783,8 +9205,14 @@ paths:
         and the per-file limit, attachment_max_mb (25 MB by default). A stored file raises ticket.attachment_added
         with no actor and no email. Three things are specific to guests.
         Attaching is off unless an administrator has turned on
-        guest_attachments_enabled (#445): then the route answers the generic
-        404, byte-identical to a bad link. A guest's per-file limit is
+        guest_attachments_enabled (#445) for the guest's own link: then the route
+        answers the generic 404, byte-identical to a bad link. A copy
+        recipient's own link is governed by ticket_cc_attachments_enabled (S8)
+        instead, and not by guest_attachments_enabled: with that switch off (the
+        default) a copy's upload is the same generic 404, before any budget is
+        spent or any byte is read, and with it on the copy may upload wherever
+        its position admits its link (copy recipients on, and on a guest's ticket
+        guest submission too). A guest's per-file limit is
         guest_attachment_max_mb (default 5), never above the per-file limit, attachment_max_mb (25 MB by default). Two more
         limits follow the token and lifecycle checks: a ticket holds at most
         guest_attachment_max_per_ticket guest-uploaded files (409
@@ -8792,8 +9220,9 @@ paths:
         guest_attachment_uploads_per_hour times an hour (429 rate_limited, with
         Retry-After set to the time left in that ticket's own hour; the count
         is kept in the database and shared by replicas).
-        Submission being switched off suspends guest links and answers 404 until
-        the setting is enabled again. A Closed ticket answers 404 not_found, the same as a bad link, where
+        For the guest's own link, submission being switched off answers 404 until
+        the setting is enabled again; a copy's upload is governed by copy recipients and
+        ticket_cc_attachments_enabled. A Closed ticket answers 404 not_found, the same as a bad link, where
         uploadAttachment answers 409. As there, a Resolved ticket past its reopen
         window answers 409 reopen_window_closed.
         The response is the attachment as the guest may read it: the eleven keys a
@@ -8941,8 +9370,14 @@ paths:
       operationId: uploadAttachment
       summary: Upload a file to a ticket.
       description: |
-        Multipart upload of one file in the field file, up to the per-file limit, attachment_max_mb (25 MB by default). The checks run
-        in this order.
+        Multipart upload of one file in the field file, up to the per-file limit, attachment_max_mb (25 MB by default).
+        A copy recipient signed in to the ticket uploads only while
+        ticket_cc_attachments_enabled is on (S8). With it off a copy's upload is
+        the generic 404 not_found, the answer its own link gets, and it is refused
+        before the lifecycle is read, so a Closed ticket answers 404 too. The
+        requester and staff are not copies and are not governed by the switch.
+        The checks run in this order (the copy check follows the access check and
+        comes before step 1).
         1. The body is capped at the per-file limit plus 1 MB for the multipart framing, and a
            file part that declares more than the per-file limit is refused (413 too_large). A body
            that is not multipart, or has no file field, is 400 bad_request.
@@ -14946,15 +15381,16 @@ components:
         sort_order: {type: integer}
         created_at: {type: string, format: date-time}
     AccountGuestReply:
-      description: A reply as a guest sees it. Internal notes are never included and the author is not named. from_you is true for replies the guest wrote.
+      description: A reply as a guest, or a copy recipient on a link, sees it. Internal notes are never included and the author is not named. from_you is true only for the viewer's own words; side says who wrote it from the viewer's seat.
       type: object
-      required: [id, body, body_format, created_at, from_you]
+      required: [id, body, body_format, created_at, from_you, side]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         body: {type: string}
         body_format: {$ref: '#/components/schemas/TextFormat'}
         created_at: {type: string, format: date-time}
         from_you: {type: boolean}
+        side: {type: string, enum: [you, requester, copy, support]}
     Passkey:
       description: A registered passkey as GET /me/passkeys returns it. The authenticator's credential id, public key, sign count and model identifier are never returned.
       type: object
@@ -15513,7 +15949,16 @@ components:
           $ref: '#/components/schemas/TextFormat'
         internal:
           type: boolean
-          description: An internal note. Only staff and administrators are sent these, and only they are sent this key.
+          description: An internal note. Staff and administrators are sent this key on every reply. A copy recipient at reply_notes is sent it too (true only for an internal note), so it can tell a note from a public reply. A requester, and a copy at reply, are not sent it.
+        copy_recipient:
+          description: Null for a reply no copy wrote. For a requester (an account or a guest link) it is {self}, true only when the viewer is the copy that wrote the reply; no address is given. Staff are given {email} (the copy's address, kept after the copy row is removed).
+          type: [object, 'null']
+          properties:
+            email:
+              type: string
+              description: Staff and administrators only.
+            self:
+              type: boolean
         notify_customer:
           type: boolean
           description: Staff and administrators only. Whether the reporter was emailed about this reply. Always false for an internal note.
@@ -15576,6 +16021,38 @@ components:
         created_at:
           type: string
           format: date-time
+    CCList:
+      description: The copy recipients of a ticket, in the shape of the caller who asked. Each row carries the keys of that shape and no others.
+      type: object
+      required: [ccs, total]
+      properties:
+        ccs:
+          type: array
+          items:
+            type: object
+            description: |
+              Requester: id, email, added_by, removable. Staff: id, email, added_by,
+              added_by_user_id, created_at, can_reply, staff_grant, access, and for a
+              linked row user_id and (session only) account. Copy: id, email, self, access.
+            properties:
+              id: {type: string, format: uuid}
+              email: {type: string}
+              added_by: {type: string, enum: [requester, staff]}
+              removable: {type: boolean}
+              self: {type: boolean}
+              access: {type: string, enum: [read, reply, reply_notes]}
+              can_reply: {type: boolean}
+              staff_grant: {type: boolean}
+              added_by_user_id: {type: [string, "null"], format: uuid}
+              created_at: {type: string, format: date-time}
+              user_id: {type: string, format: uuid}
+              account:
+                type: object
+                properties:
+                  display_name: {type: string}
+                  role: {type: string}
+                  state: {type: string, enum: [active, disabled, deleted]}
+        total: {type: integer}
     TicketFollower:
       description: Someone following a ticket.
       type: object
@@ -16127,6 +16604,61 @@ components:
           description: |
             Uploads one guest link may make per hour (#445), keyed by ticket.
             Default 3.
+        guest_cc_enabled:
+          type: boolean
+          description: |
+            Whether guests may be copy recipients while guest submission is off
+            (1.3.0): email-only CCs and their links, the copy-recipients-only
+            position. Off when absent, so an upgrade changes nothing. Setup
+            writes it on when email is configured. Turning it on while email is
+            not configured is refused 400 email_required. A JSON boolean only.
+            Turning it off deletes no rows and revokes no links: links are
+            checked at use, and mail at send.
+        ticket_cc_enabled:
+          type: boolean
+          description: |
+            The master switch for copy recipients of every kind (1.3.0). Off
+            when absent. Setup writes it on when email is configured. Turning
+            it on while email is not configured is refused 400 email_required.
+            A JSON boolean only.
+        ticket_cc_attachments_enabled:
+          type: boolean
+          description: |
+            Whether a copy recipient may upload files, through the copy's own
+            link or signed in to the ticket (S8). Off when absent, on a fresh
+            install too: setup does not write it. Independent of
+            guest_attachments_enabled, which governs only the guest's own link
+            and guest submissions. The requester and staff are not copies and are
+            not governed by it. Session-only. A JSON boolean only (null and
+            strings are refused 400 bad_request).
+        ticket_cc_max_per_ticket:
+          type: integer
+          minimum: 1
+          maximum: 25
+          description: |
+            The most copy recipients one ticket may have (1.3.0). Default 10.
+            Out of range is refused 400 bad_request, not clamped.
+        ticket_cc_adds_per_hour:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: |
+            How many copy recipients one person may add in an hour (1.3.0).
+            Default 10.
+        ticket_cc_new_per_address_per_day:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: |
+            How many times a requester may copy one new address across the help
+            desk in a day (1.3.0). Default 3. Staff are not under this limit.
+        ticket_cc_guest_adds_per_day:
+          type: integer
+          minimum: 4
+          maximum: 1000
+          description: |
+            How many copy recipients the whole guest side may add in a day
+            (1.3.0). Default 100. One client address may add a quarter of it.
         guest_attachment_max_mb:
           type: integer
           minimum: 1
@@ -17152,6 +17684,24 @@ components:
         html: {type: string, description: 'The HTML part rendered with sample data, header and footer included, when the draft has one. Show it only in a sandboxed frame.'}
         preview_error: {type: string}
   responses:
+    Conflict:
+      description: |
+        The ticket's state or the copy list refuses the change (`ticket_closed`,
+        `cc_is_requester` for a requester's own address, `cc_limit` when the ticket has the most
+        copies it can have).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    CCAddressRefused:
+      description: |
+        A copy address is refused. `cc_address_unavailable` is the neutral answer for an address
+        the requester side may not copy, whatever the reason, so it does not say who else copies
+        it; `cc_needs_account` is staff's answer when copies to addresses with no account are
+        off. The error carries `field` (`emails[n]`, or `cc[n]` on a ticket create) for the
+        address that refused.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
     NoContent:
       description: Done; no body.
     Unauthorized:
