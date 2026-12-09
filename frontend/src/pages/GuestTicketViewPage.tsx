@@ -83,11 +83,14 @@ export function GuestTicketViewPage() {
     onSuccess: () => setRemoved(true),
   })
 
-  // Whether this instance lets guests attach (#445), and the per-file limit
-  // that applies. A failed or slow lookup leaves the control hidden: offering a
-  // button that can only fail is worse than not offering one.
+  // Whether this instance lets this link attach, and the per-file limit that
+  // applies. A copy's link (self is its row) follows ticket_cc_attachments_enabled
+  // (S8); the guest's own link follows guest_attachments_enabled (#445). A failed
+  // or slow lookup leaves the control hidden: offering a button that can only
+  // fail is worse than not offering one.
   const { data: site } = useQuery({ queryKey: ['site-config'], queryFn: getSiteConfig, retry: false })
-  const canAttach = site?.guest_attachments_enabled === true && typeof site.guest_attachment_max_bytes === 'number'
+  const uploadsOn = self ? site?.ticket_cc_attachments_enabled === true : site?.guest_attachments_enabled === true
+  const canAttach = uploadsOn && typeof site?.guest_attachment_max_bytes === 'number'
 
   // Two limits, and the page offers only what both allow at once: the ticket's
   // cap, less what this visit has attached, and the hour's uploads. Offering

@@ -2186,18 +2186,19 @@ paths:
                     description: |
                       The per-file limit that applies to a guest: the lower of
                       guest_attachment_max_mb and the per-file limit, attachment_max_mb (25 MB by default).
-                      Present only while guest_attachments_enabled is true. Public,
+                      Present only while guest_attachments_enabled or ticket_cc_attachments_enabled is true (S8). Public,
                       like the flag; disclosing the limit was accepted.
                   guest_attachment_uploads_per_hour:
                     type: integer
                     description: |
                       Uploads one guest link may make per hour (#445). Present
-                      only while guest_attachments_enabled is true.
+                      only while guest_attachments_enabled or ticket_cc_attachments_enabled is true (S8).
                   guest_attachment_max_per_ticket:
                     type: integer
                     description: |
                       The most files guests may attach to one ticket (#445).
-                      Present only while guest_attachments_enabled is true.
+                      Present only while guest_attachments_enabled or
+                      ticket_cc_attachments_enabled is true (S8).
                   guest_cc_enabled:
                     type: boolean
                     description: |

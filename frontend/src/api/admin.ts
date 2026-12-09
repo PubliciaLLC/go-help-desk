@@ -48,6 +48,10 @@ export interface SiteConfig {
   // The guest position's copy switch (S6): with guest submission off, it is what
   // lets a requester copy (Copy recipients only). Off is both switches off.
   guest_cc_enabled?: boolean
+  // Whether a copy recipient's own link may upload files (S8). Absent reads as
+  // off. The per-file size and the per-ticket and per-hour limits come with it
+  // while either upload switch is on.
+  ticket_cc_attachments_enabled?: boolean
 }
 
 export async function getSiteConfig(): Promise<SiteConfig> {
