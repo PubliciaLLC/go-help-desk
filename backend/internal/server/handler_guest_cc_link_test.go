@@ -216,6 +216,7 @@ func TestGuestPosition_EverySiteByPrincipal(t *testing.T) {
 			setTicketCC(t, h, true)
 			setGuestPosition(t, h, p.pos)
 			setGuestUploads(t, h, true)
+			setTicketCCUploads(t, h, true)
 
 			for route, byPrincipal := range want {
 				for principal, a := range byPrincipal {
