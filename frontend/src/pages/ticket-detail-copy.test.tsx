@@ -197,7 +197,10 @@ describe('the upload control on the ticket page', () => {
     serve({ access: 'reply', uploadsOn: false })
     renderWithQuery(<TicketDetailPage />)
 
-    expect(await screen.findByRole('button', { name: 'Send reply' })).toBeTruthy()
+    // The copy list loads after the composer first renders; wait for the copy's
+    // banner so the answer is the copy's, not the pre-load one.
+    expect(await screen.findByText('You were copied on this ticket')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Send reply' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull()
   })
 

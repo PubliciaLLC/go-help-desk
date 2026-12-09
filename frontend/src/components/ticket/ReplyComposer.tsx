@@ -90,6 +90,9 @@ export interface ReplyComposerProps {
   isStaffOrAdmin: boolean
   // The copy recipients on the ticket, for the note a public reply carries (G7 r1 S3).
   copyCount?: number
+  // Whether this viewer may attach files. A copy may only while
+  // ticket_cc_attachments_enabled is on (the server answers 404 otherwise).
+  canAttach?: boolean
 }
 
 /**
@@ -104,7 +107,7 @@ export interface ReplyComposerProps {
  * than alongside it: attachments belong to the ticket, and uploading them for
  * a reply that then fails to save would leave orphans.
  */
-export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0 }: ReplyComposerProps) {
+export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAttach = true }: ReplyComposerProps) {
   const qc = useQueryClient()
   const { user } = useAuthStore()
 
@@ -261,20 +264,19 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0 }: Reply
           </p>
         )}
 
-        {/* The reply API has no role gate on uploads (any authenticated
-            non-guest may attach to a ticket they can see), and
-            NewTicketPage already offers the same control to every role at
-            creation time. Gating it here too, behind isStaffOrAdmin, left
-            reporters with no UI path to attach a follow-up file even though
-            the request would succeed. See #175. */}
-        <AttachmentUpload
-          files={files}
-          onChange={setFiles}
-          uploadStates={uploadStates}
-          disabled={busy}
-          maxFiles={5}
-          maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
-        />
+        {/* No role gate on uploads for the reporter and staff (#175). A copy
+            uploads only while ticket_cc_attachments_enabled is on, and the
+            page passes canAttach to say so (SF-A). */}
+        {canAttach && (
+          <AttachmentUpload
+            files={files}
+            onChange={setFiles}
+            uploadStates={uploadStates}
+            disabled={busy}
+            maxFiles={5}
+            maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
+          />
+        )}
 
         {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
 
