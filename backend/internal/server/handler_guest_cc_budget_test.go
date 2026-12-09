@@ -1,0 +1,119 @@
+package server_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
+)
+
+// The copy budgets (S1, R1): each is keyed by one copy row, and each has its own
+// one-hour window. A test that uses one copy and one other copy, and never moves
+// the clock, cannot tell a key on the row from a key on the ticket, or an hour
+// from a minute; these do.
+
+// ccWindow is how long the stored window of one exact rate key lasts.
+func ccWindow(t *testing.T, h *harness, key string) time.Duration {
+	t.Helper()
+	var secs float64
+	require.NoError(t, h.tx.QueryRow(
+		`SELECT EXTRACT(EPOCH FROM window_end - window_start) FROM rate_limit_counters WHERE key = $1`, key).Scan(&secs))
+	return time.Duration(secs * float64(time.Second))
+}
+
+// sendCopyMail runs the send-time step for one outbox row of a copy's mail, as
+// the worker does on its first attempt, and reports whether the mail is sent.
+func sendCopyMail(t *testing.T, h *harness, ev notification.Event) bool {
+	t.Helper()
+	_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(context.Background(), uuid.New(), 1), ev)
+	require.NoError(t, err)
+	return ok
+}
+
+func TestCopyBudget_EachReplyingCopyHasItsOwnReplyBudget(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	_, copyA := ccLinkOn(t, h, tk.ID, "a@test.local")
+	_, copyB := ccLinkOn(t, h, tk.ID, "b@test.local")
+
+	for i := range 20 {
+		r := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyA, guestReplyBody(fmt.Sprintf("a %d", i))))
+		require.Equal(t, http.StatusCreated, r.status, "copy A reply %d: %s", i, string(r.raw))
+	}
+	r := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyA, guestReplyBody("a 20")))
+	require.Equal(t, http.StatusTooManyRequests, r.status, "copy A is over its own 20 an hour")
+
+	for i := range 20 {
+		r := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyB, guestReplyBody(fmt.Sprintf("b %d", i))))
+		require.Equal(t, http.StatusCreated, r.status, "copy B reply %d after A spent its 20: %s", i, string(r.raw))
+	}
+}
+
+func TestCopyBudget_EachReceivingCopyIsMailedTenTimes(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	b, _ := ccLinkOn(t, h, tk.ID, "b@test.local")
+	c, _ := ccLinkOn(t, h, tk.ID, "c@test.local")
+
+	mailed := map[uuid.UUID]int{}
+	for range 15 {
+		for _, id := range []uuid.UUID{b, c} {
+			if sendCopyMail(t, h, notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
+				CCMail: []uuid.UUID{id}, TrackingNumber: string(tk.TrackingNumber)}) {
+				mailed[id]++
+			}
+		}
+	}
+	require.Equal(t, 10, mailed[b], "copy B is mailed 10 times an hour")
+	require.Equal(t, 10, mailed[c], "copy C is mailed 10 times an hour, not 10 between them")
+}
+
+func TestCopyBudget_TheStoredWindowsAreAnHour(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	b, _ := ccLinkOn(t, h, tk.ID, "b@test.local")
+	copyA, cc := ccLinkOn(t, h, tk.ID, "a@test.local")
+
+	res := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", cc, guestReplyBody("hello")))
+	require.Equal(t, http.StatusCreated, res.status, string(res.raw))
+	require.True(t, sendCopyMail(t, h, notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
+		CCMail: []uuid.UUID{b}, TrackingNumber: string(tk.TrackingNumber)}))
+
+	require.Equal(t, time.Hour, ccWindow(t, h, "cc-reply:"+copyA.String()), "the reply budget's window")
+	require.Equal(t, time.Hour, ccWindow(t, h, "cc-mail:"+b.String()), "the mail budget's window")
+}
+
+func TestCopyBudget_ARetryOfACharged_RowIsNotChargedAgain(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	b, _ := ccLinkOn(t, h, tk.ID, "b@test.local")
+
+	row := uuid.New()
+	ev := notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
+		CCMail: []uuid.UUID{b}, TrackingNumber: string(tk.TrackingNumber)}
+	for attempt := 1; attempt <= 3; attempt++ {
+		_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(context.Background(), row, attempt), ev)
+		require.NoError(t, err)
+		require.True(t, ok, "attempt %d of the same row is still mailed", attempt)
+	}
+	requireOneRow(t, h, "cc-mail:"+b.String(), 1)
+}
