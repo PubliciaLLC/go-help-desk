@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
@@ -51,6 +51,20 @@ const (
 	// groups, whoever personally holds them (#676).
 	QueueMyGroups
 )
+
+// Relation is the `relation` parameter: which of a requester's tickets a
+// listing takes (the picker, design 2.8). mine is the tickets they reported; cc
+// is the tickets they are linked to as a copy recipient; all is both. The zero
+// value is mine.
+type Relation string
+
+const (
+	RelationMine Relation = "mine"
+	RelationCC   Relation = "cc"
+	RelationAll  Relation = "all"
+)
+
+func (r Relation) valid() bool { return r == RelationMine || r == RelationCC || r == RelationAll }
 
 // HeldBy says who personally holds a ticket, relative to the caller: the
 // `held_by` filter (#676). It tests only the assignee user, so it needs no
@@ -200,6 +214,14 @@ type Filter struct {
 	SLA             SLAState        // `sla`; "" is not filtered
 	HeldBy          HeldBy          // `held_by`; "" is not filtered
 
+	// Relation is `relation`: requesters only, and a machine credential may send
+	// only mine. "" is not filtered, which for a requester is mine. Staff get a
+	// 400 for any value (AllowedForViewer).
+	Relation Relation
+	// CopiesOn is the ticket_cc_enabled switch as the viewer was built. server:
+	// with it off, relation answers the caller's own tickets whatever it says.
+	CopiesOn bool
+
 	// AwaitingReply is `awaiting_reply=true` (#675): the ticket is not
 	// Resolved or Closed and the newest public message is the requester's
 	// side, so it waits for the help desk. Staff and administrators only: the
@@ -273,11 +295,18 @@ func (f Filter) ResolvedSort() (SortKey, SortOrder) {
 	return f.Sort, f.Order // not reachable for a filter that came from ParseListFilter
 }
 
-// IncludeInternalFor says whether a role's reply search may match internal
-// notes. Only staff and administrators may; anyone else, including a role this
-// does not recognise, searches public replies only. Fails closed.
-func IncludeInternalFor(role user.Role) bool {
-	return role == user.RoleStaff || role == user.RoleAdmin
+// IncludeInternalFor says whether a reply search may match internal notes, for
+// the persona and tier the viewer reaches the ticket as. Staff and administrators
+// may, and a copy at reply_notes may (read-only, P3); anybody else, including a
+// copy at a lower tier, searches public replies only. Fails closed.
+func IncludeInternalFor(a Access) bool {
+	switch a.Persona {
+	case capability.Staff, capability.Admin:
+		return true
+	case capability.CC:
+		return a.CCAccess == CCReplyNotes
+	}
+	return false
 }
 
 // FilterErrorKind says which answer a refused request gets.
@@ -290,6 +319,9 @@ const (
 	FilterForbidden
 	// FilterMissingScope: 403 insufficient_scope.
 	FilterMissingScope
+	// FilterSessionRequired: 403 session_required. A machine credential asked
+	// for something only a signed-in session may do.
+	FilterSessionRequired
 )
 
 // FilterError is a refused listing request. Its text is the wording the API
@@ -398,6 +430,13 @@ func ParseListFilter(q url.Values) (Filter, error) {
 			return Filter{}, invalid("invalid sla")
 		}
 		f.SLA = s
+	}
+
+	if r := Relation(q.Get("relation")); r != "" {
+		if !r.valid() {
+			return Filter{}, invalid("invalid relation")
+		}
+		f.Relation = r
 	}
 
 	if h := HeldBy(q.Get("held_by")); h != "" {
@@ -536,6 +575,19 @@ var requesterRules = []struct {
 	{"AwaitingReply", "awaiting_reply", "reply_author_role", false, func(f Filter) bool { return f.AwaitingReply }},
 }
 
+// TakesReported says whether a listing takes the tickets the caller reported.
+// With copies on, relation=cc takes only the copied ones; everything else
+// (absent, mine, all, or copies off) takes the reported ones.
+func (f Filter) TakesReported() bool {
+	return !f.CopiesOn || f.Relation != RelationCC
+}
+
+// TakesCopied says whether a listing takes the tickets the caller is linked to
+// as a copy recipient: only with copies on, and only for cc and all.
+func (f Filter) TakesCopied() bool {
+	return f.CopiesOn && (f.Relation == RelationCC || f.Relation == RelationAll)
+}
+
 // AllowedForViewer checks the filter against who is asking. It is the one check
 // REST's GET /tickets, MCP's list_tickets and the dashboard make, so the three
 // refuse the same filters in the same words.
@@ -565,10 +617,16 @@ func (f Filter) AllowedForViewer(v viewer.Viewer) error {
 		return invalid("invalid order")
 	}
 	if v.IsStaff() {
+		if f.Relation != "" {
+			return invalid("relation applies to requesters only")
+		}
 		if f.Requester != "" && !canSearchRequesters(v) {
 			return &FilterError{Kind: FilterMissingScope, Msg: "this credential does not carry the requester_search:read scope"}
 		}
 		return nil
+	}
+	if v.Machine && (f.Relation == RelationCC || f.Relation == RelationAll) {
+		return &FilterError{Kind: FilterSessionRequired, Msg: "relation=" + string(f.Relation) + " needs a signed-in session"}
 	}
 	for _, r := range requesterRules {
 		if r.set(f) && !r.requesterOK {

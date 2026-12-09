@@ -185,7 +185,7 @@ func TestClosedIsTerminal_AnAttachmentRacingTheCloseIsRefused(t *testing.T) {
 			closeBetweenCheckAndWrite(h, seeded.ID)
 
 			err := h.svc.CreateAttachment(context.Background(),
-				ticket.Attachment{ID: uuid.New(), TicketID: seeded.ID, Filename: "a.txt"}, actor)
+				ticket.Attachment{ID: uuid.New(), TicketID: seeded.ID, Filename: "a.txt"}, actor, 7)
 
 			require.ErrorIs(t, err, ticket.ErrClosed)
 			require.Zero(t, h.store.attachmentCreates, "no row for a closed ticket")
@@ -203,7 +203,7 @@ func TestClosedIsTerminal_StaffReplyAndAttachmentOnAClosedTicketStand(t *testing
 	_, err := h.svc.AddReply(context.Background(), seeded.ID, "for the record", ticket.TextFormatPlain, true, false, "", staff, 7, h.newStatus.ID)
 	require.NoError(t, err)
 	require.NoError(t, h.svc.CreateAttachment(context.Background(),
-		ticket.Attachment{ID: uuid.New(), TicketID: seeded.ID, Filename: "fix.txt"}, staff))
+		ticket.Attachment{ID: uuid.New(), TicketID: seeded.ID, Filename: "fix.txt"}, staff, 7))
 	require.Equal(t, 1, h.store.attachmentCreates)
 }
 
@@ -217,7 +217,7 @@ func TestRequesterWrites_OnAnOpenTicketStillLand(t *testing.T) {
 	_, err := h.svc.AddReply(context.Background(), seeded.ID, "hello", ticket.TextFormatPlain, false, false, "", a, 7, h.newStatus.ID)
 	require.NoError(t, err)
 	require.NoError(t, h.svc.CreateAttachment(context.Background(),
-		ticket.Attachment{ID: uuid.New(), TicketID: seeded.ID, Filename: "a.txt"}, a))
+		ticket.Attachment{ID: uuid.New(), TicketID: seeded.ID, Filename: "a.txt"}, a, 7))
 	require.Equal(t, 1, h.store.attachmentCreates)
 }
 

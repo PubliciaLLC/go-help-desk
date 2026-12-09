@@ -11,6 +11,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/registration"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
 // GET /api/v1/auth/signup/status — public; tells the frontend whether to show signup.
@@ -237,6 +238,8 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
+	// The mint has committed; the address is the one the link proved.
+	s.convertCopies(r.Context(), u.ID, u.Email, ticket.ConvertedBySignup)
 
 	JSON(w, http.StatusOK, map[string]any{
 		"user":                      u,

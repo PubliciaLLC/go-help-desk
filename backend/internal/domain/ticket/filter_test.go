@@ -312,6 +312,7 @@ var serverSetFields = []string{
 	"StatusID", "Priority", // deprecated singulars, still read by MCP and the store
 	"Sort", "Order", // covered by the sort tests
 	"ReopenedAfter", // the dashboard's "recently reopened" window; never a parameter
+	"CopiesOn",      // the ticket_cc_enabled switch, set from the viewer
 }
 
 func TestFilter_EveryFieldIsClassified(t *testing.T) {
@@ -323,7 +324,9 @@ func TestFilter_EveryFieldIsClassified(t *testing.T) {
 	for i := range rt.NumField() {
 		name := rt.Field(i).Name
 		_, inRaw := filterRaw[name]
-		require.True(t, slices.Contains(serverSetFields, name) || (inRaw && (rules[name] || name == "Query" || name == "SearchReplies")),
+		// Relation picks among the requester's own rows and is refused to staff
+		// and to machines by its own tests (relation_test.go), not by a rule here.
+		require.True(t, slices.Contains(serverSetFields, name) || name == "Relation" || (inRaw && (rules[name] || name == "Query" || name == "SearchReplies")),
 			"Filter.%s is not classified: add it to filterRaw and requesterRules, or to serverSetFields", name)
 	}
 	for _, r := range requesterRules {
@@ -453,14 +456,6 @@ func TestAllowedForViewer_Sort(t *testing.T) {
 // The default sort of a text search is relevance, which uses no column.
 func TestAllowedForViewer_DefaultSortIsOpenToRequesters(t *testing.T) {
 	require.NoError(t, mustParse(t, "q=printer").AllowedForViewer(viewerFor(user.RoleUser, false)))
-}
-
-func TestIncludeInternalFor(t *testing.T) {
-	require.True(t, IncludeInternalFor(user.RoleStaff))
-	require.True(t, IncludeInternalFor(user.RoleAdmin))
-	require.False(t, IncludeInternalFor(user.RoleUser))
-	require.False(t, IncludeInternalFor(user.Role("auditor")))
-	require.False(t, IncludeInternalFor(user.Role("")))
 }
 
 // The deprecated singular fields are still honoured until they are removed, so

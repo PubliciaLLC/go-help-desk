@@ -459,3 +459,32 @@ func TestOneDelivery_AnAssignmentAPersonMadeNamesThem(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(bodies()[0]), &got))
 	require.Equal(t, fixtureActorID.String(), got["ActorID"])
 }
+
+// The copy kind is internal (#696): a change that also added a copy reaches a
+// wildcard hook under its other kind, and neither the header nor the body names
+// ticket.cc_added. A change whose only kind is the copy kind is not delivered.
+func TestWebhook_NeverCarriesCCAdded(t *testing.T) {
+	rc := newReceiver(t, 200)
+	bodies := bodiesOf(rc)
+	rig := newQueueRig(t, rc.srv.Client(), hookOn(rc.srv.URL, "*"))
+
+	change := fixtureStatusChangedEvent()
+	change.Type = notification.EventTicketReplied
+	change.Kinds = []notification.EventType{notification.EventTicketReplied, notification.EventTicketCCAdded}
+	change.CCAdded = []uuid.UUID{uuid.New()}
+	require.NoError(t, rig.front.Dispatch(context.Background(), change))
+	rig.drain(t)
+
+	require.Equal(t, 1, rc.count())
+	require.Equal(t, "ticket.replied", rc.header(0, "X-GHD-Event"))
+	require.NotContains(t, bodies()[0], "cc_added")
+	require.NotContains(t, bodies()[0], string(notification.EventTicketCCAdded))
+
+	only := fixtureStatusChangedEvent()
+	only.Type = notification.EventTicketCCAdded
+	only.Kinds = []notification.EventType{notification.EventTicketCCAdded}
+	only.CCAdded = []uuid.UUID{uuid.New()}
+	require.NoError(t, rig.front.Dispatch(context.Background(), only))
+	rig.drain(t)
+	require.Equal(t, 1, rc.count(), "nothing new was sent for a copy-only change")
+}

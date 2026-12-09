@@ -1,10 +1,14 @@
 package ticket
 
 import (
+	"context"
+	"fmt"
 	"slices"
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
@@ -104,4 +108,76 @@ func TicketVisibility(v viewer.Viewer) Visibility {
 		return VisibilityAll
 	}
 	return VisibilityReporter
+}
+
+// Access is one viewer's answer for one ticket: how far the viewer reaches it,
+// and as which persona the request reads it. It is the one place that decides
+// the persona (DESIGN "Party, not role"). Open is false when the ticket is out
+// of reach, which every door answers as not found.
+type Access struct {
+	Open    bool
+	Persona capability.Persona
+	Party   capability.Party
+	// CCRowID is the copy row the viewer reaches the ticket by. Set only for the
+	// CC persona.
+	CCRowID uuid.UUID
+	// CCAccess is the tier that row gives on this ticket, as the viewer's kind
+	// reads it (P3). Set only for the CC persona.
+	CCAccess CCTier
+}
+
+// Access decides how far v reaches t. The first rule that holds decides:
+//
+//  1. CanView (admin, staff in scope, the reporter): the viewer's own persona.
+//     Scope wins, so a staff member in scope keeps full staff rights even when
+//     they are also copied.
+//  2. A signed-in requester or staff member with a live copy row on t, while the
+//     copy switch is on: the CC persona.
+//  3. Otherwise out of reach.
+//
+// The copy row is read only after CanView has said no, so the reporter and
+// staff in scope pay nothing (M12).
+func (s *Service) Access(ctx context.Context, v viewer.Viewer, t Ticket) (Access, error) {
+	if CanView(t, v) {
+		return Access{Open: true, Persona: capability.PersonaOf(v, capability.PartyNone)}, nil
+	}
+	if !v.TicketCCEnabled || v.UserID == uuid.Nil {
+		return Access{}, nil
+	}
+	if v.Kind != viewer.Requester && v.Kind != viewer.Staff {
+		return Access{}, nil
+	}
+	link, ok, err := s.store.LinkedCCFor(ctx, t.ID, v.UserID)
+	if err != nil {
+		return Access{}, fmt.Errorf("reading the copy on the ticket: %w", err)
+	}
+	if !ok {
+		return Access{}, nil
+	}
+	return Access{Open: true, Persona: capability.CC, Party: capability.PartyCC, CCRowID: link.ID,
+		CCAccess: EffectiveCCAccess(link.Row, v.Kind)}, nil
+}
+
+// AsCopy is v shaped for a copy recipient (P1): a requester with the copy row
+// attached and no staff scope. Its identity, credential and door are unchanged,
+// so every requester rule applies to it at once and none is re-derived. For any
+// other persona it returns v as it was.
+func (a Access) AsCopy(v viewer.Viewer) viewer.Viewer {
+	if a.Persona != capability.CC {
+		return v
+	}
+	v.Kind = viewer.Requester
+	v.Scope = viewer.Scope{}
+	v.CC = &viewer.CCParty{RowID: a.CCRowID, Access: a.CCAccess}
+	return v
+}
+
+// CopyViewer is AsCopy with the catalogue a copy recipient sees: the requester's
+// levels, not the staff member's. Only the CC persona is reshaped.
+func (s *Service) CopyViewer(ctx context.Context, v viewer.Viewer, a Access) viewer.Viewer {
+	shaped := a.AsCopy(v)
+	if a.Persona == capability.CC && s.copyLevels != nil {
+		shaped.Levels = s.copyLevels(ctx, catalogue.Requester)
+	}
+	return shaped
 }

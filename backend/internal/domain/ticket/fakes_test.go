@@ -13,6 +13,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // In-memory doubles for the four interfaces ticket.Service depends on.
@@ -96,6 +97,16 @@ type fakeStore struct {
 
 	// deletedUsers are accounts UserExists reports gone.
 	deletedUsers map[uuid.UUID]bool
+
+	// ccLinks are the copy rows LinkedCCFor finds, by ticket and account.
+	ccLinks     map[ccLinkKey]ticket.LinkedCC
+	ccLinkCalls int
+	errLinkedCC error
+
+	// ccs are the copy rows per ticket, in insertion order, and optOuts the
+	// addresses that removed themselves from a ticket, keyed by ticket.
+	ccs     map[uuid.UUID][]ticket.CCRecord
+	optOuts map[uuid.UUID]map[string]bool
 }
 
 func newFakeStore() *fakeStore {
@@ -103,10 +114,101 @@ func newFakeStore() *fakeStore {
 		tickets: make(map[uuid.UUID]ticket.Ticket),
 		replies: make(map[uuid.UUID][]ticket.Reply),
 		links:   make(map[uuid.UUID][]ticket.TicketLink),
+		ccLinks: make(map[ccLinkKey]ticket.LinkedCC),
+		ccs:     make(map[uuid.UUID][]ticket.CCRecord),
+		optOuts: make(map[uuid.UUID]map[string]bool),
 	}
 }
 
 func (f *fakeStore) seed(t ticket.Ticket) { f.tickets[t.ID] = t }
+
+// ccLinkKey names one account's copy row on one ticket.
+type ccLinkKey struct{ ticketID, userID uuid.UUID }
+
+// LinkedCCFor answers from ccLinks and counts the call, so a test can assert
+// that Access did not ask for a copy row it had no need of.
+func (f *fakeStore) LinkedCCFor(_ context.Context, ticketID, userID uuid.UUID) (ticket.LinkedCC, bool, error) {
+	f.ccLinkCalls++
+	if f.errLinkedCC != nil {
+		return ticket.LinkedCC{}, false, f.errLinkedCC
+	}
+	l, ok := f.ccLinks[ccLinkKey{ticketID, userID}]
+	return l, ok, nil
+}
+
+// ── copy recipients (ticket_ccs and ticket_cc_optouts) ────────────────────────
+
+// InsertCC adds a copy row unless the ticket already has one for the address or
+// for the account: the requester's add, which can never change a row.
+func (f *fakeStore) InsertCC(_ context.Context, c ticket.CCRecord) (bool, error) {
+	for _, r := range f.ccs[c.TicketID] {
+		if r.Email == c.Email || (c.UserID.Valid && r.UserID == c.UserID) {
+			return false, nil
+		}
+	}
+	f.ccs[c.TicketID] = append(f.ccs[c.TicketID], c)
+	return true, nil
+}
+
+// UpsertCC adds a copy row, or raises the flags of the row the address already
+// has. It never lowers a flag and never changes the row's account or added_by,
+// and it reports whether a flag went up.
+func (f *fakeStore) UpsertCC(_ context.Context, c ticket.CCRecord) (bool, error) {
+	rows := f.ccs[c.TicketID]
+	for i, r := range rows {
+		if r.Email != c.Email {
+			continue
+		}
+		changed := (c.CanReply && !r.CanReply) || (c.StaffGrant && !r.StaffGrant)
+		rows[i].CanReply = r.CanReply || c.CanReply
+		rows[i].StaffGrant = r.StaffGrant || c.StaffGrant
+		return changed, nil
+	}
+	for _, r := range rows {
+		if c.UserID.Valid && r.UserID == c.UserID {
+			return false, errors.New("ticket_ccs_ticket_user: an account is already on this ticket")
+		}
+	}
+	f.ccs[c.TicketID] = append(rows, c)
+	return true, nil
+}
+
+func (f *fakeStore) ListCCs(_ context.Context, ticketID uuid.UUID) ([]ticket.CCRecord, error) {
+	return append([]ticket.CCRecord(nil), f.ccs[ticketID]...), nil
+}
+
+func (f *fakeStore) CountCCs(_ context.Context, ticketID uuid.UUID) (int, error) {
+	return len(f.ccs[ticketID]), nil
+}
+
+func (f *fakeStore) DeleteCC(_ context.Context, ticketID, ccID uuid.UUID) (bool, error) {
+	rows := f.ccs[ticketID]
+	for i, r := range rows {
+		if r.ID == ccID {
+			f.ccs[ticketID] = append(rows[:i:i], rows[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeStore) AddCCOptOut(_ context.Context, ticketID uuid.UUID, email string) error {
+	if f.optOuts[ticketID] == nil {
+		f.optOuts[ticketID] = map[string]bool{}
+	}
+	f.optOuts[ticketID][email] = true
+	return nil
+}
+
+func (f *fakeStore) IsCCOptedOut(_ context.Context, ticketID uuid.UUID, email string) (bool, error) {
+	return f.optOuts[ticketID][email], nil
+}
+
+func (f *fakeStore) ClearCCOptOut(_ context.Context, ticketID uuid.UUID, email string) (bool, error) {
+	had := f.optOuts[ticketID][email]
+	delete(f.optOuts[ticketID], email)
+	return had, nil
+}
 
 // ── SLA records (the re-match's four store methods) ──────────────────────────
 
@@ -782,13 +884,41 @@ type fakeAtomic struct {
 	commits    int
 	rollbacks  int
 	errBeginTx error
+	// retryFirst, when set, makes the next InTx behave as the production runner
+	// does on a retryable failure (dbretry around the transaction): its first
+	// attempt runs fn, rolls it back with this error, and fn runs again. Its
+	// writes outside the store (the rate-limit counters) are not rolled back, so
+	// a body that does not give back what its first attempt took is seen to.
+	retryFirst error
+	// commitUnknown, when set, is the next InTx's commit failing after fn
+	// succeeded: the writes stay (the commit went through on the server) and the
+	// error is the runner's commit-outcome-unknown error, as production wraps it.
+	commitUnknown error
 }
+
+// errRetryable stands in for a deadlock the runner retries.
+var errRetryable = errors.New("retryable: deadlock detected")
 
 func (a *fakeAtomic) InTx(ctx context.Context, fn func(ticket.Store, audit.Store, *notification.Changes) error) error {
 	if a.errBeginTx != nil {
 		return a.errBeginTx
 	}
+	if first := a.retryFirst; first != nil {
+		a.retryFirst = nil
+		err := a.attempt(ctx, func(st ticket.Store, au audit.Store, ch *notification.Changes) error {
+			if err := fn(st, au, ch); err != nil {
+				return err
+			}
+			return first
+		})
+		if !errors.Is(err, first) {
+			return err
+		}
+	}
+	return a.attempt(ctx, fn)
+}
 
+func (a *fakeAtomic) attempt(ctx context.Context, fn func(ticket.Store, audit.Store, *notification.Changes) error) error {
 	// Snapshot. The maps are shallow-copied and the slices cloned, which is
 	// enough because the service replaces whole records rather than mutating
 	// them in place.
@@ -808,6 +938,17 @@ func (a *fakeAtomic) InTx(ctx context.Context, fn func(ticket.Store, audit.Store
 	}
 	counters := [4]int{a.store.creates, a.store.updates, a.store.replyCreates, a.store.historyCreates}
 	slaRecords := append([]fakeSLARecord(nil), a.store.slaRecords...)
+	ccs := make(map[uuid.UUID][]ticket.CCRecord, len(a.store.ccs))
+	for k, v := range a.store.ccs {
+		ccs[k] = append([]ticket.CCRecord(nil), v...)
+	}
+	optOuts := make(map[uuid.UUID]map[string]bool, len(a.store.optOuts))
+	for k, v := range a.store.optOuts {
+		optOuts[k] = map[string]bool{}
+		for e := range v {
+			optOuts[k][e] = true
+		}
+	}
 
 	changes := &notification.Changes{}
 	if err := fn(a.store, a.audit, changes); err != nil {
@@ -817,10 +958,17 @@ func (a *fakeAtomic) InTx(ctx context.Context, fn func(ticket.Store, audit.Store
 		a.store.history = history
 		a.audit.entries = entries
 		a.store.links = links
+		a.store.ccs = ccs
+		a.store.optOuts = optOuts
 		a.store.creates, a.store.updates, a.store.replyCreates, a.store.historyCreates =
 			counters[0], counters[1], counters[2], counters[3]
 		a.rollbacks++
 		return err
+	}
+
+	if cerr := a.commitUnknown; cerr != nil {
+		a.commitUnknown = nil
+		return fmt.Errorf("committing transaction: %w: %w", ticket.ErrCommitUnknown, cerr)
 	}
 
 	a.commits++
@@ -839,6 +987,7 @@ func (a *fakeAtomic) InTx(ctx context.Context, fn func(ticket.Store, audit.Store
 
 type guestTokenRow struct {
 	ticketID  uuid.UUID
+	ccID      uuid.NullUUID // the CC row a CC's own link belongs to; invalid for the guest's
 	expiresAt time.Time
 	usedAt    *time.Time
 }
@@ -855,20 +1004,42 @@ func (f *fakeStore) CreateGuestToken(_ context.Context, _, ticketID uuid.UUID, h
 	return nil
 }
 
-func (f *fakeStore) TicketByGuestToken(ctx context.Context, hash string) (ticket.Ticket, error) {
+// CreateCCGuestToken stores a CC's own link, which rotates per CC (M5).
+func (f *fakeStore) CreateCCGuestToken(_ context.Context, _, ticketID, ccID uuid.UUID, hash string, expiresAt time.Time) error {
+	if f.guestTokens == nil {
+		f.guestTokens = map[string]guestTokenRow{}
+	}
+	f.guestTokens[hash] = guestTokenRow{ticketID: ticketID, ccID: uuid.NullUUID{UUID: ccID, Valid: true}, expiresAt: expiresAt}
+	f.guestTokenCreates++
+	return nil
+}
+
+// DeleteCCGuestTokens rotates one CC's link and nothing else.
+func (f *fakeStore) DeleteCCGuestTokens(_ context.Context, ccID uuid.UUID) error {
+	for h, row := range f.guestTokens {
+		if row.ccID.Valid && row.ccID.UUID == ccID {
+			delete(f.guestTokens, h)
+		}
+	}
+	return nil
+}
+
+// GuestLinkByToken is the principal-aware lookup: the ticket, and the copy row
+// when the token is a CC's own link.
+func (f *fakeStore) GuestLinkByToken(ctx context.Context, hash string) (ticket.Ticket, uuid.NullUUID, error) {
 	row, ok := f.guestTokens[hash]
 	// Expiry decided here, as the query decides it, so a test cannot pass
 	// against a fake that is more permissive than the database. Closure is
 	// NOT decided here (#349): a closed ticket resolves, and the service
 	// refuses it for writes.
 	if !ok || !row.expiresAt.After(time.Now()) {
-		return ticket.Ticket{}, ticket.ErrGuestTokenNotFound
+		return ticket.Ticket{}, uuid.NullUUID{}, ticket.ErrGuestTokenNotFound
 	}
 	t, err := f.GetByID(ctx, row.ticketID)
 	if err != nil {
-		return ticket.Ticket{}, ticket.ErrGuestTokenNotFound
+		return ticket.Ticket{}, uuid.NullUUID{}, ticket.ErrGuestTokenNotFound
 	}
-	return t, nil
+	return t, row.ccID, nil
 }
 
 func (f *fakeStore) TouchGuestToken(_ context.Context, hash string) error {
@@ -884,7 +1055,8 @@ func (f *fakeStore) TouchGuestToken(_ context.Context, hash string) error {
 
 func (f *fakeStore) DeleteGuestTokensForTicket(_ context.Context, ticketID uuid.UUID) error {
 	for h, row := range f.guestTokens {
-		if row.ticketID == ticketID {
+		// The guest's own link only: a CC's link rotates per CC (M5).
+		if row.ticketID == ticketID && !row.ccID.Valid {
 			delete(f.guestTokens, h)
 		}
 	}
@@ -955,4 +1127,48 @@ func (f *fakeDispatcher) kinds() []notification.EventType {
 		out = append(out, e.AllKinds()...)
 	}
 	return out
+}
+
+// ── conversion of email-only copies on proof (cc_convert.go) ──────────────────
+//
+// The conversion is tested against the database in internal/database
+// (cc_convert_test.go), where the lock, the merge and the tokens are real. The
+// fake answers no account and refuses every write, so a domain test that
+// reaches conversion fails loudly rather than passing on a stub.
+
+var errConvertNotFaked = errors.New("conversion is tested against the database, not the fake store")
+
+func (f *fakeStore) CCAccount(context.Context, uuid.UUID) (user.User, bool, error) {
+	return user.User{}, false, nil
+}
+
+func (f *fakeStore) EmailOnlyCCsForUpdate(context.Context, string) ([]ticket.EmailOnlyCC, error) {
+	return nil, errConvertNotFaked
+}
+
+// LockCCRow reads the fake's rows; the fake has no concurrent transactions.
+func (f *fakeStore) LockCCRow(_ context.Context, ticketID, ccID uuid.UUID) (bool, bool, error) {
+	for _, r := range f.ccs[ticketID] {
+		if r.ID == ccID {
+			return true, r.UserID.Valid, nil
+		}
+	}
+	return false, false, nil
+}
+
+func (f *fakeStore) LinkCC(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, errConvertNotFaked
+}
+
+func (f *fakeStore) RevokeCCTokens(context.Context, uuid.UUID) error { return errConvertNotFaked }
+
+func (f *fakeStore) RepointCCTokens(context.Context, uuid.UUID, uuid.UUID) error {
+	return errConvertNotFaked
+}
+
+// RevokedCCLinkByToken is not faked: this fake keeps no revocation, so it
+// answers no link. The revoked lookup is held by the server tests, against
+// Postgres (handler_me_cc_link_test.go).
+func (f *fakeStore) RevokedCCLinkByToken(context.Context, string) (ticket.CCLink, error) {
+	return ticket.CCLink{}, ticket.ErrCCLinkNotFound
 }

@@ -56,7 +56,7 @@ The package owns the ticket: its model, its statuses and the rules for moving be
 | `Service.AutoClose` | method | The auto-close sweep: closes up to `limit` resolved tickets older than the reopen window, as `SystemActor`, and re-checks each under its row lock (src: backend/internal/domain/ticket/service.go#Service.AutoClose) |
 | `Service.AddReply` | method | Adds a reply or note. (src: backend/internal/domain/ticket/service.go#Service.AddReply) |
 | `CanTransitionStatus` | func | The role gate on a status change. (src: backend/internal/domain/ticket/ticket.go#CanTransitionStatus) |
-| `CanUserUpdate`, `CanGuestUpdate` | funcs | Whether a requester or a guest may update a ticket, given the reopen window. (src: backend/internal/domain/ticket/ticket.go#CanUserUpdate) (src: backend/internal/domain/ticket/ticket.go#CanGuestUpdate) |
+| `CanAccessUpdate`, `CanUserUpdate`, `CanGuestUpdate` | funcs | Whether a reply or upload may be made: `CanAccessUpdate` is the rule for the persona an account reaches the ticket as (the reply and upload doors, #696); `CanUserUpdate` is the requester-only form it replaced for them; `CanGuestUpdate` is for a guest. Each is given the reopen window. (src: backend/internal/domain/ticket/ticket.go#CanUserUpdate) (src: backend/internal/domain/ticket/ticket.go#CanGuestUpdate) |
 | `CanAssign`, `CanChangePriority` | funcs | Role gates on assignment and priority. (src: backend/internal/domain/ticket/ticket.go#CanAssign) (src: backend/internal/domain/ticket/ticket.go#CanChangePriority) |
 | `VisibleReplies` | func | The replies a role may see. (src: backend/internal/domain/ticket/ticket.go#VisibleReplies) |
 | `ValidateTrackingPrefix`, `GenerateTrackingNumber` | funcs | The prefix rule and the number format. (src: backend/internal/domain/ticket/ticket.go#ValidateTrackingPrefix) (src: backend/internal/domain/ticket/ticket.go#GenerateTrackingNumber) |
@@ -126,7 +126,7 @@ Changes raise notification events (`events.go`, `SystemEvent`, and `statusKinds`
 
 ## Tests that pin it
 
-The package has 438 test functions. Named here, not read individually:
+The package has 554 test functions. Named here, not read individually:
 
 - `backend/internal/domain/ticket/closed_terminal_test.go`: closed tickets are terminal.
 - `backend/internal/domain/ticket/closed_reopen_policy_test.go`: the reopen policy.
@@ -155,4 +155,4 @@ The package has 438 test functions. Named here, not read individually:
 
 Rule 3 and [[adr-0002-close-skips-transition-check]] say `Close` and `AutoClose` do not check the transition by design. The test that pins it is `TestClose_BypassesTransitionRules` (test: backend/internal/domain/ticket/service_lifecycle_test.go#TestClose_BypassesTransitionRules).
 
-> [!question] The package is 438 tests and 17 files. Only the rules above were traced. The reopen window, the follow-up rules, and the visibility rules (`visibility.go`, `requester_view.go`) need their own reading before the note moves past draft.
+> [!question] The package is 554 tests and 22 source files. Only the rules above were traced. The reopen window, the follow-up rules, and the visibility rules (`visibility.go`, `requester_view.go`) need their own reading before the note moves past draft.

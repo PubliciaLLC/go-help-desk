@@ -598,17 +598,38 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 
 	ticketID := ticketIDFrom(r)
 
-	// The same ownership-and-lifecycle rule a reply is authorised by (#315: a
-	// reporter could previously attach to their own Closed ticket, because
-	// this handler checked ownership and nothing else).
-	actor := ticket.Actor{UserID: &a.UserID, Role: a.Role}
+	// How the viewer reaches the ticket decides the rule (WP-20): as the
+	// reporter, as staff in scope, or as a copy at its tier. The router has
+	// already answered 404 for a ticket the viewer cannot reach at all.
+	v := authmw.GetViewer(r)
+	acc, err := s.tickets.Access(r.Context(), v, ticketFrom(r))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	// A copy's upload is governed by ticket_cc_attachments_enabled as its link is
+	// (guestUploadsMayReach, S8, SF1). While it is off the copy gets the generic
+	// 404 its link gets, before the lifecycle is read. The reporter and staff are
+	// not copies and are not governed by it.
+	if acc.Persona == capability.CC && !v.TicketCCAttachmentsEnabled {
+		Error(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
 	reopenDays := s.adminSvc.ReopenWindowDays(r.Context())
-	if err := s.tickets.CanUploadAttachment(r.Context(), ticketID, actor, reopenDays); err != nil {
+	if err := s.tickets.CanUploadAttachment(r.Context(), ticketID, acc, reopenDays); err != nil {
 		handleError(w, err)
 		return
 	}
 
-	s.storeUploadedAttachment(w, r, ticketID, actor, s.attachmentMaxBytes(r.Context()), 0)
+	// The actor the file is written as is the persona's, as a reply's is
+	// (doors.go AddReply): a copy is the requester's side with its row.
+	actor, ok := ticket.ActorOf(s.tickets.CopyViewer(r.Context(), v, acc))
+	if !ok {
+		Error(w, http.StatusUnauthorized, "unauthorized", "login required to upload attachments")
+		return
+	}
+
+	s.storeUploadedAttachment(w, r, ticketID, actor, s.attachmentMaxBytes(r.Context()), 0, reopenDays)
 }
 
 // attachmentMaxBytes is the instance-wide per-file limit in bytes: the
@@ -650,7 +671,7 @@ func tooLargeMessage(maxBytes int64) string {
 // guest is Actor{Role: RoleUser} with a nil UserID, which is also how a close
 // that wins the race is answered (the generic 404 for a guest, 409 for a
 // signed-in reporter).
-func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request, ticketID uuid.UUID, actor ticket.Actor, maxBytes int64, guestCap int) {
+func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request, ticketID uuid.UUID, actor ticket.Actor, maxBytes int64, guestCap, reopenDays int) {
 	// Before the body is read: a directory that cannot be written to would
 	// otherwise be discovered after the file was parsed, scanned and hashed,
 	// as a 500 (#458). Probed on every attempt, so a fixed directory works
@@ -1063,9 +1084,9 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	}
 	var createErr error
 	if guestCap > 0 {
-		createErr = s.tickets.CreateGuestAttachment(r.Context(), att, actor, guestCap)
+		createErr = s.tickets.CreateGuestAttachment(r.Context(), att, actor, guestCap, reopenDays)
 	} else {
-		createErr = s.tickets.CreateAttachment(r.Context(), att, actor)
+		createErr = s.tickets.CreateAttachment(r.Context(), att, actor, reopenDays)
 	}
 	if err := createErr; err != nil {
 		_ = os.Remove(diskPath)
@@ -1073,8 +1094,10 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 			Error(w, http.StatusConflict, "guest_attachment_limit", guestLimitMessage(guestCap))
 			return
 		}
-		if errors.Is(err, ticket.ErrClosed) {
-			// The ticket closed while the file was being read and scanned.
+		if errors.Is(err, ticket.ErrClosed) || errors.Is(err, ticket.ErrReopenWindowClosed) {
+			// The ticket closed, or passed its reopen window, while the file was
+			// being read and scanned: the locked insert refuses what the check
+			// before the read let through.
 			if actor.UserID == nil {
 				guestWriteError(w, err)
 			} else {

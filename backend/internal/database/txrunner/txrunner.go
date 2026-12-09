@@ -95,7 +95,9 @@ func (r *Runner) runOnce(ctx context.Context, fn func(ticket.Store, audit.Store,
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing transaction: %w", err)
+		// The COMMIT may have gone through though the client saw an error, so
+		// the caller is told the outcome is unknown (ticket.ErrCommitUnknown).
+		return fmt.Errorf("committing transaction: %w: %w", ticket.ErrCommitUnknown, err)
 	}
 	if queued && r.wake != nil {
 		r.wake()

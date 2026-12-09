@@ -133,8 +133,9 @@ func (f *keyFixture) redeemLink(id uuid.UUID) (uuid.UUID, error) {
 	_, err = f.tx.ExecContext(f.ctx, `UPDATE users SET password_hash = '$2a$04$seededpasswordhashseededpasswordhashseededpasswordha' WHERE id = $1`, id)
 	require.NoError(f.t, err)
 	st := passwordresetstore.New(dbgen.New(f.tx))
-	require.NoError(f.t, st.Issue(f.ctx, id, hash, time.Hour))
-	return st.Redeem(f.ctx, hash, "$2a$04$redeemedpasswordhashredeemedpasswordhashredeemedpas")
+	require.NoError(f.t, st.Issue(f.ctx, id, hash, "", time.Hour))
+	spent, err := st.Redeem(f.ctx, hash, "$2a$04$redeemedpasswordhashredeemedpasswordhashredeemedpas")
+	return spent.UserID, err
 }
 
 func (f *keyFixture) app() (uuid.UUID, string) {

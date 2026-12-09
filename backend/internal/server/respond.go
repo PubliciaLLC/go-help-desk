@@ -450,6 +450,11 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusForbidden, "forbidden", "you do not have permission to perform this action")
 		return
 	}
+	// A copy refused on a ticket or a create (WP-11): the neutral 422, the 409s
+	// and the 429 of a budget, each with the field of the address that refused.
+	if ccAnswerErr(w, err) {
+		return
+	}
 	slog.Error("internal error", "error", err)
 	Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
 }

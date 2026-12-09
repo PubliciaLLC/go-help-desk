@@ -102,7 +102,32 @@ func (d *EmailDispatcher) Dispatch(ctx context.Context, event notification.Event
 	if err != nil {
 		return err
 	}
-	return d.sendMessage(to, subject, body, htmlBody)
+	// A copy's mail is automated and says so (#696). Nothing else is.
+	var headers []string
+	if event.CCReadOnly {
+		body, htmlBody = endWith(body, htmlBody, ccReadOnlyNotice)
+	}
+	if isCopyMail(event) {
+		headers = append(headers, "Auto-Submitted: auto-generated")
+		// Every copy's mail ends with the notice, read-only or not (S5).
+		notice := ccNotice(d.siteName(ctx), event.TrackingNumber, d.cfg.BaseURL, event.CCAddedByRequester, event.CCReadOnly)
+		body, htmlBody = endWith(body, htmlBody, notice)
+	}
+	return d.sendMessageWith(to, subject, body, htmlBody, headers)
+}
+
+// endWith ends a copy's mail with line: a line of the text part, and a
+// paragraph before the close of the HTML part when it has one.
+func endWith(body, htmlBody []byte, line string) ([]byte, []byte) {
+	body = append(append(body, '\n'), []byte(line+"\n")...)
+	if len(htmlBody) == 0 {
+		return body, htmlBody
+	}
+	para := []byte(ccNoticeParagraph(line))
+	if i := bytes.LastIndex(htmlBody, []byte("</body>")); i >= 0 {
+		return body, append(append(append([]byte(nil), htmlBody[:i]...), para...), htmlBody[i:]...)
+	}
+	return body, append(append([]byte(nil), htmlBody...), para...)
 }
 
 // compose builds the subject, the plain-text part and, when the template has
@@ -498,6 +523,11 @@ func (d *EmailDispatcher) eventToEmail(event notification.Event) (templateName, 
 	if event.GuestToken != "" && !isStaffMail(event.Type) {
 		path = "/g#" + event.GuestToken
 	}
+	// A guest requester is sent the page that asks for a fresh link (#696, the
+	// owner's ruling): minting one here would rotate the link they hold.
+	if event.CCNotifyRequester && event.CCRequesterGuest {
+		path = "/track"
+	}
 	view := map[string]string{
 		"TrackingNumber": event.TrackingNumber,
 		"TicketURL":      strings.TrimRight(d.cfg.BaseURL, "/") + path,
@@ -585,6 +615,16 @@ func emailTemplateFor(event notification.Event) (string, bool) {
 		return staff("staff_sla_at_risk")
 	case notification.EventGuestLinkResent:
 		return "guest_link.tmpl", true
+	case notification.EventTicketCCAdded:
+		// The requester is told a copy was added for them; the copy is told
+		// it was copied (#696).
+		if event.CCNotifyRequester && event.CCRequesterGuest {
+			return "ticket_cc_added_notice_guest.tmpl", true
+		}
+		if event.CCNotifyRequester {
+			return "ticket_cc_added_notice.tmpl", true
+		}
+		return "ticket_cc_added.tmpl", true
 	}
 	return "", false
 }
@@ -728,6 +768,12 @@ func (d *EmailDispatcher) send(to, subject string, body []byte) error {
 // one it is multipart/alternative, text first (the last part is the one a
 // client prefers).
 func (d *EmailDispatcher) sendMessage(to, subject string, body, htmlBody []byte) error {
+	return d.sendMessageWith(to, subject, body, htmlBody, nil)
+}
+
+// sendMessageWith is sendMessage with extra header lines, each "Name: value",
+// written after Subject. The lines are the server's own, never request text.
+func (d *EmailDispatcher) sendMessageWith(to, subject string, body, htmlBody []byte, headers []string) error {
 	toAddr, fromAddr, err := validateSendAddresses(to, d.cfg.SMTPFrom)
 	if err != nil {
 		return err
@@ -741,6 +787,9 @@ func (d *EmailDispatcher) sendMessage(to, subject string, body, htmlBody []byte)
 	// server's domain. The bare address is all a recipient needs.
 	fmt.Fprintf(&msg, "To: <%s>\r\n", toAddr.Address)
 	fmt.Fprintf(&msg, "Subject: %s\r\n", sanitizeHeader(subject))
+	for _, h := range headers {
+		fmt.Fprintf(&msg, "%s\r\n", sanitizeHeader(h))
+	}
 	msg.WriteString("MIME-Version: 1.0\r\n")
 
 	if len(htmlBody) == 0 {

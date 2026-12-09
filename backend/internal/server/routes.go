@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -146,6 +147,12 @@ func (s *Server) ticketRouter() *chi.Mux {
 		// reporting user.
 		r.With(authmw.RequireRole(user.RoleAdmin, user.RoleStaff)).
 			Get("/canned-responses", s.handleListTicketCannedResponses)
+
+		// Copy recipients (WP-11, design §4 routes 1 to 3). The list is open to a
+		// machine credential with tickets:read, and the writes are session only.
+		r.Get("/ccs", s.handleListCCs)
+		r.With(authmw.DenyMachineCredentials).Post("/ccs", s.handleAddCCs)
+		r.With(authmw.DenyMachineCredentials).Delete("/ccs/{ccId}", s.handleRemoveCC)
 
 		r.Get("/attachments", s.handleListAttachments)
 		r.Post("/attachments", s.handleUploadAttachment)
@@ -608,6 +615,10 @@ func (s *Server) meRouter() *chi.Mux {
 		r.Use(authmw.RequireMFA)
 		r.Get("/api-keys", s.handleListMyAPIKeys)
 		r.Delete("/api-keys/{id}", s.handleDeleteMyAPIKey)
+		// A copy's old link, traded for its ticket (WP-19, design §2.3). Session
+		// only, behind RequireMFA, and not on the cleanup allow-list: a restricted
+		// session is refused before the handler reads the token.
+		r.Post("/cc-link", s.handleMeCCLink)
 		// Connected apps: the person's own MCP connections. Session only for
 		// the reason the keys above are: an integration that could end connections
 		// could end the one it is running as. Not behind the switch: disconnecting
@@ -666,6 +677,8 @@ func (s *Server) guestRouter() *chi.Mux {
 	r.Group(func(r chi.Router) {
 		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
 		r.Get("/ticket", s.handleGuestGetTicket)
+		// Route 4 (WP-11): the copies the link may see.
+		r.Get("/ccs", s.handleGuestListCCs)
 	})
 	// The one write that accepts a closed ticket (#349): a guest's follow-up. It
 	// resolves for a READ and requires Closed itself (handleGuestFollowUp), so
@@ -673,6 +686,14 @@ func (s *Server) guestRouter() *chi.Mux {
 	r.Group(func(r chi.Router) {
 		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
 		r.Post("/follow-up", s.handleGuestFollowUp)
+	})
+	// A copy's "Remove me" (S10): a copy is still mailed about a reopen, so its
+	// link must stop that on a Closed ticket. It resolves for a READ, as the
+	// follow-up does, and RemoveCC allows a Closed ticket. A guest's remove of
+	// its own rows is here too; the guest's add stays in the write group.
+	r.Group(func(r chi.Router) {
+		r.Use(authmw.GuestAuth(s.resolveGuestToken, s.guestLevels))
+		r.Delete("/ccs/{ccId}", s.handleGuestRemoveCC)
 	})
 	// Every route that changes something resolves through the WRITE lookup,
 	// which refuses a closed ticket with the same 404 as a link that never
@@ -683,28 +704,32 @@ func (s *Server) guestRouter() *chi.Mux {
 		r.Use(authmw.GuestAuth(s.resolveGuestTokenForWrite, s.guestLevels))
 		r.Post("/replies", s.handleGuestAddReply)
 		r.Post("/attachments", s.handleGuestUploadAttachment)
+		// A guest's copies (WP-11, route 5): the guest's own link adds. The remove
+		// (route 6) is in the read group above, for the reason given there.
+		r.Post("/ccs", s.handleGuestAddCC)
 	})
 	return r
 }
 
 // resolveGuestToken hashes and looks up a raw token, returning the id of the
-// one ticket it names, closed or not: for READ routes. Every failure is the
-// same error; the middleware turns all of them into the same 404.
-func (s *Server) resolveGuestToken(ctx context.Context, raw string) (string, error) {
-	t, err := s.tickets.TicketForGuestToken(ctx, raw)
+// one ticket it names and the copy row a CC's own link belongs to (uuid.Nil for
+// the guest's link), closed or not: for READ routes. Every failure is the same
+// error; the middleware turns all of them into the same 404.
+func (s *Server) resolveGuestToken(ctx context.Context, raw string) (string, uuid.UUID, error) {
+	l, err := s.tickets.GuestLinkForToken(ctx, raw)
 	if err != nil {
-		return "", err
+		return "", uuid.Nil, err
 	}
-	return t.ID.String(), nil
+	return l.Ticket.ID.String(), l.CCID, nil
 }
 
 // resolveGuestTokenForWrite is resolveGuestToken for the routes that change
 // something. A closed ticket fails here with the same error as a bad token, so
 // the refusal is the generic 404 and does not reveal that the ticket exists.
-func (s *Server) resolveGuestTokenForWrite(ctx context.Context, raw string) (string, error) {
-	t, err := s.tickets.TicketForGuestWrite(ctx, raw)
+func (s *Server) resolveGuestTokenForWrite(ctx context.Context, raw string) (string, uuid.UUID, error) {
+	l, err := s.tickets.GuestLinkForWrite(ctx, raw)
 	if err != nil {
-		return "", err
+		return "", uuid.Nil, err
 	}
-	return t.ID.String(), nil
+	return l.Ticket.ID.String(), l.CCID, nil
 }

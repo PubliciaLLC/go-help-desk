@@ -25,7 +25,7 @@ func cleanupOnlyAllow() []string {
 		"POST /api/v1/auth/local/mfa/verify",
 		"POST /api/v1/auth/local/passkey/start",
 		"POST /api/v1/auth/local/passkey/finish",
-		// The seven routes of the guest router, by exact path (routes.go,
+		// The guest routes of the guest router, by exact path (routes.go,
 		// guestRouter). They never read the session: the viewer comes from the
 		// guest token, or from nothing. A guest route added later is refused
 		// until it is listed here on purpose. The actor rate limit still counts
@@ -39,5 +39,11 @@ func cleanupOnlyAllow() []string {
 		"POST /api/v1/guest/follow-up",
 		"POST /api/v1/guest/replies",
 		"POST /api/v1/guest/attachments",
+		// A CC's own link (WP-10). The three CC routes are the guest's copy
+		// routes; the delete is a prefix, because {ccId} is a path segment, and
+		// the only route under it is the remove route (guestRouter).
+		"GET /api/v1/guest/ccs",
+		"POST /api/v1/guest/ccs",
+		"DELETE /api/v1/guest/ccs/*",
 	}
 }

@@ -213,7 +213,8 @@ func keepKeys(v any, keep []string) (any, error) {
 //
 //	id, body, body_format, created_at   the message
 //	author_name                         who wrote it, never empty (unknownAuthor when there is no name to give)
-var requesterReplyKeys = []string{"id", "body", "body_format", "created_at", "author_name"}
+//	copy_recipient                      null, or {self}: a copy wrote it, and whether that copy is the viewer
+var requesterReplyKeys = []string{"id", "body", "body_format", "created_at", "author_name", "copy_recipient"}
 
 // requesterNeverReplyKeys are the Reply keys a requester never receives.
 //
@@ -222,6 +223,14 @@ var requesterReplyKeys = []string{"id", "body", "body_format", "created_at", "au
 //	internal         the answer is always false for them (internal notes are dropped)
 //	notify_customer  staff's mail choice
 var requesterNeverReplyKeys = []string{"author_id", "ticket_id", "internal", "notify_customer"}
+
+// copyNotesReply is the reply a copy at reply_notes is given: the requester's
+// keys, plus internal, so the copy can tell a note it may read from a public
+// reply. A requester never gets internal, so requesterReply keeps its own keys.
+type copyNotesReply struct {
+	requesterReply
+	Internal bool `json:"internal"`
+}
 
 // unknownAuthor stands in for an author's name a requester cannot be given.
 const unknownAuthor = "Unknown user"
@@ -235,39 +244,94 @@ func RequesterNeverReplyKeys() []string {
 // requesterReply is a reply as a requester receives it; its tags are
 // requesterReplyKeys (a test holds the two together).
 type requesterReply struct {
-	ID         uuid.UUID  `json:"id"`
-	Body       string     `json:"body"`
-	BodyFormat TextFormat `json:"body_format"`
-	CreatedAt  time.Time  `json:"created_at"`
-	AuthorName string     `json:"author_name"`
+	ID            uuid.UUID      `json:"id"`
+	Body          string         `json:"body"`
+	BodyFormat    TextFormat     `json:"body_format"`
+	CreatedAt     time.Time      `json:"created_at"`
+	AuthorName    string         `json:"author_name"`
+	CopyRecipient *CopyRecipient `json:"copy_recipient"`
 }
 
-// guestReply is a reply as a guest receives it. A reply with no author is the
-// guest's own (nothing else writes one), which is all a guest needs to tell the
-// two apart, and it names nobody.
+// guestReply is a reply as a guest, or a copy on a link, receives it. It names
+// nobody. from_you is true only for the viewer's own words, and side says who
+// wrote the reply from the viewer's seat: you, requester, copy or support.
 type guestReply struct {
 	ID         uuid.UUID  `json:"id"`
 	Body       string     `json:"body"`
 	BodyFormat TextFormat `json:"body_format"`
 	CreatedAt  time.Time  `json:"created_at"`
 	FromYou    bool       `json:"from_you"`
+	Side       string     `json:"side"`
 }
 
-// repliesRole is the role VisibleReplies decides by: staff and administrators
-// see every note, anybody else does not.
-func repliesRole(v viewer.Viewer) user.Role {
-	switch v.Kind {
-	case viewer.Admin:
-		return user.RoleAdmin
-	case viewer.Staff:
-		return user.RoleStaff
+// The sides a link's reply is labelled with.
+const (
+	sideYou       = "you"
+	sideRequester = "requester"
+	sideCopy      = "copy"
+	sideSupport   = "support"
+)
+
+// guestSide is who wrote a reply, from a link viewer's seat. The guest's own link
+// (GuestCCID is nil) and a copy's link differ only in which reply is "you": the
+// copy's own words on its link, the guest's words on the guest's. A reply with no
+// author and no copy row is the guest's (nothing else writes one).
+func guestSide(v viewer.Viewer, r Reply) string {
+	onCopyLink := v.GuestCCID != uuid.Nil
+	switch {
+	case r.ByCC:
+		if onCopyLink && r.CCID != nil && *r.CCID == v.GuestCCID {
+			return sideYou
+		}
+		return sideCopy
+	case r.AuthorID == nil:
+		if onCopyLink {
+			return sideRequester
+		}
+		return sideYou
+	case r.AuthorIsRequester:
+		return sideRequester
 	}
-	return user.RoleUser
+	return sideSupport
+}
+
+// seesNotes says whether the viewer is shown internal notes. A copy is judged by
+// its tier alone (P3): a copy at reply_notes reads the notes, read-only, and no
+// other copy does. Anybody else reads them if they are staff or an administrator.
+func seesNotes(v viewer.Viewer) bool {
+	if v.CC != nil {
+		return v.CC.Access == viewer.CCReplyNotes
+	}
+	return v.IsStaff()
+}
+
+// staffCopy is a reply as staff are given it: with the copy's address, when a
+// copy wrote it. The side is ByCC, which survives the copy's row being removed,
+// so the address is read from the stored column. Staff are never the copy, so
+// Self stays false.
+func staffCopy(r Reply) Reply {
+	if r.ByCC {
+		r.CopyRecipient = &CopyRecipient{Email: r.CCEmail}
+	}
+	return r
+}
+
+// requesterCopy is the copy_recipient a requester is given: nothing about who
+// the copy is, only whether it is the viewer. A copy's reply is still labelled
+// after its row is removed (ByCC); only Self needs the row, and it is then false.
+func requesterCopy(v viewer.Viewer, r Reply) *CopyRecipient {
+	if !r.ByCC {
+		return nil
+	}
+	return &CopyRecipient{Self: v.CC != nil && r.CCID != nil && v.CC.RowID == *r.CCID}
 }
 
 // RepliesFor is the one answer to "which replies, which keys of each".
 //
-//   - Staff and administrators get VisibleReplies as built.
+//   - Staff and administrators get every reply as built, with the copy's address
+//     where a copy wrote one.
+//   - A copy gets the requester's shape (requesterReplyKeys), and the internal
+//     notes only at reply_notes (seesNotes).
 //   - A requester gets no internal notes and requesterReplyKeys of the rest.
 //     A role nobody recognises is a requester (KindOfRole).
 //   - Anybody else gets no internal notes and {id, body, body_format, created_at,
@@ -276,9 +340,16 @@ func repliesRole(v viewer.Viewer) user.Role {
 //
 // The result is always a list, never null.
 func RepliesFor(v viewer.Viewer, replies []Reply) any {
-	visible := VisibleReplies(replies, repliesRole(v))
-	if v.IsStaff() {
-		return visible
+	visible := replies
+	if !seesNotes(v) {
+		visible = VisibleReplies(replies, user.RoleUser)
+	}
+	if v.IsStaff() && v.CC == nil {
+		out := make([]Reply, 0, len(visible))
+		for _, r := range visible {
+			out = append(out, staffCopy(r))
+		}
+		return out
 	}
 	out := make([]any, 0, len(visible))
 	for _, r := range visible {
@@ -288,13 +359,14 @@ func RepliesFor(v viewer.Viewer, replies []Reply) any {
 }
 
 // ReplyFor is RepliesFor for one reply, the answer to a write. It is nil for a
-// reply the viewer cannot hold: an internal note, for anybody but staff.
+// reply the viewer cannot hold: an internal note, for anybody who may not read
+// the notes.
 func ReplyFor(v viewer.Viewer, r Reply) any {
-	if r.Internal && !v.IsStaff() {
+	if r.Internal && !seesNotes(v) {
 		return nil
 	}
-	if v.IsStaff() {
-		return r
+	if v.IsStaff() && v.CC == nil {
+		return staffCopy(r)
 	}
 	return replyView(v, r)
 }
@@ -304,13 +376,20 @@ func ReplyFor(v viewer.Viewer, r Reply) any {
 // forgot to build a viewer cannot be handed a staff member's name.
 func replyView(v viewer.Viewer, r Reply) any {
 	if v.Kind != viewer.Requester {
-		return guestReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, FromYou: r.AuthorID == nil}
+		side := guestSide(v, r)
+		return guestReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt,
+			FromYou: side == sideYou, Side: side}
 	}
 	name := r.AuthorName
 	if name == "" {
 		name = unknownAuthor
 	}
-	return requesterReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, AuthorName: name}
+	rr := requesterReply{ID: r.ID, Body: r.Body, BodyFormat: r.BodyFormat, CreatedAt: r.CreatedAt, AuthorName: name,
+		CopyRecipient: requesterCopy(v, r)}
+	if v.CC != nil && seesNotes(v) {
+		return copyNotesReply{requesterReply: rr, Internal: r.Internal}
+	}
+	return rr
 }
 
 // ── attachments ──────────────────────────────────────────────────────────────

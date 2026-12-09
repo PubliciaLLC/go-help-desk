@@ -28,10 +28,11 @@ func GuestTicketID(r *http.Request) (string, bool) {
 	return v, ok
 }
 
-// GuestTokenResolver turns a raw token into the id of the one ticket it names.
-// It returns an error for every reason a token does not resolve, and the caller
-// cannot tell them apart.
-type GuestTokenResolver func(ctx context.Context, raw string) (ticketID string, err error)
+// GuestTokenResolver turns a raw token into the one ticket it names, and the
+// copy row it belongs to when it is a CC's own link (ccID is uuid.Nil for the
+// guest's own link). It returns an error for every reason a token does not
+// resolve, and the caller cannot tell them apart.
+type GuestTokenResolver func(ctx context.Context, raw string) (ticketID string, ccID uuid.UUID, err error)
 
 // GuestLevels is what a guest sees of the catalogue now: the settings read once,
 // for the viewer GuestAuth builds. The server provides it (it owns the settings).
@@ -73,7 +74,7 @@ func GuestAuth(resolve GuestTokenResolver, levels GuestLevels) func(http.Handler
 				guestNotFound(w)
 				return
 			}
-			ticketID, err := resolve(r.Context(), raw)
+			ticketID, ccID, err := resolve(r.Context(), raw)
 			if err != nil {
 				guestNotFound(w)
 				return
@@ -85,7 +86,7 @@ func GuestAuth(resolve GuestTokenResolver, levels GuestLevels) func(http.Handler
 				guestNotFound(w)
 				return
 			}
-			v := viewer.Viewer{Kind: viewer.Guest, GuestTicketID: tid, Via: viewer.ViaGuest}
+			v := viewer.Viewer{Kind: viewer.Guest, GuestTicketID: tid, GuestCCID: ccID, Via: viewer.ViaGuest}
 			if levels != nil {
 				lv, err := levels(r.Context())
 				if err != nil {

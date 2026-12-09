@@ -94,7 +94,7 @@ Review records in `_meta/reviews/` are not listed here.
 | custom-fields | 30-features/fields | moc-features | D10 | Haiku | chapter | draft |
 | sla-tracking | 30-features/sla | moc-features | D11 | Haiku | chapter | draft |
 | notifications-and-email | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
-| email-templates | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
+| email-templates | 30-features/messaging | moc-features | D12 | Haiku | chapter | stale |
 | webhooks | 30-features/messaging | moc-features | D13 | Haiku | chapter | draft |
 | canned-responses | 30-features/messaging | moc-features | D14 | Haiku | chapter | draft |
 | plugins-stub | 30-features/platform | moc-features | D14 | Haiku | chapter | draft |
@@ -117,7 +117,7 @@ Review records in `_meta/reviews/` are not listed here.
 | mcp-server | 30-features/machine | moc-features | D22 | Haiku | chapter | draft |
 | mcp-connections | 30-features/machine | moc-features | D23 | Haiku (Opus outline) | chapter | draft |
 | viewer-layer | 30-features/authz | moc-features | D24 | Opus | chapter | draft |
-| capability-table | 30-features/authz | moc-features | D24 | Opus | chapter | draft |
+| capability-table | 30-features/authz | moc-features | D24 | Opus | chapter | stale |
 | parity-matrix | 30-features/authz | moc-features | D25 | Haiku | chapter | draft |
 | rate-limits | 30-features/platform | moc-features | D25 | Haiku | chapter | draft |
 | audit | 30-features/platform | moc-features | D26 | Haiku | chapter | draft |

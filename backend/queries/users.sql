@@ -515,10 +515,23 @@ WITH admins AS (
 ), pending AS (
     -- An approval whose code has not been spent must not become a token later.
     DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+), prior AS (
+    -- The role the account held when this statement began. A plain read: it
+    -- takes no lock, so the lock order above is unchanged. The statement's
+    -- snapshot is what it is, so two role changes racing on one account can
+    -- leave this one behind; the entry records what this statement saw.
+    SELECT u.role AS role FROM users u WHERE u.id = sqlc.arg(id)
+), granted AS (
+    -- The copy rows that name the account and hold a staff grant: the rows a
+    -- crossing of the staff line moves (T4). Counts only.
+    SELECT count(*)::bigint AS n FROM ticket_ccs c
+    WHERE c.user_id = sqlc.arg(id) AND c.staff_grant
 )
 SELECT target.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
        (SELECT count(*) FROM connections)::bigint AS connections_revoked,
-       EXISTS (SELECT 1 FROM upd) AS role_changed
+       EXISTS (SELECT 1 FROM upd) AS role_changed,
+       (SELECT role FROM prior) AS role_before,
+       (SELECT n FROM granted) AS granted_rows
 FROM target;
 
 -- name: RevokeAPIKeysOutsideScopes :execrows

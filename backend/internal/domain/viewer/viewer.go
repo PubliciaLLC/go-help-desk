@@ -8,6 +8,8 @@
 package viewer
 
 import (
+	"fmt"
+
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
@@ -86,18 +88,67 @@ type Scope struct {
 	Scopes   []ScopeRule // field name kept from ticket.StaffScope
 }
 
+// CCAccess is what a copy recipient may do on one ticket. The tiers are ordered:
+// a higher tier does everything a lower one does. It lives here, not in the
+// ticket package, because the viewer carries it.
+type CCAccess int
+
+const (
+	// CCRead reads the public replies. No reply, no attachment.
+	CCRead CCAccess = iota
+	// CCReply reads the public replies, and replies and attaches as the
+	// requester's side does.
+	CCReply
+	// CCReplyNotes is CCReply, and also reads the internal notes.
+	CCReplyNotes
+)
+
+func (a CCAccess) String() string {
+	switch a {
+	case CCRead:
+		return "read"
+	case CCReply:
+		return "reply"
+	case CCReplyNotes:
+		return "reply_notes"
+	}
+	return fmt.Sprintf("CCTier(%d)", int(a))
+}
+
+// CCParty is set on the viewer of a request that reaches a ticket as a copy
+// recipient: RowID is the ticket_ccs row it reaches the ticket by, and Access is
+// the tier that row gives on that ticket. Access sets both, and requireTicketAccess
+// and MCP's resolve install the viewer with them, so the viewer is a requester
+// whatever role the account holds (P1).
+type CCParty struct {
+	RowID  uuid.UUID
+	Access CCAccess
+}
+
 // Viewer is the caller of one request.
 type Viewer struct {
 	Kind          Kind
 	UserID        uuid.UUID // uuid.Nil for Anonymous and Guest
 	GuestTicketID uuid.UUID // the one ticket a guest token opens
-	Levels        catalogue.Levels
-	Scope         Scope
-	Via           Via
-	Credential    CredentialKind
-	CredentialID  uuid.UUID
-	Machine       bool // acting through a key, an OAuth client or a token, not a web session
-	Scopes        []string
+	// GuestCCID is the copy row a CC's own link belongs to, and uuid.Nil for the
+	// guest's own link. It is set only with GuestTicketID (WP-10).
+	GuestCCID    uuid.UUID
+	Levels       catalogue.Levels
+	Scope        Scope
+	Via          Via
+	Credential   CredentialKind
+	CredentialID uuid.UUID
+	Machine      bool // acting through a key, an OAuth client or a token, not a web session
+	Scopes       []string
+	// CC is set when the request reaches its ticket as a copy recipient.
+	CC *CCParty
+	// TicketCCEnabled is the ticket_cc_enabled switch as the viewer was built.
+	// A copy row reaches nothing while it is off.
+	TicketCCEnabled bool
+	// TicketCCAttachmentsEnabled is the ticket_cc_attachments_enabled switch as
+	// the viewer was built: a copy's upload, through its link or signed in, is
+	// refused while it is off.
+	TicketCCAttachmentsEnabled bool
 }
 
 // IsStaff reports whether the caller is staff or an administrator.

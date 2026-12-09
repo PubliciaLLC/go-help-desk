@@ -44,15 +44,33 @@ const (
 	// and send through the scanner.
 	KeyGuestAttachmentMaxPerTicket   = "guest_attachment_max_per_ticket"   // int, 1 to 50, default 5
 	KeyGuestAttachmentUploadsPerHour = "guest_attachment_uploads_per_hour" // int, 1 to 30, default 3
-	KeySLAEnabled                    = "sla_enabled"
-	KeyMFAEnabled                    = "mfa_enabled"
-	KeyMFAEnforcedRoles              = "mfa_enforced_roles"
-	KeyReopenWindowDays              = "reopen_window_days"
-	KeyReopenTargetStatusName        = "reopen_target_status_name"
-	KeyAttachmentScanPolicy          = "attachment_scan_policy" // off | required | permissive
-	KeyAttachmentScanAddress         = "attachment_scan_address"
-	KeySiteName                      = "site_name"
-	KeySiteLogoURL                   = "site_logo_url"
+	// Copy recipients (1.3.0). KeyGuestCCEnabled allows email-only CCs and their
+	// links while guest submission is off: the third guest position (see
+	// GuestPosition). KeyTicketCCEnabled is the master switch for CCs of every
+	// kind. Both are absent (off) on an upgrade; setup writes them on only when
+	// email is configured. The three limits are per ticket, per hour and per
+	// address per day; see the Ticket CC limits constants below.
+	KeyGuestCCEnabled              = "guest_cc_enabled"                  // bool, default off
+	KeyTicketCCEnabled             = "ticket_cc_enabled"                 // bool, default off
+	KeyTicketCCMaxPerTicket        = "ticket_cc_max_per_ticket"          // int, 1 to 25, default 10
+	KeyTicketCCAddsPerHour         = "ticket_cc_adds_per_hour"           // int, 1 to 50, default 10
+	KeyTicketCCNewPerAddressPerDay = "ticket_cc_new_per_address_per_day" // int, 1 to 20, default 3
+	KeyTicketCCGuestAddsPerDay     = "ticket_cc_guest_adds_per_day"      // int, 4 to 1000, default 100
+	// Whether a copy recipient may upload files, through its own link or signed in (S8). Separate from
+	// guest_attachments_enabled, which governs the guest's own link and the
+	// guest's submissions: a copy's upload (through its link or signed in) is off until this is turned on, and
+	// absent reads off. It is read in every position where copy links exist.
+	KeyTicketCCAttachmentsEnabled = "ticket_cc_attachments_enabled" // bool, default off
+
+	KeySLAEnabled             = "sla_enabled"
+	KeyMFAEnabled             = "mfa_enabled"
+	KeyMFAEnforcedRoles       = "mfa_enforced_roles"
+	KeyReopenWindowDays       = "reopen_window_days"
+	KeyReopenTargetStatusName = "reopen_target_status_name"
+	KeyAttachmentScanPolicy   = "attachment_scan_policy" // off | required | permissive
+	KeyAttachmentScanAddress  = "attachment_scan_address"
+	KeySiteName               = "site_name"
+	KeySiteLogoURL            = "site_logo_url"
 	// What a phone prints under the icon on its home screen (#708): up to
 	// SiteShortNameMaxRunes characters. Empty or unset means the site name.
 	// Not session-only: it is branding, as KeySiteName is.
@@ -427,6 +445,49 @@ func ValidGuestAttachmentUploadsPerHour(v int) bool {
 	return v >= GuestAttachmentUploadsPerHourMin && v <= GuestAttachmentUploadsPerHourMax
 }
 
+// The copy-recipient limits (1.3.0): how many CCs one ticket may have, how many
+// adds one person may make an hour, and how many new addresses a requester may
+// copy in one day across the help desk.
+const (
+	TicketCCMaxPerTicketDefault = 10
+	TicketCCMaxPerTicketMin     = 1
+	TicketCCMaxPerTicketMax     = 25
+
+	TicketCCAddsPerHourDefault = 10
+	TicketCCAddsPerHourMin     = 1
+	TicketCCAddsPerHourMax     = 50
+
+	TicketCCNewPerAddressPerDayDefault = 3
+	TicketCCNewPerAddressPerDayMin     = 1
+	TicketCCNewPerAddressPerDayMax     = 20
+
+	// TicketCCGuestAddsPerDay is the copies the whole guest side may add in a day.
+	// Its minimum is 4, so one client's share of it (a quarter) is at least 1.
+	TicketCCGuestAddsPerDayDefault = 100
+	TicketCCGuestAddsPerDayMin     = 4
+	TicketCCGuestAddsPerDayMax     = 1000
+)
+
+// ValidTicketCCMaxPerTicket reports whether v is in the per-ticket limit's range.
+func ValidTicketCCMaxPerTicket(v int) bool {
+	return v >= TicketCCMaxPerTicketMin && v <= TicketCCMaxPerTicketMax
+}
+
+// ValidTicketCCAddsPerHour reports whether v is in the hourly limit's range.
+func ValidTicketCCAddsPerHour(v int) bool {
+	return v >= TicketCCAddsPerHourMin && v <= TicketCCAddsPerHourMax
+}
+
+// ValidTicketCCNewPerAddressPerDay reports whether v is in the daily limit's range.
+func ValidTicketCCNewPerAddressPerDay(v int) bool {
+	return v >= TicketCCNewPerAddressPerDayMin && v <= TicketCCNewPerAddressPerDayMax
+}
+
+// ValidTicketCCGuestAddsPerDay reports whether v is in the guest side's daily limit's range.
+func ValidTicketCCGuestAddsPerDay(v int) bool {
+	return v >= TicketCCGuestAddsPerDayMin && v <= TicketCCGuestAddsPerDayMax
+}
+
 // ValidGuestAttachmentMaxMB reports whether v is on the slider.
 func ValidGuestAttachmentMaxMB(v int) bool {
 	return v >= GuestAttachmentMaxMBMin && v <= GuestAttachmentMaxMBMax
@@ -615,6 +676,9 @@ func settingPolicy() map[string]SettingPolicy {
 
 		KeyGuestSubmissionEnabled: session, KeyGuestAttachmentsEnabled: session, KeyGuestAttachmentMaxMB: session,
 		KeyGuestAttachmentMaxPerTicket: session, KeyGuestAttachmentUploadsPerHour: session,
+		KeyGuestCCEnabled: session, KeyTicketCCEnabled: session,
+		KeyTicketCCMaxPerTicket: session, KeyTicketCCAddsPerHour: session, KeyTicketCCNewPerAddressPerDay: session,
+		KeyTicketCCGuestAddsPerDay: session, KeyTicketCCAttachmentsEnabled: session,
 		KeyAttachmentMaxMB: session,
 		KeySLAEnabled:      session, KeySLAAlertsEnabled: session,
 		KeyReopenWindowDays: session, KeyReopenTargetStatusName: session,

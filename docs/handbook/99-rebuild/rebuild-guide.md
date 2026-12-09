@@ -334,7 +334,7 @@ Build:
 3. The outbox worker: woken by a commit in this process, otherwise polling every 5 seconds;
    a lease of 10 minutes, a send timeout of 1 minute and at most 8 attempts, with a backoff
    that doubles from 30 seconds up to an hour. (src: backend/internal/server/notify/outbox.go#NewWorker) (src: backend/internal/server/notify/outbox.go#defaultBackoff) (src: backend/internal/server/notify/outbox.go#Worker.Run)
-4. Mail from 24 templates (counted with `ls backend/internal/server/notify/templates | wc -l`),
+4. Mail from 27 templates (counted with `ls backend/internal/server/notify/templates | wc -l`),
    the staff and requester fan-out, SMTP, template overrides, webhooks with their formats and
    signature, and the outbound address guard.
 

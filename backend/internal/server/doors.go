@@ -67,6 +67,9 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 		Priority:          ticket.Priority(r.Priority),
 		Door:              true,
 		Requester:         !v.IsStaff(),
+		CCStaff:           v.IsStaff(),
+		CCs:               r.CCs,
+		CCCanReply:        r.CCCanReply != nil && *r.CCCanReply,
 	}
 	if in.Priority == "" {
 		in.Priority = ticket.PriorityMedium
@@ -128,27 +131,54 @@ var _ ticket.CreateDoor = (*Server)(nil).CreateTicket
 // AddReply is the reply door, for the ticket t that the caller resolved and
 // authorised (REST's requireTicketAccess, MCP's ticket lookup). In order:
 //
-//  1. ticket.ShapeReply: may this caller reply, say it internally or silently,
+//  1. may the viewer open t at all (tickets.Access, which also finds a copy
+//     recipient's row). Refused as the gate refuses it: a belt for the day a
+//     surface hands the door a ticket it did not check. A Guest viewer opens
+//     nothing here (a guest link has its own routes), so it is refused here too,
+//     and not told it has no user identity;
+//  2. a copy recipient is shaped as a copy (tickets.CopyViewer, P1) before
+//     anything below reads the viewer, so a staff member who reaches t only as a
+//     copy cannot write as staff whichever surface handed the door the viewer.
+//     A no-op for every other persona;
+//  3. ticket.ShapeReply: may this caller reply, say it internally or silently,
 //     and has it said anything;
-//  2. may the viewer open t at all (ticket.CanView), refused as the gate refuses
-//     it: a belt for the day a surface hands the door a ticket it did not check.
-//     A Guest viewer opens nothing here (a guest link has its own routes), so it
-//     is refused here too, and not told it has no user identity;
-//  3. a user behind the credential (a reply is written by somebody);
-//  4. who the requester is mailed at (ReplyRecipient), when anyone is;
-//  5. the reopen window and the status a reopen goes to;
-//  6. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
+//  4. for a signed-in copy recipient (not staff): the body rules
+//     (ticket.CheckReplyText), then the copy row's hourly charge (cc-reply). A
+//     refused body or a read-only copy spends nothing, and nothing is stored;
+//  5. a user behind the credential (a reply is written by somebody);
+//  6. who the requester is mailed at (ReplyRecipient), when anyone is;
+//  7. the reopen window and the status a reopen goes to;
+//  8. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
 //     answers inside the window;
-//  7. the author's name, so the answer names who wrote it as the list does;
-//  8. the reply shaped for the viewer (ticket.ReplyFor).
+//  9. the author's name, so the answer names who wrote it as the list does;
+//  10. the reply shaped for the viewer (ticket.ReplyFor).
 func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket, req ticket.ReplyRequest) (ticket.ReplyResult, error) {
+	acc, err := s.tickets.Access(ctx, v, t)
+	if err != nil {
+		return ticket.ReplyResult{}, err
+	}
+	if !acc.Open {
+		return ticket.ReplyResult{}, ticketstore.TicketNotFoundError(t.ID.String())
+	}
+	v = s.tickets.CopyViewer(ctx, v, acc)
 	shaped, err := ticket.ShapeReply(v, req)
 	if err != nil {
 		return ticket.ReplyResult{}, err
 	}
-	if !ticket.CanView(t, v) {
-		return ticket.ReplyResult{}, ticketstore.TicketNotFoundError(t.ID.String())
+	// A signed-in copy's reply is charged the copy row's hour as its link's is
+	// (S1). It is charged after ShapeReply and the body rules, so a refused body
+	// or a read-only copy spends nothing, and it is refused before anything is
+	// stored.
+	if v.CC != nil && !v.IsStaff() {
+		if err := ticket.CheckReplyText(shaped.Request.Body, shaped.Request.Format); err != nil {
+			return ticket.ReplyResult{}, err
+		}
+		if err := s.chargeCopyReply(ctx, v.CC.RowID); err != nil {
+			return ticket.ReplyResult{}, err
+		}
 	}
+	// A copy recipient's reply is written with its copy row and its side: the
+	// viewer carries the row and tier (P1), and ActorOf turns them into the actor.
 	actor, ok := ticket.ActorOf(v)
 	if !ok {
 		return ticket.ReplyResult{}, ErrNoUserIdentity
@@ -397,6 +427,9 @@ func (s *Server) ListTickets(ctx context.Context, v viewer.Viewer, q url.Values,
 	}
 
 	f.Visibility = ticket.TicketVisibility(v)
+	// The picker's copied arm is a requester's (design 2.8): with copies off, or
+	// for anybody else, relation answers the caller's own tickets.
+	f.CopiesOn = f.Visibility == ticket.VisibilityReporter && v.TicketCCEnabled
 	scope, err := ticket.ParseScope(q.Get("scope"), def)
 	if err != nil {
 		return ticket.Listing{}, err
@@ -505,6 +538,23 @@ func (e *FiledIncompleteError) Error() string {
 
 // Refusal is the words, for the surfaces that read them (see wordsError).
 func (e *FiledIncompleteError) Refusal() string { return e.Error() }
+
+// chargeCopyReply spends one of the copy row's replies in the hour (cc-reply),
+// the budget a copy's link reply is charged. A refusal is the door's 429, with
+// the time left in the window.
+func (s *Server) chargeCopyReply(ctx context.Context, ccID uuid.UUID) error {
+	t, err := s.ccReplyLimiter.Take(ctx, ccID.String())
+	if err != nil {
+		return fmt.Errorf("charging a copy's reply: %w", err)
+	}
+	if !t.Allowed {
+		// The words are REST's own sentence for this code (tooManyAttempts); MCP
+		// reads them through Refusal, as it does for every rate limit.
+		return &OnBehalfError{Status: http.StatusTooManyRequests, Code: "rate_limited",
+			Message: "too many attempts; please wait and try again", RetryAfter: t.RetryAfter}
+	}
+	return nil
+}
 
 // writeDoorError answers a refusal from a door: the ones a door has that
 // handleError does not know (no user identity, a refusal to file on someone's

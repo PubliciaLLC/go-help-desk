@@ -25,6 +25,9 @@ var brandedShell = []emailtemplate.Override{
 func TestHTMLAll_EveryMailGetsAnHTMLPartOnceTheShellHasHTML(t *testing.T) {
 	for _, c := range goldenCases() {
 		t.Run(c.file, func(t *testing.T) {
+			if copyGolden(c.file) {
+				t.Skip(copyNoticeSkip)
+			}
 			_, plain := parts(t, captureMessage(t, c.send, nil))
 			mt, _, _, ps := readMessage(t, captureMessage(t, c.send, with(overrides(brandedShell...))))
 			require.Equal(t, "multipart/alternative", mt)
@@ -189,7 +192,7 @@ func TestJoined_BigShellsPutEveryTemplateOver(t *testing.T) {
 		NameHeader: {Name: NameHeader, HTML: `<div>` + pad(51*1024) + `</div>`},
 		NameFooter: {Name: NameFooter, HTML: `<div>` + pad(51*1024) + `</div>`},
 	}
-	require.Len(t, OverCapHTML(rows, defaultSiteName), 24)
+	require.Len(t, OverCapHTML(rows, defaultSiteName), 27, "every content template, the copy mails included")
 }
 
 func TestJoined_ABodyAloneIsOnlyChecked_WhenNoShellHasHTML(t *testing.T) {

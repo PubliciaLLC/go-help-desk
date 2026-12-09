@@ -74,6 +74,10 @@ var Quirks = []Quirk{
 		"every caller is answered as the guest form's viewer (guestFormViewer), whatever credential it carries: a requester or a staff credential gets the guest's list of fields, not its own. The cells of the other personas are not read on this route; the body is the same for them all"},
 }
 
+// offPosition is the guest position Off: no guest submission and no guest copies.
+// It is the one position in which a requester cannot copy (S6).
+var offPosition = Condition{Gates: []GateState{{"guest_submission_enabled", false}, {"guest_cc_enabled", false}}}
+
 // Exceptions is every one, none undeclared. (R.5, R.6, R.8, R.4, R.14.)
 var Exceptions = concat(
 	[]Exception{
@@ -84,6 +88,8 @@ var Exceptions = concat(
 			Why:  "with users_show_items off an item is not applied and the answer reports it under warnings (reason not_offered), where the gated cell would refuse"},
 		{Route: "POST /api/v1/tickets/{id}/replies#silent", Cap: TicketReplySilent, Persona: Requester, Answer: "2xx",
 			Why: "a requester's notify_customer false is not honoured: the reply is stored with notify_customer true and the answer carries warnings (field notify_customer, reason not_offered)"},
+		{Route: "POST /api/v1/tickets/{id}/replies#silent", Cap: TicketReplySilent, Persona: CC, Answer: "2xx",
+			Why: "a copy's notify_customer false is not honoured, as a requester's is: the reply is stored with notify_customer true and the answer carries warnings (not_offered)"},
 		{Route: "POST /api/v1/guest/tickets#priority", Cap: TicketCreatePriority, Persona: Guest, Answer: "2xx",
 			When: Condition{Gates: []GateState{{"guest_submission_enabled", true}}},
 			Why:  "the guest form's priority is accepted and ignored (D7): the ticket is filed without it"},
@@ -146,6 +152,108 @@ var Exceptions = concat(
 	each404("POST /api/v1/guest/follow-up#second", TicketFollowUp, "guest_submission_enabled"),
 	each404("POST /api/v1/guest/attachments#closed", TicketAttach, "guest_attachments_enabled"),
 	each404("POST /api/v1/guest/attachments#expired", TicketAttach, "guest_attachments_enabled"),
+
+	// The copy routes (WP-11): a guest's link to its copies is closed by the
+	// guest position, and every one of them by the copy switch.
+	each404("GET /api/v1/guest/ccs", TicketCCsRead, "guest_submission_enabled"),
+	each404("POST /api/v1/guest/ccs", TicketCCsAdd, "guest_submission_enabled"),
+	each404("DELETE /api/v1/guest/ccs/{ccId}", TicketCCsRemove, "guest_submission_enabled"),
+	each404("GET /api/v1/guest/ccs", TicketCCsRead, "ticket_cc_enabled"),
+	each404("POST /api/v1/guest/ccs", TicketCCsAdd, "ticket_cc_enabled"),
+	each404("DELETE /api/v1/guest/ccs/{ccId}", TicketCCsRemove, "ticket_cc_enabled"),
+	each404("DELETE /api/v1/guest/ccs/{ccId}#other", TicketCCsRemove, "guest_submission_enabled"),
+	each404("DELETE /api/v1/guest/ccs/{ccId}#other", TicketCCsRemove, "ticket_cc_enabled"),
+	[]Exception{
+		// A copy's own link is refused every other row, and the add (the generic 404).
+		{Route: "POST /api/v1/guest/ccs", Cap: TicketCCsAdd, Persona: Guest, Answer: "404:not_found",
+			When: Condition{State: "the link is a copy's"},
+			Why:  "a copy's own link never adds: the guest's generic 404, as for the guest's follow-up"},
+		// A copy's link is dead while copy recipients are off: every guest route it reaches
+		// answers the generic 404 then (TestCCLink_DiesWhenTicketCCIsOff), where the guest's
+		// own link reads its ticket in guest submission.
+		{Route: "GET /api/v1/guest/ticket", Cap: TicketRead, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
+			Why:  "a copy's link reads nothing while copy recipients are off: the switch ends every CC link (ccLinkMayReach)"},
+		// A copy's link replies (WP-11b 2): while the copy switch is off the link reads
+		// nothing, so its reply is the generic 404 (ccLinkMayReach); with the switch on, and
+		// guest submission off (the third position), a copy's link replies on an account's
+		// ticket. A read-only copy is refused the reply by its row, which the matrix declares
+		// (parityDeclaredAnswers), since a tier is not a state an Exception can name.
+		{Route: "POST /api/v1/guest/replies", Cap: TicketReplyPublic, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
+			Why:  "a copy's link replies nothing while copy recipients are off: the switch ends every CC link (ccLinkMayReach), so the reply is the generic 404"},
+		{Route: "POST /api/v1/guest/replies#expired", Cap: TicketReplyPublic, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
+			Why:  "a copy's link answers a reply in a Resolved-past-window state with the generic 404 while copy recipients are off: the switch ends the link first"},
+		// A copy's link uploads nothing while copy recipients are off: the switch ends every CC
+		// link (design §2.2; §2.4 step 2, GuestUploadsFor). Permanent: WP-21 keeps this answer.
+		{Route: "POST /api/v1/guest/attachments", Cap: TicketAttach, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
+			Why:  "a copy's link uploads nothing while copy recipients are off: the switch ends every CC link, so the upload is the generic 404"},
+		{Route: "POST /api/v1/guest/attachments#expired", Cap: TicketAttach, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", false}}, State: "the link is a copy's"},
+			Why:  "the #expired variant of the same upload: the switch ends the link before the lifecycle is read"},
+		// A copy's link uploads only while ticket_cc_attachments_enabled is on (S8). It does
+		// not read guest_attachments_enabled: the guest's own cell is the guest column, and
+		// the copy's answer is this Exception. The #expired variant is the same, before the
+		// lifecycle is read.
+		{Route: "POST /api/v1/guest/attachments", Cap: TicketAttach, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}, {"ticket_cc_attachments_enabled", false}}, State: "the link is a copy's"},
+			Why:  "a copy's link uploads nothing while ticket_cc_attachments_enabled is off, whatever guest_attachments_enabled says (guestUploadsMayReach)"},
+		{Route: "POST /api/v1/guest/attachments#expired", Cap: TicketAttach, Persona: Guest, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}, {"ticket_cc_attachments_enabled", false}}, State: "the link is a copy's"},
+			Why:  "the #expired variant: the copy uploads switch ends the link before the lifecycle is read"},
+		// A copy's signed-in upload is governed by the same switch as its link (SF1): while
+		// ticket_cc_attachments_enabled is off it is the generic 404, before the lifecycle is
+		// read (handleUploadAttachment). The reporter and staff are not copies and are not
+		// governed by it; with the switch on the copy's cell stands.
+		{Route: "POST /api/v1/tickets/{id}/attachments", Cap: TicketAttach, Persona: CC, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_attachments_enabled", false}}},
+			Why:  "a copy's signed-in upload is refused while ticket_cc_attachments_enabled is off, as its link is: the generic 404 (handleUploadAttachment)"},
+		{Route: "POST /api/v1/tickets/{id}/attachments#closed", Cap: TicketAttach, Persona: CC, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_attachments_enabled", false}}},
+			Why:  "the #closed variant: the switch answers before the lifecycle is read, so a Closed ticket is the generic 404 too"},
+		{Route: "POST /api/v1/tickets/{id}/attachments#expired", Cap: TicketAttach, Persona: CC, Answer: "404:not_found",
+			When: Condition{Gates: []GateState{{"ticket_cc_attachments_enabled", false}}},
+			Why:  "the #expired variant: the switch answers before the lifecycle is read, so a Resolved-past-window ticket is the generic 404 too"},
+		{Route: "POST /api/v1/guest/replies", Cap: TicketReplyPublic, Persona: Guest, Answer: "2xx",
+			When: Condition{Gates: []GateState{{"guest_submission_enabled", false}, {"guest_cc_enabled", true}, {"ticket_cc_enabled", true}}, State: "the link is a copy's"},
+			Why:  "in the third guest position a copy's link replies on an account's ticket, though the guest cells are closed: the copy's reply is the copy's own write (ccLinkMayReach)"},
+		{Route: "POST /api/v1/guest/replies#expired", Cap: TicketReplyPublic, Persona: Guest, Answer: "409:reopen_window_closed",
+			When: Condition{Gates: []GateState{{"guest_submission_enabled", false}, {"guest_cc_enabled", true}, {"ticket_cc_enabled", true}}, State: "the link is a copy's"},
+			Why:  "in the third guest position a copy's link replies on an account's ticket; past the reopen window it is refused as the guest is (lifecycleAllowsReply), though the guest cells are closed"},
+		// A copy's own link never follows up: the follow-up is the guest's, and the copy's
+		// answer is the generic 404 (handleGuestFollowUp).
+		{Route: "POST /api/v1/guest/follow-up", Cap: TicketFollowUp, Persona: Guest, Answer: "404:not_found",
+			When: Condition{State: "the link is a copy's"},
+			Why:  "a copy's link does not follow up: the guest's generic 404, as for a guest's second follow-up"},
+		{Route: "DELETE /api/v1/guest/ccs/{ccId}#other", Cap: TicketCCsRemove, Persona: Guest, Answer: "404:not_found",
+			Why: "a guest's link removes only the rows it may (a guest's own link: the rows it added; a copy's: its own row); another row is the generic 404, the same as no row (handleGuestRemoveCC)"},
+		{Route: "DELETE /api/v1/tickets/{id}/ccs/{ccId}#other", Cap: TicketCCsRemove, Persona: Requester, Answer: "403:forbidden",
+			Why: "a requester removes the rows it added; another row is 403 forbidden (the requester side may see the row, not remove it)"},
+		{Route: "DELETE /api/v1/tickets/{id}/ccs/{ccId}#other", Cap: TicketCCsRemove, Persona: CC, Answer: "403:forbidden",
+			Why: "a copy removes itself only; another row is 403 forbidden"},
+		// S6 (the owner's ruling): in the guest position Off, which is no guest
+		// submission and no guest copies, a requester cannot copy at all, on the add or
+		// at creation. The refusal is the switch's own words, whatever the address, so
+		// the answer says nothing about accounts. The cell stays open for a requester in
+		// the other positions, so the refusal is an Exception: a class the door answers
+		// in this position only. Staff copy in every position.
+		{Route: "POST /api/v1/tickets/{id}/ccs", Cap: TicketCCsAdd, Persona: Requester, When: offPosition, Answer: "403:forbidden",
+			Why: "a requester cannot add copies while the guest position is Off: refuseCCsOff, as with the switch off (requesterCopiesOff)"},
+		{Route: "POST /api/v1/tickets#cc", Cap: TicketCreateCC, Persona: Requester, When: offPosition, Answer: "403:forbidden",
+			Why: "a requester cannot copy at creation while the guest position is Off: refuseCCsOff before anything is read (handleCreateTicket)"},
+		{Route: "POST /api/v1/tickets/{id}/ccs#can_reply", Cap: TicketCCsGrantReply, Persona: Requester, Answer: "400:bad_request",
+			Why: "the Can reply box is an input refusal, not a permission: a requester who sends it is answered 400 bad_request, as for #phone"},
+		// Answered only while copy recipients are on: with the switch off the create is refused
+		// first (refuseCCsOff), so the input refusal is not what a caller sees there.
+		{Route: "POST /api/v1/tickets#cc_can_reply", Cap: TicketCCsGrantReply, Persona: Requester, Answer: "400:bad_request",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}}},
+			Why:  "a requester who sends cc_can_reply is refused 400 bad_request, whatever the value"},
+		{Route: "POST /api/v1/tickets#cc_can_reply", Cap: TicketCCsGrantReply, Persona: CC, Answer: "400:bad_request",
+			When: Condition{Gates: []GateState{{"ticket_cc_enabled", true}}},
+			Why:  "a copy who sends cc_can_reply is refused 400 bad_request"},
+	},
 
 	// ---- The consent page's routes answer 404 unavailable, with their own code, for
 	// every caller while connections are off (the switch, or an allow-list that

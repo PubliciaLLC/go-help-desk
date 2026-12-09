@@ -55,6 +55,7 @@ func parityAddConnections(e *parityEnv) {
 		role user.Role
 	}{
 		{fx.reqID, user.RoleUser}, {fx.staffID, user.RoleStaff}, {fx.adminID, user.RoleAdmin}, {fx.otherUser.ID, fx.otherUser.Role},
+		{fx.cc.account.ID, user.RoleUser}, {fx.cc.staff.ID, user.RoleStaff},
 	} {
 		started, err := h.connections.Authorize(ctx, connection.AuthorizeInput{
 			ClientID: app.ClientID, RedirectURI: redirect, ResponseType: "code",

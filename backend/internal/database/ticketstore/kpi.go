@@ -25,6 +25,8 @@ type kpiScope struct {
 
 	unrestricted         bool
 	reporterOnly         bool
+	excludeReported      bool
+	copiedTicketIDs      []uuid.UUID // never nil; the dashboard counts own tickets only
 	actorID              uuid.UUID
 	scopeGroupIDs        []uuid.UUID
 	scopeCategoryIDs     []uuid.UUID
@@ -48,6 +50,8 @@ func (s *Store) kpiScope(ctx context.Context, req report.Request) (kpiScope, err
 		tz:                   req.Query.TZ,
 		unrestricted:         p.Unrestricted,
 		reporterOnly:         p.ReporterOnly,
+		excludeReported:      p.ExcludeReported,
+		copiedTicketIDs:      p.CopiedTicketIds,
 		actorID:              p.ActorID,
 		scopeGroupIDs:        p.ScopeGroupIds,
 		scopeCategoryIDs:     p.ScopeCategoryIds,
@@ -68,6 +72,8 @@ func kpiPeriod(ctx context.Context, q *dbgen.Queries, sc kpiScope, p report.Peri
 		ToDay:                p.To.Time(),
 		Unrestricted:         sc.unrestricted,
 		ReporterOnly:         sc.reporterOnly,
+		ExcludeReported:      sc.excludeReported,
+		CopiedTicketIds:      sc.copiedTicketIDs,
 		ActorID:              sc.actorID,
 		ScopeGroupIds:        sc.scopeGroupIDs,
 		ScopeCategoryIds:     sc.scopeCategoryIDs,
@@ -113,6 +119,8 @@ func kpiCreatedByCategory(ctx context.Context, q *dbgen.Queries, sc kpiScope, p 
 		ToDay:                p.To.Time(),
 		Unrestricted:         sc.unrestricted,
 		ReporterOnly:         sc.reporterOnly,
+		ExcludeReported:      sc.excludeReported,
+		CopiedTicketIds:      sc.copiedTicketIDs,
 		ActorID:              sc.actorID,
 		ScopeGroupIds:        sc.scopeGroupIDs,
 		ScopeCategoryIds:     sc.scopeCategoryIDs,
@@ -141,6 +149,8 @@ func kpiCreatedByPriority(ctx context.Context, q *dbgen.Queries, sc kpiScope, p 
 		ToDay:                p.To.Time(),
 		Unrestricted:         sc.unrestricted,
 		ReporterOnly:         sc.reporterOnly,
+		ExcludeReported:      sc.excludeReported,
+		CopiedTicketIds:      sc.copiedTicketIDs,
 		ActorID:              sc.actorID,
 		ScopeGroupIds:        sc.scopeGroupIDs,
 		ScopeCategoryIds:     sc.scopeCategoryIDs,
@@ -170,6 +180,8 @@ func kpiVolume(ctx context.Context, q *dbgen.Queries, sc kpiScope, p report.Peri
 		ToDay:                p.To.Time(),
 		Unrestricted:         sc.unrestricted,
 		ReporterOnly:         sc.reporterOnly,
+		ExcludeReported:      sc.excludeReported,
+		CopiedTicketIds:      sc.copiedTicketIDs,
 		ActorID:              sc.actorID,
 		ScopeGroupIds:        sc.scopeGroupIDs,
 		ScopeCategoryIds:     sc.scopeCategoryIDs,
@@ -195,6 +207,8 @@ func kpiOpenByAge(ctx context.Context, q *dbgen.Queries, sc kpiScope, now time.T
 		Now:                  now,
 		Unrestricted:         sc.unrestricted,
 		ReporterOnly:         sc.reporterOnly,
+		ExcludeReported:      sc.excludeReported,
+		CopiedTicketIds:      sc.copiedTicketIDs,
 		ActorID:              sc.actorID,
 		ScopeGroupIds:        sc.scopeGroupIDs,
 		ScopeCategoryIds:     sc.scopeCategoryIDs,
@@ -220,6 +234,8 @@ func kpiOpenByAssignee(ctx context.Context, q *dbgen.Queries, sc kpiScope) ([]re
 	rows, err := q.KPIOpenByAssignee(ctx, dbgen.KPIOpenByAssigneeParams{
 		Unrestricted:         sc.unrestricted,
 		ReporterOnly:         sc.reporterOnly,
+		ExcludeReported:      sc.excludeReported,
+		CopiedTicketIds:      sc.copiedTicketIDs,
 		ActorID:              sc.actorID,
 		ScopeGroupIds:        sc.scopeGroupIDs,
 		ScopeCategoryIds:     sc.scopeCategoryIDs,
@@ -245,6 +261,8 @@ func kpiOpenByGroup(ctx context.Context, q *dbgen.Queries, sc kpiScope) ([]repor
 	rows, err := q.KPIOpenByGroup(ctx, dbgen.KPIOpenByGroupParams{
 		Unrestricted:         sc.unrestricted,
 		ReporterOnly:         sc.reporterOnly,
+		ExcludeReported:      sc.excludeReported,
+		CopiedTicketIds:      sc.copiedTicketIDs,
 		ActorID:              sc.actorID,
 		ScopeGroupIds:        sc.scopeGroupIDs,
 		ScopeCategoryIds:     sc.scopeCategoryIDs,

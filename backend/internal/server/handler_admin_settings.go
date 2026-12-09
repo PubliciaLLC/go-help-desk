@@ -400,17 +400,32 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The copy-recipient switches (1.3.0) are JSON booleans, checked for the same
+	// reason: a string or null stored would read as off with no word said.
+	for _, key := range []string{admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled, admin.KeyTicketCCAttachmentsEnabled} {
+		if raw, ok := body[key]; ok {
+			var on bool
+			if err := unmarshalSetting(raw, key, &on); err != nil {
+				handleError(w, err)
+				return
+			}
+		}
+	}
 
-	// Signup and guest submission both end in an email: the verification link,
-	// the guest's ticket link. With email off they look like they work and
-	// deliver nothing, so turning either ON is refused (#456).
+	// Signup, guest submission and copy recipients all end in an email: the
+	// verification link, the guest's ticket link, the copy notice. With email off
+	// they look like they work and deliver nothing, so turning any ON is refused
+	// (#456; the CC switches in 1.3.0).
 	//
 	// Compared against the stored value, not just the incoming one: the
 	// settings page PATCHes the whole object, so an install that already has
 	// either on with email off would otherwise get a 400 on every unrelated
 	// save. Those installs are warned (security-warnings), not switched off.
 	if !s.cfg.EmailEnabled() {
-		for _, key := range []string{admin.KeySelfSignupEnabled, admin.KeyGuestSubmissionEnabled} {
+		for _, key := range []string{
+			admin.KeySelfSignupEnabled, admin.KeyGuestSubmissionEnabled,
+			admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled,
+		} {
 			raw, ok := body[key]
 			if !ok {
 				continue
@@ -708,6 +723,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			admin.GuestAttachmentMaxPerTicketMin, admin.GuestAttachmentMaxPerTicketMax},
 		{admin.KeyGuestAttachmentUploadsPerHour, admin.ValidGuestAttachmentUploadsPerHour,
 			admin.GuestAttachmentUploadsPerHourMin, admin.GuestAttachmentUploadsPerHourMax},
+		{admin.KeyTicketCCMaxPerTicket, admin.ValidTicketCCMaxPerTicket,
+			admin.TicketCCMaxPerTicketMin, admin.TicketCCMaxPerTicketMax},
+		{admin.KeyTicketCCAddsPerHour, admin.ValidTicketCCAddsPerHour,
+			admin.TicketCCAddsPerHourMin, admin.TicketCCAddsPerHourMax},
+		{admin.KeyTicketCCNewPerAddressPerDay, admin.ValidTicketCCNewPerAddressPerDay,
+			admin.TicketCCNewPerAddressPerDayMin, admin.TicketCCNewPerAddressPerDayMax},
+		{admin.KeyTicketCCGuestAddsPerDay, admin.ValidTicketCCGuestAddsPerDay,
+			admin.TicketCCGuestAddsPerDayMin, admin.TicketCCGuestAddsPerDayMax},
 	} {
 		raw, ok := body[c.key]
 		if !ok {

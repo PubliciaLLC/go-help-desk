@@ -260,6 +260,8 @@ func (s *Store) CreateReply(ctx context.Context, r ticket.Reply) error {
 		NotifyCustomer: r.NotifyCustomer,
 		CreatedAt:      r.CreatedAt,
 		BodyFormat:     string(r.BodyFormat),
+		CcID:           database.NullUUID(r.CCID),
+		ByCc:           r.ByCC,
 	})
 }
 
@@ -396,15 +398,19 @@ func (s *Store) ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ticket.R
 	out := make([]ticket.Reply, len(rows))
 	for i, r := range rows {
 		out[i] = ticket.Reply{
-			ID:             r.ID,
-			TicketID:       r.TicketID,
-			AuthorID:       database.UUIDPtr(r.AuthorID),
-			AuthorName:     r.AuthorDisplayName.String,
-			Body:           r.Body,
-			BodyFormat:     ticket.TextFormat(r.BodyFormat),
-			Internal:       r.Internal,
-			NotifyCustomer: r.NotifyCustomer,
-			CreatedAt:      r.CreatedAt,
+			ID:                r.ID,
+			TicketID:          r.TicketID,
+			AuthorID:          database.UUIDPtr(r.AuthorID),
+			AuthorName:        r.AuthorDisplayName.String,
+			Body:              r.Body,
+			BodyFormat:        ticket.TextFormat(r.BodyFormat),
+			Internal:          r.Internal,
+			NotifyCustomer:    r.NotifyCustomer,
+			CreatedAt:         r.CreatedAt,
+			CCID:              database.UUIDPtr(r.CcID),
+			CCEmail:           r.CcEmail.String,
+			ByCC:              r.ByCc,
+			AuthorIsRequester: r.AuthorIsRequester,
 		}
 	}
 	return out, nil
@@ -425,6 +431,7 @@ func (s *Store) CreateAttachment(ctx context.Context, a ticket.Attachment) error
 		VirusName:       database.NullString(a.VirusName),
 		ContentMismatch: database.NullBool(a.ContentMismatch),
 		UploadedByGuest: a.UploadedByGuest,
+		CcID:            database.NullUUID(a.CCID),
 	})
 }
 
@@ -459,6 +466,8 @@ func (s *Store) GetAttachmentByID(ctx context.Context, id uuid.UUID) (ticket.Att
 		SHA256:          database.StringPtr(r.Sha256),
 		VirusName:       database.StringPtr(r.VirusName),
 		ContentMismatch: database.BoolPtr(r.ContentMismatch),
+		CCID:            database.UUIDPtr(r.CcID),
+		CCEmail:         r.CcEmail.String,
 	}, nil
 }
 
@@ -490,6 +499,8 @@ func (s *Store) ListAttachments(ctx context.Context, ticketID uuid.UUID) ([]tick
 			SHA256:          database.StringPtr(r.Sha256),
 			VirusName:       database.StringPtr(r.VirusName),
 			ContentMismatch: database.BoolPtr(r.ContentMismatch),
+			CCID:            database.UUIDPtr(r.CcID),
+			CCEmail:         r.CcEmail.String,
 		}
 	}
 	return out, nil
@@ -1018,6 +1029,8 @@ func (s *Store) VolumeByDay(ctx context.Context, f ticket.Filter, tz string, now
 		Priorities:           []string{},
 		Unrestricted:         p.Unrestricted,
 		ReporterOnly:         p.ReporterOnly,
+		ExcludeReported:      p.ExcludeReported,
+		CopiedTicketIds:      p.CopiedTicketIds,
 		ActorID:              p.ActorID,
 		ScopeGroupIds:        p.ScopeGroupIds,
 		ScopeCategoryIds:     p.ScopeCategoryIds,
@@ -1043,6 +1056,8 @@ func countParams(p dbgen.ListTicketsFilteredParams) dbgen.CountTicketsFilteredPa
 		SortKey:              p.SortKey,
 		Unrestricted:         p.Unrestricted,
 		ReporterOnly:         p.ReporterOnly,
+		ExcludeReported:      p.ExcludeReported,
+		CopiedTicketIds:      p.CopiedTicketIds,
 		ActorID:              p.ActorID,
 		ScopeGroupIds:        p.ScopeGroupIds,
 		ScopeCategoryIds:     p.ScopeCategoryIds,
@@ -1083,18 +1098,22 @@ func countParams(p dbgen.ListTicketsFilteredParams) dbgen.CountTicketsFilteredPa
 func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time) (dbgen.ListTicketsFilteredParams, error) {
 	sortKey, sortDir := f.ResolvedSort()
 	p := dbgen.ListTicketsFilteredParams{
-		Now:           now,
-		Sla:           string(f.SLA),
-		SortKey:       string(sortKey),
-		SortDir:       string(sortDir),
-		Unrestricted:  f.Visibility == ticket.VisibilityAll,
-		ReporterOnly:  f.Visibility == ticket.VisibilityReporter,
-		ActorID:       f.ActorID,
-		Queue:         queueName(f.Queue),
-		HeldBy:        string(f.HeldBy),
-		ExcludeClosed: f.ExcludeClosed,
-		AwaitingReply: f.AwaitingReply,
-		ReopenedAfter: database.NullTime(f.ReopenedAfter),
+		Now:          now,
+		Sla:          string(f.SLA),
+		SortKey:      string(sortKey),
+		SortDir:      string(sortDir),
+		Unrestricted: f.Visibility == ticket.VisibilityAll,
+		ReporterOnly: f.Visibility == ticket.VisibilityReporter,
+		// The picker's relation (design 2.8). Zero values are today's list: the
+		// caller's own tickets and no copies. Set below from the store's read.
+		ExcludeReported: !f.TakesReported(),
+		CopiedTicketIds: []uuid.UUID{},
+		ActorID:         f.ActorID,
+		Queue:           queueName(f.Queue),
+		HeldBy:          string(f.HeldBy),
+		ExcludeClosed:   f.ExcludeClosed,
+		AwaitingReply:   f.AwaitingReply,
+		ReopenedAfter:   database.NullTime(f.ReopenedAfter),
 		// Arrays are never nil: the SQL guard is cardinality(), and an absent
 		// filter is an empty array, not a NULL one.
 		StatusIds:      f.AllStatusIDs(),
@@ -1168,6 +1187,15 @@ func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time
 	}
 	if r := strings.TrimSpace(f.Requester); r != "" {
 		p.RequesterPattern = sql.NullString{String: "%" + likeEscaper.Replace(r) + "%", Valid: true}
+	}
+	// The copied tickets are read only for a requester whose request takes them
+	// (relation cc or all, with copies on). Everything else binds an empty array.
+	if f.Visibility == ticket.VisibilityReporter && f.TakesCopied() {
+		ids, err := s.q.ListCopiedTicketIDs(ctx, f.ActorID)
+		if err != nil {
+			return p, fmt.Errorf("listing the caller's copied tickets: %w", err)
+		}
+		p.CopiedTicketIds = append(p.CopiedTicketIds, ids...)
 	}
 	return p, nil
 }
@@ -1274,16 +1302,25 @@ func (s *Store) CreateGuestToken(ctx context.Context, id, ticketID uuid.UUID, ha
 
 // TicketByGuestToken returns ticket.ErrGuestTokenNotFound for every reason a
 // token does not resolve, so the caller has one case to answer and cannot leak
-// which one it was.
+// which one it was. A CC's link is refused here too: it is not the guest's
+// link, and answering it as one would give a CC the guest's powers. The service
+// reaches both principals through GuestLinkByToken; this guest-only form is what
+// the store's own tests pin.
 func (s *Store) TicketByGuestToken(ctx context.Context, hash string) (ticket.Ticket, error) {
-	row, err := s.q.GetTicketByGuestToken(ctx, hash)
+	t, cc, err := s.TicketAndCCByGuestToken(ctx, hash)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ticket.Ticket{}, ticket.ErrGuestTokenNotFound
-		}
-		return ticket.Ticket{}, fmt.Errorf("resolving guest token: %w", err)
+		return ticket.Ticket{}, err
 	}
-	return fromRow(ticketRow(row)), nil
+	if cc.Valid {
+		return ticket.Ticket{}, ticket.ErrGuestTokenNotFound
+	}
+	return t, nil
+}
+
+// GuestLinkByToken is the principal-aware lookup: the ticket, and the copy row
+// when the token is a CC's own link (invalid for the guest's).
+func (s *Store) GuestLinkByToken(ctx context.Context, hash string) (ticket.Ticket, uuid.NullUUID, error) {
+	return s.TicketAndCCByGuestToken(ctx, hash)
 }
 
 func (s *Store) TouchGuestToken(ctx context.Context, hash string) error {

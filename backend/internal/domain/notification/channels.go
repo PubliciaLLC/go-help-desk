@@ -91,7 +91,10 @@ func Carries(channel string, ev Event) bool {
 		if ev.Type == EventPasswordResetRequested {
 			return false
 		}
-		return ev.Recipient != "" || ev.GuestLink || ev.StaffUserID != nil || (len(ev.Kinds) > 0 && ev.MailsStaff())
+		// A copy recipient has no address here either: it is read when the copy
+		// is sent (#696).
+		copies := len(ev.CCMail) > 0 || len(ev.CCAdded) > 0 || ev.CCNotifyRequester
+		return ev.Recipient != "" || ev.GuestLink || ev.StaffUserID != nil || copies || (len(ev.Kinds) > 0 && ev.MailsStaff())
 	case "verification":
 		return ev.Type == EventRegistrationVerify || ev.Type == EventPasswordResetRequested
 	}

@@ -14,13 +14,18 @@ import (
 )
 
 // viewerSettings are the settings a viewer is made from, read together in one
-// statement: the four #711's catalogue policy combines and the scope switch.
+// statement: the four #711's catalogue policy combines, the scope switch and the
+// two copy-recipient switches (1.3.0), so access checks read no setting of
+// their own per request.
 var viewerSettings = []string{
 	admin.KeyGuestSubmissionEnabled,
 	admin.KeyGuestsShowTypes,
 	admin.KeyGuestsShowItems,
 	admin.KeyUsersShowItems,
 	admin.KeyTicketScopeEnforced,
+	admin.KeyGuestCCEnabled,
+	admin.KeyTicketCCEnabled,
+	admin.KeyTicketCCAttachmentsEnabled,
 }
 
 // buildViewer is who is asking, worked out once for the request: the kind of
@@ -81,6 +86,8 @@ func (s *Server) finish(ctx context.Context, v viewer.Viewer) (viewer.Viewer, er
 		return viewer.Viewer{}, fmt.Errorf("building viewer: %w", err)
 	}
 	v.Levels = catalogue.VisibleLevels(ctx, snap, v.Who())
+	v.TicketCCEnabled = snap.TicketCCEnabled(ctx)
+	v.TicketCCAttachmentsEnabled = snap.TicketCCAttachmentsEnabled(ctx)
 	if v.Kind != viewer.Staff {
 		return v, nil
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -29,16 +30,16 @@ func guestHandler(t *testing.T, resolve authmw.GuestTokenResolver) http.Handler 
 }
 
 func alwaysResolves(id string) authmw.GuestTokenResolver {
-	return func(context.Context, string) (string, error) { return id, nil }
+	return func(context.Context, string) (string, uuid.UUID, error) { return id, uuid.Nil, nil }
 }
 
 // The middleware admits a request whose token resolves, and hands the handler
 // the ticket rather than the token.
 func TestGuestAuth_AdmitsAResolvableToken(t *testing.T) {
 	var seen string
-	h := guestHandler(t, func(_ context.Context, raw string) (string, error) {
+	h := guestHandler(t, func(_ context.Context, raw string) (string, uuid.UUID, error) {
 		seen = raw
-		return guestTicket, nil
+		return guestTicket, uuid.Nil, nil
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -64,8 +65,8 @@ func TestGuestAuth_EveryRefusalIsIdentical(t *testing.T) {
 		{"bearer is not guest", "Bearer ", alwaysResolves(guestTicket)},
 		{"empty token", "Guest ", alwaysResolves(guestTicket)},
 		{"whitespace token", "Guest    ", alwaysResolves(guestTicket)},
-		{"token does not resolve", "Guest abc123", func(context.Context, string) (string, error) {
-			return "", errNope
+		{"token does not resolve", "Guest abc123", func(context.Context, string) (string, uuid.UUID, error) {
+			return "", uuid.Nil, errNope
 		}},
 	}
 

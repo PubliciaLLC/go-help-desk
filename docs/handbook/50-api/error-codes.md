@@ -58,7 +58,7 @@ Not applicable: error codes read and write no table.
 ## Rules
 
 1. In the code read, every envelope error but one is written by `apierr.Write`, either directly (middleware, MCP transport) or through `server.Error`. The exception is `400 invalid_template`, which `invalidTemplate` writes with `JSON` because its envelope carries four more members (`field`, `line`, `col`, `errors`) (src: backend/internal/server/handler_admin_email_templates.go#invalidTemplate); a source-scan test refuses `http.Error` and `http.NotFound` in the server and middleware packages outside a short allow-list. (src: backend/internal/apierr/apierr.go#Write) (src: backend/internal/server/respond.go#Error) (test: backend/internal/server/no_plain_text_errors_test.go#TestNoPlainTextErrorWriters)
-2. The server writes 189 distinct envelope codes at `verified_at`: 178 passed as a string literal to `Error` or `apierr.Write`, 7 that belong to the ten choice-list settings (the four staff email overrides share `invalid_staff_email_override`; written by `refuseChoice`), 3 for SAML metadata (written through `samlSettings.metadataRefusal`), and `invalid_template`, written by `invalidTemplate` through `JSON`. (src: backend/internal/server/handler_admin_settings.go#refuseChoice) (src: backend/internal/server/handler_admin_sso_guard.go#samlSettings.metadataRefusal) (spec: DESIGN.md, section "REST API")
+2. The server writes 189 distinct envelope codes at `verified_at` (193 on the CC build, with the four copy codes): 178 passed as a string literal to `Error` or `apierr.Write`, 7 that belong to the ten choice-list settings (the four staff email overrides share `invalid_staff_email_override`; written by `refuseChoice`), 3 for SAML metadata (written through `samlSettings.metadataRefusal`), and `invalid_template`, written by `invalidTemplate` through `JSON`. (src: backend/internal/server/handler_admin_settings.go#refuseChoice) (src: backend/internal/server/handler_admin_sso_guard.go#samlSettings.metadataRefusal) (spec: DESIGN.md, section "REST API")
 3. A code means one thing, but three codes are written under two statuses: `invalid_image` (`400` for a logo or site icon upload, `422` for an image attachment that does not decode), `tag_deleted` (`409` when an administrator creates a tag whose name a deactivated tag holds, `403` when a deactivated tag is added to a ticket), and `unavailable` (`404` from the consent routes while connections are off, `503` when webhook redelivery is not wired). (src: backend/internal/server/handler_logo.go#Server.handleUploadLogo) (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/server/handler_tags.go#Server.handleAdminCreateTag) (src: backend/internal/server/handler_tags.go#Server.handleAddTicketTag) (src: backend/internal/server/handler_connect.go#connectUnavailable) (src: backend/internal/server/handler_admin_webhook_history.go#Server.handleRedeliverWebhook)
 4. The client-credentials endpoint `POST /api/v1/auth/oauth/token` uses the envelope, with OAuth-style codes in it (`invalid_request`, `invalid_client`, `invalid_scope`, `unsupported_grant_type`); a `401 invalid_client` on a form request that sent HTTP Basic also carries `WWW-Authenticate: Basic realm="go-help-desk"`. (src: backend/internal/server/handler_oauth_token.go#Server.grantClientCredentials) (src: backend/internal/server/handler_oauth_token.go#challengeBasic) (spec: DESIGN.md, section "OAuth token endpoint (C-09)")
 5. The root OAuth endpoints write 11 codes in the OAuth shape, with `Cache-Control: no-store` and `Pragma: no-cache`; `error_description` is left out when empty. A `401 invalid_client` from `POST /oauth/token` carries `WWW-Authenticate: Basic realm="oauth"` only when the request sent HTTP Basic. (src: backend/internal/server/connections.go#oauthError) (src: backend/internal/server/oauth_token.go#Server.handleConnectionToken)
@@ -90,12 +90,11 @@ Not applicable: this note is a catalogue. The order in which refusals are reache
 Counted at `verified_at` with a throw-away Go program that parses every non-test `.go` file
 under `backend/internal` and `backend/cmd` (`go/ast`), finds every call of `Error`,
 `server.Error`, `apierr.Write` and `oauthError`, and groups the calls by code; the ten codes
-passed as variables were followed to their values by hand (rule 2). 495 calls were found:
-437 of `Error`, 24 of `apierr.Write` and 34 of `oauthError`. Since the previous count, the two
+passed as variables were followed to their values by hand (rule 2). 495 calls were found at `verified_at` (505 on the CC build: 447 of `Error`, 24 of `apierr.Write` and 34 of `oauthError`). Since the previous count, the two
 `saml_required` refusals in the local sign-in handler are gone (a right password for a
 SAML-only account now answers `invalid_credentials`), and two calls were added: the
 `webhook_secret_unreadable` 409 and a second `invalid_mfa_code` 401 for a replayed code. The
-total is still 495, and the 178 literal envelope codes are the same in number. "Where" names the enclosing
+CC build adds ten `Error` calls, all of them with codes already listed, and the four copy codes (below) are written through a variable in `ccAnswerErr`, so the walk does not see them; the 178 literal envelope codes are the same in number. "Where" names the enclosing
 function; when more than three functions write a code, the count and one example are given.
 
 | Code | Status | Example message | Where |
@@ -105,11 +104,15 @@ function; when more than three functions write a code, the count and one example
 | `apps_not_disconnected` | `500` | Your connected apps could not be disconnected, so nothing was signed out. Try again. | (src: backend/internal/server/handler_me_sessions.go#Server.handleRevokeMySessions) |
 | `assertion_refused` | `401` | (composed at run time) | (src: backend/internal/server/handler_passkeys.go#passkeyCeremonyError) |
 | `attachments_unavailable` | `503` | attachments are temporarily unavailable: the server cannot write to its attachment stor... | (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) |
-| `bad_request` | `400` | the request body could not be read | 81 functions in 29 files, for example (src: backend/internal/mcp/server.go#limitBody) |
+| `bad_request` | `400` | the request body could not be read | 82 functions in 30 files, for example (src: backend/internal/mcp/server.go#limitBody) |
 | `body_too_long` | `400` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `cannot_issue_for_administrator` | `400` | a key can be issued on behalf of a staff member, or for yourself, but not for another a... | (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateAPIKey) |
 | `cannot_link_self` | `400` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `category_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
+| `cc_address_unavailable` | `422` | (composed at run time) | a copy refusal of the CC build, written by `ccAnswerErr` in `handler_ccs.go` (not in the walk above; the file does not exist at `verified_at`) |
+| `cc_is_requester` | `409` | (composed at run time) | a copy refusal of the CC build, written by `ccAnswerErr` in `handler_ccs.go` (not in the walk above; the file does not exist at `verified_at`) |
+| `cc_limit` | `409` | (composed at run time) | a copy refusal of the CC build, written by `ccAnswerErr` in `handler_ccs.go` (not in the walk above; the file does not exist at `verified_at`) |
+| `cc_needs_account` | `422` | (composed at run time) | a copy refusal of the CC build, written by `ccAnswerErr` in `handler_ccs.go` (not in the walk above; the file does not exist at `verified_at`) |
 | `challenge_expired` | `400` | (composed at run time) | (src: backend/internal/server/handler_passkeys.go#passkeyCeremonyError) |
 | `checked_recently` | `429` | this file was checked less than seven days ago; it can be checked again on " +  tooSoon... | (src: backend/internal/server/handler_attachments.go#Server.handleRecheckAttachmentReputation) |
 | `conflict` | `409` | the account changed (its role, most likely) while the key was being created; try again | (src: backend/internal/server/handler_admin_credentials.go#keyCreateError) (src: backend/internal/server/respond.go#handleError) |
@@ -131,7 +134,7 @@ function; when more than three functions write a code, the count and one example
 | `follow_up_exists` | `409` | this ticket already has a follow-up | (src: backend/internal/server/respond.go#handleError) |
 | `follower_cannot_view_ticket` | `422` | that person cannot see this ticket, so they cannot follow it | (src: backend/internal/server/handler_followers.go#Server.handleAddFollower) |
 | `follower_not_eligible` | `422` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
-| `forbidden` | `403` | session not available to this caller | 6 functions in 6 files, for example (src: backend/internal/mcp/server.go#writeSessionRefused) |
+| `forbidden` | `403` | session not available to this caller | 9 functions in 7 files, for example (src: backend/internal/mcp/server.go#writeSessionRefused) |
 | `group_name_taken` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `guest_attachment_limit` | `409` | (composed at run time) | (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/server/handler_guest.go#Server.handleGuestUploadAttachment) |
 | `https_required` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_settings_connections.go#Server.refuseConnectionSettings) |
@@ -205,7 +208,7 @@ function; when more than three functions write a code, the count and one example
 | `no_verdict` | `409` | nothing has been looked up for this file yet, so there is nothing to re-check | (src: backend/internal/server/handler_attachments.go#noVerdictToRecheck) |
 | `not_available` | `503` | email templates are not available | (src: backend/internal/server/handler_admin_email_templates.go#Server.templatesAvailable) |
 | `not_downloadable` | `403` | attachments can only be downloaded, not rendered in the page | (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment) |
-| `not_found` | `404` | not found | 21 functions in 14 files, for example (src: backend/internal/middleware/guestauth.go#guestNotFound) |
+| `not_found` | `404` | not found | 25 functions in 17 files, for example (src: backend/internal/middleware/guestauth.go#guestNotFound) |
 | `not_implemented` | `501` | WASM plugin upload not yet implemented | (src: backend/internal/server/handler_admin_plugins.go#Server.handleInstallPlugin) (src: backend/internal/server/handler_admin_plugins.go#Server.handleUninstallPlugin) |
 | `oidc_not_configured` | `503` | OIDC is not configured | (src: backend/internal/server/handler_oidc.go#Server.handleOIDCLogin) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback) |
 | `origin_not_allowed` | `403` | (composed at run time) | (src: backend/internal/server/origin_guard.go#originGuard.wrap) |
@@ -220,7 +223,7 @@ function; when more than three functions write a code, the count and one example
 | `password_too_long` | `400` | (composed at run time) | (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) |
 | `password_too_short` | `400` | (composed at run time) | (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) |
 | `policy_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
-| `rate_limited` | `429` | too many attempts; please wait and try again | (src: backend/internal/middleware/actorlimit.go#ActorLimit) (src: backend/internal/server/handler_guest.go#Server.handleGuestUploadAttachment) (src: backend/internal/server/respond.go#tooManyAttempts) |
+| `rate_limited` | `429` | too many attempts; please wait and try again | 4 functions in 4 files, for example (src: backend/internal/middleware/actorlimit.go#ActorLimit) |
 | `read_error` | `500` | failed to read upload | (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/server/handler_logo.go#Server.handleUploadLogo) (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |
 | `readonly_setting` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `reauth_required` | `403` | Confirm it's you to continue. | (src: backend/internal/middleware/reauth.go#RecentAuthOrRefuse) |
@@ -249,7 +252,7 @@ function; when more than three functions write a code, the count and one example
 | `service_account` | `409` | (composed at run time) | (src: backend/internal/server/handler_admin_users.go#Server.handleUpdateUser) (src: backend/internal/server/handler_admin_users.go#Server.handleDeleteUser) (src: backend/internal/server/respond.go#handleError) |
 | `service_account_cannot_own_key` | `400` | a service account (an OAuth client's identity) cannot own an API key | (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateAPIKey) |
 | `session_ended` | `401` | Your session has ended. Sign in again. | (src: backend/internal/server/handler_connect.go#connectError) (src: backend/internal/server/handler_me_sessions.go#Server.handleEndUnverifiedSessions) (src: backend/internal/server/respond.go#handleError) |
-| `session_required` | `403` | an API key or OAuth client cannot change instance settings; this requires a signed-in s... | 4 functions in 4 files, for example (src: backend/internal/middleware/auth.go#writeSessionRequired) |
+| `session_required` | `403` | an API key or OAuth client cannot change instance settings; this requires a signed-in s... | 5 functions in 5 files, for example (src: backend/internal/middleware/auth.go#writeSessionRequired) |
 | `sessions_not_ended` | `500` | The sessions could not be ended, so nothing was ended. Try again. | (src: backend/internal/server/handler_me_sessions.go#Server.handleEndUnverifiedSessions) |
 | `settings_error` | `500` | saving logo URL to settings | (src: backend/internal/server/handler_logo.go#Server.handleUploadLogo) (src: backend/internal/server/handler_logo.go#Server.handleDeleteLogo) |
 | `setup_token_invalid` | `403` | the setup token is missing or wrong; it is the SETUP_TOKEN the server was started with | (src: backend/internal/server/handler_setup.go#Server.handleSetup) |
@@ -379,10 +382,10 @@ No test holds the list of codes in this note to the code; the list is a count at
 > error text as the message, under codes of their own. Most other `500` paths say "an internal
 > error occurred"; the door's incomplete-filing `500` names the ticket instead. Should these go through `handleError`? (Also on the corrections list as S-27.)
 
-> [!question] The count of 189 envelope codes and 11 OAuth codes is a snapshot. No test fails
+> [!question] The count of 189 envelope codes (193 on the CC build) and 11 OAuth codes is a snapshot. No test fails
 > when a code is added, so this list goes stale silently. A test that scans for codes (as the
 > program used here does) and compares them to a list would keep it current. The program does not see
-> a code written through `JSON`; `invalid_template` is the only one, found by searching for a literal `"error"` key, and it is counted in the 189.
+> a code written through `JSON`; `invalid_template` is the only one, found by searching for a literal `"error"` key, and it is counted in the 189 (and in the 193 on the CC build).
 
 > [!question] DESIGN.md, section "REST API" ("Settings dump and choice-list settings"), says six
 > settings take one value from a fixed list and names six. The code has ten choice-list settings:

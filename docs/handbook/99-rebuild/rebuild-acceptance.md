@@ -248,7 +248,7 @@ No row of this gate passes at M5:
 | (test: backend/internal/server/capability_routes_test.go#TestCapability_RouteCapsAgreeWithRoutePolicy) | the table's doors agree with the route classes | - | M6 |
 | (test: backend/internal/server/origin_guard_test.go#TestOriginGuard_Allows) | the origin guard's rule, case by case | - | M6 |
 | (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof) | the routes that always ask refuse a stale session | DB | M9 |
-| (test: backend/internal/server/parity_harness_selftest_test.go#TestParityCallers_AreWhoTheTableDeclares) | the harness has exactly 49 callers | - | M8 |
+| (test: backend/internal/server/parity_harness_selftest_test.go#TestParityCallers_AreWhoTheTableDeclares) | the harness has exactly 53 callers | - | M8 |
 | (test: backend/internal/server/parity_rest_test.go#TestParityMatrix_RESTPlanShape) | the REST plan's base and profile selections | - | M8 |
 | (test: backend/internal/server/parity_leakguard_unit_test.go#TestParityGuard) | the leak guard's verdicts, row by row | - | M8 |
 | (test: backend/internal/server/parity_harness_pure_test.go#TestParityClassify) | the answer classes the goldens record | - | M6 |
@@ -282,7 +282,7 @@ route fails them until the route exists.
 | (test: backend/internal/server/notify/outbox_test.go#TestWorker_RetriesWithBackoffThenFails) | a failed send is retried later and given up after the last attempt | - | M7 |
 | (test: backend/cmd/server/outbox_wiring_test.go#TestCheckOutboxWiring) | the start-up wiring check | - | M7 |
 | (test: backend/internal/server/notify/golden_test.go#TestGolden_EveryMailIsByteIdenticalWithNoOverride) | every mail, with no template edited, equals its golden file byte for byte | - | M7 |
-| (test: backend/internal/server/notify/golden_test.go#TestGolden_CoversEveryTemplate) | there are exactly 24 templates and each has a golden case | - | M7 |
+| (test: backend/internal/server/notify/golden_test.go#TestGolden_CoversEveryTemplate) | there are exactly 27 templates and each has a golden case | - | M7 |
 | (test: backend/internal/server/notify/staff_test.go#TestStaffFanout_EachSwitchIsHonoured) | each staff email switch decides its own events | - | M7 |
 | (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_AWildcardHookGetsOneDeliveryPerChange) | one webhook delivery per change | - | M7 |
 | (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_ReceiverRecomputesOverTimestampDeliveryAndBody) | a receiver recomputes the signature | - | M7 |
@@ -430,7 +430,7 @@ that [[backend-integration-tests]] describes.
 3. The parity goldens are compared, not written, unless the `-update-parity` flag is set; an acceptance run never sets it. (src: backend/internal/server/parity_golden_test.go#updateParity)
 4. The email goldens are compared, not written, unless `GHD_UPDATE_GOLDEN` is set; an acceptance run leaves it unset. (test: backend/internal/server/notify/golden_test.go#TestGolden_EveryMailIsByteIdenticalWithNoOverride)
 5. The mail templates are exactly 24, each reached by a golden case; there are 27 golden `.eml` files (counted with `ls backend/internal/server/notify/testdata/golden | wc -l`), because some templates have a case without a tracking number or for a guest. (test: backend/internal/server/notify/golden_test.go#TestGolden_CoversEveryTemplate)
-6. The parity harness has exactly 49 callers. (test: backend/internal/server/parity_harness_selftest_test.go#TestParityCallers_AreWhoTheTableDeclares)
+6. The parity harness has exactly 53 callers. (test: backend/internal/server/parity_harness_selftest_test.go#TestParityCallers_AreWhoTheTableDeclares)
 7. The REST golden holds a row for every planned caller, key and profile and no other, checked without a database. (test: backend/internal/server/parity_rest_test.go#TestParityMatrix_RESTGoldenIsComplete)
 8. `npm test` is `vitest run`, `npm run test:e2e` is `playwright test`, and `npm run test:e2e:csp` builds and runs the CSP configuration. (src: frontend/package.json:10) (src: frontend/package.json:12) (src: frontend/package.json:14)
 

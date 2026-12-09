@@ -28,6 +28,7 @@ type Querier interface {
 	AcceptTOTPStep(ctx context.Context, arg AcceptTOTPStepParams) (int64, error)
 	AddGroupMember(ctx context.Context, arg AddGroupMemberParams) error
 	AddGroupScope(ctx context.Context, arg AddGroupScopeParams) error
+	AddTicketCCOptOut(ctx context.Context, arg AddTicketCCOptOutParams) error
 	// Rows affected is 1 for a new follower and 0 for one already following, which
 	// is how the service tells a change worth an audit entry from a repeat.
 	AddTicketFollower(ctx context.Context, arg AddTicketFollowerParams) (int64, error)
@@ -250,6 +251,10 @@ type Querier interface {
 	// transition mentions it. Counting first turns a raw foreign-key 500 into an
 	// explanation the administrator can act on.
 	CountStatusHistoryByStatus(ctx context.Context, toStatusID uuid.UUID) (int64, error)
+	// Read under the ticket row lock (GetTicketByIDForUpdate in the same
+	// transaction). Without the lock two adds at the last slot both count one
+	// fewer than the cap and both insert.
+	CountTicketCCs(ctx context.Context, ticketID uuid.UUID) (int64, error)
 	// tickets.category_id is ON DELETE RESTRICT. Counting first turns the raw
 	// foreign-key 500 into a 409 that says how many tickets are in the way (#418).
 	CountTicketsByCategory(ctx context.Context, categoryID uuid.UUID) (int64, error)
@@ -350,11 +355,15 @@ type Querier interface {
 	// covered by the lifecycle statements (users.sql), which delete again, in a
 	// second statement of the same transaction, once they hold the owner's row.
 	CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (int64, error)
+	// A copy recipient's upload names its copy row (cc_id) and carries that row's
+	// address for staff (cc_email), read from the row in the same statement (WP-20).
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
 	// via, credential_kind and credential_id are where the write came from (see
 	// audit.Provenance). All NULL when the write carried none, and NULL together or
 	// not at all for the credential (audit_log_credential_pair_check).
 	CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error
+	// A CC's own link: the same token table, with the row it belongs to.
+	CreateCCGuestAccessToken(ctx context.Context, arg CreateCCGuestAccessTokenParams) error
 	CreateCannedResponse(ctx context.Context, arg CreateCannedResponseParams) (CannedResponse, error)
 	CreateCategory(ctx context.Context, arg CreateCategoryParams) error
 	// ── Assignments ───────────────────────────────────────────────────────────────
@@ -378,6 +387,9 @@ type Querier interface {
 	// author_id is NULL for a reply written by a guest, who has no account. That is
 	// the only way it is NULL: every other path passes the acting user.
 	// body_format has no column default (migration 000055), so every writer names it.
+	// A copy recipient's reply names its copy row (cc_id) and carries that row's
+	// address for staff (cc_email, read from the row in the same statement), and
+	// its side (by_cc) is fixed here, so removing the row later changes nothing.
 	CreateReply(ctx context.Context, arg CreateReplyParams) error
 	CreateSLAPolicy(ctx context.Context, arg CreateSLAPolicyParams) error
 	CreateSLARecord(ctx context.Context, arg CreateSLARecordParams) error
@@ -421,6 +433,8 @@ type Querier interface {
 	// table is estimated at about one row (measured at default planner settings).
 	// The CTE is evaluated once, whatever the plan.
 	DeleteAuditLogBatch(ctx context.Context, arg DeleteAuditLogBatchParams) (int64, error)
+	// Rotation of ONE CC's link. Other CCs and the guest keep theirs.
+	DeleteCCGuestAccessTokens(ctx context.Context, ccID uuid.NullUUID) error
 	DeleteCannedResponse(ctx context.Context, id uuid.UUID) (int64, error)
 	// Takes the custom-field assignments of the category, of its types and of
 	// their items with it (#419). custom_field_assignments.scope_id has no foreign
@@ -483,9 +497,11 @@ type Querier interface {
 	// "Also disconnect my older connections to this app".
 	DeleteGrantsForUserClient(ctx context.Context, arg DeleteGrantsForUserClientParams) ([]DeleteGrantsForUserClientRow, error)
 	DeleteGroup(ctx context.Context, id uuid.UUID) (int64, error)
-	// Rotation: remove what the ticket has, then insert a replacement in the same
-	// transaction. Used only for a ticket that is not Closed — closing no longer
-	// revokes (#349), and a Closed ticket's links are added to, never replaced.
+	// Rotation of the GUEST's link: remove the guest's tokens on the ticket, then
+	// insert a replacement in the same transaction. The cc_id IS NULL term keeps
+	// the CC links, which rotate per principal (M5). Used only for a ticket that
+	// is not Closed: closing no longer revokes (#349), and a Closed ticket's links
+	// are added to, never replaced.
 	DeleteGuestAccessTokensForTicket(ctx context.Context, ticketID uuid.UUID) error
 	// As DeleteCategory: the item's field assignments go in the same statement.
 	DeleteItem(ctx context.Context, arg DeleteItemParams) (int64, error)
@@ -515,6 +531,11 @@ type Querier interface {
 	// this database (whose clock sets spent_at).
 	DeleteStaleSAMLHandovers(ctx context.Context) error
 	DeleteStatus(ctx context.Context, id uuid.UUID) error
+	// The row's guest tokens go with it (cascade on the composite foreign key).
+	DeleteTicketCC(ctx context.Context, arg DeleteTicketCCParams) (int64, error)
+	// A staff add clears the opt-out of the address it adds (§2.2). Returns 1 when
+	// one was there.
+	DeleteTicketCCOptOut(ctx context.Context, arg DeleteTicketCCOptOutParams) (int64, error)
 	DeleteTicketLink(ctx context.Context, arg DeleteTicketLinkParams) (int64, error)
 	// As DeleteCategory: the type's own and its items' field assignments go in the
 	// same statement.
@@ -620,6 +641,10 @@ type Querier interface {
 	// the link failed at the end with "invalid or already used token" — which is
 	// exactly the dead end that check was added to prevent.
 	EmailIsTaken(ctx context.Context, email string) (bool, error)
+	// The email-only rows for one address, on every ticket, for the conversion
+	// (§2.3). Only the copy rows are locked (FOR UPDATE OF c). The ticket row is read
+	// for its requester and is not locked, so a proof never queues behind a ticket.
+	EmailOnlyCCsForUpdate(ctx context.Context, email string) ([]EmailOnlyCCsForUpdateRow, error)
 	// What the admin email warning reads (#456): email and signup-verification rows that are retrying after
 	// an error, or gave up in the last day, and the newest of their error texts.
 	// Delivered rows are deleted, so a healthy mailer leaves nothing to count, and
@@ -714,6 +739,10 @@ type Querier interface {
 	// transaction that holds the ticket's row lock, when a ticket with no current
 	// record gets one back, so the new clock resumes where the last one ran.
 	GetLatestSupersededSLARecord(ctx context.Context, ticketID uuid.UUID) (SlaRecord, error)
+	// The copy row on a ticket that names an account, for Access. The account must
+	// be live, enabled and not a service account: a deleted or disabled account's
+	// row is inert and copies nobody (S16). No row is sql.ErrNoRows.
+	GetLinkedTicketCC(ctx context.Context, arg GetLinkedTicketCCParams) (GetLinkedTicketCCRow, error)
 	GetMFALock(ctx context.Context, id uuid.UUID) (GetMFALockRow, error)
 	// The client as it is while its delete is written, for the audit entry that
 	// says what was removed. FOR UPDATE so a concurrent delete waits, and the entry
@@ -748,6 +777,12 @@ type Querier interface {
 	// The count in a key's live window, without counting an attempt. No row back
 	// (never used, or its window has ended) means nothing has been spent.
 	GetRateLimitCount(ctx context.Context, arg GetRateLimitCountParams) (int32, error)
+	// A copy's own link once it is revoked (its row converted to an account): the
+	// ticket, the copy row and the row's account. Only a revoked link that has not
+	// expired answers, so POST /me/cc-link works until the old link would have
+	// expired (design O4). A live link, an unknown one and an expired one are all
+	// no row.
+	GetRevokedCCLinkByTokenHash(ctx context.Context, tokenHash string) (GetRevokedCCLinkByTokenHashRow, error)
 	GetSLAPolicy(ctx context.Context, id uuid.UUID) (SlaPolicy, error)
 	// The CURRENT record: a superseded row (000043) is history and is never read
 	// as "the ticket's SLA". Every statement below that addresses a ticket's
@@ -837,9 +872,14 @@ type Querier interface {
 	// it expires. Whether a link may WRITE is decided by the caller from the
 	// ticket's status (ticket.Service.TicketForGuestWrite), so the one query serves
 	// both and the write refusal is the same "not found" as any bad link.
+	// A revoked token (its CC was converted to an account) resolves to nothing,
+	// the same as a missing one.
+	//
+	// cc_id is NULL for the guest's link and names the CC row for a CC's link. It
+	// is returned so the caller can tell the principals apart; the ticket columns
+	// are the same list GetTicketByID selects.
 	// The explicit column list, not sqlc.embed: tickets carries a search_vector
-	// that no caller wants and that has no Go type worth naming. This is the same
-	// list GetTicketByID selects, so both map through one row shape.
+	// that no caller wants and that has no Go type worth naming.
 	GetTicketByGuestToken(ctx context.Context, tokenHash string) (GetTicketByGuestTokenRow, error)
 	GetTicketByID(ctx context.Context, id uuid.UUID) (GetTicketByIDRow, error)
 	// The same row as GetTicketByID, with a write lock held until the transaction
@@ -935,6 +975,13 @@ type Querier interface {
 	// not announced again.
 	InsertSLARecord(ctx context.Context, arg InsertSLARecordParams) error
 	InsertSecretKeyCheck(ctx context.Context, arg InsertSecretKeyCheckParams) error
+	// The requester's add (§2.7a). An address already on the ticket changes
+	// nothing, so a requester can never raise can_reply or staff_grant. Returns 1
+	// when the row was inserted, 0 when it was already there. The conflict has no
+	// target on purpose: an account already linked on the ticket under another
+	// address hits ticket_ccs_ticket_user, not (ticket_id, email), and that is also
+	// "already there", not an error.
+	InsertTicketCC(ctx context.Context, arg InsertTicketCCParams) (int64, error)
 	// The token lives ttl_seconds, or until its connection ends if that is sooner.
 	// Returns the seconds it has left, the token response's expires_in.
 	InsertToken(ctx context.Context, arg InsertTokenParams) (int32, error)
@@ -966,6 +1013,9 @@ type Querier interface {
 	// The lifetime is a duration in seconds, and the deadline is computed by the
 	// database from clock_timestamp(), for the reason UpsertSession spells out: one
 	// clock decides the lifetime, and now() would be the start of the transaction.
+	//
+	// sent_to is the address the link was mailed to (design §2.3). An empty value
+	// stores NULL, which proves nothing when the link is spent.
 	IssuePasswordResetToken(ctx context.Context, arg IssuePasswordResetTokenParams) error
 	// The tickets created in the period, by category, named as the category is now
 	// (archived ones too: their tickets still exist). Largest first, then by name.
@@ -1001,6 +1051,9 @@ type Querier interface {
 	// TestSQL_DashboardQueriesShareTheListRule; the three filters are the list's,
 	// on the ticket's current values.
 	KPIPeriod(ctx context.Context, arg KPIPeriodParams) (KPIPeriodRow, error)
+	// Converts an email-only row to an account. Returns 0 when the row is no longer
+	// email-only, so a second conversion of the same row changes nothing.
+	LinkTicketCC(ctx context.Context, arg LinkTicketCCParams) (int64, error)
 	ListAPIKeysByUser(ctx context.Context, userID uuid.UUID) ([]ApiKey, error)
 	// key_id NULL lists every key; a value lists that one key. The owner comes
 	// from the same row set so the admin page can show whose each key is.
@@ -1054,6 +1107,11 @@ type Querier interface {
 	ListAuditByEntityActions(ctx context.Context, arg ListAuditByEntityActionsParams) ([]AuditLog, error)
 	ListCannedResponses(ctx context.Context) ([]CannedResponse, error)
 	ListCategories(ctx context.Context, dollar_1 bool) ([]Category, error)
+	// The tickets a signed-in account is linked to as a copy recipient: the picker's
+	// copied arm (relation=cc, design 2.8). Linked rows only: an email-only row is
+	// not the account's, and a deleted or disabled account signs in no more. The
+	// visibility rule of the list still applies to each ticket.
+	ListCopiedTicketIDs(ctx context.Context, dollar_1 uuid.UUID) ([]uuid.UUID, error)
 	// place_count is how many places the field is attached to, counted in this one
 	// query so the admin list does not ask once per field. It counts exactly what
 	// ListAssignmentsForFieldDef returns: an attachment whose category, type or item
@@ -1120,6 +1178,9 @@ type Querier interface {
 	//
 	// LEFT JOIN: author_id is NULL for a guest's reply, which is the one case
 	// where there is genuinely no account behind the message.
+	//
+	// author_is_requester is the reply's author being the ticket's reporter, the
+	// account that asked. A link's view needs it to tell the requester from support.
 	ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ListRepliesRow, error)
 	// status_id is the Resolved status's id. Without this filter, a row that
 	// satisfies resolved_at < $1 but sits in a different status (a legacy row
@@ -1182,6 +1243,7 @@ type Querier interface {
 	// scoped visibility. type_id NULL means the whole category.
 	ListStaffScopeRows(ctx context.Context, userID uuid.UUID) ([]ListStaffScopeRowsRow, error)
 	ListStatuses(ctx context.Context) ([]Status, error)
+	ListTicketCCs(ctx context.Context, ticketID uuid.UUID) ([]TicketCc, error)
 	// The list staff see on the ticket. Soft-deleted accounts are left out: there
 	// is nobody to show. A disabled account is shown, because the row is still
 	// there and following resumes if it is re-enabled.
@@ -1229,6 +1291,14 @@ type Querier interface {
 	// main query still applies visibility and every filter itself, so this can
 	// only narrow what it returns. Keep the two predicates in step: a store test
 	// searches as a scoped member of staff and a requester with a cap of one.
+	//
+	// exclude_reported and copied_ticket_ids are the picker's `relation` (design 2.8).
+	// A requester's arm is their own reported tickets, unless exclude_reported is set
+	// (relation=cc), and the tickets they are linked to as a copy recipient, read by
+	// the store (ListCopiedTicketIDs) only while CCs are on and the request takes
+	// them. Staff and administrators pass exclude_reported false and an empty array,
+	// and their arms do not use either. The dashboard passes the same empty array:
+	// it counts only the caller's own tickets.
 	// Single values are NULL-means-absent and arrays are cardinality(...) = 0, so
 	// one prepared statement serves every combination. The store always passes a
 	// non-nil array.
@@ -1287,6 +1357,11 @@ type Querier interface {
 	// a connection: a first approval is the case this exists for. Ordered by id so
 	// two of these cannot deadlock with each other.
 	LockAllUsersForConnectionEnd(ctx context.Context) error
+	// The copy row's account, read under the row's lock for the rest of the
+	// transaction. A send takes this lock before it rotates a link, so a conversion
+	// of the same row (EmailOnlyCCsForUpdate) either commits first, and the send
+	// sees the row linked, or waits for the send and its revoke covers the new link.
+	LockCCUserID(ctx context.Context, arg LockCCUserIDParams) (uuid.NullUUID, error)
 	// The exclusive side of the lock above. An admin change takes the definition
 	// FOR UPDATE and so waits for every value write that holds it FOR SHARE, and
 	// blocks every one that starts after, until it commits. What it checks (is the
@@ -1476,6 +1551,8 @@ type Querier interface {
 	//
 	// Also clears must_change_password: this is the account holder choosing a
 	// password, which is what that flag is waiting for (#497).
+	// The address the link was sent to, and the account's address as it is now: the
+	// caller compares them (a proof only when they match).
 	RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (RedeemPasswordResetTokenRow, error)
 	// Gives back one attempt TakeRateLimit counted, for a caller that spent before
 	// the work and found the work did not happen. Only inside the window the attempt
@@ -1579,6 +1656,10 @@ type Querier interface {
 	// indisvalid is false for the index a failed CREATE INDEX CONCURRENTLY leaves
 	// behind, which still exists under its name and must not count.
 	ReplySearchReady(ctx context.Context) (bool, error)
+	// A merged row's links move to the surviving row for the same account on the
+	// same ticket, revoked, so the old link leads to the ticket through
+	// /me/cc-link and no longer opens it as a guest.
+	RepointCCGuestTokens(ctx context.Context, arg RepointCCGuestTokensParams) error
 	// Tells "other browser" (handle live, binding wrong) from "not found".
 	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
 	// Clears a key's budget, after a successful sign-in.
@@ -1591,6 +1672,8 @@ type Querier interface {
 	// own CTE deletes them, but with the snapshot of a statement that starts after
 	// the account's row is held. See DisableUserUnlessLastAdmin. Returns how many.
 	RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIKeysOutsideScopesParams) (int64, error)
+	// A converted row's own links die: the account reads the ticket by its session.
+	RevokeCCGuestTokens(ctx context.Context, ccID uuid.NullUUID) error
 	// Replaces a row's event. The webhook dispatcher clears the content of a row
 	// whose delivery has finally failed, so it does not sit for the 30 days failed
 	// rows are kept (#448).
@@ -1901,6 +1984,7 @@ type Querier interface {
 	// clock; replicas whose clocks differ by a second differ by a second in when a
 	// window ends, which no limit here is sensitive to.
 	TakeRateLimit(ctx context.Context, arg TakeRateLimitParams) (TakeRateLimitRow, error)
+	TicketCCOptedOut(ctx context.Context, arg TicketCCOptedOutParams) (bool, error)
 	// Per local day in tz from from_day to to_day, both included, the tickets
 	// created and the tickets resolved (the dashboard's trend, #675, and the KPI
 	// volume card, #131, DESIGN.md "Volume trend" and "KPI reports"). One row per
@@ -2072,6 +2156,19 @@ type Querier interface {
 	UpsertSession(ctx context.Context, arg UpsertSessionParams) error
 	UpsertSiteIcon(ctx context.Context, arg UpsertSiteIconParams) error
 	UpsertSiteIconFile(ctx context.Context, arg UpsertSiteIconFileParams) error
+	// The staff add only (§2.7a, T3). Adds an address to a ticket, or raises the
+	// flags of the row it already has. Monotone: can_reply and staff_grant only
+	// ever go up. added_by, user_id and created_at are fixed by the first insert and
+	// never changed here. Returns 1 when the row was inserted or a flag went up, 0
+	// when nothing changed, so the caller knows whether to audit (cc_access_changed)
+	// and answer with a write.
+	// Precondition, for the caller and not enforced here: the conflict target is
+	// (ticket_id, email) only, so an insert for an account already linked on the
+	// ticket under another address raises ticket_ccs_ticket_user (23505). The
+	// caller, under the ticket lock, first resolves an account's existing row by
+	// user_id and upserts by that row's address. Pinned by the WP-8 test
+	// TestAddCCs_LinkedAccountUnderNewAddressIsAlreadyThere.
+	UpsertTicketCC(ctx context.Context, arg UpsertTicketCCParams) (int64, error)
 	// One row per delivery; each attempt updates it. attempts counts them here
 	// rather than trusting the caller, so two replicas cannot disagree.
 	UpsertWebhookDelivery(ctx context.Context, arg UpsertWebhookDeliveryParams) error

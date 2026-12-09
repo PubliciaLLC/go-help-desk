@@ -217,7 +217,7 @@ func TestGuestReplies_OneShapeListedAndPosted(t *testing.T) {
 	res := h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", token, map[string]any{"body": "thanks", "internal": true})
 	posted := readAll(t, res)
 	require.Equal(t, http.StatusCreated, res.StatusCode, string(posted))
-	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "from_you"}, rawKeys(keysOfBody(t, posted)), string(posted))
+	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "from_you", "side"}, rawKeys(keysOfBody(t, posted)), string(posted))
 	require.JSONEq(t, "true", string(keysOfBody(t, posted)["from_you"]))
 	require.JSONEq(t, `"plain"`, string(keysOfBody(t, posted)["body_format"]))
 
@@ -230,7 +230,7 @@ func TestGuestReplies_OneShapeListedAndPosted(t *testing.T) {
 	require.NoError(t, json.Unmarshal(read, &page))
 	require.Len(t, page.Replies, 2, "the internal note is not shown, the guest's own reply is")
 	for _, r := range page.Replies {
-		require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "from_you"}, rawKeys(r))
+		require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "from_you", "side"}, rawKeys(r))
 	}
 	require.JSONEq(t, "false", string(page.Replies[0]["from_you"]))
 	require.JSONEq(t, "true", string(page.Replies[1]["from_you"]))
@@ -493,7 +493,7 @@ func TestTicketView_DoorShapesForTheViewer(t *testing.T) {
 	require.NotContains(t, rm, "links", "links are staff data")
 	rs := repliesIn(rm)
 	require.Len(t, rs, 1, "no internal note")
-	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "author_name"}, rawKeys(rs[0]))
+	require.ElementsMatch(t, []string{"id", "body", "body_format", "created_at", "author_name", "copy_recipient"}, rawKeys(rs[0]))
 }
 
 // The reply and follow-up doors take the ticket their caller resolved and
@@ -537,6 +537,35 @@ func TestDoors_RefuseATicketTheViewerMayNotOpen(t *testing.T) {
 		require.NoError(t, err)
 		_, err = h.srv.CreateFollowUp(ctx, inScope, closed)
 		require.NoError(t, err)
+	})
+}
+
+// A staff member who reaches a ticket only as a copy is a copy at the door even
+// when the caller hands over a viewer nothing has shaped (CopyViewer not run).
+// The door reads the copy row itself, so a surface that forgets the shaping gets
+// the copy's refusals and writes the copy's reply, never a staff note.
+func TestDoors_ACopyReachedUnshapedIsStillACopy(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	tk := copiedStaffTicket(t, h)
+	unshaped := h.viewerOfRole(viewer.Staff, viewer.ViaMCP)
+	unshaped.Scope = viewer.Scope{Enforced: true}
+	unshaped.TicketCCEnabled = true
+
+	t.Run("an internal note is refused and nothing is written", func(t *testing.T) {
+		_, err := h.srv.AddReply(ctx, unshaped, tk, ticket.ReplyRequest{Body: "PROBE-NOTE", Format: ticket.TextFormatPlain, Internal: true})
+		require.ErrorIs(t, err, capability.ErrForbidden)
+		require.Empty(t, repliesOf(t, h, tk.ID), "nothing was written")
+	})
+	t.Run("a public reply is written by the copy", func(t *testing.T) {
+		_, err := h.srv.AddReply(ctx, unshaped, tk, ticket.ReplyRequest{Body: "hello", Format: ticket.TextFormatPlain})
+		require.NoError(t, err)
+		rs := repliesOf(t, h, tk.ID)
+		require.Len(t, rs, 1)
+		require.True(t, rs[0].ByCC, "the reply is on the copy's side")
+		require.NotNil(t, rs[0].CCID, "the reply names the copy row")
+		require.False(t, rs[0].Internal)
 	})
 }
 

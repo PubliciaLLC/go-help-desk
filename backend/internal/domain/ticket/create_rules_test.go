@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
@@ -323,4 +324,81 @@ func TestCreatedTicket_MarshalJSON(t *testing.T) {
 			require.True(t, json.Valid(got))
 		})
 	}
+}
+
+// Copies on a create (design §2.5, T1): cc_can_reply is staff's "Can reply" box.
+// A requester who sends it is refused with 400 whatever value it carries, and
+// the requester's copies always reply.
+func TestCreate_RequesterCCCanReplyIs400(t *testing.T) {
+	cases := []struct {
+		name string
+		box  bool
+	}{
+		{"ticked", true},
+		{"unticked", false},
+	}
+	all := catalogue.Levels{Types: true, Items: true}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			box := tc.box
+			req := ticket.CreateRequest{Subject: "Printer", CategoryID: uuid.New(),
+				CCs: []string{"copy@external.example"}, CCCanReply: &box}
+
+			_, err := ticket.ShapeCreate(shapeViewer(viewer.Requester, catalogue.Levels{Types: true}, false, viewer.ViaWeb), req)
+			require.ErrorIs(t, err, ticket.ErrValidation)
+
+			out, err := ticket.ShapeCreate(shapeViewer(viewer.Staff, all, false, viewer.ViaWeb), req)
+			require.NoError(t, err)
+			require.NotNil(t, out.Request.CCCanReply)
+			assert.Equal(t, tc.box, *out.Request.CCCanReply)
+			assert.Equal(t, req.CCs, out.Request.CCs)
+		})
+	}
+}
+
+// Copies on a create are a session act (ticket.create.cc): a machine credential
+// is refused cc and cc_can_reply with session_required, whatever its role, and
+// the refusal comes before the box's own input refusal and before the subject
+// is read. A session may still send both.
+func TestCreate_MachineCopiesAreSessionRequired(t *testing.T) {
+	all := catalogue.Levels{Types: true, Items: true}
+	typesOnly := catalogue.Levels{Types: true}
+	box := true
+	cases := []struct {
+		name string
+		req  ticket.CreateRequest
+	}{
+		{"cc", ticket.CreateRequest{Subject: "Printer", CategoryID: uuid.New(), CCs: []string{"copy@external.example"}}},
+		{"cc_can_reply", ticket.CreateRequest{Subject: "Printer", CategoryID: uuid.New(), CCCanReply: &box}},
+	}
+	machines := []struct {
+		name string
+		v    viewer.Viewer
+	}{
+		{"requester key", shapeViewer(viewer.Requester, typesOnly, true, viewer.ViaAPI)},
+		{"requester MCP", shapeViewer(viewer.Requester, typesOnly, true, viewer.ViaMCP)},
+		{"staff key", shapeViewer(viewer.Staff, all, true, viewer.ViaAPI)},
+		{"admin key", shapeViewer(viewer.Admin, all, true, viewer.ViaAPI)},
+	}
+	for _, tc := range cases {
+		for _, m := range machines {
+			t.Run(tc.name+" by "+m.name, func(t *testing.T) {
+				_, err := ticket.ShapeCreate(m.v, tc.req)
+				require.ErrorIs(t, err, capability.ErrSessionRequired)
+			})
+		}
+		t.Run(tc.name+" by a session requester", func(t *testing.T) {
+			_, err := ticket.ShapeCreate(shapeViewer(viewer.Requester, typesOnly, false, viewer.ViaWeb), tc.req)
+			if tc.name == "cc_can_reply" {
+				require.ErrorIs(t, err, ticket.ErrValidation) // the box is staff's, not a session's
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+	t.Run("a machine with no copies is not refused for copies", func(t *testing.T) {
+		req := ticket.CreateRequest{Subject: "Printer", CategoryID: uuid.New()}
+		_, err := ticket.ShapeCreate(shapeViewer(viewer.Staff, all, true, viewer.ViaAPI), req)
+		require.NoError(t, err)
+	})
 }

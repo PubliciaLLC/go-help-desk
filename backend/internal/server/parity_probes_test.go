@@ -61,12 +61,12 @@ func parityApplied(cp capability.Cap, persona capability.Persona, profile string
 }
 
 // parityPersonaOf is the column of the table a row's caller is read as on a key.
-func parityPersonaOf(c parityCaller, key string) capability.Persona {
+func parityPersonaOf(c parityCaller, key, profile string) capability.Persona {
 	route, _ := capability.SplitKey(key)
 	if p, ok := capability.AnonymousAs[route]; ok {
 		return p
 	}
-	return c.Persona
+	return c.PersonaFor(key, profile)
 }
 
 func parityNilOrSet(s sql.NullString) string {
@@ -90,7 +90,7 @@ func parityProbeCreate(subject string, sendsPriority, sendsType, sendsItem bool)
 			return "", []string{fmt.Sprintf("the request was answered 2xx and the ticket it filed is not there: %v", err)}
 		}
 		saw := fmt.Sprintf("priority=%s type=%s item=%s", prio, parityNilOrSet(typeID), parityNilOrSet(itemID))
-		persona := parityPersonaOf(c, key)
+		persona := parityPersonaOf(c, key, profile)
 		want := "medium"
 		if sendsPriority && parityApplied(capability.TicketCreatePriority, persona, profile) {
 			want = "high"
@@ -114,6 +114,9 @@ func parityProbeCreate(subject string, sendsPriority, sendsType, sendsItem bool)
 func parityProbeReply(e *parityEnv, c parityCaller, key, profile string, pr parityReq) (string, []string) {
 	route, _ := capability.SplitKey(key)
 	ticketID, body := e.fx.guestTicket.String(), "Still broken"
+	if c.ID == "cc_link" {
+		ticketID = e.fx.tkIn.String() // a copy's link reaches the account's ticket it is a copy of
+	}
 	guest := strings.Contains(route, "/guest/")
 	if !guest {
 		ticketID, body = strings.Split(pr.Path, "/")[4], "Parity reply"
@@ -125,7 +128,7 @@ func parityProbeReply(e *parityEnv, c parityCaller, key, profile string, pr pari
 	if err != nil {
 		return "", []string{fmt.Sprintf("the request was answered 2xx and the reply it wrote is not there: %v", err)}
 	}
-	persona := parityPersonaOf(c, key)
+	persona := parityPersonaOf(c, key, profile)
 	if guest {
 		saw := fmt.Sprintf("internal=%v", internal)
 		if want := parityApplied(capability.TicketReplyInternal, persona, profile); internal != want {

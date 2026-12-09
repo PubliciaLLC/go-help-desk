@@ -606,6 +606,7 @@ var mcpClassRules = func() []struct {
 		{"session_required", regexp.MustCompile(`^` + regexp.QuoteMeta("this action requires a signed-in session, not an API key or OAuth client") + `$`)},
 		{"no_identity", regexp.MustCompile(`^this credential has no user identity, so it cannot be recorded as having acted on a ticket$`)},
 		{"rate_limited", regexp.MustCompile(`^too many tickets filed with reporter_email; please wait and try again$`)},
+		{"rate_limited", regexp.MustCompile(`^too many attempts; please wait and try again$`)},
 
 		// The table's own words, the generic sentence, and the listing's refusals of
 		// what a caller may not ask for.
@@ -967,6 +968,7 @@ func TestMCPRefusalClass(t *testing.T) {
 		{"guest_name: name is required with reporter_email", "on_behalf"},
 		{"reporter_email has no account, and guest submission is off, so the link to the ticket could not be used", "on_behalf"},
 		{"too many tickets filed with reporter_email; please wait and try again", "rate_limited"},
+		{"too many attempts; please wait and try again", "rate_limited"},
 		{"subject is required: validation failed", "validation"},
 		{"validation failed: invalid q", "validation"},
 		{"validation failed: too many status_id values (max 20)", "validation"},

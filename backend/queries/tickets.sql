@@ -188,8 +188,15 @@ LIMIT $3;
 -- author_id is NULL for a reply written by a guest, who has no account. That is
 -- the only way it is NULL: every other path passes the acting user.
 -- body_format has no column default (migration 000055), so every writer names it.
-INSERT INTO ticket_replies (id, ticket_id, author_id, body, internal, notify_customer, created_at, body_format)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+-- A copy recipient's reply names its copy row (cc_id) and carries that row's
+-- address for staff (cc_email, read from the row in the same statement), and
+-- its side (by_cc) is fixed here, so removing the row later changes nothing.
+INSERT INTO ticket_replies (id, ticket_id, author_id, body, internal, notify_customer, created_at, body_format,
+                            cc_id, cc_email, by_cc)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+        sqlc.narg(cc_id)::uuid,
+        (SELECT c.email FROM ticket_ccs c WHERE c.id = sqlc.narg(cc_id)::uuid),
+        sqlc.arg(by_cc)::boolean);
 
 -- name: ListReplies :many
 -- The author's display name comes back with the reply.
@@ -202,16 +209,26 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 --
 -- LEFT JOIN: author_id is NULL for a guest's reply, which is the one case
 -- where there is genuinely no account behind the message.
-SELECT r.*, u.display_name AS author_display_name
+--
+-- author_is_requester is the reply's author being the ticket's reporter, the
+-- account that asked. A link's view needs it to tell the requester from support.
+SELECT r.*, u.display_name AS author_display_name,
+       CAST(COALESCE(r.author_id = t.reporter_user_id, false) AS boolean) AS author_is_requester
 FROM ticket_replies r
+JOIN tickets t ON t.id = r.ticket_id
 LEFT JOIN users u ON u.id = r.author_id
 WHERE r.ticket_id = $1
 ORDER BY r.created_at ASC;
 
 -- name: CreateAttachment :exec
+-- A copy recipient's upload names its copy row (cc_id) and carries that row's
+-- address for staff (cc_email), read from the row in the same statement (WP-20).
 INSERT INTO attachments (id, ticket_id, filename, mime_type, size_bytes, storage_path, created_at,
-                         detected_mime, sha256, virus_name, content_mismatch, uploaded_by_guest)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
+                         detected_mime, sha256, virus_name, content_mismatch, uploaded_by_guest,
+                         cc_id, cc_email)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+        sqlc.narg(cc_id)::uuid,
+        (SELECT c.email FROM ticket_ccs c WHERE c.id = sqlc.narg(cc_id)::uuid));
 
 -- name: CountGuestAttachments :one
 -- Only what a guest uploaded: staff and reporter files do not count toward the
@@ -300,6 +317,14 @@ WHERE gm.user_id = $1;
 -- main query still applies visibility and every filter itself, so this can
 -- only narrow what it returns. Keep the two predicates in step: a store test
 -- searches as a scoped member of staff and a requester with a cap of one.
+--
+-- exclude_reported and copied_ticket_ids are the picker's `relation` (design 2.8).
+-- A requester's arm is their own reported tickets, unless exclude_reported is set
+-- (relation=cc), and the tickets they are linked to as a copy recipient, read by
+-- the store (ListCopiedTicketIDs) only while CCs are on and the request takes
+-- them. Staff and administrators pass exclude_reported false and an empty array,
+-- and their arms do not use either. The dashboard passes the same empty array:
+-- it counts only the caller's own tickets.
 WITH reply_hits AS (
   SELECT DISTINCT m.ticket_id FROM (
     SELECT r.ticket_id
@@ -311,7 +336,13 @@ WITH reply_hits AS (
       AND (sqlc.arg(include_internal)::bool OR NOT r.internal)
       AND (
         sqlc.arg(unrestricted)::bool
-        OR (sqlc.arg(reporter_only)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR (
+          sqlc.arg(reporter_only)::bool
+          AND (
+            (NOT sqlc.arg(exclude_reported)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
+            OR rt.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+          )
+        )
         OR (
           NOT sqlc.arg(unrestricted)::bool
           AND NOT sqlc.arg(reporter_only)::bool
@@ -393,7 +424,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -471,14 +505,16 @@ WHERE
   -- is not the help desk's (no reply, a guest reply with no author, or an
   -- author who is a requester, all wait for staff). The author's role is read
   -- whether or not the account is soft-deleted, on purpose: no deleted_at test.
-  -- Internal notes are never read. Staff and administrators only: the gate is
-  -- Filter.AllowedFor, not this clause.
+  -- Internal notes are never read, and neither is a copy recipient's reply
+  -- (by_cc): a copy does not answer for the help desk, nor does it leave it to
+  -- answer. Staff and administrators only: the gate is Filter.AllowedFor, not
+  -- this clause.
   AND (NOT sqlc.arg(awaiting_reply)::bool OR (
     t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
     AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
     AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
                       FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
-                      WHERE r.ticket_id = t.id AND NOT r.internal
+                      WHERE r.ticket_id = t.id AND NOT r.internal AND NOT r.by_cc
                       ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
   -- reopened_after (#675): server-set, the dashboard's recently reopened
   -- window. NULL is not filtered, and a never-reopened ticket has no instant.
@@ -569,7 +605,13 @@ WITH reply_hits AS (
       AND (sqlc.arg(include_internal)::bool OR NOT r.internal)
       AND (
         sqlc.arg(unrestricted)::bool
-        OR (sqlc.arg(reporter_only)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR (
+          sqlc.arg(reporter_only)::bool
+          AND (
+            (NOT sqlc.arg(exclude_reported)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
+            OR rt.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+          )
+        )
         OR (
           NOT sqlc.arg(unrestricted)::bool
           AND NOT sqlc.arg(reporter_only)::bool
@@ -651,7 +693,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -729,14 +774,16 @@ WHERE
   -- is not the help desk's (no reply, a guest reply with no author, or an
   -- author who is a requester, all wait for staff). The author's role is read
   -- whether or not the account is soft-deleted, on purpose: no deleted_at test.
-  -- Internal notes are never read. Staff and administrators only: the gate is
-  -- Filter.AllowedFor, not this clause.
+  -- Internal notes are never read, and neither is a copy recipient's reply
+  -- (by_cc): a copy does not answer for the help desk, nor does it leave it to
+  -- answer. Staff and administrators only: the gate is Filter.AllowedFor, not
+  -- this clause.
   AND (NOT sqlc.arg(awaiting_reply)::bool OR (
     t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
     AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
     AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
                       FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
-                      WHERE r.ticket_id = t.id AND NOT r.internal
+                      WHERE r.ticket_id = t.id AND NOT r.internal AND NOT r.by_cc
                       ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
   -- reopened_after (#675): server-set, the dashboard's recently reopened
   -- window. NULL is not filtered, and a never-reopened ticket has no instant.
@@ -813,7 +860,10 @@ WITH w AS (
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -844,7 +894,10 @@ WITH w AS (
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -900,7 +953,10 @@ WITH w AS (
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -945,7 +1001,10 @@ WITH w AS (
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -1002,7 +1061,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -1045,7 +1107,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -1084,7 +1149,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -1122,7 +1190,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool
@@ -1158,7 +1229,10 @@ WHERE
     sqlc.arg(unrestricted)::bool
     OR (
       sqlc.arg(reporter_only)::bool
-      AND t.reporter_user_id = sqlc.arg(actor_id)::uuid
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
     )
     OR (
       NOT sqlc.arg(unrestricted)::bool

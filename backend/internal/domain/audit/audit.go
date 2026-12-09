@@ -287,6 +287,10 @@ var shownKeys = map[string]bool{
 	"sessionsended": true, "callerrestricted": true,
 	"callerended": true, "scope": true, "count": true, "enrolmentrequired": true,
 	"osuser": true, "host": true, "source": true,
+	// A role change (user.role_changed): the role before and after, a fixed
+	// vocabulary, and how many copy rows on tickets changed their tier with it
+	// (counts only; no address is written).
+	"role": true, "ccgrantswidened": true, "ccgrantsnarrowed": true,
 	// The priority change and SLA re-match (#443b): why the priority changed
 	// and what happened to the SLA (fixed enums), and the policy and record
 	// ids before and after.
@@ -395,6 +399,18 @@ var shownKeys = map[string]bool{
 	// The reason's key is connection_reason, not the bare "reason": no other
 	// writer's key can collide with it.
 	"redirecthost": true, "redirectkind": true, "connectionreason": true, "connectionsrevoked": true,
+	// A copy recipient added, removed or changed on a ticket (1.3.0). The row's
+	// id and its account's id (UUIDs), how it was added and by whom (fixed
+	// words), its two flags and its tier (fixed words), the account's role, and
+	// whether a staff account sits outside the ticket's scope. The address is
+	// never written: the rows here name it only by id.
+	// Shown for EVERY entity type, so no other writer may reuse these key names.
+	"ccid": true, "ccuserid": true, "ccaddedby": true, "cccanreply": true,
+	"ccstaffgrant": true, "ccaccess": true, "ccuserrole": true, "ccoutsidescope": true,
+	"ccremovedby": true,
+	// cc_linked: whether a copy row merged into the account's existing row, and
+	// which proof converted it. Shown for every entity type, as above.
+	"merged": true, "cclinkedvia": true,
 	// A sign-in budget spent on an account (login_throttled): the window's
 	// length in seconds. The attempt count is "count", above.
 	"windowseconds": true,

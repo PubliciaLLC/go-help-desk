@@ -27,7 +27,7 @@ The table itself is in [[data-instance-and-misc#settings]]. This note is the cat
 feature notes state the behaviour that uses each key.
 
 **Spec:** `DESIGN.md`, section "Settings: one table (C-04, DE-9, C-20)". That section and the code
-agree on the counts below (73 keys: 27 step-up, 3 server, 43 session). DESIGN.md wins on conflict.
+agree on the counts below (80 keys: 27 step-up, 3 server, 50 session; the seven copy-recipient keys of 1.3.0 are session keys). DESIGN.md wins on conflict.
 
 ## Scope
 
@@ -79,28 +79,43 @@ until an administrator saves it or the setup wizard writes it (see [[setup-and-f
 
 ## Counts
 
-The 73 keys split three ways by writer. The split is the same in the code and in DESIGN.md.
+The 80 keys split three ways by writer. The split is the same in the code and in DESIGN.md.
 
 | Writer | Keys | What the class means |
 |---|---|---|
 | step-up | 27 | A session must have proved identity within `auth.RecentAuthWindow`, 15 minutes. These keys decide who may sign in, what the instance accepts or keeps, or where data or a credential may go. |
 | server | 3 | Only the server writes them. PATCH refuses them with `readonly_setting`, and the dump hides them. |
-| session | 43 | Any administrator session may write them, with no fresh proof. |
+| session | 50 | Any administrator session may write them, with no fresh proof. |
 
 The dump class is a second, separate split. Seven keys are write-only secrets (dump `flag`), three
-server keys are `hidden`, and the other 63 are `shown`.
+server keys are `hidden`, and the other 70 are `shown`.
 
 | Writer and dump | Keys | Note |
 |---|---|---|
 | step-up, shown | 25 | |
 | step-up, flag | 2 | `saml_key_pem`, `oidc_client_secret` |
 | server, hidden | 3 | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
-| session, shown | 38 | |
+| session, shown | 45 | the seven copy-recipient keys added in 1.3.0 (below) |
 | session, flag | 5 | the deprecated `attachment_vt_api_key` and `attachment_reputation_api_key`, and the three live reputation keys |
 
-Counted from the code: `KnownKeys()` returns 73 (the `Key*` constants number 72 in the indented block
-plus `KeyPasskeyRequiredRoles` declared on its own line), `StepUpKeys()` 27, `ServerKeptKeys()` 3,
+Counted from the code with the CC build (not yet on beta): `KnownKeys()` returns 80. At `verified_at` (beta) the same count was 73, and the seven copy keys are the difference, `StepUpKeys()` 27, `ServerKeptKeys()` 3,
 `SecretKeys()` 7. (src: backend/internal/domain/admin/settings.go#KnownKeys) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (src: backend/internal/domain/admin/settings.go#ServerKeptKeys) (src: backend/internal/domain/admin/settings.go#SecretKeys) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow)
+
+### Copy-recipient keys (1.3.0, #696)
+
+Seven keys, all **session** writers and **shown** in the dump (`settingPolicy`, `backend/internal/domain/admin/settings.go`). Each is a row of `settingPolicy` and nothing is seeded for them: an absent key reads as its default, and migration 000079 (`ticket_ccs`) writes no row. The two switches are JSON booleans, checked on write, so a string or a null is refused and never stored (`handler_admin_settings.go`, the loop over `KeyGuestCCEnabled` and `KeyTicketCCEnabled`). The three limits and the guest day are integers, refused with `400 bad_request` outside their range (the loop in `handler_admin_settings.go` over the six integer keys).
+
+| Key | Type and range | Absent or damaged reads as | Reader |
+|---|---|---|---|
+| `ticket_cc_enabled` | boolean | off (an upgraded install starts with copies off) | `Service.TicketCCEnabled` (`domain/admin/service.go`) |
+| `guest_cc_enabled` | boolean, the guest position "Copy recipients only" | off; refused without email | `Service.GuestCCEnabled`, `Service.GuestPosition` |
+| `ticket_cc_attachments_enabled` | boolean, "Allow file uploads from copy recipients" (S8) | off, on every install (absent reads off; setup does not write it) | `Service.TicketCCAttachmentsEnabled` |
+| `ticket_cc_max_per_ticket` | integer 1 to 25 | 10 | `Service.TicketCCMaxPerTicket` |
+| `ticket_cc_adds_per_hour` | integer 1 to 50 | 10 | `Service.TicketCCAddsPerHour` |
+| `ticket_cc_new_per_address_per_day` | integer 1 to 20 | 3 | `Service.TicketCCNewPerAddressPerDay` |
+| `ticket_cc_guest_adds_per_day` | integer 4 to 1000: the copies the whole guest side may add in a day | 100 | `Service.TicketCCGuestAddsPerDay` |
+
+An unreadable or out-of-range limit reads as its default, never as a permissive value. `guest_cc_enabled` is in the viewer snapshot (`server/viewer.go`) and in `/site`. Setup writes the two position and copies switches on only when email is configured (`setupstore.go`); it does not write `ticket_cc_attachments_enabled`.
 
 ## Who may write, and the route
 
@@ -712,11 +727,10 @@ Environment variables that feed a setting: `SLA_ENABLED` pre-enables `sla_enable
 - [x] C9 Related ADR: [[adr-0019-settings-one-table]]
 - [x] C10 Open questions flagged below
 - [x] C11 Every fact a rebuilder needs is stated in the tables and rules, not only cited
-- [x] Feature-specific: each of the 73 keys has a row in the catalogue; the counts above match the code
+- [x] Feature-specific: each of the 80 keys has a row in the catalogue; the counts above match the code
 
 ## Open questions
 
-> [!question] DESIGN.md lists four `ticket_cc_*` keys (`ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day`) as "decided here" for the planned CC feature (#696). The code has no row for them, so the catalogue does not include them. That is consistent with the feature being planned, not with a disagreement, and the note should gain the four rows when the feature lands.
 
 > [!question] `mfa_enforced_roles` takes any array of strings. The PATCH does not check the role names, so a misspelt role is stored and silently matches nobody. Whether this should refuse unknown role names was not decided in DESIGN.md or the code comments.
 

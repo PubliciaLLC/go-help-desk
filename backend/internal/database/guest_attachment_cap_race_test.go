@@ -61,7 +61,7 @@ func TestCreateGuestAttachment_ParallelUploadsCannotOvershootTheCap(t *testing.T
 			}
 		}
 		for range capN - 1 {
-			require.NoError(t, svc.CreateGuestAttachment(ctx, att(), guest, capN))
+			require.NoError(t, svc.CreateGuestAttachment(ctx, att(), guest, capN, 7))
 		}
 
 		var wg sync.WaitGroup
@@ -72,7 +72,7 @@ func TestCreateGuestAttachment_ParallelUploadsCannotOvershootTheCap(t *testing.T
 			go func() {
 				defer wg.Done()
 				<-start
-				results <- svc.CreateGuestAttachment(ctx, att(), guest, capN)
+				results <- svc.CreateGuestAttachment(ctx, att(), guest, capN, 7)
 			}()
 		}
 		close(start)

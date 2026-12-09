@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -566,4 +567,115 @@ func TestGuestLink_IssueOnAnOpenTicketStillRotates(t *testing.T) {
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound)
 	_, err = h.svc.TicketForGuestWrite(ctx, ev.GuestToken)
 	require.NoError(t, err, "an open ticket's link writes")
+}
+
+// seedCCRow puts an email-only copy on a ticket in the fake store and returns
+// its id. The fake has no add path of its own, so the row is written directly.
+func seedCCRow(h *harness, ticketID uuid.UUID, email string) uuid.UUID {
+	id := uuid.New()
+	h.store.ccs[ticketID] = append(h.store.ccs[ticketID], ticket.CCRecord{ID: id, TicketID: ticketID, Email: email})
+	return id
+}
+
+// mintCCLink issues a CC's link through the store, as the send step will, and
+// returns the raw token.
+func mintCCLink(t *testing.T, h *harness, ticketID, ccID uuid.UUID) string {
+	t.Helper()
+	raw, hashed, err := auth.GenerateToken()
+	require.NoError(t, err)
+	require.NoError(t, h.store.CreateCCGuestToken(context.Background(), uuid.New(), ticketID, ccID, hashed, time.Now().Add(time.Hour)))
+	return raw
+}
+
+// A CC's own link resolves to its ticket and names the copy row it belongs to.
+// The guest's link names none. A guest-only caller (TicketForGuestToken) still
+// refuses a CC's link, so no existing caller gains a CC's powers.
+func TestGuestLinkForToken_ReportsTheCCRow(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	tk, guestTok := guestTicket(t, h)
+	ccID := seedCCRow(h, tk.ID, "copied@example.test")
+	ccTok := mintCCLink(t, h, tk.ID, ccID)
+
+	ccLink, err := h.svc.GuestLinkForToken(ctx, ccTok)
+	require.NoError(t, err)
+	require.Equal(t, tk.ID, ccLink.Ticket.ID)
+	require.Equal(t, ccID, ccLink.CCID, "a CC's link names its copy row")
+
+	guestLink, err := h.svc.GuestLinkForToken(ctx, guestTok)
+	require.NoError(t, err)
+	require.Equal(t, uuid.Nil, guestLink.CCID, "the guest's own link names no copy row")
+
+	_, err = h.svc.TicketForGuestToken(ctx, ccTok)
+	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "a guest-only lookup refuses a CC's link")
+}
+
+// Issuing a CC's link rotates that CC's link alone: the guest's link and the
+// other CC's link keep working, and the old link for this CC stops.
+func TestIssueCCLink_RotatesOnlyThatCC(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	tk, guestTok := guestTicket(t, h)
+	a := seedCCRow(h, tk.ID, "a@example.test")
+	b := seedCCRow(h, tk.ID, "b@example.test")
+
+	first, ok, err := h.svc.IssueCCLink(ctx, notification.Event{TicketID: tk.ID}, a)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "a@example.test", first.Recipient)
+	bLink, ok, err := h.svc.IssueCCLink(ctx, notification.Event{TicketID: tk.ID}, b)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	second, ok, err := h.svc.IssueCCLink(ctx, notification.Event{TicketID: tk.ID}, a)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	_, err = h.svc.GuestLinkForToken(ctx, first.GuestToken)
+	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "A's old link is rotated away")
+	gotA, err := h.svc.GuestLinkForToken(ctx, second.GuestToken)
+	require.NoError(t, err)
+	require.Equal(t, a, gotA.CCID)
+	gotB, err := h.svc.GuestLinkForToken(ctx, bLink.GuestToken)
+	require.NoError(t, err)
+	require.Equal(t, b, gotB.CCID, "B's link is untouched by A's rotation")
+	gotGuest, err := h.svc.GuestLinkForToken(ctx, guestTok)
+	require.NoError(t, err)
+	require.Equal(t, uuid.Nil, gotGuest.CCID, "the guest's link is untouched by a CC's rotation")
+}
+
+// A CC's link on a closed ticket is added beside the others, not a rotation: a
+// closed ticket stops rotating (#349), so the link already sent keeps reading.
+// N1 (review G4): IssueCCLink re-reads the row under the ticket lock, so it must
+// re-check that the row is still email-only. A row that became linked (a
+// conversion between the send's decision and the mint) gets no token.
+func TestIssueCCLink_ALinkedRowGetsNoToken(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	tk, _ := guestTicket(t, h)
+	id := uuid.New()
+	h.store.ccs[tk.ID] = append(h.store.ccs[tk.ID], ticket.CCRecord{ID: id, TicketID: tk.ID, Email: "a@example.test",
+		UserID: uuid.NullUUID{UUID: uuid.New(), Valid: true}})
+
+	got, ok, err := h.svc.IssueCCLink(ctx, notification.Event{TicketID: tk.ID}, id)
+	require.NoError(t, err)
+	require.False(t, ok, "a linked row is not sent an email-only link")
+	require.Empty(t, got.GuestToken)
+}
+
+func TestIssueCCLink_ClosedTicketAddsBesideTheOthers(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	tk, _ := guestTicket(t, h)
+	a := seedCCRow(h, tk.ID, "a@example.test")
+	require.NoError(t, h.svc.Close(ctx, tk.ID, ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleStaff}))
+
+	first, _, err := h.svc.IssueCCLink(ctx, notification.Event{TicketID: tk.ID}, a)
+	require.NoError(t, err)
+	second, _, err := h.svc.IssueCCLink(ctx, notification.Event{TicketID: tk.ID}, a)
+	require.NoError(t, err)
+	_, err = h.svc.GuestLinkForToken(ctx, first.GuestToken)
+	require.NoError(t, err, "on a closed ticket the earlier link still reads")
+	_, err = h.svc.GuestLinkForToken(ctx, second.GuestToken)
+	require.NoError(t, err)
 }

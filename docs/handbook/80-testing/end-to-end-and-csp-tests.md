@@ -155,7 +155,7 @@ Counted at verified_at (886631b1).
 - Axe cases: 17 (the entries of `CASES`, lines 80 to 113 of `axe-theme.spec.ts`; two entries are written over several lines (`guest submit` and `mfa cleanup`; the `mfa cleanup` entry is the one for the restricted-session screen)). Axe tests in all: 38 (17 per theme at 1280 pixels, plus 2 per theme at 375 pixels), from the two `for` loops over `['light', 'dark']` and the `filter` on `login` and `ticket list`. Each browser project runs them, so 76 across `chromium` and `webkit`.
 - Files that call `page.route` or a mock helper: 28 of 28 in `frontend/e2e`.
 
-The list of spec files that CONTRIBUTING.md names is incomplete. It names 10 of the 28 files in `frontend/e2e`.
+The list of spec files that CONTRIBUTING.md names is incomplete. It names 10 of the 29 files in `frontend/e2e`.
 
 ## Rebuild checklist
 

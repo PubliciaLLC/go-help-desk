@@ -57,7 +57,56 @@ func (d *ChangeSplitter) Dispatch(ctx context.Context, ev notification.Event) er
 	if err := fan.Dispatch(ctx, ev); err != nil {
 		return err
 	}
-	return d.queue(ctx, col.got)
+	var staff []uuid.UUID
+	for _, m := range col.got {
+		if m.StaffUserID != nil {
+			staff = append(staff, *m.StaffUserID)
+		}
+	}
+	return d.queue(ctx, append(col.got, copyMails(ev, staff)...))
+}
+
+// copyMails are the copy rows of a change, each built fresh from the change's
+// ids and its typed ticket fields, and nothing else of it: one copy mail per
+// copy to be mailed (the copy who wrote the change excluded), one "you were
+// copied" mail per copy added, and one notice to the requester when a copy was
+// added on their behalf (#696). A copy's address is read when its mail is sent.
+// A change with no kind that has a requester's mail sends no copy mail, and
+// neither does one the requester is not mailed about. Each copy row names the
+// staff the change mails, so that a copy who is one of them is not mailed twice.
+func copyMails(ev notification.Event, staff []uuid.UUID) []notification.Event {
+	base := notification.Event{TicketID: ev.TicketID, OccurredAt: ev.OccurredAt, TrackingNumber: ev.TrackingNumber,
+		// A copy made the change when the domain says so (CCFromCopy, set only for
+		// a copy acting as itself); its copy rows are then charged to the copy's
+		// own mail budget (R2). CCWriter alone does not say it (SF-1).
+		CCFromCopy: ev.CCFromCopy}
+	var out []notification.Event
+	// A copy hears about a change only when the requester does (S17): a reply
+	// sent with notify_customer off has no requester mail, so no copy mail.
+	if kind, ok := templateKind(ev.AllKinds()); ok && (ev.Recipient != "" || ev.GuestLink) {
+		for _, id := range ev.CCMail {
+			if id == ev.CCWriter {
+				continue
+			}
+			e := base
+			e.Type, e.CCMail, e.CCStaff = kind, []uuid.UUID{id}, staff
+			out = append(out, e)
+		}
+	}
+	for _, id := range ev.CCAdded {
+		e := base
+		e.Type, e.CCAdded, e.CCStaff = notification.EventTicketCCAdded, []uuid.UUID{id}, staff
+		out = append(out, e)
+	}
+	if ev.CCNotifyRequester && (ev.Recipient != "" || ev.GuestLink) {
+		// No guest link: a mail that mints one rotates the guest's live link, the
+		// one that made the change, and the notice has no need of a link.
+		e := base
+		e.Type, e.Recipient = notification.EventTicketCCAdded, ev.Recipient
+		e.CCNotifyRequester, e.CCAdded, e.CCRequesterGuest = true, ev.CCAdded, ev.CCRequesterGuest
+		out = append(out, e)
+	}
+	return out
 }
 
 // queue writes all the mails and settles the change's row in one step where the
@@ -96,11 +145,18 @@ func (d *ChangeSplitter) queue(ctx context.Context, mails []notification.Event) 
 	return nil
 }
 
-// childKey names a child within its parent: one requester mail, and one mail
-// per staff member.
+// childKey names a child within its parent: one requester mail, one mail per
+// staff member, and the copy rows (#696), each by the copy it is for.
 func childKey(ev notification.Event) []byte {
-	if ev.StaffUserID != nil {
+	switch {
+	case ev.StaffUserID != nil:
 		return append([]byte("staff:"), ev.StaffUserID[:]...)
+	case ev.CCNotifyRequester:
+		return []byte("cc-notice")
+	case len(ev.CCAdded) > 0:
+		return append([]byte("cc-added:"), ev.CCAdded[0][:]...)
+	case len(ev.CCMail) > 0:
+		return append([]byte("cc:"), ev.CCMail[0][:]...)
 	}
 	return []byte("requester")
 }

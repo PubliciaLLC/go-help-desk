@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { getTicket, searchTickets, updateTicket } from '@/api/tickets'
-import { listStatuses } from '@/api/admin'
+import { getSiteConfig, listStatuses } from '@/api/admin'
 import { getMe } from '@/api/auth'
 import { useAuthStore } from '@/store/auth'
 import { useResolvedTheme } from '@/store/theme'
@@ -23,6 +23,7 @@ import { FilterChips, type ChipNames } from '@/components/ticket/FilterChips'
 import { FilterDialog } from '@/components/ticket/FilterDialog'
 import { ReplyMatchLine } from '@/components/ticket/ReplyMatch'
 import { TicketFilters } from '@/components/ticket/TicketFilters'
+import { RelationPicker } from '@/components/ticket/RelationPicker'
 import { apiRefusal, extractError } from '@/api/client'
 import {
   PAGE_SIZE,
@@ -221,6 +222,9 @@ export function TicketListPage() {
     retry: false,
   })
   const hideItem = !isStaffOrAdmin && me?.can_choose_item !== true
+  // The copy picker (WP-23) is a requester's, and only while copy recipients are on.
+  const { data: site } = useQuery({ queryKey: ['site-config'], queryFn: getSiteConfig, retry: false })
+  const showRelation = !isStaffOrAdmin && site?.ticket_cc_enabled === true
   const slaOn = (me?.sla_enabled ?? user?.sla_enabled) === true
 
   // The view this address means (DESIGN.md, Ticket list views). Until /me has
@@ -423,6 +427,12 @@ export function TicketListPage() {
         </div>
 
         {/* Toolbar: search + scope + closed toggle */}
+        {showRelation && (
+          <RelationPicker
+            value={search.relation ?? 'mine'}
+            onChange={(r) => update((s) => ({ ...s, relation: r === 'mine' ? undefined : r, page: undefined }))}
+          />
+        )}
         <div className="flex items-center gap-3 flex-wrap">
           <div className="relative w-full md:flex-1 md:max-w-lg">
             <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-fg-faint" />

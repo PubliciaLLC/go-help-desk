@@ -31,7 +31,7 @@ The package owns the event: the value a change produces and that the outbox stor
 
 | Symbol | Kind | What it does |
 |---|---|---|
-| `EventType` | type | A string kind. 25 constants of this type are declared in `notification.go`, covering tickets, guests, registration, password reset, staff mail and SLA (src: backend/internal/domain/notification/notification.go#EventType) |
+| `EventType` | type | A string kind. 26 constants of this type are declared in `notification.go`, covering tickets, guests, registration, password reset, staff mail and SLA (src: backend/internal/domain/notification/notification.go#EventType) |
 | `Event` | type | One announcement. Its JSON-tagged fields are the webhook body. Its `json:"-"` fields are typed routing data, such as Recipient, TrackingNumber, GuestToken and StaffUserID, which never reach a webhook (src: backend/internal/domain/notification/notification.go#Event) |
 | `Event.AllKinds` | method | The kinds of an event, with the Type first when Kinds is empty (src: backend/internal/domain/notification/notification.go#Event.AllKinds) |
 | `Change` | type | One field moving from one value to another, as ids or enums only (src: backend/internal/domain/notification/changes.go#Change) |

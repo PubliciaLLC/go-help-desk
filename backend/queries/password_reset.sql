@@ -5,11 +5,16 @@
 -- The lifetime is a duration in seconds, and the deadline is computed by the
 -- database from clock_timestamp(), for the reason UpsertSession spells out: one
 -- clock decides the lifetime, and now() would be the start of the transaction.
-INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
-VALUES ($1, $2, clock_timestamp() + make_interval(secs => sqlc.arg(ttl_seconds)::int))
+--
+-- sent_to is the address the link was mailed to (design §2.3). An empty value
+-- stores NULL, which proves nothing when the link is spent.
+INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, sent_to)
+VALUES ($1, $2, clock_timestamp() + make_interval(secs => sqlc.arg(ttl_seconds)::int),
+        NULLIF(sqlc.arg(sent_to)::text, ''))
 ON CONFLICT (user_id) DO UPDATE
 SET token_hash = EXCLUDED.token_hash,
     expires_at = EXCLUDED.expires_at,
+    sent_to = EXCLUDED.sent_to,
     created_at = now();
 
 -- name: RedeemPasswordResetToken :one
@@ -40,7 +45,7 @@ WITH spent AS (
     DELETE FROM password_reset_tokens
     WHERE password_reset_tokens.token_hash = $1
       AND password_reset_tokens.expires_at > clock_timestamp()
-    RETURNING password_reset_tokens.user_id
+    RETURNING password_reset_tokens.user_id, password_reset_tokens.sent_to
 ), changed AS (
     UPDATE users
     SET password_hash = $2, must_change_password = false, session_epoch = users.session_epoch + 1, updated_at = now()
@@ -50,7 +55,7 @@ WITH spent AS (
       AND NOT users.disabled
       AND NOT users.service_account
       AND users.password_hash <> ''
-    RETURNING users.id
+    RETURNING users.id, users.email
 ), ended AS (
     DELETE FROM sessions WHERE sessions.user_id IN (SELECT id FROM changed) RETURNING sessions.id
 ), connections AS (
@@ -61,7 +66,12 @@ WITH spent AS (
 ), pending AS (
     DELETE FROM oauth_authorization_requests r USING changed WHERE r.user_id = changed.id RETURNING r.id
 )
-SELECT changed.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM changed;
+-- The address the link was sent to, and the account's address as it is now: the
+-- caller compares them (a proof only when they match).
+SELECT changed.id, changed.email, spent.sent_to,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM changed
+JOIN spent ON spent.user_id = changed.id;
 
 -- name: PasswordResetTokenIsLive :one
 -- Whether there is an unexpired link for this hash, without spending it: the

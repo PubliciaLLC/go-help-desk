@@ -88,7 +88,7 @@ string `""`, and it reports the rows affected). Only `Store.SetSAMLSPPair` uses 
 
 1. A setting is a `Key*` string constant in the admin domain package plus exactly one row in `settingPolicy`; `KnownKeys`, `IsKnownKey`, `IsServerKeptKey`, `StepUpKeys`, `ServerKeptKeys` and `SecretKeys` are all derived from that one map. (src: backend/internal/domain/admin/settings.go#settingPolicy) (src: backend/internal/domain/admin/settings.go#KnownKeys) (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
 2. A test parses the package's source for every `Key*` string constant and fails when one has no row, or a row has no constant, so a key cannot be added without choosing its writer and dump class. (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow) (test: backend/internal/domain/admin/settings_policy_test.go#TestKnownKeys_MatchesTable)
-3. The table has 73 rows: 27 step-up (2 of them secrets), 3 server and 43 session (5 of them secrets). The step-up, server and secret lists are pinned by name and the session count by number, so moving a key between classes fails a test. (src: backend/internal/domain/admin/settings.go#settingPolicy) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_TheDecisions)
+3. The table has 80 rows: 27 step-up (2 of them secrets), 3 server and 50 session (5 of them secrets). The step-up, server and secret lists are pinned by name and the session count by number, so moving a key between classes fails a test. (src: backend/internal/domain/admin/settings.go#settingPolicy) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_TheDecisions)
 4. Every key that decides who may sign in (SAML, OIDC, MFA, passkey, self-signup, open registration, allowed email domains) is step-up. (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_AuthKeysAreStepUp)
 5. A key whose name contains `key`, `secret`, `token`, `pass` or `pem` must be a flag or hidden, unless it is one of five keys shown by decision: `saml_cert_pem`, `api_key_max_lifetime_years`, `staff_can_create_api_keys`, `passkey_required_roles`, `password_rehash_grace_days`. (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_SecretLookingKeysAreFlaggedOrExempt) (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
 6. A key is hidden from the dump if and only if the server writes it. (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_TheDecisions)
@@ -256,7 +256,7 @@ service-provider pair is written with its audit entry by its own route. See
 ## Tests that pin it
 
 - `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow`: every key has a row.
-- `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_TheDecisions`: the classes and the 43 session count.
+- `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_TheDecisions`: the classes and the 50 session count.
 - `backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_StepUpKeysAsk`: step-up position and effect.
 - `backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_MachineRefusedEveryKey`: no machine writes.
 - `backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsDump_IsAnAllowList`: the dump.

@@ -82,6 +82,12 @@ const (
 	// at_risk_targets on a breach), policy_id and record_id, and no actor.
 	EventSLABreached EventType = "sla.breached"
 	EventSLAAtRisk   EventType = "sla.at_risk"
+
+	// EventTicketCCAdded names a copy recipient being added (#696). It is
+	// internal: the "you were copied" mail and the requester's notice are rows
+	// made from it, and no hook is ever told of it, so it is in neither
+	// KindOrder nor WebhookEvents.
+	EventTicketCCAdded EventType = "ticket.cc_added"
 )
 
 // IsSLA reports whether e is one of the two events the SLA sweep raises.
@@ -152,6 +158,36 @@ type Event struct {
 	// the outbox codec like FollowUp and excluded from JSON like it: the
 	// webhook body carries the same facts as Payload keys.
 	SLA *SLAAlert `json:"-"`
+
+	// Copy recipients (#696), ids only: an address is read when the mail is
+	// sent. CCMail are the copies mailed about this change (the writer of a
+	// reply excluded by the splitter); CCAdded are the copies this change added;
+	// CCNotifyRequester asks that the requester be told a copy was added on
+	// their behalf; CCWriter is the copy who wrote the change, uuid.Nil for none.
+	// Excluded from JSON: the webhook body does not change.
+	CCMail            []uuid.UUID `json:"-"`
+	CCAdded           []uuid.UUID `json:"-"`
+	CCNotifyRequester bool        `json:"-"`
+	// CCRequesterGuest says the requester of a CCNotifyRequester notice is a guest,
+	// so the notice names the request page (/track) and not a sign-in link. Stored
+	// by the outbox codec; excluded from JSON like the rest of the copy fields.
+	CCRequesterGuest bool      `json:"-"`
+	CCWriter         uuid.UUID `json:"-"`
+	// CCFromCopy is set when a copy, acting as itself, made the change: the domain
+	// sets it on the change, and the splitter copies it onto each copy row, which
+	// is then charged to the copy budget (R2). A staff member who holds a copy row
+	// is CCWriter but does not set it (SF-1).
+	CCFromCopy bool `json:"-"`
+	// CCStaff are the staff accounts the change mails, set on a copy's row by the
+	// splitter, so a copy who is one of them is not mailed twice (S3).
+	CCStaff []uuid.UUID `json:"-"`
+	// CCReadOnly is set on a copy's mail at send time, never stored: the copy
+	// reads the ticket and cannot reply, so its mail ends with the notice.
+	CCReadOnly bool `json:"-"`
+	// CCAddedByRequester is set on a copy's mail at send time, never stored: the
+	// copy's row was added by the requester (not by staff), so its notice names
+	// the person who opened the ticket rather than the help desk (S5).
+	CCAddedByRequester bool `json:"-"`
 
 	// Kinds is everything that happened in the change this event announces,
 	// as the existing event names, in KindOrder (#506). Consumers match on it:

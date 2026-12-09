@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -274,6 +275,29 @@ type Reply struct {
 	Internal       bool       `json:"internal"`
 	NotifyCustomer bool       `json:"notify_customer"`
 	CreatedAt      time.Time  `json:"created_at"`
+	// CCID is the copy row a reply by a copy recipient was written with. It is a
+	// link for display: the side is ByCC, which is fixed at write, so removing
+	// the row clears CCID and leaves the side alone (M7).
+	CCID *uuid.UUID `json:"-"`
+	// CCEmail is the copy's address, as it was when the reply was written. Staff
+	// see it; nobody else is given it.
+	CCEmail string `json:"-"`
+	// ByCC is true when a copy recipient wrote the reply. Set at write, never changed.
+	ByCC bool `json:"-"`
+	// AuthorIsRequester is true when the reply's author is the ticket's reporter:
+	// the account that asked. Read with the reply, never sent as a key.
+	AuthorIsRequester bool `json:"-"`
+	// CopyRecipient is what a viewer is told about the copy that wrote the reply:
+	// nil for a reply nobody copied wrote. It is set by the view, per viewer, and
+	// never stored.
+	CopyRecipient *CopyRecipient `json:"copy_recipient"`
+}
+
+// CopyRecipient says a reply was written by a copy recipient. Email is set only
+// for staff; Self is true when the viewer is that copy.
+type CopyRecipient struct {
+	Email string `json:"email,omitempty"`
+	Self  bool   `json:"self"`
 }
 
 // Attachment stores file metadata. Bytes live on disk at StoragePath.
@@ -291,6 +315,14 @@ type Attachment struct {
 	// clients.
 	UploadedByGuest bool      `json:"-"`
 	CreatedAt       time.Time `json:"created_at"`
+
+	// CCID is the copy row a copy uploaded the file through (WP-20), nil for
+	// the requester, staff and a guest's own link. CCEmail is that row's
+	// address, read from the row when the file is written. Neither is sent to
+	// clients: an address is never shown to a customer, and the row is not a
+	// thing a customer may name.
+	CCID    *uuid.UUID `json:"-"`
+	CCEmail string     `json:"-"`
 
 	// What the upload actually was, recorded when it arrived. All three are
 	// pointers because nil is a fact: the file predates the inspection, and
@@ -820,6 +852,30 @@ func CanUserUpdate(t Ticket, u user.User, status Status, reopenWindowDays int) e
 	}
 
 	return lifecycleAllowsReply(t, status, reopenWindowDays)
+}
+
+// CanAccessUpdate is the reply door's rule for one ticket, as the persona the
+// caller reaches it by (a: the Access the per-ticket check gave). It replaces
+// CanUserUpdate there. Staff and administrators are not asked (scope was decided
+// by Access). A copy is asked the lifecycle rule like a requester, but a copy
+// at read is refused: copies that cannot write are refused here, before any
+// lifecycle check, so a read-only copy learns nothing about the ticket's state.
+func CanAccessUpdate(t Ticket, a Access, status Status, reopenWindowDays int) error {
+	if !a.Open {
+		return ErrForbidden
+	}
+	switch a.Persona {
+	case capability.Staff, capability.Admin:
+		return nil
+	case capability.Requester:
+		return lifecycleAllowsReply(t, status, reopenWindowDays)
+	case capability.CC:
+		if a.CCAccess == CCRead {
+			return ErrForbidden
+		}
+		return lifecycleAllowsReply(t, status, reopenWindowDays)
+	}
+	return ErrForbidden
 }
 
 // CanGuestUpdate is CanUserUpdate without the ownership comparison.

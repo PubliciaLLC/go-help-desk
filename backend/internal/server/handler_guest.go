@@ -21,6 +21,8 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
+
+	"github.com/go-chi/chi/v5"
 )
 
 // The guest surface. Five routes, each doing one thing, mounted outside the
@@ -360,12 +362,8 @@ func (s *Server) serveGuestFields(w http.ResponseWriter, r *http.Request) {
 // GET /api/v1/guest/ticket
 func (s *Server) handleGuestGetTicket(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
-		Error(w, http.StatusNotFound, "not_found", "not found")
-		return
-	}
 	t, ok := s.guestTicketFromRequest(r)
-	if !ok {
+	if !ok || !s.guestLinkMayReach(r, t) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -473,12 +471,11 @@ func guestWriteError(w http.ResponseWriter, err error) {
 // POST /api/v1/guest/replies
 func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
-		Error(w, http.StatusNotFound, "not_found", "not found")
-		return
-	}
+	// The guest's own link replies in guest submission; a copy's link replies
+	// while its position admits it on this kind of ticket, and a read-only copy
+	// is refused below (WP-11b 2).
 	t, ok := s.guestTicketFromRequest(r)
-	if !ok {
+	if !ok || !s.guestLinkMayReach(r, t) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -503,9 +500,30 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	reply, err := s.tickets.AddGuestReply(ctx, t.ID, body.Body, format,
-		s.adminSvc.ReopenWindowDays(ctx), reopenStatusID)
+	window := s.adminSvc.ReopenWindowDays(ctx)
+	var reply ticket.Reply
+	if ownGuestLink(r) {
+		reply, err = s.tickets.AddGuestReply(ctx, t.ID, body.Body, format, window, reopenStatusID)
+	} else {
+		// A copy's replies are budgeted per copy row (S1), before anything is
+		// written: an over-budget reply is refused and not stored. The reply is
+		// checked first (nit 2), so a refused one does not spend the copy's hour.
+		ccID := authmw.GetViewer(r).GuestCCID
+		if err = s.tickets.CheckCopyReplyByLink(ctx, t.ID, ccID, body.Body, format); err == nil {
+			if !allowOrRefuse(ctx, w, s.ccReplyLimiter, ccID.String()) {
+				return
+			}
+			reply, err = s.tickets.AddCopyReplyByLink(ctx, t.ID, ccID,
+				body.Body, format, window, reopenStatusID)
+		}
+	}
 	if err != nil {
+		// A read-only copy's link reads the ticket but writes nothing: its refusal is
+		// the generic 404, as a guest's refusal of what is not theirs is.
+		if !ownGuestLink(r) && errors.Is(err, ticket.ErrForbidden) {
+			Error(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
 		guestWriteError(w, err)
 		return
 	}
@@ -539,14 +557,27 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 // the instance-wide maximum.
 func (s *Server) handleGuestUploadAttachment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.GuestAttachmentsEnabled(ctx) { // includes guest submission
+	// The principal decides who may upload (WP-21, design §2.4). The guest's own
+	// link uploads in guest submission. A copy's link uploads where its position
+	// admits it on this kind of ticket, and only at a tier that may attach: a
+	// read-only copy is refused here, before any budget is spent or byte read.
+	t, ok := s.guestTicketFromRequest(r)
+	if !ok || !s.guestUploadsMayReach(r, t) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
-	t, ok := s.guestTicketFromRequest(r)
-	if !ok {
-		Error(w, http.StatusNotFound, "not_found", "not found")
-		return
+	actor := ticket.Actor{Role: user.RoleUser}
+	if !ownGuestLink(r) {
+		var err error
+		actor, err = s.tickets.CopyUploadActor(ctx, t.ID, authmw.GetViewer(r).GuestCCID)
+		if errors.Is(err, ticket.ErrNotFound) || errors.Is(err, ticket.ErrForbidden) {
+			guestNotFound(w)
+			return
+		}
+		if err != nil {
+			handleError(w, err)
+			return
+		}
 	}
 
 	// The lifecycle half of CanUserUpdate — see AddGuestReply and
@@ -614,7 +645,7 @@ func (s *Server) handleGuestUploadAttachment(w http.ResponseWriter, r *http.Requ
 	// for, the second is not the guest's mistake but also not a reason to let a
 	// retry storm through.
 	rec := &refusalRecorder{ResponseWriter: w}
-	s.storeUploadedAttachment(rec, r, t.ID, ticket.Actor{Role: user.RoleUser}, s.guestAttachmentMaxBytes(ctx), maxFiles)
+	s.storeUploadedAttachment(rec, r, t.ID, actor, s.guestAttachmentMaxBytes(ctx), maxFiles, reopenDays)
 	// Detached: the upload has already been answered, and a client that hung up
 	// must not leave the guest charged for a file that was never kept.
 	refundCtx := context.WithoutCancel(ctx)
@@ -669,15 +700,13 @@ func retryAfterSeconds(d time.Duration) string {
 // number and nothing else, as for a normal submission.
 func (s *Server) handleGuestFollowUp(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.guestTicketFromRequest(r)
-	if !ok || !s.tickets.IsClosed(t) {
+	// A CC's link never follows up: a follow-up is the guest's, and a copy must
+	// not open a ticket of its own (§2.2).
+	if !ok || !s.tickets.IsClosed(t) || !s.guestOwnLinkMayReach(r) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
 	ctx := r.Context()
-	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
-		Error(w, http.StatusNotFound, "not_found", "not found")
-		return
-	}
 	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-submit:"+authmw.ClientAddr(r)) {
 		return
 	}
@@ -720,7 +749,10 @@ func (s *Server) handleGuestFollowUp(w http.ResponseWriter, r *http.Request) {
 // nothing about what exists.
 func (s *Server) handleGuestResend(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+	// Off is the only position with no link at all. In copy recipients only a
+	// resend may still send a CC their own link; PrepareGuestLink decides what
+	// it sends, at send time, so this answer does not depend on a match.
+	if !s.adminSvc.GuestCCLinksAllowed(ctx) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -764,10 +796,15 @@ func (s *Server) PrepareGuestLink(ctx context.Context, ev notification.Event) (n
 	if ev.Type == notification.EventGuestLinkResent && ev.TicketID == uuid.Nil {
 		id, err := s.tickets.GuestTicketIDFor(ctx, ticket.TrackingNumber(ev.TrackingNumber), ev.Recipient)
 		if errors.Is(err, ticket.ErrGuestTokenNotFound) {
-			return ev, false, nil
+			return s.prepareCCResend(ctx, ev)
 		}
 		if err != nil {
 			return ev, false, err
+		}
+		// The guest's own link is sent in guest submission only: copy recipients
+		// only sends nothing for a guest's ticket, whatever the address matched.
+		if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+			return ev, false, nil
 		}
 		// A second budget, keyed on the ticket rather than the caller, and far
 		// tighter than the per-address one.
@@ -799,6 +836,30 @@ func (s *Server) PrepareGuestLink(ctx context.Context, ev notification.Event) (n
 		ev.TicketID = id
 	}
 	return s.tickets.IssueGuestLink(ctx, ev)
+}
+
+// prepareCCResend is the resend for a CC's own link: the address is a copy
+// row's on a ticket with that tracking number. It is sent when copy recipients
+// are on and the position admits a link on that kind of ticket (an account's,
+// or a guest's, which needs guest submission). It is charged to that row's
+// budget, once a match exists, as the guest's is.
+func (s *Server) prepareCCResend(ctx context.Context, ev notification.Event) (notification.Event, bool, error) {
+	tid, ccID, guest, ok, err := s.tickets.CCLinkTargetFor(ctx, ticket.TrackingNumber(ev.TrackingNumber), ev.Recipient)
+	if err != nil {
+		return ev, false, err
+	}
+	if !ok || !ccLinkMayReach(s.adminSvc.TicketCCEnabled(ctx), s.adminSvc.GuestPosition(ctx), guest) {
+		return ev, false, nil
+	}
+	allowed, err := allowOncePerRow(ctx, s.guestResendLimiter, tid.String()+":"+ccID.String())
+	if err != nil {
+		return ev, false, err
+	}
+	if !allowed {
+		return ev, false, nil
+	}
+	ev.TicketID = tid
+	return s.tickets.IssueCCLink(ctx, ev, ccID)
 }
 
 // guestAttachmentMaxBytes is what a guest may upload per file: the
@@ -866,4 +927,119 @@ func refundable(status int, code string) bool {
 		return true
 	}
 	return false
+}
+
+// The guest's copy routes (WP-11, design §4 routes 4 to 6). The guest's own
+// link is the requester side of its ticket: it lists the copies, adds, and
+// removes the rows it added. A copy's own link lists only its own row and
+// removes only that row. Every refusal is the guest's generic 404, which is also
+// what a row that belongs to another ticket is answered with (M2).
+
+// guestCCsMayReach is the gate of a copy route a guest's link reaches: copy
+// recipients are on, and the link reaches the ticket (the guest position and
+// the kind of ticket, as for every guest read).
+func (s *Server) guestCCsMayReach(r *http.Request, t ticket.Ticket) bool {
+	return s.adminSvc.TicketCCEnabled(r.Context()) && s.guestLinkMayReach(r, t)
+}
+
+// guestNotFound is the generic answer of every guest refusal.
+func guestNotFound(w http.ResponseWriter) {
+	Error(w, http.StatusNotFound, "not_found", "not found")
+}
+
+// GET /api/v1/guest/ccs
+//
+// The guest's own link sees the copies in the requester's shape. A copy's link
+// sees its own row only, in the copy's shape.
+func (s *Server) handleGuestListCCs(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t, ok := s.guestTicketFromRequest(r)
+	if !ok || !s.guestCCsMayReach(r, t) {
+		guestNotFound(w)
+		return
+	}
+	rows, err := s.tickets.CopiesOf(ctx, t.ID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	v := authmw.GetViewer(r)
+	if v.GuestCCID == uuid.Nil {
+		JSON(w, http.StatusOK, ccsAnswer(requesterCCList(rows)))
+		return
+	}
+	own := []map[string]any{}
+	for _, row := range rows {
+		if row.ID == v.GuestCCID {
+			m := map[string]any{"id": row.ID, "email": row.Email, "self": true}
+			if name, ok := ticket.CopyAccessName(row, nil); ok {
+				m["access"] = name
+			}
+			own = append(own, m)
+		}
+	}
+	JSON(w, http.StatusOK, ccsAnswer(own))
+}
+
+// POST /api/v1/guest/ccs
+//
+// Only the guest's own link adds. The answer is the copies in the requester's
+// shape, as the requester side of the ticket.
+func (s *Server) handleGuestAddCC(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t, ok := s.guestTicketFromRequest(r)
+	if !ok || !ownGuestLink(r) || !s.guestCCsMayReach(r, t) {
+		guestNotFound(w)
+		return
+	}
+	var body struct {
+		Emails []string `json:"emails"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	actor := ticket.GuestActor(uuid.Nil).WithClientAddress(authmw.ClientAddr(r))
+	if _, err := s.tickets.AddCCs(ctx, t.ID, body.Emails, false, actor); err != nil {
+		if ccAnswerErr(w, err) {
+			return
+		}
+		guestWriteError(w, err)
+		return
+	}
+	rows, err := s.tickets.CopiesOf(ctx, t.ID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, ccsAnswer(requesterCCList(rows)))
+}
+
+// DELETE /api/v1/guest/ccs/{ccId}
+//
+// The guest's own link removes the rows it added. A copy's link removes its own
+// row. A row of another ticket, or a row the link may not reach, is the generic
+// 404. A row of this ticket the link may not remove (one staff added) is the
+// same generic 404: a 403 would say the row is there.
+func (s *Server) handleGuestRemoveCC(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t, ok := s.guestTicketFromRequest(r)
+	ccID, err := uuid.Parse(chi.URLParam(r, "ccId"))
+	if !ok || err != nil || !s.guestCCsMayReach(r, t) {
+		guestNotFound(w)
+		return
+	}
+	v := authmw.GetViewer(r)
+	if v.GuestCCID != uuid.Nil && v.GuestCCID != ccID {
+		guestNotFound(w)
+		return
+	}
+	if err := s.tickets.RemoveCC(ctx, t.ID, ccID, ticket.GuestActor(v.GuestCCID)); err != nil {
+		if errors.Is(err, ticket.ErrNotFound) || errors.Is(err, ticket.ErrForbidden) {
+			guestNotFound(w)
+			return
+		}
+		guestWriteError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

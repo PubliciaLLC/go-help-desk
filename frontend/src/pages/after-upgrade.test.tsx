@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import axe from 'axe-core'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 
@@ -59,10 +60,10 @@ describe('the post-upgrade wizard', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
 
     const seen: (string | null)[] = []
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       seen.push(heading())
-      await user.click(button(i === 4 ? 'Finish' : 'Next'))
-      if (i < 4) await waitFor(() => expect(heading()).not.toBe(seen[i]))
+      await user.click(button(i === 5 ? 'Finish' : 'Next'))
+      if (i < 5) await waitFor(() => expect(heading()).not.toBe(seen[i]))
     }
     expect(seen).toEqual([
       'Weekly check for new releases',
@@ -70,6 +71,7 @@ describe('the post-upgrade wizard', () => {
       'Staff API keys',
       'AI assistant connections',
       'Reset window for old passwords',
+      'Copy recipients',
     ])
   })
 
@@ -168,13 +170,15 @@ describe('the post-upgrade wizard', () => {
     const days = screen.getByLabelText(/days before an old password must be reset/i)
     await user.clear(days)
     await user.type(days, '60')
-    await user.click(button('Finish'))
+    await user.click(button('Next'))
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
-    // The last step's change and the seen flag go in one write.
-    expect(patch).toHaveBeenCalledWith('/admin/settings', {
-      password_rehash_grace_days: 60,
-      post_upgrade_130_seen: true,
-    })
+    expect(patch).toHaveBeenCalledWith('/admin/settings', { password_rehash_grace_days: 60 })
+
+    // The copy-recipients step follows; the last step's seen flag goes with its write.
+    await waitFor(() => expect(heading()).toBe('Copy recipients'))
+    await user.click(button('Finish'))
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2))
+    expect(patch).toHaveBeenLastCalledWith('/admin/settings', { post_upgrade_130_seen: true })
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/dashboard' }))
   })
 
@@ -191,7 +195,7 @@ describe('the post-upgrade wizard', () => {
     const patch = serve(UPGRADED)
     const user = userEvent.setup()
     await opened()
-    for (let i = 0; i < 5; i++) await user.click(button('Skip'))
+    for (let i = 0; i < 6; i++) await user.click(button('Skip'))
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
     expect(patch).toHaveBeenCalledWith('/admin/settings', { post_upgrade_130_seen: true })
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/dashboard' }))
@@ -213,7 +217,7 @@ describe('the post-upgrade wizard', () => {
     await opened()
     await user.click(button('Skip'))
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2 }))
-    expect(screen.getByText(/step 2 of 5/i)).toBeTruthy()
+    expect(screen.getByText(/step 2 of 6/i)).toBeTruthy()
   })
 
   it('keeps the administrator on the step and says why when the server refuses', async () => {
@@ -234,7 +238,7 @@ describe('the guest file uploads step', () => {
   const GUESTS_ON = { ...UPGRADED, guest_submission_enabled: true }
 
   async function toStep5(user: ReturnType<typeof userEvent.setup>) {
-    for (let i = 0; i < 5; i++) await user.click(button('Skip'))
+    for (let i = 0; i < 6; i++) await user.click(button('Skip'))
     expect(heading()).toBe('Guest file uploads')
   }
 
@@ -242,7 +246,7 @@ describe('the guest file uploads step', () => {
     serve(GUESTS_ON)
     const user = userEvent.setup()
     await opened()
-    expect(screen.getByText(/step 1 of 6/i)).toBeTruthy()
+    expect(screen.getByText(/step 1 of 7/i)).toBeTruthy()
     await toStep5(user)
     expect(screen.getByText(/in 1\.2, a guest could upload files through the api/i)).toBeTruthy()
     expect(screen.getByText(/1\.3\.0 switches that off/i)).toBeTruthy()
@@ -315,9 +319,9 @@ describe('the guest file uploads step', () => {
     serve(settings)
     const user = userEvent.setup()
     await opened()
-    expect(screen.getByText(/step 1 of 5/i)).toBeTruthy()
-    for (let i = 0; i < 4; i++) await user.click(button('Skip'))
-    expect(heading()).toBe('Reset window for old passwords')
+    expect(screen.getByText(/step 1 of 6/i)).toBeTruthy()
+    for (let i = 0; i < 5; i++) await user.click(button('Skip'))
+    expect(heading()).toBe('Copy recipients')
     expect(screen.getByText(/guest file uploads stay off/i)).toBeTruthy()
     expect(screen.getByText(/need guest submission/i)).toBeTruthy()
     expect(screen.getByText(/turn it on under System, Guest Access,/)).toBeTruthy()
@@ -328,8 +332,104 @@ describe('the guest file uploads step', () => {
     serve(GUESTS_ON)
     const user = userEvent.setup()
     await opened()
-    for (let i = 0; i < 4; i++) await user.click(button('Skip'))
+    for (let i = 0; i < 5; i++) await user.click(button('Skip'))
+    expect(heading()).toBe('Copy recipients')
     expect(screen.queryByText(/guest file uploads stay off/i)).toBeNull()
+  })
+})
+
+// The copy-recipients step (design 3.2 and M11): it sits before guest file
+// uploads, and the uploads step is shown when guest links of any kind are
+// allowed, read from the stored settings plus the draft.
+describe('AfterUpgrade.ccStepThenUploads', () => {
+  async function toCopyStep(user: ReturnType<typeof userEvent.setup>) {
+    for (let i = 0; i < 5; i++) await user.click(button('Skip'))
+    expect(heading()).toBe('Copy recipients')
+  }
+
+  it('shows the uploads step after the copy step only when guest links are allowed', async () => {
+    serve(UPGRADED)
+    const user = userEvent.setup()
+    await opened()
+    await toCopyStep(user)
+    expect(button('Finish')).toBeTruthy()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Guest file uploads' })).toBeNull()
+  })
+
+  it('choosing Copy recipients only on that step brings the uploads step in, after it', async () => {
+    const patch = serve(UPGRADED)
+    const user = userEvent.setup()
+    await opened()
+    await toCopyStep(user)
+    await user.click(screen.getByRole('radio', { name: 'Copy recipients only' }))
+    await user.click(button('Next'))
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    expect(patch).toHaveBeenCalledWith('/admin/settings', { guest_submission_enabled: false, guest_cc_enabled: true })
+    expect(await screen.findByRole('heading', { level: 2, name: 'Guest file uploads' })).toBeTruthy()
+    expect(screen.getByText(/step 7 of 7/i)).toBeTruthy()
+  })
+
+  // S8: the copy step says where copied people's uploads are switched on.
+  it('the copy step says where uploads from copied people are switched on', async () => {
+    serve(UPGRADED)
+    const user = userEvent.setup()
+    await opened()
+    await toCopyStep(user)
+    expect(screen.getByText(/uploads from copied people are a separate switch/i)).toBeTruthy()
+    expect(screen.getByText(/turn on allow file uploads from copy recipients/i)).toBeTruthy()
+  })
+
+  // S8: in the uploads step, the guest's own switch is unavailable outside guest
+  // submission, and the limits follow either upload switch (as in Admin).
+  it.each([
+    ['neither switch', {}, false],
+    ['the copy uploads switch, with copy recipients on', { ticket_cc_enabled: true, ticket_cc_attachments_enabled: true }, true],
+    ['the copy uploads switch, with copy recipients off', { ticket_cc_enabled: false, ticket_cc_attachments_enabled: true }, false],
+  ])('in Copy recipients only the guest switch is unavailable, and the limits follow %s', async (_n, extra, limitsOn) => {
+    serve({ ...UPGRADED, ...extra })
+    const user = userEvent.setup()
+    await opened()
+    await toCopyStep(user)
+    await user.click(screen.getByRole('radio', { name: 'Copy recipients only' }))
+    await user.click(button('Next'))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Guest file uploads' })).toBeTruthy()
+    expect((screen.getByLabelText('Guests may attach files') as HTMLInputElement).disabled).toBe(true)
+    expect(screen.getByText(/available with guest submission/i)).toBeTruthy()
+    expect((screen.getByRole('slider') as HTMLInputElement).disabled).toBe(!limitsOn)
+    expect((screen.getByLabelText('Most files a guest can attach to one ticket') as HTMLInputElement).disabled).toBe(!limitsOn)
+  })
+
+  it('a stored guest submission shows the uploads step after the copy step', async () => {
+    serve({ ...UPGRADED, guest_submission_enabled: true })
+    const user = userEvent.setup()
+    await opened()
+    await toCopyStep(user)
+    await user.click(button('Next'))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Guest file uploads' })).toBeTruthy()
+  })
+
+  // G7 r1 (S4.3): the wizard's copy step has an axe check.
+  it('the copy step has no axe violations', async () => {
+    serve(UPGRADED)
+    const user = userEvent.setup()
+    const { container } = renderWithQuery(<AfterUpgradePage />)
+    await screen.findByRole('heading', { level: 2 })
+    await toCopyStep(user)
+
+    const result = await axe.run(container)
+    expect(result.violations).toEqual([])
+  })
+
+  it('Skip on the copy step leaves both keys and the uploads step as they were', async () => {
+    const patch = serve({ ...UPGRADED, guest_cc_enabled: true })
+    const user = userEvent.setup()
+    await opened()
+    await toCopyStep(user)
+    await user.click(screen.getByRole('radio', { name: 'Off' }))
+    await user.click(button('Skip'))
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    expect(patch).toHaveBeenCalledWith('/admin/settings', { post_upgrade_130_seen: true })
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/dashboard' }))
   })
 })
 

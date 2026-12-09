@@ -59,6 +59,16 @@ const (
 	TicketFollowersWrite  Cap = "ticket.followers.write"
 	TicketCannedResponses Cap = "ticket.canned_responses"
 	TicketCCsAccountState Cap = "ticket.ccs.account_state"
+	// The copy routes (WP-11): the list, adding, removing, the staff-only "Can
+	// reply" box, and creating a ticket with copies. The list of a ticket and
+	// the picker's relation are different doors: relation is the list's filter.
+	TicketCCsRead       Cap = "ticket.ccs.read"
+	TicketCCsAdd        Cap = "ticket.ccs.add"
+	TicketCCsRemove     Cap = "ticket.ccs.remove"
+	TicketCCsGrantReply Cap = "ticket.ccs.grant_reply"
+	TicketCreateCC      Cap = "ticket.create.cc"
+	ListRelation        Cap = "list.relation"
+	AccountCCLink       Cap = "account.cc_link"
 
 	ListOwn             Cap = "list.own"
 	ListQueues          Cap = "list.queues"

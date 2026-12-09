@@ -144,7 +144,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 	require.Equal(t, secrets, admin.SecretKeys())
 
 	// The remainder is session. A count, so a key that moves is noticed even if
-	// a list above was edited to match: 27 step-up + 3 server + 43 session. A
+	// a list above was edited to match: 27 step-up + 3 server + 50 session. A
 	// branch that adds a session row (mcp_enabled, the ticket_cc_* keys) bumps
 	// this number in the same commit; a step-up row goes in the list above.
 	sessionKeys := 0
@@ -153,13 +153,17 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 			sessionKeys++
 		}
 	}
-	require.Equal(t, 43, sessionKeys)
+	require.Equal(t, 50, sessionKeys)
 
 	// The guest switches and ticket_scope_enforced stay session by ruling: the
-	// upload-safety keys above are step-up, these are not.
+	// upload-safety keys above are step-up, these are not. The CC switches and
+	// limits (1.3.0) are session writes for the same reason as the guest ones.
 	for _, k := range []string{
 		admin.KeyAttachmentMaxMB, admin.KeyTicketScopeEnforced,
 		admin.KeyGuestSubmissionEnabled, admin.KeyGuestAttachmentsEnabled,
+		admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled, admin.KeyTicketCCMaxPerTicket,
+		admin.KeyTicketCCAddsPerHour, admin.KeyTicketCCNewPerAddressPerDay, admin.KeyTicketCCGuestAddsPerDay,
+		admin.KeyTicketCCAttachmentsEnabled,
 	} {
 		p, _ := admin.Policy(k)
 		require.Equal(t, admin.WriterSession, p.Writer, k)

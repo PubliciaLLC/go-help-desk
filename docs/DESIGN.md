@@ -448,7 +448,7 @@ Three roles: **Admin**, **Staff**, **User**
 |------|-------------|
 | **Admin** | Full system access. Manage settings, users, groups, categories, tags. (Plugins are not manageable in 1.x; the plugin system is planned for v2.) Can always log in with local auth even when SAML is enabled (failsafe). |
 | **Staff** | Create tickets. View/edit/assign tickets within their scope (see [Groups & Scope](#groups--scope)). Search tickets by tracking number, subject, or description keywords. Jump directly to any ticket by tracking number or UUID. Assign tickets to any staff member or group. Add and remove tags on tickets. |
-| **User** | Create tickets. View their own tickets. Reply to and attach files to their own tickets until they are Closed; a Closed ticket is read-only to them (see [Closed is terminal](#closed-is-terminal-and-read-only)). Reopen a Resolved ticket by replying within a configurable window (admin setting: "Users can reopen tickets for X days after resolution"); the ticket is flagged, raised one priority level the first time, and its SLA starts over (see the Ticket Lifecycle). |
+| **User** | Create tickets. View their own tickets and the tickets they are copied on (see [Ticket CC recipients](#ticket-cc-recipients)). Reply to and attach files to their own tickets. On tickets they are copied on, reply until they are Closed, and attach files only while `ticket_cc_attachments_enabled` is on (default off; see the S8 note in [Ticket CC recipients](#ticket-cc-recipients)); a Closed ticket is read-only to them (see [Closed is terminal](#closed-is-terminal-and-read-only)). Reopen a Resolved ticket by replying within a configurable window (admin setting: "Users can reopen tickets for X days after resolution"); the ticket is flagged, raised one priority level the first time, and its SLA starts over (see the Ticket Lifecycle). |
 
 **Admin → Roles** is a read-mostly page: it shows the three roles with a one-line description each and, under each, the users who hold it, with a dropdown that changes a user's role (`PATCH /admin/users/{id}`, the same call the user page makes). It does not define permissions; the roles are fixed. The dropdown is disabled on administrator rows (demote an administrator from their user page) and it pages: it calls `GET /admin/users?page=N&per_page=200` (the largest page) and, past 200 accounts, shows "Showing a-b of N" with Previous and Next (before 1.3.0's hardening it called the endpoint without `page`, which now answers 50).
 
@@ -840,7 +840,7 @@ The wrapper keys a response may add around a ticket are kept as they are: `sla` 
 
 **Guests** (the `/guest` routes) are shown less: a strict subset of the same list, `tracking_number`, `subject`, `description`, `description_format` and `created_at`, plus the status's *name*, the replies and `has_follow_up` (#625, a boolean: whether a follow-up has been opened from a closed ticket, never which one). (A guest used to receive `updated_at`; it is gone, because a requester does not receive it and the guest list stays a subset.) The guest ticket response goes through `ticket.FilterForGuest`, so there is still one definition.
 
-**Tests.** `TestRequesterKeys_EveryTicketKeyIsClassified` fails when a ticket field is on neither the allowed list nor the never list, and its siblings do the same for replies, attachments, custom field values and form fields (1.3.0). `TestRequesterResponses_*` walks the router and calls every route a requester can reach (the router's own list, so a new route is included) with an empty body, against a ticket with every field filled; only create and follow-up are also called with a real body that succeeds. `TestGuestResponses_*` does the same for the guest routes. Both fail if a never-listed key appears anywhere in a body, or a ticket-shaped object carries a key off the list. The MCP tools are not on the router: the test takes its list from `mcp.TicketTools`, and a tool that is not classified in `internal/mcp` fails that package's test. Emails are not JSON and carry only the tracking number and a link to the ticket.
+**Tests.** `TestRequesterKeys_EveryTicketKeyIsClassified` fails when a ticket field is on neither the allowed list nor the never list, and its siblings do the same for replies, attachments, custom field values and form fields (1.3.0). Both also run with a CC as the caller (#696: a signed-in CC for the first, a CC's link for the second), so every route a requester reaches is walked by a CC too. `TestRequesterResponses_*` walks the router and calls every route a requester can reach (the router's own list, so a new route is included) with an empty body, against a ticket with every field filled; only create and follow-up are also called with a real body that succeeds. `TestGuestResponses_*` does the same for the guest routes. Both fail if a never-listed key appears anywhere in a body, or a ticket-shaped object carries a key off the list. The MCP tools are not on the router: the test takes its list from `mcp.TicketTools`, and a tool that is not classified in `internal/mcp` fails that package's test. Emails are not JSON and carry only the tracking number and a link to the ticket.
 
 ### Ticket Followers
 
@@ -856,11 +856,593 @@ Staff and administrators can **follow** a ticket to hear about its activity with
 - **Reassigning takes the old assignee's follow with it** (Erik, 2026-10-14: the assignee follows the ticket by being assigned, so a follow on top is dropped when they lose it). When a ticket is assigned away from someone, or unassigned, or its assignee's account is deleted (open tickets only, as account deletion only unassigns those), their follow row is removed in the same transaction (`dropAssigneeFollow`, from `Service.Assign` and `Service.UnassignForUser`, which every route reaches: PATCH, auto-assign, MCP `assign_ticket`, account deletion; there is no bulk assign). It writes an `unfollowed` entry with the reassigning actor as the actor, after the `assigned` / `unassigned` entry; its before and after carry `assignee_user_id` (whose follow went, and who holds it now), and the feed labels it "Follow removed on reassignment (name)". No follow row, no entry. The same person again changes nothing. Only the assignee loses a follow: moving the ticket between groups, with the assignee kept or not, leaves group members' follows alone. They click Follow again to keep the mail. A per-user preference for this is not built.
 - **Data.** `ticket_followers (ticket_id, user_id, created_at)`, primary key `(ticket_id, user_id)`, both columns cascading on a hard delete (users are soft-deleted, so the send-time check does the real work), migration `000046`.
 
+### Ticket CC recipients
+
+([#696](https://github.com/PubliciaLLC/go-help-desk/issues/696), 1.3.0.)
+A **CC** (copy recipient) is an **additional requester**: an email address on a
+ticket that hears what the requester hears, sees what the requester sees, and
+may reply in the public conversation. The address may belong to an account or
+to nobody. The ticket shows them in a card of their own, **Copied on**, apart
+from the requester and from the Followers card; a signed-in CC finds the
+ticket in their ticket list. CCs are off on an install upgraded from 1.2 and
+on for a fresh one (`ticket_cc_enabled`, below).
+
+**Words.** The **requester** is whoever the ticket is for: the reporting
+account (`reporter_user_id`) or the guest (`guest_email`). The **requester's
+side** is the requester and every CC. A CC row is **linked** when it names an
+account (`user_id` set) and **email-only** when it does not. `added_by` says who
+added the row and is one of two values: `requester` (the requester, signed in
+as the reporting account or holding the guest's own link) or `staff` (a staff
+member or administrator, including when filing a ticket for someone). A CC
+cannot add CCs, so "added by the requester's side" and `added_by = requester`
+are the same set. A **party** is a caller's relation to one ticket:
+requester, CC, or neither (`ticket.Service.Access`). A staff member or administrator who is a CC keeps
+their staff access on that ticket, and **their reply is a staff reply** (no
+`cc_email`, not the requester's side). The exception is a staff member or
+administrator copied **outside their scope**: for that ticket they take the copy
+persona (P1, below), with the requester side and `by_cc`, and a staff-only action
+they attempt answers `403` (owner default, R0 Q1).
+
+- **Who may add.** Staff and administrators on any ticket they can see
+  (`requireTicketAccess`, under `ticket_scope_enforced`); the requester on
+  their own ticket, signed in or through the guest's own link. **A CC may not
+  add** (the route answers `403 forbidden` to a signed-in CC and the generic
+  `404` to a CC's link): a CC is a guest of the requester, and letting a guest
+  invite more guests is a spam relay. Adding is session-only: an API key or
+  OAuth client is refused with `403 session_required` (`DenyMachineCredentials`),
+  as for followers. A ticket that is **Closed** refuses an add with
+  `409 ticket_closed` for the requester's side signed in, and a guest's add through
+  its link gets the generic guest `404`, as every guest write does (#349,
+  `TestGuest_EveryWriteRouteRefusesAClosedTicketWithTheGenericNotFound`). Removing
+  still works. The public guest form (`/submit`,
+  `POST /guest/tickets`) has **no** CC field: an anonymous form that mails
+  arbitrary addresses is a relay. The new-ticket form for signed-in people does
+  (`cc` on `POST /tickets`, below).
+- **The requester is told when someone else adds a CC.** When a CC is added by
+  anyone other than the requester's own signed-in session (staff, or anybody
+  holding the guest's link), the requester is mailed `ticket_cc_added_notice`,
+  "A copy recipient was added to your ticket", with no address in it. Its text
+  is `ticket_cc_added_notice.tmpl` as it stands: the tracking number and one
+  link to `/tickets/{id}` (a sign-in page), and nothing about asking for a new
+  link. A **guest** requester (the event's `CCRequesterGuest`, set when the ticket
+  has a guest address) is sent `ticket_cc_added_notice_guest.tmpl` instead: the
+  tracking number, the words "Use your original link to open it, or request a
+  fresh one here:", and the request page `/track`, the public page that asks for
+  the address and mails the guest a fresh link (the owner's ruling). That mail
+  carries no token and no sign-in link. The notice carries no guest link, so
+  adding a copy neither rotates nor adds one, and the page a guest has open keeps
+  working: a guest gets a fresh link only by asking for one at `/track`, and
+  nothing rotates unless they do. One per change, whatever the number of CCs added.
+- **Who may remove.** Staff and administrators: **any** CC. The requester: only
+  rows with `added_by = requester`, never one staff added (an escalation contact
+  stays until staff remove it). A CC: **only themselves** ("Remove me", which
+  stops mail about **this ticket**; there is no "stop all mail from this help
+  desk" in 1.3.0). Anyone else is refused with `403 forbidden` (signed in) or
+  the generic `404` (a link). A link's refusal of a row staff added on its own
+  ticket is the same generic `404` as a row that does not exist, so a guest
+  learns nothing from it. Removing a row that is not there is `404` `not_found`
+  (a link gets the generic `404`).
+  Removal hard-deletes the row and every link it holds (`ON DELETE CASCADE`);
+  the conversation keeps who wrote what (`ticket_replies.cc_email`, below).
+- **Addresses.** `user.ValidateEmail` (ASCII, no display name, no quoted local
+  part, lower-cased), the same `400` messages as everywhere. Stored lower-cased,
+  **one row per address per ticket**: adding an address that is already a CC
+  answers `200` with the existing row and writes nothing. The requester's own
+  address (the guest's address, or the reporting account's current address) is
+  refused with `409 cc_is_requester`. If a non-service, **non-deleted** account
+  holds the address when it is added, **active or disabled**, the row is
+  **linked** to it at once (the same trust the on-behalf `reporter_email`
+  lookup uses). A disabled account's row stays inert (no mail, no access, no
+  link) and works again if the account is re-enabled; it never becomes an
+  email-only CC with a link of its own. A second address for an account that
+  is already a CC of the ticket is the existing row for staff (`200`); the
+  requester's side is answered the same way (`200` with the existing row, nothing
+  written, as for any address already copied), so it is not told that two
+  addresses share an account.
+- **Addresses that can never be a CC.** Refused whoever adds them, at creation
+  as well as later:
+  - **an address in the reserved `.invalid` domain** (RFC 2606), which covers
+    every retired address `deleted-<id>@invalid` and every service account's
+    `oauth-<id>@service-account.invalid`: nothing there can receive mail. Staff
+    get `400 bad_request` "that address cannot receive email (.invalid is a
+    reserved domain)";
+  - **a service account's address** (owner, Q3): refused, and never converted.
+    A service account's mailbox is an integration, and a guest-style link to it
+    would be a credential nobody watches. Staff get `422 cc_address_unavailable`
+    with words; the requester's side gets the neutral answer below;
+  - for the requester's side only: **an address that removed itself from this
+    ticket** ("Remove me"; staff may add it back, which clears the opt-out), a
+    and an address that has already been newly copied, by requesters anywhere on this help desk,
+    `ticket_cc_new_per_address_per_day` times in the last day (below).
+
+  **An address that only a deleted account holds is not refused (owner, O2).**
+  An address that no live account holds is treated as having no account, so it
+  becomes an **email-only** CC, mailed guest-style with a link, whoever adds it,
+  at creation or later. This reverses the branch's ruling that deleted accounts
+  are never copied: `422 cc_account_deleted` is gone, and so is the
+  deleted-account cause of `cc_address_unavailable`. What this means for privacy
+  is in §2.6 of the design and in the upgrade notes.
+
+  The requester's side gets one neutral answer for every refusal that remains,
+  `422 cc_address_unavailable`, "That address cannot be added as a copy
+  recipient. Ask the help desk if you need it added.", so it is not told which
+  cause applied. The answer still says that *something* refuses the address;
+  that is bounded by a refusal budget (below), not removed, and the lookups are
+  the same for every address but not proven constant-time.
+- **Limits.** At most `ticket_cc_max_per_ticket` CCs per ticket (default
+  **10**, 1 to 25), counted under the ticket's row lock in the add's own
+  transaction (`GetByIDForUpdate`), as the guest attachment cap is, so two adds
+  at once cannot both take the last place: `409 cc_limit`, "This ticket already
+  has the most copy recipients it can have (10)." Every row counts, a deleted
+  account's included (`CountTicketCCs`). Lowering the setting removes nobody; adds are refused until the
+  ticket is under it. Budgets, in `rate_limit_counters` (see Rate limits), are
+  spent in one of two ways, and the order of the checks decides which:
+  - **spent before the holder lookup, and never given back once it has run**:
+    the requester's hourly unit, `ticket_cc_adds_per_hour` an hour (default
+    **10**, 1 to 50), keyed `cc-add:<user id>` for an account and
+    `cc-add:guest:<digest of the guest address>` for a guest's link (by the
+    person, so a guest with many tickets has one budget); for a guest, the
+    client's unit as well (see Guest copy budgets); and for staff and
+    administrators **60 an hour**, `cc-add-staff:<user id>`, one unit per
+    address. Every address that reaches the lookup has spent its unit, whatever
+    the answer: the neutral `422`, a copy the ticket already has, the cap, or the
+    per-address day. A malformed address is refused by its syntax first and
+    spends nothing, and so do the whole-add refusals (not the requester's
+    ticket, a closed ticket);
+  - **spent only by an add that commits**: per address, help-desk-wide, an
+    address may be **newly** copied by the requester's side at most
+    `ticket_cc_new_per_address_per_day` times a day (default **3**, 1 to 20), key
+    `cc-target:<SHA-256 of the address>`; staff are exempt. The unit is taken after
+    the cap check, for each new requester-side copy. It is given back when the add
+    does not commit (a rollback, a retried attempt, a cancelled request), and an
+    add whose commit outcome is unknown keeps it (fail closed: an occasional false
+    spend, never a double spend). A refused day answers the neutral `422` and
+    gives its own unit back. The neutral `422` hides the day only from a single-address
+    add: a second address in the same add that is refused before the days (its own
+    address, an opt-out, a service account, a requester-side address with no account)
+    or the cap answers for itself, so the requester learns that the first address passed
+    its own checks (see Residuals);
+
+  There is no separate refusal budget: a refused address has already spent the
+  units above, and those bound the probing.
+
+  `429 rate_limited` with `Retry-After`. A counter that cannot be used fails
+  closed (`500`).
+- **Copy mail and a copy's replies (S1, R2).** A copy's reply mails the requester
+  and every other copy, so a copy's link looped would mail the other copies
+  without limit. Budgets per copy row, keyed on the row's id, with the defaults
+  chosen here (constants in `cc_mail.go`, not settings). A copy's mail is charged
+  to one of two budgets, by who made the change: `cc-mail:<copy id>` when a copy
+  made it acting as that copy (its own replies), and `cc-mail-staff:<copy id>` for
+  every other change (staff's, including a staff member who also holds a copy row,
+  and the requester's; SF-1). Each is **10 an hour**, charged once per queued
+  copy mail at send in `PrepareCCMail` (`AllowOnce` on the outbox row, as the
+  resend budget is). The domain sets `CCFromCopy` only for a copy acting as itself,
+  and the splitter copies it onto the copy row (stored as `cc_from_copy`). A mail over its budget is settled unsent and logged as
+  "budget spent"; the change is still stored and the requester still mailed. So a
+  copy's replies cannot use up the hour that staff's mail to that copy is sent
+  from. `cc-reply:<copy id>`, **20 an hour**, charged at the guest reply
+  door for a copy's link once the reply's body is checked and the link is known
+  to reach a copy that may reply, and before anything is written. A reply over it
+  is `429 rate_limited` with `Retry-After` and is not stored. A reply refused for
+  its body (`400`), or by a read-only or absent copy row (the generic `404`),
+  is not counted (nit 2). A closed ticket's refusal is still counted: it is
+  decided after the charge. The same budget covers a signed-in copy's reply on
+  the ticket route (`POST /api/v1/tickets/{id}/replies`), charged in `AddReply` after `ShapeReply` and the
+  body check, so the 20 an hour cover both doors for one copy row; a reply refused for its body or shape is
+  not counted (`TestCopyBudget_ASignedInReplyRefusedForItsBodyIsNotCharged`), and a refused signed-in reply
+  is `429 rate_limited` and nothing is stored. Staff and the requester are not charged it
+  (`TestCopyBudget_StaffAndTheRequesterAreNotCharged`).
+- **The persona is decided once per request (R0 P1, Q1).** Access
+  (`requireTicketAccess` and MCP `resolveTicket`) decides the party. When it
+  returns the CC persona, the request's viewer and actor are replaced for the
+  rest of that request with the CC shape: `viewer.Kind` is `Requester`, the CC
+  row is attached (`viewer.CC`), and the `ticket.Actor` role is `user`. Every
+  requester rule then applies at once, so a staff member or administrator copied
+  outside their scope is, for that ticket, the same as a `user`-role CC of the
+  same tier. Access computes the tier from the **acting** kind before that
+  downgrade (`EffectiveCCAccess(row, actingKind)`), so a session the viewer
+  layer treats as a requester (half signed in, or owing a password change) never
+  reads internal notes. A staff-only action outside a staff member's scope
+  answers **`403 forbidden`**, the answer a requester gets on their own ticket;
+  it reveals nothing, because they can already open the ticket. (A `404` would
+  need an exception on about twenty staff-only routes.) Staff in scope keep their
+  staff access: `PersonaOf` takes `PartyCC` only when Access chose the CC
+  persona. Access is called in the middleware (`ticket_access.go`), and
+  `canViewTicket` stays a pure `CanView`: otherwise a staff member copied on
+  ticket B could follow a link to B and read it as a link end.
+- **The requester's side is a fact on the actor (R0 P2).** `ticket.Actor`
+  carries the CC row's id, and `Actor.RequesterSide(t)` is true for the reporter
+  with the `user` role, for a guest, and for any actor holding a CC row. Every
+  site that decides the side reads that method: the reply's side, the reopen rule,
+  `FromRequester`, the SLA first response, the follow-up rule and the Closed
+  lock (`refuseRequesterOnClosed`, which locks by the requester side for all
+  three callers, reply and attachment paths included). The `CanUserUpdate`
+  callers move to `CanAccessUpdate`.
+- **A reply's side is recorded, not derived (R0 M7).** `ticket_replies.by_cc` is
+  set when the reply is written and never changed. The side of a past reply, the
+  "awaiting reply" term and the label read it. `cc_id` stays as the link for
+  display, and its `ON DELETE SET NULL` therefore changes no past reply's side
+  when a CC row is removed. Attachments need no such flag: no rule depends on an
+  attachment's side.
+- **Attachments are visible to every CC (owner, Q4).** Attachments have no
+  internal flag, so every file on a ticket is shown to its requester and to every
+  copy recipient, whatever tier the copy has, as it was already shown to the
+  requester. A file staff uploaded "for staff" is therefore visible to a CC. An
+  internal flag on files is a separate feature (it changes the data model and the
+  upload interface) and is not in 1.3.0. The upgrade notes say so.
+- **Rotation is per principal (R0 M5).** Mailing the guest a new link revokes
+  only the guest's tokens (`cc_id IS NULL`); mailing a CC a link revokes only that
+  CC's tokens. A CC's link is issued for its own row, under the ticket's row lock
+  (`IssueCCLink`), and a CC row that is linked to an account gets no token (N1).
+  A revoked token resolves to nothing.
+- **Guest CC routes on the cleanup allow-list (R0 M1, M2).** The guest CC routes
+  are listed exactly: `GET` and `POST /api/v1/guest/ccs`, and the prefix
+  `DELETE /api/v1/guest/ccs/*`, so a CC's link opened with a restricted session
+  works. The remove route resolves only by the principal's own ticket and the
+  CC id on it; an id on another ticket gets the same byte-identical guest `404`
+  as any other miss.
+- **A role change re-decides every CC row (owner, T4).** The effective tier of a
+  CC row is recomputed from the current role on every read:
+  `max(can_reply ? reply : read, staff_grant AND the current role is staff or
+  administrator ? reply_notes : none)`. A promotion widens the staff-granted rows
+  of that person, and a demotion narrows them. Every role change writes a
+  `user.role_changed` audit entry (actor, user, the role before and after, and
+  `cc_grants_widened` and `cc_grants_narrowed`, the counts of CC rows whose
+  effective tier changed in that transaction). Counts only, never an address.
+  This entry is new in 1.3.0: a role change wrote no audit entry of its own
+  before it, and the dialog does not ask about the widened rows (T5).
+- **What a CC receives.** The requester's mail for the same changes, through
+  the same templates, one outbox row per CC. **Which mail** is decided by each
+  CC's own kind (owner, confirmed): a CC gets the **account set** only when
+  **both** the requester and the CC are accounts, and the **guest set**
+  otherwise.
+
+  | Change | Account set (account requester, linked CC) | Guest set (guest requester, or an email-only CC; a copy is mailed a row only under the one mail rule below) |
+  | --- | --- | --- |
+  | CC added | `ticket_cc_added` | `ticket_cc_added` |
+  | Ticket created (CCs named at creation) | `ticket_cc_added` only, never `ticket_created` | the same |
+  | Public reply that tells the requester's side (below) | `ticket_replied` | `ticket_replied` |
+  | Status change other than a close | nothing | `ticket_status_changed` |
+  | Resolved | nothing | `ticket_resolved` |
+  | Reopened (any door) | nothing | `ticket_reopened` |
+  | A reply that reopens | `ticket_replied` | `ticket_reopened` (the first in the requester mail order; an account requester is sent `ticket_reopened` for it today) |
+  | Closed (any door, auto-close included) | nothing | nothing |
+  | Internal note | never | never |
+  | Assignment, priority, classification, links, tags, followers | never | never |
+  | Follow-up opened | never (CCs are not copied to a follow-up) | never |
+  | Link re-request (`/guest/resend` with a CC's address) | n/a | `guest_link`, to that CC only |
+
+  **One mail rule (owner, S4): a copy hears what the requester hears, and nothing
+  else.** A copy is mailed exactly when the requester is mailed for that change,
+  minus the writer:
+  - a staff public reply with "notify customer" on mails the requester and every
+    copy;
+  - a copy's reply, signed in or through its own link, mails the requester and
+    the other copies, never the writer. The requester's address is the guest's
+    or the reporting account's (`ReplyRecipient`);
+  - the requester's own reply, by account or guest link, mails no copy. An
+    account requester's receipt is unchanged; a guest's reply mails nobody;
+  - internal notes and replies with notify off mail no copy.
+
+  It is decided once, in `addReply`, and one table pins it
+  (`TestCopyMail_ExactMailedSet`). The **link** follows the
+  CC: a linked CC gets the ticket's address behind sign-in (`/tickets/{id}`);
+  an email-only CC gets a **link of their own** (`/g#<token>`). A CC is never
+  sent staff mail, SLA mail, account mail or anything about an internal note,
+  and **is not mailed their own reply** (the requester's receipt copy is
+  unchanged). One mail per address per change: **staff mail wins, then the
+  requester's, then a CC's** (an address that is a CC and also the assignee, a
+  group member or a follower gets the staff mail only). A linked CC that is a
+  staff member or administrator is mailed the requester's mail whether or not
+  they can see the ticket (`DecideCopyMail` makes no `CanViewTicket` check: an
+  open residual for the owner); their staff mail switches do not apply to it,
+  because it is not staff mail. Nothing is mailed to a linked CC whose
+  account is disabled, deleted or a service account; an email-only CC is mailed
+  whatever account, deleted or not, holds its address (O2). Rows are made by the outbox worker
+  when it splits the change, each built fresh (the CC, the ticket, the
+  tracking number, never the change's recipient or guest-link flag), read
+  again at send (a CC removed meanwhile is not mailed; the setting turned off
+  meanwhile drops the mail), and the account's **current** address is used.
+- **The CC notice.** Every mail a CC receives ends, after the shared footer,
+  with a notice the templates cannot edit or remove. It is appended by
+  `EmailDispatcher` in code, in the text part and (when the mail has an HTML
+  part) the HTML part, and it is fixed text with three values the server
+  chose: the site name, the tracking number and `BASE_URL`. It says why they got
+  the mail and how to stop, and **names who added them by role, never by name**
+  (a display name is text somebody chose, and mailing it to a stranger is the
+  content-spoofing vector 1.2.0 closed):
+
+  > You are receiving this because {the person who opened ticket
+  > GHD-2026-000123 | the {SiteName} help desk} added this address as a copy
+  > recipient {on that ticket | on ticket GHD-2026-000123}. To stop receiving email about this ticket, open
+  > the link above and choose "Remove me". To contact {SiteName}, reply on the
+  > ticket through that link, or visit {BASE_URL}.
+
+  The help-desk words are not doubled: a site named "... help desk" reads "the
+  {SiteName}" alone. A read-only copy is not told it can reply: its last
+  sentence is "To contact {SiteName}, visit {BASE_URL}.", and the mail carries
+  "You can read the conversation through the link above." before the notice.
+
+  The save-time size check of the HTML part (`CheckJoinedHTML`) measures the
+  longest notice too, so a template that just fits does not fail only on CC
+  sends. Mail to anybody who is not a CC is byte-identical to before (the golden
+  tests are unchanged).
+- **What a CC sees and does.** A CC is on the requester's side, **for reading
+  and for the conversation only**: the public conversation and the
+  requester's allowed fields (`FilterForViewer`) when signed in, the guest
+  fields (`FilterForGuest`) through a link; never internal notes, history, the
+  audit feed, tags, followers or SLA; never the requester's address, phone or
+  account id (the never list above), and never another participant's account
+  id (`author_id` is cleared on replies by anyone who is neither staff nor the
+  viewer). A CC may **read** the ticket's custom fields (requester-visible data)
+  but **not change them**; a CC sees **no links**: the links routes are staff-only, so a copy's request
+  answers `403 forbidden`, and it may not add or remove one, because a link writes onto two tickets and
+  shows ticket ids. A CC may **reply** and **attach files** under the
+  requester's lifecycle rules (Closed is read-only; a Resolved ticket inside
+  the reopen window reopens on a CC's reply exactly as on the requester's,
+  #349), through its own link or signed in. A copy's upload, by either door, is
+  governed by `ticket_cc_attachments_enabled` (S8: default off, and not governed by
+  `guest_attachments_enabled`, which stays the guest's own switch). The switch is
+  read in every position where a copy's link exists: on an account's ticket with
+  guest submission off, and on a guest's ticket with it on. The link page decides
+  which switch applies from the copy list's `self`, so until that list has answered
+  it shows no upload control under either switch (R-nit 9; the server refuses
+  regardless). With it off a copy's
+  upload is the generic `404`: through the link before any budget is spent or any
+  byte is read, and signed in before the lifecycle is read, so a Closed ticket is
+  `404` too. The reporter and staff are not copies and are not governed by the
+  switch. The
+  per-ticket cap and the hourly budget are the **ticket's**,
+  shared with the guest). An attachment through a CC's link records the CC
+  (`attachments.cc_id`, `cc_email`). A CC may **not** open a follow-up
+  (`403 forbidden` signed in, the generic `404` through a link, and the link
+  page's `has_follow_up` is sent to a copy's link too, so a copy can learn
+  whether one exists: an open residual), change status, add CCs or remove
+  anyone but themselves. A CC's public reply **is the requester replying** for
+  everything that asks (D16): staff are mailed "Requester replied"
+  (`FromRequester`), it reopens a Resolved ticket inside the window,
+  `awaiting_reply` reads it as the requester's side, and it never counts as
+  the first staff response for SLA. **Every write a requester has asks for the
+  requester party, not for the `user` role**: a site that checks only the role
+  would hand a CC a privilege, so a test calls every write a requester can
+  reach as a CC and expects a refusal for each one not listed above.
+- **Where a signed-in CC finds the ticket: the ticket list, with a picker.** A
+  requester's ticket list (the sidebar item **Tickets**, `/tickets`) gets a
+  picker above it with two choices: **My requests** (the default: tickets they
+  are the requester of, what the list showed before) and **Copied to me**
+  (tickets they are a linked CC of). A copy therefore sees its copied tickets
+  only after it picks **Copied to me**. The picker offers no "All"; the API
+  accepts `relation=all` for both lists. "My requests" rather
+  than "Mine" because a ticket staff filed for them is theirs too and a CC'd
+  ticket is arguably "mine" as well; "Copied to me" because it is the words of
+  the mail they were sent. The choice is in the address (`?relation=mine` or
+  `?relation=cc`; no parameter is `mine`), so it survives a reload and a shared link; the
+  dashboard's "Your tickets" opens `?relation=mine`, the count it shows. The
+  picker shows only for a requester while `ticket_cc_enabled` is on; staff
+  lists are not affected. It is one list filter, `relation=all|mine|cc` on
+  `GET /tickets`, and **one predicate**: the visibility block shared by every
+  list and count query (the eleven blocks and the two reply-search arms that
+  `TestSQL_DashboardQueriesShareTheListRule` holds equal) gains, in its
+  requester arm, "or one of these ticket ids", an array of the caller's CC
+  tickets that the store reads first, in the way the staff-scope arrays are
+  passed (a subquery there is the shape the file's own comment measured at
+  0.9 s on a million tickets). Absent, the filter means **mine**, so every
+  caller that does not ask (the dashboard's counts, the KPI and trend queries,
+  which are staff-only anyway, MCP `list_tickets`, and `GET /tickets` without
+  the parameter) behaves exactly as before. **Only `GET /tickets` from a
+  signed-in session asks**, and the page always sends the picker's choice. An
+  API key or OAuth client sending `relation=all` or `cc` is refused
+  `403 session_required`, and MCP has no such argument: an integration that
+  lists "my tickets" must not start receiving other people's tickets after an
+  upgrade. A staff member or administrator sending `relation`, any value, gets
+  `400 bad_request`, "relation applies to requesters only". **Counts**: the
+  list's total follows the picker; the requester's dashboard counts only their
+  own tickets. **Search** within the list follows the picker and reads public
+  replies only, as for any requester. A CC'd ticket appears only while the CC
+  row exists, is linked to the caller and CCs are on: removing the CC removes it
+  from the list at once. Reading one ticket by id (`GET /tickets/{id}`) admits a
+  CC for every kind of credential, since that is the person's own access. The
+  list rows are the requester's allowed fields, so they do not say which
+  tickets are CC'd (no badge in 1.3.0; the picker does that job).
+- **Who sees the list, and what of it.** Staff and administrators see every
+  row: the address, the linked account's name and state, `added_by` and who
+  added it. **The requester sees every address** on their ticket and which they
+  may remove, because the requester must know who reads their conversation;
+  every row is listed, including one whose account has been deleted (the row
+  receives nothing; the requester sees its address and no account state).
+  **A CC sees only its own row** (the copy list answers that row alone, with
+  `total: 1`), not the others' addresses, for the same
+  reason a CC never sees the requester's address: a CC may be outside the
+  requester's organisation, and the requester did not publish their
+  correspondents to each other. Requester-side responses **never say whether
+  an address has an account** (no `user_id`, no name, the same body and status
+  either way). That holds in the positions where a requester may copy. In the
+  guest position Off a requester cannot copy at all (S6): the add and the create
+  are refused in the copy-recipients-off words whatever the address, so the
+  answer says nothing about accounts there either. Those are the switch's
+  words, as the S6 ruling set them, so a requester in Off reads "turned off"
+  beside the copy list on the ticket page. **Accepted (Fable nit 7, 2026-12-09):**
+  a position-only sentence would not leak account existence, but it would be a
+  second refusal text for one state, and changing the words is the owner's
+  ruling to make, not a wording fix. In the conversation a CC's reply is labelled by the CC
+  (`copy_recipient` on the reply; the ticket page's byline, R3). Staff are sent `copy_recipient: {email}` and the
+  page shows "Copy recipient (address)", with a linked CC's account name before it. A requester is sent
+  `copy_recipient: {self}` and no address: the page shows "You" when the viewer is the CC who wrote the reply,
+  and "Copy recipient" for the others (a requester is not a copy). A copy viewer is shown "Another copy recipient"
+  for the others. A linked CC's account name goes before either. A copy at `reply_notes` is shown the internal notes, and
+  every reply it is shown carries `internal` (true for a note), so it can tell a
+  note from a public reply; a copy at `reply` gets no `internal` key at all. On
+  a link the reply carries `side`, from the viewer's seat:
+  `you` (the viewer's own words, the only `from_you`), `requester` (the account
+  or guest who asked), `copy` (another copy recipient) or `support` (staff). A
+  reply's author is the requester when it is the ticket's reporter (the
+  `author_is_requester` read), so support is never mislabelled as them.
+- **Links for email-only CCs.** A CC's link is a guest access token naming the
+  ticket **and the CC** (`guest_access_tokens.cc_id`, which must name a CC of
+  the same ticket). Every rule of the guest's link applies (Guest Submission):
+  stored as a SHA-256 hash, made when the mail is sent and never in the outbox,
+  rotated on each mail to that CC while the ticket is open, added beside the old
+  one once Closed (read-only), thirty days at most, the same byte-identical
+  `404` for every refusal. **Rotation is per principal**: the guest's mail
+  rotates the guest's links only, a CC's mail that CC's only. Removing the CC
+  deletes their links. A link is made only for a row that is still email-only,
+  under a lock on that row, and a link whose row has since been linked to an
+  account never opens the ticket. A CC's link never carries the guest's
+  authority: it cannot add CCs, remove anyone else, or open a follow-up.
+  `POST /guest/resend` with the tracking number and an **email-only** CC's
+  address sends that CC a link of their own (budget
+  `guest-resend:<ticket id>:<cc id>`, so a CC cannot spend the guest's), under
+  the same eligibility checks as any CC mail; the request side is unchanged (no
+  lookup, `202`). Resend for a CC works while `ticket_cc_enabled` is on,
+  **whether or not guest submission is on** (the route answers while either
+  is on; with guest submission off only CC addresses match). A CC's link works
+  while `ticket_cc_enabled` is on and, on a guest's ticket, while
+  `guest_submission_enabled` is on too (#424); on an account's ticket it does
+  not need guest submission, or an email-only CC would be mailed dead links.
+- **When the address gets an account: one CC, converted, not duplicated.** When
+  somebody **proves they own an address** that is an email-only CC, every
+  email-only CC row with that address, on every ticket, is **converted** to
+  that account in one transaction: `user_id` is set, the row keeps its id,
+  `added_by`, `added_by_user_id` and `created_at`, and every link the rows held
+  is revoked (`guest_access_tokens.revoked_at`). The address is compared
+  lower-cased. **Proof is an address proven in that very event and equal to
+  the account's current address**: completing **self-service signup**
+  (`POST /auth/verify-email`, which creates the account only after the mailbox
+  owner clicks the link, #360); **completing a password reset** whose link was
+  mailed to the account's current address (the address is recorded with the
+  link, so a reset after an administrator changed the address converts
+  nothing); an **OIDC sign-in** whose ID token asserts that address with
+  `email_verified` true; a **SAML sign-in** whose assertion carries that
+  address. With an allowed-domains list set, the address must be within it.
+  **An unverified signup converts nothing** (no account exists until
+  verification), and neither does an administrator creating an account, a
+  password sign-in, or an SSO sign-in that asserts no address, an unverified
+  one or a different one: an administrator's typo must not hand a stranger's
+  tickets to whoever holds the account. If the account is already a linked CC
+  of one of those tickets (an address change), or is the ticket's requester,
+  the email-only row is deleted instead (its links with it). Each converted or
+  deleted row writes `cc_linked` in the audit log. From then on the person is
+  a **linked CC**: account-set or guest-set mail by the table above with the
+  sign-in link, the ticket in their ticket list, and they act with their
+  session. A failure to convert is logged (ids only, never an address) and
+  does not fail the sign-in or the signup; the rows convert at the next proof.
+- **The old link after conversion.** It no longer opens the ticket. To anybody
+  not signed in as that account it is the generic `404`, byte-identical to any
+  bad link, and the page shows the usual "This link no longer works" with one
+  more line for every bad link alike: "If you have an account with the address
+  this link was sent to, sign in to see the ticket." **Sign in** keeps the
+  token in the tab's `sessionStorage` (never the address bar) and, after
+  sign-in, the app asks `POST /api/v1/me/cc-link`, which answers the ticket id
+  only when the token was revoked by a conversion **to the signed-in account**
+  and that account can still see the ticket as a CC, and `404` otherwise; the
+  page then opens the ticket, or the ticket list. A person who already holds a
+  session and opens the old link is taken straight to the ticket the same way.
+  A page left open on the old link gets the `404` on its next request, keeps
+  any unsent reply on screen to copy, and shows the same sign-in line.
+- **A linked CC whose account is deleted is not mailed.** Accounts are soft-deleted
+  (`users.deleted_at`); there is no anonymisation in 1.3.0. A **linked** CC
+  whose account is deleted stays as a row, is mailed nothing, holds no link and
+  has no access; staff see "Deleted account" and can remove it; the requester's
+  side no longer sees it. It is **not** turned back into an email-only CC:
+  deleting an account is an administrator's decision about that person's
+  access. An **email-only** CC whose address is held by a deleted
+  account (an account created by an administrator, never proven, then deleted)
+  is not special: the address counts as having no account (O2, above), so it is
+  mailed with a link like any email-only CC. Adding such an address is not
+  refused, so removing the row and adding the address back makes an email-only
+  CC again, as it would for any address. A hard delete of the account (none exists in 1.3.0) deletes
+  its linked CC rows.
+- **Personal data kept.** The address of a CC who wrote a reply
+  (`ticket_replies.cc_email`) or attached a file (`attachments.cc_email`) and
+  the addresses that opted out of a ticket (`ticket_cc_optouts.email`) are
+  kept as long as the ticket, like a deleted author's name on their replies.
+  1.3.0 has no erasure route for a person with no account; an administrator
+  with database access can erase one address with the statements in the 1.3.0
+  upgrade notes (Data protection).
+- **Setting.** `ticket_cc_enabled` (**Admin → System → General → Tickets →
+  Copy recipients (CC)**, beside the limits), session-only like the guest
+  settings because it widens what holders of a link can do. **An absent value
+  reads as off**, so an upgraded install starts with copies off; setup writes
+  it on for a fresh install when email is configured. Migration 000079 writes
+  no settings row for it (no data step), and a stored value is always kept. The post-upgrade wizard (1.3.0) gains a step for it. **The guest position (owner, O6, D3).** Guests have three positions:
+"Guest submission" (`guest_submission_enabled`), "Copy recipients only" and
+"Off". "Copy recipients only" writes `guest_submission_enabled` false and
+`guest_cc_enabled` true. Submission implies CC links; a CC's link on a guest's
+ticket needs submission, and a CC's link on an account's ticket needs neither.
+`guest_cc_enabled` is validated like `guest_submission_enabled`, is in the
+viewer snapshot (`server/viewer.go`), and is in `/site`. `ticket_cc_attachments_enabled`
+(S8) is validated the same way and is in the viewer snapshot and `/site` too; the
+copy's upload gate reads it through `Service.TicketCCAttachmentsEnabled`, since a
+guest-token request builds no viewer. It is refused without
+email. Setup does not write it: a fresh install starts with it off, as an upgrade does (N3). The seven guest gate sites decide by principal,
+position and ticket kind. The on-behalf path that files a guest ticket for an
+address with no account, and the public catalogue, stay tied to guest
+submission and do not move to the position. Off:
+  a requester cannot add, and cannot create a ticket with copies (`403 forbidden`
+  in the words of copy recipients being off, signed in; `404` through a link),
+  whatever the address (S6, the owner's ruling: with no guest submission and no
+  guest copies, only staff copy). Staff can still add a copy that holds an
+  account in this position, and an address with no account is `422
+  cc_needs_account` for them. No CC mail
+  is queued and queued CC mail is dropped at send, CC access and CC links are
+  **suspended** (a CC is a stranger to the ticket again), and the rows are
+  **kept**; staff can still list and remove them, and the requester's and CC's
+  card is hidden. `GET /site` carries `ticket_cc_enabled` and
+  `ticket_cc_max_per_ticket` so the new-ticket form knows whether to offer CCs.
+- **Audit.** `cc_added` (after: `cc_id`, `cc_user_id` when linked,
+  `cc_added_by`), `cc_removed` (before: the same; after: `cc_removed_by`, one of
+  `staff`, `requester`, `copy`) and `cc_access_changed` (a staff write that changes an
+  existing copy's tier or can-reply: before and after carry `cc_id`, `cc_can_reply`,
+  `cc_staff_grant` and `cc_access`) and `cc_linked` (after: `cc_id`, `cc_user_id`,
+  `cc_linked_via`, one of `signup`, `password_reset`, `oidc`, `saml`; `merged`
+  true when the row was deleted into an existing one). The actor is the account
+  that acted, NULL for a link. **Never the address**: ids and fixed values only,
+  all on the `audit.Redact` allow-list and searchable. Opting out records
+  nothing more than `cc_removed` with `copy`. CC entries are not capped or merged: they
+  sit in the ticket's feed beside every other entry, which is capped at 500 (`ticketAuditCap`);
+  staff and administrators see them with no extra setting, requesters never
+  (the feed is staff-only). The feed's labels are three generic ones, "Copy added",
+  "Copy removed" and "Copy access changed" (`AuditFeed.tsx`), and there is none for
+  `cc_linked`. Sentences that name the copy's role ("Jane added a copy
+  recipient", "A copy recipient removed themselves") were the 1.3.0 plan and are not
+  what the feed shows.
+- **Webhooks and MCP.** No new webhook event: adding or removing a CC is not a
+  ticket change a hook subscribes to. The internal event `ticket.cc_added` is
+  email-only, like `guest.link_resent`, is not in `WebhookEvents` and not in
+  `KindOrder`, and never reaches a hook, `*` included. A CC's reply raises the
+  existing `ticket.replied` (actor: the account, or none for a link), and no
+  payload carries a CC's address. MCP has no CC tool. `get_ticket` and
+  `list_attachments` admit a signed-in CC by the same rule as REST (with no
+  links for a CC); MCP `add_reply` is open to any signed-in user, as it is over REST for
+  requesters (the MCP `add_reply` tool), and admits a copy through the same Access as
+  `POST /tickets/{id}/replies`.
+- **API.** `GET`, `POST /api/v1/tickets/{id}/ccs`, `DELETE
+  /api/v1/tickets/{id}/ccs/{ccId}`; `GET`, `POST /api/v1/guest/ccs`, `DELETE
+  /api/v1/guest/ccs/{ccId}`; `POST /api/v1/me/cc-link`; the `relation` filter
+  on `GET /tickets`; and an optional `cc` array (at most
+  `ticket_cc_max_per_ticket` addresses) on `POST /tickets`, refused to a
+  machine credential (`403 session_required`) and to a guest. The ticket
+  object's fields do not change, so the requester and guest allowed lists and
+  their key tests do not either; replies gain `copy_recipient` (a requester's
+  reply: `{self}`, and `{email}` for staff) and the guest reply view gains `from_you`
+  and `side` (see the copy label above).
+- **Data.** `ticket_ccs`, `ticket_cc_optouts`, `guest_access_tokens.cc_id` and
+  `.revoked_at`, `ticket_replies.cc_id` and `.cc_email`, `attachments.cc_id`
+  and `.cc_email`, `password_reset_tokens.sent_to`, migration `000079_ticket_ccs`. Email
+  templates `ticket_cc_added` ("You were copied on a ticket", to the CC) and
+  `ticket_cc_added_notice` ("A copy recipient was added to your ticket", to
+  the requester), requester group, `TrackingNumber` and `TicketURL`, and
+  `ticket_cc_added_notice_guest` ("Copy recipient added (guest)", to a guest
+  requester: the same variables, with `TicketURL` the request page `/track` and
+  the words "Use your original link to open it, or request a fresh one here:"):
+  the template count is 27.
+
 ### Ticket Activity Feed
 
 `GET /api/v1/tickets/{id}/audit` (#129) answers "who changed this ticket, and when" from the audit log the domain layer already writes, without database access. Shown on the ticket detail page next to the status timeline. **Staff and administrators only** (Erik, 2026-10-15: requesters and guests see the current state of the ticket and its conversation, not its history or its audit trail): the route sits behind the same role gate as tags and followers, so a requester gets `403 forbidden` on a ticket they can see, and `404` on one they cannot, as for every route under `/tickets/{id}` (`requireTicketAccess` answers first). `GET /tickets/{id}/history` is gated the same way. Guests have neither route. Public replies stay visible to requesters; internal notes stay hidden.
 
-This route only *reads* the audit log; it does not change what the domain layer writes to it. What gets written is narrower than "every mutation": `created`, `status_changed`, `assigned`, `unassigned` (an assignment cleared, or a departing user's tickets returned to the queue, #326), `resolved`, `closed`, `followed` and `unfollowed` (Ticket Followers above; withheld from staff unless `staff_can_view_follow_audit` is on, and from requesters always), and `reopened` (every reopen: a requester's reply that reopens a Resolved ticket, a status change out of Resolved or Closed, and `POST /reopen`; a move out of Closed is a force-reopen allowed only by `closed_reopen_policy` (#349) and says so with `forced_reopen` and the policy in its "after"), `classified` (1.3.0: a change of category, type or item, by id, with the actor; a change of category also says what happened to the ticket's SLA, with the same `sla_outcome` and policy and record ids as `priority_changed`, see SLA Tracking → Re-matching when the category changes; the entry is written in the same transaction as the change, and a request that changes nothing writes none), `priority_changed` (#443: the "after" says why the priority changed, `manual` or `reopened`, what happened to the ticket's SLA, and the ids of the SLA policy and record in force before and after) and `sla_restarted` (#443, #464: written by a reopen that replaces an SLA record, with the id of the record it replaced and, when one starts, the new one; a reopen that starts a first clock on a ticket that had none replaced nothing and writes nothing; a staff priority change never writes it). A reply and an internal note are recorded too, as `reply_added` (a public reply) and `note_added` (an internal note). Each is written in the same transaction as the reply, by its author; a guest's has no actor. The entry carries only `reply_id` and `internal` in its "after" and never the text (`audit.Redact` allow-lists exactly those two keys). The feed shows it as a sentence such as "Erik Test added an internal note", a requester's name is masked like any other action's, and a reply by a deleted account reads "Deleted account". Replies and notes written before this existed are not backfilled. Reply and note entries are fetched on their own, with a cap of their own (like follows), so a long conversation cannot push a ticket's history off its feed. Custom-field edits on a ticket are recorded since 1.3.0, as `custom_field_changed`: one entry per field changed after creation, by whoever changed it, in the same transaction as the values, with `field_def_id`, `field_name` and `value_set` on each side and never the value itself; the feed shows "Erik changed Asset tag". Every entry also says which door it came through (`via`, and for a key or OAuth client `credential_kind`), shown as "via MCP", "via API key" or "via OAuth client" beside the actor (see MCP hardening under API).
+This route only *reads* the audit log; it does not change what the domain layer writes to it. What gets written is narrower than "every mutation": `created`, `status_changed`, `assigned`, `unassigned` (an assignment cleared, or a departing user's tickets returned to the queue, #326), `resolved`, `closed`, `followed` and `unfollowed` (Ticket Followers above; withheld from staff unless `staff_can_view_follow_audit` is on, and from requesters always), `cc_added`, `cc_removed` and `cc_linked` (Ticket CC recipients above: ids and fixed values, never an address; not capped or merged on their own: they sit in the ticket's feed beside every other entry and are capped with it at 500), and `reopened` (every reopen: a requester's reply that reopens a Resolved ticket, a status change out of Resolved or Closed, and `POST /reopen`; a move out of Closed is a force-reopen allowed only by `closed_reopen_policy` (#349) and says so with `forced_reopen` and the policy in its "after"), `classified` (1.3.0: a change of category, type or item, by id, with the actor; a change of category also says what happened to the ticket's SLA, with the same `sla_outcome` and policy and record ids as `priority_changed`, see SLA Tracking → Re-matching when the category changes; the entry is written in the same transaction as the change, and a request that changes nothing writes none), `priority_changed` (#443: the "after" says why the priority changed, `manual` or `reopened`, what happened to the ticket's SLA, and the ids of the SLA policy and record in force before and after) and `sla_restarted` (#443, #464: written by a reopen that replaces an SLA record, with the id of the record it replaced and, when one starts, the new one; a reopen that starts a first clock on a ticket that had none replaced nothing and writes nothing; a staff priority change never writes it). A reply and an internal note are recorded too, as `reply_added` (a public reply) and `note_added` (an internal note). Each is written in the same transaction as the reply, by its author; a guest's has no actor. The entry carries only `reply_id` and `internal` in its "after" and never the text (`audit.Redact` allow-lists exactly those two keys). The feed shows it as a sentence such as "Erik Test added an internal note", a requester's name is masked like any other action's, and a reply by a deleted account reads "Deleted account". Replies and notes written before this existed are not backfilled. Reply and note entries are fetched on their own, with a cap of their own (like follows), so a long conversation cannot push a ticket's history off its feed. Custom-field edits on a ticket are recorded since 1.3.0, as `custom_field_changed`: one entry per field changed after creation, by whoever changed it, in the same transaction as the values, with `field_def_id`, `field_name` and `value_set` on each side and never the value itself; the feed shows "Erik changed Asset tag". Every entry also says which door it came through (`via`, and for a key or OAuth client `credential_kind`), shown as "via MCP", "via API key" or "via OAuth client" beside the actor (see MCP hardening under API).
 
 (The paragraphs below about what a *reporting user* sees in this feed describe the code's response shaping, which a requester no longer reaches: the route is refused to them. They still apply to the staff and administrator views where they mention the diff.)
 
@@ -946,6 +1528,7 @@ Multi-value filters (`status_id`, `priority`, `source_channel`) are repeated key
 | `sla` | `breached` or `at_risk`, the same buckets the list's indicator shows. `400` while SLA tracking is off, so an empty list is never mistaken for "nothing is breached" | staff and admin |
 | `held_by` | who personally holds the ticket, relative to the caller: `nobody` (no assignee user), `me` (the caller is the assignee user) or `others` (an assignee user who is not the caller). One value. Applies on every queue; it is how the three filters of **My Group's Tickets** are sent (see **Ticket list views**) | staff and admin |
 | `awaiting_reply` | `true` or `false` (absent and `false` are the same): the ticket is not Resolved or Closed and the newest public message is the requester's side, so it is waiting for the help desk. It reads the current role of the newest public reply's author, which a requester is never sent, so a requester sending it is `403` (see **Awaiting reply: the new list filter** under **Dashboard**, #675) | staff and admin |
+| `relation` | `all`, `mine` or `cc` (absent means `mine`): the tickets the caller is the requester of, a linked CC of, or both (#696, see Ticket CC recipients → Where a signed-in CC finds the ticket). Any other value is `400`. `cc` and `all` add CC tickets only while `ticket_cc_enabled` is on | requesters in a signed-in session; `400` from staff and administrators for any value, `403 session_required` for `all` or `cc` from an API key or OAuth client |
 
 **A requester may filter or sort only on what they are sent.** A requester's tickets go through the allowed list (see **What a requester sees of a ticket**). Filtering or sorting on a field they are never sent would read it: narrowing `updated_after` step by step would show the minute staff last touched a ticket. So a filter outside the list above's "everyone" rows is `403 forbidden` ("<param> is not available to requesters"), and a test holds each rule to the allowed list.
 
@@ -1210,7 +1793,7 @@ Every key is distinct, so a cell's label and link are looked up by its key alone
 **Awaiting reply: the new list filter.** "Awaiting my reply" needs a fact the list could not express. `awaiting_reply=true` is an ordinary filter of `GET /tickets` (see **List filters**), parsed by `ticket.ParseListFilter` into `Filter.AwaitingReply bool` (`true` or `false`; any other value is `400` "invalid awaiting_reply"), **allowed to staff and administrators only** (a requester sending it is `403`, below), and ANDed like every other. A ticket matches when:
 
 1. its status is not the Resolved or Closed system status (by kind and name, `IS DISTINCT FROM` as `exclude_closed` does), and
-2. the newest public message on it is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author: `author_id IS NULL` is a guest reply and nothing else, see `ticket.Reply.AuthorID`). The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUser`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
+2. the newest public message on it is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author: `author_id IS NULL` is a guest reply or, since #696, a reply through a CC's link, both the requester's side, see `ticket.Reply.AuthorID`; a signed-in CC's reply has their `user`-role account as author and is the requester's side too). The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUser`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
 
 ```sql
 AND (NOT sqlc.arg(awaiting_reply)::bool OR (
@@ -1845,7 +2428,7 @@ Routing is best-effort in one respect: a candidate that cannot be given a ticket
 - **Site name** — the product name shown in the sidebar header and browser title. Defaults to "Go Help Desk".
 - **Logo** — uploaded via **Admin → System → Branding**. Accepted formats: PNG, JPEG, GIF. Max 2 MB. Images are proportionally scaled to fit within **320 × 64 px** and re-encoded as PNG. When set, the logo replaces the site name text in the sidebar. **SVG is not accepted** (#165): the logo is the only upload rendered inline in this origin, and pattern-matching SVG for scripts is a game you have to keep winning. An SVG logo uploaded by an earlier release stops being served after the upgrade — the route serves PNG and nothing else, so the sidebar falls back to the site name. The settings page says so where the logo would be: the file picker no longer offers SVG, a sentence explains why it went, and an instance whose stored logo can no longer be loaded is told that rather than shown an empty space.
 - Both are managed via **Admin → System → Branding**. The site name and the logo's URL are settings in the database; the logo image itself is a file, `ATTACHMENT_DIR/site/logo.png`, so it is backed up with the attachments volume, not with the database. (The icon below is kept differently, in the database, for the reasons given there.)
-- A public `GET /api/v1/site` endpoint returns `{name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, guests_show_types, guests_show_items}` (the last two, #711, are the effective values: `false` while guest submission is off, items also while types is, and they reveal only what opening `/submit` shows anyone), plus `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket` and `guest_attachment_uploads_per_hour` while guests may attach (#445) — no authentication required, so the shell and the login page render correctly before login (`guest_submission_enabled` is what decides whether the login page links to `/submit`; it reveals only what an unauthenticated `POST /guest/tickets` would reveal by answering 404). `guest_attachments_enabled` and the three figures are different: `POST /guest/attachments` answers the same `404` whether the setting or the token failed, so it never says whether uploads are on, but `/site` does, together with the effective per-file limit, to anyone. That disclosure was accepted (#445): it is low sensitivity, and it keeps the guest ticket response's allow-list unchanged.
+- A public `GET /api/v1/site` endpoint returns `{name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, ticket_cc_attachments_enabled, guests_show_types, guests_show_items}` (`ticket_cc_attachments_enabled` is the copy recipients' upload switch, S8, always present so the link page knows whether to show its control) (the last two, #711, are the effective values: `false` while guest submission is off, items also while types is, and they reveal only what opening `/submit` shows anyone), plus `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket` and `guest_attachment_uploads_per_hour` while guests may attach (#445) or a copy may upload (`ticket_cc_attachments_enabled`, S8) — no authentication required, so the shell and the login page render correctly before login (`guest_submission_enabled` is what decides whether the login page links to `/submit`; it reveals only what an unauthenticated `POST /guest/tickets` would reveal by answering 404). `guest_attachments_enabled` and the three figures are different: `POST /guest/attachments` answers the same `404` whether the setting or the token failed, so it never says whether uploads are on, but `/site` does, together with the effective per-file limit, to anyone. That disclosure was accepted (#445): it is low sensitivity, and it keeps the guest ticket response's allow-list unchanged.
 - A public `GET /api/v1/logo` endpoint serves the stored logo file with a 5-minute cache header. `logo_url` in the site response points here when a logo is uploaded. `site_logo_url` is written only by the upload and delete (server-kept since the 1.3.0 hardening: `PATCH /admin/settings` refuses it), and `/site` reports it only when it is the upload's own path (`/api/v1/logo`, optionally with a query, no control byte or backslash), because the content security policy blocks any other.
 - **Icon** and **home screen name** (#708, 1.3.0): below.
 
@@ -2285,7 +2868,7 @@ An administrator can have the server check for newer releases. It is **off unles
 
 An install upgraded from an earlier release has never been asked about the choices 1.3.0 added. The first administrator who signs in lands on the dashboard and is sent to `/after-upgrade`, a short wizard with one step per question and **Back**, **Next** and **Skip** on each. A step shows today's setting, says what changed in 1.3.0 and lets the administrator change it.
 
-- **Steps, in order:** the weekly update check (unchecked); staff email notifications (migration 000052 turned the three overrides off, and 000067 the fourth, SLA alerts); staff API keys (`staff_can_create_api_keys` and the default lifetime slider); AI assistant connections (`mcp_connections_enabled`, unticked: off after an upgrade, see MCP connections); the old-password reset window (`password_rehash_grace_days`, with how many accounts are still on an old hash and whether email is set up). Guest file uploads (#536) is a sixth step, shown only while guest submission is on: it says that 1.2 let guests upload through the API and 1.3.0 switches that off, and offers `guest_attachments_enabled`, the size slider (`guest_attachment_max_mb`, running to the per-file limit `attachment_max_mb`, #673) and the per-ticket and per-hour limits, reusing the Settings controls. With guest submission off the step is not part of the wizard and the final step says guest uploads stay off because they need guest submission. Skipping it leaves uploads off.
+- **Steps, in order:** the weekly update check (unchecked); staff email notifications (migration 000052 turned the three overrides off, and 000067 the fourth, SLA alerts); staff API keys (`staff_can_create_api_keys` and the default lifetime slider); AI assistant connections (`mcp_connections_enabled`, unticked: off after an upgrade, see MCP connections); the old-password reset window (`password_rehash_grace_days`, with how many accounts are still on an old hash and whether email is set up). Copy recipients (#696) is the sixth step, shown before Guest file uploads: it offers `ticket_cc_enabled` (absent after the upgrade, so off; migration 000079 writes no row for it) with the three limits (`ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day`), reusing the Settings controls. Skipping it leaves CCs off. Guest file uploads (#536) is the seventh step, shown while guest links are allowed (guest submission, or copy recipients only, `guestLinksAllowed`): it says that 1.2 let guests upload through the API and 1.3.0 switches that off, and offers `guest_attachments_enabled`, the size slider (`guest_attachment_max_mb`, running to the per-file limit `attachment_max_mb`, #673) and the per-ticket and per-hour limits, reusing the Settings controls. With neither guest submission nor copy-only guest links the step is not part of the wizard, and the final step says guest uploads stay off because they need a guest link. Skipping it leaves uploads off.
 - **Saving.** Next sends what the step changed through `PATCH /admin/settings`, so every server-side validation and every session-only rule applies unchanged. Skip sends nothing and drops that step's edits, so the setting keeps its safe default. A refusal is shown on the step and the administrator stays on it.
 - **Upgraded, not guessed.** The wizard is shown while `post_upgrade_130_seen` is not true. Setup writes it `true` on a fresh install (setup asks the update question itself), so a fresh install never sees the wizard; an install that upgraded to 1.3.0 never ran that setup and has no value. The wizard writes it, in the same request as the last step, when it is finished or skipped, and it never shows again. This needs no migration and no version comparison. An administrator who closes the tab part-way sees it again next time, with the steps already saved showing their new values.
 - **Who.** Administrators only. A staff member or requester is never redirected and the route turns them away; `/after-upgrade` redirects to the dashboard once the flag is set. Only the dashboard redirects, so a deep link after sign-in is not interrupted, and a failure to read the settings lets the administrator straight through.
@@ -3089,7 +3672,7 @@ A person who cannot sign in can ask for a link by email and choose a new passwor
 
 - **Ask.** `POST /api/v1/auth/forgot-password` takes `{email}` and **always answers `202`** to a well-formed request (`400` only for a body that is not JSON), with the same body whether or not the address has an account. A string that is not an email address is also answered `202` and queues nothing. The request does the same work for every address: it validates the string and queues **one outbox event** carrying the address, and looks nothing up and writes nothing else, so the timing does not say who has an account either (pinned by a Postgres work-counting test in the style of signup's, #348). Each client address has the `AUTH_RATE_LIMIT_PER_MINUTE` budget (`429`).
 - **Decided at send time.** The worker (the `verification` outbox channel, which also carries signup's mail) looks the account up and mails nothing, and does not retry, for an address with no account, a disabled or deleted account, a service account, an account that cannot use a password because `saml_enabled` limits password sign-in to administrators (`user.IsLocalAuthAllowed`, the rule sign-in applies; an administrator keeps it), or an account with **no password** (`password_hash` empty: an identity-provider account, or a local account created without one). **An account is mailed at most once per five minutes**, charged once per request (a retry skips the charge only if an earlier attempt of that row made it, not merely because it is a retry), so the endpoint cannot be used to fill an inbox; the earlier link is still good, so nobody is left without one. The budget is a counter in the database (`rate_limit_counters`, key `password-reset:<account id>`, see Rate limits), so a restart does not clear it and every replica shares it; if the counter cannot be written the send fails and the worker retries it, and nothing is mailed meanwhile. A mail that fails to send is retried by the worker.
-- **The link.** `{BASE_URL}/reset-password?token=…`, never built from the request's host. The token is 256 random bits made **when the mail is sent**, so the outbox row holds the address that was typed and no token, and only its **SHA-256 is stored** (`password_reset_tokens`, migration `000049`): a copy of the database holds nothing that can be turned into a reset. **One live link per account**: a newer link replaces the older. **Single use**, and **valid 30 minutes** by the database's clock (`passwordreset.TokenTTL`).
+- **The link.** `{BASE_URL}/reset-password?token=…`, never built from the request's host. The token is 256 random bits made **when the mail is sent**, so the outbox row holds the address that was typed and no token, and only its **SHA-256 is stored** (`password_reset_tokens`, migration `000049`): a copy of the database holds nothing that can be turned into a reset. **One live link per account**: a newer link replaces the older. **Single use**, and **valid 30 minutes** by the database's clock (`passwordreset.TokenTTL`). Since #696 the link also records the address it was mailed to (`password_reset_tokens.sent_to`, migration 000079), and a completed reset reports it, so a reset proves that address only while it is still the account's (see Ticket CC recipients).
 - **Choose.** `POST /api/v1/auth/reset-password` takes `{token, password}`. The password goes through `user.ValidatePassword` first (`400 password_too_short` or `password_too_long`) and a refused password does not use the link up. A link that is not live is refused next, by one indexed read and before the password is hashed, so a made-up link costs no bcrypt (1.3.0 hardening). Then **one SQL statement** spends the link, stores the new hash, clears `must_change_password` and **ends every session the account holds**, so a failure part-way cannot leave a spent link with the old password or a new password with old sessions signed in. The same statement also deletes the account's MCP connections and unspent approvals (the link is a recovery: someone who held the inbox must not keep an assistant connected through the owner getting back in), and writes the `connections_revoked` entry (`connection_reason` `password_reset`, no actor) in the same transaction. A link that is unknown, used, replaced, expired, or for an account disabled, deleted or left with no password since is `422 token_invalid`, one answer for all of them. It works with email switched off afterwards: a mailed link was a promise made while it was on. Counted per client address like the request (`429`), which bounds the bcrypt work an anonymous caller can cause.
 - **The link never gives a session.** On success the response is `204` with no cookie. The page says the password is changed and goes back to `/login`, and the person signs in with the new password **and their second factor**, if they have one. A reset link is a credential that sits in an inbox; if it also skipped MFA, a stolen inbox alone would be a stolen account. A test pins that an MFA-enrolled account still answers `mfa_needed` after a reset and that its session cannot read `/me`.
 - **Audit.** `entity_type: "user"`, `action: "password_reset_by_email"`, `after: {sessions_revoked: true}`, **no actor** (nobody was signed in, and naming the account would record a claim; the same reasoning as `reset-factors`), distinct from `password_reset_by_admin`. Like that one it is **not** transactional with the write it describes: the password is already changed, a lost entry is logged and swallowed rather than reported as a failed reset, and the write is detached from the caller's context so hanging up cannot suppress it.
@@ -3112,6 +3695,16 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 | forgot-password mail | `password-reset:<account id>` | 1 per 5 minutes |
 | template test send | `template-test:<administrator id>` | 5 per 10 minutes |
 | the consent page's `POST /connect/request` and `POST /connect/deny` (one bucket) | `connect-page:<client address>` (`/64` for IPv6) | 60 a minute; `429 rate_limited` with `Retry-After`, a counter fault is `500` |
+| adding a CC, requester's side (#696) | `cc-add:<user id>`, or `cc-add:guest:<digest of the guest address>` for a guest's link | `ticket_cc_adds_per_hour` an hour (default 10), one unit per address, spent by every add that reaches a holder lookup and never given back after it |
+| a guest's client, adding a CC (#696) | `cc-add:ip:<client digest>` | `ticket_cc_adds_per_hour` an hour, spent with the guest's own unit by the same rule |
+| the guest side's day, adding a CC (#696) | `cc-add-guest:all`, and `cc-add-guest:client:<digest>` for one client's quarter | `ticket_cc_guest_adds_per_day` a day (default 100); spent only by an add that commits |
+| an address newly copied by requesters | `cc-target:<SHA-256 of the address>` | `ticket_cc_new_per_address_per_day` a day (default 3); staff exempt; spent only by an add that commits |
+| adding a CC, staff and administrators | `cc-add-staff:<user id>` | 60 an hour, one unit per address, spent by every add that reaches a holder lookup and never given back after it |
+| CC link resend (#696) | `guest-resend:<ticket id>:<cc id>` | 1 per 5 minutes |
+| copy mail, for a change a copy made (S1, R2) | `cc-mail:<copy id>` | 10 an hour; once per queued row, charged at send |
+| copy mail, for any other change: staff's, the requester's (R2) | `cc-mail-staff:<copy id>` | 10 an hour; once per queued row, charged at send |
+| a copy's replies, by its link or signed in (S1) | `cc-reply:<copy id>` | 20 an hour, both doors |
+| a copy's link resend (S9) | `guest-resend:<ticket id>:<copy id>` | 1 per 5 minutes; once per queued row |
 
 - **One statement counts.** `TakeRateLimit` is a single `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`: the row lock serialises two attempts at once, so each is given its own count and both cannot be told they were the last one under the limit. There is no read followed by a write. Pinned by `TestConcurrentAttemptsCannotBothPassTheLimit` (four stores and a hundred goroutines against one key, exactly the budget gets through).
 - **A window per key.** A key's window opens at its first attempt, is not stretched by use, and ends `window_end` later. There is no table-wide reset. `Retry-After` on a `429` is `window_end - now` for the key that was refused, in whole seconds rounded up, at least 1 and at most the window's length. Before this, one window was shared by every key and cleared all at once, so a key first used late in it was reset early and `Retry-After` described the limiter, not the caller. A key that is over its budget keeps counting, so a client that ignores the `429` still reads as over; it does not extend the window.
@@ -3678,8 +4271,9 @@ every request and overwrites any stored value, as it does for role and epoch.
 **The gate.** `middleware.CleanupOnlyGate(cleanupOnlyAllow())` runs after the
 authenticators, before routing and before the role and second-factor checks, on the
 `/api` chain and on the `/mcp` chain. A restricted session may reach only what the
-list names, and anything else answers `403 mfa_cleanup_required`. The list holds
-exact paths, with one prefix, `/branding/*`. It is a function that returns a fresh slice, so
+list names, and anything else answers `403 mfa_cleanup_required`. The list holds 21
+entries: exact paths, and two prefixes, `GET /api/v1/branding/*` and `DELETE /api/v1/guest/ccs/*`.
+It is a function that returns a fresh slice, so
 nothing can widen it in place, and `TestCleanupOnlyAllow_IsPinned` pins it:
 
 | Purpose | Entries |
@@ -3687,7 +4281,7 @@ nothing can widen it in place, and `TestCleanupOnlyAllow_IsPinned` pins it:
 | The cleanup screen, and the shell it runs in | `GET /health`, `GET /api/v1/site`, `GET /api/v1/logo`, `GET /api/v1/branding/*`, `GET /api/v1/setup/status`, `GET /api/v1/me` |
 | Ending | `POST /api/v1/me/sessions/end-unverified`, `POST /api/v1/auth/local/logout` |
 | Verifying: the one escape | `POST /api/v1/auth/local/mfa/verify`, `POST /api/v1/auth/local/passkey/start`, `POST /api/v1/auth/local/passkey/finish` |
-| The guest routes | the seven routes of the guest router, by exact path: `POST /api/v1/guest/tickets`, `GET /api/v1/guest/fields`, `POST /api/v1/guest/resend`, `GET /api/v1/guest/ticket`, `POST /api/v1/guest/follow-up`, `POST /api/v1/guest/replies`, `POST /api/v1/guest/attachments`. They never read the session, so a restricted browser's guest link works |
+| The guest routes | the ten guest routes: the seven of the guest router, by exact path: `POST /api/v1/guest/tickets`, `GET /api/v1/guest/fields`, `POST /api/v1/guest/resend`, `GET /api/v1/guest/ticket`, `POST /api/v1/guest/follow-up`, `POST /api/v1/guest/replies`, `POST /api/v1/guest/attachments`; and the three copy routes, `GET /api/v1/guest/ccs` and `POST /api/v1/guest/ccs` by exact path, and `DELETE /api/v1/guest/ccs/*` as a prefix (the remove route of a copy's link). They never read the session, so a restricted browser's guest link works |
 
 Nothing on the list changes a factor. Enrolment and passkey registration stay closed
 to a restricted session, so it cannot add a factor to escape. A gap in the list
@@ -3697,7 +4291,7 @@ session (the verify escape, below); the list itself is unchanged. The guest rout
 because they never use the session; the actor rate limit still counts a signed-in
 browser's guest writes against its owner's budget, as it does for every signed-in
 browser (`TestGuestWrites_CountAgainstTheSignedInAccountsBudget`).
-`TestGuestRoutes_AnswerTheSameWhateverTheSessionCookie` runs each of the seven with a
+`TestGuestRoutes_AnswerTheSameWhateverTheSessionCookie` runs each of the ten with a
 real guest token and a valid body, under a restricted session, a signed-in one and no
 cookie, and requires the same answers. `TestGuestHandlers_DoNotReadTheSession` refuses
 a guest handler that reads the session, in the source.
@@ -4302,6 +4896,16 @@ is the whole credential, so it is treated like one: stored as a hash, replaced
 whenever the ticket changes in a way the guest is told about, **read-only once
 the ticket closes**, and expiring after thirty days if nothing happens at all.
 
+**A link names a principal (#696).** A link belongs to the guest or to one
+email-only CC of the ticket (`guest_access_tokens.cc_id`, NULL for the guest).
+Everything below holds for both, with three differences. Rotation is per
+principal: a send deletes only the links of the person it is sent to, so the
+guest's mail never kills a CC's link or the other way round. A CC's link can do
+less than the guest's: it cannot add CCs, remove anyone but its holder, or open
+a follow-up. And it stops working when the CC is removed, when the CC's address
+is converted to an account (`revoked_at`), or while `ticket_cc_enabled` is off.
+See Ticket CC recipients.
+
 **An address whose local part needs quotation marks is refused** with `400`
 (#389), here and everywhere else an address is taken. Parsing drops the
 quotes, so `"john doe"@example.com` became `john doe@example.com`, which the
@@ -4457,9 +5061,9 @@ whether the caller is a guest, which is the shape of the authorisation bug fixed
 in 1.2.0.
 
 - **Toggle in admin settings:** when off, all guest routes (both public submission and token-based read/reply/attach) answer 404 to visitors, suspending any links already issued until the setting is turned back on (#424).
-- **Guests attaching files** (#445) is a second, separate switch, **Guests may attach files** (`guest_attachments_enabled`, **Admin → System → Guest Access → Submissions**, under guest submission). **Off by default, upgraded installs included**: before it existed a guest could upload through `POST /guest/attachments` whenever guest submission was on, and that is now closed until an administrator opens it. It is **dependent** on guest submission: the setting only takes effect while `guest_submission_enabled` is on (the settings page shows it unavailable while submission is off, and the server treats it as off), so there is no state in which uploads are on and submission is off.
+- **Guests attaching files** (#445) is a second, separate switch, **Guests may attach files** (`guest_attachments_enabled`, **Admin → System → Guest Access → Submissions**, under guest submission). **Off by default, upgraded installs included**: before it existed a guest could upload through `POST /guest/attachments` whenever guest submission was on, and that is now closed until an administrator opens it. It is **dependent** on guest submission: the setting only takes effect while `guest_submission_enabled` is on (the settings page shows it unavailable while submission is off, and the server treats it as off), so there is no state in which uploads are on and submission is off. It is the guest's own link only: a copy's uploads have their own switch, `ticket_cc_attachments_enabled`, under System, General, Tickets, and this one does not open them (R4, 2026-12-09).
   - **Size.** `guest_attachment_max_mb` is a per-file maximum for guests, 5 MB by default, set with a slider that runs from 1 MB to the per-file limit every upload has (`attachment_max_mb`, 25 MB by default; see Per-file size limit, #673). The server holds the guest to the **lower** of the two. A value outside 1 to that limit is refused at save (`400 bad_request`) and not stored; a stored value that the limit was later lowered beneath is kept, and the limit applies until one of them changes (the page says so). An unreadable stored value, or one outside 1 to 100, reads as 5. Over the limit is `413 too_large`, with the limit that applied in the message ("file exceeds 5 MB limit"); the body is capped while it is read, as for every upload.
-  - **Per-ticket cap and hourly rate** (Erik, 2026-10-19). `guest_attachment_max_per_ticket` is the most files guests may attach to one ticket (1 to 50, default 5); `guest_attachment_uploads_per_hour` is how many uploads one guest link may make per hour (1 to 30, default 3). Both are set under the uploads switch in Settings, unavailable while it is off, session-only, validated at save (`400`, nothing stored) and read as their defaults when unset or damaged, so an upgraded install gets 5 and 3 as soon as an administrator turns uploads on. Both are checked on the guest upload route after the setting, the token and the lifecycle check, the cap first: a full ticket answers `409 guest_attachment_limit` ("This ticket already has the most files a guest can attach"), and the cap does not spend the hour. Past the hourly figure the answer is `429 rate_limited` with `Retry-After` in whole seconds. The rate is keyed by the **ticket the link names**, not the address, so a guest behind a shared address cannot use up another's hour; it counts in the database like every limiter (see Rate limits), through `ratelimit.Limiter.TakeWithLimit`, because the figure is an admin setting that changes while the server runs. The window is the ticket's own, opened by its first upload in an hour, so `Retry-After` is the time left in that ticket's window; a restart does not clear it and every replica shares it. The unit is spent before the work, so parallel uploads cannot all pass a budget with one slot left, and **given back only when the refusal was decided before the scanner**: a wrong type, an over-size file, a name or request the parser refuses (`unsupported_type`, `too_large`, `invalid_filename`, `bad_request`). Those cost the server a body read and nothing more. Everything decided after the scan keeps its unit: `invalid_image`, `invalid_file` (a content mismatch), a malware verdict (`422 infected`), a scanner or storage fault (`503`) and any 5xx, and so does the cap refusal that comes from inside the transaction. Refunding a post-scan refusal let a guest make the server scan without limit (measured: twenty bad PNGs at a budget of one were twenty scans). Because a pre-scan refusal is free of the hour, **every refused attempt also draws on a second, fixed budget of 20 per hour per ticket** (`guestRefusalLimiter`, not a setting), whether or not its unit came back; it is charged up front in one locked step (so parallel refusals cannot overshoot it) and given back when the upload is accepted, and it is charged before the hourly budget, so an attempt turned away by it never spends an hourly upload (#559). Once spent, the route answers `429 rate_limited` with `Retry-After` before reading anything, a good file included, until the window ends. It is in the database too, with the window of its own ticket. The cap counts **only guest uploads**, for which `attachments.uploaded_by_guest` (migration 000054) records the fact, because nothing recorded who uploaded a file; staff and reporter files never count. Files a guest attached before the migration are not counted (the column defaults to false). The cap is **exact**: the authority is `ticket.Service.CreateGuestAttachment`, which counts inside the transaction that already locks the ticket row, so uploads racing for the last slot leave exactly one file there (`TestCreateGuestAttachment_ParallelUploadsCannotOvershootTheCap`). A cheaper count before the file is read and scanned only saves that work. `GET /site` carries the cap and the hourly figure with the size, and the page offers at most the lower of what the ticket has room for and the hour allows, worded "up to 3 files now (5 per ticket)" when they differ.
+  - **Per-ticket cap and hourly rate** (Erik, 2026-10-19). `guest_attachment_max_per_ticket` is the most files guests may attach to one ticket (1 to 50, default 5); `guest_attachment_uploads_per_hour` is how many uploads one guest link may make per hour (1 to 30, default 3). Both are set on Admin → System → Guest Access → Submissions, and the size limit beside them, and are unavailable while **neither** upload switch is effective: the guest's switch is effective only in Guest submission, and the copy's (`ticket_cc_attachments_enabled`, S8) only while copy recipients are on. They also cover files a copy recipient uploads through its link, so the copy's switch alone enables them (R4, 2026-12-09). Session-only, validated at save (`400`, nothing stored) and read as their defaults when unset or damaged, so an upgraded install gets 5 and 3 as soon as an administrator turns uploads on. Both are checked on the guest upload route after the setting, the token and the lifecycle check, the cap first: a full ticket answers `409 guest_attachment_limit` ("This ticket already has the most files a guest can attach"), and the cap does not spend the hour. Past the hourly figure the answer is `429 rate_limited` with `Retry-After` in whole seconds. The rate is keyed by the **ticket the link names**, not the address, so a guest behind a shared address cannot use up another's hour; it counts in the database like every limiter (see Rate limits), through `ratelimit.Limiter.TakeWithLimit`, because the figure is an admin setting that changes while the server runs. The window is the ticket's own, opened by its first upload in an hour, so `Retry-After` is the time left in that ticket's window; a restart does not clear it and every replica shares it. The unit is spent before the work, so parallel uploads cannot all pass a budget with one slot left, and **given back only when the refusal was decided before the scanner**: a wrong type, an over-size file, a name or request the parser refuses (`unsupported_type`, `too_large`, `invalid_filename`, `bad_request`). Those cost the server a body read and nothing more. Everything decided after the scan keeps its unit: `invalid_image`, `invalid_file` (a content mismatch), a malware verdict (`422 infected`), a scanner or storage fault (`503`) and any 5xx, and so does the cap refusal that comes from inside the transaction. Refunding a post-scan refusal let a guest make the server scan without limit (measured: twenty bad PNGs at a budget of one were twenty scans). Because a pre-scan refusal is free of the hour, **every refused attempt also draws on a second, fixed budget of 20 per hour per ticket** (`guestRefusalLimiter`, not a setting), whether or not its unit came back; it is charged up front in one locked step (so parallel refusals cannot overshoot it) and given back when the upload is accepted, and it is charged before the hourly budget, so an attempt turned away by it never spends an hourly upload (#559). Once spent, the route answers `429 rate_limited` with `Retry-After` before reading anything, a good file included, until the window ends. It is in the database too, with the window of its own ticket. The cap counts **only guest uploads**, for which `attachments.uploaded_by_guest` (migration 000054) records the fact, because nothing recorded who uploaded a file; staff and reporter files never count. Files a guest attached before the migration are not counted (the column defaults to false). The cap is **exact**: the authority is `ticket.Service.CreateGuestAttachment`, which counts inside the transaction that already locks the ticket row, so uploads racing for the last slot leave exactly one file there (`TestCreateGuestAttachment_ParallelUploadsCannotOvershootTheCap`). A cheaper count before the file is read and scanned only saves that work. `GET /site` carries the cap and the hourly figure with the size, and the page offers at most the lower of what the ticket has room for and the hour allows, worded "up to 3 files now (5 per ticket)" when they differ.
   - **Refusal.** With uploads off the route answers the generic `404 not_found`, byte-identical to a bad link and to guest submission being off, like every other guest refusal: a different status would tell an anonymous caller which setting is in force.
   - **Session only.** All four keys are session-only (a session row in the settings table): they widen what anonymous people can do, and a leaked API key must not be able to turn them on and use them. They are in `KnownKeys`.
   - **One migration.** 000054 adds `attachments.uploaded_by_guest BOOLEAN NOT NULL DEFAULT false`, so the cap can count only guest uploads (nothing recorded who uploaded a file). The settings themselves are rows read with defaults and need none; files guests attached before the upgrade are not counted.
@@ -6195,13 +6799,13 @@ Serves both the frontend SPA and external integrations.
 
 **Public endpoints (no session or credential):**
 - `GET /health` — liveness, `{"status":"ok"}`. Outside `/api/v1`.
-- `GET /api/v1/site` — branding info, app version, `guest_submission_enabled`, `guests_show_types` and `guests_show_items` (#711) and the guest attachment setting (`guest_attachments_enabled`, `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket`, `guest_attachment_uploads_per_hour`); used by the SPA shell and login page before authentication
+- `GET /api/v1/site` — branding info, app version, `guest_submission_enabled`, `guests_show_types` and `guests_show_items` (#711), `ticket_cc_attachments_enabled` (S8) and the guest attachment setting (`guest_attachments_enabled`, `guest_attachment_max_bytes`, `guest_attachment_max_per_ticket`, `guest_attachment_uploads_per_hour`), and whether copy recipients are on with their per-ticket limit (`ticket_cc_enabled`, `ticket_cc_max_per_ticket`, #696); used by the SPA shell and login page before authentication
 - `GET /api/v1/logo` — the stored logo (PNG), with a 5-minute cache header
 - `GET /api/v1/branding/icons/{file}` — the uploaded site icon's generated files (#708), versioned with `?v=`; `404` while none is uploaded
 - `GET /api/v1/branding/manifest.webmanifest` — the web app manifest (#708), always served
 - `GET /api/v1/setup/status` — whether first-run setup is needed; `POST /api/v1/setup` creates the first administrator (and the first category, see Ticket Classification). It answers `409 already_configured` once **any** user row exists, disabled and deleted accounts included, so setup never reopens. The "no users yet" test and the writes are one transaction under one lock, so two requests at once make one administrator, and an operator can require a setup token (`SETUP_TOKEN`; see API hardening → First-run setup).
 - `/api/v1/auth/*` — `POST /local/login`, `POST /local/logout`, `GET /providers`, `POST /oauth/token` (OAuth client credentials), the SAML and OIDC sign-in routes, and `GET /signup/status`, `POST /signup`, `GET` and `POST /verify-email` (see Authentication). `POST /local/mfa/verify` and `POST /local/passkey/*` need the session the password step produced and are refused to machine credentials.
-- `/api/v1/guest/*` — `POST /tickets` (submit), `GET /fields?category_id=` (the custom fields the form offers, #627) and `POST /resend` (re-request a link) are public, throttled, and answer `404` while guest submission is off. `GET /ticket`, `POST /follow-up`, `POST /replies` and `POST /attachments` are authenticated by the per-ticket link token alone (see Guest Submission); `POST /follow-up`, `GET /ticket`, `POST /replies` and `POST /attachments` answer `404` while guest submission is off (#424).
+- `/api/v1/guest/*` — `POST /tickets` (submit), `GET /fields?category_id=` (the custom fields the form offers, #627) and `POST /resend` (re-request a link) are public, throttled, and answer `404` while guest submission is off. `GET /ticket`, `POST /follow-up`, `POST /replies` and `POST /attachments` are authenticated by the per-ticket link token alone (see Guest Submission); `POST /follow-up`, `GET /ticket`, `POST /replies` and `POST /attachments` answer `404` while guest submission is off (#424). The copy routes, `GET` and `POST /guest/ccs` and `DELETE /guest/ccs/{ccId}`, take the link token alone too, and answer the generic guest `404` when the link is not a guest's own or does not reach copies (`guestCCsMayReach`).
 - `GET /api/v1/categories` and its `/{id}/types` and `/{id}/types/{typeId}/items` children — public **only while guest submission is on**, because the guest form needs them; otherwise they require a fully signed-in caller (a session that has passed MFA and owes no password change, or an API key or OAuth token that carries `tickets:read`, as MCP `list_categories` needs; a half-signed-in session gets `403` like every other route). Active entries for a guest or a reporting user, all of them for staff and administrators; nothing under an archived parent for anyone else. Each entry carries its `description`. Which levels a caller gets is `catalogue.TreeFor` with the caller's levels, the one function MCP `list_categories` also calls.
 
 Outside `/api/v1`, the MCP connection endpoints are public by design: `GET /.well-known/oauth-protected-resource` (and its `/mcp`, `/mcp/` and `/mcp/sse` forms), `GET /.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke` (see MCP connections). None reads the session cookie.
@@ -7477,11 +8081,11 @@ writes it). There is no "machine" writer: the review ruled on every key a key
 could still change and none of them was ordinary configuration. A future key
 that is gets a fourth value then, by the same test.
 
-| Writer | Keys (73: 27 step-up, 3 server, 43 session) |
+| Writer | Keys (80: 27 step-up, 3 server, 50 session) |
 |---|---|
 | step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `mcp_connections_enabled` and `mcp_connection_redirect_hosts` (whether, and to which apps, a person may hand their account to an assistant: a standing channel), `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
-| session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced` and the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`), which stay session by the same review, and the eleven keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
+| session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced`, the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`) and `ticket_cc_attachments_enabled` (a copy's upload switch, S8), which stay session by the same review, and the eleven keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
 
 Rows whose reason is not obvious from the key:
 
@@ -7492,8 +8096,60 @@ Rows whose reason is not obvious from the key:
 | `mcp_enabled` | MCP can be turned off (see *MCP hardening*) | session; its reader treats an absent row as on, and a stored value that is not a boolean is an error, not a default | shown |
 | `mcp_connections_enabled` | people may connect AI assistants with their own account (see *MCP connections*) | step-up; absent reads as off (an upgraded install), setup writes it on when `BASE_URL` is usable, and a stored value that is not a boolean is an error | shown |
 | `mcp_connection_redirect_hosts` | which apps may be approved: a JSON list of at most 50 entries, each an exact callback address, an address prefix ending in `/`, a host, or `localhost` | step-up; absent or empty means any app, and an unreadable value fails closed | shown |
-| `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day` | CC recipients (#696, planned: the rows are decided here so the feature only adds them) | session | shown |
+| `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day`, `ticket_cc_guest_adds_per_day`, `guest_cc_enabled` (#696), `ticket_cc_attachments_enabled` (S8): seven copy-recipient keys (S8: while it is on, a copy may upload, through its own link or signed in; staff and the requester are not governed by it; a JSON boolean, absent reads off, so an upgrade and a fresh install both start with it off) | CC recipients. `ticket_cc_guest_adds_per_day` is 4 to 1000, default 100: the copies the whole guest side may add in a day, with a field beside the other three limits on Admin → System → General → Tickets (S13). `guest_cc_enabled` is the guest position "Copy recipients only" (absent reads off; setup writes it true only when email is configured) | session | shown |
 | (none) | dark mode | the theme is a per-person preference on `PATCH /me/appearance`, not a setting | |
+
+**Guest copy budgets (#696).** A guest's copy adds are charged per attempt against the hourly budgets for the guest address and for the client, where an IPv6 client is its whole /64. A guest's new copy also takes the guest side's day, `ticket_cc_guest_adds_per_day`, and that client's quarter of it, but only when the add commits: a refused or failed attempt gives the day back, and
+an add whose commit outcome is unknown keeps it (fail closed). A client that spends its hourly allowance for a whole day reaches its quarter first, so it cannot take the guest side's day alone. Residual: a botnet spread over many client addresses can use up the whole guest day. The effect is that guests cannot add copies until the day rolls over; nothing else is affected.
+
+**The guest probe bound.** Every guest add that reaches a holder lookup spends the
+guest's own hourly unit and the client's `ip:` unit before the lookup, and both
+are kept whatever the answer. N probing adds spend N units of each, and the next
+one is refused as any other budget refusal, so an attacker cannot learn without
+limit which addresses are accounts. The commit-only guest day is a separate
+counter on top of these, kept only by an add that commits. A guest add that the
+client address cannot be read for (no client key) shares one minimal `ip:`
+bucket, never an unlimited one. An add on a closed
+ticket is the generic guest `404`; the requester's add on a closed ticket is
+`409 ticket_closed`.
+
+**Residuals (R0, gate G3).** Recorded here, not fixed in 1.3.0:
+- a botnet can use up the guest day (above); the cost is only that guests cannot
+  add copies until the day rolls over;
+- a guest can still probe the neutral `422 cc_address_unavailable` (a service
+  account, or an address that opted out of this ticket). The per-address and
+  per-client units bound the probing; a guest-wide probe unit was not added,
+  because it would recreate the shared-bucket denial of service;
+- `capability.Require` checks a copy against the Requester column of the
+  capability table, not its CC column. The CC column is enforced by the parity
+  check. Safe today, because the one cell where a CC is narrower (follow-up) is
+  also blocked by the door's `CanView`;
+- a requester's add of an address whose account is already copied under an older
+  address answers `200` with no new row. The requester can therefore learn the
+  current address of that account, at the cost of one hourly unit per probe, and
+  the case needs an address change;
+- a mail to a deleted account's address is sent, as an email-only CC (O2, §2.6);
+- the copy mail budget is per copy row, not per address (Fable round 2, nit 3). An
+  address copied on several tickets is mailed up to 10 an hour from each row for
+  copy-made changes and up to 10 more for staff's and the requester's, and the
+  rows stay until somebody removes them. Staff see every ticket and reply, and the
+  address can "Remove me" per ticket; a requester can add a new address on
+  `ticket_cc_new_per_address_per_day` tickets a day, so the total grows with the
+  day's adds. Recorded, not fixed in 1.3.0;
+- the used-up address day can be told apart from the other neutral refusals when an add
+  names two addresses. The checks of an add run in order: every address's own checks,
+  then the cap, then each address's day. So an add of `[A]` answers the neutral `422` for
+  A whatever the reason, but an add of `[A, <the requester's own address>]` answers
+  `422 cc_address_unavailable` (`emails[0]`) when A is opted out, a service account or a
+  requester-side address with no account, and `409 cc_is_requester` (`emails[1]`) when A's
+  only refusal is its day. A requester who names A with a second address therefore learns
+  that others on the requester side newly copied A at least
+  `ticket_cc_new_per_address_per_day` times today. The cost is two hourly units a probe,
+  and A must be otherwise copyable. This follows from the order of the checks and is not
+  fixed: taking the day before the other addresses' checks would let an add that another
+  address then refuses spend the shared day, which is the shared-budget denial of service
+  the order exists to prevent.
+  This is the privacy cost of the reversal, recorded in the upgrade notes.
 
 The icon branch's routes (`POST`, `PATCH` and `DELETE /admin/settings/icon`)
 are session-only like the logo's: `DenyMachineCredentials` is added to them in
@@ -7564,8 +8220,8 @@ each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table is `routePolicy` in
 `internal/server/route_policy_test.go`; at the beta it was 189 routes, 117 of them
 machine-reachable; with the rulings below and the routes merged since (the icon
-and branding routes, `PATCH /me/appearance`) it is 210 routes (the eleven of MCP connections included), 105 of them
-machine-reachable (the `machine` class). A route that fails the walk for having
+and branding routes, `PATCH /me/appearance`) it is 218 routes (the eleven of MCP connections and the seven copy-recipient
+routes included), 106 of them machine-reachable (the `machine` class). A route that fails the walk for having
 no row prints the line to paste, as the router measures it. The counts of
 `always` (21) and `conditional` (3) rows stay pinned in
 `TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
@@ -7733,7 +8389,7 @@ new cases here.
   empty; an invalid entry stops the server at start, naming it). One
   middleware, first in `buildRouter` and in `ProtectMCP`, decides the client
   address once, and every address-keyed limit reads it through
-  `authmw.ClientAddr` (seven callers today, unchanged). The connecting address
+  `authmw.ClientAddr` (twelve callers today, one in each of twelve functions). The connecting address
   is unmapped (`::ffff:10.0.0.1` is `10.0.0.1`) and, when it is in the list,
   the client is found in `X-Forwarded-For`: **every** line of the header,
   joined in order and split on commas, read from the right, skipping entries
@@ -8799,7 +9455,7 @@ unchanged.
 - On REST every `req_oauth*` row is `401` with the body a caller with no
   credential gets, except on the public routes. No REST authenticator accepts a
   connection token, so no profile can change the answer, and these callers have
-  rows in the base profile (1,235) and, for the six single sign-on routes that
+  rows in the base profile (1,300) and, for the six single sign-on routes that
   run only there, in `sso_on` (30).
 - On MCP they are served only in the `connections_on` profile (the switch on).
   There a requester's read-only token lists six tools and one with write nine,
@@ -9352,7 +10008,7 @@ setting:
 
 | Field | Holds |
 |---|---|
-| `Kind` | `anonymous` (the zero value), `guest` (a guest link token), `requester` (the user role, and any role the code does not recognise), `staff`, `admin`. A session that has not finished MFA or still owes a password change is never `staff` or `admin`: it is a `requester` here, as for #711's levels, and every route that would give it more already refuses it. Whether a requester is a **CC** on a ticket (#696, a later change: nothing sets a party yet) will not be a kind but a fact about one ticket (`capability.Party`), so the viewer stays one value per request. On the public catalogue (`GET /categories` and its children), which a caller with no credential reaches only while guest submission is on, that caller is a `guest`. |
+| `Kind` | `anonymous` (the zero value), `guest` (a guest link token), `requester` (the user role, and any role the code does not recognise), `staff`, `admin`. A session that has not finished MFA or still owes a password change is never `staff` or `admin`: it is a `requester` here, as for #711's levels, and every route that would give it more already refuses it. Whether a requester is a **CC** on a ticket (#696) is not a kind but a fact about one ticket (`capability.Party`), so the viewer stays one value per request. On the public catalogue (`GET /categories` and its children), which a caller with no credential reaches only while guest submission is on, that caller is a `guest`. |
 | `UserID` | the account acted as; `uuid.Nil` for `anonymous` and `guest` |
 | `GuestTicketID` | the one ticket a guest token opens |
 | `Levels` | `catalogue.VisibleLevels` for this kind, worked out once (#711). The catalogue policy is the viewer's first field: no function in this section reads the three settings again. |
@@ -9525,7 +10181,7 @@ sees field **definitions** only for fields on the new-ticket form
 (`visible_on_new` and active, at the levels they see) and for fields that hold
 a value on a ticket they can see; **values** that are not empty, read-only, on
 their own ticket, except a value on a field only a level they do not see
-supplies (#711). When CC recipients (#696, a later change) exist, a CC will read exactly what the requester reads. **The value
+supplies (#711). When CC recipients (#696) exist, a CC will read exactly what the requester reads. **The value
 of a field kept off the form is still shown to the requester when it holds one**
 (owner, 1.3.0): "not on the new-ticket form" has
 never meant "internal", and there is no staff-only field. The field editor says
@@ -9819,10 +10475,10 @@ and is not counted.
 ### The capability table and the parity matrix (1.3.0)
 
 **One table.** `internal/domain/capability` holds persona × capability as Go
-data: 101 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
+data: 109 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
 `ticket.create.item`, `catalogue.items`, `people.staff_list`,
 `list.available_queue`, `auth.sign_up`, …) and six personas (anonymous, guest,
-requester, CC (planned, #696: the column has cells and no caller), staff,
+requester, CC (#696), staff,
 administrator). Each cell is one of: **allowed**; **refused** (also the value an
 unfilled cell has, so a forgotten cell refuses); **own** (the caller's own
 ticket: the object check decides); **in scope** (what `ticket.CanView` admits);
@@ -9871,8 +10527,8 @@ status history and the admin log, open to staff and administrators where
 it masks every view. `ticket.create.phone`
 is session only for staff and administrators.
 
-**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (210) and
-48 variants (a route called a particular way: `PATCH /tickets/{id}` with a
+**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (218) and
+53 variants (a route called a particular way: `PATCH /tickets/{id}` with a
 status, an assignee, a priority or a classification; a create with a priority,
 an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
 body members; `GET /admin/audit?via=`) to the capabilities it exercises. **The
@@ -9925,7 +10581,7 @@ MCP tool and variant, except the five routes whose answer in the harness is a
 5xx "not available" (no mail server, no reputation provider, plugin upload and
 uninstall not built), each listed with its reason in `harnessSkips` and held to a
 real key that answers 5xx by `TestParityHarness_ReadingChecks/EverySkipIsARealKeyThatAnswers5xx`; the six
-single-sign-on routes run only in `sso_on`. The callers are **49**: no credential, a guest token, a requester
+single-sign-on routes run only in `sso_on`. The callers are **53**: no credential, a guest token, a requester
 session and a second requester's session sent the first one's ticket (`req@other`), an OAuth client whose service user
 has the user role, a staff session in scope and out of scope, a staff key with
 each of the four scopes a staff key holds, with none, with `*` and with a malformed list, an OAuth
@@ -9935,14 +10591,20 @@ key whose owner is disabled or was made a requester (both are deleted with the
 change, so the key answers `401`), an administrator's key after demotion to
 staff (it acts as staff), and five MCP connection tokens (`req_oauth/read`, `/write`, `/staff`, `/admin`
 and `/demoted`: a requester's with each scope, a staff member's, an administrator's, and one whose owner's role
-changed, which deleted the connection). It runs in **eighteen profiles** on REST (the base, `sso_on` and sixteen settings profiles):
+changed, which deleted the connection), and the four copy recipients: `cc`, a signed-in account copied on the
+requester's ticket (tier 1); `cc_link` and `cc_link_ro`, a copy's own link on that ticket (tier 1, and tier 3
+read-only, added by staff); and `staff@cc`, the out-of-scope staff member copied by staff on the out-of-scope
+ticket (tier 2). It runs in **twenty-one profiles** on REST (the base, `sso_on` and nineteen settings profiles):
 `base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
 `history_on`, `follow_audit_on`, `staff_keys_on`, `audit_mask_admin_log`,
-`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on) and `sso_on`, a
+`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the three copy profiles
+`cc_on` (copies on, with guest submission, guest attachments and copy uploads), `cc_guest_only` (copies on, with the guest copy switch
+alone) and `cc_scope_on` (copies on, with scope enforced), and `sso_on`, a
 server state with an identity provider wired, run on its own environment. MCP
-runs the seventeen profiles other than `sso_on`, and `mcp_off`, which only it has. A connection token is
-served only in `connections_on`: the REST rows of the five connection callers are the base's (1,235) and `sso_on`'s
+runs the twenty profiles other than `sso_on` (the base and nineteen settings profiles) and `mcp_off`, which only it
+has: 21 in all. A connection token is
+served only in `connections_on`: the REST rows of the five connection callers are the base's (1,300) and `sso_on`'s
 for the six single sign-on routes that run only there (30), because no REST route accepts the token.
 `audit_mask_requester_names` has two profiles, one for each view the mask leaves
 unmasked. `mfa_enforced_roles` and `passkey_required_roles` have none: they act at
@@ -9950,8 +10612,8 @@ sign-in, which the matrix does not do (its sessions are minted), and
 `TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees` holds that.
 Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
-`backend/internal/server/testdata/parity/rest.golden` (22,677 rows over 253 route
-keys) and `mcp.golden` (4,657 rows over 33 tool keys). **The cross product is committed, with no
+`backend/internal/server/testdata/parity/rest.golden` (28,934 rows over 266 route
+keys) and `mcp.golden` (5,128 rows over 33 tool keys). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
 `GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,
@@ -10065,13 +10727,18 @@ on the existing webhook feature instead of as plugins.
 - **Email** — a reply on a ticket, to the reporter. A guest additionally gets
   the acknowledgement, and a note on each status change, resolution and reopen,
   because each of those replaces the link they hold and the mail is how the
-  replacement reaches them.
+  replacement reaches them. **CCs** (#696) get the requester's mail for the same
+  changes, each by their own row, with a notice appended that the templates
+  cannot remove; which mail depends on the requester and the CC together (see
+  Ticket CC recipients).
 - **Staff email** ([#441](https://github.com/PubliciaLLC/go-help-desk/issues/441),
   parts C and D of #464). Staff are emailed about their own work, not just
   requesters about theirs. Two events: a ticket is **assigned**, and the
   **requester replies** (the public reply of whoever filed the ticket: an
   account holder, a guest, or a staff member replying on a ticket they filed
-  themselves; any other staff reply, or an internal note, is not one). A third,
+  themselves; since #696 also a CC's public reply, signed in or by link, which
+  is the requester's side; any other staff reply, or an internal note, is not
+  one). A third,
   a **reopen** ([#464](https://github.com/PubliciaLLC/go-help-desk/issues/464)),
   is described below. A fourth, **SLA alerts** (a target breached or at risk,
   [#670](https://github.com/PubliciaLLC/go-help-desk/issues/670)), is
@@ -10204,7 +10871,7 @@ on the existing webhook feature instead of as plugins.
   **Guest tickets** carry a per-ticket link instead of a ticket id, so a
   recipient with no account reaches their own thread and nothing else.
 - **Editable email templates** ([#158](https://github.com/PubliciaLLC/go-help-desk/issues/158)).
-  An administrator edits the wording of all 24 emails under **Admin → System → Email → Templates** (`/admin/settings/email/templates`), and a shared **header** and **footer**
+  An administrator edits the wording of all 27 emails under **Admin → System → Email → Templates** (`/admin/settings/email/templates`), and a shared **header** and **footer**
   that wrap every mail. Each can also have an optional HTML part (see *The HTML
   part* below); without one, mail is plain text.
 
@@ -10218,7 +10885,7 @@ on the existing webhook feature instead of as plugins.
 
   | Template | Variables | Must print (outside any `if`) |
   | --- | --- | --- |
-  | the seven requester mails (created, follow-up created, replied, status changed, resolved, reopened, guest link) | `TrackingNumber`, `TicketURL` | `TicketURL` |
+  | the ten requester mails (created, follow-up created, replied, status changed, resolved, reopened, guest link, copied on a ticket, a copy recipient added, and its guest variant) | `TrackingNumber`, `TicketURL` | `TicketURL` |
   | the nine staff mails (assigned, requester replied, reopened, each to the assignee, the group and a follower) | `TrackingNumber`, `TicketURL` | `TicketURL` |
   | the six SLA staff mails (SLA breached and SLA at risk, each to the assignee, the group and a follower) | `TrackingNumber`, `TicketURL`, `SLAStatus` | `TicketURL` |
   | email verification | `VerifyURL` | `VerifyURL` |
@@ -10883,7 +11550,7 @@ production caller, so there is no removal to announce.
 
 | Consumer | Reads | Decides by |
 | --- | --- | --- |
-| Requester email (`EmailDispatcher`, `notify/email.go`) | the requester's `email` row, made by `ChangeSplitter` | `Type` → template: created, reopened, resolved, replied, status_changed, guest_link. Needs a `Recipient` or a guest link. Status, resolve and reopen mail go to guests only. |
+| Requester email (`EmailDispatcher`, `notify/email.go`) | the requester's `email` row, made by `ChangeSplitter` | `Type` → template: created, reopened, resolved, replied, status_changed, guest_link. Needs a `Recipient` or a guest link. Status, resolve and reopen mail go to guests only. A CC's row (`cc:<cc id>`, #696) is made by the same split from the change's `CCMail` flag, filled in at send by `CCMailDispatcher` (the CC re-read, the setting, the account's current address or a per-CC link), and gets the CC notice; `ticket_cc_added` rows (`cc-added:<cc id>`) come from the change's `CCAdded` ids, and one `cc-notice` row to the requester when the change's `CCNotifyRequester` is set: `ticket_cc_added_notice`, or `ticket_cc_added_notice_guest` when the change's `CCRequesterGuest` is set. CC rows are built fresh, never copied from the change, so the guest-link step never acts on them. |
 | Staff email (`ChangeSplitter`, then `StaffMailDispatcher` + `StillEntitled` at send) | the change's `email` row, then the `staff.*` rows | `Kinds` → candidates (assigned, requester replied, reopened, and the reply rule under the SLA alerts switch for `sla.breached` and `sla.at_risk`); none at all for a change flagged `SuppressStaffMail`. Then switches, overrides, actor skip, one mail per person. At send: account still mailable, still holds, still in group, or still follows and can see the ticket. |
 | Guest link (`GuestLinkDispatcher`) | `email` row with the guest-link flag | issues and rotates the token at send time |
 | Verification (`VerificationDispatcher`) | `verification` row | `Type`: `registration.verify` is sent by `pending_id` (the address and token are read from the pending row); `password.reset_requested` carries the typed address as its recipient and no `pending_id`, and is handed to the password-reset send step, which looks the account up and makes the token at send time (#451) |

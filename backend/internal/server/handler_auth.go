@@ -18,6 +18,7 @@ import (
 	"github.com/gorilla/sessions"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
@@ -684,6 +685,10 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+
+	// The upsert has accepted the sign-in. The domain list is checked again at
+	// conversion, whatever the upsert did for a subject it already knew.
+	s.convertCopies(r.Context(), u.ID, email, ticket.ConvertedBySAML)
 
 	// SAML authentication counts as MFA, except for a role that must use a
 	// passkey and was not given a passkey-grade assertion (#616c).

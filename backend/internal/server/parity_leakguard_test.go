@@ -119,7 +119,7 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 
 	route, variant := capability.SplitKey(key)
 	routeClass := parityRouteClass[route]
-	persona := c.Persona
+	persona := c.PersonaFor(key, profile)
 	if p, ok := capability.AnonymousAs[route]; ok {
 		persona = p
 	}
@@ -251,8 +251,14 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 		case parityStatusOf(class) == "400" || parityStatusOf(class) == "404" || parityStatusOf(class) == "409" ||
 			parityStatusOf(class) == "415" || parityStatusOf(class) == "422":
 			// What is wrong with the request, or its object: the body-fault rule, which
-			// reads the Exceptions and the declared answers itself.
-			bad = append(bad, parityBodyFault(c, key, profile, class)...)
+			// reads the Exceptions and the declared answers itself. A 404 the cell lets
+			// through and an Exception excuses (a copy refused by its switch, SF1) is
+			// still the Exception's row, so it is counted as needed when the rule passes it.
+			if bf := parityBodyFault(c, key, profile, class); len(bf) > 0 {
+				bad = append(bad, bf...)
+			} else {
+				excuse(class)
+			}
 		case parityStatusOf(class) >= "400" && parityStatusOf(class) < "500" && !leak401(class) && !parityRouterOwn[class]:
 			// Any other 4xx (a 405, a 413, a 429, a 403 with a code of its own) is the cell
 			// refusing a caller it admits, unless an Exception says it may.
@@ -368,6 +374,13 @@ func parityState(rules []capability.Rule, profile string, p capability.Persona, 
 // guard fails on a row that is flagged and not here, and on a row that is here
 // and no longer flagged, so the list is never longer or shorter than the truth.
 // Keyed "caller | key | profile".
+// The rows of a copy on a Closed ticket were the fixture's (the copy was not on it) and are gone:
+// the fixture copies cc and staff@cc on the Closed tickets.
+// The rows the guard flags that a work package not yet built will answer (R0 §3.1): WP-20 for
+// the signed-in copy's uploads and the lifecycle of its replies and uploads, WP-21 for a copy's
+// link upload. Each is removed by the package that builds it, and the test then fails on the
+// entry, so it cannot outlive the work. The rows that have no owner are not here (see the
+// WP-13 report): they are failures.
 var parityKnownDisagreements = map[string]string{}
 
 // parityDisagreement is the key of a row in the list.
@@ -434,12 +447,31 @@ func (r leakResult) id() string {
 func leakStateOf(c parityCaller, key string) string {
 	route, variant := capability.SplitKey(key)
 	switch {
+	case c.ID == "cc_link" || c.ID == "cc_link_ro":
+		return "the link is a copy's" // a copy's own link, read-only or not
+	case route == "POST /api/v1/me/cc-link":
+		// The link in the body is cc's own. Every other signed-in caller holds a link
+		// that is not converted to it (design §4 route 7).
+		if c.ID == "cc" {
+			return "converted to the caller"
+		}
+		return "not converted to the caller"
 	case strings.HasSuffix(route, "/reopen"):
 		return "the ticket is Closed"
 	case variant == "other_key":
 		return "the key is another's" // parityBuild sends the staff member's key, which no key caller is
 	}
 	return ""
+}
+
+// leakStateFor is the state a row is judged in: the caller's own state where it has
+// one (a copy's link), else the state of the ticket the request names.
+func leakStateFor(c parityCaller, fx *parityFixture, key, path string) string {
+	route, _ := capability.SplitKey(key)
+	if s := leakStateOf(c, key); s != "" && (c.ID == "cc_link" || c.ID == "cc_link_ro" || route == "POST /api/v1/me/cc-link") {
+		return s
+	}
+	return leakStateSent(fx, key, path)
 }
 
 // leakStateSent is the state of the ticket the request names, read from the
@@ -538,13 +570,19 @@ func leakLive(t *testing.T) *parityRecord { return parityRestRecord(t) }
 // parityKnownDisagreements: the test fails on one that is needed after all.
 // Keyed by the Exception's spelling (leakExceptionName).
 var parityUnexercised = map[string]string{
-	"GET /api/v1/tickets#?scope=assigned_to_me | list.queues | cc | 2xx":                                           leakNoCC,
-	"GET /api/v1/categories/{id}/types/{typeId}/items | catalogue.items | cc | 2xx | users_show_items=false":       leakNoCC,
-	"POST /api/v1/auth/signup | auth.sign_up | cc | 403:signup_disabled | self_signup_enabled=false":               leakNoCC,
-	"POST /api/v1/connect/approve | mcp.connect | cc | 403:reauth_required | mcp_connections_enabled=false":        leakNoCC,
+	"GET /api/v1/tickets#?scope=assigned_to_me | list.queues | cc | 2xx":                                           leakCopyIsRequester,
+	"GET /api/v1/categories/{id}/types/{typeId}/items | catalogue.items | cc | 2xx | users_show_items=false":       leakCopyIsRequester,
+	"POST /api/v1/auth/signup | auth.sign_up | cc | 403:signup_disabled | self_signup_enabled=false":               leakCopyIsRequester,
+	"POST /api/v1/connect/approve | mcp.connect | cc | 403:reauth_required | mcp_connections_enabled=false":        leakOnlyAdminStale,
+	"POST /api/v1/tickets#cc_can_reply | ticket.ccs.grant_reply | cc | 400:bad_request | ticket_cc_enabled=true":   leakCopyIsRequester,
 	"POST /api/v1/connect/approve | mcp.connect | requester | 403:reauth_required | mcp_connections_enabled=false": leakOnlyAdminStale,
 	"POST /api/v1/connect/approve | mcp.connect | staff | 403:reauth_required | mcp_connections_enabled=false":     leakOnlyAdminStale,
 }
+
+// leakCopyIsRequester is why an Exception of the CC column is not exercised on a route
+// that is not a ticket's: a copy is read as a requester there (PersonaFor, DESIGN §0,
+// the CC column is the requester's off the ticket), so no caller is the CC column.
+const leakCopyIsRequester = "a copy is a requester off its ticket (PersonaFor): no caller is the CC column on this route"
 
 // leakOnlyAdminStale is why a step-up Exception of a session that is not an
 // administrator's is not exercised: the matrix's one stale session is
@@ -552,11 +590,6 @@ var parityUnexercised = map[string]string{
 // same middleware (RequireRecentAuth) the same way; TestConsent_StaleProofAsks
 // sends one.
 const leakOnlyAdminStale = "the matrix's only stale session is the administrator's (admin_stale)"
-
-// leakNoCC is the reason the two Exceptions of the CC column are not exercised: CC
-// is a column of the table and no caller (DESIGN H5.3: "CC (planned)", #696). They
-// are exercised by the CC build's own rows, which add the caller.
-const leakNoCC = "CC is planned (#696): no caller of the matrix is a CC"
 
 // leakExceptionName spells an Exception so that a message and a list can name it.
 func leakExceptionName(e capability.Exception) string {
@@ -581,7 +614,7 @@ func leakExceptionName(e capability.Exception) string {
 // that are about its persona (and Machine, if they say so), and whose answer it
 // gave. An Exception is exercised when some row does.
 func leakExercises(r leakResult) []int {
-	persona := r.C.Persona
+	persona := r.C.PersonaFor(r.Key, r.Profile)
 	route, _ := capability.SplitKey(r.Key)
 	if p, ok := capability.AnonymousAs[route]; ok {
 		persona = p
@@ -756,6 +789,14 @@ func leakCanaries() []leakCanary {
 				return false
 			}},
 		{"form-hidden field name", func(*parityFixture) string { return canaryFormHidden }, staffOrAdmin},
+		// The copy recipients (DESIGN §5): a copy's address is the requester's and staff's, and
+		// a copy reads only its own (the read-only link sees its own address and no other).
+		// A copy's account is staff's and an administrator's.
+		{"copy address", func(*parityFixture) string { return canaryCCAddress },
+			func(r leakResult) bool {
+				return leakPersonaIs(r, capability.Staff, capability.Admin) || r.C.ID == "req" || r.C.ID == "cc_link_ro"
+			}},
+		{"copy account", func(*parityFixture) string { return canaryCCAccount }, staffOrAdmin},
 		{"archived type", func(*parityFixture) string { return "Retired type" }, archived},
 		{"archived item", func(*parityFixture) string { return "Retired item" }, archived},
 	}
@@ -795,6 +836,13 @@ var leakPins = []leakPin{
 	{"archived type", "admin", "GET /api/v1/categories/{id}/types", "base"},
 	{"archived item", "staff", "GET /api/v1/categories/{id}/types/{typeId}/items", "base"},
 	{"archived item", "admin", "GET /api/v1/categories/{id}/types/{typeId}/items", "base"},
+	// The copy recipients: staff and the requester read a copy's address on the copies of
+	// their ticket, the read-only link reads its own, and staff read the account behind a copy.
+	{"copy address", "req", "GET /api/v1/tickets/{id}/ccs", "cc_on"},
+	{"copy address", "cc_link_ro", "GET /api/v1/guest/ccs", "cc_on"},
+	{"copy account", "staff", "GET /api/v1/tickets/{id}/ccs", "base"},
+	// A staff member copied outside their scope (tier 2) reads the internal note of its ticket.
+	{"internal note", "staff@cc", "GET /api/v1/tickets/{id}/replies", "cc_scope_on"},
 }
 
 // parityKnownLeaks is the canary guard's own list of rows it flags and an owner

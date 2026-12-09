@@ -92,14 +92,26 @@ func requesterMail(ev notification.Event) (notification.Event, bool) {
 	if ev.Recipient == "" && !ev.GuestLink {
 		return notification.Event{}, false
 	}
-	kinds := ev.AllKinds()
+	k, ok := templateKind(ev.AllKinds())
+	if !ok {
+		return notification.Event{}, false
+	}
+	// The copy fields are the copies' rows, not the requester's: they are left
+	// off so the requester's mail is exactly the mail it was before copies (#696).
+	ev.Type, ev.Kinds = k, nil
+	ev.CCMail, ev.CCAdded, ev.CCNotifyRequester, ev.CCRequesterGuest, ev.CCWriter, ev.CCFromCopy = nil, nil, false, false, uuid.Nil, false
+	return ev, true
+}
+
+// templateKind is the kind whose mail a change's recipient gets: the first of
+// kinds that has one.
+func templateKind(kinds []notification.EventType) (notification.EventType, bool) {
 	for _, k := range requesterTemplates {
 		if slices.Contains(kinds, k) {
-			ev.Type, ev.Kinds = k, nil
-			return ev, true
+			return k, true
 		}
 	}
-	return notification.Event{}, false
+	return "", false
 }
 
 func (f *StaffFanout) Dispatch(ctx context.Context, ev notification.Event) error {

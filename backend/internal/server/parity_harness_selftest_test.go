@@ -21,7 +21,7 @@ import (
 
 func TestParityCallers_AreWhoTheTableDeclares(t *testing.T) {
 	cs := parityCallers()
-	require.Len(t, cs, 49, "2 unauthenticated, req, req@other, oauth_user_role, 9 staff, oauth, 25 admin, 4 edge cases, 5 connection tokens (req_oauth/*)")
+	require.Len(t, cs, 53, "2 unauthenticated, req, req@other, oauth_user_role, 9 staff, oauth, 25 admin, 4 edge cases, 5 connection tokens (req_oauth/*), and the 4 copy recipients (cc, cc_link, cc_link_ro, staff@cc)")
 
 	seen := map[string]bool{}
 	for _, c := range cs {
@@ -61,12 +61,16 @@ func TestParityCallers_AreWhoTheTableDeclares(t *testing.T) {
 		"oauth": {capability.Staff, true}, "admin": {capability.Admin, false}, "admin_key:none": {capability.Admin, true},
 		"admin_stale": {capability.Admin, false}, "half": {capability.Requester, false},
 		"demoted_admin_key": {capability.Staff, true},
+		"cc":                {capability.Requester, false}, "cc_link": {capability.Guest, false},
+		"cc_link_ro": {capability.Guest, false}, "staff@cc": {capability.Staff, false},
 	} {
 		require.Equal(t, want.p, byID[id].Persona, id)
 		require.Equal(t, want.machine, byID[id].Machine, id)
 	}
 	require.True(t, byID["staff@out"].Out)
 	require.True(t, byID["req@other"].Out)
+	require.True(t, byID["staff@cc"].Out, "staff@cc is sent the out-of-scope ticket, as a copy of it")
+	require.False(t, byID["cc"].Out, "cc is sent its own ticket, which its row links it to")
 	require.False(t, byID["staff"].Out)
 	require.False(t, byID["req"].Out)
 }
@@ -87,7 +91,7 @@ func parityHarnessEveryCallerIsWhoItSaysItIs(t *testing.T, e *parityEnv) {
 			_ = json.Unmarshal(res.Body, &got)
 
 			switch c.Kind {
-			case "none", "guest", "disabled_key", "demoted_key", "connection", "demoted_connection":
+			case "none", "guest", "cc_link", "disabled_key", "demoted_key", "connection", "demoted_connection":
 				require.Equal(t, http.StatusUnauthorized, res.Status, "%s: %s", c.ID, res.Body)
 				return
 			case "half_session":
@@ -370,5 +374,60 @@ func TestParityHarness_ReadingChecks(t *testing.T) {
 		{"TheOAuthRequesterIsSentToItsOwnTicket", parityHarnessTheOAuthRequesterIsSentToItsOwnTicket},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.fn(t, e) })
+	}
+}
+
+// A copy recipient is read as the persona its row makes it, in the run named
+// (PersonaFor, DESIGN §5). A signed-in copy is a CC on the ticket it is copied on
+// and a requester everywhere else; staff@cc is a CC on the out-of-scope ticket
+// only while scope is enforced and the copy switch is on (cc_scope_on); a link
+// is a guest whatever it is a copy of.
+func TestParityCopyCallers_ReadAsTheCopyTheyAre(t *testing.T) {
+	cases := []struct {
+		caller, key, profile string
+		want                 capability.Persona
+	}{
+		{"cc", "GET /api/v1/tickets/{id}", "cc_on", capability.CC},
+		{"cc", "GET /api/v1/tickets/{id}/replies", "cc_on", capability.CC},
+		{"cc", "GET /api/v1/tickets", "cc_on", capability.Requester},
+		{"cc", "GET /api/v1/tickets/{id}", "base", capability.CC},
+		{"staff@cc", "GET /api/v1/tickets/{id}", "cc_scope_on", capability.CC},
+		{"staff@cc", "GET /api/v1/tickets/{id}/replies", "cc_scope_on", capability.CC},
+		{"staff@cc", "GET /api/v1/tickets/{id}", "base", capability.Staff},
+		{"staff@cc", "GET /api/v1/tickets/{id}", "cc_on", capability.Staff},
+		{"staff@cc", "GET /api/v1/tickets/{id}", "scope_on", capability.Staff},
+		{"cc_link", "GET /api/v1/guest/ticket", "cc_guest_only", capability.Guest},
+		{"cc_link_ro", "GET /api/v1/guest/ccs", "cc_on", capability.Guest},
+	}
+	for _, tc := range cases {
+		c := parityCallerT(t, tc.caller)
+		require.Equal(t, tc.want, c.PersonaFor(tc.key, tc.profile), "%s %s %s", tc.caller, tc.key, tc.profile)
+	}
+}
+
+// Whether a copy is out of reach follows its switches: a signed-in copy and the
+// two links are out of every ticket while the copy switch is off (and a link while
+// its guest switch is), and staff@cc is out only where scope is enforced without
+// the copy switch.
+func TestParityCopyCallers_OutFollowsTheSwitches(t *testing.T) {
+	cases := []struct {
+		caller, profile string
+		want            bool
+	}{
+		{"cc", capability.BaseProfile, true},
+		{"cc", "cc_on", false},
+		{"cc", "scope_on", true},
+		{"cc_link", "cc_on", false},
+		{"cc_link", "guests_on", true},
+		{"cc_link", "cc_guest_only", false},
+		{"cc_link_ro", "cc_guest_only", false},
+		{"cc_link_ro", capability.BaseProfile, true},
+		{"staff@cc", "scope_on", true},
+		{"staff@cc", "cc_scope_on", false},
+		{"staff@cc", capability.BaseProfile, false},
+	}
+	for _, tc := range cases {
+		c := parityCallerT(t, tc.caller)
+		require.Equal(t, tc.want, parityOutOfReach(c, tc.profile), "%s in %s", tc.caller, tc.profile)
 	}
 }

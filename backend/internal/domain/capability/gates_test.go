@@ -299,3 +299,26 @@ func TestCapability_TheAuditMaskIsOpenWhereARequesterIsNamed(t *testing.T) {
 		require.Contains(t, capability.BodyCaps(key), capability.AuditRequesterNames, key)
 	}
 }
+
+// The two copy profiles WP-13 adds beside cc_on (DESIGN §5): the third guest
+// position (copy recipients only, with the guest switches set that way), and a
+// staff member copied outside their scope (the copy switch with scope enforced).
+func TestProfiles_CopyProfilesOpenTheirSwitches(t *testing.T) {
+	cases := []struct {
+		profile, gate string
+		p             capability.Persona
+		want          bool
+	}{
+		{"cc_guest_only", "ticket_cc_enabled", capability.CC, true},
+		{"cc_guest_only", "guest_cc_enabled", capability.Guest, true},
+		{"cc_guest_only", "guest_submission_enabled", capability.Guest, false},
+		{"cc_scope_on", "ticket_cc_enabled", capability.Staff, true},
+		{"cc_scope_on", "ticket_scope_enforced", capability.Staff, true},
+		{"cc_scope_on", "guest_submission_enabled", capability.Guest, false},
+		{capability.BaseProfile, "ticket_cc_enabled", capability.Staff, false},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.want, capability.GateOpen(tc.profile, tc.gate, tc.p), "%s %s %s", tc.profile, tc.gate, tc.p)
+	}
+	require.Len(t, capability.Profiles, 20, "the 18 profiles of WP-11 and the two copy profiles of WP-13")
+}

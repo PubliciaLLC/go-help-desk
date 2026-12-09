@@ -93,6 +93,7 @@ func buildTable() map[Cap][6]Rule {
 		staffAPIKeys    = "staff_can_create_api_keys"
 		selfSignup      = "self_signup_enabled"
 		connectionsOn   = "mcp_connections_enabled"
+		ticketCC        = "ticket_cc_enabled"
 
 		closeWords      = "only admins can close tickets"
 		fieldEditWords  = "only staff can edit custom fields"
@@ -121,13 +122,13 @@ func buildTable() map[Cap][6]Rule {
 
 		// ---- custom fields
 		FieldsForm: row("list_ticket_fields", "the guest form's field list answers 404 while guest submission is off (GET /guest/fields); the signed-in list has no gate",
-			no, set(guestSubmission), y, no, y, y),
+			no, set(guestSubmission), y, y, y, y),
 		FieldsValuesRead: row("get_ticket", "",
 			no, no, own, own, scope, y),
 		FieldsValuesWrite: row("", "field values are edited on the staff ticket screen; no MCP tool is declared for it",
 			no, no, refuse(fieldEditWords), refuse(fieldEditWords), scope, y),
 		FieldsValuesAtCreate: row("create_ticket", "",
-			na, y, y, na, y, y),
+			na, y, y, y, y, y),
 
 		// ---- reading a ticket
 		TicketRead:              row("get_ticket", "a guest reads their own ticket by link only while guest submission is on (GET /guest/ticket answers 404 otherwise, whatever the token)", no, ownSet(guestSubmission), own, own, scope, y),
@@ -137,13 +138,13 @@ func buildTable() map[Cap][6]Rule {
 		TicketLinksWrite:        row("", "linking tickets is a staff screen; no MCP tool is declared for it", no, no, no, no, scope, y),
 
 		// ---- creating
-		TicketCreate:         row("create_ticket", "the guest form files a ticket only while guest submission is on (POST /guest/tickets answers 404 otherwise)", na, set(guestSubmission), y, na, y, y),
-		TicketCreateType:     row("create_ticket", "a guest picks a type only where guests_show_types is on, else the choice is ignored", na, set(guestsTypes), y, na, y, y),
-		TicketCreateItem:     row("create_ticket", "an item is taken from a guest under guests_show_items and from a requester under users_show_items, else ignored or warned", na, set(guestsItems), set(usersItems), na, y, y),
-		TicketCreatePriority: row("create_ticket", "", na, no, no, na, y, y),
-		TicketCreateOnBehalf: row("create_ticket", "", na, refuse(onBehalfWords), refuse(onBehalfWords), na, y, y),
+		TicketCreate:         row("create_ticket", "the guest form files a ticket only while guest submission is on (POST /guest/tickets answers 404 otherwise)", na, set(guestSubmission), y, y, y, y),
+		TicketCreateType:     row("create_ticket", "a guest picks a type only where guests_show_types is on, else the choice is ignored", na, set(guestsTypes), y, y, y, y),
+		TicketCreateItem:     row("create_ticket", "an item is taken from a guest under guests_show_items and from a requester under users_show_items, else ignored or warned", na, set(guestsItems), set(usersItems), set(usersItems), y, y),
+		TicketCreatePriority: row("create_ticket", "", na, no, no, no, y, y),
+		TicketCreateOnBehalf: row("create_ticket", "", na, refuse(onBehalfWords), refuse(onBehalfWords), refuse(onBehalfWords), y, y),
 		TicketCreatePhone: row("", "a phone filing is a human channel on behalf of a caller: a machine credential gets 400 bad_request (an input refusal), so no tool",
-			na, no, no, na, sess, sess),
+			na, no, no, no, sess, sess),
 
 		// ---- replying
 		TicketReplyPublic:   row("add_reply", "a guest replies by link only while guest submission is on (POST /guest/replies answers 404 otherwise)", no, set(guestSubmission), own, y, scope, y),
@@ -162,7 +163,7 @@ func buildTable() map[Cap][6]Rule {
 		TicketResolve: row("update_ticket_status", "", no, no, no, no, scope, y),
 		TicketClose:   row("update_ticket_status", "recorded decision: only administrators close tickets; Service.Close itself is unauthorised because the auto-close scheduler has no actor", no, no, refuse(closeWords), refuse(closeWords), refuse(closeWords), y),
 		TicketReopenClosed: row("update_ticket_status", "closed_reopen_policy decides whether staff may reopen a closed ticket; CanForceReopen enforces it",
-			no, no, refuse("users cannot directly reopen tickets"), no, set(reopenPolicy), set(reopenPolicy)),
+			no, no, refuse("users cannot directly reopen tickets"), refuse("users cannot directly reopen tickets"), set(reopenPolicy), set(reopenPolicy)),
 		TicketPriority:   row("", "priority is changed on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, no, no, no, scope, y),
 		TicketReclassify: row("", "reclassifying is done on the staff ticket screen (ValidatePatch); no MCP tool is declared for it", no, refuse(reclassifyWords), refuse(reclassifyWords), refuse(reclassifyWords), scope, y),
 		TicketTags:       row("", staffOnlyScreen, no, no, no, no, scope, y),
@@ -183,6 +184,20 @@ func buildTable() map[Cap][6]Rule {
 		TicketCannedResponses: row("", staffOnlyScreen, no, no, no, no, y, y),
 		TicketCCsAccountState: row("", "the account state of a CC is shown to a person on the staff screen only (planned, #696)",
 			no, no, no, no, sess, sess),
+		TicketCCsRead: row("", "the copy list: a requester sees every row and a copy sees its own row only, while copy recipients are on; staff see the tier of each row, and the account state only in a session (body cap ticket.ccs.account_state); no MCP tool",
+			no, ownSet(guestSubmission), ownSet(ticketCC), ownSet(ticketCC), scope, y),
+		TicketCCsAdd: row("", "adding copies is a requester's or staff's act, in a session; a copy never adds; a guest adds by its own link, as the requester side, while copy recipients are on",
+			no, ownSet(guestSubmission), sessSet(ticketCC), refuse("copy recipients cannot add others"), sessSet(ticketCC), sessSet(ticketCC)),
+		TicketCCsRemove: row("", "removing a copy is a session action (a guest's own link is the one exception): the requester removes the rows it added, a copy removes itself, staff remove any in reach",
+			no, ownSet(guestSubmission), sessSet(ticketCC), sessSet(ticketCC), sess, sess),
+		TicketCCsGrantReply: row("", "the \"Can reply\" box is staff's: a requester or a copy who sends it is refused with 400, whatever its value",
+			no, na, refuse("can_reply is set by staff only"), refuse("can_reply is set by staff only"), sessSet(ticketCC), sessSet(ticketCC)),
+		TicketCreateCC: row("", "copies at creation are a session act while copy recipients are on; a guest files without them",
+			na, no, sessSet(ticketCC), sessSet(ticketCC), sessSet(ticketCC), sessSet(ticketCC)),
+		ListRelation: row("", "the picker's relation filter is a requester's; staff are refused it; ungated, since while copy recipients are off it answers with the caller's own tickets",
+			no, no, sess, sess, refuse("relation applies to requesters only"), refuse("relation applies to requesters only")),
+		AccountCCLink: row("", "a signed-in person holding an old copy link converts it to the account; a session act while copy recipients are on",
+			no, no, sessSet(ticketCC), sessSet(ticketCC), sessSet(ticketCC), sessSet(ticketCC)),
 
 		// ---- lists
 		ListOwn:             row("list_tickets", "", no, na, y, y, y, y),
@@ -207,7 +222,7 @@ func buildTable() map[Cap][6]Rule {
 		// ---- me and the account
 		MeRead: row("", "GET /me is the identity a client reads for itself, shaped by who it is; not an MCP tool",
 			no, no, y, y, y, y),
-		AccountAPIKeysListRevoke: row("", sessionAction, no, no, sess, no, sess, sess),
+		AccountAPIKeysListRevoke: row("", sessionAction, no, no, sess, sess, sess, sess),
 		AccountAPIKeysScopes:     row("", sessionAction, no, no, no, no, sess, sess),
 		AccountAPIKeysCreate: row("", "creating a key is a session action behind step-up, and for staff behind staff_can_create_api_keys; a requester owns no key (C-03)",
 			no, no, no, no, sessSet(staffAPIKeys), sess),

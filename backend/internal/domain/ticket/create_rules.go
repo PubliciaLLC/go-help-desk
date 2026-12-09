@@ -55,6 +55,11 @@ type CreateRequest struct {
 	// CustomFields is field id to value, judged by the custom field rules after
 	// ShapeCreate.
 	CustomFields map[string]string
+	// CCs are the addresses to copy on the ticket (cc). CCCanReply is staff's
+	// "Can reply" box (cc_can_reply), nil when the request did not send it: a
+	// requester who sends it is refused, whatever the value.
+	CCs        []string
+	CCCanReply *bool
 }
 
 // ShapedCreate is a request after ShapeCreate: what may be applied (Request),
@@ -152,6 +157,14 @@ func ShapeCreate(v viewer.Viewer, req CreateRequest) (ShapedCreate, error) {
 	if err := capability.Require(v, capability.TicketCreate); err != nil {
 		return ShapedCreate{}, err
 	}
+	// Copies at creation are a session act (ticket.create.cc), for REST and MCP
+	// alike: a machine credential is refused them here, before anything else is
+	// read, so an agent cannot mail copies through a key.
+	if len(req.CCs) > 0 || req.CCCanReply != nil {
+		if err := capability.Require(v, capability.TicketCreateCC); err != nil {
+			return ShapedCreate{}, err
+		}
+	}
 	onBehalf := req.ReporterUserID != nil || req.ReporterEmail != nil
 	if onBehalf {
 		if err := capability.Require(v, capability.TicketCreateOnBehalf); err != nil {
@@ -162,6 +175,11 @@ func ShapeCreate(v viewer.Viewer, req CreateRequest) (ShapedCreate, error) {
 	channel, err := ChannelFor(guest, v.Machine, v.Via, req.SourceChannel, onBehalf)
 	if err != nil {
 		return ShapedCreate{}, err
+	}
+	// Only staff choose whether a copy may reply. Anyone else who sends the box,
+	// whatever its value, is refused, rather than given a copy that cannot reply.
+	if req.CCCanReply != nil && !v.IsStaff() {
+		return ShapedCreate{}, refusedInput("cc_can_reply is set by staff only")
 	}
 	if strings.TrimSpace(req.Subject) == "" {
 		return ShapedCreate{}, refusedInput("subject is required")

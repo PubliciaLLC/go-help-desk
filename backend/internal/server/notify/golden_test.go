@@ -24,6 +24,12 @@ import (
 
 var goldenTicketID = uuid.MustParse("11111111-2222-3333-4444-555555555555")
 
+// copyGolden is a copy's mail. Its notice follows the shared footer, which the
+// wrap tests do not model; TestCCMail_EveryCopyMailEndsWithTheNotice pins it.
+func copyGolden(file string) bool { return file == "ticket_cc_added" }
+
+const copyNoticeSkip = "a copy's notice follows the footer: see TestCCMail_EveryCopyMailEndsWithTheNotice"
+
 type goldenCase struct {
 	file string
 	send func(d *EmailDispatcher) error
@@ -57,6 +63,19 @@ func goldenCases() []goldenCase {
 		{"ticket_resolved", goldenEvent(notification.EventTicketResolved, guest)},
 		{"ticket_reopened", goldenEvent(notification.EventTicketReopened, guest)},
 		{"guest_link", goldenEvent(notification.EventGuestLinkResent, guest)},
+		// The copy mails (#696): a copy's "you were copied", the requester's notice
+		// that a copy was added, and the guest requester's variant of it. All carry
+		// the copy fields, so the copy header is in the first and not in the others.
+		{"ticket_cc_added", goldenEvent(notification.EventTicketCCAdded, func(e *notification.Event) {
+			guest(e)
+			e.CCAdded = []uuid.UUID{uuid.Nil}
+		})},
+		{"ticket_cc_added_notice", goldenEvent(notification.EventTicketCCAdded, func(e *notification.Event) {
+			e.CCNotifyRequester, e.CCAdded = true, []uuid.UUID{uuid.Nil}
+		})},
+		{"ticket_cc_added_notice_guest", goldenEvent(notification.EventTicketCCAdded, func(e *notification.Event) {
+			e.CCNotifyRequester, e.CCAdded, e.CCRequesterGuest = true, []uuid.UUID{uuid.Nil}, true
+		})},
 		{"email_verification", func(d *EmailDispatcher) error {
 			return sendVerification(d, "to@example.com", "verify-token", "https://help.example.com")
 		}},
@@ -154,15 +173,16 @@ func TestGolden_EveryMailIsByteIdenticalWithNoOverride(t *testing.T) {
 	}
 }
 
-// The 24 templates are all reached by the cases above.
+// The 27 templates are all reached by the cases above.
 func TestGolden_CoversEveryTemplate(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range goldenCases() {
+		seen[c.file] = true
 		seen[strings.TrimSuffix(strings.TrimSuffix(c.file, "_no_tracking"), "_guest")] = true
 	}
 	files, err := templateFS.ReadDir("templates")
 	require.NoError(t, err)
-	require.Len(t, files, 24)
+	require.Len(t, files, 27)
 	for _, f := range files {
 		name := strings.TrimSuffix(f.Name(), ".tmpl")
 		require.True(t, seen[name], "no golden case for %s", name)

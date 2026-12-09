@@ -13,6 +13,7 @@ import {
   toUrlSearch,
   VIEW_FILTERS,
   type TicketSearch,
+  type Viewer,
 } from './ticketSearch'
 
 const ID_A = '11111111-1111-4111-8111-111111111111'
@@ -545,5 +546,34 @@ describe('nextSort: clicking a header', () => {
 
   it('but a text search is ranked, not by date, so Created starts newest first', () => {
     expect(nextSort({ q: 'x' }, 'created')).toEqual({ sort: 'created', order: 'desc' })
+  })
+})
+
+// WP-23: the copy picker on a requester's list. `relation` is absent for "mine",
+// and the server answers 400 to staff who send it, so staff never get it.
+describe('relation (the copy picker, WP-23)', () => {
+  const REQUESTER: Viewer = { staff: false, admin: false, canUseAvailable: false, slaOn: false }
+  const STAFF: Viewer = { staff: true, admin: false, canUseAvailable: true, slaOn: true }
+
+  it('absent and mine are the same, so only cc and all are stored', () => {
+    expect(parseTicketSearch({})).toEqual({})
+    expect(parseTicketSearch({ relation: 'mine' })).toEqual({})
+    expect(parseTicketSearch({ relation: 'cc' })).toEqual({ relation: 'cc' })
+    expect(parseTicketSearch({ relation: 'all' })).toEqual({ relation: 'all' })
+  })
+
+  it('drops a relation it does not know', () => {
+    expect(parseTicketSearch({ relation: 'everyone' })).toEqual({})
+    expect(parseTicketSearch({ relation: ['cc', 'all'] })).toEqual({})
+  })
+
+  it('a requester sends cc and all, and sends nothing for mine', () => {
+    expect(toApiParams(parseTicketSearch({ relation: 'cc' }), REQUESTER).relation).toBe('cc')
+    expect(toApiParams(parseTicketSearch({ relation: 'all' }), REQUESTER).relation).toBe('all')
+    expect(toApiParams(parseTicketSearch({ relation: 'mine' }), REQUESTER).relation).toBeUndefined()
+  })
+
+  it('staff never send relation, so the server does not answer 400', () => {
+    expect(toApiParams(parseTicketSearch({ relation: 'cc' }), STAFF).relation).toBeUndefined()
   })
 })

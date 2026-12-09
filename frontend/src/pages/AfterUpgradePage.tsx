@@ -13,6 +13,8 @@ import { GuestSizeSlider } from '@/components/admin/GuestSizeSlider'
 import { shownAttachmentMaxMB } from '@/lib/attachmentLimit'
 import { BoundedNumberInput } from '@/components/admin/BoundedNumberInput'
 import { UPDATE_CHECK_DETAIL, UPDATE_CHECK_LABEL } from '@/lib/updateCheck'
+import { GuestPositionGroup } from '@/pages/admin/settings/GuestPositionGroup'
+import { guestLinksAllowed, guestPositionOf } from '@/pages/admin/settings/guestPosition'
 
 // The one-time "after upgrading to 1.3.0" wizard, shown to the first
 // administrator who signs in on an install that was upgraded (see
@@ -42,8 +44,8 @@ interface StepProps {
 interface Step {
   title: string
   keys: string[]
-  /** The step is part of the wizard only when this says so for the stored settings. */
-  when?: (settings: Settings) => boolean
+  /** The step is part of the wizard only when this says so, for the stored settings plus the draft. */
+  when?: (get: (key: string) => unknown) => boolean
   Body: (p: StepProps) => React.ReactElement
 }
 
@@ -240,7 +242,48 @@ function PasswordsStep({ settings, get, set, extra }: StepProps) {
   )
 }
 
-// ── Step 6: guest file uploads (#536) ────────────────────────────────────────
+// ── Step 6: copy recipients and guests (design 3.2) ──────────────────────────
+const COPY_KEYS = ['ticket_cc_enabled', 'guest_submission_enabled', 'guest_cc_enabled']
+
+// Off after an upgrade, like the connections switch: nothing here turns it on
+// unless the box is ticked and Next is pressed. Copy recipients are mailed, so
+// the server refuses either switch while email is not set up, and says so.
+function CopyRecipientsStep({ settings, get, set }: StepProps) {
+  const on = get('ticket_cc_enabled') === true
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-fg-soft">
+        New in 1.3.0: a ticket can copy other people. Copied people are emailed each reply, and a copied person without
+        an account can read and reply from a link in their email. Off by default after an upgrade.
+      </p>
+      <p className="text-sm text-fg-soft">
+        Currently: copy recipients are {settings.ticket_cc_enabled === true ? 'on' : 'off'}.
+      </p>
+      <div className="flex items-start gap-2">
+        <input
+          id="wiz-copy-recipients"
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
+          checked={on}
+          onChange={(e) => set('ticket_cc_enabled', e.target.checked)}
+        />
+        <label htmlFor="wiz-copy-recipients" className="text-sm font-medium text-fg">
+          Allow copy recipients on tickets
+        </label>
+      </div>
+      <GuestPositionGroup
+        value={guestPositionOf(get)}
+        onChange={(writes) => Object.entries(writes).forEach(([k, v]) => set(k, v))}
+      />
+      <p className="text-sm text-fg-soft">
+        Uploads from copied people are a separate switch, off by default. It is not on this page: turn on Allow file
+        uploads from copy recipients under System, General, Tickets, once copy recipients are on.
+      </p>
+    </div>
+  )
+}
+
+// ── Step 7: guest file uploads (#536) ────────────────────────────────────────
 const GUEST_UPLOAD_KEYS = [
   'guest_attachments_enabled',
   'guest_attachment_max_mb',
@@ -248,9 +291,10 @@ const GUEST_UPLOAD_KEYS = [
   'guest_attachment_uploads_per_hour',
 ]
 
-// Guest uploads do nothing while guest submission is off, so the step is only
-// part of the wizard when it is on.
-const guestSubmissionOn = (settings: Settings) => settings.guest_submission_enabled === true
+// Uploads go through a guest link, so the step is only part of the wizard while
+// guest links of some kind are allowed: guest submission, or copy recipients only.
+// Read through the draft, so choosing that on the copy step brings it in.
+const guestLinksOn = (get: (key: string) => unknown) => guestLinksAllowed(get)
 
 function GuestUploadsStep({ settings, get, set }: StepProps) {
   const on = get('guest_attachments_enabled') === true
@@ -259,6 +303,12 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
   // The per-file limit (#673) is the slider's top. Nothing about it changed on
   // upgrade, so the wizard shows the stored figure and offers no control.
   const limitMB = shownAttachmentMaxMB(settings.attachment_max_mb)
+  // The guest's switch is effective only in guest submission (S8). The three
+  // limits are shared with copied people's uploads, so they follow either switch.
+  const submission = get('guest_submission_enabled') === true
+  const guestOn = submission && on
+  const copyOn = get('ticket_cc_enabled') === true && get('ticket_cc_attachments_enabled') === true
+  const limitsOn = guestOn || copyOn
   return (
     <div className="space-y-3">
       <p className="text-sm text-fg-soft">
@@ -275,12 +325,19 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
           type="checkbox"
           className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
           checked={on}
+          disabled={!submission}
           onChange={(e) => set('guest_attachments_enabled', e.target.checked)}
         />
         <label htmlFor="wiz-guest-uploads" className="text-sm font-medium text-fg">
           Guests may attach files
         </label>
       </div>
+      {!submission && (
+        <p className="text-sm text-fg-faint">
+          Available with guest submission only. Uploads from copied people are switched on separately, under System,
+          General, Tickets.
+        </p>
+      )}
       <p className="text-sm text-fg-faint">
         The largest file a guest may attach. It can never exceed the per-file limit for every upload, {limitMB} MB, set
         under System → File Attachments.
@@ -289,7 +346,7 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
         value={num('guest_attachment_max_mb', undefined)}
         onChange={(v) => set('guest_attachment_max_mb', v)}
         instanceMaxMB={limitMB}
-        disabled={!on}
+        disabled={!limitsOn}
       />
       <div className="flex flex-wrap gap-x-8 gap-y-4">
         <BoundedNumberInput
@@ -299,7 +356,7 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
           max={50}
           value={num('guest_attachment_max_per_ticket', 5) as number}
           onChange={(v) => set('guest_attachment_max_per_ticket', v)}
-          disabled={!on}
+          disabled={!limitsOn}
         />
         <BoundedNumberInput
           label="Uploads per guest link per hour"
@@ -308,7 +365,7 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
           max={30}
           value={num('guest_attachment_uploads_per_hour', 3) as number}
           onChange={(v) => set('guest_attachment_uploads_per_hour', v)}
-          disabled={!on}
+          disabled={!limitsOn}
         />
       </div>
     </div>
@@ -322,7 +379,8 @@ const STEPS: Step[] = [
   { title: 'Staff API keys', keys: ['staff_can_create_api_keys', 'api_key_max_lifetime_years'], Body: ApiKeysStep },
   { title: 'AI assistant connections', keys: ['mcp_connections_enabled'], Body: ConnectionsStep },
   { title: 'Reset window for old passwords', keys: ['password_rehash_grace_days'], Body: PasswordsStep },
-  { title: 'Guest file uploads', keys: GUEST_UPLOAD_KEYS, when: guestSubmissionOn, Body: GuestUploadsStep },
+  { title: 'Copy recipients', keys: COPY_KEYS, Body: CopyRecipientsStep },
+  { title: 'Guest file uploads', keys: GUEST_UPLOAD_KEYS, when: guestLinksOn, Body: GuestUploadsStep },
 ]
 
 export function AfterUpgradePage() {
@@ -351,14 +409,14 @@ export function AfterUpgradePage() {
     return <div className="p-6 text-sm text-fg-faint">Loading…</div>
   }
 
-  const steps = STEPS.filter((s) => !s.when || s.when(settings))
+  const get = (key: string) => (key in draft ? draft[key] : settings[key])
+  const steps = STEPS.filter((s) => !s.when || s.when(get))
   const step = steps[index]
   const last = index === steps.length - 1
   // The one step that can drop out, and the reason, said on the final step so
   // an administrator is not left wondering where guest uploads went.
   const guestStepHidden = steps.length < STEPS.length
 
-  const get = (key: string) => (key in draft ? draft[key] : settings[key])
   const set = (key: string, value: unknown) => setDraft((d) => ({ ...d, [key]: value }))
   const unset = (...keys: string[]) =>
     setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !keys.includes(k))))
@@ -416,8 +474,8 @@ export function AfterUpgradePage() {
           />
           {last && guestStepHidden && (
             <p className="text-sm text-fg-faint">
-              Guest file uploads stay off. They need guest submission, which is off; turn it on under System, Guest Access,
-              and the upload switch and limits appear there.
+              Guest file uploads stay off. They need guest submission, and it is off; turn it on under System, Guest Access,
+              and the upload switch appears there.
             </p>
           )}
           {error && <p role="alert" className="break-words text-sm text-danger-fg">{error}</p>}

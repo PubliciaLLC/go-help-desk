@@ -53,6 +53,11 @@ export const VIEW_NAME: Record<View, string> = {
   search: 'Search',
 }
 
+// Which copies a requester's list shows (WP-23): tickets they asked for (mine),
+// tickets they are copied on (cc), or both (all). Absent is mine.
+export const RELATIONS = ['all', 'mine', 'cc'] as const
+export type Relation = (typeof RELATIONS)[number]
+
 export const HELD_BY_LABEL: Record<HeldBy | 'all', string> = {
   all: 'All',
   nobody: 'Group queue',
@@ -68,6 +73,8 @@ export interface TicketSearch {
   replies?: false
   scope?: Queue
   view?: View
+  // Stored only when it is not mine (absent is mine). Requesters only.
+  relation?: Relation
   // Kept only with view=groups.
   held_by?: HeldBy
   status?: string[]
@@ -202,6 +209,12 @@ function day(v: unknown): string | undefined {
   return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d ? s : undefined
 }
 
+// Absent is mine, so mine is not stored: the address names only a copy list.
+function relationOf(v: unknown): Relation | undefined {
+  const r = oneOf(v, RELATIONS)
+  return r === undefined || r === 'mine' ? undefined : r
+}
+
 function isOff(v: unknown) {
   return v === false || v === 'false' || v === '0' || v === 'off'
 }
@@ -222,6 +235,7 @@ export function parseTicketSearch(raw: Record<string, unknown>): TicketSearch {
     replies: isOff(raw.replies) ? false : undefined,
     scope: oneOf(raw.scope, ['mine', 'unassigned', 'all'] as const),
     view,
+    relation: relationOf(raw.relation),
     held_by: view === 'groups' ? oneOf(raw.held_by, HELD_BY) : undefined,
     status: ids(raw.status),
     priority: listOf(raw.priority, PRIORITIES),
@@ -403,6 +417,8 @@ export interface TicketListParams {
   source_channel?: SourceChannel[]
   sla?: SLAFilter
   awaiting_reply?: true
+  // Requesters only (WP-23): the server answers 400 to staff who send it.
+  relation?: 'all' | 'cc'
   sort?: SortKey
   order?: SortOrder
   limit: number
@@ -502,6 +518,7 @@ export function toApiParams(s: TicketSearch, viewer: Viewer): TicketListParams {
   // A requester has no views: their request is what it was before #676.
   if (view === undefined) {
     p.scope = 'mine'
+    if (s.relation && s.relation !== 'mine') p.relation = s.relation
   } else {
     p.scope = SCOPE_OF_VIEW[view]
     if (view === 'groups') set('held_by', s.held_by)

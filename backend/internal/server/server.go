@@ -311,6 +311,16 @@ type Server struct {
 	// straight away, and turns a sustained lockout into an inconvenience.
 	guestResendLimiter *ratelimit.Limiter
 
+	// ccMailLimiter and ccReplyLimiter bound what one copy recipient's row can
+	// cause (S1), per copy row, keyed by the row's id: the mail a copy row is
+	// sent for a change a copy made (charged at send in PrepareCCMail), and the
+	// replies its link makes (charged at the guest reply door). ccStaffMailLimiter
+	// is the mail budget for every other change (R2). Their figures are the
+	// constants in cc_mail.go.
+	ccMailLimiter      *ratelimit.Limiter
+	ccStaffMailLimiter *ratelimit.Limiter
+	ccReplyLimiter     *ratelimit.Limiter
+
 	// onBehalfMailLimiter caps how many times one member of staff can use
 	// reporter_email in an hour (#290, #444): each one may mail a stranger the
 	// "we have received your ticket" message with a link, and each answers
@@ -378,6 +388,15 @@ type Server struct {
 	// actorLimiter is the per-account write budget (ACTOR_RATE_LIMIT_PER_MINUTE,
 	// 0 off), spent by authmw.ActorLimit in buildRouter and ProtectMCP.
 	actorLimiter *ratelimit.Limiter
+
+	// The copy budgets (WP-11), read by the ticket service through ccDeps: a
+	// requester's adds an hour, a staff member's adds an hour, and each
+	// address's new requester-side copies a day. Keyed per account (a guest's
+	// per ticket), so none is ever a count of one address across accounts.
+	ccAddLimiter    *ratelimit.Limiter
+	ccStaffLimiter  *ratelimit.Limiter
+	ccTargetLimiter *ratelimit.Limiter
+	ccGuestLimiter  *ratelimit.Limiter
 
 	// origin refuses requests from another origin on /api/ and /mcp, and
 	// remembers who it refused. A value of this server, not package state.
@@ -650,6 +669,11 @@ func New(
 	// because the server already holds both halves and every ticket route — REST
 	// and MCP, which shares this service — reaches the service through it.
 	tickets.SetClosedReopenPolicy(adminSvc.ClosedReopenPolicy)
+	// A copy recipient sees the catalogue a requester sees, whatever the account's
+	// role (P1): the levels for a copy are the requester's, read here.
+	tickets.SetCopyLevels(func(ctx context.Context, who catalogue.Who) catalogue.Levels {
+		return catalogue.VisibleLevels(ctx, adminSvc, who)
+	})
 	// Same reasoning: REST and MCP both ask the ticket service who a reply is
 	// mailed to (#442), and it needs the user lookup the server already holds.
 	// A follow-up carries its original's custom field values (#625 item 8). Run by
@@ -691,6 +715,9 @@ func New(
 	s.loginThrottleDelay = cfg.AuthThrottleDelay
 	s.loginLimiter = ratelimit.New(s.rateStore, "auth", cfg.AuthRateLimitPerMinute, time.Minute)
 	s.guestResendLimiter = ratelimit.New(s.rateStore, "guest-resend", 1, 5*time.Minute)
+	s.ccMailLimiter = ratelimit.New(s.rateStore, "cc-mail", ccMailPerHour, time.Hour)
+	s.ccStaffMailLimiter = ratelimit.New(s.rateStore, "cc-mail-staff", ccStaffMailPerHour, time.Hour)
+	s.ccReplyLimiter = ratelimit.New(s.rateStore, "cc-reply", ccReplyPerHour, time.Hour)
 	// Keyed by ticket, with the figure read from the setting on each use
 	// (TakeWithLimit): the constructor's limit is not consulted.
 	s.guestUploadLimiter = ratelimit.New(s.rateStore, "guest-upload", 1, time.Hour)
@@ -706,6 +733,15 @@ func New(
 	// One budget per account: key "user:<id>", so the store key is
 	// "actor:user:<id>". A limit of 0 allows everything without a store call.
 	s.actorLimiter = ratelimit.New(s.rateStore, "actor", cfg.ActorRateLimitPerMinute, time.Minute)
+	// The figures are read from the settings on each use (TakeWithLimit), so
+	// the constructor's limit is only the nominal one Refund needs.
+	s.ccAddLimiter = ratelimit.New(s.rateStore, "cc-add", 1, time.Hour)
+	s.ccStaffLimiter = ratelimit.New(s.rateStore, "cc-add-staff", 1, time.Hour)
+	s.ccTargetLimiter = ratelimit.New(s.rateStore, "cc-target", 1, 24*time.Hour)
+	s.ccGuestLimiter = ratelimit.New(s.rateStore, "cc-add-guest", 1, 24*time.Hour)
+	if s.tickets != nil {
+		s.tickets.SetCCDeps(s.ccDeps())
+	}
 	s.origin = newOriginGuard(cfg.BaseURL)
 	s.buildOAuthLimiters()
 	s.router = s.buildRouter()
@@ -1141,12 +1177,22 @@ func (s *Server) handleGetSiteConfig(w http.ResponseWriter, r *http.Request) {
 		"version":                   version.Version,
 		"guest_submission_enabled":  s.adminSvc.GuestSubmissionEnabled(r.Context()),
 		"guest_attachments_enabled": s.adminSvc.GuestAttachmentsEnabled(r.Context()),
+		// Copy recipients (1.3.0). Public, as guest_submission_enabled is: a
+		// page shows the copy field, and its limit, only when these are on.
+		"guest_cc_enabled":         s.adminSvc.GuestCCEnabled(r.Context()),
+		"ticket_cc_enabled":        s.adminSvc.TicketCCEnabled(r.Context()),
+		"ticket_cc_max_per_ticket": s.adminSvc.TicketCCMaxPerTicket(r.Context()),
+		// The link page offers its upload control only when this is on (S8).
+		"ticket_cc_attachments_enabled": s.adminSvc.TicketCCAttachmentsEnabled(r.Context()),
 		// The effective value (#711), so the guest form knows whether to offer
 		// a Type and an Item. What opening /submit shows anyone anyway.
 		"guests_show_types": guestLevels.Types,
 		"guests_show_items": guestLevels.Items,
 	}
-	if cfg["guest_attachments_enabled"] == true {
+	// A copy's link uploads on its own switch (S8), so the limits are offered
+	// while either switch is on: a copy-only instance needs the size to show
+	// its control.
+	if cfg["guest_attachments_enabled"] == true || cfg["ticket_cc_attachments_enabled"] == true {
 		cfg["guest_attachment_max_bytes"] = s.guestAttachmentMaxBytes(r.Context())
 		cfg["guest_attachment_max_per_ticket"] = s.adminSvc.GuestAttachmentMaxPerTicket(r.Context())
 		cfg["guest_attachment_uploads_per_hour"] = s.adminSvc.GuestAttachmentUploadsPerHour(r.Context())

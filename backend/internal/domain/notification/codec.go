@@ -33,6 +33,15 @@ type outboxRecord struct {
 	FollowUp       bool           `json:"follow_up,omitempty"`
 	SLA            *SLAAlert      `json:"sla,omitempty"`
 
+	// Copy recipients (#696). Rows queued before them have none.
+	CCMail            []uuid.UUID `json:"cc_mail,omitempty"`
+	CCAdded           []uuid.UUID `json:"cc_added,omitempty"`
+	CCNotifyRequester bool        `json:"cc_notify_requester,omitempty"`
+	CCRequesterGuest  bool        `json:"cc_requester_guest,omitempty"`
+	CCWriter          uuid.UUID   `json:"cc_writer,omitzero"`
+	CCStaff           []uuid.UUID `json:"cc_staff,omitempty"`
+	CCFromCopy        bool        `json:"cc_from_copy,omitempty"`
+
 	// One change, one event (#506). Rows queued before it have none of the
 	// three; DecodeEvent reads them as a one-kind change.
 	Kinds   []EventType  `json:"kinds,omitempty"`
@@ -70,6 +79,7 @@ func EncodeEvent(ev Event) ([]byte, error) {
 		Type: ev.Type, TicketID: ev.TicketID, ActorID: ev.ActorID, Payload: ev.Payload,
 		OccurredAt: ev.OccurredAt, TrackingNumber: ev.TrackingNumber, Recipient: ev.Recipient,
 		Subject: ev.Subject, StatusName: ev.StatusName, GuestLink: ev.GuestLink, FollowUp: ev.FollowUp, SLA: ev.SLA,
+		CCMail: ev.CCMail, CCAdded: ev.CCAdded, CCNotifyRequester: ev.CCNotifyRequester, CCRequesterGuest: ev.CCRequesterGuest, CCWriter: ev.CCWriter, CCStaff: ev.CCStaff, CCFromCopy: ev.CCFromCopy,
 		Kinds: ev.Kinds, Changes: ev.Changes, Ticket: ev.Ticket,
 		TargetWebhook: ev.TargetWebhook,
 		TargetURLHash: ev.TargetURLHash,
@@ -89,6 +99,7 @@ func DecodeEvent(b []byte) (Event, error) {
 		Type: r.Type, TicketID: r.TicketID, ActorID: r.ActorID, Payload: r.Payload,
 		OccurredAt: r.OccurredAt, TrackingNumber: r.TrackingNumber, Recipient: r.Recipient,
 		Subject: r.Subject, StatusName: r.StatusName, GuestLink: r.GuestLink, FollowUp: r.FollowUp, SLA: r.SLA,
+		CCMail: r.CCMail, CCAdded: r.CCAdded, CCNotifyRequester: r.CCNotifyRequester, CCRequesterGuest: r.CCRequesterGuest, CCWriter: r.CCWriter, CCStaff: r.CCStaff, CCFromCopy: r.CCFromCopy,
 		Kinds: r.Kinds, Changes: r.Changes, Ticket: r.Ticket,
 		TargetWebhook: r.TargetWebhook,
 		TargetURLHash: r.TargetURLHash,

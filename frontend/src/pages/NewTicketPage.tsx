@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import {
+  ccFieldIndex,
   createTicket,
   listPublicCategories,
   listPublicItems,
@@ -10,12 +11,15 @@ import {
   uploadAttachment,
 } from '@/api/tickets'
 import { extractError } from '@/api/client'
+import { getSiteConfig } from '@/api/admin'
 import { getMe } from '@/api/auth'
 import { useAuthStore } from '@/store/auth'
+import { mayAddCopies } from '@/lib/copyPosition'
 import { Layout } from '@/components/Layout'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
 import { RequesterPicker } from '@/components/ticket/RequesterPicker'
 import { CtiDescription } from '@/components/ticket/CtiDescription'
+import { CCChips } from '@/components/ticket/CCChips'
 import { ME, reporterFields, type Requester } from '@/components/ticket/requester'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -126,6 +130,10 @@ export function NewTicketPage() {
   // to Me.
   const [channel, setChannel] = useState<'web' | 'phone'>('web')
   const [error, setError] = useState('')
+  // Copy recipients (WP-23). A refused create names the chip at fault, which is
+  // marked instead of the page-level error.
+  const [ccs, setCcs] = useState<string[]>([])
+  const [ccError, setCcError] = useState<{ index: number; message: string }>()
   const [submitting, setSubmitting] = useState(false)
   const [createdTicketId, setCreatedTicketId] = useState<string | null>(null)
 
@@ -167,6 +175,13 @@ export function NewTicketPage() {
     }),
     enabled: !!categoryId,
   })
+  // The copy field is offered only while copy recipients are on (/site).
+  const { data: site } = useQuery({
+    queryKey: ['site-config'],
+    queryFn: getSiteConfig,
+    retry: false,
+  })
+
   // The resolver keeps inactive fields (the ticket page needs them), but the
   // server refuses every write to one, so the form must not offer it. This also
   // keeps a required inactive field from blocking submit.
@@ -181,6 +196,7 @@ export function NewTicketPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError('')
+    setCcError(undefined)
     if (!subject.trim()) { setError('Subject is required'); return }
     if (!categoryId) { setError('Category is required'); return }
     if (isOverLimit(description)) { setError('The description is too long. Shorten it to send.'); return }
@@ -219,6 +235,7 @@ export function NewTicketPage() {
         item_id: canChooseItem ? (itemId || undefined) : undefined,
         priority: isStaffOrAdmin ? priority : undefined,
         custom_fields: Object.keys(customFieldValues).length > 0 ? customFieldValues : undefined,
+        cc: mayAddCopies(site, isStaffOrAdmin) && ccs.length > 0 ? ccs : undefined,
       })
 
       if (files.length === 0) {
@@ -253,7 +270,9 @@ export function NewTicketPage() {
       // If some uploads failed, stay on page so the user sees errors.
       // They can still navigate via the "View ticket" link shown below.
     } catch (err) {
-      setError(extractError(err))
+      const index = ccFieldIndex(err)
+      if (index !== undefined) setCcError({ index, message: extractError(err) })
+      else setError(extractError(err))
     } finally {
       setSubmitting(false)
     }
@@ -430,6 +449,17 @@ export function NewTicketPage() {
                     </div>
                   ))}
                 </div>
+              )}
+
+              {mayAddCopies(site, isStaffOrAdmin) && (
+                <CCChips
+                  value={ccs}
+                  onChange={setCcs}
+                  max={site?.ticket_cc_max_per_ticket}
+                  errorIndex={ccError?.index}
+                  errorMessage={ccError?.message}
+                  disabled={isUploading}
+                />
               )}
 
               <div className="space-y-1">

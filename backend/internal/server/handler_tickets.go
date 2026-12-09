@@ -214,6 +214,8 @@ func writeFilterError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusForbidden, "forbidden", fe.Msg)
 	case ticket.FilterMissingScope:
 		Error(w, http.StatusForbidden, "insufficient_scope", fe.Msg)
+	case ticket.FilterSessionRequired:
+		Error(w, http.StatusForbidden, "session_required", fe.Msg)
 	default:
 		Error(w, http.StatusBadRequest, "bad_request", fe.Msg)
 	}
@@ -251,6 +253,10 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		GuestPhone string `json:"guest_phone"`
 		// Custom fields: map of fieldDefId → value
 		CustomFields map[string]string `json:"custom_fields"`
+		// Copy recipients (WP-11): the addresses to copy, and staff's "Can
+		// reply" box for them. The box is refused to anyone but staff.
+		CC         []string `json:"cc"`
+		CCCanReply *bool    `json:"cc_can_reply"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -258,6 +264,12 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 	descFormat, err := restTextFormat(body.Format)
 	if err != nil {
 		handleError(w, err)
+		return
+	}
+	// Copies at creation are refused before anything else is read, as every
+	// refusal of the create door is, while copy recipients are off (WP-11).
+	if len(body.CC) > 0 && (!s.adminSvc.TicketCCEnabled(r.Context()) || s.requesterCopiesOff(r.Context(), authmw.GetViewer(r))) {
+		refuseCCsOff(w)
 		return
 	}
 
@@ -275,6 +287,8 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		GuestName:         body.GuestName,
 		GuestPhone:        body.GuestPhone,
 		CustomFields:      body.CustomFields,
+		CCs:               body.CC,
+		CCCanReply:        body.CCCanReply,
 	})
 	if err != nil {
 		writeDoorError(w, err)

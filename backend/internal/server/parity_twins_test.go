@@ -440,13 +440,13 @@ const twinOrderWhy = "compare: a requester sent another requester's ticket (req@
 // twinRefusalOrder is whether a pair of answers is the declared difference of refusal
 // order: a requester out of reach of the ticket, REST's 404 and the tool's forbidden, on
 // a tool whose cell refuses the requester.
-func twinRefusalOrder(c parityCaller, k mcpKey, restClass, toolClass string) bool {
+func twinRefusalOrder(c parityCaller, profile string, k mcpKey, restClass, toolClass string) bool {
 	switch k.Tool {
 	case "assign_ticket", "update_ticket_status", "add_reply":
 	default:
 		return false
 	}
-	return c.Out && c.Persona == capability.Requester && restClass == "404:not_found" && toolClass == "refused:forbidden"
+	return parityOutOfReach(c, profile) && c.Persona == capability.Requester && restClass == "404:not_found" && toolClass == "refused:forbidden"
 }
 
 // twinDecisionAllows are the calls whose decision is declared to differ: the tool
@@ -466,7 +466,7 @@ func twinIsWrite(k mcpKey) bool { return !k.Reads }
 // signed in and whole.
 func twinCaller(c parityCaller) bool {
 	switch c.Kind {
-	case "none", "guest", "disabled_key", "demoted_key", "half_session":
+	case "none", "guest", "cc_link", "disabled_key", "demoted_key", "half_session":
 		return false
 	case "connection", "demoted_connection":
 		// REST answers a connection token 401, so there is no REST answer to hold the
@@ -526,7 +526,7 @@ func (tw *twinRun) compare(c parityCaller, k mcpKey, profile string) twinResult 
 		return res
 	}
 	if !mcpIn(want, tool.Class) {
-		if twinRefusalOrder(c, k, rest.Class, tool.Class) {
+		if twinRefusalOrder(c, profile, k, rest.Class, tool.Class) {
 			res.Order = true
 			return res
 		}

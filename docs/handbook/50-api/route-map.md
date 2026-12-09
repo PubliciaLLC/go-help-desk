@@ -33,9 +33,9 @@ note maps the spec to the code and states what a rebuilder needs. DESIGN.md wins
 
 ## Scope
 
-In: the root mux and its four handlers; every route of the `/api` router (211), each with its
+In: the root mux and its four handlers; every route of the `/api` router (218), each with its
 operationId, class, roles, API key scopes, OAuth client scopes, step-up mark and door
-capability; the 48 variant keys of the capability table; the OAuth router's paths; the MCP
+capability; the 53 variant keys of the capability table; the OAuth router's paths; the MCP
 paths; how the three tables (router, `routePolicy`, `capability.RouteCaps`) and the OpenAPI file
 are held to each other.
 
@@ -68,15 +68,15 @@ Not applicable: routing reads and writes no table.
 ## Rules
 
 1. The process serves one `http.ServeMux` with seven patterns for four handlers: `/mcp` and `/mcp/` go to the MCP handler wrapped by `ProtectMCP`; `/api/` and `/health` go to the `/api` router; `/.well-known/` and `/oauth/` go to the OAuth router; every other path goes to the single-page app. `/mcp` is registered as well as `/mcp/` so the mux does not answer a bare `/mcp` with a redirect before authentication. (src: backend/internal/server/rootmux.go#NewRootMux) (test: backend/internal/server/oauth_server_test.go#TestRootMux_Paths)
-2. The `/api` router serves 211 method and path pairs. 210 are under `/api/v1`; the other is `GET /health`. (src: backend/internal/server/server.go#Server.buildRouter) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed)
+2. The `/api` router serves 218 method and path pairs. 217 are under `/api/v1`; the other is `GET /health`. (src: backend/internal/server/server.go#Server.buildRouter) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed)
 3. `routePolicy` has exactly one row per served route and no row for a route that is not served; each row's class, API key scopes, OAuth client scopes and `always` step-up must equal what the router measures, so a route added, opened or closed without a row fails the build. (src: backend/internal/server/route_policy_test.go#routePolicy) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) (spec: DESIGN.md, section "Routes: one table of who may call what")
 4. A `machine` route must name at least one API key scope, except `GET /api/v1/me`, which admits any credential with no scope. (src: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed)
 5. Every scope named in `routePolicy` is a scope `auth.All` offers. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_NamesRealScopes)
 6. 21 routes ask for a fresh proof always and 3 ask for some bodies (`PATCH /api/v1/admin/settings`, `PATCH /api/v1/admin/users/{id}`, `PATCH /api/v1/admin/webhooks/{id}`); the test pins both numbers because the router cannot measure a conditional step-up. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts)
-7. The 211 routes split by class into 28 `public`, 4 `guest`, 74 `session` and 105 `machine`. Of the `machine` routes, 36 also admit an OAuth client (their OpenAPI roles include staff); the other 69 are administrator-only, which an OAuth client's service user never is, so the router refuses an OAuth client there. (src: backend/internal/server/route_policy_test.go#routePolicy) (src: backend/internal/middleware/auth.go#RequireRole)
+7. The 218 routes split by class into 28 `public`, 7 `guest`, 77 `session` and 106 `machine`. Of the `machine` routes, 37 also admit an OAuth client (their OpenAPI roles include staff); the other 69 are administrator-only, which an OAuth client's service user never is, so the router refuses an OAuth client there. (src: backend/internal/server/route_policy_test.go#routePolicy) (src: backend/internal/middleware/auth.go#RequireRole)
 8. Every `capability.RouteCaps` key names a served route (with or without a variant), and each key's door may not let in a caller the route's class refuses: a `session` route's door lets no machine credential through, a `public` route's door admits a caller with no credential, a `guest` route's door admits a guest. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/server/capability_routes_test.go#TestCapability_RouteCapsAgreeWithRoutePolicy)
-9. `RouteCaps` has 259 keys: one per served route (211) and 48 variants. Every route and every MCP tool has a capability. The capability package's test holds the keys to the table and the tools to their maps; the server's test holds the keys to the router, so every served route has a key. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/domain/capability/routes_test.go#TestCapability_EveryRouteAndToolHasACap) (test: backend/internal/server/capability_routes_test.go#TestCapability_EveryRouteHasACap)
-10. The OpenAPI file documents 219 operations: the 211 routes of the `/api` router, each with an `x-ghd-handler` equal to the handler the router serves it with, and 8 root OAuth operations listed as served elsewhere (`specOnlyRoutes`). The file's `x-ghd-roles`, `x-ghd-mfa` and security requirements are checked against the router's middleware. (src: backend/internal/server/openapi_spec_test.go#specOnlyRoutes) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_CoversEveryRoute) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_AuthMatchesRouter)
+9. `RouteCaps` has 271 keys: one per served route (218) and 53 variants. Every route and every MCP tool has a capability. The capability package's test holds the keys to the table and the tools to their maps; the server's test holds the keys to the router, so every served route has a key. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/domain/capability/routes_test.go#TestCapability_EveryRouteAndToolHasACap) (test: backend/internal/server/capability_routes_test.go#TestCapability_EveryRouteHasACap)
+10. The OpenAPI file documents 226 operations: the 218 routes of the `/api` router, each with an `x-ghd-handler` equal to the handler the router serves it with, and 8 root OAuth operations listed as served elsewhere (`specOnlyRoutes`). The file's `x-ghd-roles`, `x-ghd-mfa` and security requirements are checked against the router's middleware. (src: backend/internal/server/openapi_spec_test.go#specOnlyRoutes) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_CoversEveryRoute) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_AuthMatchesRouter)
 11. The OAuth router registers nine paths: the four protected-resource documents (`/.well-known/oauth-protected-resource`, its `/mcp`, `/mcp/` and `/mcp/sse` forms), `/.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`. OpenAPI documents eight of them; the `/mcp/` form is the same document as `/mcp`'s and is not a separate operation. (src: backend/internal/server/oauth_server.go#Server.OAuthHandler) (src: backend/internal/server/openapi_spec_test.go#specOnlyRoutes) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes)
 12. The MCP handler answers `/mcp` and `/mcp/` (Streamable HTTP, `POST`), `GET /mcp/sse` (opens an SSE stream) and `POST /mcp/message` (sends to one); OpenAPI does not describe them. See [[mcp-server]]. (src: backend/internal/mcp/server.go#Server.Handler) (src: backend/internal/server/rootmux.go#NewRootMux)
 13. The OpenAPI path of a route mounted at a sub-router root has no trailing slash; the router answers both spellings, so the walk folds `/x/` into `/x` and fails if both are registered. (src: backend/internal/server/openapi_spec_test.go#canonicalPath) (src: backend/internal/server/openapi_spec_test.go#walkRouter)
@@ -666,9 +666,9 @@ Not applicable: routing raises no event and writes no audit entry.
 
 ## Open questions
 
-> [!question] The counts in this note (211 routes; 28, 4, 74 and 105 by class; 36 and 69
-> machine routes by OAuth client admission; 259 `RouteCaps` keys, 48 of them variants; 219
-> OpenAPI operations) were counted at `verified_at` by walking the router and reading the maps
+> [!question] The counts in this note (218 routes; 28, 7, 77 and 106 by class; 37 and 69
+> machine routes by OAuth client admission; 271 `RouteCaps` keys, 53 of them variants; 226
+> OpenAPI operations) were counted on the CC build (09f2dafe) by walking the router and reading the maps
 > in a throw-away test on a copy of the code. Only the step-up counts (21 and 3) are pinned by a
 > test; the others are held by equality tests, so they change without a test failing when a
 > route is added by decision.

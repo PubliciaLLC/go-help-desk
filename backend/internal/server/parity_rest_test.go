@@ -83,7 +83,7 @@ func parityProfileSelection(c parityCaller, profile string) []string {
 		// The base is where every caller sends every key. Elsewhere staff@out is staff
 		// except in scope_on, and req@other is not found for the ticket in any profile, so
 		// the keys under a ticket are sent in all of them (R.21, S1).
-		if profile != "scope_on" && c.Persona != capability.Requester {
+		if profile != "scope_on" && profile != "cc_scope_on" && c.Persona != capability.Requester {
 			return nil
 		}
 		var out []string
@@ -97,6 +97,19 @@ func parityProfileSelection(c parityCaller, profile string) []string {
 	set := map[string]bool{}
 	for _, k := range parityProfileKeys(profile, c.Persona) {
 		set[k] = true
+	}
+	if c.ID == "cc" {
+		// A signed-in copy is read as the CC column on every ticket key (PersonaFor), and
+		// the copy switch changes those cells: every object-checked key is sent to it, and
+		// the keys the CC column's own cells and Exceptions say something about.
+		for _, key := range parityRouteKeys() {
+			if _, skipped := harnessSkips[key]; !skipped && capability.ObjectChecked(key) {
+				set[key] = true
+			}
+		}
+		for _, k := range parityProfileKeys(profile, capability.CC) {
+			set[k] = true
+		}
 	}
 	if c.Persona == capability.Anonymous {
 		for _, k := range parityProfileKeys(profile, capability.Guest) {
@@ -289,24 +302,33 @@ func parityHalfAnswer(key, class string) string {
 //     locked row, so it cannot tell the first check from the second; R.21 M15, M33b,
 //     M34b): the ticket the request names is made so;
 //   - the guest's "#closed" is the guest's ticket closed (the requester's is the
-//     fixture's Closed ticket: parityTicket).
+//     fixture's Closed ticket: parityTicket); a copy's link closes its own ticket, tkIn.
 var parityArrange = map[string]func(e *parityEnv, c parityCaller, pr parityReq){
-	"POST /api/v1/guest/follow-up": func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/follow-up": func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, parityLinkTicket(e, c)) },
 	"POST /api/v1/guest/follow-up#second": func(e *parityEnv, c parityCaller, pr parityReq) {
-		parityCloseTicket(e, e.fx.guestTicket)
+		parityCloseTicket(e, parityLinkTicket(e, c))
 		e.send(c, pr)
 	},
 	"POST /api/v1/tickets/{id}/follow-up#second": func(e *parityEnv, c parityCaller, pr parityReq) { e.send(c, pr) },
-	"POST /api/v1/guest/replies#closed":          func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
-	"POST /api/v1/guest/attachments#closed":      func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, e.fx.guestTicket) },
-	"POST /api/v1/guest/replies#expired":         func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, e.fx.guestTicket) },
-	"POST /api/v1/guest/attachments#expired":     func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, e.fx.guestTicket) },
+	"POST /api/v1/guest/replies#closed":          func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, parityLinkTicket(e, c)) },
+	"POST /api/v1/guest/attachments#closed":      func(e *parityEnv, c parityCaller, pr parityReq) { parityCloseTicket(e, parityLinkTicket(e, c)) },
+	"POST /api/v1/guest/replies#expired":         func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, parityLinkTicket(e, c)) },
+	"POST /api/v1/guest/attachments#expired":     func(e *parityEnv, c parityCaller, pr parityReq) { parityExpireTicket(e, parityLinkTicket(e, c)) },
 	"POST /api/v1/tickets/{id}/replies#expired": func(e *parityEnv, c parityCaller, pr parityReq) {
 		parityExpireTicket(e, parityPathTicket(e, pr))
 	},
 	"POST /api/v1/tickets/{id}/attachments#expired": func(e *parityEnv, c parityCaller, pr parityReq) {
 		parityExpireTicket(e, parityPathTicket(e, pr))
 	},
+}
+
+// parityLinkTicket is the ticket a guest link names: a copy's link names the account's
+// ticket it is a copy of (tkIn), the guest's own link the guest's ticket.
+func parityLinkTicket(e *parityEnv, c parityCaller) uuid.UUID {
+	if c.ID == "cc_link" || c.ID == "cc_link_ro" {
+		return e.fx.tkIn
+	}
+	return e.fx.guestTicket
 }
 
 // parityPathTicket is the ticket a /api/v1/tickets/<id>/... request names.
@@ -417,7 +439,7 @@ func parityRestRun(e *parityEnv, ssoRows bool, deadline time.Time, after func(pr
 					pr = parityBuild(p.Key, p.Caller, e.fx)
 				}
 				out = append(out, leakResult{C: p.Caller, Key: p.Key, Profile: profile, Class: row.Class, Code: parityErrorCode(res.Body),
-					State: leakStateSent(e.fx, p.Key, pr.Path), Path: pr.Path, Sent: parityBodySent(pr), Status: res.Status, Type: res.ContentType, Body: res.Body,
+					State: leakStateFor(p.Caller, e.fx, p.Key, pr.Path), Path: pr.Path, Sent: parityBodySent(pr), Status: res.Status, Type: res.ContentType, Body: res.Body,
 					Saw: seen.Saw, Probe: seen.Bad})
 			}
 			if after != nil {
@@ -808,13 +830,15 @@ func parityTry(e *parityEnv, c parityCaller, pr parityReq) (class string, res pa
 // parityHandlerReached is whether an answer says the request got past the door and
 // the router to the route's own code, which is what a test of the route's body rules
 // needs: a 2xx, an answer the file declares as the route's own refusal of what the
-// matrix sends, or a sign-in route's own 401 (a code other than unauthorized).
-func parityHandlerReached(key, class string) bool {
+// matrix sends, or a sign-in route's own 401 (a code other than unauthorized). A
+// declared answer counts only for the callers it is declared for: a read-only copy's
+// 404 on a guest route is the route's own, and an admin's 404 there is the router's.
+func parityHandlerReached(key string, c parityCaller, class string) bool {
 	if class == "2xx" || (strings.HasPrefix(class, "401:") && class != "401:unauthorized") {
 		return true
 	}
 	for _, d := range parityDeclaredAnswers[key] {
-		if d.Class == class {
+		if d.Class == class && (d.For == nil || d.For(c)) {
 			return true
 		}
 	}
@@ -835,6 +859,15 @@ var parityStrictSettings = map[string]map[string]string{
 	"POST /api/v1/connect/request": {"mcp_connections_enabled": "true"},
 	"POST /api/v1/connect/approve": {"mcp_connections_enabled": "true"},
 	"POST /api/v1/connect/deny":    {"mcp_connections_enabled": "true"},
+	// The copy routes answer 403 (or 404, on a guest route) while copy recipients are off,
+	// before they decode a body.
+	"POST /api/v1/tickets/{id}/ccs":           {"ticket_cc_enabled": "true"},
+	"POST /api/v1/tickets/{id}/ccs#can_reply": {"ticket_cc_enabled": "true"},
+	"POST /api/v1/tickets#cc":                 {"ticket_cc_enabled": "true"},
+	"POST /api/v1/tickets#cc_can_reply":       {"ticket_cc_enabled": "true"},
+	// The copy's own link answers 403 while copy recipients are off, before it decodes its body.
+	"POST /api/v1/me/cc-link": {"ticket_cc_enabled": "true"},
+	"POST /api/v1/guest/ccs":  {"ticket_cc_enabled": "true"},
 }
 
 // parityStrictAlt is the routes whose body is a map (a settings patch, a ticket's
@@ -893,7 +926,7 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 						if !ok || pr.Body == nil || pr.Raw != nil {
 							return
 						}
-						if class, _ := parityTry(e, c, pr); parityHandlerReached(key, class) {
+						if class, _ := parityTry(e, c, pr); parityHandlerReached(key, c, class) {
 							found = append(found, parityStrictKey{key, c, profile})
 							reached = true
 							return
@@ -1081,6 +1114,17 @@ func TestParityBodyFault(t *testing.T) {
 		{"the demoted administrator is in no group", "demoted_admin_key", "GET /api/v1/tickets/{id}", "scope_on", "404:not_found", false},
 		{"anon on a guest route is no guest", "anon", "POST /api/v1/guest/replies", "guests_on", "404:not_found", false},
 		{"a guest on a guest route is one", "guest", "POST /api/v1/guest/replies", "guests_on", "404:not_found", true},
+
+		// A copy is judged in the CC column on its ticket's keys (PersonaFor), as the guard judges it.
+		{"a copy follows up: the CC column refuses", "cc", "POST /api/v1/tickets/{id}/follow-up", "cc_on", "404:not_found", false},
+		{"a copy's reply to a Closed ticket is the requester's refusal", "cc", "POST /api/v1/tickets/{id}/replies#closed", "cc_on", "409:ticket_closed", false},
+		{"staff copied out of scope is the CC column", "staff@cc", "POST /api/v1/tickets/{id}/replies#expired", "cc_scope_on", "409:reopen_window_closed", false},
+		{"and staff where it is not a copy", "staff@cc", "POST /api/v1/tickets/{id}/replies#expired", "base", "409:reopen_window_closed", true},
+		{"a read-only copy's link is refused the upload", "cc_link_ro", "POST /api/v1/guest/attachments", "cc_on", "404:not_found", false},
+		{"a copy's link is dead while copies are off", "cc_link", "POST /api/v1/guest/attachments", "guests_attach", "404:not_found", false},
+		// WP-21 owns this row through the ledger, never through a declaration: a declaration
+		// would outlive WP-21 and hide a tier-1 copy that cannot upload.
+		{"a reply-tier copy's link refused the upload is no declared answer", "cc_link", "POST /api/v1/guest/attachments", "cc_on", "404:not_found", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1135,6 +1179,9 @@ func TestParityBodies_NoYesCellAnswersABodyFault(t *testing.T) {
 	require.NoError(t, err)
 	for _, r := range rows {
 		c := parityCallerT(t, r.Caller)
+		if _, owned := parityKnownDisagreements[parityDisagreement(c, r.Route, r.Profile)]; owned {
+			continue // a row a work package not yet built answers: the live guard holds the ledger both ways
+		}
 		for _, bad := range parityBodyFault(c, r.Route, r.Profile, parityStatusClass(r.Class)) {
 			t.Errorf("%s | %s | %s: %s", r.Route, r.Caller, r.Profile, bad)
 		}
