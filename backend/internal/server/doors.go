@@ -163,9 +163,13 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 		return ticket.ReplyResult{}, err
 	}
 	// A signed-in copy's reply is charged the copy row's hour as its link's is
-	// (S1). It is charged after ShapeReply, so a refused body or a read-only copy
-	// spends nothing, and it is refused before anything is stored.
+	// (S1). It is charged after ShapeReply and the body rules, so a refused body
+	// or a read-only copy spends nothing, and it is refused before anything is
+	// stored.
 	if v.CC != nil && !v.IsStaff() {
+		if err := ticket.CheckReplyText(shaped.Request.Body, shaped.Request.Format); err != nil {
+			return ticket.ReplyResult{}, err
+		}
 		if err := s.chargeCopyReply(ctx, v.CC.RowID); err != nil {
 			return ticket.ReplyResult{}, err
 		}

@@ -2035,9 +2035,9 @@ func (s *Service) AddCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UU
 		reopenWindowDays, reopenTargetStatusID, nil)
 }
 
-// checkReplyText is the body and format rule every reply door shares: what a
+// CheckReplyText is the body and format rule every reply door shares: what a
 // reply says is checked before anything else about it.
-func checkReplyText(body string, format TextFormat) error {
+func CheckReplyText(body string, format TextFormat) error {
 	if err := checkReplyBody(body); err != nil {
 		return err
 	}
@@ -2061,7 +2061,7 @@ func checkReplyText(body string, format TextFormat) error {
 // reply, so CopyUploadActor decides the row. A closed ticket is refused by
 // AddCopyReplyByLink itself, after the charge.
 func (s *Service) CheckCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UUID, body string, format TextFormat) error {
-	if err := checkReplyText(body, format); err != nil {
+	if err := CheckReplyText(body, format); err != nil {
 		return err
 	}
 	_, err := s.CopyUploadActor(ctx, ticketID, ccID)
@@ -2135,7 +2135,7 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 	// A reply says something, for every door: ShapeReply asks it first for the
 	// ones that come through it, and this is the one for those that do not (the
 	// guest link) and for a door that forgets.
-	if err := checkReplyText(body, format); err != nil {
+	if err := CheckReplyText(body, format); err != nil {
 		return Reply{}, err
 	}
 	t, err := s.store.GetByID(ctx, ticketID)
