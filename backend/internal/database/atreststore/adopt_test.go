@@ -147,3 +147,31 @@ func TestAdopt_NeverDisablesAnUnsignedHook(t *testing.T) {
 	require.True(t, enabled, "an unsigned hook is never disabled")
 	require.Equal(t, "", secret, "an unsigned hook is left unchanged")
 }
+
+// A server holds the key it started under. Adopting a key under it would strand
+// what it writes next, so adoption refuses while one is connected, dry run too.
+func TestAdopt_RefusesWhileAServerIsConnected(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	lost, current := mustKey(t, secretA), mustKey(t, secretB)
+	_, err := Open(ctx, db.SQL, lost)
+	require.NoError(t, err)
+	seedSealedSetting(t, db, lost, "client-secret")
+	before := storedSecrets(t, db)
+
+	conn, err := db.SQL.Conn(ctx)
+	require.NoError(t, err)
+	defer func() {
+		_, _ = conn.ExecContext(ctx, "SET application_name = 'go-help-desk-test'")
+		require.NoError(t, conn.Close())
+	}()
+	_, err = conn.ExecContext(ctx, "SET application_name = 'go-help-desk'")
+	require.NoError(t, err)
+
+	_, err = Adopt(ctx, db.SQL, current, true)
+	require.ErrorIs(t, err, ErrServerConnected)
+	_, err = Adopt(ctx, db.SQL, current, false)
+	require.ErrorIs(t, err, ErrServerConnected, "a dry run is fenced too")
+	require.Equal(t, before, storedSecrets(t, db))
+}
