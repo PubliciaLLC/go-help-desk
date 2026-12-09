@@ -63,9 +63,9 @@ func goldenCases() []goldenCase {
 		{"ticket_resolved", goldenEvent(notification.EventTicketResolved, guest)},
 		{"ticket_reopened", goldenEvent(notification.EventTicketReopened, guest)},
 		{"guest_link", goldenEvent(notification.EventGuestLinkResent, guest)},
-		// The two copy mails (#696): a copy's "you were copied", and the
-		// requester's notice that a copy was added. Both carry the copy fields,
-		// so the copy header is in the first and not in the second.
+		// The copy mails (#696): a copy's "you were copied", the requester's notice
+		// that a copy was added, and the guest requester's variant of it. All carry
+		// the copy fields, so the copy header is in the first and not in the others.
 		{"ticket_cc_added", goldenEvent(notification.EventTicketCCAdded, func(e *notification.Event) {
 			guest(e)
 			e.CCAdded = []uuid.UUID{uuid.Nil}
