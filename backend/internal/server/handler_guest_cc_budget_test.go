@@ -372,3 +372,40 @@ func TestCopyBudget_ASignedInReplyRefusedForItsBodyIsNotCharged(t *testing.T) {
 		})
 	}
 }
+
+// A signed-in copy's reply that the reply door refuses by its shape (a blank
+// body, or a read-only copy row) spends nothing: the charge comes after
+// ShapeReply, so the refusal is 400 or 403 and no cc-reply row is written.
+func TestCopyBudget_ASignedInReplyRefusedByItsShapeIsNotCharged(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	path := "/api/v1/tickets/" + tk.ID.String() + "/replies"
+
+	cc, _, s := signedInCopyOn(t, h, tk, "blank@test.local")
+	res, b := s.send(t, http.MethodPost, path, map[string]any{"body": ""})
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "the blank reply: %s", b)
+	require.Empty(t, rateRows(t, h, "cc-reply:"+cc.String()), "a blank reply is not counted")
+
+	ro, roSession := signedInReadOnlyCopyOn(t, h, tk, "readonly@test.local")
+	res, b = roSession.send(t, http.MethodPost, path, map[string]any{"body": "read only"})
+	require.Equal(t, http.StatusForbidden, res.StatusCode, "the read-only copy's reply: %s", b)
+	require.Empty(t, rateRows(t, h, "cc-reply:"+ro.String()), "a read-only copy's refused reply is not counted")
+	require.Equal(t, 0, repliesStored(t, h, tk), "no refused reply is stored")
+}
+
+// signedInReadOnlyCopyOn is signedInCopyOn for a copy that may not reply: its
+// row is read-only, and its account's session is returned.
+func signedInReadOnlyCopyOn(t *testing.T, h *harness, tk ticket.Ticket, email string) (uuid.UUID, *session) {
+	t.Helper()
+	ctx := context.Background()
+	u, err := h.userSvc.Create(ctx, user.CreateUserInput{Email: email, DisplayName: "Read only copy", Role: user.RoleUser})
+	require.NoError(t, err)
+	id := uuid.New()
+	_, err = h.ticketStore.InsertCC(ctx, ticketstore.CC{ID: id, TicketID: tk.ID, Email: email,
+		UserID: uuid.NullUUID{UUID: u.ID, Valid: true}, AddedBy: "staff", CanReply: false, StaffGrant: true})
+	require.NoError(t, err)
+	return id, verifiedSession(t, h, u.ID, user.RoleUser)
+}
