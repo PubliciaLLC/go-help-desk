@@ -187,7 +187,7 @@ Not applicable: the harness writes no event or audit row that outlives the savep
 
 ## Counts
 
-Counted at verified_at (77ea943e4f5d), before the CC build, so every figure in this block is the pre-CC figure except the two counted again on the CC build, `RouteCaps` and `capability.Exceptions` (the last bullet): 49 callers (the CC build has 53, with the four copy recipients), 17 `capability.Profiles` entries (the CC build has 20), and the golden counts below (the CC build's goldens are 28,918 and 5,128 lines). Recount before relying on them. The method is in brackets. The `RouteCaps` count was counted again on the CC build (09f2dafe). The other code counts in the last bullet are carried from the earlier sha and were not counted again.
+Counted at verified_at (77ea943e4f5d), before the CC build, so every figure in this block is the pre-CC figure except the two counted again on the CC build, `RouteCaps` and `capability.Exceptions` (the last bullet): 49 callers (the CC build has 53, with the four copy recipients), 17 `capability.Profiles` entries (the CC build has 20), and the golden counts below (the CC build's goldens are 28,934 and 5,128 lines). Recount before relying on them. The method is in brackets. The `RouteCaps` count was counted again on the CC build (09f2dafe). The other code counts in the last bullet are carried from the earlier sha and were not counted again.
 
 - Callers: 49 [`TestParityCallers_AreWhoTheTableDeclares` run with no database; `awk -F'\t' '{print $2}' | sort -u | wc -l` on each golden gives 49].
 - Golden rows: `rest.golden` 22,726 lines, and `mcp.golden` 4,657 lines [`wc -l` and `grep -c .`; no blank or header lines; every line has five fields].
