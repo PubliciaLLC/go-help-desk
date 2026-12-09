@@ -69,6 +69,7 @@ func TestUploadAttachment_CopyUploadsAsTheCopy(t *testing.T) {
 	defer cleanup()
 	const addr = "copy-upload@test.local"
 	tk, acct, _ := convertedCCLink(t, h, addr)
+	setTicketCCUploads(t, h, true)
 
 	res := uploadAsSession(t, verifiedSession(t, h, acct.ID, user.RoleUser), tk.String(), "shot.txt", []byte("log"))
 	defer res.Body.Close()
@@ -88,6 +89,7 @@ func TestUploadAttachment_CopyOnClosedTicketIs409(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	tk, acct, _ := convertedCCLink(t, h, "copy-closed@test.local")
+	setTicketCCUploads(t, h, true)
 	require.NoError(t, h.ticketSvc.Close(ctx, tk, ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}))
 
 	res := uploadAsSession(t, verifiedSession(t, h, acct.ID, user.RoleUser), tk.String(), "shot.txt", []byte("log"))
@@ -100,6 +102,7 @@ func TestUploadAttachment_CopyPastReopenWindowIsRefused(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	tk, acct, _ := convertedCCLink(t, h, "copy-window@test.local")
+	setTicketCCUploads(t, h, true)
 	resolvePastWindow(t, h, tk)
 
 	res := uploadAsSession(t, verifiedSession(t, h, acct.ID, user.RoleUser), tk.String(), "shot.txt", []byte("log"))
@@ -117,6 +120,7 @@ func TestUploadAttachment_ReadOnlyCopyIs403AndStoresNothing(t *testing.T) {
 	const addr = "copy-readonly@test.local"
 	setTicketCC(t, h, true)
 	setGuestPosition(t, h, posCopyOnly)
+	setTicketCCUploads(t, h, true)
 	tk := ticketFor(t, h, "Read only copy", h.userID)
 	acct, err := h.userSvc.Create(ctx, user.CreateUserInput{Email: addr, DisplayName: "Read only", Role: user.RoleUser, Password: "the-old-password"})
 	require.NoError(t, err)
@@ -140,6 +144,7 @@ func TestUploadAttachment_StaffCopyOutOfScope(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	setTicketCC(t, h, true)
+	setTicketCCUploads(t, h, true)
 	enableScope(t, h)
 	tk := ticketFor(t, h, "Out of scope for the staff member", h.userID)
 	_, err := h.ticketStore.InsertCC(ctx, ticketstore.CC{ID: uuid.New(), TicketID: tk.ID, Email: "staff-copy@test.local",
@@ -155,4 +160,34 @@ func TestUploadAttachment_StaffCopyOutOfScope(t *testing.T) {
 	res = uploadAsSession(t, staff, tk.ID.String(), "note2.txt", []byte("log"))
 	defer res.Body.Close()
 	require.Equal(t, http.StatusConflict, res.StatusCode)
+}
+
+// TestUploadAttachment_CopyRefusedWhileCopyUploadsAreOff: the switch governs a
+// copy's upload signed in as it governs the copy's link (ticket_cc_attachments_enabled,
+// off by default). A copy with the switch off gets the generic 404 that its link
+// gets, before the lifecycle is read, so a Closed ticket answers 404 too, and
+// nothing is stored. The reporter is not a copy and is not governed by it.
+func TestUploadAttachment_CopyRefusedWhileCopyUploadsAreOff(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	const addr = "copy-off@test.local"
+	tk, acct, _ := convertedCCLink(t, h, addr)
+	copySession := verifiedSession(t, h, acct.ID, user.RoleUser)
+
+	res := uploadAsSession(t, copySession, tk.String(), "shot.txt", []byte("log"))
+	defer res.Body.Close()
+	require.Equal(t, http.StatusNotFound, res.StatusCode, readBody(t, res))
+	require.Empty(t, attachmentsOf(t, h, tk))
+
+	require.NoError(t, h.ticketSvc.Close(ctx, tk, ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}))
+	res = uploadAsSession(t, copySession, tk.String(), "shot2.txt", []byte("log"))
+	defer res.Body.Close()
+	require.Equal(t, http.StatusNotFound, res.StatusCode, readBody(t, res))
+	require.Empty(t, attachmentsOf(t, h, tk))
+
+	reported := ticketFor(t, h, "Reporter uploads with copies off", h.userID)
+	res = uploadAsSession(t, verifiedSession(t, h, h.userID, user.RoleUser), reported.ID.String(), "mine.txt", []byte("log"))
+	defer res.Body.Close()
+	require.Equal(t, http.StatusCreated, res.StatusCode, readBody(t, res))
 }
