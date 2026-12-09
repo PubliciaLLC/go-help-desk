@@ -544,7 +544,10 @@ func (s *Server) chargeCopyReply(ctx context.Context, ccID uuid.UUID) error {
 		return fmt.Errorf("charging a copy's reply: %w", err)
 	}
 	if !t.Allowed {
-		return &OnBehalfError{Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfter: t.RetryAfter}
+		// The words are REST's own sentence for this code (tooManyAttempts); MCP
+		// reads them through Refusal, as it does for every rate limit.
+		return &OnBehalfError{Status: http.StatusTooManyRequests, Code: "rate_limited",
+			Message: "too many attempts; please wait and try again", RetryAfter: t.RetryAfter}
 	}
 	return nil
 }
