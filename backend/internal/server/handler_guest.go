@@ -851,7 +851,7 @@ func (s *Server) prepareCCResend(ctx context.Context, ev notification.Event) (no
 	if !ok || !ccLinkMayReach(s.adminSvc.TicketCCEnabled(ctx), s.adminSvc.GuestPosition(ctx), guest) {
 		return ev, false, nil
 	}
-	allowed, err := allowOncePerRow(ctx, s.guestResendLimiter, "guest-resend:"+tid.String()+":"+ccID.String())
+	allowed, err := allowOncePerRow(ctx, s.guestResendLimiter, tid.String()+":"+ccID.String())
 	if err != nil {
 		return ev, false, err
 	}
