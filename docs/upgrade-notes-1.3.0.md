@@ -872,7 +872,7 @@ Under **Admin → System → Branding** an administrator can upload one square i
 
 ### Administrators Can Edit the Wording of the Emails (#158)
 
-Under **Admin → System → Email → Templates** an administrator edits the subject and body of all 24 emails, and a shared header and footer that go around every one. Each email, and the header and footer, can also have an optional HTML part; with none, the email is plain text exactly as before. With nothing edited, every email is byte for byte what it was before the editor existed.
+Under **Admin → System → Email → Templates** an administrator edits the subject and body of all 27 emails, and a shared header and footer that go around every one. Each email, and the header and footer, can also have an optional HTML part; with none, the email is plain text exactly as before. With nothing edited, every email is byte for byte what it was before the editor existed.
 
 - **Still no ticket content.** A template may hold only words, `{{.Name}}` for a value the template has, and `{{if .Name}}...{{else}}...{{end}}`. The ticket emails can print the tracking number and the ticket link, the six SLA alert emails (#670) also a status phrase (`SLAStatus`, one of eight fixed phrases such as "Response breached; resolution at risk", never text anyone typed), the verification and reset emails their link, the header and footer the help desk's name. Anything else is refused with its line and column. Each mail must print its link outside any `if`, because a guest's link is replaced each time.
 - **Limits:** body 8 KiB, subject 200 bytes on one line.

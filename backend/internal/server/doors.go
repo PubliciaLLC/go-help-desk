@@ -142,13 +142,16 @@ var _ ticket.CreateDoor = (*Server)(nil).CreateTicket
 //     A no-op for every other persona;
 //  3. ticket.ShapeReply: may this caller reply, say it internally or silently,
 //     and has it said anything;
-//  4. a user behind the credential (a reply is written by somebody);
-//  5. who the requester is mailed at (ReplyRecipient), when anyone is;
-//  6. the reopen window and the status a reopen goes to;
-//  7. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
+//  4. for a signed-in copy recipient (not staff): the body rules
+//     (ticket.CheckReplyText), then the copy row's hourly charge (cc-reply). A
+//     refused body or a read-only copy spends nothing, and nothing is stored;
+//  5. a user behind the credential (a reply is written by somebody);
+//  6. who the requester is mailed at (ReplyRecipient), when anyone is;
+//  7. the reopen window and the status a reopen goes to;
+//  8. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
 //     answers inside the window;
-//  8. the author's name, so the answer names who wrote it as the list does;
-//  9. the reply shaped for the viewer (ticket.ReplyFor).
+//  9. the author's name, so the answer names who wrote it as the list does;
+//  10. the reply shaped for the viewer (ticket.ReplyFor).
 func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket, req ticket.ReplyRequest) (ticket.ReplyResult, error) {
 	acc, err := s.tickets.Access(ctx, v, t)
 	if err != nil {
@@ -536,9 +539,6 @@ func (e *FiledIncompleteError) Error() string {
 // Refusal is the words, for the surfaces that read them (see wordsError).
 func (e *FiledIncompleteError) Refusal() string { return e.Error() }
 
-// writeDoorError answers a refusal from a door: the ones a door has that
-// handleError does not know (no user identity, a refusal to file on someone's
-// behalf, a ticket filed without its required values), then handleError.
 // chargeCopyReply spends one of the copy row's replies in the hour (cc-reply),
 // the budget a copy's link reply is charged. A refusal is the door's 429, with
 // the time left in the window.
@@ -556,6 +556,9 @@ func (s *Server) chargeCopyReply(ctx context.Context, ccID uuid.UUID) error {
 	return nil
 }
 
+// writeDoorError answers a refusal from a door: the ones a door has that
+// handleError does not know (no user identity, a refusal to file on someone's
+// behalf, a ticket filed without its required values), then handleError.
 func writeDoorError(w http.ResponseWriter, err error) {
 	var onBehalf *OnBehalfError
 	var incomplete *FiledIncompleteError
