@@ -149,3 +149,30 @@ func TestCopyBudget_ACopysRepliesDoNotSpendTheStaffMailBudget(t *testing.T) {
 	requireOneRow(t, h, "cc-mail-staff:"+b.String(), 1)
 	require.Equal(t, time.Hour, ccWindow(t, h, "cc-mail-staff:"+b.String()), "the staff budget's window")
 }
+
+// A copy's reply that is refused before anything is written does not spend the
+// copy's reply hour (nit 2, probe P4): an empty body is 400 and a read-only
+// copy's link is the generic 404. Only the link's own holder is affected, but a
+// refused attempt is not a reply, so it is not counted.
+func TestCopyBudget_ARefusedReplyDoesNotSpendTheHour(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setGuestPosition(t, h, posCopyOnly)
+	setTicketCC(t, h, true)
+	tk := ticketFor(t, h, "Account ticket", h.userID)
+	_, copyA := ccLinkOn(t, h, tk.ID, "a@test.local")
+	_, readerLink := ccReadOnlyLinkOn(t, h, tk.ID, "r@test.local")
+
+	for i := range 25 {
+		r := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyA, guestReplyBody("")))
+		require.Equal(t, http.StatusBadRequest, r.status, "empty reply %d: %s", i, string(r.raw))
+	}
+	for i := range 25 {
+		r := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", readerLink, guestReplyBody("read only")))
+		require.Equal(t, http.StatusNotFound, r.status, "read-only reply %d: %s", i, string(r.raw))
+	}
+	require.Empty(t, rateRows(t, h, "cc-reply:"), "no refused reply is counted")
+
+	r := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", copyA, guestReplyBody("a real reply")))
+	require.Equal(t, http.StatusCreated, r.status, "the first real reply is still allowed: %s", string(r.raw))
+}
