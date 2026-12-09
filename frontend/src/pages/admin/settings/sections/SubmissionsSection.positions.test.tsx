@@ -127,7 +127,7 @@ describe('SubmissionsSection.positions', () => {
     await renderAt({})
     const desc = document.getElementById(radio('Off').getAttribute('aria-describedby')!)
     expect(desc?.textContent).toBe(
-      'Only people with an account can file tickets. Only staff can copy people on tickets. A requester can copy people in Copy recipients only or Guest submission.',
+      'Only people with an account can file tickets. Only staff can copy people on tickets, and only an address that has an account. A requester can copy people in Copy recipients only or Guest submission.',
     )
   })
 
