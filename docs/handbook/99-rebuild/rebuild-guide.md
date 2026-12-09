@@ -394,8 +394,9 @@ Build:
 3. The router and the API client. (src: frontend/src/router.tsx#router) (src: frontend/src/api/client.ts#api)
 4. The built `dist` directory is embedded in the server binary; the repository holds only a
    placeholder so a fresh checkout compiles. (src: backend/internal/ui/ui.go#FS) The SPA
-   handler serves an embedded file or `index.html`, and refuses API, MCP and OAuth paths with
-   `404`. (src: backend/internal/server/spa.go#NewSPAHandler)
+   handler serves an embedded file or `index.html`, and refuses API, MCP and OAuth paths, and
+   any dotfile, dot directory or restricted file name, with `404`; no other path gets `index.html`
+   in their place. (src: backend/internal/server/spa.go#NewSPAHandler)
 5. The pages of every chapter in [[moc-features]], under the guards of [[routing-and-guards]].
 
 Gate: [[rebuild-acceptance#M10 Frontend]].

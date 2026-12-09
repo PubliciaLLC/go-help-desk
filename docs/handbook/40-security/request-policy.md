@@ -229,7 +229,7 @@ its memory of refusals in process memory only (rules 10 and 11).
     `{"error":{"code":"...","message":"..."}}` and a newline; `server.Error` is the same
     function. (src: backend/internal/apierr/apierr.go#Write) (src: backend/internal/server/respond.go#Error) (test: backend/internal/apierr/apierr_test.go#TestWrite_ExactBytes) (test: backend/internal/server/error_shape_test.go#TestErrorShape_MiddlewareRefusalsAreJSON)
 24. Plain-text error writers (`http.Error`, `http.NotFound`) are allowed only in
-    `handler_logo.go` (1), `handler_site_icon.go` (2) and `spa.go` (2), enforced by a
+    `handler_logo.go` (1), `handler_site_icon.go` (2) and `spa.go` (3: the API, MCP and OAuth refusal, the dotfile and restricted-name refusal, and the missing `theme-init.js`), enforced by a
     source scan; the SAML library writes its own plain-text refusals. (test: backend/internal/server/no_plain_text_errors_test.go#TestNoPlainTextErrorWriters) (spec: DESIGN.md, section "One request policy")
 
 ### Credentials and paging
