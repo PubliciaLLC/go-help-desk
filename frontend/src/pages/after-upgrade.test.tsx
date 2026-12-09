@@ -369,6 +369,36 @@ describe('AfterUpgrade.ccStepThenUploads', () => {
     expect(screen.getByText(/step 7 of 7/i)).toBeTruthy()
   })
 
+  // S8: the copy step says where copied people's uploads are switched on.
+  it('the copy step says where uploads from copied people are switched on', async () => {
+    serve(UPGRADED)
+    const user = userEvent.setup()
+    await opened()
+    await toCopyStep(user)
+    expect(screen.getByText(/uploads from copied people are a separate switch/i)).toBeTruthy()
+    expect(screen.getByText(/allow file uploads from copy recipients/i)).toBeTruthy()
+  })
+
+  // S8: in the uploads step, the guest's own switch is unavailable outside guest
+  // submission, and the limits follow either upload switch (as in Admin).
+  it.each([
+    ['neither switch', {}, false],
+    ['the copy uploads switch, with copy recipients on', { ticket_cc_enabled: true, ticket_cc_attachments_enabled: true }, true],
+    ['the copy uploads switch, with copy recipients off', { ticket_cc_enabled: false, ticket_cc_attachments_enabled: true }, false],
+  ])('in Copy recipients only the guest switch is unavailable, and the limits follow %s', async (_n, extra, limitsOn) => {
+    serve({ ...UPGRADED, ...extra })
+    const user = userEvent.setup()
+    await opened()
+    await toCopyStep(user)
+    await user.click(screen.getByRole('radio', { name: 'Copy recipients only' }))
+    await user.click(button('Next'))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Guest file uploads' })).toBeTruthy()
+    expect((screen.getByLabelText('Guests may attach files') as HTMLInputElement).disabled).toBe(true)
+    expect(screen.getByText(/available with guest submission/i)).toBeTruthy()
+    expect((screen.getByRole('slider') as HTMLInputElement).disabled).toBe(!limitsOn)
+    expect((screen.getByLabelText('Most files a guest can attach to one ticket') as HTMLInputElement).disabled).toBe(!limitsOn)
+  })
+
   it('a stored guest submission shows the uploads step after the copy step', async () => {
     serve({ ...UPGRADED, guest_submission_enabled: true })
     const user = userEvent.setup()

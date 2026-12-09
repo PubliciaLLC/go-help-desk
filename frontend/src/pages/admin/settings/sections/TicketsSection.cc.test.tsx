@@ -105,6 +105,14 @@ describe('TicketsSection.cc', () => {
     expect(patch).toHaveBeenCalledWith('/admin/settings', { ticket_cc_attachments_enabled: true })
   })
 
+  // S6: in the guest position Off only staff copy. The switch's description says
+  // so, and says where requesters get the field.
+  it('says that in the Off position only staff can copy, and where requesters get the field', async () => {
+    await renderAt({})
+    const desc = screen.getByText(/Where the guest position is Off, only staff can copy/)
+    expect(desc.textContent).toContain('Requesters get the copy field in the other two positions')
+  })
+
   it('has no axe violations in the copy recipients section', async () => {
     await renderAt({})
     // The region rule asks for a landmark around the page, which a section
