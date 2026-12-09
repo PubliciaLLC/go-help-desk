@@ -238,7 +238,7 @@ email is off. `sla_alerts_enabled` decides whether the SLA sweep raises events
 
 ## Events and audit
 
-- Event names: the seventeen kinds in rule 3, plus `guest.link_resent`,
+- Event names (26, the `EventType` constants): the seventeen kinds in rule 3, plus `ticket.cc_added`, `guest.link_resent`,
   `registration.verify`, `password.reset_requested` and the worker-made
   `staff.assigned`, `staff.requester_replied`, `staff.reopened`, `staff.sla_breached` and
   `staff.sla_at_risk`. (src: backend/internal/domain/notification/notification.go#EventType)
