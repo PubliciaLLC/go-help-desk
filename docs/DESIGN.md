@@ -1178,7 +1178,10 @@ they attempt answers `403` (owner default, R0 Q1).
   governed by `ticket_cc_attachments_enabled` (S8: default off, and not governed by
   `guest_attachments_enabled`, which stays the guest's own switch). The switch is
   read in every position where a copy's link exists: on an account's ticket with
-  guest submission off, and on a guest's ticket with it on. With it off a copy's
+  guest submission off, and on a guest's ticket with it on. The link page decides
+  which switch applies from the copy list's `self`, so until that list has answered
+  it shows no upload control under either switch (R-nit 9; the server refuses
+  regardless). With it off a copy's
   upload is the generic `404`: through the link before any budget is spent or any
   byte is read, and signed in before the lifecycle is read, so a Closed ticket is
   `404` too. The reporter and staff are not copies and are not governed by the

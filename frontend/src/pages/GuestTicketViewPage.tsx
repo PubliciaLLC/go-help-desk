@@ -67,7 +67,7 @@ export function GuestTicketViewPage() {
   // A copy's own link (WP-24). The list answers with `self` on the copy this
   // link belongs to; a guest's own link has no `self`, and a failed lookup
   // (copies off, or not a copy) leaves the copy notice out.
-  const { data: copies } = useQuery({
+  const { data: copies, isPending: copiesPending } = useQuery({
     queryKey: ['guest-ccs', token],
     queryFn: () => listGuestCCs(token),
     retry: false,
@@ -85,11 +85,13 @@ export function GuestTicketViewPage() {
 
   // Whether this instance lets this link attach, and the per-file limit that
   // applies. A copy's link (self is its row) follows ticket_cc_attachments_enabled
-  // (S8); the guest's own link follows guest_attachments_enabled (#445). A failed
-  // or slow lookup leaves the control hidden: offering a button that can only
-  // fail is worse than not offering one.
+  // (S8); the guest's own link follows guest_attachments_enabled (#445). Until the
+  // copy list has answered, self is not known, so neither switch is taken to apply
+  // and no control shows (R-nit 9). A failed or slow lookup leaves the control
+  // hidden: offering a button that can only fail is worse than not offering one.
   const { data: site } = useQuery({ queryKey: ['site-config'], queryFn: getSiteConfig, retry: false })
-  const uploadsOn = self ? site?.ticket_cc_attachments_enabled === true : site?.guest_attachments_enabled === true
+  const uploadsOn =
+    !copiesPending && (self ? site?.ticket_cc_attachments_enabled === true : site?.guest_attachments_enabled === true)
   const canAttach = uploadsOn && typeof site?.guest_attachment_max_bytes === 'number'
 
   // Two limits, and the page offers only what both allow at once: the ticket's
