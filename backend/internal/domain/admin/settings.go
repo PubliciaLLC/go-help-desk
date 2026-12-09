@@ -56,7 +56,7 @@ const (
 	KeyTicketCCAddsPerHour         = "ticket_cc_adds_per_hour"           // int, 1 to 50, default 10
 	KeyTicketCCNewPerAddressPerDay = "ticket_cc_new_per_address_per_day" // int, 1 to 20, default 3
 	KeyTicketCCGuestAddsPerDay     = "ticket_cc_guest_adds_per_day"      // int, 4 to 1000, default 100
-	// Whether a copy recipient's own link may upload files (S8). Separate from
+	// Whether a copy recipient may upload files, through its own link or signed in (S8). Separate from
 	// guest_attachments_enabled, which governs the guest's own link and the
 	// guest's submissions: a copy's upload (through its link or signed in) is off until this is turned on, and
 	// absent reads off. It is read in every position where copy links exist.

@@ -9356,13 +9356,14 @@ paths:
       operationId: uploadAttachment
       summary: Upload a file to a ticket.
       description: |
-        Multipart upload of one file in the field file, up to the per-file limit, attachment_max_mb (25 MB by default). The checks run
-        in this order.
+        Multipart upload of one file in the field file, up to the per-file limit, attachment_max_mb (25 MB by default).
         A copy recipient signed in to the ticket uploads only while
         ticket_cc_attachments_enabled is on (S8). With it off a copy's upload is
         the generic 404 not_found, the answer its own link gets, and it is refused
         before the lifecycle is read, so a Closed ticket answers 404 too. The
         requester and staff are not copies and are not governed by the switch.
+        The checks run in this order (the copy check follows the access check and
+        comes before step 1).
         1. The body is capped at the per-file limit plus 1 MB for the multipart framing, and a
            file part that declares more than the per-file limit is refused (413 too_large). A body
            that is not multipart, or has no file field, is 400 bad_request.
