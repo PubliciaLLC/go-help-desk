@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -145,6 +146,9 @@ func TestCopyMail_ACopysRepliesCannotFloodTheOtherCopies(t *testing.T) {
 			ev := notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
 				CCMail: []uuid.UUID{otherB}, TrackingNumber: string(tk.TrackingNumber)}
 			_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(ctx, uuid.New(), 1), ev)
+			if errors.Is(err, notify.ErrCCBudgetSpent) {
+				err = nil // the mail budget is spent: settled unsent, as the count below asserts
+			}
 			require.NoError(t, err)
 			if ok {
 				mailed++

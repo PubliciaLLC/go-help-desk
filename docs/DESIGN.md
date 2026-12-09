@@ -1004,14 +1004,19 @@ they attempt answers `403` (owner default, R0 Q1).
 
   `429 rate_limited` with `Retry-After`. A counter that cannot be used fails
   closed (`500`).
-- **Copy mail and a copy's replies (S1).** A copy's reply mails the requester
+- **Copy mail and a copy's replies (S1, R2).** A copy's reply mails the requester
   and every other copy, so a copy's link looped would mail the other copies
-  without limit. Two budgets, per copy row, keyed on the row's id, with the
-  defaults chosen here (constants in `cc_mail.go`, not settings):
-  `cc-mail:<copy id>`, **10 an hour**, charged once per queued copy mail at send
-  in `PrepareCCMail` (`AllowOnce` on the outbox row, as the resend budget is). A
-  mail over it is settled unsent; the change is still stored. Staff changes
-  count too. `cc-reply:<copy id>`, **20 an hour**, charged at the guest reply
+  without limit. Budgets per copy row, keyed on the row's id, with the defaults
+  chosen here (constants in `cc_mail.go`, not settings). A copy's mail is charged
+  to one of two budgets, by who made the change: `cc-mail:<copy id>` when a copy
+  made it (its own replies), and `cc-mail-staff:<copy id>` for every other change
+  (staff's, and the requester's). Each is **10 an hour**, charged once per queued
+  copy mail at send in `PrepareCCMail` (`AllowOnce` on the outbox row, as the
+  resend budget is). The splitter says which on the copy row (`CCFromCopy`, stored
+  as `cc_from_copy`). A mail over its budget is settled unsent and logged as
+  "budget spent"; the change is still stored and the requester still mailed. So a
+  copy's replies cannot use up the hour that staff's mail to that copy is sent
+  from. `cc-reply:<copy id>`, **20 an hour**, charged at the guest reply
   door for a copy's link before anything is written. A reply over it is
   `429 rate_limited` with `Retry-After` and is not stored. A signed-in copy's
   replies are not charged this budget in 1.3.0; the mail budget still bounds
@@ -3663,6 +3668,10 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 | an address newly copied by requesters | `cc-target:<SHA-256 of the address>` | `ticket_cc_new_per_address_per_day` a day (default 3); staff exempt; spent only by an add that commits |
 | adding a CC, staff and administrators | `cc-add-staff:<user id>` | 60 an hour, one unit per address, spent by every add that reaches a holder lookup and never given back after it |
 | CC link resend (#696) | `guest-resend:<ticket id>:<cc id>` | 1 per 5 minutes |
+| copy mail, for a change a copy made (S1, R2) | `cc-mail:<copy id>` | 10 an hour; once per queued row, charged at send |
+| copy mail, for any other change: staff's, the requester's (R2) | `cc-mail-staff:<copy id>` | 10 an hour; once per queued row, charged at send |
+| a copy's link replies (S1) | `cc-reply:<copy id>` | 20 an hour |
+| a copy's link resend (S9) | `guest-resend:<ticket id>:<copy id>` | 1 per 5 minutes; once per queued row |
 
 - **One statement counts.** `TakeRateLimit` is a single `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`: the row lock serialises two attempts at once, so each is given its own count and both cannot be told they were the last one under the limit. There is no read followed by a write. Pinned by `TestConcurrentAttemptsCannotBothPassTheLimit` (four stores and a hundred goroutines against one key, exactly the budget gets through).
 - **A window per key.** A key's window opens at its first attempt, is not stretched by use, and ends `window_end` later. There is no table-wide reset. `Retry-After` on a `429` is `window_end - now` for the key that was refused, in whole seconds rounded up, at least 1 and at most the window's length. Before this, one window was shared by every key and cleared all at once, so a key first used late in it was reset early and `Retry-After` described the limiter, not the caller. A key that is over its budget keeps counting, so a client that ignores the `429` still reads as over; it does not extend the window.
@@ -8086,6 +8095,12 @@ ticket is the generic guest `404`; the requester's add on a closed ticket is
   current address of that account, at the cost of one hourly unit per probe, and
   the case needs an address change;
 - a mail to a deleted account's address is sent, as an email-only CC (O2, §2.6);
+- the copy mail budget is per copy row, not per address (Fable round 2, nit 3). An
+  address copied on several tickets is mailed 10 an hour from each row, and the
+  rows stay until somebody removes them. Staff see every ticket and reply, and the
+  address can "Remove me" per ticket; a requester can add a new address on
+  `ticket_cc_new_per_address_per_day` tickets a day, so the total grows with the
+  day's adds. Recorded, not fixed in 1.3.0;
 - the used-up address day can be told apart from the other neutral refusals when an add
   names two addresses. The checks of an add run in order: every address's own checks,
   then the cap, then each address's day. So an add of `[A]` answers the neutral `422` for

@@ -75,7 +75,10 @@ func (d *ChangeSplitter) Dispatch(ctx context.Context, ev notification.Event) er
 // neither does one the requester is not mailed about. Each copy row names the
 // staff the change mails, so that a copy who is one of them is not mailed twice.
 func copyMails(ev notification.Event, staff []uuid.UUID) []notification.Event {
-	base := notification.Event{TicketID: ev.TicketID, OccurredAt: ev.OccurredAt, TrackingNumber: ev.TrackingNumber}
+	base := notification.Event{TicketID: ev.TicketID, OccurredAt: ev.OccurredAt, TrackingNumber: ev.TrackingNumber,
+		// A copy wrote the change when the splitter names its row as CCWriter; the
+		// copy rows of it are then charged to the copy's own mail budget (R2).
+		CCFromCopy: ev.CCWriter != uuid.Nil}
 	var out []notification.Event
 	// A copy hears about a change only when the requester does (S17): a reply
 	// sent with notify_customer off has no requester mail, so no copy mail.

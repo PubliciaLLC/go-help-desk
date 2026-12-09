@@ -313,11 +313,13 @@ type Server struct {
 
 	// ccMailLimiter and ccReplyLimiter bound what one copy recipient's row can
 	// cause (S1), per copy row, keyed by the row's id: the mail a copy row is
-	// sent (charged at send in PrepareCCMail) and the replies its link makes
-	// (charged at the guest reply door). Their figures are the constants in
-	// cc_mail.go.
-	ccMailLimiter  *ratelimit.Limiter
-	ccReplyLimiter *ratelimit.Limiter
+	// sent for a change a copy made (charged at send in PrepareCCMail), and the
+	// replies its link makes (charged at the guest reply door). ccStaffMailLimiter
+	// is the mail budget for every other change (R2). Their figures are the
+	// constants in cc_mail.go.
+	ccMailLimiter      *ratelimit.Limiter
+	ccStaffMailLimiter *ratelimit.Limiter
+	ccReplyLimiter     *ratelimit.Limiter
 
 	// onBehalfMailLimiter caps how many times one member of staff can use
 	// reporter_email in an hour (#290, #444): each one may mail a stranger the
@@ -714,6 +716,7 @@ func New(
 	s.loginLimiter = ratelimit.New(s.rateStore, "auth", cfg.AuthRateLimitPerMinute, time.Minute)
 	s.guestResendLimiter = ratelimit.New(s.rateStore, "guest-resend", 1, 5*time.Minute)
 	s.ccMailLimiter = ratelimit.New(s.rateStore, "cc-mail", ccMailPerHour, time.Hour)
+	s.ccStaffMailLimiter = ratelimit.New(s.rateStore, "cc-mail-staff", ccStaffMailPerHour, time.Hour)
 	s.ccReplyLimiter = ratelimit.New(s.rateStore, "cc-reply", ccReplyPerHour, time.Hour)
 	// Keyed by ticket, with the figure read from the setting on each use
 	// (TakeWithLimit): the constructor's limit is not consulted.

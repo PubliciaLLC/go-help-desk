@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -33,6 +34,9 @@ func ccWindow(t *testing.T, h *harness, key string) time.Duration {
 func sendCopyMail(t *testing.T, h *harness, ev notification.Event) bool {
 	t.Helper()
 	_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(context.Background(), uuid.New(), 1), ev)
+	if errors.Is(err, notify.ErrCCBudgetSpent) {
+		return false
+	}
 	require.NoError(t, err)
 	return ok
 }
@@ -72,7 +76,7 @@ func TestCopyBudget_EachReceivingCopyIsMailedTenTimes(t *testing.T) {
 	for range 15 {
 		for _, id := range []uuid.UUID{b, c} {
 			if sendCopyMail(t, h, notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
-				CCMail: []uuid.UUID{id}, TrackingNumber: string(tk.TrackingNumber)}) {
+				CCMail: []uuid.UUID{id}, CCFromCopy: true, TrackingNumber: string(tk.TrackingNumber)}) {
 				mailed[id]++
 			}
 		}
@@ -93,7 +97,7 @@ func TestCopyBudget_TheStoredWindowsAreAnHour(t *testing.T) {
 	res := ccRead(t, h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", cc, guestReplyBody("hello")))
 	require.Equal(t, http.StatusCreated, res.status, string(res.raw))
 	require.True(t, sendCopyMail(t, h, notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
-		CCMail: []uuid.UUID{b}, TrackingNumber: string(tk.TrackingNumber)}))
+		CCMail: []uuid.UUID{b}, CCFromCopy: true, TrackingNumber: string(tk.TrackingNumber)}))
 
 	require.Equal(t, time.Hour, ccWindow(t, h, "cc-reply:"+copyA.String()), "the reply budget's window")
 	require.Equal(t, time.Hour, ccWindow(t, h, "cc-mail:"+b.String()), "the mail budget's window")
@@ -109,7 +113,7 @@ func TestCopyBudget_ARetryOfACharged_RowIsNotChargedAgain(t *testing.T) {
 
 	row := uuid.New()
 	ev := notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
-		CCMail: []uuid.UUID{b}, TrackingNumber: string(tk.TrackingNumber)}
+		CCMail: []uuid.UUID{b}, CCFromCopy: true, TrackingNumber: string(tk.TrackingNumber)}
 	for attempt := 1; attempt <= 3; attempt++ {
 		_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(context.Background(), row, attempt), ev)
 		require.NoError(t, err)

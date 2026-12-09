@@ -90,6 +90,15 @@ func isCopyMail(ev notification.Event) bool {
 	return len(ev.CCMail) > 0 || len(ev.CCAdded) > 0
 }
 
+// ccRowAttrs names the copy row in a log line: the event and the copy's id.
+func ccRowAttrs(ev notification.Event) []any {
+	attrs := []any{"event", ev.Type}
+	if len(ev.CCMail) > 0 {
+		return append(attrs, "cc_id", ev.CCMail[0])
+	}
+	return append(attrs, "cc_id", ev.CCAdded[0])
+}
+
 func (d *CCMailDispatcher) Dispatch(ctx context.Context, ev notification.Event) error {
 	if !isCopyMail(ev) {
 		return d.next.Dispatch(ctx, ev)
@@ -98,6 +107,13 @@ func (d *CCMailDispatcher) Dispatch(ctx context.Context, ev notification.Event) 
 	// fields hold are cleared here, and prepare makes the copy's own (S2).
 	ev.GuestLink, ev.GuestToken = false, ""
 	sent, ok, err := d.prepare(ctx, ev)
+	if errors.Is(err, ErrCCBudgetSpent) {
+		// Settled, not retried: the copy's mail budget for this hour is spent. The
+		// change is still stored and the requester still mailed. The log names the
+		// ticket, never the address.
+		d.log.InfoContext(ctx, "notification outbox: copy mail not sent; the copy's mail budget for this hour is spent", ccRowAttrs(ev)...)
+		return nil
+	}
 	if err != nil {
 		return err // retried by the worker
 	}
@@ -105,13 +121,7 @@ func (d *CCMailDispatcher) Dispatch(ctx context.Context, ev notification.Event) 
 		// Settled, not retried: the copy was removed, its account is gone or
 		// disabled, or the position no longer reaches an email-only copy. The
 		// log names the ticket, never the address.
-		attrs := []any{"event", ev.Type}
-		if len(ev.CCMail) > 0 {
-			attrs = append(attrs, "cc_id", ev.CCMail[0])
-		} else {
-			attrs = append(attrs, "cc_id", ev.CCAdded[0])
-		}
-		d.log.InfoContext(ctx, "notification outbox: copy mail not sent; nobody to send it to", attrs...)
+		d.log.InfoContext(ctx, "notification outbox: copy mail not sent; nobody to send it to", ccRowAttrs(ev)...)
 		return nil
 	}
 	return d.next.Dispatch(ctx, sent)
