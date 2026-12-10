@@ -135,6 +135,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Fetch the release tags
+        # TestVersion_MatchesTheLatestTag compares the version constant with the newest
+        # vX.Y.Z tag. actions/checkout fetches no tags by default, and under CI=true
+        # that test fails when there are none.
+        run: git fetch --no-tags --depth=1 origin "+refs/tags/v*:refs/tags/v*"
+
       - uses: actions/setup-go@v5
         with:
           # Single source of truth for the toolchain version.
@@ -327,6 +333,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Fetch the release tags
+        # TestVersion_MatchesTheLatestTag compares the version constant with the newest
+        # vX.Y.Z tag. actions/checkout fetches no tags by default, and under CI=true
+        # that test fails when there are none.
+        run: git fetch --no-tags --depth=1 origin "+refs/tags/v*:refs/tags/v*"
 
       - uses: actions/setup-go@v5
         with:
