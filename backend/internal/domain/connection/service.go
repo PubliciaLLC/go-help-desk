@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -156,7 +157,7 @@ func (s *Service) Register(ctx context.Context, in RegistrationInput) (Client, b
 		// A concurrent identical registration won: it is the client.
 		c, found, err := s.store.ClientByMetadataHash(ctx, hash)
 		if err != nil || !found {
-			return Client{}, false, fmt.Errorf("finding client after a concurrent registration: %w", errors.Join(err, ErrClientExists))
+			return Client{}, false, fmt.Errorf("finding client after a concurrent registration: %w", cmp.Or(err, ErrClientExists))
 		}
 		return c, false, nil
 	case err != nil:
@@ -164,7 +165,7 @@ func (s *Service) Register(ctx context.Context, in RegistrationInput) (Client, b
 	}
 	c, found, err = s.store.ClientByMetadataHash(ctx, hash)
 	if err != nil || !found {
-		return Client{}, false, fmt.Errorf("reading registered client: %w", errors.Join(err, ErrNotFound))
+		return Client{}, false, fmt.Errorf("reading registered client: %w", cmp.Or(err, ErrNotFound))
 	}
 	return c, true, nil
 }
