@@ -187,8 +187,8 @@ func firstText(t *testing.T, res map[string]any) string {
 // the three that file or reply send mail (open world) and repeat when called
 // twice; assign and update_ticket_status are not idempotent: a repeat writes a
 // second history row or audit entry (DESIGN, the same-status rule), though it
-// changes no state. update_ticket_status is the destructive one (an administrator can move a ticket to Closed, which is
-// terminal).
+// changes no state. update_ticket_status is the destructive one (an administrator
+// can move a ticket to Closed, which is terminal).
 func TestToolAnnotations(t *testing.T) {
 	type a struct{ readOnly, destructive, idempotent, openWorld bool }
 	want := map[string]a{

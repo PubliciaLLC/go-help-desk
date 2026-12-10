@@ -64,7 +64,7 @@ func refund(ctx context.Context, cs []registerCharge) {
 //
 // Order: unavailable (feature off, or the allow-list unreadable: both a plain
 // 404) -> media type and body -> both rate buckets, charged FIRST -> the
-// Service -> the charge is given back only when no row was certainly created.
+// Service -> the charge is given back only when it is certain no row was created.
 //
 // Charging first is what makes the limits hold when requests overlap: "ask,
 // create, then charge" lets every request of a burst see a count under the
