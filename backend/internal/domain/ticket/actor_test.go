@@ -77,3 +77,26 @@ func TestActorOf_DoesNotAliasTheViewer(t *testing.T) {
 	b, _ := ticket.ActorOf(v)
 	require.Equal(t, v.UserID, *b.UserID)
 }
+
+// ClientPrefix is the client a request address counts as: an IPv6 host owns
+// its whole /64, an IPv4 address is its own client, and an address that does
+// not parse is kept as it is.
+func TestClientPrefix(t *testing.T) {
+	cases := []struct {
+		name string
+		addr string
+		want string
+	}{
+		{"ipv6 host", "2001:db8:1:2::1", "2001:db8:1:2::/64"},
+		{"second host in the same /64", "2001:db8:1:2:ffff::9", "2001:db8:1:2::/64"},
+		{"next /64 is another client", "2001:db8:1:3::1", "2001:db8:1:3::/64"},
+		{"ipv4-mapped is its ipv4 address", "::ffff:1.2.3.4", "1.2.3.4"},
+		{"ipv4 is itself", "1.2.3.4", "1.2.3.4"},
+		{"unparsable is unchanged", "garbage", "garbage"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, ticket.ClientPrefix(tc.addr))
+		})
+	}
+}

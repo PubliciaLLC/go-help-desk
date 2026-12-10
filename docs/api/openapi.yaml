@@ -3206,9 +3206,10 @@ paths:
           $ref: '#/components/responses/GuestNotFound'
         '429':
           description: |
-            A copy's link only (S1): the copy row has made its 20 replies this hour. `rate_limited`, with
-            Retry-After. Nothing is written. A guest's own link is not charged this budget, and a reply
-            refused for its body or by a read-only copy's link is not counted against it (nit 2).
+            A copy's link is charged its row's 20 replies an hour, and a guest's own link is charged the
+            ticket's 20 an hour (`guest-reply`). Either way the 21st is `rate_limited`, with Retry-After,
+            and nothing is written. The refused attempt still counts toward the hour's budget. A reply refused for its body is not counted, and neither is a reply
+            refused by a read-only copy's link (nit 2).
           headers:
             Retry-After:
               schema: {type: string}
@@ -7297,7 +7298,9 @@ paths:
         Answers 201 with the new Ticket.
         Who may follow up, and how often:
         - Staff and administrators may follow up any closed ticket they can see,
-          as many times as they like.
+          as many times as they like. A follow-up of a ticket with a guest address takes
+          a unit of the staff member's on-behalf budget (40 an hour, shared with
+          reporter_email); over it the answer is 429 and nothing is filed.
         - A reporting user may follow up their own closed ticket once. A second
           attempt is 409 follow_up_exists. Only a follow-up the follow-up action made counts
           (the link carries a follow_up flag), whoever opened it; a parent_child link staff
@@ -7363,6 +7366,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/TicketNotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '409':
           description: |
             `ticket_not_closed`: the ticket is not Closed. Or `follow_up_exists`: a

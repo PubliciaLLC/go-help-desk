@@ -30,6 +30,10 @@ const (
 	ccMailPerHour      = 10
 	ccStaffMailPerHour = 10
 	ccReplyPerHour     = 20
+
+	// guestReplyPerHour is the most replies one guest's own link may make on a
+	// ticket in an hour (the guest's own-link budget, guestReplyLimiter).
+	guestReplyPerHour = 20
 )
 
 // PrepareCCMail is the send-time step for a copy's mail (#696), run by the email

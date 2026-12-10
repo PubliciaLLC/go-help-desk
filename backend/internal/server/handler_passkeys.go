@@ -42,8 +42,14 @@ func (s *Server) passkeysAvailable() bool { return s.passkeys != nil }
 // nobody can satisfy would lock them out, so TOTP passes again until BASE_URL
 // is fixed and the administrator is told (security warnings). This is the one
 // place the two are combined.
-func (s *Server) passkeyRequiredFor(ctx context.Context, role string) bool {
-	return s.passkeysAvailable() && s.adminSvc.PasskeyRequiredFor(ctx, role)
+//
+// A read that fails is an error: a sign-in decision refuses on it (500), it is
+// not taken as "not required".
+func (s *Server) passkeyRequiredFor(ctx context.Context, role string) (bool, error) {
+	if !s.passkeysAvailable() {
+		return false, nil
+	}
+	return s.adminSvc.PasskeyRequiredFor(ctx, role)
 }
 
 // requirePasskeys answers 503 on every route that would use the ceremony
@@ -565,8 +571,16 @@ func (s *Server) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	sd, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
 	role := string(a.Role)
-	mfaReq := s.adminSvc.MFARequiredFor(r.Context(), role)
-	passkeyReq := s.passkeyRequiredFor(r.Context(), role)
+	mfaReq, err := s.adminSvc.MFARequiredFor(r.Context(), role)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	passkeyReq, err := s.passkeyRequiredFor(r.Context(), role)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	res, err := s.users.RemoveOwnPasskey(r.Context(), a.UserID, id, session.ID, sd.Epoch, mfaReq, passkeyReq, ends)
 	if err != nil {
 		switch {

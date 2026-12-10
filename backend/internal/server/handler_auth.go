@@ -75,7 +75,14 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 
 	s.tarpitIfExceeded(r.Context(), loginKey)
 
-	u, err := s.users.VerifyPasswordForSignIn(r.Context(), body.Email, body.Password, s.adminSvc.SAMLEnabled(r.Context()))
+	// Read before the check. A failed read is a 500 and counts no failure: the
+	// answer must not depend on the address, and it is not the password's fault.
+	samlOn, err := s.adminSvc.ReadSAMLEnabled(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	u, err := s.users.VerifyPasswordForSignIn(r.Context(), body.Email, body.Password, samlOn)
 	if errors.Is(err, user.ErrPasswordResetRequired) {
 		// The password was right, so this is not a failed guess: it is not
 		// counted, and it does not reset the counter either. It costs the same
@@ -145,9 +152,19 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	// the limiter reset so it never counts as a failed attempt, and before any
 	// session is written.
 	role := string(u.Role)
+	enforced, err := s.adminSvc.MFARequiredFor(r.Context(), role)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	passkeyReq, err := s.passkeyRequiredFor(r.Context(), role)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	owed := auth.SecondStep(auth.SignInFacts{
-		Enforced:        s.adminSvc.MFARequiredFor(r.Context(), role),
-		PasskeyRequired: s.passkeyRequiredFor(r.Context(), role),
+		Enforced:        enforced,
+		PasskeyRequired: passkeyReq,
 		PasskeysUsable:  s.passkeysAvailable(),
 		HasTOTP:         u.MFAEnabled,
 		Passkeys:        int(passkeys),
@@ -348,18 +365,25 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	// leaves the session where a password-and-code sign-in in that role stands:
 	// owing a first passkey, which the enrolment routes then take.
 	owesKey := false
-	if a.CleanupOnly && s.passkeyRequiredFor(r.Context(), string(a.Role)) {
-		n, err := s.passkeyStore.CountForUser(r.Context(), a.UserID)
+	if a.CleanupOnly {
+		required, err := s.passkeyRequiredFor(r.Context(), string(a.Role))
 		if err != nil {
 			handleError(w, err)
 			return
 		}
-		if n > 0 {
-			Error(w, http.StatusForbidden, "passkey_required",
-				"Your role requires a passkey. Verify with a passkey, or end the sessions that did not use MFA. If you no longer have your passkey, ask an administrator to remove it.")
-			return
+		if required {
+			n, err := s.passkeyStore.CountForUser(r.Context(), a.UserID)
+			if err != nil {
+				handleError(w, err)
+				return
+			}
+			if n > 0 {
+				Error(w, http.StatusForbidden, "passkey_required",
+					"Your role requires a passkey. Verify with a passkey, or end the sessions that did not use MFA. If you no longer have your passkey, ask an administrator to remove it.")
+				return
+			}
+			owesKey = true
 		}
-		owesKey = true
 	}
 	var body struct {
 		Code string `json:"code"`
@@ -678,7 +702,11 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	allowedDomains := s.adminSvc.AllowedEmailDomains(r.Context())
+	allowedDomains, err := s.adminSvc.ReadAllowedEmailDomains(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	u, err := s.users.UpsertSAMLUser(r.Context(), nameID, email, displayName, allowedDomains)
 	if err != nil {
 		// Every refusal the upsert can make, not just the one. Only
@@ -763,7 +791,11 @@ func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, 
 	to := "/"
 
 	role := string(u.Role)
-	if s.passkeyRequiredFor(r.Context(), role) {
+	passkeyReq, err := s.passkeyRequiredFor(r.Context(), role)
+	if err != nil {
+		return "", err
+	}
+	if passkeyReq {
 		passkeys, err := s.passkeyStore.CountForUser(r.Context(), u.ID)
 		if err != nil {
 			return "", err

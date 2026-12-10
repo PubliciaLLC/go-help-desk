@@ -174,7 +174,9 @@ func TestPasskeyRequired_DoesNotWriteTheEnforcedList(t *testing.T) {
 	defer cleanup()
 	requirePasskeysFor(t, h, "staff")
 	require.Empty(t, h.adminSvc.MFAEnforcedRoles(context.Background()))
-	require.True(t, h.adminSvc.MFARequiredFor(context.Background(), "staff"))
+	mfaReq, mfaErr := h.adminSvc.MFARequiredFor(context.Background(), "staff")
+	require.NoError(t, mfaErr)
+	require.True(t, mfaReq)
 }
 
 // The existing four outcomes, with the list set for another role.

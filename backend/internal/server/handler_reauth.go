@@ -107,7 +107,12 @@ func (s *Server) handleReauth(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusConflict, "no_password", "this account has no password; confirm it another way")
 		return
 	}
-	if !user.IsLocalAuthAllowed(u, s.adminSvc.SAMLEnabled(r.Context())) {
+	samlOn, err := s.adminSvc.ReadSAMLEnabled(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if !user.IsLocalAuthAllowed(u, samlOn) {
 		Error(w, http.StatusForbidden, "password_not_allowed", "a password cannot be used here; confirm with your identity provider")
 		return
 	}
