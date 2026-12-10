@@ -269,6 +269,7 @@ Other webhook changes:
 - **`GET` and `POST /auth/verify-email` are limited per address** (above).
 - **Password reset.** A made-up reset link is refused before the password is hashed. No change for a real link.
 - **SAML.** Identity-provider metadata fetched from a URL is refused over **4 MiB**, with an error naming the limit.
+- **OIDC.** A discovery document or key set over **1 MiB** is refused; the provider is not loaded (or a sign-in fails) and the server log names the limit.
 
 #### Headers (From 1.2)
 
