@@ -187,7 +187,7 @@ Not applicable: the harness writes no event or audit row that outlives the savep
 
 ## Counts
 
-Counted again at the CC build head (the goldens and the code as checked in on `feat/cc-recipients-build`), so every figure in this block is the current one. The method is in brackets. Recount before relying on them.
+Counted again on the beta guards branch (`test/beta-guards`; the goldens and the code as checked in there), so every figure in this block is the current one. The method is in brackets. Recount before relying on them.
 
 - Callers: 53 [`awk -F'\t' '{print $2}' | sort -u | wc -l` on each golden gives 53; `TestParityCallers_AreWhoTheTableDeclares` asserts 53].
 - Golden rows: `rest.golden` 32,962 lines, and `mcp.golden` 5,378 lines [`wc -l` and `grep -c .`; no blank or header lines; every line has five fields].

@@ -141,7 +141,7 @@ go test ./internal/domain/... ./internal/config/... ./internal/middleware/... ./
 TEST_DATABASE_URL="..." go test ./... -race -count=1 -timeout 20m
 ```
 
-If `TEST_DATABASE_URL` is not set, integration tests are skipped (not failed), except under `CI=true`, where they fail unless `TEST_DATABASE_OPTIONAL=1` is set (CI sets it for the one job that runs without a database on purpose). `-timeout 20m` is what CI uses: `internal/server` alone can run longer than `go test`'s default ten minutes under `-race`.
+If `TEST_DATABASE_URL` is not set, integration tests are skipped (not failed), except under `CI=true`, where they fail unless `TEST_DATABASE_OPTIONAL=1` is set (CI sets it in the two steps that run without a database on purpose: the unit-test step and the site OpenAPI spec tests). `-timeout 20m` is what CI uses: `internal/server` alone can run longer than `go test`'s default ten minutes under `-race`.
 
 ### The parity matrix (routes, tools, and who may call them)
 
