@@ -400,6 +400,24 @@ var guestSwitchKeys = []string{
 	KeyTicketCCAttachmentsEnabled, KeyGuestAttachmentsEnabled,
 }
 
+// ReadGuestSubmission reads guest_submission_enabled alone, for the public guest
+// routes that decide on it and nothing else (one key, not the batch). A key with
+// no row, or a value that is not a boolean, is off. A read that fails is an error.
+func (s *Service) ReadGuestSubmission(ctx context.Context) (bool, error) {
+	raw, err := s.store.Get(ctx, KeyGuestSubmissionEnabled)
+	if errors.Is(err, ErrSettingNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading guest_submission_enabled: %w", err)
+	}
+	var v bool
+	if json.Unmarshal(raw, &v) != nil {
+		return false, nil
+	}
+	return v, nil
+}
+
 // ReadGuestSwitches reads the five guest switches together. A key with no row, or
 // a value that is not a boolean, is off, as on every other path. A read that
 // fails is an error, never "off": a decision that reads it must answer the fault.

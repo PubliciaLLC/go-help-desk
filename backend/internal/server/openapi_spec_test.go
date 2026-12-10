@@ -992,8 +992,8 @@ func TestOpenAPISpec_FrameMatchesCode(t *testing.T) {
 
 	// The guest prefix is the one the auth probe never sends.
 	reached := false
-	h := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, error) {
-		return "5b0f3c2e-8d41-4c6a-9f27-0a1b2c3d4e5f", uuid.Nil, nil
+	h := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, bool, error) {
+		return "5b0f3c2e-8d41-4c6a-9f27-0a1b2c3d4e5f", uuid.Nil, true, nil
 	}, nil)(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

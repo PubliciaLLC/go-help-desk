@@ -101,3 +101,30 @@ func failGuestSwitches(h *harness) {
 		key:   admin.KeyGuestAttachmentsEnabled,
 	}))
 }
+
+// getOnlySettingFault fails the single-key read of the keys it names and leaves
+// the one-statement read of several (GetMany, which the request viewer uses)
+// alone: two different statements, of which a transient fault takes one.
+type getOnlySettingFault struct {
+	*adminstore.Store
+	keys map[string]bool
+	hits int
+}
+
+func (f *getOnlySettingFault) Get(ctx context.Context, key string) ([]byte, error) {
+	if f.keys[key] {
+		f.hits++
+		return nil, context.DeadlineExceeded
+	}
+	return f.Store.Get(ctx, key)
+}
+
+// failSettings installs the single-key fault for keys and returns it.
+func failSettings(h *harness, keys ...string) *getOnlySettingFault {
+	f := &getOnlySettingFault{Store: adminstore.New(h.q), keys: map[string]bool{}}
+	for _, k := range keys {
+		f.keys[k] = true
+	}
+	h.srv.SetAdminServiceForTest(admin.NewService(f))
+	return f
+}

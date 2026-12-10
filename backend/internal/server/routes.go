@@ -2,12 +2,15 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
@@ -713,23 +716,28 @@ func (s *Server) guestRouter() *chi.Mux {
 
 // resolveGuestToken hashes and looks up a raw token, returning the id of the
 // one ticket it names and the copy row a CC's own link belongs to (uuid.Nil for
-// the guest's link), closed or not: for READ routes. Every failure is the same
-// error; the middleware turns all of them into the same 404.
-func (s *Server) resolveGuestToken(ctx context.Context, raw string) (string, uuid.UUID, error) {
+// the guest's link), closed or not: for READ routes. A token that names nothing
+// is found=false; any other error is a fault, which the middleware answers 500.
+func (s *Server) resolveGuestToken(ctx context.Context, raw string) (string, uuid.UUID, bool, error) {
 	l, err := s.tickets.GuestLinkForToken(ctx, raw)
-	if err != nil {
-		return "", uuid.Nil, err
-	}
-	return l.Ticket.ID.String(), l.CCID, nil
+	return guestLinkResult(l, err)
 }
 
 // resolveGuestTokenForWrite is resolveGuestToken for the routes that change
-// something. A closed ticket fails here with the same error as a bad token, so
-// the refusal is the generic 404 and does not reveal that the ticket exists.
-func (s *Server) resolveGuestTokenForWrite(ctx context.Context, raw string) (string, uuid.UUID, error) {
+// something. A closed ticket is found=false here, as a bad token is, so the
+// refusal is the generic 404 and does not reveal that the ticket exists.
+func (s *Server) resolveGuestTokenForWrite(ctx context.Context, raw string) (string, uuid.UUID, bool, error) {
 	l, err := s.tickets.GuestLinkForWrite(ctx, raw)
-	if err != nil {
-		return "", uuid.Nil, err
+	return guestLinkResult(l, err)
+}
+
+// guestLinkResult is the resolver answer for one token lookup.
+func guestLinkResult(l ticket.GuestLink, err error) (string, uuid.UUID, bool, error) {
+	if errors.Is(err, ticket.ErrGuestTokenNotFound) {
+		return "", uuid.Nil, false, nil
 	}
-	return l.Ticket.ID.String(), l.CCID, nil
+	if err != nil {
+		return "", uuid.Nil, false, fmt.Errorf("resolving guest token: %w", err)
+	}
+	return l.Ticket.ID.String(), l.CCID, true, nil
 }

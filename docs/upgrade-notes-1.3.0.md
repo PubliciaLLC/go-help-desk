@@ -336,6 +336,7 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 
 #### REST: every caller
 
+- **A guest or copy link whose token, ticket or switch cannot be read answers `500 internal_error`, not `404`** (From 1.2 for the guest's own link; Beta only for copy links and the copy switches). The public guest routes answer `500` for a switch they cannot read.
 - **A copy's mail, or a guest's or copy's link resend, whose switch cannot be read at send time is retried** (Beta only). It was dropped and logged as "nobody to send it to". The guest's own resend was dropped the same way from 1.2.
 - **An unknown `scope` on `GET /tickets` is `400 bad_request` "unknown scope"** (From 1.2). It was read as `mine`. The value is case-sensitive, so `?scope=Mine` is `400` too; an absent or empty `scope` is still the default.
 - **`GET /staff` no longer lists other requesters** (Beta only: 1.2 has no such route). It names staff and administrators (disabled ones too, `assignable: false`) and any account that currently holds a ticket. A requester's name reaches staff on the ticket that is about them. A script that picked a requester out of `/staff` should use `GET /users/lookup` (session only) or send `reporter_email`. The Audit Log's Actor filter takes its names from `GET /admin/users` with a search.

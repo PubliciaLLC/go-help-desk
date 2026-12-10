@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
@@ -35,24 +36,26 @@ import (
 // and not in the seventeen beneath them. Here /tickets keeps one total rule:
 // you are signed in, or you are not there.
 
-// guestTicketFromRequest returns the ticket the request's token named.
+// guestTicketFromRequest returns the ticket the request's token named. A request
+// that names no ticket is ticket.ErrNotFound; any other error is a fault reading
+// it.
 //
 // The id comes from the middleware, never from the URL or the body, so there
 // is no parameter for a guest to change.
-func (s *Server) guestTicketFromRequest(r *http.Request) (ticket.Ticket, bool) {
+func (s *Server) guestTicketFromRequest(r *http.Request) (ticket.Ticket, error) {
 	idStr, ok := authmw.GuestTicketID(r)
 	if !ok {
-		return ticket.Ticket{}, false
+		return ticket.Ticket{}, ticket.ErrNotFound
 	}
 	id, err := uuid.Parse(idStr)
 	if err != nil {
-		return ticket.Ticket{}, false
+		return ticket.Ticket{}, ticket.ErrNotFound
 	}
 	t, err := s.tickets.GetByID(r.Context(), id)
 	if err != nil {
-		return ticket.Ticket{}, false
+		return ticket.Ticket{}, fmt.Errorf("reading the guest's ticket: %w", err)
 	}
-	return t, true
+	return t, nil
 }
 
 // POST /api/v1/guest/tickets
@@ -61,7 +64,12 @@ func (s *Server) guestTicketFromRequest(r *http.Request) (ticket.Ticket, bool) {
 // this should not advertise that it could.
 func (s *Server) handleGuestCreateTicket(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+	submission, err := s.adminSvc.ReadGuestSubmission(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if !submission {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -154,7 +162,12 @@ func (s *Server) handleGuestCreateTicket(w http.ResponseWriter, r *http.Request)
 	// policy). Refused before anything is written, like every other check here.
 	// The chain (the type belongs to the category, the item to the type, nothing
 	// archived) is the ticket service's, the same code staff go through.
-	typeID, itemID, err := guestPick(s.levelsOf(ctx, catalogue.Guest), body.TypeID, body.ItemID)
+	levels, err := s.guestLevels(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	typeID, itemID, err := guestPick(levels, body.TypeID, body.ItemID)
 	if err != nil {
 		Error(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -309,7 +322,12 @@ type guestField struct {
 // for nothing.
 func (s *Server) handleGuestFields(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+	submission, err := s.adminSvc.ReadGuestSubmission(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if !submission {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -362,9 +380,8 @@ func (s *Server) serveGuestFields(w http.ResponseWriter, r *http.Request) {
 // GET /api/v1/guest/ticket
 func (s *Server) handleGuestGetTicket(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	t, ok := s.guestTicketFromRequest(r)
-	if !ok || !s.guestLinkMayReach(r, t) {
-		Error(w, http.StatusNotFound, "not_found", "not found")
+	t, ok := s.admitGuest(w, r, guestLinkMayReach)
+	if !ok {
 		return
 	}
 	replies, err := s.tickets.ListReplies(r.Context(), t.ID)
@@ -474,9 +491,8 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 	// The guest's own link replies in guest submission; a copy's link replies
 	// while its position admits it on this kind of ticket, and a read-only copy
 	// is refused below (WP-11b 2).
-	t, ok := s.guestTicketFromRequest(r)
-	if !ok || !s.guestLinkMayReach(r, t) {
-		Error(w, http.StatusNotFound, "not_found", "not found")
+	t, ok := s.admitGuest(w, r, guestLinkMayReach)
+	if !ok {
 		return
 	}
 	var body struct {
@@ -561,9 +577,8 @@ func (s *Server) handleGuestUploadAttachment(w http.ResponseWriter, r *http.Requ
 	// link uploads in guest submission. A copy's link uploads where its position
 	// admits it on this kind of ticket, and only at a tier that may attach: a
 	// read-only copy is refused here, before any budget is spent or byte read.
-	t, ok := s.guestTicketFromRequest(r)
-	if !ok || !s.guestUploadsMayReach(r, t) {
-		Error(w, http.StatusNotFound, "not_found", "not found")
+	t, ok := s.admitGuest(w, r, guestUploadsMayReach)
+	if !ok {
 		return
 	}
 	actor := ticket.Actor{Role: user.RoleUser}
@@ -699,11 +714,12 @@ func retryAfterSeconds(d time.Duration) string {
 // ticket's does, and is NOT in the response: the answer is the new tracking
 // number and nothing else, as for a normal submission.
 func (s *Server) handleGuestFollowUp(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.guestTicketFromRequest(r)
 	// A CC's link never follows up: a follow-up is the guest's, and a copy must
 	// not open a ticket of its own (§2.2).
-	if !ok || !s.tickets.IsClosed(t) || !s.guestOwnLinkMayReach(r) {
-		Error(w, http.StatusNotFound, "not_found", "not found")
+	t, ok := s.admitGuest(w, r, func(own bool, sw admin.GuestSwitches, t ticket.Ticket) bool {
+		return own && sw.Submission && s.tickets.IsClosed(t)
+	})
+	if !ok {
 		return
 	}
 	ctx := r.Context()
@@ -713,7 +729,9 @@ func (s *Server) handleGuestFollowUp(w http.ResponseWriter, r *http.Request) {
 	// What the guest chose is kept while guests are shown it (#711), and the
 	// type routes the follow-up to the queue the original went to; a level
 	// archived since falls back, silently. Otherwise it carries none, as before.
-	keep := s.followUpKeep(ctx, t, s.levelsOf(ctx, catalogue.Guest))
+	// The levels are the ones GuestAuth read for this request: one read, a fault
+	// already answered.
+	keep := s.followUpKeep(ctx, t, authmw.GetViewer(r).Levels)
 	var routedType *uuid.UUID
 	if keep.Types {
 		routedType = t.TypeID
@@ -752,7 +770,12 @@ func (s *Server) handleGuestResend(w http.ResponseWriter, r *http.Request) {
 	// Off is the only position with no link at all. In copy recipients only a
 	// resend may still send a CC their own link; PrepareGuestLink decides what
 	// it sends, at send time, so this answer does not depend on a match.
-	if !s.adminSvc.GuestCCLinksAllowed(ctx) {
+	sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if sw.Position() == admin.GuestPositionOff {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
@@ -946,13 +969,6 @@ func refundable(status int, code string) bool {
 // removes only that row. Every refusal is the guest's generic 404, which is also
 // what a row that belongs to another ticket is answered with (M2).
 
-// guestCCsMayReach is the gate of a copy route a guest's link reaches: copy
-// recipients are on, and the link reaches the ticket (the guest position and
-// the kind of ticket, as for every guest read).
-func (s *Server) guestCCsMayReach(r *http.Request, t ticket.Ticket) bool {
-	return s.adminSvc.TicketCCEnabled(r.Context()) && s.guestLinkMayReach(r, t)
-}
-
 // guestNotFound is the generic answer of every guest refusal.
 func guestNotFound(w http.ResponseWriter) {
 	Error(w, http.StatusNotFound, "not_found", "not found")
@@ -964,9 +980,8 @@ func guestNotFound(w http.ResponseWriter) {
 // sees its own row only, in the copy's shape.
 func (s *Server) handleGuestListCCs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	t, ok := s.guestTicketFromRequest(r)
-	if !ok || !s.guestCCsMayReach(r, t) {
-		guestNotFound(w)
+	t, ok := s.admitGuest(w, r, guestCCsMayReach)
+	if !ok {
 		return
 	}
 	rows, err := s.tickets.CopiesOf(ctx, t.ID)
@@ -998,9 +1013,10 @@ func (s *Server) handleGuestListCCs(w http.ResponseWriter, r *http.Request) {
 // shape, as the requester side of the ticket.
 func (s *Server) handleGuestAddCC(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	t, ok := s.guestTicketFromRequest(r)
-	if !ok || !ownGuestLink(r) || !s.guestCCsMayReach(r, t) {
-		guestNotFound(w)
+	t, ok := s.admitGuest(w, r, func(own bool, sw admin.GuestSwitches, t ticket.Ticket) bool {
+		return own && guestCCsMayReach(own, sw, t)
+	})
+	if !ok {
 		return
 	}
 	var body struct {
@@ -1033,10 +1049,13 @@ func (s *Server) handleGuestAddCC(w http.ResponseWriter, r *http.Request) {
 // same generic 404: a 403 would say the row is there.
 func (s *Server) handleGuestRemoveCC(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	t, ok := s.guestTicketFromRequest(r)
 	ccID, err := uuid.Parse(chi.URLParam(r, "ccId"))
-	if !ok || err != nil || !s.guestCCsMayReach(r, t) {
+	if err != nil {
 		guestNotFound(w)
+		return
+	}
+	t, ok := s.admitGuest(w, r, guestCCsMayReach)
+	if !ok {
 		return
 	}
 	v := authmw.GetViewer(r)

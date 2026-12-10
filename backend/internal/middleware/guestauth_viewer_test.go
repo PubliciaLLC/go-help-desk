@@ -38,7 +38,7 @@ func TestGuestAuth_BuildsAGuestViewer(t *testing.T) {
 // A refused token builds nothing: the handler is never reached.
 func TestGuestAuth_RefusedTokenBuildsNoViewer(t *testing.T) {
 	ran := false
-	h := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, error) { return "", uuid.Nil, errNope }, nil)(
+	h := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, bool, error) { return "", uuid.Nil, false, nil }, nil)(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran = true }))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Guest abc123")
@@ -62,7 +62,7 @@ func TestGuestAuth_ANonUUIDTicketIsRefusedLikeABadToken(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec, ran
 	}
-	bad, _ := serve(func(context.Context, string) (string, uuid.UUID, error) { return "", uuid.Nil, errNope })
+	bad, _ := serve(func(context.Context, string) (string, uuid.UUID, bool, error) { return "", uuid.Nil, false, nil })
 	badBody, _ := io.ReadAll(bad.Result().Body)
 
 	for _, id := range []string{"the-ticket", "", "not-a-uuid", uuid.Nil.String()[:35], "5b0f3c2e-8d41-4c6a-9f27-0a1b2c3d4e5fXX"} {
@@ -111,7 +111,7 @@ func TestGuestAuth_LevelsAreReadOnlyForAGoodTokenAndAFaultIs500(t *testing.T) {
 		return catalogue.Levels{}, errors.New("db down")
 	}
 
-	refused := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, error) { return "", uuid.Nil, errNope }, levels)(
+	refused := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, bool, error) { return "", uuid.Nil, false, nil }, levels)(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("must not run") }))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Guest abc123")
@@ -144,7 +144,7 @@ func TestGuestAuth_CCLinkNamesItsCopyRow(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var seen viewer.Viewer
-			resolve := func(context.Context, string) (string, uuid.UUID, error) { return tid.String(), tc.cc, nil }
+			resolve := func(context.Context, string) (string, uuid.UUID, bool, error) { return tid.String(), tc.cc, true, nil }
 			h := authmw.GuestAuth(resolve, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				seen = authmw.GetViewer(r)
 			}))

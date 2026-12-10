@@ -4972,6 +4972,12 @@ straight away. Reading and writing are different lookups:
   the refusal does not reveal that the ticket exists. A request that races the
   close past the middleware is mapped to the same `404`, not the `409` a
   signed-in reporter gets: see "Races" below.
+- **A fault is not a refusal.** A fault resolving the token, reading the ticket
+  or reading a guest switch is `500 internal_error`, logged, and never the
+  generic `404`. It does not depend on whether the token is real, so it is no
+  oracle, and a `404` would send a guest to ask for a new link, which rotates
+  the one they hold. The public guest routes with no token answer the same way
+  for a switch they cannot read.
 
 The replacement link is created when the email carrying it is **sent**, not
 inside the transaction of the change (#164). Notifications are queued in an

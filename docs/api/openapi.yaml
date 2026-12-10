@@ -14917,7 +14917,8 @@ components:
         Send `Authorization: Guest <token>`, the per-ticket token from a guest
         link. It names exactly one ticket; there is no id in any guest path.
         Every failure (missing, malformed, expired, rotated, closed ticket on
-        a write route) is the same 404 not_found.
+        a write route) is the same 404 not_found. A fault looking the token,
+        its ticket or a guest switch up is 500 internal_error, not 404.
   parameters:
     TicketRef:
       name: id
