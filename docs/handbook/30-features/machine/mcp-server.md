@@ -110,7 +110,7 @@ Not applicable: the MCP server owns no table. The connection tables are in [[dat
 11. The 301st write by one account in a minute is refused with `429 rate_limited`. (test: backend/internal/middleware/actorlimit_test.go#TestActorLimit_RefusesThe301stWriteInAMinute)
 12. A tool that panics answers the tool error "internal error", and the panic is logged with its stack. (src: backend/internal/mcp/server.go#scoped)
 > [!question] No test pins this.
-13. A failure from below a tool answers "<op> failed" and marks the call as an error in its log line. (src: backend/internal/mcp/server.go#storeErr)
+13. A failure from below a tool answers "<op> failed" and marks the call as an error in its log line. A COMMIT whose outcome is unknown answers "<op>: the change may have been saved; check before trying again", marked as an error too. (src: backend/internal/mcp/server.go#storeErr)
 > [!question] No test pins this.
 14. A request whose `Origin` names another site is refused before its credential is read, so a wrong key and a valid one get the same `403`. (test: backend/internal/server/protect_mcp_origin_test.go#TestMCPOrigin_RefusalComesBeforeAuthentication)
 15. `GET /mcp` answers `405`, and an unknown path under `/mcp/` answers `404`. (test: backend/internal/mcp/transport_test.go#TestHandler_RoutesBothTransports)
