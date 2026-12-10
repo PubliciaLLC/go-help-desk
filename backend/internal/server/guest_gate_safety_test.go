@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -30,8 +29,8 @@ func TestGuestWrites_CountAgainstTheSignedInAccountsBudget(t *testing.T) {
 	// limiter of its own and answers 404 without a token, so the budget is the
 	// only thing that can answer 429 here.
 	s := New(&config.Config{JWTSecret: probeJWTSecret, ActorRateLimitPerMinute: 1}, oneAccountSessionStore{uid: uuid.New()}, nil, &ticket.Service{},
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, authmw.APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, error) {
-			return auth.APIKey{}, user.User{}, errors.New("unknown key")
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, authmw.APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, bool, error) {
+			return auth.APIKey{}, user.User{}, false, nil
 		}), probeOAuthClients{}, nil, nil, nil, nil, WithRateLimitStore(newMemRateStore()))
 
 	first := httptest.NewRecorder()

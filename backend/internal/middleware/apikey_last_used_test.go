@@ -32,8 +32,8 @@ func serveWithKey(t *testing.T, key auth.APIKey, u user.User, cancel bool) (call
 	key.HashedToken = auth.HashToken(raw)
 	called = make(chan usedCall, 4)
 
-	lookup := APIKeyAuthFunc(func(_ context.Context, _ string) (auth.APIKey, user.User, error) {
-		return key, u, nil
+	lookup := APIKeyAuthFunc(func(_ context.Context, _ string) (auth.APIKey, user.User, bool, error) {
+		return key, u, true, nil
 	})
 	mark := APIKeyMarkUsedFunc(func(ctx context.Context, id uuid.UUID, at time.Time) error {
 		// Whether the context survived the request is read before the send, so

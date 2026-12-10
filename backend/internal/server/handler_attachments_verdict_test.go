@@ -13,11 +13,8 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/plugin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
-	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/reputation"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
@@ -206,17 +203,7 @@ func newVerdictRig(t *testing.T, h *harness, respond http.HandlerFunc) *verdictR
 	}))
 	t.Cleanup(ts.Close)
 
-	apiKeyLookup := authmw.APIKeyAuthFunc(func(ctx context.Context, hashed string) (auth.APIKey, user.User, error) {
-		k, err := h.authStore.GetByHash(ctx, hashed)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		u, err := h.userSvc.GetByID(ctx, k.UserID)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		return k, u, nil
-	})
+	apiKeyLookup := server.APIKeyLookup(h.authStore, h.userSvc)
 
 	srv := server.New(
 		&config.Config{

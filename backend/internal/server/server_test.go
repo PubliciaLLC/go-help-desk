@@ -60,7 +60,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
-	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
@@ -430,17 +429,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	require.NoError(t, err)
 
 	// API key lookup closure.
-	apiKeyLookup := authmw.APIKeyAuthFunc(func(ctx context.Context, hashed string) (auth.APIKey, user.User, error) {
-		k, err := authSt.GetByHash(ctx, hashed)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		u, err := userSvc.GetByID(ctx, k.UserID)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		return k, u, nil
-	})
+	apiKeyLookup := server.APIKeyLookup(authSt, userSvc)
 
 	cfg := &config.Config{
 		SessionSecret: "test-session-secret-32-bytes-long!",
@@ -2118,17 +2107,7 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, testutil.NewJoiningTxRunner(q, dispatcher), nil)
 	require.NoError(t, ticketSvc.LoadSystemStatuses(ctx))
 
-	apiKeyLookup := authmw.APIKeyAuthFunc(func(ctx context.Context, hashed string) (auth.APIKey, user.User, error) {
-		k, err := authSt.GetByHash(ctx, hashed)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		u, err := userSvc.GetByID(ctx, k.UserID)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		return k, u, nil
-	})
+	apiKeyLookup := server.APIKeyLookup(authSt, userSvc)
 
 	cfg := &config.Config{
 		SessionSecret: "test-session-secret-32-bytes-long!",

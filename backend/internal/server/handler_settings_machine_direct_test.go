@@ -29,7 +29,7 @@ func TestSettingsHandler_RefusesAMachineWithoutTheRouter(t *testing.T) {
 	s := &Server{}
 	key := auth.APIKey{ID: uuid.New(), Scopes: []string{"settings:read", "settings:write"}}
 	owner := user.User{ID: uuid.New(), Role: user.RoleAdmin}
-	lookup := func(context.Context, string) (auth.APIKey, user.User, error) { return key, owner, nil }
+	lookup := func(context.Context, string) (auth.APIKey, user.User, bool, error) { return key, owner, true, nil }
 
 	mux := chi.NewRouter()
 	mux.Use(authmw.APIKeyAuth(lookup, nil))

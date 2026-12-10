@@ -6904,8 +6904,10 @@ Tests: `TestOriginPolicy_Allows` (the comparison), `TestMCPOrigin_*` (the check 
 | AI assistants of any person (requester, staff, administrator) | OAuth 2.1 authorization code + PKCE (1.3.0) | The person approves the app in the browser; the app gets its own one-hour token, refreshed and revocable, acting as that person with exactly their access, on `/mcp` only. See [MCP connections](#mcp-connections-oauth-authorization-code-with-pkce-130) |
 | MCP | Inherits from above | Served at `/mcp` (Streamable HTTP) and `/mcp/sse` + `/mcp/message` (SSE), behind the authentication methods of `/api/` (a session, an API key, an OAuth client) and, on `/mcp` only, a connection token; scopes are enforced per tool. It calls the domain services directly, not the REST API, so a rule that lives in a REST handler would not apply to it. Since 1.3.0 no rule does: what a caller may see or set is decided by the viewer-keyed functions in the domain and by the shared doors (`Server.CreateTicket`, `AddReply`, `CreateFollowUp`, `ListTickets`, `TicketView`), which both surfaces call. Requesters hold no API key: a requester reaches MCP by a web session, through an OAuth client whose service user has the user role, or through a connection token that acts as them (MCP connections). |
 
-Sessions are server-side rows, not self-contained cookies, because that is the
-only shape in which a session can be revoked. Logout, a password change, an MFA
+A session row that cannot be read is a `500`, not "no session": the browser is
+not sent to sign in for an outage. Sessions are server-side rows, not
+self-contained cookies, because that is the only shape in which a session can be
+revoked. Logout, a password change, an MFA
 reset, a role change, disabling and deleting all take effect on the next
 request. A session whose owner is disabled or deleted stops loading whether or
 not anything deleted it, and the session id rotates on login and on any
@@ -9372,8 +9374,10 @@ the token only when all of these hold:
 Every refusal is the same `401` with the same body as a request with no
 credential. **If the lookup itself fails, the answer is `500`, not `401`**:
 "could not check" is neither a bad token nor a way in. The same holds when the
-connections switch cannot be read. (An API key whose lookup fails is still a
-`401`.)
+connections switch cannot be read. The same holds for an API key, an OAuth client
+and a session: a lookup that fails is `500 internal_error`, never "signed out" or
+a bad credential. A key or client that is not there, or whose owner is gone, is
+still the `401` it was.
 
 It then attaches:
 

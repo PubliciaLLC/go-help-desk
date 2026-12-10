@@ -266,10 +266,10 @@ func TestConnectionAuth_RefusedTokenIsNotMarkedUsed(t *testing.T) {
 // what keeps it off REST. The REST chain is SessionAuth, APIKeyAuth, BearerAuth.
 func TestConnectionToken_NoRESTAuthenticatorAcceptsIt(t *testing.T) {
 	chain := func(next http.Handler) http.Handler {
-		return SessionAuth(nil)(APIKeyAuth(func(context.Context, string) (auth.APIKey, user.User, error) {
-			return auth.APIKey{}, user.User{}, errors.New("no")
-		}, nil)(BearerAuth("secret-secret-secret-secret-secret-0", func(context.Context, string) (auth.OAuthClient, user.User, error) {
-			return auth.OAuthClient{}, user.User{}, errors.New("no")
+		return SessionAuth(nil)(APIKeyAuth(func(context.Context, string) (auth.APIKey, user.User, bool, error) {
+			return auth.APIKey{}, user.User{}, false, nil
+		}, nil)(BearerAuth("secret-secret-secret-secret-secret-0", func(context.Context, string) (auth.OAuthClient, user.User, bool, error) {
+			return auth.OAuthClient{}, user.User{}, false, nil
 		})(next)))
 	}
 	var got *Actor

@@ -86,8 +86,8 @@ func TestUpdateSettings_RefusesAnOAuthClientItself(t *testing.T) {
 	const jwtSecret = "a-test-secret-that-is-long-enough-to-sign"
 	client := auth.OAuthClient{ID: uuid.New(), ClientID: "settings-writer", HashedSecret: "hashed", Scopes: []string{"settings:write"}}
 	svcUser := user.User{ID: uuid.New(), Role: user.RoleAdmin, ServiceAccount: true}
-	lookup := authmw.OAuthClientLookupFunc(func(context.Context, string) (auth.OAuthClient, user.User, error) {
-		return client, svcUser, nil
+	lookup := authmw.OAuthClientLookupFunc(func(context.Context, string) (auth.OAuthClient, user.User, bool, error) {
+		return client, svcUser, true, nil
 	})
 	token, err := auth.IssueAccessToken(client, client.Scopes, jwtSecret)
 	if err != nil {

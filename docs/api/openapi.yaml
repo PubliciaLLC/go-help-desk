@@ -14880,7 +14880,8 @@ components:
       description: |
         Browser session. An opaque id; the session is a server-side row, so
         logout, password change, MFA reset, role change and disabling revoke
-        it on the next request. Set by the sign-in routes; HttpOnly,
+        it on the next request. A session row that cannot be read is 500
+        internal_error, not 401. Set by the sign-in routes; HttpOnly,
         SameSite=Lax, 7-day lifetime, and Secure when the instance's BASE_URL
         is https. A session that has passed the password
         but not the second factor is refused by every operation whose
@@ -14891,7 +14892,8 @@ components:
       name: Authorization
       description: |
         Send `Authorization: ApiKey <token>`. Acts at the owning user's role
-        and counts as having passed MFA. The values listed in an operation's
+        and counts as having passed MFA. A fault looking the key up is 500
+        internal_error, not 401. The values listed in an operation's
         security requirement are the one scope that operation needs; GET
         needs resource:read, every other method resource:write, and write
         implies read. An empty list means the operation reaches a key with no

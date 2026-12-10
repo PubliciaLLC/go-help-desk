@@ -4,7 +4,6 @@ package middleware
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -92,11 +91,11 @@ func TestAPIKeyAuth_ValidKey_SetsActor(t *testing.T) {
 		Scopes:      []string{"tickets:read"},
 	}
 
-	lookup := APIKeyAuthFunc(func(_ context.Context, h string) (auth.APIKey, user.User, error) {
+	lookup := APIKeyAuthFunc(func(_ context.Context, h string) (auth.APIKey, user.User, bool, error) {
 		if h == hashed {
-			return key, expectedUser, nil
+			return key, expectedUser, true, nil
 		}
-		return auth.APIKey{}, user.User{}, http.ErrNoCookie
+		return auth.APIKey{}, user.User{}, false, nil
 	})
 
 	var captured *Actor
@@ -128,8 +127,8 @@ func TestAPIKeyAuth_ExpiredKey_PassesThrough(t *testing.T) {
 	}
 	u := user.User{ID: key.UserID, Role: user.RoleUser}
 
-	lookup := APIKeyAuthFunc(func(_ context.Context, _ string) (auth.APIKey, user.User, error) {
-		return key, u, nil
+	lookup := APIKeyAuthFunc(func(_ context.Context, _ string) (auth.APIKey, user.User, bool, error) {
+		return key, u, true, nil
 	})
 
 	var captured *Actor
@@ -148,10 +147,10 @@ func TestAPIKeyAuth_ExpiredKey_PassesThrough(t *testing.T) {
 func TestAPIKeyAuth_SkipsWhenActorAlreadySet(t *testing.T) {
 	existingActor := &Actor{UserID: uuid.New(), Role: user.RoleAdmin, MFAPassed: true}
 
-	lookup := APIKeyAuthFunc(func(_ context.Context, _ string) (auth.APIKey, user.User, error) {
+	lookup := APIKeyAuthFunc(func(_ context.Context, _ string) (auth.APIKey, user.User, bool, error) {
 		// Should never be called.
 		t.Fatal("lookup should not be called when actor is already set")
-		return auth.APIKey{}, user.User{}, nil
+		return auth.APIKey{}, user.User{}, true, nil
 	})
 
 	var captured *Actor
@@ -210,8 +209,8 @@ func TestBearerAuth_ActorCarriesTheClientRowID(t *testing.T) {
 		ID: uuid.New(), ClientID: "client-abc", Scopes: []string{"tickets:read"},
 	}, []string{"tickets:read"}, jwtSecret)
 	require.NoError(t, err)
-	lookup := func(_ context.Context, clientID string) (auth.OAuthClient, user.User, error) {
-		return auth.OAuthClient{ID: rowID, ClientID: clientID}, serviceUser(nil), nil
+	lookup := func(_ context.Context, clientID string) (auth.OAuthClient, user.User, bool, error) {
+		return auth.OAuthClient{ID: rowID, ClientID: clientID}, serviceUser(nil), true, nil
 	}
 	var captured *Actor
 	h := BearerAuth(jwtSecret, lookup)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -242,8 +241,8 @@ func TestBearerAuth_SecretVersion(t *testing.T) {
 		return tok
 	}
 	// The client as stored now: its secret has been rotated to newHash.
-	lookup := func(_ context.Context, clientID string) (auth.OAuthClient, user.User, error) {
-		return auth.OAuthClient{ClientID: clientID, HashedSecret: newHash}, serviceUser(nil), nil
+	lookup := func(_ context.Context, clientID string) (auth.OAuthClient, user.User, bool, error) {
+		return auth.OAuthClient{ClientID: clientID, HashedSecret: newHash}, serviceUser(nil), true, nil
 	}
 	run := func(token string) *Actor {
 		var captured *Actor
@@ -281,8 +280,8 @@ func bearerActor(t *testing.T, u user.User, lookupErr error) *Actor {
 		ID: uuid.New(), ClientID: "client-abc", Scopes: []string{"tickets:read"},
 	}, []string{"tickets:read"}, jwtSecret)
 	require.NoError(t, err)
-	lookup := func(_ context.Context, clientID string) (auth.OAuthClient, user.User, error) {
-		return auth.OAuthClient{ClientID: clientID}, u, lookupErr
+	lookup := func(_ context.Context, clientID string) (auth.OAuthClient, user.User, bool, error) {
+		return auth.OAuthClient{ClientID: clientID}, u, lookupErr == nil, lookupErr
 	}
 	var captured *Actor
 	handler := BearerAuth(jwtSecret, lookup)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -363,8 +362,8 @@ func TestAPIKeyAuth_DisabledUser_AttachesNoActor(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			lookup := APIKeyAuthFunc(func(_ context.Context, _ string) (auth.APIKey, user.User, error) {
-				return auth.APIKey{ID: uuid.New(), Scopes: []string{"tickets:read"}}, tc.u, nil
+			lookup := APIKeyAuthFunc(func(_ context.Context, _ string) (auth.APIKey, user.User, bool, error) {
+				return auth.APIKey{ID: uuid.New(), Scopes: []string{"tickets:read"}}, tc.u, true, nil
 			})
 
 			var got *Actor
@@ -392,10 +391,10 @@ func TestAPIKeyAuth_DisabledUser_AttachesNoActor(t *testing.T) {
 // than relying on the query to keep doing that.
 func TestAPIKeyAuth_SoftDeletedUser_AttachesNoActor(t *testing.T) {
 	deleted := time.Now()
-	lookup := APIKeyAuthFunc(func(_ context.Context, _ string) (auth.APIKey, user.User, error) {
+	lookup := APIKeyAuthFunc(func(_ context.Context, _ string) (auth.APIKey, user.User, bool, error) {
 		return auth.APIKey{ID: uuid.New()}, user.User{
 			ID: uuid.New(), Role: user.RoleStaff, DeletedAt: &deleted,
-		}, nil
+		}, true, nil
 	})
 
 	var got *Actor
@@ -411,8 +410,8 @@ func TestAPIKeyAuth_SoftDeletedUser_AttachesNoActor(t *testing.T) {
 
 // clientFound is the lookup for tests about token validity itself: the client
 // still exists, so the only thing under test is the token.
-func clientFound(_ context.Context, clientID string) (auth.OAuthClient, user.User, error) {
-	return auth.OAuthClient{ClientID: clientID}, serviceUser(nil), nil
+func clientFound(_ context.Context, clientID string) (auth.OAuthClient, user.User, bool, error) {
+	return auth.OAuthClient{ClientID: clientID}, serviceUser(nil), true, nil
 }
 
 // A signature-valid, unexpired token for a client that has since been deleted
@@ -425,8 +424,8 @@ func TestBearerAuth_DeletedClient_PassesThrough(t *testing.T) {
 	}, []string{"tickets:read"}, jwtSecret)
 	require.NoError(t, err)
 
-	notFound := func(_ context.Context, _ string) (auth.OAuthClient, user.User, error) {
-		return auth.OAuthClient{}, user.User{}, errors.New("no such client")
+	notFound := func(_ context.Context, _ string) (auth.OAuthClient, user.User, bool, error) {
+		return auth.OAuthClient{}, user.User{}, false, nil
 	}
 
 	var captured *Actor
@@ -519,8 +518,8 @@ func TestSessionAuth_KeyHeaderDoesNotReadTheSession(t *testing.T) {
 func apiKeyActor(t *testing.T, role user.Role) *Actor {
 	t.Helper()
 	const raw = "deadbeefdeadbeefdeadbeef12345679"
-	lookup := APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, error) {
-		return auth.APIKey{ID: uuid.New(), Scopes: []string{"tickets:read"}}, user.User{ID: uuid.New(), Role: role}, nil
+	lookup := APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, bool, error) {
+		return auth.APIKey{ID: uuid.New(), Scopes: []string{"tickets:read"}}, user.User{ID: uuid.New(), Role: role}, true, nil
 	})
 	var got *Actor
 	h := APIKeyAuth(lookup, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = GetActor(r) }))

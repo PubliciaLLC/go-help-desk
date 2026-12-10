@@ -135,10 +135,14 @@ func (s *Store) New(r *http.Request, name string) (*sessions.Session, error) {
 	}
 
 	row, err := s.q.GetSession(r.Context(), id)
-	if err != nil {
-		// Includes sql.ErrNoRows, which is the normal outcome after a session
-		// is revoked or expires. Not an error the caller can do anything with.
+	if errors.Is(err, sql.ErrNoRows) {
+		// The normal outcome after a session is revoked or expires: a fresh session.
 		return session, nil
+	}
+	if err != nil {
+		// A row that cannot be read is a fault, not a signed-out browser. The
+		// session is non-nil: gorilla's registry sets its name on it.
+		return session, fmt.Errorf("reading session: %w", err)
 	}
 
 	// GetSession embeds the session row because it joins users to exclude

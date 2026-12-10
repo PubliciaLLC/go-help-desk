@@ -1648,7 +1648,7 @@ func TestAuthStore_APIKeys(t *testing.T) {
 
 	require.NoError(t, as.Delete(ctx, k.ID))
 	_, err = as.GetByHash(ctx, hashed)
-	require.Error(t, err)
+	require.ErrorIs(t, err, auth.ErrNotFound, "a key that is gone is not found, not a fault")
 }
 
 // created_by records who issued a key (#450): the owner for a key they made

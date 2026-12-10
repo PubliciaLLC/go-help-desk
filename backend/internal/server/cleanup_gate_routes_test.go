@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -67,8 +66,8 @@ func (cleanupProbeStore) Get(r *http.Request, name string) (*sessions.Session, e
 
 // cleanupRouteServer is routeOnlyServer with the restricted-session store.
 func cleanupRouteServer() *Server {
-	lookup := authmw.APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, error) {
-		return auth.APIKey{}, user.User{}, errors.New("unknown key")
+	lookup := authmw.APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, bool, error) {
+		return auth.APIKey{}, user.User{}, false, nil
 	})
 	return New(&config.Config{JWTSecret: probeJWTSecret}, cleanupProbeStore{}, nil, &ticket.Service{},
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, lookup, probeOAuthClients{}, nil, nil, nil, nil)
