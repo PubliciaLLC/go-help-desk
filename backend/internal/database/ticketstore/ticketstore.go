@@ -137,6 +137,9 @@ func (s *Store) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (ticket.Tick
 }
 
 func (s *Store) GetByTrackingNumber(ctx context.Context, tn ticket.TrackingNumber) (ticket.Ticket, error) {
+	if !database.StorableText(string(tn)) {
+		return ticket.Ticket{}, wrapNotFound(sql.ErrNoRows, "ticket", string(tn))
+	}
 	row, err := s.q.GetTicketByTrackingNumber(ctx, string(tn))
 	if err != nil {
 		return ticket.Ticket{}, wrapNotFound(err, "ticket", string(tn))
