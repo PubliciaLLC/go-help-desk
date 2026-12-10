@@ -323,5 +323,5 @@ func TestProfiles_CopyProfilesOpenTheirSwitches(t *testing.T) {
 	for _, tc := range cases {
 		require.Equal(t, tc.want, capability.GateOpen(tc.profile, tc.gate, tc.p), "%s %s %s", tc.profile, tc.gate, tc.p)
 	}
-	require.Len(t, capability.Profiles, 21, "the 18 profiles of WP-11, the three copy profiles of WP-13 and cc_uploads_off")
+	require.Len(t, capability.Profiles, 21, "15 settings profiles, 4 copy profiles (cc_on, cc_guest_only, cc_uploads_off, cc_scope_on), connections_on and signup_on")
 }

@@ -1471,8 +1471,6 @@ func TestParityMatrix_MCPUseIsTheSwitchTheServerReads(t *testing.T) {
 	require.True(t, on())
 }
 
-// parityMCPCaller is the caller with that id (a test's mistake if there is none).
-
 // TestParityMCPCells_CopiesAreSentEveryTicketToolWhereCopiesAreOn: where copy
 // recipients are on, the signed-in copies are sent every tool that names a ticket.
 // A copy reaches a tool through resolveTicket's CopyViewer, and only these rows
