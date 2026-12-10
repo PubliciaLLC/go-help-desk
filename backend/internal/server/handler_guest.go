@@ -67,7 +67,7 @@ func (s *Server) handleGuestCreateTicket(w http.ResponseWriter, r *http.Request)
 	}
 	// Keyed on the source address, like signup, which is the only key there is
 	// when there is no account to key on.
-	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-submit:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-submit:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 
@@ -314,7 +314,7 @@ func (s *Server) handleGuestFields(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Its own key, apart from guest-submit, and the same per-address budget.
-	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-fields:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-fields:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 	authmw.BuildViewer(s.guestFormViewer)(http.HandlerFunc(s.serveGuestFields)).ServeHTTP(w, r)
@@ -707,7 +707,7 @@ func (s *Server) handleGuestFollowUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-submit:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-submit:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 	// What the guest chose is kept while guests are shown it (#711), and the
@@ -756,7 +756,7 @@ func (s *Server) handleGuestResend(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
-	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-resend:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(ctx, w, s.loginLimiter, "guest-resend:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 	var body struct {

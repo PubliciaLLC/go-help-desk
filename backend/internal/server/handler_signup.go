@@ -45,7 +45,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	// weaknesses are acceptable here — signup abuse is spam, not credential
 	// guessing, and a shared bucket behind a proxy throttles registrations
 	// rather than locking anyone out of their own account.
-	if !allowOrRefuse(ctx, w, s.loginLimiter, "signup:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(ctx, w, s.loginLimiter, "signup:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 
@@ -109,7 +109,7 @@ func signupAccepted(w http.ResponseWriter) {
 func (s *Server) handleLookupVerification(w http.ResponseWriter, r *http.Request) {
 	// The same budget as the POST and the other anonymous routes, per address:
 	// the token is the only key, so a guess is worth counting.
-	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 	token := r.URL.Query().Get("token")
@@ -171,7 +171,7 @@ func verificationRefused(w http.ResponseWriter, err error) {
 // POST /api/v1/auth/verify-email — exchange a token, and the display name and
 // password the account will have, for an active session.
 func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
-	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 	var body struct {
