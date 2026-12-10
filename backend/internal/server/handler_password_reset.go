@@ -27,7 +27,7 @@ func (s *Server) passwordResetAvailable() bool {
 // #453 sign-in refusal spends the same one, so the two cannot be alternated to
 // double it.
 func forgotPasswordKey(r *http.Request) string {
-	return "forgot-password:" + authmw.ClientAddr(r)
+	return "forgot-password:" + ticket.ClientPrefix(authmw.ClientAddr(r))
 }
 
 // requestPasswordReset queues a reset request for an address; the one path
@@ -139,7 +139,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	// Counted per source address like the request. A link is 256 random bits, so
 	// this is not what protects it; it bounds the bcrypt work an anonymous caller
 	// can make the server spend.
-	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "reset-password:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "reset-password:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 	var body struct {

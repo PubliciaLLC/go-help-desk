@@ -94,10 +94,52 @@ func (s *Service) ReopenWindowDays(ctx context.Context) int {
 	return v
 }
 
-// SAMLEnabled returns whether SAML authentication is enabled.
+// SAMLEnabled returns whether SAML authentication is enabled. For display
+// only (providers, signup status, warnings); a sign-in decision reads
+// ReadSAMLEnabled, which answers an error for a read that fails.
 func (s *Service) SAMLEnabled(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeySAMLEnabled)
+	v, _ := s.ReadSAMLEnabled(ctx)
 	return v
+}
+
+// ReadSAMLEnabled is SAMLEnabled for a sign-in decision: a read that fails is
+// an error, not "off".
+func (s *Service) ReadSAMLEnabled(ctx context.Context) (bool, error) {
+	return s.readFlag(ctx, KeySAMLEnabled)
+}
+
+// readFlag and readList read a setting that a sign-in decides on. No row is
+// the default (off, none). A stored value that does not parse reads as it
+// always has (off, none). A read that FAILS is an error, never "off": an
+// unreadable restriction must not become no restriction.
+func (s *Service) readFlag(ctx context.Context, key string) (bool, error) {
+	raw, err := s.store.Get(ctx, key)
+	if errors.Is(err, ErrSettingNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading %s: %w", key, err)
+	}
+	var v bool
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return false, nil
+	}
+	return v, nil
+}
+
+func (s *Service) readList(ctx context.Context, key string) ([]string, error) {
+	raw, err := s.store.Get(ctx, key)
+	if errors.Is(err, ErrSettingNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", key, err)
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, nil
+	}
+	return list, nil
 }
 
 // SetSAMLEnabled persists whether SAML authentication is enabled — read by
@@ -818,8 +860,16 @@ func (s *Service) PasskeyRequiredRoles(ctx context.Context) []string {
 // in the passkey-required list. Like the enforced list it is inert while
 // mfa_enabled is off. It does not know whether passkeys can be used on this
 // server (#494); the caller combines the two.
-func (s *Service) PasskeyRequiredFor(ctx context.Context, role string) bool {
-	return s.MFAEnabled(ctx) && slices.Contains(s.PasskeyRequiredRoles(ctx), role)
+func (s *Service) PasskeyRequiredFor(ctx context.Context, role string) (bool, error) {
+	on, err := s.readFlag(ctx, KeyMFAEnabled)
+	if err != nil || !on {
+		return false, err
+	}
+	passkey, err := s.readList(ctx, KeyPasskeyRequiredRoles)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(passkey, role), nil
 }
 
 // MFARequiredFor returns true when MFA is globally enabled AND the given role
@@ -827,12 +877,20 @@ func (s *Service) PasskeyRequiredFor(ctx context.Context, role string) bool {
 // use a passkey is a role whose MFA is enforced, and that is decided here, when
 // the settings are read, rather than by writing one list on behalf of the
 // other.
-func (s *Service) MFARequiredFor(ctx context.Context, role string) bool {
-	if !s.MFAEnabled(ctx) {
-		return false
+func (s *Service) MFARequiredFor(ctx context.Context, role string) (bool, error) {
+	on, err := s.readFlag(ctx, KeyMFAEnabled)
+	if err != nil || !on {
+		return false, err
 	}
-	return slices.Contains(s.MFAEnforcedRoles(ctx), role) ||
-		slices.Contains(s.PasskeyRequiredRoles(ctx), role)
+	enforced, err := s.readList(ctx, KeyMFAEnforcedRoles)
+	if err != nil {
+		return false, err
+	}
+	passkey, err := s.readList(ctx, KeyPasskeyRequiredRoles)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(enforced, role) || slices.Contains(passkey, role), nil
 }
 
 // ReopenTargetStatusName returns the name of the status tickets are moved to
@@ -989,17 +1047,18 @@ func (s *Service) SiteLogoURL(ctx context.Context) string {
 	return v
 }
 
-// AllowedEmailDomains returns the list of permitted email domains. Empty means unrestricted.
+// AllowedEmailDomains returns the list of permitted email domains, for display
+// (signup status). Empty means unrestricted. A decision reads
+// ReadAllowedEmailDomains, which answers an error for a read that fails.
 func (s *Service) AllowedEmailDomains(ctx context.Context) []string {
-	raw, err := s.store.Get(ctx, KeyAllowedEmailDomains)
-	if err != nil {
-		return nil
-	}
-	var domains []string
-	if err := json.Unmarshal(raw, &domains); err != nil {
-		return nil
-	}
+	domains, _ := s.ReadAllowedEmailDomains(ctx)
 	return domains
+}
+
+// ReadAllowedEmailDomains is AllowedEmailDomains for a decision: a read that
+// fails is an error, never "unrestricted".
+func (s *Service) ReadAllowedEmailDomains(ctx context.Context) ([]string, error) {
+	return s.readList(ctx, KeyAllowedEmailDomains)
 }
 
 // SelfSignupEnabled returns whether the self-service signup page is enabled.

@@ -147,7 +147,7 @@ Settings keys (see [[settings-keys]]):
 
 - `self_signup_enabled` (boolean, default `false`): the switch. Turning it on is refused with `400 email_required` while email is not configured. See [[settings-keys#self_signup_enabled]].
 - `open_registration_enabled` (boolean, default off): allows signup for any domain when the domain list is empty.
-- `allowed_email_domains` (list): when non-empty, only these domains may sign up. It overrides open registration.
+- `allowed_email_domains` (list): when non-empty, only these domains may sign up. It overrides open registration. A list that cannot be read refuses the signup with `500`; it is never taken as unrestricted.
 - `saml_enabled` is reported by the status route only.
 
 Environment variables: `BASE_URL` for the link, and `AUTH_RATE_LIMIT_PER_MINUTE` for the signup and verify budget (`backend/internal/config/config.go`).

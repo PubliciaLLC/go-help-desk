@@ -79,7 +79,11 @@ func (s *Service) ConvertEmailOnlyCCs(ctx context.Context, userID uuid.UUID, add
 		if err != nil {
 			return fmt.Errorf("reading the account: %w", err)
 		}
-		if !ok || !ccConvertible(addr, acct, s.ccDomains(ctx)) {
+		domains, err := s.ccDomains(ctx)
+		if err != nil {
+			return fmt.Errorf("reading the allowed domains: %w", err)
+		}
+		if !ok || !ccConvertible(addr, acct, domains) {
 			return nil
 		}
 		rows, err := st.EmailOnlyCCsForUpdate(ctx, addr)
@@ -154,9 +158,9 @@ func deleteConvertedCC(ctx context.Context, st Store, ticketID, ccID uuid.UUID) 
 }
 
 // ccDomains reads the allowed email domains, or none when they are not wired.
-func (s *Service) ccDomains(ctx context.Context) []string {
+func (s *Service) ccDomains(ctx context.Context) ([]string, error) {
 	if s.cc.AllowedDomains == nil {
-		return nil
+		return nil, nil
 	}
 	return s.cc.AllowedDomains(ctx)
 }

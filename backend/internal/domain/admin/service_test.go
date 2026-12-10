@@ -160,7 +160,7 @@ func TestAdminService_MFARequiredFor(t *testing.T) {
 			svc := admin.NewService(newFakeAdminStore())
 			require.NoError(t, svc.SetBool(ctx, admin.KeyMFAEnabled, tc.enabled))
 			require.NoError(t, svc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(tc.enforcedRaw)))
-			require.Equal(t, tc.wantRequired, svc.MFARequiredFor(ctx, tc.role))
+			wantBool(t, tc.wantRequired)(svc.MFARequiredFor(ctx, tc.role))
 		})
 	}
 }

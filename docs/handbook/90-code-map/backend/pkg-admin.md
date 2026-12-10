@@ -56,7 +56,9 @@ The package is the reader and writer of the instance's settings: the key-and-val
 | `Service.GetSAMLConfig`, `Service.SetSAMLConfig`, `Service.SAMLConfigured`, `Service.GetOIDCConfig`, `Service.SetOIDCConfig`, `Service.OIDCConfigured` | method | The single-sign-on settings (src: backend/internal/domain/admin/service.go#Service.GetOIDCConfig) |
 | `Service.StaffEmailOverrides`, `Service.StaffEmailSLAOverride` | method | The administrator's on-or-off choice for each staff mail switch (src: backend/internal/domain/admin/service.go#Service.StaffEmailOverrides) |
 | `Service.AutoAssignGroupID`, `Service.AutoAssignUserIDs` | method | The auto-assignment target settings (src: backend/internal/domain/admin/service.go#Service.AutoAssignGroupID) |
-| `Service.AuditRetentionDays`, `Service.PasswordRehashGraceDays`, `Service.PasswordRehashDeadline`, `Service.APIKeyMaxLifetimeYears`, `Service.MFARequiredFor`, `Service.PasskeyRequiredFor` | method | Typed readers of the security and retention settings (src: backend/internal/domain/admin/service.go#Service.AuditRetentionDays) |
+| `Service.AuditRetentionDays`, `Service.PasswordRehashGraceDays`, `Service.PasswordRehashDeadline`, `Service.APIKeyMaxLifetimeYears` | method | Typed readers of the security and retention settings (src: backend/internal/domain/admin/service.go#Service.AuditRetentionDays) |
+| `Service.MFARequiredFor`, `Service.PasskeyRequiredFor`, `Service.ReadSAMLEnabled`, `Service.ReadAllowedEmailDomains` | method, `(value, error)` | The sign-in decision readers. A missing row reads as the default (off, or no roles), and a stored value that does not parse keeps its old reading. A read that fails is returned as an error and never taken as off or as no list, so the caller refuses the sign-in (the policy fails closed). The `(value, error)` results replace the older bare readers. |
+| `Service.SAMLEnabled`, `Service.AllowedEmailDomains` | method | Display-only wrappers over the decision readers above, for the providers page, signup status and the warnings. They drop the error, so a decision must not call them. |
 
 ## Rules
 

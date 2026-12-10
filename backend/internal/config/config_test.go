@@ -166,6 +166,41 @@ func TestLoad_OAuthRateLimitPerMinuteRefusesNegative(t *testing.T) {
 	}
 }
 
+// AUTH_RATE_LIMIT_PER_MINUTE is refused when negative, as the other budgets
+// are: a negative value is a typo, and 0 is the documented off.
+func TestLoad_AuthRateLimitPerMinuteRefusesNegative(t *testing.T) {
+	keys := []string{"DATABASE_URL", "BASE_URL", "SESSION_SECRET", "JWT_SECRET", "AUTH_RATE_LIMIT_PER_MINUTE"}
+	for _, tc := range []struct {
+		value   string
+		wantErr bool
+	}{{"-1", true}, {"-10", true}, {"0", false}, {"25", false}} {
+		t.Run(tc.value, func(t *testing.T) {
+			for _, key := range keys {
+				os.Unsetenv(key)
+			}
+			os.Setenv("DATABASE_URL", "postgres://user:pass@localhost/db")
+			os.Setenv("BASE_URL", "https://helpdesk.example.com")
+			os.Setenv("SESSION_SECRET", "s")
+			os.Setenv("JWT_SECRET", "j")
+			os.Setenv("AUTH_RATE_LIMIT_PER_MINUTE", tc.value)
+			t.Cleanup(func() {
+				for _, key := range keys {
+					os.Unsetenv(key)
+				}
+			})
+			cfg, err := config.Load()
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "AUTH_RATE_LIMIT_PER_MINUTE")
+				return
+			}
+			require.NoError(t, err)
+			want, _ := strconv.Atoi(tc.value)
+			require.Equal(t, want, cfg.AuthRateLimitPerMinute)
+		})
+	}
+}
+
 func TestConfig_EmailEnabled(t *testing.T) {
 	cases := []struct {
 		name string

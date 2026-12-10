@@ -12,6 +12,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/registration"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // GET /api/v1/auth/signup/status — public; tells the frontend whether to show signup.
@@ -45,7 +46,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	// weaknesses are acceptable here — signup abuse is spam, not credential
 	// guessing, and a shared bucket behind a proxy throttles registrations
 	// rather than locking anyone out of their own account.
-	if !allowOrRefuse(ctx, w, s.loginLimiter, "signup:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(ctx, w, s.loginLimiter, "signup:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 
@@ -62,10 +63,14 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allowedDomains := s.adminSvc.AllowedEmailDomains(ctx)
+	allowedDomains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	openReg := s.adminSvc.OpenRegistrationEnabled(ctx)
 
-	err := s.registration.Register(ctx, body.Email, allowedDomains, openReg)
+	err = s.registration.Register(ctx, body.Email, allowedDomains, openReg)
 	if err != nil {
 		switch {
 		case errors.Is(err, registration.ErrAlreadyRegistered):
@@ -109,7 +114,7 @@ func signupAccepted(w http.ResponseWriter) {
 func (s *Server) handleLookupVerification(w http.ResponseWriter, r *http.Request) {
 	// The same budget as the POST and the other anonymous routes, per address:
 	// the token is the only key, so a guess is worth counting.
-	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 	token := r.URL.Query().Get("token")
@@ -171,7 +176,7 @@ func verificationRefused(w http.ResponseWriter, err error) {
 // POST /api/v1/auth/verify-email — exchange a token, and the display name and
 // password the account will have, for an active session.
 func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
-	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 	var body struct {
@@ -188,6 +193,19 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Read before the link is spent. Verify always creates a plain user, so the
+	// requirements are read for that role: a failed read is a 500 and the link
+	// still works once the store does.
+	enforced, err := s.adminSvc.MFARequiredFor(r.Context(), string(user.RoleUser))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	passkeyReq, err := s.passkeyRequiredFor(r.Context(), string(user.RoleUser))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	u, err := s.registration.Verify(r.Context(), body.Token, body.DisplayName, body.Password)
 	if err != nil {
 		if errors.Is(err, registration.ErrDisplayNameRequired) {
@@ -212,10 +230,9 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 
 	// A new account has no factor yet, so only an enrolment can be owed: a
 	// TOTP authenticator, or a passkey for a role that must use one (#616c).
-	role := string(u.Role)
 	owed := auth.SecondStep(auth.SignInFacts{
-		Enforced:        s.adminSvc.MFARequiredFor(r.Context(), role),
-		PasskeyRequired: s.passkeyRequiredFor(r.Context(), role),
+		Enforced:        enforced,
+		PasskeyRequired: passkeyReq,
 		PasskeysUsable:  s.passkeysAvailable(),
 	})
 
