@@ -35,6 +35,20 @@ type registerCharge struct {
 	taken ratelimit.Taken
 }
 
+// registrationWroteNothing reports whether a registration certainly created no
+// row, so its charge is given back (DESIGN: refund when nothing was created).
+// The three refusals are decided before any write; created false with no error
+// is identical metadata. Any other error may have come after the insert was sent,
+// or after it succeeded, so the charge stays: fail closed.
+func registrationWroteNothing(created bool, err error) bool {
+	if err == nil {
+		return !created
+	}
+	return errors.Is(err, connection.ErrRedirectNotAllowed) ||
+		errors.Is(err, connection.ErrInvalidRedirect) ||
+		errors.Is(err, connection.ErrInvalidClientMetadata)
+}
+
 // refund gives back every attempt in cs. A refund that fails is logged and
 // forgotten: the worst it does is leave a bucket one attempt fuller, which is
 // the safe direction.
@@ -50,7 +64,7 @@ func refund(ctx context.Context, cs []registerCharge) {
 //
 // Order: unavailable (feature off, or the allow-list unreadable: both a plain
 // 404) -> media type and body -> both rate buckets, charged FIRST -> the
-// Service -> the charge is given back unless a row was created.
+// Service -> the charge is given back only when no row was certainly created.
 //
 // Charging first is what makes the limits hold when requests overlap: "ask,
 // create, then charge" lets every request of a burst see a count under the
@@ -105,7 +119,7 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	c, created, err := s.connections.Register(ctx, in)
-	if err != nil || !created {
+	if registrationWroteNothing(created, err) {
 		refund(ctx, charges)
 	}
 	switch {

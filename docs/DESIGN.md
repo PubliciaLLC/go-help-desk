@@ -8820,7 +8820,8 @@ There is no `client_secret` and no `registration_access_token`.
   the limits (checking first and charging after let a burst of 50 all create).
   The charge is given back when no row was created: identical metadata again,
   a refusal, a validation error, or a request the limit itself turned away. A
-  counter that cannot be read is `500 server_error`, never "go ahead".
+  failure whose outcome is not known (the insert may have reached the database,
+  or the row may exist already) keeps the charge. A  counter that cannot be read is `500 server_error`, never "go ahead".
 - The order is: the allow-list is read **first** (an unreadable list is the
   plain `404` of "unavailable", whatever the body), then the body, then the
   limits. A refusal is `429` with `Retry-After` set to the **whole window**
