@@ -36,14 +36,18 @@ func TestService_CallerMistakesAreErrValidation(t *testing.T) {
 			return err
 		},
 			"select fields require at least one option"},
-		{"blank name on update", func() error { d := sel; d.Name = " "; return svc.UpdateFieldDef(ctx, d, nil) },
+		{"blank name on update", func() error {
+			blank := " "
+			_, err := svc.PatchFieldDef(ctx, sel.ID, customfield.FieldDefPatch{Name: &blank}, nil)
+			return err
+		},
 			"field name is required"},
-		{"value outside the options", func() error { return svc.SetValue(ctx, uuid.New(), sel.ID, "zzz") },
+		{"value outside the options", func() error { return svc.WriteValues(ctx, uuid.New(), map[uuid.UUID]string{sel.ID: "zzz"}) },
 			`value "zzz" is not a valid option for field "Pick"`},
 		{"inactive field", func() error {
 			store := newFakeStore()
 			store.defs[off.ID] = off
-			return customfield.NewService(store).SetValue(ctx, uuid.New(), off.ID, "v")
+			return customfield.NewService(store).WriteValues(ctx, uuid.New(), map[uuid.UUID]string{off.ID: "v"})
 		}, `field "Off" is deactivated`},
 	}
 	for _, tc := range cases {

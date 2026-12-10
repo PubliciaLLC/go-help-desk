@@ -60,8 +60,8 @@ func newGuestFixture(t *testing.T, h *harness) guestFixture {
 	f.typed = mk("Typed question", customfield.FieldTypeText, nil, customfield.TypeScope, typ.ID, true, false, false)
 	f.elsewhere = mk("Elsewhere", customfield.FieldTypeText, nil, customfield.CategoryScope, other.ID, true, false, true)
 
-	f.retired.Active = false
-	require.NoError(t, h.customFieldSvc.UpdateFieldDef(ctx, f.retired, nil))
+	_, err = h.customFieldSvc.PatchFieldDef(ctx, f.retired.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
 	code, body := h.patchField(t, f.colour.ID, map[string]any{"options": []string{"red"}, "retired_options": []string{"blue"}})
 	require.Equal(t, http.StatusOK, code, string(body))
 	return f
