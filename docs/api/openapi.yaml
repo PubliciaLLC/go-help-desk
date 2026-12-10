@@ -1656,7 +1656,7 @@ paths:
         and password chosen here, and starts a session for it. The session is
         fully signed in unless the role must enrol a second factor, in which case
         mfa_enrollment_needed is true and the session is not yet marked as having
-        passed MFA. A blank display name is refused with display_name_required, and a
+        passed MFA. A blank display name is refused with display_name_required, a display name holding a NUL or bytes that are not UTF-8 with bad_request, and a
         password outside 8 to 72 bytes with password_too_short or password_too_long,
         and in each case the link still works. A token that is invalid, expired or
         already used, or an address that has gained an account since, is refused
@@ -1678,7 +1678,7 @@ paths:
                   description: The verification token from the email link, 64 hexadecimal characters (or a UUID from a link mailed before 1.3.0).
                 display_name:
                   type: string
-                  description: The name shown for the account. Trimmed; must not be blank.
+                  description: The name shown for the account. Trimmed; must not be blank, and must be valid UTF-8 with no NUL character (400 bad_request otherwise).
                 password:
                   type: string
                   description: The password for the new account. Between 8 and 72 bytes.
@@ -1701,7 +1701,7 @@ paths:
         '400':
           description: >-
             The body is not JSON (bad_request), the display name is blank
-            (display_name_required), or the password is too short (password_too_short)
+            (display_name_required) or holds a NUL or bytes that are not UTF-8 (bad_request), or the password is too short (password_too_short)
             or too long (password_too_long). Sent as application/json.
           content:
             application/json:
@@ -2078,7 +2078,7 @@ paths:
                   description: The administrator's email address.
                 display_name:
                   type: string
-                  description: The administrator's display name. Must not be blank.
+                  description: The administrator's display name. Must not be blank, and must be valid UTF-8 with no NUL character (400 bad_request otherwise).
                 password:
                   type: string
                   description: The administrator's password. Between 8 and 72 bytes.
@@ -2090,7 +2090,7 @@ paths:
                     that always sends it is not refused.
                 category:
                   type: string
-                  description: The name of the first category. Optional, used only when no category exists yet.
+                  description: The name of the first category. Optional, used only when no category exists yet. Must be valid UTF-8 with no NUL character (400 bad_request otherwise).
                 update_check:
                   type: boolean
                   description: >-
@@ -5521,7 +5521,7 @@ paths:
         - name: q
           in: query
           required: false
-          description: Name prefix to match. Optional.
+          description: Name prefix to match. Optional. Must be valid UTF-8 with no NUL character (400 bad_request otherwise).
           schema:
             type: string
       responses:
@@ -5532,6 +5532,8 @@ paths:
               schema:
                 type: array
                 items: {$ref: '#/components/schemas/Tag'}
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5731,7 +5733,7 @@ paths:
         - name: q
           in: query
           required: false
-          description: Search text (tracking number prefix, subject, description). Trimmed; blank means no search.
+          description: Search text (tracking number prefix, subject, description). Trimmed; blank means no search. Must be valid UTF-8 with no NUL character (400 bad_request otherwise).
           schema:
             type: string
         - name: scope
@@ -5763,7 +5765,7 @@ paths:
           in: query
           required: false
           description: >-
-            Free text, 2 to 254 characters after trimming, matched anywhere and ignoring case in the
+            Free text, 2 to 254 characters after trimming (valid UTF-8 with no NUL character), matched anywhere and ignoring case in the
             reporting account's name or email and in the ticket's guest name and email (deleted accounts
             included). Staff and administrators in a session; an API key or OAuth client also needs the
             requester_search:read scope, otherwise 403 insufficient_scope. A reporting user gets 403 forbidden.
@@ -5977,7 +5979,7 @@ paths:
             `bad_request`: `unknown scope`; `invalid <param>` for a value that is not a UUID, an unknown
             enum value, an unparseable instant or a bad boolean; `created_after must be
             before created_before` (and the same for updated); `too many <param> values
-            (max 20)`; `requester must be 2 to 254 characters`; `invalid sort` or `invalid
+            (max 20)`; `requester must be 2 to 254 characters`; `q must be valid UTF-8 with no NUL character`; `requester must be valid UTF-8 with no NUL character`; `invalid sort` or `invalid
             order`; `SLA tracking is off` for sla or sort=sla while tracking is off.
             `invalid_limit` for a limit that is not a whole number or is below 1,
             `invalid_offset` for an offset that is not a whole number or is below 0

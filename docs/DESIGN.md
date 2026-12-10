@@ -1518,10 +1518,12 @@ The ticket list includes a live search bar with a 300 ms debounce:
 
 Multi-value filters (`status_id`, `priority`, `source_channel`) are repeated keys (`status_id=a&status_id=b`), at most 20 values each; values of one key are ORed. An empty value is the same as an absent one. An unknown parameter (`include_internal` included) is ignored.
 
+A `q` or `requester` that is not valid UTF-8 or holds a NUL is `400 bad_request` since no stored value can match it.
+
 | Parameter | Value | Who |
 | --- | --- | --- |
 | `reporter_id` | account id: the tickets that account reported | staff and admin (`403` for a reporting user) |
-| `requester` | free text, 2 to 254 characters after trimming, matched anywhere, ignoring case, in the reporting account's name or email and the ticket's guest name and email (deleted accounts included) | staff and admin; an API key or OAuth client also needs `requester_search:read` (below) |
+| `requester` | free text, 2 to 254 characters after trimming (valid UTF-8 with no NUL, else `400`), matched anywhere, ignoring case, in the reporting account's name or email and the ticket's guest name and email (deleted accounts included) | staff and admin; an API key or OAuth client also needs `requester_search:read` (below) |
 | `created_after`, `created_before` | RFC 3339 instants; `after` is inclusive and `before` exclusive, and `after` must be earlier than `before` | everyone |
 | `updated_after`, `updated_before` | as above | staff and admin |
 | `priority` | `critical`, `high`, `medium` or `low` (repeatable) | everyone |
