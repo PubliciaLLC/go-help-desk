@@ -271,15 +271,22 @@ func newSoleAdminHarness(t *testing.T, passkeys bool) (*harness, func()) {
 // any other test. h.tx is nil.
 func newCommittedHarness(t *testing.T) (*harness, func()) {
 	t.Helper()
-	return newHarnessMode(t, testutil.NewIsolatedDB, 0, "", nil, true, true)
+	return newHarnessMode(t, testutil.NewIsolatedDB, 0, "", nil, true, true, nil)
 }
 
 func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), authRateLimit int, clamAVAddr string, mutate func(*config.Config), passkeysOn bool) (*harness, func()) {
 	t.Helper()
-	return newHarnessMode(t, openDB, authRateLimit, clamAVAddr, mutate, passkeysOn, false)
+	return newHarnessMode(t, openDB, authRateLimit, clamAVAddr, mutate, passkeysOn, false, nil)
 }
 
-func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), authRateLimit int, clamAVAddr string, mutate func(*config.Config), passkeysOn bool, committed bool) (*harness, func()) {
+// newHarnessWrapped is newHarness with the ticket service's transaction runner
+// passed through wrap, so a test can make a COMMIT report an unknown outcome.
+func newHarnessWrapped(t *testing.T, wrap func(ticket.Atomic) ticket.Atomic) (*harness, func()) {
+	t.Helper()
+	return newHarnessMode(t, testutil.NewDB, 0, "", nil, true, false, wrap)
+}
+
+func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), authRateLimit int, clamAVAddr string, mutate func(*config.Config), passkeysOn bool, committed bool, wrap func(ticket.Atomic) ticket.Atomic) (*harness, func()) {
 	t.Helper()
 	db, closeDB := openDB(t)
 	var (
@@ -352,7 +359,11 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	dispatcher := &sendTimeDispatcher{next: notification.Noop{}}
 	// Joins the harness transaction rather than beginning a second one; see
 	// testutil.JoiningTxRunner for why a real runner cannot work here.
-	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, testutil.NewJoiningTxRunner(q, dispatcher), slaPolicySvc)
+	var txr ticket.Atomic = testutil.NewJoiningTxRunner(q, dispatcher)
+	if wrap != nil {
+		txr = wrap(txr)
+	}
+	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, txr, slaPolicySvc)
 	require.NoError(t, ticketSvc.LoadSystemStatuses(ctx))
 
 	// Seed an admin user.

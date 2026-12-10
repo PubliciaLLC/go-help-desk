@@ -73,6 +73,6 @@ var toolHints = map[string]hints{
 	"create_ticket":        mailHints,
 	"add_reply":            mailHints,
 	"create_follow_up":     mailHints,
-	"assign_ticket":        {idempotent: true},
-	"update_ticket_status": {destructive: true, idempotent: true},
+	"assign_ticket":        {},
+	"update_ticket_status": {destructive: true},
 }

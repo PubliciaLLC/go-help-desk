@@ -6818,7 +6818,7 @@ Inside `/api/v1`, `POST /connect/request` and `POST /connect/deny` (the consent 
 
 **Unknown settings keys.** `PATCH /admin/settings` accepts only the keys declared as `Key*` constants in `internal/domain/admin/settings.go` (`admin.KnownKeys()`, held equal to the constants by a test, with further tests that every key the settings pages send and every key a migration seeds is in it). A body with any other key is refused whole with `400 unknown_setting` naming the first such key (sorted), and nothing is written, the valid keys beside it included. A key ending in `_set` keeps its own `400 readonly_setting`. Before 1.3.0 any key was stored, so a typo answered 204 and changed nothing (#421).
 
-**Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 no_such_route` (`not_found` is kept for a thing that was named and is not there, so a client may read it as "already gone"), a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy). The exceptions are listed there too (One error shape).
+**Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 no_such_route` (`not_found` is kept for a thing that was named and is not there, so a client may read it as "already gone"), a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy). The exceptions are listed there too (One error shape). A ticket change (a ticket, reply, copy, follow-up or attachment) whose COMMIT failed may have been saved: it is answered `500 outcome_unknown` with "the change may have been saved; check before trying again" (MCP: "<op>: the change may have been saved; check before trying again"), so a person or a client looks before repeating it. No route takes an idempotency key yet (see C-12).
 
 **Settings dump and choice-list settings.** Six settings take one value from a fixed list: `closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_reputation_refresh`. `PATCH /admin/settings` refuses any other value, `null` and a non-string included. `GET /admin/settings` reports each one as the value in force, not the stored bytes. A stored value the `PATCH` would refuse (only a direct database edit can put one there) is reported as what the server does with it instead: `off`, `everywhere`, `refuse`, `refuse` and `biweekly` respectively. The exception is `attachment_scan_policy`, which is reported as unset, because an unrecognised scan policy follows the scanner address exactly as an unset one does. Echoing the stored value made every save on every tab fail until someone changed that one dropdown, because the settings page sent every setting on each save ([#383](https://github.com/PubliciaLLC/go-help-desk/issues/383)). The page now sends only the settings the operator changed ([#394](https://github.com/PubliciaLLC/go-help-desk/issues/394)), so a damaged value of any kind blocks only a save that changes it. The dump still reports the value in force, for clients that send it back whole. An unset setting stays absent from the dump. A machine credential is also not shown the session-only rows (`SessionRead` in the settings table): the SAML and OIDC configuration, the two secret flags included, so the dump is no wider for a key than the dedicated SSO routes.
 
@@ -7707,7 +7707,10 @@ longer write "invalid JSON" for every kind of failure:
   idempotency key on creates. Both need a version or key on every resource and
   a client that sends it; no lost update or duplicate create has been reported,
   and the narrow writers already refuse the races that matter. Revisit with v2's
-  plugin API.
+  plugin API. Recorded as a follow-up: an `Idempotency-Key` on the create and reply
+  routes, stored with a unique index in the change's own transaction, is the fix for
+  the client retry, the double click, the proxy retry and the unknown commit. Until
+  it exists, a ticket change whose COMMIT outcome is unknown is answered `500 outcome_unknown`.
 
 **3. One error shape (C-11).** `{"error":{"code","message"}}` as
 `application/json` for every HTTP-level refusal. The authentication middleware
@@ -8824,7 +8827,8 @@ There is no `client_secret` and no `registration_access_token`.
   the limits (checking first and charging after let a burst of 50 all create).
   The charge is given back when no row was created: identical metadata again,
   a refusal, a validation error, or a request the limit itself turned away. A
-  counter that cannot be read is `500 server_error`, never "go ahead".
+  failure whose outcome is not known (the insert may have reached the database,
+  or the row may exist already) keeps the charge. A counter that cannot be read is `500 server_error`, never "go ahead".
 - The order is: the allow-list is read **first** (an unreadable list is the
   plain `404` of "unavailable", whatever the body), then the body, then the
   limits. A refusal is `429` with `Retry-After` set to the **whole window**
@@ -10346,8 +10350,10 @@ may call it: ..." and says who is mailed.
 |---|---|---|---|---|
 | `get_ticket`, `list_tickets`, `list_attachments`, `list_categories`, `list_statuses`, `list_ticket_fields` | true | false | true | false |
 | `create_ticket`, `add_reply`, `create_follow_up` | false | false | false | true (they send mail) |
-| `assign_ticket` | false | false | true | false |
-| `update_ticket_status` | false | true (an administrator can move a ticket to Closed, which is terminal) | true | false |
+| `assign_ticket` | false | false | false | false |
+| `update_ticket_status` | false | true (an administrator can move a ticket to Closed, which is terminal) | false | false |
+
+Neither `assign_ticket` nor `update_ticket_status` is idempotent: a repeat writes a second status-history row or audit entry (see *Same status*), though it changes no state and tells nobody.
 
 **Ticket text is data, and is marked so.** Every string in a tool's answer is
 returned wrapped where it stands, `"subject": {"untrusted_text": "Printer
@@ -11260,11 +11266,12 @@ on the existing webhook feature instead of as plugins.
   (#389). Delivery is at least once: a
   worker that dies between sending and settling sends again after the lease.
   **Webhooks are retried per hook** ([#448](https://github.com/PubliciaLLC/go-help-desk/issues/448)).
-  The `webhook` row an event queues is a fan-out: the worker turns it into one
-  row per subscribed hook and settles it. The row ids derive from the fan-out
-  row, so a repeat after a crash reuses the same delivery ids: a row still
-  waiting is not queued twice, and one already sent and deleted is queued again
-  with the same `X-GHD-Delivery`, which a receiver can drop. A row holds no
+  The `webhook` row an event queues is a fan-out: the worker queues one row per
+  subscribed hook and deletes the fan-out row in one transaction, as the email
+  split does (#513). A fan-out that fails part way queues nothing and is tried
+  again whole; one that committed is not run again, so no hook is sent an event
+  twice because another hook's row failed or the worker restarted. The row ids
+  derive from the fan-out row. A row holds no
   address; a raw hook's holds ids only, and a chat hook's keeps the text its
   message is built from until it is sent. When a chat hook's delivery finally
   fails (the eighth attempt) the worker keeps the failed row for the usual
@@ -11477,8 +11484,9 @@ What happens to a change, step by step:
      for each staff member (see Staff email). Rows that carry no `Kinds` are
      sent as they are.
    - `WebhookDispatcher` (`notify/webhook.go`) turns the change's webhook row
-     into one row for each hook that matches (the per-hook rows of #448). A row
-     that names a hook is one delivery.
+     into one row for each hook that matches (the per-hook rows of #448), in one
+     transaction, as `ChangeSplitter` does. A row that names a hook is one
+     delivery.
    - `StaffMailDispatcher` reads the staff member's address and runs
      `StillEntitled` at send time. `GuestLinkDispatcher` issues the guest token
      at send time.

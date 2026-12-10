@@ -110,7 +110,7 @@ Not applicable: the MCP server owns no table. The connection tables are in [[dat
 11. The 301st write by one account in a minute is refused with `429 rate_limited`. (test: backend/internal/middleware/actorlimit_test.go#TestActorLimit_RefusesThe301stWriteInAMinute)
 12. A tool that panics answers the tool error "internal error", and the panic is logged with its stack. (src: backend/internal/mcp/server.go#scoped)
 > [!question] No test pins this.
-13. A failure from below a tool answers "<op> failed" and marks the call as an error in its log line. (src: backend/internal/mcp/server.go#storeErr)
+13. A failure from below a tool answers "<op> failed" and marks the call as an error in its log line. A COMMIT whose outcome is unknown answers "<op>: the change may have been saved; check before trying again", marked as an error too. (src: backend/internal/mcp/server.go#storeErr)
 > [!question] No test pins this.
 14. A request whose `Origin` names another site is refused before its credential is read, so a wrong key and a valid one get the same `403`. (test: backend/internal/server/protect_mcp_origin_test.go#TestMCPOrigin_RefusalComesBeforeAuthentication)
 15. `GET /mcp` answers `405`, and an unknown path under `/mcp/` answers `404`. (test: backend/internal/mcp/transport_test.go#TestHandler_RoutesBothTransports)
@@ -193,7 +193,7 @@ Every tool is in the capability table under the capability named. "Requester" me
 
 Counted from the tool list the code registers (`Server.registerTools`) and from the capability table. Requester list: nine tools, every tool but `assign_ticket` and `update_ticket_status`. Staff and administrator list: eleven. A read-only key: the six tools with `tickets:read` (`get_ticket`, `list_tickets`, `list_attachments`, `list_categories`, `list_statuses`, `list_ticket_fields`). (src: backend/internal/mcp/server.go#Server.registerTools) (src: backend/internal/domain/capability/tools.go#ToolCaps) (src: backend/internal/domain/capability/tools.go#ToolScopes) (src: backend/internal/domain/capability/table.go#buildTable) (test: backend/internal/server/mcp_envelope_test.go#TestToolsList_PerCaller)
 
-Tool annotations, from `toolHints`: the six read tools are `readOnlyHint` and `idempotentHint`. `create_ticket`, `add_reply` and `create_follow_up` are `openWorldHint` (they send mail). `assign_ticket` is `idempotentHint`. `update_ticket_status` is `destructiveHint` and `idempotentHint`. (src: backend/internal/mcp/envelope.go#toolHints)
+Tool annotations, from `toolHints`: the six read tools are `readOnlyHint` and `idempotentHint`. `create_ticket`, `add_reply` and `create_follow_up` are `openWorldHint` (they send mail). `assign_ticket` and `update_ticket_status` are neither idempotent nor open-world: a repeat writes a second history row or audit entry. `update_ticket_status` is `destructiveHint`. (src: backend/internal/mcp/envelope.go#toolHints)
 
 The initialize answer returns instructions that say the write tools change real tickets and mail people. (test: backend/internal/mcp/envelope_test.go#TestInitialize_HasInstructions)
 

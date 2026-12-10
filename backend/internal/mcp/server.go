@@ -1875,6 +1875,14 @@ func storeErr(ctx context.Context, op string, err error) (*mcpgo.CallToolResult,
 	if errors.Is(err, ticket.ErrForbidden) {
 		return errResult(forbiddenMessage)
 	}
+	// A COMMIT that failed may have saved the change: the words say look before
+	// repeating, as REST's outcome_unknown does (handleError; the two change
+	// together). It stays a fault, so the call's log line says "error".
+	if errors.Is(err, ticket.ErrCommitUnknown) {
+		slog.ErrorContext(ctx, "mcp tool commit outcome unknown", "op", op, "error", err)
+		markFault(ctx)
+		return errResult(op + ": the change may have been saved; check before trying again")
+	}
 	slog.ErrorContext(ctx, "mcp tool failed", "op", op, "error", err)
 	markFault(ctx)
 	return errResult(op + " failed")
