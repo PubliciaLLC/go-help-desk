@@ -117,7 +117,7 @@ func ElapsedFrom(start time.Time, pausedBase int64, t ticket.Ticket, at time.Tim
 
 // Elapsed is the record's own elapsed time: from StartedAt (or the ticket's
 // creation when nil) and PausedSecondsAtStart. A record with no StartedAt
-// reads exactly as the package-level Elapsed does.
+// reads the same as a record whose start is the ticket's creation.
 func (r Record) Elapsed(t ticket.Ticket, at time.Time) time.Duration {
 	start := t.CreatedAt
 	if r.StartedAt != nil {

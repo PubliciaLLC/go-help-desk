@@ -789,6 +789,18 @@ func (s *Service) ConfirmMFAEnrollmentChange(ctx context.Context, userID uuid.UU
 
 // GenerateMFASecret mints a secret and its otpauth URL WITHOUT persisting
 // anything. The caller stages it until the user proves possession.
+//
+// allowReenroll must be true to re-enrol an account that already has MFA
+// active, and the caller may only pass true once it has established that the
+// request comes from someone who already satisfied the existing MFA challenge.
+// It is a parameter rather than something derived here because internal/domain
+// has no access to the request's session state.
+//
+// Rotating to a new authenticator while still holding the old one therefore
+// stays self-service; an account whose authenticator is lost needs an
+// administrator reset, which is the only safe answer — a user who cannot
+// produce a current code is indistinguishable from an attacker who never had
+// one.
 func (s *Service) GenerateMFASecret(ctx context.Context, userID uuid.UUID, issuer string, allowReenroll bool) (secret, qrURL string, err error) {
 	u, err := s.store.GetByID(ctx, userID)
 	if err != nil {

@@ -549,7 +549,7 @@ What to check: if your instance is on an IP or single-word host and you want pas
 
 ### API requests that now fail (#421)
 
-These affect scripts and integrations that call the API. Four can make a request that used to succeed now fail:
+These affect scripts and integrations that call the API. Six can make a request that used to succeed now fail:
 
 - **Reclassifying a Resolved or Closed ticket is `409 ticket_closed`.** See *Reclassifying a Ticket Re-matches Its SLA Policy and Is Audited*. Before, `PATCH /tickets/{id}` with `category_id`, `type_id` or `item_id` succeeded on a Closed ticket. Fix: reopen it first, or open a follow-up.
 - **Unknown settings keys are refused.** `PATCH /api/v1/admin/settings` with a key that is not a real setting now answers `400 unknown_setting`, names the key, and writes nothing (not even the valid keys in the same request). Before, any key was stored, so a typo such as `mfa_enabld` answered 204 and changed nothing. Fix: use the exact setting names from `GET /api/v1/admin/settings` (the `_set` presence flags are still refused with `readonly_setting`). Only a signed-in session can call this route at all now (see the API hardening section above), and rows that are not settings are no longer returned by `GET /admin/settings`.
