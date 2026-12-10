@@ -7243,7 +7243,9 @@ paths:
         Answers 201 with the new Ticket.
         Who may follow up, and how often:
         - Staff and administrators may follow up any closed ticket they can see,
-          as many times as they like.
+          as many times as they like. A follow-up of a ticket with a guest address takes
+          a unit of the staff member's on-behalf budget (40 an hour, shared with
+          reporter_email); over it the answer is 429 and nothing is filed.
         - A reporting user may follow up their own closed ticket once. A second
           attempt is 409 follow_up_exists. Only a follow-up the follow-up action made counts
           (the link carries a follow_up flag), whoever opened it; a parent_child link staff
@@ -7309,6 +7311,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/TicketNotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '409':
           description: |
             `ticket_not_closed`: the ticket is not Closed. Or `follow_up_exists`: a

@@ -262,6 +262,15 @@ func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, orig ticke
 		t, err = s.tickets.CreateRequesterFollowUpKeeping(ctx, orig.ID, prefix, channel, actor,
 			keep, s.requesterClassificationOpen, s.Routing(ctx, orig.CategoryID, routed)...)
 	} else {
+		// A follow-up of a guest ticket mails that address a new link on a staff
+		// member's say-so, as reporter_email does (#290): it takes a unit of the
+		// same hourly budget. Refused before the create; a follow-up the service
+		// would refuse anyway (not closed) spends nothing.
+		if orig.GuestEmail != nil && s.tickets.IsClosed(orig) {
+			if err := s.chargeGuestFollowUp(ctx, *actor.UserID); err != nil {
+				return nil, err
+			}
+		}
 		t, err = s.tickets.CreateFollowUp(ctx, orig.ID, prefix, channel, actor,
 			s.Routing(ctx, orig.CategoryID, orig.TypeID)...)
 	}
@@ -552,6 +561,21 @@ func (s *Server) chargeCopyReply(ctx context.Context, ccID uuid.UUID) error {
 		// reads them through Refusal, as it does for every rate limit.
 		return &OnBehalfError{Status: http.StatusTooManyRequests, Code: "rate_limited",
 			Message: "too many attempts; please wait and try again", RetryAfter: t.RetryAfter}
+	}
+	return nil
+}
+
+// chargeGuestFollowUp spends one of the staff member's on-behalf units in the
+// hour, for a follow-up that mails a guest address (D3). The refusal is the
+// same shape as reporter_email's; MCP reads its words through Refusal.
+func (s *Server) chargeGuestFollowUp(ctx context.Context, actorID uuid.UUID) error {
+	t, err := s.onBehalfMailLimiter.Take(ctx, actorID.String())
+	if err != nil {
+		return fmt.Errorf("charging a guest follow-up: %w", err)
+	}
+	if !t.Allowed {
+		return &OnBehalfError{Status: http.StatusTooManyRequests, Code: "rate_limited",
+			Message: "too many tickets filed for a guest address; please wait and try again", RetryAfter: t.RetryAfter}
 	}
 	return nil
 }
