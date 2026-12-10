@@ -161,7 +161,7 @@ func TestElapsed(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, sla.Elapsed(tc.tk, tc.at))
+			require.Equal(t, tc.want, sla.ElapsedFrom(tc.tk.CreatedAt, 0, tc.tk, tc.at))
 		})
 	}
 }
@@ -499,7 +499,7 @@ func TestRecord_Elapsed(t *testing.T) {
 
 	t.Run("nil StartedAt equals Elapsed", func(t *testing.T) {
 		r := sla.Record{}
-		require.Equal(t, sla.Elapsed(tk, at), r.Elapsed(tk, at))
+		require.Equal(t, sla.ElapsedFrom(tk.CreatedAt, 0, tk, at), r.Elapsed(tk, at))
 		require.Equal(t, 80*min, r.Elapsed(tk, at))
 	})
 

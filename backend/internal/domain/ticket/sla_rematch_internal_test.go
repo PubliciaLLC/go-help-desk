@@ -10,7 +10,7 @@ import (
 
 // pausedSecondsAt is the pause total a restarted SLA record carries as its base
 // (#443b): the ticket's closed Pending intervals, plus the part of an open one
-// already elapsed. It must agree with sla.Elapsed's clipping, so an interval
+// already elapsed. It must agree with sla.ElapsedFrom's clipping, so an interval
 // that opens after `at` contributes nothing.
 func TestPausedSecondsAt(t *testing.T) {
 	base := time.Date(2026, 9, 13, 10, 0, 0, 0, time.UTC)

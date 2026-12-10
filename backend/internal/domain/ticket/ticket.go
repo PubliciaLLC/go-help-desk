@@ -67,7 +67,7 @@ const (
 	// three above. It is identified by name, matching how
 	// lifecycleAllowsReply already compares Resolved/Closed. Known
 	// consequence, accepted: an admin who renames the status stops future
-	// SLA pauses (see sla.Elapsed and applyStatusTimestamps). Documented in
+	// SLA pauses (see sla.ElapsedFrom and applyStatusTimestamps). Documented in
 	// DESIGN.md → SLA Tracking → Timer Mechanics (#263).
 	StatusNamePending = "Pending"
 )
@@ -228,7 +228,7 @@ type Ticket struct {
 	// PendingSince is when the ticket entered its current Pending interval; nil
 	// when it is not Pending. SLAPausedSeconds is the sum of every Pending
 	// interval that has already closed. Both are maintained by
-	// applyStatusTimestamps and read by sla.Elapsed; nothing else writes them.
+	// applyStatusTimestamps and read by sla.ElapsedFrom; nothing else writes them.
 	// Staff and administrators only on the wire (see requester_view.go).
 	PendingSince     *time.Time `json:"pending_since,omitempty"`
 	SLAPausedSeconds int64      `json:"sla_paused_seconds"`

@@ -143,7 +143,7 @@ type Store interface {
 	// evaluate: open, under a policy, with at least one target that is
 	// neither met nor already stamped, or (#670) one that has reached 80% while
 	// outstanding, unbreached and not yet stamped at risk. The prefilter uses the same
-	// pause-aware elapsed time as sla.Elapsed, so a ticket parked in Pending
+	// pause-aware elapsed time as sla.ElapsedFrom, so a ticket parked in Pending
 	// whose frozen elapsed time is still under target is never selected. It
 	// still returns a superset, not an exact answer: Go makes the final call
 	// at the equality instant, from a fresh read of the row.
