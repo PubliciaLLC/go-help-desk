@@ -185,8 +185,9 @@ func firstText(t *testing.T, res map[string]any) string {
 // The annotations are DESIGN's table, written out here a second time so that a
 // change to either is a decision: the six reads are read-only and idempotent;
 // the three that file or reply send mail (open world) and repeat when called
-// twice; assign changes state idempotently; update_ticket_status is the
-// destructive one (an administrator can move a ticket to Closed, which is
+// twice; assign and update_ticket_status are not idempotent: a repeat writes a
+// second history row or audit entry (DESIGN, the same-status rule), though it
+// changes no state. update_ticket_status is the destructive one (an administrator can move a ticket to Closed, which is
 // terminal).
 func TestToolAnnotations(t *testing.T) {
 	type a struct{ readOnly, destructive, idempotent, openWorld bool }
@@ -200,8 +201,8 @@ func TestToolAnnotations(t *testing.T) {
 		"create_ticket":        {false, false, false, true},
 		"add_reply":            {false, false, false, true},
 		"create_follow_up":     {false, false, false, true},
-		"assign_ticket":        {false, false, true, false},
-		"update_ticket_status": {false, true, true, false},
+		"assign_ticket":        {false, false, false, false},
+		"update_ticket_status": {false, true, false, false},
 	}
 	tools := registered(t)
 	require.Equal(t, names(want), names(tools))

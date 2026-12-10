@@ -193,7 +193,7 @@ Every tool is in the capability table under the capability named. "Requester" me
 
 Counted from the tool list the code registers (`Server.registerTools`) and from the capability table. Requester list: nine tools, every tool but `assign_ticket` and `update_ticket_status`. Staff and administrator list: eleven. A read-only key: the six tools with `tickets:read` (`get_ticket`, `list_tickets`, `list_attachments`, `list_categories`, `list_statuses`, `list_ticket_fields`). (src: backend/internal/mcp/server.go#Server.registerTools) (src: backend/internal/domain/capability/tools.go#ToolCaps) (src: backend/internal/domain/capability/tools.go#ToolScopes) (src: backend/internal/domain/capability/table.go#buildTable) (test: backend/internal/server/mcp_envelope_test.go#TestToolsList_PerCaller)
 
-Tool annotations, from `toolHints`: the six read tools are `readOnlyHint` and `idempotentHint`. `create_ticket`, `add_reply` and `create_follow_up` are `openWorldHint` (they send mail). `assign_ticket` is `idempotentHint`. `update_ticket_status` is `destructiveHint` and `idempotentHint`. (src: backend/internal/mcp/envelope.go#toolHints)
+Tool annotations, from `toolHints`: the six read tools are `readOnlyHint` and `idempotentHint`. `create_ticket`, `add_reply` and `create_follow_up` are `openWorldHint` (they send mail). `assign_ticket` and `update_ticket_status` are neither idempotent nor open-world: a repeat writes a second history row or audit entry. `update_ticket_status` is `destructiveHint`. (src: backend/internal/mcp/envelope.go#toolHints)
 
 The initialize answer returns instructions that say the write tools change real tickets and mail people. (test: backend/internal/mcp/envelope_test.go#TestInitialize_HasInstructions)
 

@@ -10346,8 +10346,10 @@ may call it: ..." and says who is mailed.
 |---|---|---|---|---|
 | `get_ticket`, `list_tickets`, `list_attachments`, `list_categories`, `list_statuses`, `list_ticket_fields` | true | false | true | false |
 | `create_ticket`, `add_reply`, `create_follow_up` | false | false | false | true (they send mail) |
-| `assign_ticket` | false | false | true | false |
-| `update_ticket_status` | false | true (an administrator can move a ticket to Closed, which is terminal) | true | false |
+| `assign_ticket` | false | false | false | false |
+| `update_ticket_status` | false | true (an administrator can move a ticket to Closed, which is terminal) | false | false |
+
+Neither `assign_ticket` nor `update_ticket_status` is idempotent: a repeat writes a second status-history row or audit entry (see *Same status*), though it changes no state and tells nobody.
 
 **Ticket text is data, and is marked so.** Every string in a tool's answer is
 returned wrapped where it stands, `"subject": {"untrusted_text": "Printer

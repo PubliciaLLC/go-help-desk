@@ -365,7 +365,7 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 - **`list_statuses` counts as REST does** (From 1.2). It answered 0 for every status.
 - **`get_ticket` shows more or less** (From 1.2): staff gain `requester`, `sla`, `can_reopen`, `follow_up` and `has_quarantined_attachment`; a requester gets `follow_up`, `sla: null`, `can_reopen: false`, `custom_fields` (Beta only: the four keys, held values only, whatever `include_replies` says) and no `links`. `include_replies: false` leaves out `links` as well as `replies`.
 - **`add_reply` refuses a blank body** (From 1.2), and a public reply that reopens a ticket does so to the real reopen target. `create_follow_up`'s `source_channel` is `mcp`.
-- **Annotations are set** (From 1.2): the read tools are read-only, the three that mail people are open-world, and `update_ticket_status` is destructive.
+- **Annotations are set** (From 1.2): the read tools are read-only, the three that mail people are open-world, and `update_ticket_status` is destructive. (Beta only) `assign_ticket` and `update_ticket_status` are no longer marked idempotent: a repeat writes a second history or audit entry.
 - **Audit entries written over MCP say `via: mcp`** (Beta only), and tickets and follow-ups filed over MCP are `source_channel: mcp` (Beta only).
 
 - **MCP: a COMMIT whose outcome is unknown** (Beta only) answers "<op>: the change may have been saved; check before trying again", not "<op> failed". Look before repeating the call.
