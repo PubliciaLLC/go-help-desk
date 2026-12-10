@@ -291,7 +291,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH` and no idempotency key on creates.
 
-#### Migrations in this release (000072 to 000079)
+#### Migrations in this release (000072 to 000080)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -306,7 +306,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 
 - **000079 `ticket_ccs`**: creates the copy recipient tables `ticket_ccs` and `ticket_cc_optouts`, the `cc_id` and `revoked_at` columns on guest links, `cc_id` and `cc_email` on replies and attachments, `by_cc` on replies, and `sent_to` on password reset links, with their constraints and indexes. Its `down` removes them. It has no data step: no copy exists until someone adds one. See *Copy Recipients (CC)*.
 
-**The newest migration in 1.3.0 is 000079** (the startup log says `database migrated from 21 to 79`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+- **000080 `retired_beta_keys`**: deletes the settings rows for `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key`, sealed or plaintext. These four keys were retired inside the 1.3.0 beta and never shipped, so nothing live is lost: 1.2.0 never read them and no release reads them. The `down` does nothing; a deleted value is not restored.
+
+**The newest migration in 1.3.0 is 000080** (the startup log says `database migrated from 21 to 80`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -553,7 +555,7 @@ These affect scripts and integrations that call the API. Six can make a request 
 
 - **Reclassifying a Resolved or Closed ticket is `409 ticket_closed`.** See *Reclassifying a Ticket Re-matches Its SLA Policy and Is Audited*. Before, `PATCH /tickets/{id}` with `category_id`, `type_id` or `item_id` succeeded on a Closed ticket. Fix: reopen it first, or open a follow-up.
 - **Unknown settings keys are refused.** `PATCH /api/v1/admin/settings` with a key that is not a real setting now answers `400 unknown_setting`, names the key, and writes nothing (not even the valid keys in the same request). Before, any key was stored, so a typo such as `mfa_enabld` answered 204 and changed nothing. Fix: use the exact setting names from `GET /api/v1/admin/settings` (the `_set` presence flags are still refused with `readonly_setting`). Only a signed-in session can call this route at all now (see the API hardening section above), and rows that are not settings are no longer returned by `GET /admin/settings`.
-- **(Beta only.) `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key` are no longer settings:** a `PATCH /admin/settings` that names one is refused `400 unknown_setting`, and `GET /admin/settings` no longer carries `attachment_vt_api_key_set` or `attachment_reputation_api_key_set`. A value stored under one stays in the table and is never read or shown.
+- **(Beta only.) `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key` are no longer settings:** a `PATCH /admin/settings` that names one is refused `400 unknown_setting`, and `GET /admin/settings` no longer carries `attachment_vt_api_key_set` or `attachment_reputation_api_key_set`. The upgrade deletes any stored value under one of them (000080, in *Migrations in this release*); nothing live is lost.
 - **`POST /api/v1/tickets/{id}/resolve` with a body that is not valid JSON is `400`.** Before, it resolved the ticket and dropped the notes. An empty body still resolves with no notes.
 - **`GET /api/v1/auth/verify-email?token=` is `422 token_invalid` for an address that has since gained an account.** Before, it answered 200 and only the POST refused.
 - **`GET /api/v1/categories` (and its `/types` and `/items` children) is `403` for a half-signed-in session.** A session that still owes a second factor or a password change used to read the category list as if it were signed in; it now gets `403 mfa_required` or `403 password_change_required`, like every other route. Fully signed-in callers and anonymous guests (while guest submission is on) are unchanged. API keys and OAuth tokens now need `tickets:read` for these three routes (see the API hardening section above).
@@ -1608,8 +1610,8 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 79`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 79, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 80`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 80, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -1692,7 +1694,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - Pending signups that 1.3.0 created without a name or password (000032, 000033).
 - **Which attachments a guest uploaded** (000054): `attachments.uploaded_by_guest` is dropped. The files stay; the record of who attached them is forgotten.
 
-**Not undone** (they repair or seed data and have no inverse; their `down` does nothing): `000028`, `000039`, `000052`, `000053` and `000072` (the API keys it deleted). The three staff-email overrides `000052` stored stay in the settings table, the settings `000067` wrote (`sla_alerts_enabled`, `staff_email_sla_override`) stay too, and the tickets `000053` returned to the queue stay unassigned. 1.2.0 never reads those settings. Settings rows 1.3.0 wrote stay in the table. Passwords hashed at the new cost still work on 1.2.0.
+**Not undone** (they repair or seed data and have no inverse; their `down` does nothing): `000028`, `000039`, `000052`, `000053`, `000072` (the API keys it deleted) and `000080` (the retired beta keys it deleted). The three staff-email overrides `000052` stored stay in the settings table, the settings `000067` wrote (`sla_alerts_enabled`, `staff_email_sla_override`) stay too, and the tickets `000053` returned to the queue stay unassigned. 1.2.0 never reads those settings. Settings rows 1.3.0 wrote stay in the table. Passwords hashed at the new cost still work on 1.2.0.
 
 **Rolling back to an older 1.3 build instead (one without SLA alerts).** The older build has no file for migration 000067 and, like 1.2, will not start on a database at that version, so the 000067 `down` file has to be run first. That step does not touch the notification queue, so SLA rows already queued reach the older build, which has no webhook name and no email template for them: the `sla.*` and `staff.sla_*` rows are dropped silently, no mail or webhook goes out, and SLA alerts stop. A hook on `*` never received them from that build, and a hook that names `sla.breached` or `sla.at_risk` keeps the name in its list but is sent nothing, because the older build discards any event it has no webhook name for before it looks at the hooks.
 
@@ -1776,4 +1778,4 @@ cd docker
 
 5. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 3, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 79`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 3, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 80`).

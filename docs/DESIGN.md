@@ -6639,6 +6639,17 @@ quarantined files are ever looked up, so an ordinary attachment could not have
 one — and on a quarantined file, hiding the link because some provider said
 "clean" would be second-guessing the analyst doing the triage.
 
+**Retired beta keys (decision).** `attachment_vt_lookup`, `attachment_vt_api_key`,
+`attachment_reputation_provider` and `attachment_reputation_api_key` were added
+and retired inside the 1.3.0 beta, so no release ever shipped them. A beta
+database may still hold a row for one, plaintext or sealed. Migration 000080
+deletes those four rows in the 1.3.0 upgrade. This is the row-deleting migration
+an earlier draft of this section promised a release later; it is done in 1.3.0
+because the keys never reached a release. Nothing live is lost: no reader used
+them, and an instance that wants a provider enters its key against that provider
+again. The migration's `down` does nothing, because a deleted value cannot be
+restored.
+
 CIRCL is a **catalogue and not a scanner**, which is why it answers with fewer
 states than the others: `known` when a hash set it re-publishes carries the
 hash, `unseen` when none does, and `unavailable` when it could not be asked. It
