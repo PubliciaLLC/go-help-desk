@@ -259,3 +259,41 @@ func TestReplyMail_AnAccountHolderStillGetsIt(t *testing.T) {
 	require.Empty(t, replied[0].GuestToken)
 	require.NotEmpty(t, replied[0].Recipient, "the reply mail has nobody to go to")
 }
+
+// A resend whose tracking number or address holds a NUL is the quiet 202 of an
+// unknown tracking number: no ERROR is logged and nothing is queued. Before the
+// guard the send-time lookup faulted (SQLSTATE 22021) and logged an ERROR, and
+// the outbox could not hold the event at all.
+func TestGuestResend_ANULIsTheQuiet202AndQueuesNothing(t *testing.T) {
+	cases := []struct {
+		name            string
+		tracking, email string
+		// queueOnly stops at the request: the event is recorded, not sent. The
+		// other case runs the send-time step too, where the lookup faulted.
+		queueOnly bool
+	}{
+		{"NUL in the tracking number", "GHD-2026-000001\x00", "guest@test.local", false},
+		{"NUL in the address", "GHD-2026-000001", "guest\x00@test.local", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, true))
+			seedGuestTicket(t, h)
+			h.dispatcher.record = tc.queueOnly
+			logs := captureSignInLog(t)
+
+			res := h.doGuest(t, http.MethodPost, "/api/v1/guest/resend", "",
+				map[string]any{"tracking_number": tc.tracking, "email": tc.email})
+			body, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			h.srv.WaitBackgroundForTest()
+
+			require.Equal(t, http.StatusAccepted, res.StatusCode)
+			require.Empty(t, body)
+			require.NotContains(t, logs.String(), "level=ERROR")
+			require.Empty(t, h.dispatcher.queued)
+		})
+	}
+}

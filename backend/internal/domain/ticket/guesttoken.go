@@ -399,6 +399,12 @@ func guestRecipient(t Ticket) string {
 // new credential, not a second copy of the old one, so a link someone else may
 // have seen stops working when the real customer asks for another.
 func (s *Service) RequestGuestLink(ctx context.Context, trackingNumber, email string) error {
+	// A value with a NUL (or not UTF-8) names no ticket and no address: nothing
+	// could match it at send time, and the outbox (jsonb) could not hold it.
+	// Not an error: the caller answers 202 either way.
+	if CheckFreeText("tracking_number", trackingNumber) != nil || CheckFreeText("email", email) != nil {
+		return nil
+	}
 	return s.dispatcher.Dispatch(ctx, notification.Event{
 		Type:           notification.EventGuestLinkResent,
 		OccurredAt:     time.Now(),
