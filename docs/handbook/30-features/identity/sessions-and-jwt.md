@@ -124,7 +124,7 @@ change ends ([[mfa-totp]], [[passkeys]]).
     their unspent approvals and the sessions end in one transaction, and a failure answers `500
     apps_not_disconnected` with nothing ended. Both branches add one to the account's `session_epoch` in
     the statement that deletes the rows (`EndSessionsOfUser`), so a session that a request in flight
-    re-mints afterwards is dead too. The route answers `204`, or `500` when the row could not be deleted (the cookie is expired either way). API keys and OAuth clients are not touched.
+    re-mints afterwards is dead too. The route answers `204`. API keys and OAuth clients are not touched.
     The route asks for no fresh proof. It writes `sessions_revoked_by_owner`. (src: backend/internal/server/handler_me_sessions.go#Server.handleRevokeMySessions) (src: backend/internal/server/handler_me_sessions.go#Server.endSessionsAndConnections) (test: backend/internal/server/handler_me_sessions_test.go#TestRevokeMySessions_EndsEverySessionIncludingThisOne) (test: backend/internal/server/handler_me_sessions_test.go#TestRevokeMySessions_KeysAreUntouched) (test: backend/internal/server/handler_me_sessions_test.go#TestRevokeMySessions_NeedsNoFreshProof) (spec: DESIGN.md, section "Authentication Methods")
 18. The sign-out-everywhere route refuses a machine credential and a half-signed-in session
     (`DenyMachineCredentials`, `RequireMFA`). It is not on the cleanup gate's allow-list, so a restricted

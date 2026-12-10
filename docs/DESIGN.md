@@ -6160,6 +6160,8 @@ Three things stop it, all of them tested:
   attachment regardless of what the server said. An allow list of `document`,
   `empty` and absent, so a destination nobody has invented yet is refused.
 
+A download's own failures are answered as what they are. A file the row names that is missing from disk is 404 `file not found on disk` and is logged at error, because it is lost data. A file that is there but cannot be opened is 500 `internal_error`, not a 404 that hides the fault.
+
 Two limits, stated because they are easy to forget:
 
 - **Absent is allowed**, so the check does not apply to command-line clients or
