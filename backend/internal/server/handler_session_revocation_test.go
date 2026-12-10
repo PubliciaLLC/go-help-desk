@@ -247,7 +247,7 @@ func TestSessionFixation_IdRotatesOnPrivilegeChange(t *testing.T) {
 		ctx := context.Background()
 		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 		require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-		enrollMFA(t, ctx, h.userSvc, h.staffID)
+		enrollMFA(t, ctx, h.userStore, h.staffID)
 
 		u, err := h.userSvc.GetByID(ctx, h.staffID)
 		require.NoError(t, err)

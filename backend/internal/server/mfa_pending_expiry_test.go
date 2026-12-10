@@ -29,7 +29,7 @@ func pendingSession(t *testing.T, h *harness, enrolled bool) *session {
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
 	if enrolled {
-		enrollMFA(t, ctx, h.userSvc, h.staffID)
+		enrollMFA(t, ctx, h.userStore, h.staffID)
 	}
 	return staffPasswordLogin(t, h)
 }

@@ -3815,8 +3815,9 @@ e.g. "Security key, added 3 March") and created/last-used timestamps.
 it **in the session**; `POST /me/passkeys/register/finish` verifies the
 attestation and writes the credential. Nothing is written to the account until
 the person has proved they hold the key (the reason `GenerateMFASecret` and
-`ConfirmMFAEnrollmentWith` replaced `EnrollMFA`, which wrote an unconfirmed
-secret over the authenticator its owner still used). A staged challenge is
+`ConfirmMFAEnrollmentChange` replaced `EnrollMFA`, which wrote an unconfirmed
+secret over the authenticator its owner still used; `EnrollMFA` was removed in
+1.3.0). A staged challenge is
 answerable once and **expires on a fixed deadline from when it was minted**
 (five minutes), checked when the assertion comes back, because a challenge left
 in a long-lived session is a replay window that stays open as long as the tab
@@ -9471,7 +9472,7 @@ too:
 - disable, and delete;
 - an administrator's password reset (`POST /admin/users/{id}/password`);
 - an administrator's MFA reset (`ClearFactors`, which the server console's
-  `reset-factors` and `unlock` use too; `ClearMFA` has no caller);
+  `reset-factors` and `unlock` use too);
 - the console's `unlock`;
 - the password reset by the emailed link;
 - an administrator removing one of the person's passkeys.
