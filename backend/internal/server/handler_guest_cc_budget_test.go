@@ -40,7 +40,7 @@ func ccWindow(t *testing.T, h *harness, key string) time.Duration {
 // the worker does on its first attempt, and reports whether the mail is sent.
 func sendCopyMail(t *testing.T, h *harness, ev notification.Event) bool {
 	t.Helper()
-	_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(context.Background(), uuid.New(), 1), ev)
+	_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(context.Background(), uuid.New()), ev)
 	if errors.Is(err, notify.ErrCCBudgetSpent) {
 		return false
 	}
@@ -122,7 +122,7 @@ func TestCopyBudget_ARetryOfACharged_RowIsNotChargedAgain(t *testing.T) {
 	ev := notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
 		CCMail: []uuid.UUID{b}, CCFromCopy: true, TrackingNumber: string(tk.TrackingNumber)}
 	for attempt := 1; attempt <= 3; attempt++ {
-		_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(context.Background(), row, attempt), ev)
+		_, ok, err := h.srv.PrepareCCMail(notify.WithDeliveryForTest(context.Background(), row), ev)
 		require.NoError(t, err)
 		require.True(t, ok, "attempt %d of the same row is still mailed", attempt)
 	}

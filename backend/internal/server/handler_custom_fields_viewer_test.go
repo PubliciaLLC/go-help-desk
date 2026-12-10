@@ -52,17 +52,6 @@ func (f cfViewFixture) path(suffix string) string {
 	return "/api/v1/tickets/" + f.tk.ID.String() + suffix
 }
 
-func cfKeysOf(t *testing.T, raw json.RawMessage) []string {
-	t.Helper()
-	var m map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(raw, &m))
-	var out []string
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
-}
-
 func cfList(t *testing.T, res *http.Response) []map[string]any {
 	t.Helper()
 	b := readAll(t, res)

@@ -188,11 +188,10 @@ func TestStaffFanout_SLARecipientsFollowTheReplyRule(t *testing.T) {
 // do not apply to them, in either direction.
 func TestStaffFanout_SLAAnswersOnlyToTheSLASwitch(t *testing.T) {
 	type setup struct {
-		role      string
-		assignee  bool
-		group     bool
-		follower  bool
-		wantsFrom string
+		role     string
+		assignee bool
+		group    bool
+		follower bool
 	}
 	roles := []setup{
 		{role: "assignee", assignee: true},

@@ -599,10 +599,6 @@ type AttachmentProviderVerdict struct {
 // wants one consistent series should set the prefix back to OHD.
 const DefaultTrackingPrefix = "GHD"
 
-// maxTrackingPrefixLen bounds the prefix. Tracking numbers are quoted in
-// emails, webhooks and customer correspondence, and are searched by prefix.
-const maxTrackingPrefixLen = 8
-
 // trackingPrefixPattern is what a prefix may contain. Uppercase letters and
 // digits only: a prefix with a hyphen would make "GHD-X-2026-000001" ambiguous
 // to split, and lowercase would make tracking numbers inconsistent with every

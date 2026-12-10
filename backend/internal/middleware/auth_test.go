@@ -21,11 +21,6 @@ var ok200 = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
 })
 
-// actorFromContext reads the actor from a handler's request.
-func actorFromContext(r *http.Request) *Actor {
-	return GetActor(r)
-}
-
 // ── RequireRole ───────────────────────────────────────────────────────────────
 
 func TestRequireRole_NoActor_401(t *testing.T) {

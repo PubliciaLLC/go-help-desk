@@ -40,9 +40,6 @@ func set(key string) cell { return cell{c: Gated, gate: key} }
 // ownSet is the caller's-own cell, on offer only while the setting is on.
 func ownSet(key string) cell { return cell{c: Own, gate: key} }
 
-// scopeSet is the object check's cell, on offer only while the setting is on.
-func scopeSet(key string) cell { return cell{c: InScope, gate: key} }
-
 // sessSet is a session-only cell, on offer only while the setting is on.
 func sessSet(key string) cell { return cell{c: SessionOnly, gate: key} }
 
