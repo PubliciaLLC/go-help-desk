@@ -128,19 +128,27 @@ func (d *ChangeSplitter) queue(ctx context.Context, mails []notification.Event) 
 		}
 		rows = append(rows, notification.NewRow{ID: id, Channel: "email", Event: body})
 	}
-	if sp, ok := d.outbox.(notification.Splitter); ok && parent != uuid.Nil {
-		if err := sp.Split(ctx, parent, rows); err != nil {
-			return err
-		}
-	} else {
-		for _, r := range rows {
-			if err := d.outbox.Enqueue(ctx, r.ID, r.Channel, r.Event); err != nil {
-				return err
-			}
-		}
+	if err := queueChildren(ctx, d.outbox, parent, rows); err != nil {
+		return err
 	}
 	if d.wake != nil && len(rows) > 0 {
 		d.wake()
+	}
+	return nil
+}
+
+// queueChildren queues the rows a parent is split into. On an outbox that can
+// split (the real one), the rows are queued and the parent taken in one
+// transaction, and a parent that was already taken queues nothing. Any other
+// outbox gets the rows one at a time, the parent left for its caller to settle.
+func queueChildren(ctx context.Context, outbox notification.Outbox, parent uuid.UUID, rows []notification.NewRow) error {
+	if sp, ok := outbox.(notification.Splitter); ok && parent != uuid.Nil {
+		return sp.Split(ctx, parent, rows)
+	}
+	for _, r := range rows {
+		if err := outbox.Enqueue(ctx, r.ID, r.Channel, r.Event); err != nil {
+			return err
+		}
 	}
 	return nil
 }

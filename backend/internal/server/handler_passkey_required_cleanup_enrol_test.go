@@ -17,7 +17,7 @@ import (
 func TestPasskeyRequiredRole_RestrictedSessionWithOnlyTOTPVerifiesThenRegistersAKey(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	requirePasskeysFor(t, h, "staff")
 	s := restrictedStaffSession(t, h)
 	require.True(t, isRestricted(t, s), "precondition")
@@ -59,7 +59,7 @@ func TestPasskeyRequiredRole_RestrictedSessionWithOnlyTOTPVerifiesThenRegistersA
 func TestPasskeyRequiredRole_RestrictedSessionWithOnlyTOTPSpendsAttempts(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	requirePasskeysFor(t, h, "staff")
 	s := restrictedStaffSession(t, h)
 

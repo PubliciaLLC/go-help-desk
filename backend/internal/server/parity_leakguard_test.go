@@ -744,7 +744,8 @@ func leakCanaries() []leakCanary {
 	// Outside the staff member's scope while scope is enforced: only an
 	// administrator reads it.
 	inReach := func(r leakResult) bool {
-		return leakPersonaIs(r, capability.Admin) || (leakPersonaIs(r, capability.Staff) && r.Profile != "scope_on")
+		return leakPersonaIs(r, capability.Admin) || (leakPersonaIs(r, capability.Staff) &&
+			(!parityScopeEnforced(r.Profile) || r.C.PersonaFor("GET /api/v1/tickets/{id}", r.Profile) == capability.CC))
 	}
 	archived := func(r leakResult) bool {
 		c, ok := capability.Lookup(capability.CatalogueArchived, r.C.Persona)

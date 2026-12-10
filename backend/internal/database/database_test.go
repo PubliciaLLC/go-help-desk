@@ -1155,7 +1155,7 @@ func TestSLAStore_FindPolicyTiers(t *testing.T) {
 // invariant: whatever sla.IsResponseBreached / IsResolutionBreached would
 // newly stamp, this query must have already returned as a candidate. That
 // is what guards against SQL's pause-aware elapsed time drifting out of sync
-// with sla.Elapsed.
+// with sla.ElapsedFrom.
 func TestSLAStore_ListBreachCandidates(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()

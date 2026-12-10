@@ -105,8 +105,8 @@ func TestPutCustomFields_ADeactivatedEntryWritesNothing(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	f := newAtomicFixture(t, h)
-	f.number.Active = false
-	require.NoError(t, h.customFieldSvc.UpdateFieldDef(context.Background(), f.number, nil))
+	_, err := h.customFieldSvc.PatchFieldDef(context.Background(), f.number.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
 
 	for range 20 {
 		require.Equal(t, http.StatusBadRequest, f.put(t, h, map[string]string{

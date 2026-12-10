@@ -60,7 +60,7 @@ func TestConfirmMFAEnrollment_DoesNotWriteBackAnOldRole(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser, nil))
-	enrollMFA(t, ctx, h.userSvc, target.ID)
+	enrollMFA(t, ctx, h.userStore, target.ID)
 
 	stored, err := h.userSvc.GetByIDAdmin(ctx, target.ID)
 	require.NoError(t, err)

@@ -174,7 +174,7 @@ func TestIssueCCLink_ConcurrentSendsLeaveOneWorkingLinkPerCC(t *testing.T) {
 	// harness that is the pool, so a row lock is released at once and the sends
 	// do not serialise. The production runner is what serialises them.
 	q := dbgen.New(h.sqlDB)
-	svc := ticket.NewService(ticketstore.New(q), ticketstore.New(q), notify.NewMulti(), h.auditStore,
+	svc := ticket.NewService(ticketstore.New(q), ticketstore.New(q), notification.Noop{}, h.auditStore,
 		txrunner.New(h.sqlDB, nil, nil), h.slaSvc)
 	require.NoError(t, svc.LoadSystemStatuses(ctx))
 

@@ -273,7 +273,7 @@ type Server struct {
 	// submitted email and the transport address respectively.
 	//
 	// TOTP attempts are NOT limited here: they are counted on the user row
-	// (user.RecordMFAFailure), a lock of its own with an escalating time, where
+	// (user.ClaimMFAAttempt), a lock of its own with an escalating time, where
 	// this is a count in a one-minute window.
 	//
 	// Like every limiter below, it counts in the database (ratelimit.Store), so

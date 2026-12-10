@@ -81,7 +81,7 @@ func TestCleanupGate_RestrictedSessionSeesOnlyTheScreenAndTheVerify(t *testing.T
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	s := restrictedStaffSession(t, h)
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 
 	flag, present := meFlag(t, s)
 	require.True(t, present, "GET /me did not say the session is restricted")
@@ -112,7 +112,7 @@ func TestCleanupGate_RestrictedSessionSeesOnlyTheScreenAndTheVerify(t *testing.T
 func TestCleanupGate_CurrentTOTPEscapesAndAWrongCodeDoesNot(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	secret := staffSecret(t, h)
 	s := restrictedStaffSession(t, h)
 
@@ -140,10 +140,10 @@ func TestCleanupGate_OldSecretDoesNotEscape(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 	oldSecret := staffSecret(t, h)
 	require.NoError(t, h.userSvc.ResetMFA(ctx, h.staffID, nil))
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 	newSecret := staffSecret(t, h)
 	require.NotEqual(t, oldSecret, newSecret)
 
@@ -168,7 +168,7 @@ func TestCleanupGate_MCPChainRefusesARestrictedSession(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	connectionsOn(t, h)
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	s := restrictedStaffSession(t, h)
 
 	probe := h.srv.ProtectMCP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -188,7 +188,7 @@ func TestCleanupGate_MCPChainRefusesARestrictedSession(t *testing.T) {
 func TestCleanupGate_LeavesOtherSessionsAlone(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	fp := auth.TOTPFingerprint(staffSecret(t, h))
 
 	cases := []struct {

@@ -176,68 +176,9 @@ func (s *Service) recordOnCurrentRecord(ctx context.Context, t ticket.Ticket, at
 	return fmt.Errorf("%s for ticket %s: re-matched on each of %d attempts: %w", what, t.ID, recordAttempts, ErrRecordSuperseded)
 }
 
-// EvaluateBreaches checks whether a ticket has breached its SLA targets and
-// stamps the breach timestamps if so, announcing nothing.
-//
-// Deprecated: the sweep no longer calls it (#670). SweepBreaches stamps and
-// announces in one transaction through ticket.Store.StampSLACrossings, which
-// reports what it newly set; this one cannot, and cannot stamp at-risk. Kept,
-// with its contract, because service_test.go still exercises it directly.
-func (s *Service) EvaluateBreaches(ctx context.Context, t ticket.Ticket, now time.Time) error {
-	_, err := s.evaluate(ctx, t, now)
-	return err
-}
-
-// evaluate is EvaluateBreaches' implementation. It reports whether it wrote a
-// new breach stamp.
-//
-// A newly-detected breach is written through StampBreaches, not UpdateRecord.
-// UpdateRecord is a full-row read-modify-write, and the sweep's read and
-// write are far enough apart in time — up to a full pass over every open SLA
-// ticket — that a staff reply recording FirstResponseAt or ResolvedAt in
-// between would be silently overwritten back to NULL by a stale copy of this
-// function's own read. StampBreaches only ever sets a column that is still
-// NULL, so it cannot clobber a concurrent write to a column it does not own,
-// and calling it a second time with the same or a later now is a no-op.
-func (s *Service) evaluate(ctx context.Context, t ticket.Ticket, now time.Time) (bool, error) {
-	record, err := s.store.GetRecord(ctx, t.ID)
-	if errors.Is(err, ErrNoRecord) {
-		return false, nil // this ticket is not under an SLA
-	}
-	if err != nil {
-		return false, fmt.Errorf("getting SLA record: %w", err)
-	}
-	policy, err := s.store.GetPolicy(ctx, record.PolicyID)
-	if err != nil {
-		return false, fmt.Errorf("getting SLA policy: %w", err)
-	}
-
-	var response, resolution *time.Time
-	if record.ResponseBreachedAt == nil && IsResponseBreached(record, policy, t, now) {
-		response = &now
-	}
-	if record.ResolutionBreachedAt == nil && IsResolutionBreached(record, policy, t, now) {
-		resolution = &now
-	}
-	if response == nil && resolution == nil {
-		return false, nil
-	}
-	err = s.store.StampBreaches(ctx, record.ID, response, resolution)
-	if errors.Is(err, ErrRecordSuperseded) {
-		// A re-match replaced the record after it was read (#623): the breach
-		// was decided from the old clock and policy and must not land on the
-		// new record. Skip; the next pass evaluates whatever replaced it.
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("stamping SLA breaches: %w", err)
-	}
-	return true, nil
-}
-
 // TicketGetter is what SweepBreaches needs from the ticket layer: the full
 // row, so whatever fields the pause-aware elapsed calculation reads (see
-// sla.Elapsed) reach the sweep's decision rather than a partial struct built
+// sla.ElapsedFrom) reach the sweep's decision rather than a partial struct built
 // from the candidate query's own columns, which would silently evaluate as
 // never paused.
 type TicketGetter interface {

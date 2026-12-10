@@ -54,6 +54,10 @@ func TestScoped_OutcomeSeparatesAFaultFromARefusal(t *testing.T) {
 		{"a role boundary", func(ctx context.Context, _ mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 			return storeErr(ctx, "update ticket", ticket.ErrForbidden)
 		}, "refused", forbiddenMessage},
+		{"a commit whose outcome is unknown", func(ctx context.Context, _ mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+			// The change may have been saved: the words say so, and the call is a fault.
+			return storeErr(ctx, "create ticket", fmt.Errorf("creating ticket: %w", ticket.ErrCommitUnknown))
+		}, "error", "create ticket: the change may have been saved; check before trying again"},
 		{"a failure from below", func(ctx context.Context, _ mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 			return storeErr(ctx, "update ticket", errors.New("connection refused"))
 		}, "error", "update ticket failed"},

@@ -2352,7 +2352,7 @@ type ListTicketsFilteredRow struct {
 // unless search_replies is set and the search has words. A ticket matches when
 // ONE reply holds every word, so a public reply and an internal note cannot
 // combine. include_internal comes from the actor's role and nothing else
-// (ticket.IncludeInternalFor); for a requester it is false, and an internal note
+// (the list door decides it, viewer.IsStaff); for a requester it is false, and an internal note
 // is then never read, so it cannot decide which tickets match. The snippet read
 // (ReplyMatchesForTickets) applies the same condition.
 //

@@ -99,7 +99,7 @@ func TestMFAVerify_ACodeIsAcceptedOnce(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
-			enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+			enrollMFA(t, context.Background(), h.userStore, h.staffID)
 			code := totpCodeFor(t, h, h.staffID)
 
 			first := tc.setup(t, h)
@@ -152,7 +152,7 @@ func TestMFAVerify_AfterResetMFANewEnrolmentWorks(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 	s, _ := loginAs(t, h, "staff@test.local")
 	res, body := s.send(t, http.MethodPost, verifyPath, map[string]any{"code": totpCodeFor(t, h, h.staffID)})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
@@ -185,7 +185,7 @@ func (failAcceptTOTP) AcceptTOTPStep(context.Context, uuid.UUID, string, int64) 
 func TestMFAVerify_AStorageFaultIsA500NotAWrongCode(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	code := totpCodeFor(t, h, h.staffID)
 
 	s, _ := loginAs(t, h, "staff@test.local")

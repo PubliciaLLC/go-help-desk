@@ -1091,7 +1091,7 @@ func TestOIDCCallback_FactorVerifiedOnlyWhenTheProviderAssertsMFA(t *testing.T) 
 	require.Equal(t, "/", resp.Header.Get("Location"))
 	u, ok := findUser(t, oh.harness, "amr@test.local")
 	require.True(t, ok)
-	enrollMFA(t, ctx, oh.userSvc, u.ID) // the account now has a local factor
+	enrollMFA(t, ctx, oh.userStore, u.ID) // the account now has a local factor
 
 	for _, tc := range []struct {
 		name string

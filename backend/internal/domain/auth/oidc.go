@@ -312,19 +312,3 @@ func (p *OIDCProvider) VerifyIDToken(
 
 	return idToken, nil
 }
-
-// DecodeClaims extracts application identity fields.
-func DecodeClaims(
-	token *oidc.IDToken,
-) (OIDCClaims, error) {
-
-	var claims OIDCClaims
-
-	err := token.Claims(&claims)
-
-	if err != nil {
-		return OIDCClaims{}, err
-	}
-
-	return claims, nil
-}

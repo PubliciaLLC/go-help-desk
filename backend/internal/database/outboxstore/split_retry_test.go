@@ -3,8 +3,8 @@ package outboxstore_test
 import (
 	"context"
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
@@ -39,7 +39,7 @@ func TestStore_SplitRunsAgainAfterADeadlock(t *testing.T) {
 	require.NoError(t, db.SQL.QueryRowContext(ctx, `SELECT current_database()`).Scan(&dbName))
 	_, err := db.SQL.ExecContext(ctx, `ALTER DATABASE `+dbName+` SET deadlock_timeout = '3s'`)
 	require.NoError(t, err, "setting deadlock_timeout needs a superuser role")
-	u, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
+	u, err := url.Parse(dbenv.URL(t))
 	require.NoError(t, err)
 	u.Path = "/" + dbName
 	splitDB, err := sql.Open("pgx", u.String()) // opened after the ALTER, so it has the 3 s

@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 
@@ -227,10 +227,7 @@ func TestResetFactors_RefusesAnAddressItCannotFind(t *testing.T) {
 // leftover. Same approach as userstore's last-admin tests.
 func freshDatabase(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 	name := "ghd_resetfactors_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)

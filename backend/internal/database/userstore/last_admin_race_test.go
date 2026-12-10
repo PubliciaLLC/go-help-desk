@@ -3,8 +3,8 @@ package userstore_test
 import (
 	"context"
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -145,10 +145,7 @@ func TestLastAdminGuard_SerialisesTwoRemovals(t *testing.T) {
 
 func freshDatabase(t *testing.T) (*testutil.DB, func()) {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 
 	name := "ghd_lastadmin_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	admin, err := sql.Open("pgx", dsn)

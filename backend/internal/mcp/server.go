@@ -1660,6 +1660,10 @@ func (s *Server) handleCreateFollowUp(ctx context.Context, req mcpgo.CallToolReq
 		return refused, err
 	}
 	out, err := s.doors.CreateFollowUp(ctx, v, orig)
+	if errors.Is(err, ticket.ErrNotFound) {
+		// The door's answer for a caller the copy view may not follow up: REST's 404.
+		return errResult(notFoundFor(orig.ID.String()))
+	}
 	if err != nil {
 		return storeErr(ctx, "create follow-up", err)
 	}
@@ -1870,6 +1874,14 @@ func storeErr(ctx context.Context, op string, err error) (*mcpgo.CallToolResult,
 	// ("status transition not allowed"), so the sentence is REST's own.
 	if errors.Is(err, ticket.ErrForbidden) {
 		return errResult(forbiddenMessage)
+	}
+	// A COMMIT that failed may have saved the change: the words say look before
+	// repeating, as REST's outcome_unknown does (handleError; the two change
+	// together). It stays a fault, so the call's log line says "error".
+	if errors.Is(err, ticket.ErrCommitUnknown) {
+		slog.ErrorContext(ctx, "mcp tool commit outcome unknown", "op", op, "error", err)
+		markFault(ctx)
+		return errResult(op + ": the change may have been saved; check before trying again")
 	}
 	slog.ErrorContext(ctx, "mcp tool failed", "op", op, "error", err)
 	markFault(ctx)
