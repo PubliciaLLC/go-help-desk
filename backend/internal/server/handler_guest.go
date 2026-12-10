@@ -503,7 +503,14 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 	window := s.adminSvc.ReopenWindowDays(ctx)
 	var reply ticket.Reply
 	if ownGuestLink(r) {
-		reply, err = s.tickets.AddGuestReply(ctx, t.ID, body.Body, format, window, reopenStatusID)
+		// Checked first, then charged, so a refused body does not spend the
+		// ticket's hour; the same order as a copy's reply.
+		if err = ticket.CheckReplyText(body.Body, format); err == nil {
+			if !allowOrRefuse(ctx, w, s.guestReplyLimiter, t.ID.String()) {
+				return
+			}
+			reply, err = s.tickets.AddGuestReply(ctx, t.ID, body.Body, format, window, reopenStatusID)
+		}
 	} else {
 		// A copy's replies are budgeted per copy row (S1), before anything is
 		// written: an over-budget reply is refused and not stored. The reply is

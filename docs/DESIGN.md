@@ -1032,7 +1032,8 @@ they attempt answers `403` (owner default, R0 Q1).
   body check, so the 20 an hour cover both doors for one copy row; a reply refused for its body or shape is
   not counted (`TestCopyBudget_ASignedInReplyRefusedForItsBodyIsNotCharged`), and a refused signed-in reply
   is `429 rate_limited` and nothing is stored. Staff and the requester are not charged it
-  (`TestCopyBudget_StaffAndTheRequesterAreNotCharged`).
+  (`TestCopyBudget_StaffAndTheRequesterAreNotCharged`). A guest's own link has its own budget,
+  `guest-reply:<ticket id>`, 20 an hour, charged at the same point (Rate limits).
 - **The persona is decided once per request (R0 P1, Q1).** Access
   (`requireTicketAccess` and MCP `resolveTicket`) decides the party. When it
   returns the CC persona, the request's viewer and actor are replaced for the
@@ -3692,6 +3693,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 | guest uploads | `guest-upload:<ticket id>` | `guest_attachment_uploads_per_hour` an hour |
 | refused guest uploads | `guest-refusal:<ticket id>` | 20 an hour |
 | guest link resend | `guest-resend:<ticket id>` | 1 per 5 minutes |
+| guest replies, the guest's own link | `guest-reply:<ticket id>` | 20 an hour; a reply refused for its body is not counted |
 | forgot-password mail | `password-reset:<account id>` | 1 per 5 minutes |
 | template test send | `template-test:<administrator id>` | 5 per 10 minutes |
 | the consent page's `POST /connect/request` and `POST /connect/deny` (one bucket) | `connect-page:<client address>` (`/64` for IPv6) | 60 a minute; `429 rate_limited` with `Retry-After`, a counter fault is `500` |

@@ -366,7 +366,9 @@ export function GuestTicketViewPage() {
               <TextLimit value={reply} />
               {send.isError && (
                 <p role="alert" className="text-sm text-danger-fg">
-                  We could not add your reply. The ticket may have been closed.
+                  {axios.isAxiosError(send.error) && send.error.response?.status === 429
+                    ? 'You have sent a lot of replies in the last hour. Please wait a while and try again.'
+                    : 'We could not add your reply. The ticket may have been closed.'}
                 </p>
               )}
               <Button type="submit" disabled={!reply.trim() || isOverLimit(reply) || send.isPending}>

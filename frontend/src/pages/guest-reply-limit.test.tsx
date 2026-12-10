@@ -47,3 +47,29 @@ describe('guest reply length', () => {
     expect(addGuestReply).not.toHaveBeenCalled()
   })
 })
+
+describe('guest reply budget', () => {
+  // The shape axios.isAxiosError recognises, with the status the server sent.
+  function axiosStatus(status: number) {
+    return Object.assign(new Error(`status ${status}`), { isAxiosError: true, response: { status } })
+  }
+
+  it('says the hourly budget is spent when the server answers 429', async () => {
+    addGuestReply.mockRejectedValue(axiosStatus(429))
+    renderWithQuery(<GuestTicketViewPage />)
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Add a reply' }), { target: { value: 'thanks' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('You have sent a lot of replies in the last hour. Please wait a while and try again.')
+    expect(alert.textContent).not.toMatch(/may have been closed/)
+  })
+
+  it('keeps the closed-ticket wording for any other failure', async () => {
+    addGuestReply.mockRejectedValue(axiosStatus(409))
+    renderWithQuery(<GuestTicketViewPage />)
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Add a reply' }), { target: { value: 'thanks' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('We could not add your reply. The ticket may have been closed.')
+  })
+})

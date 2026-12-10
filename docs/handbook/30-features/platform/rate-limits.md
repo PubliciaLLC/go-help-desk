@@ -25,7 +25,7 @@ aliases: [rate limits, throttling, actor limit, tarpit, client address]
 ---
 # Rate limits
 
-Go Help Desk counts attempts against twenty-one named limiters. Every count lives in one Postgres table,
+Go Help Desk counts attempts against twenty-two named limiters. Every count lives in one Postgres table,
 `rate_limit_counters`, so a restart does not clear it and every replica shares it. Each key has its own
 fixed window. A limiter that cannot read or write its count refuses the request rather than allowing it,
 with one exception (the sign-in tarpit, which only delays). The limits protect password guessing, mail
@@ -80,6 +80,7 @@ Store keys are written as stored: the limiter name, a colon, the key.
 | `auth` | `auth:forgot-password:<addr>` | auth budget, 1 minute | `POST /api/v1/auth/forgot-password`; also the sign-in refusal `password_reset_required` when it queues a reset | `429 rate_limited`; at sign-in, nothing is queued and the message says so | `TestForgotPassword_IsRateLimited`, `TestLogin_OldHashRefusalIsRateLimitedLikeForgotPassword` |
 | `auth` | `auth:reset-password:<addr>` | auth budget, 1 minute | `POST /api/v1/auth/reset-password` | `429 rate_limited` | `TestResetPasswordThrottle_IsApplied` |
 | `guest-resend` | `guest-resend:<ticket id>` | 1 per 5 minutes; once per outbox row | outbox worker, `Server.PrepareGuestLink` | no mail, link not rotated | `TestGuestResend_ARetryThatWasNeverChargedIsCounted` |
+| `guest-reply` | `guest-reply:<ticket id>` | 20 an hour; a reply refused for its body is not counted | `POST /api/v1/guest/replies`, the guest's own link | `429 rate_limited` with Retry-After; nothing stored | — |
 | `guest-resend` | `guest-resend:<ticket id>:<copy id>` | 1 per 5 minutes; once per outbox row (a copy's link resend) | outbox worker, for a copy's link | no mail | `TestGuestResend_ACopysBudgetIsOnePerRowPerFiveMinutes` |
 | `cc-add` | `cc-add:<user id>`, `cc-add:guest:<digest of the address>`, `cc-add:ip:<client digest>` | `ticket_cc_adds_per_hour` an hour (default 10); one unit per address, spent by every add that reaches a holder lookup | `POST /api/v1/tickets/{id}/ccs`, `POST /api/v1/guest/ccs`, and ticket create with copies | `429 rate_limited` with `Retry-After` | `TestAddCCs_NeutralRefusalSpendsTheUnit` |
 | `cc-add-staff` | `cc-add-staff:<user id>` | 60 an hour (`CCStaffAddsPerHour`) | staff and administrator adds | `429 rate_limited` | `TestAddCCs_NeutralRefusalSpendsTheUnit` |
@@ -267,7 +268,7 @@ No limiter writes an audit entry or raises an event. No limiter logs an over-bud
 
 ## Security notes
 
-- **Not limited by `rate_limit_counters`:** the MFA code (failed-attempt count and a fixed 15-minute lock on the user row, [[mfa-totp]]); `GET /api/v1/auth/oidc/login` (it reuses the browser's pre-login session instead); `POST /api/v1/setup` (no limit; `SETUP_TOKEN` is optional and must be 16 characters or more when set); `POST /api/v1/auth/oauth/token` (client credentials: 256-bit secrets, no failure limit by design); and every request with no fully signed-in actor, which the actor limit skips (guest links, anonymous callers, half-signed-in sessions, sessions owing a password change). Routes that reach no counter at all: `POST /api/v1/guest/replies`, `GET /api/v1/guest/ticket` (link token only), `POST /api/v1/auth/local/mfa/verify` (user-row lock only), the two passkey sign-in routes, the SAML routes, `GET /api/v1/auth/oidc/callback`, `GET /api/v1/auth/providers`, `GET /api/v1/auth/signup/status`, `GET /api/v1/setup/status`, `GET /api/v1/site`, `GET /api/v1/logo`, `GET /api/v1/branding/icons/{file}`, `GET /api/v1/branding/manifest.webmanifest`, the three public catalogue routes, `/health` and the `/.well-known/*` metadata; and `POST /api/v1/auth/local/logout` when the caller is not fully signed in. (spec: DESIGN.md, section "OAuth token endpoint (C-09)") (spec: DESIGN.md, section "Rate limits and client addresses (C-05)")
+- **Not limited by `rate_limit_counters`:** the MFA code (failed-attempt count and a fixed 15-minute lock on the user row, [[mfa-totp]]); `GET /api/v1/auth/oidc/login` (it reuses the browser's pre-login session instead); `POST /api/v1/setup` (no limit; `SETUP_TOKEN` is optional and must be 16 characters or more when set); `POST /api/v1/auth/oauth/token` (client credentials: 256-bit secrets, no failure limit by design); and every request with no fully signed-in actor, which the actor limit skips (guest links, anonymous callers, half-signed-in sessions, sessions owing a password change). Routes that reach no counter at all: `GET /api/v1/guest/ticket` (link token only), `POST /api/v1/auth/local/mfa/verify` (user-row lock only), the two passkey sign-in routes, the SAML routes, `GET /api/v1/auth/oidc/callback`, `GET /api/v1/auth/providers`, `GET /api/v1/auth/signup/status`, `GET /api/v1/setup/status`, `GET /api/v1/site`, `GET /api/v1/logo`, `GET /api/v1/branding/icons/{file}`, `GET /api/v1/branding/manifest.webmanifest`, the three public catalogue routes, `/health` and the `/.well-known/*` metadata; and `POST /api/v1/auth/local/logout` when the caller is not fully signed in. (spec: DESIGN.md, section "OAuth token endpoint (C-09)") (spec: DESIGN.md, section "Rate limits and client addresses (C-05)")
 - **Accounts, not addresses, for passwords:** the sign-in and change-password budgets key on the account (a hash of the typed email, or the user id), so a proxy or forged header neither spends nor resets them. The address budgets exist only where there is no account to key on. ([[adr-0011-rate-limits-in-database]])
 - **`TRUSTED_PROXIES` too broad:** a listed range that includes clients lets them name any address and mint fresh address buckets. Leaving it empty behind a reverse proxy puts every visitor in the proxy's bucket. (spec: DESIGN.md, section "Rate limits and client addresses (C-05)")
 - **The tarpit bounds a serial guesser, not a parallel one:** a request that cannot get its turn goes ahead, so throughput is about connections divided by the delay. (src: backend/internal/ratelimit/tarpit.go#Limiter.Tarpit)
@@ -299,8 +300,8 @@ No limiter writes an audit entry or raises an event. No limiter logs an over-bud
 
 ## Open questions
 
-**How the counts were taken:** twenty-one limiters = `grep -rn "ratelimit\.New(" backend | grep -v _test.go`
-(15 in `server.go`, 6 in `connections.go`); nine `auth:*` keys = the `allowOrRefuse`/`allowQuietly`/`tarpitIfExceeded`
+**How the counts were taken:** twenty-two limiters = `grep -rn "ratelimit\.New(" backend | grep -v _test.go`
+(16 in `server.go`, 6 in `connections.go`); nine `auth:*` keys = the `allowOrRefuse`/`allowQuietly`/`tarpitIfExceeded`
 call sites on `s.loginLimiter` (`grep -rn loginLimiter backend/internal/server | grep -v _test`); twelve
 `authmw.ClientAddr(r)` call expressions outside tests (`grep -rn "authmw\.ClientAddr(" backend/internal backend/cmd | grep -v _test.go | wc -l`).
 No database-backed test was run for this note; the middleware and config tests, which need none, passed.
