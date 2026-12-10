@@ -84,6 +84,53 @@ func TestBearerAuth_ALookupFaultIs500(t *testing.T) {
 	require.False(t, ran)
 }
 
+// On a session read fault only POST LogoutPath reaches its handler; every other
+// request, including near misses, is answered 500 by SessionAuth.
+func TestSessionAuth_ReadFaultPassesOnlyPOSTLogout(t *testing.T) {
+	const logout = "/api/v1/auth/local/logout"
+	cases := []struct {
+		name     string
+		method   string
+		target   string
+		wantPass bool
+	}{
+		{"POST logout passes", http.MethodPost, logout, true},
+		{"GET logout", http.MethodGet, logout, false},
+		{"HEAD logout", http.MethodHead, logout, false},
+		{"PUT logout", http.MethodPut, logout, false},
+		{"DELETE logout", http.MethodDelete, logout, false},
+		{"OPTIONS logout", http.MethodOptions, logout, false},
+		{"POST logout with a suffix", http.MethodPost, logout + "/x", false},
+		{"POST logout with a trailing slash", http.MethodPost, logout + "/", false},
+		{"POST login", http.MethodPost, "/api/v1/auth/local/login", false},
+		{"GET me", http.MethodGet, "/api/v1/me", false},
+		{"POST sessions revoke", http.MethodPost, "/api/v1/me/sessions/revoke", false},
+		{"POST logout with an encoded letter", http.MethodPost, "/api/v1/auth/local/%6cogout", false},
+		{"POST logout with an encoded slash", http.MethodPost, "/api/v1/auth/local%2Flogout", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ran := false
+			h := SessionAuth(faultyStore{})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				ran = true
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			req := httptest.NewRequest(tc.method, tc.target, nil)
+			req.AddCookie(&http.Cookie{Name: auth.SessionName, Value: "x"})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			require.Equal(t, tc.wantPass, ran)
+			if tc.wantPass {
+				require.Equal(t, http.StatusNoContent, rec.Code)
+				return
+			}
+			require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "internal_error")
+		})
+	}
+}
+
 func TestSessionAuth_AStoreFaultIs500(t *testing.T) {
 	ran := false
 	h := SessionAuth(faultyStore{})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran = true }))

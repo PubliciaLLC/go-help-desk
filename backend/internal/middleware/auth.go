@@ -142,7 +142,7 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 			if err != nil {
 				// Logout answers this fault itself, so it can still expire the cookie:
 				// the person asked to sign out. Nothing else is let through.
-				if r.Method == http.MethodPost && r.URL.Path == LogoutPath {
+				if r.Method == http.MethodPost && r.URL.EscapedPath() == LogoutPath {
 					next.ServeHTTP(w, r)
 					return
 				}
