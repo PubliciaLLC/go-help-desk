@@ -6639,13 +6639,6 @@ quarantined files are ever looked up, so an ordinary attachment could not have
 one — and on a quarantined file, hiding the link because some provider said
 "clean" would be second-guessing the analyst doing the triage.
 
-An instance that set the earlier `attachment_vt_lookup` / `attachment_vt_api_key`
-keys, or the `attachment_reputation_provider` / `attachment_reputation_api_key`
-pair that replaced them, is not migrated. Nothing reads any of the four, they are
-removed a release later with a row-deleting migration, and an operator has to
-re-enter their key against the provider they want: copying somebody's secret from
-one setting to another on their behalf is not something to do quietly.
-
 CIRCL is a **catalogue and not a scanner**, which is why it answers with fewer
 states than the others: `known` when a hash set it re-publishes carries the
 hash, `unseen` when none does, and `unavailable` when it could not be asked. It
@@ -6939,9 +6932,9 @@ flagged in the admin warnings like `SESSION_SECRET`.
 
 Every secret the server must hold in clear is stored sealed (AES-256-GCM) under a
 key derived from `SESSION_SECRET`, and each value is bound to its row. The sealed
-set is: webhook signing secrets (`webhook_configs.secret`); the seven write-only
-setting secrets (`saml_key_pem`, `oidc_client_secret`, the reputation keys and the
-two deprecated ones, which are `secret(...)` rows like the rest); and TOTP secrets
+set is: webhook signing secrets (`webhook_configs.secret`); the five write-only
+setting secrets (`saml_key_pem`, `oidc_client_secret` and the three reputation keys,
+which are `secret(...)` rows); and TOTP secrets
 (`users.mfa_secret`). The TOTP fingerprint is kept in `users.mfa_fp` over the
 plaintext, so a session proved by TOTP is not restricted by sealing (see
 Restricted sessions). Not sealed, and why: the JWT key above; `SMTP_PASSWORD` and
@@ -8081,7 +8074,7 @@ writes it). There is no "machine" writer: the review ruled on every key a key
 could still change and none of them was ordinary configuration. A future key
 that is gets a fourth value then, by the same test.
 
-| Writer | Keys (80: 27 step-up, 3 server, 50 session) |
+| Writer | Keys (76: 27 step-up, 3 server, 46 session) |
 |---|---|
 | step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `mcp_connections_enabled` and `mcp_connection_redirect_hosts` (whether, and to which apps, a person may hand their account to an assistant: a standing channel), `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |

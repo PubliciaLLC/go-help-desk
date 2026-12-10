@@ -119,7 +119,7 @@ func serveSlow(t *testing.T) string {
 // ---------------------------------------------------------------------------
 
 // Name() is what gets written into attachment_reputation.provider and compared
-// against the attachment_reputation_provider setting. If it disagrees with the
+// against the per-provider reputation settings. If it disagrees with the
 // constants by so much as a capital letter, a cached verdict becomes
 // permanently unreachable and every page render spends a lookup.
 func TestProviderNames(t *testing.T) {
