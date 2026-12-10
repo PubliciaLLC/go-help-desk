@@ -3168,7 +3168,7 @@ paths:
           description: |
             A copy's link is charged its row's 20 replies an hour, and a guest's own link is charged the
             ticket's 20 an hour (`guest-reply`). Either way the 21st is `rate_limited`, with Retry-After,
-            and nothing is written. A reply refused for its body is not counted, and neither is a reply
+            and nothing is written. The refused attempt still counts toward the hour's budget. A reply refused for its body is not counted, and neither is a reply
             refused by a read-only copy's link (nit 2).
           headers:
             Retry-After:

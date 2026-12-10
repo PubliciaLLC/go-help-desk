@@ -239,6 +239,17 @@ Settings: `mfa_enabled` (labelled "Require a second step": it only requires a fa
 `staff_can_create_api_keys`, `api_key_max_lifetime_years` (default 2 years), the MCP
 connection switches, `guest_submission_enabled`. See [[settings-keys]].
 
+A sign-in policy that cannot be read refuses the sign-in; it never grants more. The settings that
+decide a sign-in (`saml_enabled`, `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles` and
+`allowed_email_domains`) are read at the point of decision: a password sign-in, an SSO sign-in, signup
+verification, the TOTP cleanup step, removing your own passkey and `POST /me/reauth`. A read that fails
+answers `500 internal_error` (the OIDC callback redirects to `/login?error=internal_error`), is logged at
+ERROR with the setting's name, and happens before any session is written. Copy conversion on proof is the
+exception: a list that cannot be read converts no copy, the copy stays email-only, the proof itself still
+succeeds, and the failure is logged. A missing row still reads as its default, and a stored value that does
+not parse keeps its old reading (off, or no roles). The readers that only display a setting (providers, signup status, the
+security warnings) are unchanged.
+
 Environment: `BASE_URL` (origin, cookie `Secure`, every link), `SESSION_SECRET`, `JWT_SECRET`
 (if unset or shorter than 32 bytes, a generated key in `instance_secrets` is used),
 `SETUP_TOKEN`, `AUTH_RATE_LIMIT_PER_MINUTE`, `TRUSTED_PROXIES`, `SMTP_HOST` and `SMTP_FROM`

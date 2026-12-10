@@ -654,7 +654,7 @@ Three doors, one creation path:
 
 | Who | Route | Notes |
 |-----|-------|-------|
-| Staff, admin | `POST /api/v1/tickets/{id}/follow-up`; MCP `create_follow_up` | Any closed ticket they can see. Not limited to one. A follow-up of a ticket with a guest address takes a unit of the staff member's typed-address budget (40 an hour, see Budget on the typed-address path), because it mails that address a new link; over it, `429 rate_limited` and nothing is filed. |
+| Staff, admin | `POST /api/v1/tickets/{id}/follow-up`; MCP `create_follow_up` | Any closed ticket they can see. Not limited to one. A follow-up of a ticket with a guest address takes a unit of the staff member's typed-address budget (40 an hour, see Budget on the typed-address path), because it mails that address a new link; over it, `429 rate_limited` and nothing is filed (the refused attempt is still counted toward the 40). |
 | Account holder (and an API key or OAuth client acting as one) | `POST /api/v1/tickets/{id}/follow-up` | **Their own** closed ticket (a ticket they cannot see is not found; one they can see but did not report is `403`). |
 | Guest | `POST /api/v1/guest/follow-up` | The ticket their link names, only while it is Closed. |
 
@@ -3689,11 +3689,11 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 | sign-in, and a wrong current password (the Account page's change form and the step-up re-authentication share it) | `auth:login:<email>`, `auth:change-password:<user id>` | `AUTH_RATE_LIMIT_PER_MINUTE` a minute, failures only |
 | signup, guest form, guest form field lookup (`GET /guest/fields`), guest resend form, forgot-password request, reset-password, verify-email (`GET` and `POST`) | `auth:<route>:<client address>` | the same figure, per address (an IPv6 address counts as its `/64`; the client address is the connecting address, or with `TRUSTED_PROXIES` the forwarded one; API hardening → Rate limits) |
 | authenticated writes and MCP calls, fully signed-in callers only | `actor:user:<user id>:session` (a browser session) and `actor:user:<user id>:machine` (every API key and OAuth connection of the account together) | `ACTOR_RATE_LIMIT_PER_MINUTE` a minute each (default 300, `0` off) |
-| `reporter_email`, and a staff follow-up of a guest ticket | `on-behalf:<staff user id>` | 40 an hour |
+| `reporter_email`, and a staff follow-up of a guest ticket | `on-behalf:<staff user id>` | 40 an hour; a refused attempt is counted too, so the row reads 41 for the first refusal |
 | guest uploads | `guest-upload:<ticket id>` | `guest_attachment_uploads_per_hour` an hour |
 | refused guest uploads | `guest-refusal:<ticket id>` | 20 an hour |
 | guest link resend | `guest-resend:<ticket id>` | 1 per 5 minutes |
-| guest replies, the guest's own link | `guest-reply:<ticket id>` | 20 an hour; a reply refused for its body is not counted |
+| guest replies, the guest's own link | `guest-reply:<ticket id>` | 20 an hour; a reply refused for its body is not counted; a refused attempt (the 21st) is counted too, so the row reads 21 for the first refusal |
 | forgot-password mail | `password-reset:<account id>` | 1 per 5 minutes |
 | template test send | `template-test:<administrator id>` | 5 per 10 minutes |
 | the consent page's `POST /connect/request` and `POST /connect/deny` (one bucket) | `connect-page:<client address>` (`/64` for IPv6) | 60 a minute; `429 rate_limited` with `Retry-After`, a counter fault is `500` |
@@ -5431,7 +5431,7 @@ above.
 on a staff member's say-so alone, and is also the one way to learn whether an
 address has an account, so every attempt is capped: **40 per hour per staff
 member**, and the 41st is `429 rate_limited` with `Retry-After` (the time left
-in the window) and files nothing. A staff follow-up of a ticket with a guest address (REST or MCP `create_follow_up`) takes a unit too; a follow-up of an account's ticket does not. Every `reporter_email` that passes validation
+in the window) and files nothing. The refused attempt is counted as well: the row reads 41, not 40, so a caller who keeps trying stays refused until the window opens again. A staff follow-up of a ticket with a guest address (REST or MCP `create_follow_up`) takes a unit too; a follow-up of an account's ticket does not. Every `reporter_email` that passes validation
 takes a unit before the address is looked up, account or not, and the refusal
 for guest submission being off is not given back. A request refused by
 validation spends nothing. **A unit is never given back once taken**, not for
