@@ -98,7 +98,7 @@ const psUnscanned = `{"result":[{
 // ---------------------------------------------------------------------------
 
 // Name() is written into attachment_reputation.provider and compared against
-// the attachment_reputation_provider setting. A disagreement of one character
+// the per-provider reputation settings. A disagreement of one character
 // makes every cached verdict unreachable and every render spend a lookup.
 func TestPolySwarm_Name(t *testing.T) {
 	require.Equal(t, reputation.ProviderPolySwarm, reputation.NewPolySwarm("k").Name())

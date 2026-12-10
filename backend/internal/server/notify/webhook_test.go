@@ -86,18 +86,6 @@ func (f fakeWebhookStore) RecordWebhookDelivery(ctx context.Context, id uuid.UUI
 	return nil
 }
 
-type fakeWebhookStoreErrOnRecord struct {
-	err error
-}
-
-func (f fakeWebhookStoreErrOnRecord) ListEnabledWebhooks(ctx context.Context) ([]authstore.WebhookConfig, error) {
-	return nil, nil
-}
-
-func (f fakeWebhookStoreErrOnRecord) RecordWebhookDelivery(ctx context.Context, id uuid.UUID, url string, d authstore.WebhookDelivery) error {
-	return f.err
-}
-
 type recorded struct {
 	ID  uuid.UUID
 	URL string

@@ -32,11 +32,7 @@ import (
 func directTOTP(t *testing.T, h *harness) string {
 	t.Helper()
 	ctx := context.Background()
-	secret, _, err := h.userSvc.EnrollMFA(ctx, h.staffID, "test", false)
-	require.NoError(t, err)
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
-	require.NoError(t, h.userSvc.ConfirmMFAEnrollment(ctx, h.staffID, code))
+	secret := setTOTP(t, ctx, h.userStore, h.staffID)
 	return secret
 }
 

@@ -214,7 +214,7 @@ func TestAdminUpdateUser_ResetMFAOnYourselfIsRefused(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.adminID)
+	enrollMFA(t, ctx, h.userStore, h.adminID)
 	seedPasskeys(t, h, h.adminID)
 	s := verifiedSession(t, h, h.adminID, user.RoleAdmin)
 

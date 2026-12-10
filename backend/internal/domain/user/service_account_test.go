@@ -40,13 +40,6 @@ func TestServiceAccount_RefusedEveryWayIn(t *testing.T) {
 		_, _, err := svc.GenerateMFASecret(ctx, u.ID, "Help Desk", false)
 		require.ErrorIs(t, err, user.ErrServiceAccount)
 	})
-	t.Run("enrol MFA", func(t *testing.T) {
-		_, _, err := svc.EnrollMFA(ctx, u.ID, "Help Desk", false)
-		require.ErrorIs(t, err, user.ErrServiceAccount)
-	})
-	t.Run("confirm MFA", func(t *testing.T) {
-		require.ErrorIs(t, svc.ConfirmMFAEnrollment(ctx, u.ID, "123456"), user.ErrServiceAccount)
-	})
 	t.Run("administrator resets the password", func(t *testing.T) {
 		au := &fakeAuditStore{}
 		svc := user.NewService(store, testCeiling, user.WithAuditStore(au))

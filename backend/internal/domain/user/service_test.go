@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/pquerna/otp/totp"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	"github.com/stretchr/testify/require"
@@ -723,45 +722,6 @@ func TestUserService_SetPassword(t *testing.T) {
 	require.NoError(t, err, "new password should work")
 }
 
-func TestUserService_EnrollMFA(t *testing.T) {
-	svc := user.NewService(newFakeUserStore(), testCeiling)
-	u, err := svc.Create(context.Background(), user.CreateUserInput{
-		Email:       "frank@example.com",
-		DisplayName: "Frank",
-		Role:        user.RoleUser,
-		Password:    "a-passphrase",
-	})
-	require.NoError(t, err)
-
-	secret, qrURL, err := svc.EnrollMFA(context.Background(), u.ID, "http://localhost", false)
-	require.NoError(t, err)
-	require.NotEmpty(t, secret)
-	require.NotEmpty(t, qrURL)
-}
-
-func TestUserService_ConfirmMFAEnrollment(t *testing.T) {
-	svc := user.NewService(newFakeUserStore(), testCeiling)
-	u, err := svc.Create(context.Background(), user.CreateUserInput{
-		Email:       "grace@example.com",
-		DisplayName: "Grace",
-		Role:        user.RoleUser,
-		Password:    "a-passphrase",
-	})
-	require.NoError(t, err)
-
-	secret, _, err := svc.EnrollMFA(context.Background(), u.ID, "http://localhost", false)
-	require.NoError(t, err)
-
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
-
-	require.NoError(t, svc.ConfirmMFAEnrollment(context.Background(), u.ID, code))
-
-	got, err := svc.GetByID(context.Background(), u.ID)
-	require.NoError(t, err)
-	require.True(t, got.MFAEnabled)
-}
-
 // TestNewService_DefaultsToCost12 is the guard on WithBcryptCost.
 //
 // The option exists so the test suite can hash cheaply; the danger is that it
@@ -808,17 +768,13 @@ func TestWithBcryptCost_FloorsAtMinCost(t *testing.T) {
 	require.Equal(t, bcrypt.MinCost, cost)
 }
 
-// TestUserService_EnrollMFA_RefusesSilentReEnrolment pins the guard on a full
-// MFA bypass.
-//
-// Enrolment overwrites the stored TOTP secret and returns the new one, while
-// MFAEnabled stays true. Without this guard an attacker holding only the
-// victim's PASSWORD could log in with an MFA-unverified session, re-enrol, and
-// then satisfy the challenge with a code of their own — verified end to end
-// against the HTTP surface before the fix. See
-// internal/server/mfa_bypass_exploit_test.go for that half.
-func TestUserService_EnrollMFA_RefusesSilentReEnrolment(t *testing.T) {
-	svc := user.NewService(newFakeUserStore(), testCeiling)
+// GenerateMFASecret is the guard on a full MFA bypass. Re-enrolment overwrites
+// the TOTP secret the account signs in with, so an attacker holding only the
+// victim's password must not be able to mint a replacement without proof.
+// See internal/server/mfa_bypass_exploit_test.go for the HTTP half.
+func TestGenerateMFASecret_RefusesReEnrolmentWithoutProof(t *testing.T) {
+	store := newFakeUserStore()
+	svc := user.NewService(store, testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "heidi@example.com",
 		DisplayName: "Heidi",
@@ -827,30 +783,29 @@ func TestUserService_EnrollMFA_RefusesSilentReEnrolment(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// First enrolment needs no prior challenge — the account is not protected yet.
-	secret, _, err := svc.EnrollMFA(context.Background(), u.ID, "http://localhost", false)
-	require.NoError(t, err)
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
-	require.NoError(t, svc.ConfirmMFAEnrollment(context.Background(), u.ID, code))
+	const stored = "JBSWY3DPEHPK3PXP"
+	enrolled := store.byID[u.ID]
+	enrolled.MFAEnabled = true
+	enrolled.MFASecret = stored
+	store.byID[u.ID] = enrolled
 
-	// Now protected: re-enrolment without proof of possession must be refused.
-	_, _, err = svc.EnrollMFA(context.Background(), u.ID, "http://localhost", false)
-	require.ErrorIs(t, err, user.ErrMFAAlreadyEnrolled)
+	t.Run("without proof it is refused and the secret is unchanged", func(t *testing.T) {
+		_, _, err := svc.GenerateMFASecret(context.Background(), u.ID, "http://localhost", false)
+		require.ErrorIs(t, err, user.ErrMFAAlreadyEnrolled)
+		after, err := svc.GetByID(context.Background(), u.ID)
+		require.NoError(t, err)
+		require.Equal(t, stored, after.MFASecret)
+	})
 
-	// And it must not have rotated the secret on the way out — a refusal that
-	// still overwrote the secret would lock the legitimate user out, which is
-	// most of the damage the attack does.
-	after, err := svc.GetByID(context.Background(), u.ID)
-	require.NoError(t, err)
-	require.Equal(t, secret, after.MFASecret, "a refused re-enrolment must not rotate the secret")
-	require.True(t, after.MFAEnabled)
-
-	// Rotation stays self-service for someone who still holds the current
-	// authenticator: the caller vouches for that with allowReenroll.
-	rotated, _, err := svc.EnrollMFA(context.Background(), u.ID, "http://localhost", true)
-	require.NoError(t, err)
-	require.NotEqual(t, secret, rotated)
+	t.Run("with proof a new secret is minted, and nothing is stored", func(t *testing.T) {
+		secret, _, err := svc.GenerateMFASecret(context.Background(), u.ID, "http://localhost", true)
+		require.NoError(t, err)
+		require.NotEmpty(t, secret)
+		require.NotEqual(t, stored, secret)
+		after, err := svc.GetByID(context.Background(), u.ID)
+		require.NoError(t, err)
+		require.Equal(t, stored, after.MFASecret, "staging a secret must not write it")
+	})
 }
 
 // VerifyPassword used to return the moment the email lookup missed, without

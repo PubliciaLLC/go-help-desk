@@ -521,6 +521,8 @@ var Profiles = []Profile{
 		"copy recipients are on, with full guests: a copy's link works on a guest's ticket and on an account's (WP-11 adds this profile; the other two are WP-13's)"},
 	{"cc_guest_only", map[string]string{"ticket_cc_enabled": "true", "guest_cc_enabled": "true"},
 		"the third guest position: copy recipients only, with guest submission off (a copy's link works on an account's ticket and not on a guest's). ticket_cc_attachments_enabled is not set, so a copy's upload is refused here, and cc_on sets it (the matrix meets both states)"},
+	{"cc_uploads_off", map[string]string{"ticket_cc_enabled": "true", "guest_submission_enabled": "true", "guest_attachments_enabled": "true"},
+		"copy recipients and guest uploads on, copy uploads off (ticket_cc_attachments_enabled is not set): the one state in which the copy's upload switch and the guest's differ, so a door that reads the wrong one answers differently here"},
 	{"cc_scope_on", map[string]string{"ticket_cc_enabled": "true", "ticket_scope_enforced": "true"},
 		"a staff member copied outside their scope: the copy switch with scope enforced, so staff@cc is a copy on the out-of-scope ticket"},
 	{"connections_on", map[string]string{"mcp_connections_enabled": "true"},

@@ -2,8 +2,8 @@ package main
 
 import (
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -66,10 +66,7 @@ func TestRun_ShortSessionSecretRefusesBeforeMigrating(t *testing.T) {
 // cleanup. It is not migrated, which is the state under test.
 func freshEmptyDSN(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 	name := "ghd_order_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)

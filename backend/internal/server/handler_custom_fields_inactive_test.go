@@ -44,8 +44,8 @@ func inactiveFieldOnTicket(t *testing.T, h *harness, value string) (ticketID, fi
 		require.Equal(t, http.StatusNoContent, put.StatusCode, "the value has to be stored while the field is still active")
 	}
 
-	def.Active = false
-	require.NoError(t, h.customFieldSvc.UpdateFieldDef(ctx, def, nil))
+	_, err = h.customFieldSvc.PatchFieldDef(ctx, def.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
 	return created.ID, def.ID.String()
 }
 

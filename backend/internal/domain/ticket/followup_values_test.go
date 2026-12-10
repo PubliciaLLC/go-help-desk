@@ -67,7 +67,7 @@ func TestFollowUp_RequesterFollowUpsAskAsARequester(t *testing.T) {
 			if name == "a guest" {
 				orig = guestClosed(t, h)
 			}
-			_, err := h.svc.CreateRequesterFollowUp(context.Background(), orig.ID, "GHD", ticket.ChannelWeb, actor(orig), openAlways)
+			_, err := requesterFollowUp(h, context.Background(), orig.ID, "GHD", ticket.ChannelWeb, actor(orig), openAlways)
 			require.NoError(t, err)
 			require.Len(t, *calls, 1)
 			require.True(t, (*calls)[0].requester, "a requester: only what the new-ticket form shows")
@@ -126,7 +126,7 @@ func TestFollowUp_TheCopyOutlivesTheRequest(t *testing.T) {
 			return err
 		},
 		"requester": func(h *harness, ctx context.Context, orig ticket.Ticket) error {
-			_, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
+			_, err := requesterFollowUp(h, ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
 			return err
 		},
 	} {

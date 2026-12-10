@@ -631,7 +631,7 @@ func (s *Server) handleReopenTicket(w http.ResponseWriter, r *http.Request) {
 // terminal by default, so this is the way forward in every mode; the reopen
 // endpoint above is an alternative only where closed_reopen_policy allows it.
 // Staff and admin, or the ticket's own requester; the rule lives in
-// ticket.Service.CreateFollowUp and CreateRequesterFollowUp (ErrForbidden for
+// ticket.Service.CreateFollowUp and CreateRequesterFollowUpKeeping (ErrForbidden for
 // anyone else, ErrNotClosed for a ticket that is not closed, ErrFollowUpExists
 // for a requester's second) and the plumbing in the follow-up door
 // (Server.CreateFollowUp).
@@ -913,7 +913,7 @@ type ticketAuditEntryView struct {
 //
 // The RoleUser branch below, which withholds the actor of assigned/unassigned
 // entries, is therefore unreachable today. It is kept as a second safeguard
-// (assignment is staff/admin-only, see ticket.CanAssign, and nothing else on a
+// (assignment is staff/admin-only, see the ticket.assign capability cell, and nothing else on a
 // ticket discloses that actor's identity to a reporting user), so that loosening
 // the route gate by mistake does not start naming staff to requesters; the
 // same way VisibleReplies withholds internal-note authorship.

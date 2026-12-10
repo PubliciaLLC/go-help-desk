@@ -86,7 +86,7 @@ func TestLogin_PasskeyRequiredRole_TOTPOnlyVerifiesThenRegistersAKey(t *testing.
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 	requirePasskeysFor(t, h, "staff")
 
 	s, got := loginAs(t, h, "staff@test.local")
@@ -131,7 +131,7 @@ func TestLogin_PasskeyRequiredRole_PasskeyAndTOTPOwesThePasskeyOnly(t *testing.T
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 	key := addKey(t, h, h.staffID)
 	requirePasskeysFor(t, h, "staff")
 
@@ -186,7 +186,7 @@ func TestLogin_RoleNotInPasskeyList_Unchanged(t *testing.T) {
 		setup func(t *testing.T, h *harness)
 		want  loginAnswer
 	}{
-		{"totp", func(t *testing.T, h *harness) { enrollMFA(t, context.Background(), h.userSvc, h.staffID) },
+		{"totp", func(t *testing.T, h *harness) { enrollMFA(t, context.Background(), h.userStore, h.staffID) },
 			loginAnswer{MFANeeded: true}},
 		{"passkey only", func(t *testing.T, h *harness) { addKey(t, h, h.staffID) },
 			loginAnswer{PasskeyNeeded: true}},
@@ -213,7 +213,7 @@ func TestLogin_PasskeyRequired_SuspendedWhilePasskeysUnavailable(t *testing.T) {
 	t.Run("a TOTP holder passes on TOTP", func(t *testing.T) {
 		h, cleanup := newHarnessPasskeysOff(t)
 		defer cleanup()
-		enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+		enrollMFA(t, context.Background(), h.userStore, h.staffID)
 		requirePasskeysFor(t, h, "staff")
 
 		s, got := loginAs(t, h, "staff@test.local")
@@ -247,7 +247,7 @@ func TestPolicyChange_DoesNotRevokeSessions(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 
 	s, got := loginAs(t, h, "staff@test.local")
@@ -303,7 +303,7 @@ func TestChangePassword_CarriesPasskeyOwed(t *testing.T) {
 
 // The sole administrator can recover: sign in, register a key, in.
 func TestSoleAdministrator_PasskeyRequiredWithNoFactorCanSelfRecover(t *testing.T) {
-	h, cleanup := newHarness(t)
+	h, cleanup := newSoleAdminHarness(t, true)
 	defer cleanup()
 	requireSoleAdministrator(t, h)
 	requirePasskeysFor(t, h, "admin")
@@ -428,7 +428,7 @@ func TestPatchSettings_PasskeyRequiredRoles_RefusesSelfLockout(t *testing.T) {
 			defer cleanup()
 			ctx := context.Background()
 			if tc.hasTOTP {
-				enrollMFA(t, ctx, h.userSvc, h.adminID)
+				enrollMFA(t, ctx, h.userStore, h.adminID)
 			}
 			if tc.hasKey {
 				addKey(t, h, h.adminID)

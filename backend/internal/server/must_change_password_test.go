@@ -73,7 +73,7 @@ func TestMustChangePassword_OnlyThePasswordChangeIsAllowedUntilItIsDone(t *testi
 // "change your password first" by the flag. The password change is therefore
 // reachable by a session that has not passed MFA, and enrolment follows it.
 func TestMustChangePassword_DoesNotLockOutAnAccountThatOwesEnrolment(t *testing.T) {
-	h, cleanup := newHarness(t)
+	h, cleanup := newSoleAdminHarness(t, true)
 	defer cleanup()
 	ctx := context.Background()
 	requireSoleAdministrator(t, h)

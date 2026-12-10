@@ -369,8 +369,8 @@ it.)
   (`400`, as for a direct submission). What is kept still passes the creation
   rule a requester has (`requesterClassificationOpen`). Staff follow-ups are
   unchanged (`ticket.Service.CreateRequesterFollowUpKeeping`, with the levels as
-  its `catalogue.Levels` argument; the older `CreateRequesterFollowUp` is
-  deprecated and kept for one release).
+  its `catalogue.Levels` argument; the older `CreateRequesterFollowUp` was
+  removed before 1.3.0 shipped).
 - **Catalogue answers, in one table** (`200 []` is "nothing here" everywhere):
 
   | Caller | Categories | Types | Items |
@@ -1058,8 +1058,7 @@ they attempt answers `403` (owner default, R0 Q1).
   site that decides the side reads that method: the reply's side, the reopen rule,
   `FromRequester`, the SLA first response, the follow-up rule and the Closed
   lock (`refuseRequesterOnClosed`, which locks by the requester side for all
-  three callers, reply and attachment paths included). The `CanUserUpdate`
-  callers move to `CanAccessUpdate`.
+  three callers, reply and attachment paths included).
 - **A reply's side is recorded, not derived (R0 M7).** `ticket_replies.by_cc` is
   set when the reply is written and never changed. The side of a past reply, the
   "awaiting reply" term and the label read it. `cc_id` stays as the link for
@@ -3817,8 +3816,9 @@ e.g. "Security key, added 3 March") and created/last-used timestamps.
 it **in the session**; `POST /me/passkeys/register/finish` verifies the
 attestation and writes the credential. Nothing is written to the account until
 the person has proved they hold the key (the reason `GenerateMFASecret` and
-`ConfirmMFAEnrollmentWith` replaced `EnrollMFA`, which wrote an unconfirmed
-secret over the authenticator its owner still used). A staged challenge is
+`ConfirmMFAEnrollmentChange` replaced `EnrollMFA`, which wrote an unconfirmed
+secret over the authenticator its owner still used; `EnrollMFA` was removed in
+1.3.0). A staged challenge is
 answerable once and **expires on a fixed deadline from when it was minted**
 (five minutes), checked when the assertion comes back, because a challenge left
 in a long-lived session is a replay window that stays open as long as the tab
@@ -5575,7 +5575,7 @@ is nothing for a guest to change to reach a different ticket. Which types are ac
 
 Every attachment upload — authenticated or guest — is authorized the same
 way a reply is (`CanUploadAttachment` / `CanGuestUploadAttachment`, reusing
-`CanUserUpdate` / `CanGuestUpdate`): a reporting user must own the ticket,
+`CanAccessUpdate` / `CanGuestUpdate`): a reporting user must own the ticket,
 and neither a Closed ticket nor a Resolved one past its reopen window
 accepts a new attachment from anybody but staff or an admin. A Closed ticket is
 read-only to **every requester** (#349): a guest's upload is refused with the
@@ -6641,12 +6641,16 @@ quarantined files are ever looked up, so an ordinary attachment could not have
 one — and on a quarantined file, hiding the link because some provider said
 "clean" would be second-guessing the analyst doing the triage.
 
-An instance that set the earlier `attachment_vt_lookup` / `attachment_vt_api_key`
-keys, or the `attachment_reputation_provider` / `attachment_reputation_api_key`
-pair that replaced them, is not migrated. Nothing reads any of the four, they are
-removed a release later with a row-deleting migration, and an operator has to
-re-enter their key against the provider they want: copying somebody's secret from
-one setting to another on their behalf is not something to do quietly.
+**Retired beta keys (decision).** `attachment_vt_lookup`, `attachment_vt_api_key`,
+`attachment_reputation_provider` and `attachment_reputation_api_key` were added
+and retired inside the 1.3.0 beta, so no release ever shipped them. A beta
+database may still hold a row for one, plaintext or sealed. Migration 000080
+deletes those four rows in the 1.3.0 upgrade. This is the row-deleting migration
+an earlier draft of this section promised a release later; it is done in 1.3.0
+because the keys never reached a release. Nothing live is lost: no reader used
+them, and an instance that wants a provider enters its key against that provider
+again. The migration's `down` does nothing, because a deleted value cannot be
+restored.
 
 CIRCL is a **catalogue and not a scanner**, which is why it answers with fewer
 states than the others: `known` when a hash set it re-publishes carries the
@@ -6816,7 +6820,7 @@ Inside `/api/v1`, `POST /connect/request` and `POST /connect/deny` (the consent 
 
 **Unknown settings keys.** `PATCH /admin/settings` accepts only the keys declared as `Key*` constants in `internal/domain/admin/settings.go` (`admin.KnownKeys()`, held equal to the constants by a test, with further tests that every key the settings pages send and every key a migration seeds is in it). A body with any other key is refused whole with `400 unknown_setting` naming the first such key (sorted), and nothing is written, the valid keys beside it included. A key ending in `_set` keeps its own `400 readonly_setting`. Before 1.3.0 any key was stored, so a typo answered 204 and changed nothing (#421).
 
-**Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 no_such_route` (`not_found` is kept for a thing that was named and is not there, so a client may read it as "already gone"), a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy). The exceptions are listed there too (One error shape).
+**Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 no_such_route` (`not_found` is kept for a thing that was named and is not there, so a client may read it as "already gone"), a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy). The exceptions are listed there too (One error shape). A ticket change (a ticket, reply, copy, follow-up or attachment) whose COMMIT failed may have been saved: it is answered `500 outcome_unknown` with "the change may have been saved; check before trying again" (MCP: "<op>: the change may have been saved; check before trying again"), so a person or a client looks before repeating it. No route takes an idempotency key yet (see C-12).
 
 **Settings dump and choice-list settings.** Six settings take one value from a fixed list: `closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_reputation_refresh`. `PATCH /admin/settings` refuses any other value, `null` and a non-string included. `GET /admin/settings` reports each one as the value in force, not the stored bytes. A stored value the `PATCH` would refuse (only a direct database edit can put one there) is reported as what the server does with it instead: `off`, `everywhere`, `refuse`, `refuse` and `biweekly` respectively. The exception is `attachment_scan_policy`, which is reported as unset, because an unrecognised scan policy follows the scanner address exactly as an unset one does. Echoing the stored value made every save on every tab fail until someone changed that one dropdown, because the settings page sent every setting on each save ([#383](https://github.com/PubliciaLLC/go-help-desk/issues/383)). The page now sends only the settings the operator changed ([#394](https://github.com/PubliciaLLC/go-help-desk/issues/394)), so a damaged value of any kind blocks only a save that changes it. The dump still reports the value in force, for clients that send it back whole. An unset setting stays absent from the dump. A machine credential is also not shown the session-only rows (`SessionRead` in the settings table): the SAML and OIDC configuration, the two secret flags included, so the dump is no wider for a key than the dedicated SSO routes.
 
@@ -6941,9 +6945,9 @@ flagged in the admin warnings like `SESSION_SECRET`.
 
 Every secret the server must hold in clear is stored sealed (AES-256-GCM) under a
 key derived from `SESSION_SECRET`, and each value is bound to its row. The sealed
-set is: webhook signing secrets (`webhook_configs.secret`); the seven write-only
-setting secrets (`saml_key_pem`, `oidc_client_secret`, the reputation keys and the
-two deprecated ones, which are `secret(...)` rows like the rest); and TOTP secrets
+set is: webhook signing secrets (`webhook_configs.secret`); the five write-only
+setting secrets (`saml_key_pem`, `oidc_client_secret` and the three reputation keys,
+which are `secret(...)` rows); and TOTP secrets
 (`users.mfa_secret`). The TOTP fingerprint is kept in `users.mfa_fp` over the
 plaintext, so a session proved by TOTP is not restricted by sealing (see
 Restricted sessions). Not sealed, and why: the JWT key above; `SMTP_PASSWORD` and
@@ -7706,7 +7710,10 @@ longer write "invalid JSON" for every kind of failure:
   idempotency key on creates. Both need a version or key on every resource and
   a client that sends it; no lost update or duplicate create has been reported,
   and the narrow writers already refuse the races that matter. Revisit with v2's
-  plugin API.
+  plugin API. Recorded as a follow-up: an `Idempotency-Key` on the create and reply
+  routes, stored with a unique index in the change's own transaction, is the fix for
+  the client retry, the double click, the proxy retry and the unknown commit. Until
+  it exists, a ticket change whose COMMIT outcome is unknown is answered `500 outcome_unknown`.
 
 **3. One error shape (C-11).** `{"error":{"code","message"}}` as
 `application/json` for every HTTP-level refusal. The authentication middleware
@@ -8084,7 +8091,7 @@ writes it). There is no "machine" writer: the review ruled on every key a key
 could still change and none of them was ordinary configuration. A future key
 that is gets a fourth value then, by the same test.
 
-| Writer | Keys (80: 27 step-up, 3 server, 50 session) |
+| Writer | Keys (76: 27 step-up, 3 server, 46 session) |
 |---|---|
 | step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `mcp_connections_enabled` and `mcp_connection_redirect_hosts` (whether, and to which apps, a person may hand their account to an assistant: a standing channel), `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
@@ -8823,7 +8830,8 @@ There is no `client_secret` and no `registration_access_token`.
   the limits (checking first and charging after let a burst of 50 all create).
   The charge is given back when no row was created: identical metadata again,
   a refusal, a validation error, or a request the limit itself turned away. A
-  counter that cannot be read is `500 server_error`, never "go ahead".
+  failure whose outcome is not known (the insert may have reached the database,
+  or the row may exist already) keeps the charge. A counter that cannot be read is `500 server_error`, never "go ahead".
 - The order is: the allow-list is read **first** (an unreadable list is the
   plain `404` of "unavailable", whatever the body), then the body, then the
   limits. A refusal is `429` with `Retry-After` set to the **whole window**
@@ -9481,7 +9489,7 @@ too:
 - disable, and delete;
 - an administrator's password reset (`POST /admin/users/{id}/password`);
 - an administrator's MFA reset (`ClearFactors`, which the server console's
-  `reset-factors` and `unlock` use too; `ClearMFA` has no caller);
+  `reset-factors` and `unlock` use too);
 - the console's `unlock`;
 - the password reset by the emailed link;
 - an administrator removing one of the person's passkeys.
@@ -10345,8 +10353,10 @@ may call it: ..." and says who is mailed.
 |---|---|---|---|---|
 | `get_ticket`, `list_tickets`, `list_attachments`, `list_categories`, `list_statuses`, `list_ticket_fields` | true | false | true | false |
 | `create_ticket`, `add_reply`, `create_follow_up` | false | false | false | true (they send mail) |
-| `assign_ticket` | false | false | true | false |
-| `update_ticket_status` | false | true (an administrator can move a ticket to Closed, which is terminal) | true | false |
+| `assign_ticket` | false | false | false | false |
+| `update_ticket_status` | false | true (an administrator can move a ticket to Closed, which is terminal) | false | false |
+
+Neither `assign_ticket` nor `update_ticket_status` is idempotent: a repeat writes a second status-history row or audit entry (see *Same status*), though it changes no state and tells nobody.
 
 **Ticket text is data, and is marked so.** Every string in a tool's answer is
 returned wrapped where it stands, `"subject": {"untrusted_text": "Printer
@@ -10506,8 +10516,7 @@ the table where a handler or a tool used to compare roles
 words, a session-only cell answers `session_required` to a machine credential,
 and own, in-scope and gated cells pass to the object check or the setting reader
 that already decides them; `RequireWith` asks the gate too). The domain rules
-that already take the role (`CanTransitionStatus`, `CanAssign`,
-`IncludeInternalFor`, `ReplyRecipient`, …) stay, named in the table as what
+that already take the role (`CanTransitionStatus`, `ReplyRecipient`, …) stay, named in the table as what
 enforces the cell. The package imports `viewer` and `auth` (for a tool's scope).
 It is not the v3 custom-roles feature: there is no storage, no editor, and the
 built-in roles are the only personas.
@@ -10597,16 +10606,16 @@ and `/demoted`: a requester's with each scope, a staff member's, an administrato
 changed, which deleted the connection), and the four copy recipients: `cc`, a signed-in account copied on the
 requester's ticket (tier 1); `cc_link` and `cc_link_ro`, a copy's own link on that ticket (tier 1, and tier 3
 read-only, added by staff); and `staff@cc`, the out-of-scope staff member copied by staff on the out-of-scope
-ticket (tier 2). It runs in **twenty-one profiles** on REST (the base, `sso_on` and nineteen settings profiles):
+ticket (tier 2). It runs in **twenty-two profiles** on REST (the base, `sso_on` and twenty settings profiles):
 `base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
 `history_on`, `follow_audit_on`, `staff_keys_on`, `audit_mask_admin_log`,
-`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the three copy profiles
+`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the four copy profiles
 `cc_on` (copies on, with guest submission, guest attachments and copy uploads), `cc_guest_only` (copies on, with the guest copy switch
-alone) and `cc_scope_on` (copies on, with scope enforced), and `sso_on`, a
+alone), `cc_uploads_off` (copies and guest uploads on, copy uploads off) and `cc_scope_on` (copies on, with scope enforced), and `sso_on`, a
 server state with an identity provider wired, run on its own environment. MCP
-runs the twenty profiles other than `sso_on` (the base and nineteen settings profiles) and `mcp_off`, which only it
-has: 21 in all. A connection token is
+runs the twenty-one profiles other than `sso_on` (the base and twenty settings profiles) and `mcp_off`, which only it
+has: 22 in all. A connection token is
 served only in `connections_on`: the REST rows of the five connection callers are the base's (1,300) and `sso_on`'s
 for the six single sign-on routes that run only there (30), because no REST route accepts the token.
 `audit_mask_requester_names` has two profiles, one for each view the mask leaves
@@ -10615,8 +10624,8 @@ sign-in, which the matrix does not do (its sessions are minted), and
 `TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees` holds that.
 Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
-`backend/internal/server/testdata/parity/rest.golden` (28,934 rows over 266 route
-keys) and `mcp.golden` (5,128 rows over 33 tool keys). **The cross product is committed, with no
+`backend/internal/server/testdata/parity/rest.golden` (32,962 rows over 266 route
+keys) and `mcp.golden` (5,378 rows over 33 tool keys; where copy recipients are on, the signed-in copies are sent every tool that names a ticket). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
 `GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,
@@ -11260,11 +11269,12 @@ on the existing webhook feature instead of as plugins.
   (#389). Delivery is at least once: a
   worker that dies between sending and settling sends again after the lease.
   **Webhooks are retried per hook** ([#448](https://github.com/PubliciaLLC/go-help-desk/issues/448)).
-  The `webhook` row an event queues is a fan-out: the worker turns it into one
-  row per subscribed hook and settles it. The row ids derive from the fan-out
-  row, so a repeat after a crash reuses the same delivery ids: a row still
-  waiting is not queued twice, and one already sent and deleted is queued again
-  with the same `X-GHD-Delivery`, which a receiver can drop. A row holds no
+  The `webhook` row an event queues is a fan-out: the worker queues one row per
+  subscribed hook and deletes the fan-out row in one transaction, as the email
+  split does (#513). A fan-out that fails part way queues nothing and is tried
+  again whole; one that committed is not run again, so no hook is sent an event
+  twice because another hook's row failed or the worker restarted. The row ids
+  derive from the fan-out row. A row holds no
   address; a raw hook's holds ids only, and a chat hook's keeps the text its
   message is built from until it is sent. When a chat hook's delivery finally
   fails (the eighth attempt) the worker keeps the failed row for the usual
@@ -11477,8 +11487,9 @@ What happens to a change, step by step:
      for each staff member (see Staff email). Rows that carry no `Kinds` are
      sent as they are.
    - `WebhookDispatcher` (`notify/webhook.go`) turns the change's webhook row
-     into one row for each hook that matches (the per-hook rows of #448). A row
-     that names a hook is one delivery.
+     into one row for each hook that matches (the per-hook rows of #448), in one
+     transaction, as `ChangeSplitter` does. A row that names a hook is one
+     delivery.
    - `StaffMailDispatcher` reads the staff member's address and runs
      `StillEntitled` at send time. `GuestLinkDispatcher` issues the guest token
      at send time.
@@ -11515,7 +11526,7 @@ raises into the transaction's collector; none dispatches after the commit.
 
 | Producer (who calls it) | Kinds it raises | What the event carries |
 | --- | --- | --- |
-| `create` (REST and guest `POST` ticket, MCP `create_ticket`, `CreateFollowUp`, `CreateRequesterFollowUp`) | `ticket.created`; plus `ticket.assigned` when routing picked someone (REST create, REST follow-up and guest follow-up only; guest create, MCP `create_ticket` and MCP `create_follow_up` pass no candidates) | Recipient = guest address and the guest-link flag for a guest. For routing, the `RoutedAssignment` flag (below). |
+| `create` (REST and guest `POST` ticket, MCP `create_ticket`, `CreateFollowUp`, `CreateRequesterFollowUpKeeping`) | `ticket.created`; plus `ticket.assigned` when routing picked someone (REST create, REST follow-up and guest follow-up only; guest create, MCP `create_ticket` and MCP `create_follow_up` pass no candidates) | Recipient = guest address and the guest-link flag for a guest. For routing, the `RoutedAssignment` flag (below). |
 | same, follow-up only | `ticket.linked` **on the original ticket** (its own event: one per ticket) | `target_id` = the new ticket, `link_type` = `parent_child` |
 | `UpdateStatus` (MCP `update_ticket_status`; REST `PATCH status_id` runs the same in-transaction step inside `Update`) | the status kinds | `new_status_id`; recipient = guest (none when closing); guest-link flag unless closing |
 | `Assign` (MCP `assign_ticket`; REST `PATCH` assignee or `clear_assignee` runs the same step inside `Update`) | `ticket.assigned`, only when the assignee user or group moved. A clear of an assigned ticket is a change; a clear of an unassigned one, or assigning the person and group already held, raises nothing (ruling 16). The audit entry is still written, as for a same-status move. | |

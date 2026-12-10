@@ -135,6 +135,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Fetch the release tags
+        # TestVersion_MatchesTheLatestTag compares the version constant with the newest
+        # vX.Y.Z tag. actions/checkout fetches no tags by default, and without them
+        # that test skips, so this step is what makes it run.
+        run: git fetch --no-tags --depth=1 origin "+refs/tags/v*:refs/tags/v*"
+
       - uses: actions/setup-go@v5
         with:
           # Single source of truth for the toolchain version.
@@ -171,6 +177,10 @@ jobs:
 
       - name: Unit tests
         working-directory: backend
+        env:
+          # No database here on purpose. Under CI=true a database test with no URL
+          # fails unless the job says so, which is what this line says.
+          TEST_DATABASE_OPTIONAL: "1"
         # Integration tests skip themselves when TEST_DATABASE_URL is unset, so
         # this step exercises pure logic only — and fails fast if that breaks.
         # Deliberately without -race: the integration step below runs the same
@@ -323,6 +333,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Fetch the release tags
+        # TestVersion_MatchesTheLatestTag compares the version constant with the newest
+        # vX.Y.Z tag. actions/checkout fetches no tags by default, and without them
+        # that test skips, so this step is what makes it run.
+        run: git fetch --no-tags --depth=1 origin "+refs/tags/v*:refs/tags/v*"
 
       - uses: actions/setup-go@v5
         with:

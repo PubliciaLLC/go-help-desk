@@ -136,15 +136,15 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 	require.Equal(t, server, admin.ServerKeptKeys())
 
 	secrets := []string{
-		admin.KeyOIDCClientSecret, admin.KeySAMLKeyPEM, admin.KeyAttachmentVTAPIKey,
-		admin.KeyAttachmentReputationAPIKey, admin.KeyAttachmentReputationVirusTotalKey,
+		admin.KeyOIDCClientSecret, admin.KeySAMLKeyPEM,
+		admin.KeyAttachmentReputationVirusTotalKey,
 		admin.KeyAttachmentReputationMetaDefenderKey, admin.KeyAttachmentReputationPolySwarmKey,
 	}
 	slices.Sort(secrets)
 	require.Equal(t, secrets, admin.SecretKeys())
 
 	// The remainder is session. A count, so a key that moves is noticed even if
-	// a list above was edited to match: 27 step-up + 3 server + 50 session. A
+	// a list above was edited to match: 27 step-up + 3 server + 46 session. A
 	// branch that adds a session row (mcp_enabled, the ticket_cc_* keys) bumps
 	// this number in the same commit; a step-up row goes in the list above.
 	sessionKeys := 0
@@ -153,7 +153,20 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 			sessionKeys++
 		}
 	}
-	require.Equal(t, 50, sessionKeys)
+	require.Equal(t, 46, sessionKeys)
+
+	// The four reputation keys retired inside the 1.3.0 beta never shipped, so
+	// they are not settings at all: no key, no policy row, no secret.
+	for _, k := range []string{
+		"attachment_vt_lookup", "attachment_vt_api_key",
+		"attachment_reputation_provider", "attachment_reputation_api_key",
+	} {
+		require.False(t, admin.IsKnownKey(k), k)
+		_, ok := admin.Policy(k)
+		require.False(t, ok, k)
+		require.NotContains(t, admin.KnownKeys(), k)
+		require.NotContains(t, admin.SecretKeys(), k)
+	}
 
 	// The guest switches and ticket_scope_enforced stay session by ruling: the
 	// upload-safety keys above are step-up, these are not. The CC switches and

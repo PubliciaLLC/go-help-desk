@@ -287,7 +287,7 @@ func TestMigration_SLABackfillPreservesReopenedTicketsResolution(t *testing.T) {
 	// would falsely stamp a resolution breach against the 30-minute target,
 	// while S5's already-clipped response side would read 600s and stay
 	// on-time for the exact same instant — inconsistent with live
-	// sla.Elapsed, which always clips. With the clip both sides must agree.
+	// sla.ElapsedFrom, which always clips. With the clip both sides must agree.
 	resolvedBeforePendingAt := T.Add(40 * time.Minute)
 	pendingSinceBeforeResolve := T.Add(10 * time.Minute)
 	reopenedPendingBeforeResolution := f.seed(t, "reopened pending before resolution",
@@ -349,9 +349,9 @@ func TestMigration_SLABackfillPreservesReopenedTicketsResolution(t *testing.T) {
 	// reopenedPendingBeforeResolution (#250): the opposite shape — pending_since
 	// BEFORE the resolution instant, so the clip actually subtracts time. Both
 	// the resolution and response elapsed readings must equal what live
-	// sla.Elapsed computes for this exact ticket/instant, and neither target
+	// sla.ElapsedFrom computes for this exact ticket/instant, and neither target
 	// may be stamped as breached (correctly on time once clipped).
-	wantElapsed := sla.Elapsed(ticket.Ticket{
+	wantElapsed := sla.ElapsedFrom(T, 0, ticket.Ticket{
 		CreatedAt:        T,
 		PendingSince:     &pendingSinceBeforeResolve,
 		SLAPausedSeconds: 0,
@@ -359,7 +359,7 @@ func TestMigration_SLABackfillPreservesReopenedTicketsResolution(t *testing.T) {
 	recPendingBefore := f.getRecord(t, reopenedPendingBeforeResolution.ID)
 	require.NotNil(t, recPendingBefore.ResolutionElapsedAtMetSeconds)
 	require.Equal(t, int64(wantElapsed/time.Second), *recPendingBefore.ResolutionElapsedAtMetSeconds,
-		"#250: S1 must clip pending time the same way live sla.Elapsed does")
+		"#250: S1 must clip pending time the same way live sla.ElapsedFrom does")
 	require.NotNil(t, recPendingBefore.ResponseElapsedAtMetSeconds)
 	require.Equal(t, *recPendingBefore.ResolutionElapsedAtMetSeconds, *recPendingBefore.ResponseElapsedAtMetSeconds,
 		"resolution and response elapsed must agree: they are the same instant")

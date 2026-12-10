@@ -42,25 +42,14 @@ func newCFViewFixture(t *testing.T, h *harness) cfViewFixture {
 	f.gone = attach("C gone", customfield.CategoryScope, f.tree.cat, true)
 	f.onType = attach("D on the type", customfield.TypeScope, f.tree.typ, true)
 	f.onItem = attach("E on the item", customfield.ItemScope, f.tree.item, true)
-	f.gone.Active = false
-	require.NoError(t, h.customFieldSvc.UpdateFieldDef(ctx, f.gone, nil))
+	_, err := h.customFieldSvc.PatchFieldDef(ctx, f.gone.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
 	f.tk = reporterTicketWithItem(t, h, f.tree)
 	return f
 }
 
 func (f cfViewFixture) path(suffix string) string {
 	return "/api/v1/tickets/" + f.tk.ID.String() + suffix
-}
-
-func cfKeysOf(t *testing.T, raw json.RawMessage) []string {
-	t.Helper()
-	var m map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(raw, &m))
-	var out []string
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
 }
 
 func cfList(t *testing.T, res *http.Response) []map[string]any {

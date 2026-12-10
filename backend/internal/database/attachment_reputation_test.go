@@ -259,7 +259,7 @@ func TestAttachmentReputation_AcceptsAllFiveStates(t *testing.T) {
 }
 
 // Both provider names must be storable, spelled as internal/reputation spells
-// them. The column and the attachment_reputation_provider setting have to
+// them. The column and the per-provider reputation settings have to
 // agree on the spelling; this is the half of that agreement the database can
 // hold up.
 func TestAttachmentReputation_AcceptsBothProviderNames(t *testing.T) {

@@ -54,7 +54,7 @@ type Status struct {
 // The breach stamps on rec (ResponseBreachedAt / ResolutionBreachedAt) are
 // deliberately never read here: the color is a live read of
 // elapsed-toward-target, and the stamp exists for reporting and for freezing
-// a fact in time (see EvaluateBreaches), not for driving the indicator. A
+// a fact in time (see SweepBreaches), not for driving the indicator. A
 // test pins this so the stamp does not get wired back in and reintroduce the
 // sweep-interval lag this type exists to avoid.
 func StatusFor(rec Record, p Policy, t ticket.Ticket, now time.Time) Status {

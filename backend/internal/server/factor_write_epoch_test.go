@@ -41,7 +41,7 @@ func resetStaffMFA(t *testing.T, h *harness) func() {
 // staffWithProvedFactor is a staff account holding a TOTP and a session that
 // proved it, minted at the account's current epoch.
 func staffWithProvedFactor(t *testing.T, h *harness) *session {
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	sd := auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true}
 	return &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, sd))}
 }

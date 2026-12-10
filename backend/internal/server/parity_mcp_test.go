@@ -358,9 +358,10 @@ func (r mcpReply) row(key, caller, profile string) parityRow {
 // mcpSensitive is the keys a profile has something to say about, besides the read
 // keys of the requester callers (which every profile runs: the #711 class).
 func mcpSensitive(profile string, k mcpKey) bool {
+	if parityScopeEnforced(profile) && k.Tickets {
+		return true
+	}
 	switch profile {
-	case "scope_on":
-		return k.Tickets
 	case "available_staff":
 		return k.Key == "list_tickets#scope_unassigned"
 	case "reopen_staff", "reopen_admin":
@@ -375,6 +376,11 @@ func mcpSensitive(profile string, k mcpKey) bool {
 
 // mcpProfileCallers are the callers a profile's sensitive keys are sent as.
 var mcpProfileCallers = []string{"req", "oauth_user_role", "staff", "staff@out", "oauth", "staff_key:tickets:read", "staff_key:tickets:write", "admin", "demoted_admin_key"}
+
+// mcpCopyCallers are the signed-in copy recipients. Where copies are on they are sent
+// every ticket tool (mcpCells), because a copy reaches a tool through resolveTicket's
+// CopyViewer and only these rows see that.
+var mcpCopyCallers = []string{"cc", "staff@cc"}
 
 // mcpRequesterCallers are the callers whose read keys every profile runs.
 var mcpRequesterCallers = []string{"anon", "guest", "req", "oauth_user_role"}
@@ -431,6 +437,17 @@ func mcpCells(profile string) []mcpCell {
 		for _, k := range mcpKeys() {
 			if mcpSensitive(profile, k) {
 				out = append(out, mcpCell{parityCallerOrPanic(id), k})
+			}
+		}
+	}
+	// Where copy recipients are on, the copies are sent every tool that names a ticket
+	// (mcpCopyCallers).
+	if capability.GateOpen(profile, "ticket_cc_enabled", capability.CC) {
+		for _, id := range mcpCopyCallers {
+			for _, k := range mcpKeys() {
+				if mcpNamesTicket(k) {
+					out = append(out, mcpCell{parityCallerOrPanic(id), k})
+				}
 			}
 		}
 	}
@@ -760,6 +777,10 @@ func mcpGuard(c parityCaller, key, profile string, r mcpReply) []string {
 	}
 
 	persona := c.Persona
+	if mcpNamesTicket(k) {
+		// A copy is judged as the copy it is on the ticket it names.
+		persona = c.PersonaFor("GET /api/v1/tickets/{id}", profile)
+	}
 	cap := mcpDoor(k)
 	rule, found := capability.Lookup(cap, persona)
 	if !found {
@@ -1450,4 +1471,28 @@ func TestParityMatrix_MCPUseIsTheSwitchTheServerReads(t *testing.T) {
 	require.True(t, on())
 }
 
-// parityMCPCaller is the caller with that id (a test's mistake if there is none).
+// TestParityMCPCells_CopiesAreSentEveryTicketToolWhereCopiesAreOn: where copy
+// recipients are on, the signed-in copies are sent every tool that names a ticket.
+// A copy reaches a tool through resolveTicket's CopyViewer, and only these rows
+// see that. The base profile already sends every caller every key, so it is skipped.
+func TestParityMCPCells_CopiesAreSentEveryTicketToolWhereCopiesAreOn(t *testing.T) {
+	for _, p := range capability.Profiles {
+		if p.Name == capability.BaseProfile || p.Name == "mcp_off" {
+			continue
+		}
+		if !capability.GateOpen(p.Name, "ticket_cc_enabled", capability.CC) {
+			continue
+		}
+		sent := map[string]bool{}
+		for _, c := range mcpCells(p.Name) {
+			sent[c.Caller.ID+" "+c.Key.Key] = true
+		}
+		for _, id := range []string{"cc", "staff@cc"} {
+			for _, k := range mcpKeys() {
+				if mcpNamesTicket(k) {
+					require.True(t, sent[id+" "+k.Key], "%s is a copy in %s and was not sent %s", id, p.Name, k.Key)
+				}
+			}
+		}
+	}
+}

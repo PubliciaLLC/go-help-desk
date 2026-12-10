@@ -314,11 +314,12 @@ func (d *WebhookDispatcher) admits(ctx context.Context, hook authstore.WebhookCo
 // of the change is one it lists (subscribedKind), and gets one row for the
 // change, however many kinds match (#506, ruling 6).
 //
-// The per-hook row ids derive from the fan-out row's id, and the outbox
-// ignores a repeated id, so running this again after a crash (between queueing
-// and settling) reuses the same delivery ids. That stops a row still waiting
-// from being queued twice; a row already sent and deleted would be queued
-// again, with the same X-GHD-Delivery, which a receiver can drop.
+// The rows are queued and the fan-out row is taken in one transaction (Split,
+// as the email split is, #513), so a fan-out that fails part way queues nothing
+// and is tried again whole, and one that committed is never run again: a repeat
+// finds the fan-out row gone. The per-hook row ids derive from the fan-out row's
+// id. A per-hook row that was sent but not settled before a crash is still sent
+// again once its lease expires, with the same X-GHD-Delivery.
 //
 // Each row holds the event as that hook needs it (rowFor): never an address,
 // and for a raw hook no content at all.
@@ -330,7 +331,7 @@ func (d *WebhookDispatcher) fanOut(ctx context.Context, ev notification.Event) e
 		return fmt.Errorf("listing enabled webhooks: %w", err)
 	}
 	parent := RowID(ctx)
-	var first error
+	var rows []notification.NewRow
 	for _, hook := range hooks {
 		if d.paused(ctx, hook) {
 			continue
@@ -350,21 +351,19 @@ func (d *WebhookDispatcher) fanOut(ctx context.Context, ev notification.Event) e
 		perHook.TargetURLHash = urlHash(hook.URL)
 		row, err := encodeEvent(perHook)
 		if err != nil {
-			first = errors.Join(first, fmt.Errorf("encoding event for webhook %s: %w", hook.ID, err))
-			continue
+			return fmt.Errorf("encoding event for webhook %s: %w", hook.ID, err)
 		}
 		id := uuid.New()
 		if parent != uuid.Nil {
 			id = uuid.NewSHA1(parent, hook.ID[:])
 		}
-		if err := d.queue.Outbox.Enqueue(ctx, id, "webhook", row); err != nil {
-			first = errors.Join(first, err)
-		}
+		rows = append(rows, notification.NewRow{ID: id, Channel: "webhook", Event: row})
 	}
+	err = queueChildren(ctx, d.queue.Outbox, parent, rows)
 	if d.queue.Wake != nil {
 		d.queue.Wake()
 	}
-	return first
+	return err
 }
 
 // deliverQueued makes one attempt at one hook's row. nil settles the row

@@ -53,8 +53,8 @@ type ReplyMatchesForTicketsRow struct {
 // Run only for the tickets on the page (at most 200). ts_headline parses the
 // body again, so it runs once per ticket, not once per matching reply.
 //
-// include_internal comes from the actor's role and nothing else (see
-// ticket.IncludeInternalFor). It is applied HERE as well as in the match
+// include_internal comes from the actor's role and nothing else (the list
+// door decides it, viewer.IsStaff). It is applied HERE as well as in the match
 // query, because a ticket that matches on its own subject must not show a
 // snippet from an internal note, to a requester least of all.
 //

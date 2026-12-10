@@ -422,7 +422,7 @@ func historyFor(h *harness, ticketID uuid.UUID) []ticket.StatusHistoryEntry {
 
 // UpdateStatus is a second door into Resolved and Closed, and it used to set
 // StatusID alone. A ticket resolved through it had a NULL resolved_at, which
-// CanUserUpdate reads as "resolved but no timestamp — permanently resolved",
+// The old reply rule read as "resolved but no timestamp — permanently resolved",
 // so the reporter was refused inside an open reopen window; it was also
 // invisible to ListResolvedBefore and would never auto-close.
 func TestUpdateStatus_MaintainsResolvedAndClosedTimestamps(t *testing.T) {

@@ -33,7 +33,7 @@ import (
 // proves itself, end every connection of the account in the SAME statement
 // as the change, and every session it holds with them. The statements are role
 // change, disable, delete, the administrator's password reset and MFA reset
-// (ClearFactors; ClearMFA, deprecated), the console's unlock, the owner's own
+// (ClearFactors), the console's unlock, the owner's own
 // password change (connections when they ask for it), the emailed-link reset,
 // and an administrator removing a passkey.
 //
@@ -228,9 +228,6 @@ func TestLifecycle_DeletesConnectionsAndPendingCodes(t *testing.T) {
 		{"console reset-factors", "mfa_reset", false, func(f *keyFixture, u user.User) error {
 			_, err := f.store.ClearFactors(f.ctx, u.ID, nil, user.ConnReasonMFAReset)
 			return err
-		}},
-		{"clear MFA (deprecated)", "mfa_reset", false, func(f *keyFixture, u user.User) error {
-			return f.store.ClearMFA(f.ctx, u.ID)
 		}},
 		{"administrator removes a passkey", "passkey_removed_by_admin", true, func(f *keyFixture, u user.User) error {
 			return f.svc.AdminRemovePasskey(f.ctx, u.ID, seedPasskey(f.t, dbgen.New(f.tx), u.ID), &f.admin.ID)

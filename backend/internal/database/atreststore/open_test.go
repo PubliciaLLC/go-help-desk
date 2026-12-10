@@ -160,7 +160,7 @@ func TestOpen_ReportCountsUnreadableAndPlaintext(t *testing.T) {
 	_, err = db.SQL.Exec(`INSERT INTO settings (key, value) VALUES ('saml_key_pem', $1::jsonb)
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, string(raw))
 	require.NoError(t, err)
-	seedPlainSetting(t, db, "attachment_vt_api_key", "vt-plain")
+	seedPlainSetting(t, db, "attachment_reputation_polyswarm_key", "vt-plain")
 
 	rep, err := Open(ctx, db.SQL, key)
 	require.NoError(t, err)

@@ -25,8 +25,6 @@ import (
 // instead of hanging the suite.
 const testLimit = 60 * time.Second
 
-type tx = func(ticket.Store, audit.Store, *notification.Changes) error
-
 type outcome struct {
 	attempts int
 	err      error

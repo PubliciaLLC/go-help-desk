@@ -742,6 +742,40 @@ func TestAddCCs_RetriedAttemptChargesTheDayOnce(t *testing.T) {
 	assert.Equal(t, 1, env.dailySpent(t, addr), "the retried attempt's day unit was not given back")
 }
 
+// refundFailsAt is a limit store whose n-th Refund fails.
+type refundFailsAt struct {
+	*memLimitStore
+	n, failAt int
+}
+
+func (r *refundFailsAt) Refund(ctx context.Context, key string, w time.Time) error {
+	r.n++
+	if r.n == r.failAt {
+		return errors.New("store down")
+	}
+	return r.memLimitStore.Refund(ctx, key, w)
+}
+
+// A retried attempt's refund fails on its second day unit, after the first was
+// given back. The caller must not give that first unit back again: the other add's
+// unit on the first address stays spent.
+func TestAddCCs_APartlyFailedRefundGivesEachDayUnitBackOnce(t *testing.T) {
+	env := newCCEnv(t)
+	const first, second = "first@external.example", "second@external.example"
+	env.wire(&refundFailsAt{memLimitStore: env.mem, failAt: 2})
+	env.h.atomic.retryFirst = errRetryable
+
+	// Another, committed add spent the first address's day.
+	sum := sha256.Sum256([]byte(first))
+	_, err := env.mem.Take(context.Background(), "cc-target:"+hex.EncodeToString(sum[:]), 24*time.Hour, time.Now())
+	require.NoError(t, err)
+
+	_, err = env.add(env.requester(), false, first, second)
+	require.Error(t, err)
+	assert.Equal(t, 1, env.dailySpent(t, first), "a refund given back twice used up the other add's unit")
+	assert.Zero(t, env.dailySpent(t, second), "the failed add's unit on the second address was not given back")
+}
+
 // One requester failing again and again against an address does not use up the
 // address's day for another requester.
 func TestAddCCs_OneRequestersFailuresDoNotSpendTheDayForAnother(t *testing.T) {

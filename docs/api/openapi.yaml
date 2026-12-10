@@ -49,6 +49,9 @@ info:
       occurred"); it is listed only where a handler has a 5xx of its own. A
       handler that panics is answered the same way (the panic is logged, never
       sent), unless the response had already begun.
+      A write whose commit outcome is unknown answers `500 outcome_unknown` ("the
+      change may have been saved; check before trying again"): look before
+      repeating it.
     - An unknown path is 404 no_such_route ("no such route"; not_found is
       reserved for a thing that was named and is not there), and a known path
       with the wrong method is 405 method_not_allowed, but only for a caller
@@ -8511,14 +8514,14 @@ paths:
         force (see updateSettings). attachment_scan_policy is the exception among
         those: a stored value that is not off, required or permissive is left out
         of the response, because the policy in force then depends on whether a
-        scanner address is set (see getSecurityWarnings). The seven write-only
+        scanner address is set (see getSecurityWarnings). The five write-only
         secrets are never returned.
         In their place the response carries a boolean <name>_set for each one,
-        saying whether a non-blank value is stored. For a session, those seven flags
+        saying whether a non-blank value is stored. For a session, those five flags
         are always present, false when the secret is unset. A machine credential (an
         API key or OAuth client) is not shown the SSO configuration: the saml_* and
         oidc_* settings, and their secret flags saml_key_pem_set and
-        oidc_client_secret_set, are left out, so it always gets the other five flags
+        oidc_client_secret_set, are left out, so it always gets the other three flags
         and no SSO flag. Other unset settings are absent from the response. A session
         is shown them.
       tags: ['Admin: Settings']
@@ -8538,8 +8541,6 @@ paths:
                   - $ref: '#/components/schemas/SettingsValues'
                   - type: object
                     required:
-                      - attachment_vt_api_key_set
-                      - attachment_reputation_api_key_set
                       - attachment_reputation_virustotal_key_set
                       - attachment_reputation_metadefender_key_set
                       - attachment_reputation_polyswarm_key_set
@@ -8550,12 +8551,6 @@ paths:
                       saml_key_pem_set:
                         type: boolean
                         description: Whether saml_key_pem holds a non-blank value. Absent for an API key or OAuth client.
-                      attachment_vt_api_key_set:
-                        type: boolean
-                        description: Deprecated. Whether attachment_vt_api_key holds a non-blank value.
-                      attachment_reputation_api_key_set:
-                        type: boolean
-                        description: Deprecated. Whether attachment_reputation_api_key holds a non-blank value.
                       attachment_reputation_virustotal_key_set:
                         type: boolean
                         description: Whether the VirusTotal key holds a non-blank value.
@@ -16486,7 +16481,7 @@ components:
       description: |
         The setting names this instance reads, with the type each reader expects.
         PATCH /admin/settings refuses a name that is not listed here (400
-        unknown_setting). writeOnly marks the seven secrets. They are accepted
+        unknown_setting). writeOnly marks the five secrets. They are accepted
         on PATCH and never returned by GET, which reports only their <name>_set flag.
         No setting is writable by an API key or OAuth client since 1.3.0: PATCH
         /admin/settings is session only. GET /admin/settings/policy says which keys ask
@@ -16858,18 +16853,6 @@ components:
         open_registration_enabled:
           type: boolean
           description: Whether sign-up is allowed without a domain restriction.
-        attachment_vt_lookup:
-          description: Deprecated and unused. Still accepted and stored.
-        attachment_vt_api_key:
-          type: string
-          writeOnly: true
-          description: Deprecated and unused. Write-only.
-        attachment_reputation_provider:
-          description: Deprecated and unused. Still accepted and stored.
-        attachment_reputation_api_key:
-          type: string
-          writeOnly: true
-          description: Deprecated and unused. Write-only.
         attachment_reputation_virustotal_enabled:
           type: boolean
           description: Whether VirusTotal is asked about quarantined files.

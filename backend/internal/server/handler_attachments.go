@@ -1089,6 +1089,12 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		createErr = s.tickets.CreateAttachment(r.Context(), att, actor, reopenDays)
 	}
 	if err := createErr; err != nil {
+		// An unknown COMMIT outcome may have saved the row, which points at this
+		// file: keep the file and answer as every other write does (handleError).
+		if errors.Is(err, ticket.ErrCommitUnknown) {
+			handleError(w, err)
+			return
+		}
 		_ = os.Remove(diskPath)
 		if errors.Is(err, ticket.ErrGuestAttachmentLimit) {
 			Error(w, http.StatusConflict, "guest_attachment_limit", guestLimitMessage(guestCap))

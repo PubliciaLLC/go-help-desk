@@ -455,6 +455,17 @@ func handleError(w http.ResponseWriter, err error) {
 	if ccAnswerErr(w, err) {
 		return
 	}
+	// The COMMIT may have gone through (ticket.ErrCommitUnknown): the caller must
+	// look before repeating, or a retry files the ticket, the reply or the copy
+	// twice. Not "internal_error": a client branches on the code, and this one
+	// must not be retried blindly. The MCP answer (mcp storeErr) carries the same
+	// words; the two change together.
+	if errors.Is(err, ticket.ErrCommitUnknown) {
+		slog.Error("commit outcome unknown", "error", err)
+		Error(w, http.StatusInternalServerError, "outcome_unknown",
+			"the change may have been saved; check before trying again")
+		return
+	}
 	slog.Error("internal error", "error", err)
 	Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
 }

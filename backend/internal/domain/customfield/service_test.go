@@ -270,7 +270,7 @@ func TestCreateFieldDef_TrimsName(t *testing.T) {
 	require.Equal(t, "Serial", def.Name)
 }
 
-func TestSetValue(t *testing.T) {
+func TestWriteValues(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeStore()
 	svc := customfield.NewService(store)
@@ -280,26 +280,26 @@ func TestSetValue(t *testing.T) {
 	require.NoError(t, err)
 	key := [2]uuid.UUID{ticketID, sel.ID}
 
-	require.NoError(t, svc.SetValue(ctx, ticketID, sel.ID, "red"))
+	require.NoError(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{sel.ID: "red"}))
 	require.Equal(t, "red", store.values[key])
 
-	require.Error(t, svc.SetValue(ctx, ticketID, sel.ID, "green"), "a select value outside the options is refused")
+	require.Error(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{sel.ID: "green"}), "a select value outside the options is refused")
 	require.Equal(t, "red", store.values[key], "a refused value leaves the stored one alone")
 
-	require.NoError(t, svc.SetValue(ctx, ticketID, sel.ID, ""), "an empty value deletes the row")
+	require.NoError(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{sel.ID: ""}), "an empty value deletes the row")
 	require.NotContains(t, store.values, key)
 
-	require.ErrorIs(t, svc.SetValue(ctx, ticketID, uuid.New(), "x"), customfield.ErrNotFound,
+	require.ErrorIs(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{uuid.New(): "x"}), customfield.ErrNotFound,
 		"an unknown field keeps its not-found cause so the HTTP layer can say 404")
 
-	sel.Active = false
-	require.NoError(t, svc.UpdateFieldDef(ctx, sel, nil))
-	require.Error(t, svc.SetValue(ctx, ticketID, sel.ID, "blue"), "a deactivated field takes no new value")
+	_, err = svc.PatchFieldDef(ctx, sel.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
+	require.Error(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{sel.ID: "blue"}), "a deactivated field takes no new value")
 
 	// A clear is a write too. It used to reach DeleteValue before the active
 	// check and wipe the stored value.
 	store.values[key] = "red"
-	require.Error(t, svc.SetValue(ctx, ticketID, sel.ID, ""), "a deactivated field cannot be cleared")
+	require.Error(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{sel.ID: ""}), "a deactivated field cannot be cleared")
 	require.Equal(t, "red", store.values[key], "a refused clear leaves the stored value alone")
 }
 
@@ -331,8 +331,8 @@ func TestSetValues(t *testing.T) {
 	// the same stored state so "nothing written" is a comparison, not a hope.
 	inactive, err := svc.CreateFieldDef(ctx, "Retired", customfield.FieldTypeText, nil, 4, nil)
 	require.NoError(t, err)
-	inactive.Active = false
-	require.NoError(t, svc.UpdateFieldDef(ctx, inactive, nil))
+	_, err = svc.PatchFieldDef(ctx, inactive.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
 
 	for _, tc := range []struct {
 		name    string
@@ -616,11 +616,11 @@ func TestPatchFieldDef_TypeChangeAfterTheValueIsCleared(t *testing.T) {
 	ticket := uuid.New()
 	number := customfield.FieldTypeNumber
 
-	require.NoError(t, svc.SetValue(ctx, ticket, def.ID, "abc"))
+	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "abc"}))
 	_, err = svc.PatchFieldDef(ctx, def.ID, customfield.FieldDefPatch{FieldType: &number}, nil)
 	require.ErrorIs(t, err, customfield.ErrConflict)
 
-	require.NoError(t, svc.SetValue(ctx, ticket, def.ID, ""))
+	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: ""}))
 	_, err = svc.PatchFieldDef(ctx, def.ID, customfield.FieldDefPatch{FieldType: &number}, nil)
 	require.NoError(t, err, "unlocked again once no ticket holds a value")
 }
@@ -669,10 +669,6 @@ func TestEveryMutatingMethodRecordsItsActor(t *testing.T) {
 			n := "Renamed"
 			_, err := svc.PatchFieldDef(ctx, def.ID, customfield.FieldDefPatch{Name: &n}, &actor)
 			return err
-		},
-		"UpdateFieldDef": func(svc *customfield.Service, _ *fakeStore, def customfield.FieldDef) error {
-			def.Active = false
-			return svc.UpdateFieldDef(ctx, def, &actor)
 		},
 		"ReorderFieldDefs": func(svc *customfield.Service, store *fakeStore, def customfield.FieldDef) error {
 			other, err := svc.CreateFieldDef(ctx, "Second", customfield.FieldTypeText, nil, 1, nil)
@@ -723,7 +719,7 @@ func TestEveryMutatingMethodRecordsItsActor(t *testing.T) {
 
 // ── Values: retired options and numbers ──────────────────────────────────────
 
-func TestSetValue_RefusesARetiredOption(t *testing.T) {
+func TestWriteValues_RefusesARetiredOption(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeStore()
 	svc := customfield.NewService(store)
@@ -733,7 +729,7 @@ func TestSetValue_RefusesARetiredOption(t *testing.T) {
 	store.defs[def.ID] = def
 	ticket := uuid.New()
 
-	require.ErrorIs(t, svc.SetValue(ctx, ticket, def.ID, "b"), customfield.ErrValidation)
+	require.ErrorIs(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "b"}), customfield.ErrValidation)
 	require.ErrorIs(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "b"}), customfield.ErrValidation)
 	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "a"}))
 
@@ -880,10 +876,10 @@ func TestSetCreationValues_WarningsNameEachDroppedField(t *testing.T) {
 	})
 }
 
-// SetValue is SetValues with one entry, so it takes the same lock on the
+// WriteValues takes the same lock on the
 // definition. A write that skipped the lock could land between an admin
 // change's check and its commit.
-func TestSetValue_TakesTheLockedPath(t *testing.T) {
+func TestWriteValues_TakesTheLockedPath(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeStore()
 	svc := customfield.NewService(store)
@@ -891,8 +887,8 @@ func TestSetValue_TakesTheLockedPath(t *testing.T) {
 	require.NoError(t, err)
 	ticket := uuid.New()
 
-	require.NoError(t, svc.SetValue(ctx, ticket, def.ID, "SN-1"))
-	require.NoError(t, svc.SetValue(ctx, ticket, def.ID, ""))
+	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "SN-1"}))
+	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: ""}))
 	require.Equal(t, 2, store.lockedWrites, "a set and a clear both go through SetValues")
 	require.Zero(t, store.unlockedWrites, "nothing is written without the lock")
 }

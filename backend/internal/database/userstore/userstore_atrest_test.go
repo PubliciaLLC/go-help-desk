@@ -97,10 +97,11 @@ func TestUserStore_ClearsSetFingerprintEmpty(t *testing.T) {
 
 	id := createAccount(t, store)
 	require.NoError(t, store.SetMFA(ctx, id, "CLEAREDBYRESET", true))
-	require.NoError(t, store.ClearMFA(ctx, id))
+	_, cerr := store.ClearFactors(ctx, id, nil, user.ConnReasonMFAReset)
+	require.NoError(t, cerr)
 	secret, fp := storedTOTP(t, db, id)
 	require.Empty(t, secret)
-	require.Empty(t, fp, "ClearMFA clears the fingerprint with the secret")
+	require.Empty(t, fp, "ClearFactors clears the fingerprint with the secret")
 
 	other := createAccount(t, store)
 	require.NoError(t, store.SetMFA(ctx, other, "DISABLEDBYSET", true))

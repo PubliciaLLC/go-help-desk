@@ -3,9 +3,9 @@ package database
 import (
 	"context"
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"io/fs"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,8 +19,8 @@ import (
 )
 
 // A binary older than the schema it finds must not start on it. The source here
-// is the one before the newest migration: the files up to version 78, and the
-// database is at 79 (000079_ticket_ccs).
+// is the one before the newest migration: the files up to version 79, and the
+// database is at 80 (000080_retired_beta_keys).
 func TestMigrate_OlderSourceRefusesNewerSchema(t *testing.T) {
 	dsn := scratchMigrateDB(t)
 
@@ -33,7 +33,7 @@ func TestMigrate_OlderSourceRefusesNewerSchema(t *testing.T) {
 
 	// The guard that matters is golang-migrate's own: Up on the older source
 	// must fail, and must not report ErrNoChange.
-	older := olderMigrationFiles(t, 78)
+	older := olderMigrationFiles(t, 79)
 	oldSrc, err := iofs.New(older, ".")
 	require.NoError(t, err)
 	om, err := migrate.NewWithSourceInstance("iofs", oldSrc, MigrateURL(dsn))
@@ -42,13 +42,13 @@ func TestMigrate_OlderSourceRefusesNewerSchema(t *testing.T) {
 	_, _ = om.Close()
 	require.Error(t, upErr, "golang-migrate refuses a database at a version the source has no file for")
 	require.NotErrorIs(t, upErr, migrate.ErrNoChange)
-	require.Contains(t, upErr.Error(), "79")
+	require.Contains(t, upErr.Error(), "80")
 
 	// The build's own check names both versions before it touches anything.
 	_, err = migrateReport(context.Background(), older, MigrateURL(dsn))
-	require.Error(t, err, "a build that knows 78 must refuse a database at 79")
+	require.Error(t, err, "a build that knows 79 must refuse a database at 80")
+	require.Contains(t, err.Error(), "80")
 	require.Contains(t, err.Error(), "79")
-	require.Contains(t, err.Error(), "78")
 }
 
 // The same build still starts on its own schema.
@@ -85,10 +85,7 @@ func olderMigrationFiles(t *testing.T, max uint) fs.FS {
 // without TEST_DATABASE_URL, like every database test.
 func scratchMigrateDB(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 	name := "ghd_olderbin_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)

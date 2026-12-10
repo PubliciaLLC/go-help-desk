@@ -707,8 +707,6 @@ func (s *Service) rehashIfBelowTarget(ctx context.Context, u User, plain string)
 	return string(hash)
 }
 
-// EnrollMFA generates a TOTP secret for the user, stores it (unenrolled until
-// confirmed), and returns the secret and a data URL for a QR code.
 // ErrMFAAlreadyEnrolled is returned when a caller tries to re-enrol an account
 // that already has MFA active, without having proved they still control the
 // current authenticator.
@@ -724,7 +722,7 @@ func (s *Service) rehashIfBelowTarget(ctx context.Context, u User, plain string)
 var ErrMFAAlreadyEnrolled = errors.New("MFA is already enabled for this account")
 
 // The two things a person can get wrong when confirming an enrolment (#421).
-// Anything else ConfirmMFAEnrollmentWith returns is a fault, not a mistake.
+// Anything else ConfirmMFAEnrollmentChange returns is a fault, not a mistake.
 // The message text is what the API has always sent in the 400.
 var (
 	// ErrMFANotStarted: no secret was staged, so there is nothing to confirm.
@@ -742,25 +740,8 @@ var ErrMFACodeUsed = errors.New("this code has already been used")
 // HTTP boundary answers it as a wrong code, as it always has.
 var ErrMFANotEnabled = errors.New("MFA is not enabled")
 
-// EnrollMFA generates a new TOTP secret for a user and stores it.
-//
-// allowReenroll must be true to re-enrol an account that already has MFA
-// active, and the caller may only pass true once it has established that the
-// request comes from someone who already satisfied the existing MFA challenge.
-// It is a parameter rather than something derived here because internal/domain
-// has no access to the request's session state.
-//
-// Rotating to a new authenticator while still holding the old one therefore
-// stays self-service; an account whose authenticator is lost needs an
-// administrator reset, which is the only safe answer — a user who cannot
-// produce a current code is indistinguishable from an attacker who never had
-// one.
-// ConfirmMFAEnrollmentWith validates a code against a secret the caller staged
-// and, only on success, makes that secret the user's.
-//
-// Deprecated: no production caller. The owner's confirm goes through
-// ConfirmMFAEnrollmentChange, which this wraps with no session and no boxes.
-// Kept for the service tests. Remove in a separate commit.
+// ConfirmMFAEnrollmentChange validates a code against a secret the caller
+// staged and, only on success, makes that secret the user's.
 //
 // The secret arrives from the caller's session rather than the user row,
 // because writing an unconfirmed secret to the row destroys the authenticator
@@ -778,13 +759,8 @@ var ErrMFANotEnabled = errors.New("MFA is not enabled")
 // epoch is the security epoch of the session asking. The write is made only
 // while the account still has it: ErrSessionStale, nothing written, when a
 // recovery of the account landed while the request was in flight.
-func (s *Service) ConfirmMFAEnrollmentWith(ctx context.Context, userID uuid.UUID, pendingSecret, code string, allowReplace bool, epoch int64) error {
-	_, err := s.ConfirmMFAEnrollmentChange(ctx, userID, pendingSecret, code, allowReplace, epoch, "", FactorChangeEnds{})
-	return err
-}
-
-// ConfirmMFAEnrollmentChange is ConfirmMFAEnrollmentWith for the owner's own
-// change: callerSession is the asking session's id and ends the two boxes. The
+//
+// callerSession is the asking session's id and ends the two boxes. The
 // sessions the change ends or restricts are decided by the store, under the
 // account's lock (see userstore.SetSessionMFA). The result says what it did.
 func (s *Service) ConfirmMFAEnrollmentChange(ctx context.Context, userID uuid.UUID, pendingSecret, code string, allowReplace bool,
@@ -813,6 +789,18 @@ func (s *Service) ConfirmMFAEnrollmentChange(ctx context.Context, userID uuid.UU
 
 // GenerateMFASecret mints a secret and its otpauth URL WITHOUT persisting
 // anything. The caller stages it until the user proves possession.
+//
+// allowReenroll must be true to re-enrol an account that already has MFA
+// active, and the caller may only pass true once it has established that the
+// request comes from someone who already satisfied the existing MFA challenge.
+// It is a parameter rather than something derived here because internal/domain
+// has no access to the request's session state.
+//
+// Rotating to a new authenticator while still holding the old one therefore
+// stays self-service; an account whose authenticator is lost needs an
+// administrator reset, which is the only safe answer — a user who cannot
+// produce a current code is indistinguishable from an attacker who never had
+// one.
 func (s *Service) GenerateMFASecret(ctx context.Context, userID uuid.UUID, issuer string, allowReenroll bool) (secret, qrURL string, err error) {
 	u, err := s.store.GetByID(ctx, userID)
 	if err != nil {
@@ -829,82 +817,6 @@ func (s *Service) GenerateMFASecret(ctx context.Context, userID uuid.UUID, issue
 		return "", "", fmt.Errorf("generating TOTP key: %w", err)
 	}
 	return key.Secret(), key.URL(), nil
-}
-
-// Deprecated: EnrollMFA writes an unconfirmed secret to the user row, which
-// destroys the authenticator the user is still relying on. Use
-// GenerateMFASecret to mint one and ConfirmMFAEnrollmentWith to adopt it after
-// the user proves possession. No production caller remains; kept only because
-// tests still exercise it, and removal belongs in its own commit.
-func (s *Service) EnrollMFA(ctx context.Context, userID uuid.UUID, issuer string, allowReenroll bool) (secret, qrDataURL string, err error) {
-	u, err := s.store.GetByID(ctx, userID)
-	if err != nil {
-		return "", "", err
-	}
-	if u.ServiceAccount {
-		return "", "", ErrServiceAccount
-	}
-	if u.MFAEnabled && !allowReenroll {
-		return "", "", ErrMFAAlreadyEnrolled
-	}
-	key, err := totp.Generate(totp.GenerateOpts{
-		Issuer:      issuer,
-		AccountName: u.Email,
-	})
-	if err != nil {
-		return "", "", fmt.Errorf("generating TOTP key: %w", err)
-	}
-	u.MFASecret = key.Secret()
-	// MFAEnabled stays false until the user confirms with a valid code.
-	u.UpdatedAt = time.Now()
-	if err := s.store.Update(ctx, u); err != nil {
-		return "", "", fmt.Errorf("saving MFA secret: %w", err)
-	}
-	return key.Secret(), key.URL(), nil
-}
-
-// ConfirmMFAEnrollment enables MFA for the user after they verify a TOTP code.
-func (s *Service) ConfirmMFAEnrollment(ctx context.Context, userID uuid.UUID, code string) error {
-	u, err := s.store.GetByID(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if u.ServiceAccount {
-		return ErrServiceAccount
-	}
-	if u.MFASecret == "" {
-		return fmt.Errorf("MFA enrollment not started")
-	}
-	if !totp.Validate(code, u.MFASecret) {
-		return fmt.Errorf("invalid TOTP code")
-	}
-	// The flag alone, against the secret the row holds NOW — not the copy
-	// read above.
-	//
-	// Validating a TOTP code takes time, and an administrator's "reset MFA"
-	// committing in that window used to be undone: the secret from the read
-	// was written back with the flag, so the cleared authenticator came back
-	// and MFA was re-enabled with exactly the credential the reset existed to
-	// revoke. The statement refuses when no secret is left, so the reset
-	// wins.
-	applied, err := s.store.EnableMFAIfStillEnrolled(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if !applied {
-		return fmt.Errorf("MFA enrollment was reset before it could be confirmed")
-	}
-	return nil
-}
-
-// VerifyMFACode checks that the TOTP code is valid for the user.
-//
-// Deprecated: no production caller; the sign-in path uses VerifyMFACodeSecret,
-// which also returns the secret the code was checked against. Remove in a
-// separate commit.
-func (s *Service) VerifyMFACode(ctx context.Context, userID uuid.UUID, code string) error {
-	_, err := s.VerifyMFACodeSecret(ctx, userID, code)
-	return err
 }
 
 // VerifyMFACodeSecret checks a sign-in or step-up TOTP code and returns the
@@ -1485,30 +1397,6 @@ func (s *Service) SoftDelete(ctx context.Context, id uuid.UUID, actorID *uuid.UU
 	return nil
 }
 
-// Deprecated: Update writes every column from a copy the caller read
-// earlier, so anything an administrator changed in between — a role, a
-// password, an MFA enrolment — is written back. Use the narrow writers
-// instead: UpdateProfile, SetPassword, SetRole, ConfirmMFAEnrollmentWith.
-// No production caller remains; kept only because tests still exercise it,
-// and removal belongs in its own commit.
-func (s *Service) Update(ctx context.Context, u User) error {
-	if err := u.Validate(); err != nil {
-		return err
-	}
-	u.UpdatedAt = time.Now()
-	if err := s.store.Update(ctx, u); err != nil {
-		// The admin edit is the route this actually happens on — somebody
-		// correcting an address and typing one another account already has.
-		// It answered 500 "an internal error occurred", which is the wrong
-		// thing to tell somebody about their own typo.
-		if isUniqueViolation(err) {
-			return ErrEmailTaken
-		}
-		return err
-	}
-	return nil
-}
-
 // GetByIDAdmin returns the user with the given ID, including disabled users.
 func (s *Service) GetByIDAdmin(ctx context.Context, id uuid.UUID) (User, error) {
 	return s.store.GetByIDAdmin(ctx, id)
@@ -1844,46 +1732,6 @@ func (s *Service) ClaimMFAAttempt(ctx context.Context, id uuid.UUID) error {
 		// Cannot happen: the statement clears an expired lock and resets the
 		// count in the same breath. Here so that a future edit to that SQL
 		// which breaks the reset fails closed rather than open.
-		return ErrMFALocked
-	}
-	return nil
-}
-
-// CheckMFALock reports whether the account is currently locked out of TOTP
-// verification.
-//
-// Deprecated: racy when used as a gate. It reads the lock and returns, so
-// several requests can pass it at once and each go on to check a code — see
-// ClaimMFAAttempt, which is what the handlers use. Kept because removing an
-// exported method is a separate commit; it has no callers outside tests.
-func (s *Service) CheckMFALock(ctx context.Context, id uuid.UUID) error {
-	_, lockedUntil, err := s.store.GetMFALock(ctx, id)
-	if err != nil {
-		return err
-	}
-	if lockedUntil != nil && time.Now().Before(*lockedUntil) {
-		return ErrMFALocked
-	}
-	return nil
-}
-
-// RecordMFAFailure counts a wrong code and reports ErrMFALocked once the
-// account has spent its attempts.
-//
-// Deprecated: counting after the check is the half of the race that let
-// concurrent guesses through. Use ClaimMFAAttempt, which counts first.
-//
-// The lock is time-based rather than administrator-cleared on purpose: it
-// expires on its own, so a user locked out by a wrong code gets back in
-// without needing anyone, and an administrator is not drawn into clearing MFA
-// — which would leave the account open to whoever already knows the password
-// until the legitimate user re-enrols.
-func (s *Service) RecordMFAFailure(ctx context.Context, id uuid.UUID) error {
-	_, lockedUntil, err := s.store.RecordMFAFailure(ctx, id, MFAMaxFailedAttempts, MFALockDuration)
-	if err != nil {
-		return err
-	}
-	if lockedUntil != nil && time.Now().Before(*lockedUntil) {
 		return ErrMFALocked
 	}
 	return nil

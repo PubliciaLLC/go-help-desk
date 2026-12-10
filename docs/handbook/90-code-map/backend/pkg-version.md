@@ -41,7 +41,7 @@ This package holds one value, `Version`, the application version string. The ser
 
 ## Tests
 
-- (test: backend/internal/version/version_test.go#TestVersion_MatchesTheLatestTag): runs `git tag --list "v*"` and fails when the newest tag is ahead of `Version`. Version components are compared as numbers, so `1.10.0` is newer than `1.9.0` (src: backend/internal/version/version_test.go#isNewer). It skips when git is unavailable or no tag exists. It does not fail when `Version` is ahead of the tags, which the test says is the normal state between a bump and a tag.
+- (test: backend/internal/version/version_test.go#TestVersion_MatchesTheLatestTag): runs `git tag --list "v*"` and fails when the newest tag is ahead of `Version`. Version components are compared as numbers, so `1.10.0` is newer than `1.9.0` (src: backend/internal/version/version_test.go#isNewer). It compares only release tags, `vX.Y.Z`: a prerelease tag such as `v1.3.0-rc.1` is not compared, because the constant would fail against it. It skips when git is unavailable or no release tag exists, in CI too. The CI jobs that run the Go tests fetch the release tags after checkout, so the comparison runs there. It does not fail when `Version` is ahead of the tags, which the test says is the normal state between a bump and a tag.
 - (test: backend/internal/version/version_test.go#TestVersion_IsNotAPlaceholder) `Version` does not contain `dev` and is not `0.0.0`.
 
 Both tests run without a database. They were read, and they were not run for this note.
@@ -66,4 +66,4 @@ Both tests run without a database. They were read, and they were not run for thi
 
 > [!question] The package comment (`version/version.go`, lines 1-5) and `CONTRIBUTING.md` (a build command at line 79) show an override with `go build -ldflags "-X ...internal/version.Version=..."`. The comment on the variable (lines 8-19) says no build overrides it, "not backend/Dockerfile, not the CI image job", and calls the `-ldflags` description out of date. The Dockerfile has no `ldflags` (`backend/Dockerfile`). `scripts/screenshots.sh` does pass `-ldflags -X ...Version=...` when it builds the server for the screenshot rig. So the variable comment is right about the release build and wrong about the scripts and CONTRIBUTING. Recorded; not decided here.
 
-> [!question] `TestVersion_MatchesTheLatestTag` compares against the tags in the local clone. A shallow clone without tags skips it, so the check is not enforced in every environment. CI does not fetch tags for the Go tests: at the pinned commit only the `formatting` job in `.github/workflows/ci.yml` sets `fetch-depth: 0`, so the test skips in the `backend` job. The same holds on `origin/v1.3.0-beta` after the test sharding of #722.
+The test compares against the tags in the local clone. A shallow clone without tags skips it. The `backend` and `coverage` jobs in `.github/workflows/ci.yml` fetch the release tags after checkout, so the check runs in CI.
