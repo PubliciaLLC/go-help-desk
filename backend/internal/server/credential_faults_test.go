@@ -33,6 +33,18 @@ func TestCredentials_ASessionLookupFaultIs500(t *testing.T) {
 	require.Positive(t, f.hits)
 }
 
+func TestCredentials_AnOAuthClientLookupFaultIs500(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	c := h.newServiceClient(t, "Lookup fault", "tickets:read")
+	require.Equal(t, http.StatusOK, h.doBearer(t, c.Token, http.MethodGet, "/api/v1/tickets", nil).StatusCode, "healthy first")
+
+	f := failStatement(h, "name: GetOAuthClientWithUser :one")
+	res := h.doBearer(t, c.Token, http.MethodGet, "/api/v1/tickets", nil)
+	requireInternal(t, res.StatusCode, readBody(t, res))
+	require.Positive(t, f.hits)
+}
+
 // A key that is not there is still the 401 it was.
 func TestCredentials_AnUnknownKeyIsStill401(t *testing.T) {
 	h, cleanup := newHarness(t)
