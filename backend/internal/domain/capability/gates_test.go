@@ -312,6 +312,9 @@ func TestProfiles_CopyProfilesOpenTheirSwitches(t *testing.T) {
 		{"cc_guest_only", "ticket_cc_enabled", capability.CC, true},
 		{"cc_guest_only", "guest_cc_enabled", capability.Guest, true},
 		{"cc_guest_only", "guest_submission_enabled", capability.Guest, false},
+		{"cc_uploads_off", "guest_attachments_enabled", capability.Guest, true},
+		{"cc_uploads_off", "ticket_cc_attachments_enabled", capability.CC, false},
+		{"cc_uploads_off", "ticket_cc_enabled", capability.CC, true},
 		{"cc_scope_on", "ticket_cc_enabled", capability.Staff, true},
 		{"cc_scope_on", "ticket_scope_enforced", capability.Staff, true},
 		{"cc_scope_on", "guest_submission_enabled", capability.Guest, false},
@@ -320,5 +323,5 @@ func TestProfiles_CopyProfilesOpenTheirSwitches(t *testing.T) {
 	for _, tc := range cases {
 		require.Equal(t, tc.want, capability.GateOpen(tc.profile, tc.gate, tc.p), "%s %s %s", tc.profile, tc.gate, tc.p)
 	}
-	require.Len(t, capability.Profiles, 20, "the 18 profiles of WP-11 and the two copy profiles of WP-13")
+	require.Len(t, capability.Profiles, 21, "the 18 profiles of WP-11, the three copy profiles of WP-13 and cc_uploads_off")
 }

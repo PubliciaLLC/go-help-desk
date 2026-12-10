@@ -54,6 +54,7 @@ add_reply#internal	cc	base	refused:forbidden	-
 add_reply#internal	cc	cc_guest_only	refused:forbidden	-
 add_reply#internal	cc	cc_on	refused:forbidden	-
 add_reply#internal	cc	cc_scope_on	refused:forbidden	-
+add_reply#internal	cc	cc_uploads_off	refused:forbidden	-
 add_reply#internal	cc	mcp_off	404:not_found	-
 add_reply#internal	cc_link	base	401:unauthorized	-
 add_reply#internal	cc_link	mcp_off	404:not_found	-
@@ -82,6 +83,7 @@ add_reply#internal	req@other	base	refused:forbidden	-
 add_reply#internal	req@other	cc_guest_only	refused:forbidden	-
 add_reply#internal	req@other	cc_on	refused:forbidden	-
 add_reply#internal	req@other	cc_scope_on	refused:forbidden	-
+add_reply#internal	req@other	cc_uploads_off	refused:forbidden	-
 add_reply#internal	req@other	connections_on	refused:forbidden	-
 add_reply#internal	req@other	follow_audit_on	refused:forbidden	-
 add_reply#internal	req@other	guests_attach	refused:forbidden	-
@@ -117,6 +119,7 @@ add_reply#internal	staff@cc	base	ok	author_id,author_name~,body_format,body~,cop
 add_reply#internal	staff@cc	cc_guest_only	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#internal	staff@cc	cc_on	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#internal	staff@cc	cc_scope_on	refused:forbidden	-
+add_reply#internal	staff@cc	cc_uploads_off	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#internal	staff@cc	mcp_off	404:not_found	-
 add_reply#internal	staff@out	base	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#internal	staff@out	mcp_off	404:not_found	-
@@ -190,6 +193,7 @@ add_reply#notify_customer	cc	base	refused:unknown_argument	-
 add_reply#notify_customer	cc	cc_guest_only	refused:unknown_argument	-
 add_reply#notify_customer	cc	cc_on	refused:unknown_argument	-
 add_reply#notify_customer	cc	cc_scope_on	refused:unknown_argument	-
+add_reply#notify_customer	cc	cc_uploads_off	refused:unknown_argument	-
 add_reply#notify_customer	cc	mcp_off	404:not_found	-
 add_reply#notify_customer	cc_link	base	401:unauthorized	-
 add_reply#notify_customer	cc_link	mcp_off	404:not_found	-
@@ -218,6 +222,7 @@ add_reply#notify_customer	req@other	base	refused:unknown_argument	-
 add_reply#notify_customer	req@other	cc_guest_only	refused:unknown_argument	-
 add_reply#notify_customer	req@other	cc_on	refused:unknown_argument	-
 add_reply#notify_customer	req@other	cc_scope_on	refused:unknown_argument	-
+add_reply#notify_customer	req@other	cc_uploads_off	refused:unknown_argument	-
 add_reply#notify_customer	req@other	connections_on	refused:unknown_argument	-
 add_reply#notify_customer	req@other	follow_audit_on	refused:unknown_argument	-
 add_reply#notify_customer	req@other	guests_attach	refused:unknown_argument	-
@@ -253,6 +258,7 @@ add_reply#notify_customer	staff@cc	base	refused:unknown_argument	-
 add_reply#notify_customer	staff@cc	cc_guest_only	refused:unknown_argument	-
 add_reply#notify_customer	staff@cc	cc_on	refused:unknown_argument	-
 add_reply#notify_customer	staff@cc	cc_scope_on	refused:unknown_argument	-
+add_reply#notify_customer	staff@cc	cc_uploads_off	refused:unknown_argument	-
 add_reply#notify_customer	staff@cc	mcp_off	404:not_found	-
 add_reply#notify_customer	staff@out	base	refused:unknown_argument	-
 add_reply#notify_customer	staff@out	mcp_off	404:not_found	-
@@ -326,6 +332,7 @@ add_reply#public	cc	base	refused:not_found	-
 add_reply#public	cc	cc_guest_only	ok	author_name~,body_format,body~,copy_recipient,copy_recipient.self,created_at,id
 add_reply#public	cc	cc_on	ok	author_name~,body_format,body~,copy_recipient,copy_recipient.self,created_at,id
 add_reply#public	cc	cc_scope_on	ok	author_name~,body_format,body~,copy_recipient,copy_recipient.self,created_at,id
+add_reply#public	cc	cc_uploads_off	ok	author_name~,body_format,body~,copy_recipient,copy_recipient.self,created_at,id
 add_reply#public	cc	mcp_off	404:not_found	-
 add_reply#public	cc_link	base	401:unauthorized	-
 add_reply#public	cc_link	mcp_off	404:not_found	-
@@ -354,6 +361,7 @@ add_reply#public	req@other	base	refused:not_found	-
 add_reply#public	req@other	cc_guest_only	refused:not_found	-
 add_reply#public	req@other	cc_on	refused:not_found	-
 add_reply#public	req@other	cc_scope_on	refused:not_found	-
+add_reply#public	req@other	cc_uploads_off	refused:not_found	-
 add_reply#public	req@other	connections_on	refused:not_found	-
 add_reply#public	req@other	follow_audit_on	refused:not_found	-
 add_reply#public	req@other	guests_attach	refused:not_found	-
@@ -389,6 +397,7 @@ add_reply#public	staff@cc	base	ok	author_id,author_name~,body_format,body~,copy_
 add_reply#public	staff@cc	cc_guest_only	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#public	staff@cc	cc_on	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#public	staff@cc	cc_scope_on	ok	author_name~,body_format,body~,copy_recipient,copy_recipient.self,created_at,id
+add_reply#public	staff@cc	cc_uploads_off	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#public	staff@cc	mcp_off	404:not_found	-
 add_reply#public	staff@out	base	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#public	staff@out	mcp_off	404:not_found	-
@@ -462,6 +471,7 @@ assign_ticket#assignee	cc	base	refused:forbidden	-
 assign_ticket#assignee	cc	cc_guest_only	refused:forbidden	-
 assign_ticket#assignee	cc	cc_on	refused:forbidden	-
 assign_ticket#assignee	cc	cc_scope_on	refused:forbidden	-
+assign_ticket#assignee	cc	cc_uploads_off	refused:forbidden	-
 assign_ticket#assignee	cc	mcp_off	404:not_found	-
 assign_ticket#assignee	cc_link	base	401:unauthorized	-
 assign_ticket#assignee	cc_link	mcp_off	404:not_found	-
@@ -490,6 +500,7 @@ assign_ticket#assignee	req@other	base	refused:forbidden	-
 assign_ticket#assignee	req@other	cc_guest_only	refused:forbidden	-
 assign_ticket#assignee	req@other	cc_on	refused:forbidden	-
 assign_ticket#assignee	req@other	cc_scope_on	refused:forbidden	-
+assign_ticket#assignee	req@other	cc_uploads_off	refused:forbidden	-
 assign_ticket#assignee	req@other	connections_on	refused:forbidden	-
 assign_ticket#assignee	req@other	follow_audit_on	refused:forbidden	-
 assign_ticket#assignee	req@other	guests_attach	refused:forbidden	-
@@ -525,6 +536,7 @@ assign_ticket#assignee	staff@cc	base	ok	assignee_user_id,category_id,created_at,
 assign_ticket#assignee	staff@cc	cc_guest_only	ok	assignee_user_id,category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 assign_ticket#assignee	staff@cc	cc_on	ok	assignee_user_id,category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 assign_ticket#assignee	staff@cc	cc_scope_on	refused:forbidden	-
+assign_ticket#assignee	staff@cc	cc_uploads_off	ok	assignee_user_id,category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 assign_ticket#assignee	staff@cc	mcp_off	404:not_found	-
 assign_ticket#assignee	staff@out	base	ok	assignee_user_id,category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 assign_ticket#assignee	staff@out	mcp_off	404:not_found	-
@@ -598,6 +610,7 @@ assign_ticket#clear_assignee	cc	base	refused:forbidden	-
 assign_ticket#clear_assignee	cc	cc_guest_only	refused:forbidden	-
 assign_ticket#clear_assignee	cc	cc_on	refused:forbidden	-
 assign_ticket#clear_assignee	cc	cc_scope_on	refused:forbidden	-
+assign_ticket#clear_assignee	cc	cc_uploads_off	refused:forbidden	-
 assign_ticket#clear_assignee	cc	mcp_off	404:not_found	-
 assign_ticket#clear_assignee	cc_link	base	401:unauthorized	-
 assign_ticket#clear_assignee	cc_link	mcp_off	404:not_found	-
@@ -626,6 +639,7 @@ assign_ticket#clear_assignee	req@other	base	refused:forbidden	-
 assign_ticket#clear_assignee	req@other	cc_guest_only	refused:forbidden	-
 assign_ticket#clear_assignee	req@other	cc_on	refused:forbidden	-
 assign_ticket#clear_assignee	req@other	cc_scope_on	refused:forbidden	-
+assign_ticket#clear_assignee	req@other	cc_uploads_off	refused:forbidden	-
 assign_ticket#clear_assignee	req@other	connections_on	refused:forbidden	-
 assign_ticket#clear_assignee	req@other	follow_audit_on	refused:forbidden	-
 assign_ticket#clear_assignee	req@other	guests_attach	refused:forbidden	-
@@ -661,6 +675,7 @@ assign_ticket#clear_assignee	staff@cc	base	ok	category_id,created_at,description
 assign_ticket#clear_assignee	staff@cc	cc_guest_only	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 assign_ticket#clear_assignee	staff@cc	cc_on	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 assign_ticket#clear_assignee	staff@cc	cc_scope_on	refused:forbidden	-
+assign_ticket#clear_assignee	staff@cc	cc_uploads_off	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 assign_ticket#clear_assignee	staff@cc	mcp_off	404:not_found	-
 assign_ticket#clear_assignee	staff@out	base	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 assign_ticket#clear_assignee	staff@out	mcp_off	404:not_found	-
@@ -734,6 +749,7 @@ create_follow_up	cc	base	refused:not_found	-
 create_follow_up	cc	cc_guest_only	refused:not_found	-
 create_follow_up	cc	cc_on	refused:not_found	-
 create_follow_up	cc	cc_scope_on	refused:not_found	-
+create_follow_up	cc	cc_uploads_off	refused:not_found	-
 create_follow_up	cc	mcp_off	404:not_found	-
 create_follow_up	cc_link	base	401:unauthorized	-
 create_follow_up	cc_link	mcp_off	404:not_found	-
@@ -762,6 +778,7 @@ create_follow_up	req@other	base	refused:not_found	-
 create_follow_up	req@other	cc_guest_only	refused:not_found	-
 create_follow_up	req@other	cc_on	refused:not_found	-
 create_follow_up	req@other	cc_scope_on	refused:not_found	-
+create_follow_up	req@other	cc_uploads_off	refused:not_found	-
 create_follow_up	req@other	connections_on	refused:not_found	-
 create_follow_up	req@other	follow_audit_on	refused:not_found	-
 create_follow_up	req@other	guests_attach	refused:not_found	-
@@ -797,6 +814,7 @@ create_follow_up	staff@cc	base	ok	category_id,created_at,description_format,desc
 create_follow_up	staff@cc	cc_guest_only	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 create_follow_up	staff@cc	cc_on	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 create_follow_up	staff@cc	cc_scope_on	refused:not_found	-
+create_follow_up	staff@cc	cc_uploads_off	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 create_follow_up	staff@cc	mcp_off	404:not_found	-
 create_follow_up	staff@out	base	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 create_follow_up	staff@out	mcp_off	404:not_found	-
@@ -870,6 +888,7 @@ create_follow_up#not_closed	cc	base	refused:not_found	-
 create_follow_up#not_closed	cc	cc_guest_only	refused:not_found	-
 create_follow_up#not_closed	cc	cc_on	refused:not_found	-
 create_follow_up#not_closed	cc	cc_scope_on	refused:not_found	-
+create_follow_up#not_closed	cc	cc_uploads_off	refused:not_found	-
 create_follow_up#not_closed	cc	mcp_off	404:not_found	-
 create_follow_up#not_closed	cc_link	base	401:unauthorized	-
 create_follow_up#not_closed	cc_link	mcp_off	404:not_found	-
@@ -898,6 +917,7 @@ create_follow_up#not_closed	req@other	base	refused:not_found	-
 create_follow_up#not_closed	req@other	cc_guest_only	refused:not_found	-
 create_follow_up#not_closed	req@other	cc_on	refused:not_found	-
 create_follow_up#not_closed	req@other	cc_scope_on	refused:not_found	-
+create_follow_up#not_closed	req@other	cc_uploads_off	refused:not_found	-
 create_follow_up#not_closed	req@other	connections_on	refused:not_found	-
 create_follow_up#not_closed	req@other	follow_audit_on	refused:not_found	-
 create_follow_up#not_closed	req@other	guests_attach	refused:not_found	-
@@ -933,6 +953,7 @@ create_follow_up#not_closed	staff@cc	base	refused:state	-
 create_follow_up#not_closed	staff@cc	cc_guest_only	refused:state	-
 create_follow_up#not_closed	staff@cc	cc_on	refused:state	-
 create_follow_up#not_closed	staff@cc	cc_scope_on	refused:not_found	-
+create_follow_up#not_closed	staff@cc	cc_uploads_off	refused:state	-
 create_follow_up#not_closed	staff@cc	mcp_off	404:not_found	-
 create_follow_up#not_closed	staff@out	base	refused:state	-
 create_follow_up#not_closed	staff@out	mcp_off	404:not_found	-
@@ -1911,6 +1932,7 @@ get_ticket	anon	base	401:unauthorized	-
 get_ticket	anon	cc_guest_only	401:unauthorized	-
 get_ticket	anon	cc_on	401:unauthorized	-
 get_ticket	anon	cc_scope_on	401:unauthorized	-
+get_ticket	anon	cc_uploads_off	401:unauthorized	-
 get_ticket	anon	connections_on	401:unauthorized	-
 get_ticket	anon	follow_audit_on	401:unauthorized	-
 get_ticket	anon	guests_attach	401:unauthorized	-
@@ -1929,6 +1951,7 @@ get_ticket	cc	base	refused:not_found	-
 get_ticket	cc	cc_guest_only	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
 get_ticket	cc	cc_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
 get_ticket	cc	cc_scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
+get_ticket	cc	cc_uploads_off	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
 get_ticket	cc	mcp_off	404:not_found	-
 get_ticket	cc_link	base	401:unauthorized	-
 get_ticket	cc_link	mcp_off	404:not_found	-
@@ -1949,6 +1972,7 @@ get_ticket	guest	base	401:unauthorized	-
 get_ticket	guest	cc_guest_only	401:unauthorized	-
 get_ticket	guest	cc_on	401:unauthorized	-
 get_ticket	guest	cc_scope_on	401:unauthorized	-
+get_ticket	guest	cc_uploads_off	401:unauthorized	-
 get_ticket	guest	connections_on	401:unauthorized	-
 get_ticket	guest	follow_audit_on	401:unauthorized	-
 get_ticket	guest	guests_attach	401:unauthorized	-
@@ -1976,6 +2000,7 @@ get_ticket	oauth_user_role	base	ok	can_reopen,category_id,created_at,description
 get_ticket	oauth_user_role	cc_guest_only	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket	oauth_user_role	cc_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket	oauth_user_role	cc_scope_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
+get_ticket	oauth_user_role	cc_uploads_off	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket	oauth_user_role	connections_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket	oauth_user_role	follow_audit_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket	oauth_user_role	guests_attach	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
@@ -1997,6 +2022,7 @@ get_ticket	req	base	ok	can_reopen,category_id,created_at,custom_fields,custom_fi
 get_ticket	req	cc_guest_only	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
 get_ticket	req	cc_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
 get_ticket	req	cc_scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
+get_ticket	req	cc_uploads_off	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
 get_ticket	req	connections_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
 get_ticket	req	follow_audit_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
 get_ticket	req	guests_attach	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
@@ -2018,6 +2044,7 @@ get_ticket	req@other	base	refused:not_found	-
 get_ticket	req@other	cc_guest_only	refused:not_found	-
 get_ticket	req@other	cc_on	refused:not_found	-
 get_ticket	req@other	cc_scope_on	refused:not_found	-
+get_ticket	req@other	cc_uploads_off	refused:not_found	-
 get_ticket	req@other	connections_on	refused:not_found	-
 get_ticket	req@other	follow_audit_on	refused:not_found	-
 get_ticket	req@other	guests_attach	refused:not_found	-
@@ -2055,6 +2082,7 @@ get_ticket	staff@cc	base	ok	can_reopen,category_id,created_at,description_format
 get_ticket	staff@cc	cc_guest_only	ok	can_reopen,category_id,created_at,description_format,description~,id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 get_ticket	staff@cc	cc_on	ok	can_reopen,category_id,created_at,description_format,description~,id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 get_ticket	staff@cc	cc_scope_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,sla,status_id,subject~,tracking_number
+get_ticket	staff@cc	cc_uploads_off	ok	can_reopen,category_id,created_at,description_format,description~,id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 get_ticket	staff@cc	mcp_off	404:not_found	-
 get_ticket	staff@out	base	ok	can_reopen,category_id,created_at,description_format,description~,id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 get_ticket	staff@out	cc_scope_on	refused:not_found	-
@@ -2137,6 +2165,7 @@ get_ticket#no_replies	anon	base	401:unauthorized	-
 get_ticket#no_replies	anon	cc_guest_only	401:unauthorized	-
 get_ticket#no_replies	anon	cc_on	401:unauthorized	-
 get_ticket#no_replies	anon	cc_scope_on	401:unauthorized	-
+get_ticket#no_replies	anon	cc_uploads_off	401:unauthorized	-
 get_ticket#no_replies	anon	connections_on	401:unauthorized	-
 get_ticket#no_replies	anon	follow_audit_on	401:unauthorized	-
 get_ticket#no_replies	anon	guests_attach	401:unauthorized	-
@@ -2155,6 +2184,7 @@ get_ticket#no_replies	cc	base	refused:not_found	-
 get_ticket#no_replies	cc	cc_guest_only	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	cc	cc_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	cc	cc_scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
+get_ticket#no_replies	cc	cc_uploads_off	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	cc	mcp_off	404:not_found	-
 get_ticket#no_replies	cc_link	base	401:unauthorized	-
 get_ticket#no_replies	cc_link	mcp_off	404:not_found	-
@@ -2175,6 +2205,7 @@ get_ticket#no_replies	guest	base	401:unauthorized	-
 get_ticket#no_replies	guest	cc_guest_only	401:unauthorized	-
 get_ticket#no_replies	guest	cc_on	401:unauthorized	-
 get_ticket#no_replies	guest	cc_scope_on	401:unauthorized	-
+get_ticket#no_replies	guest	cc_uploads_off	401:unauthorized	-
 get_ticket#no_replies	guest	connections_on	401:unauthorized	-
 get_ticket#no_replies	guest	follow_audit_on	401:unauthorized	-
 get_ticket#no_replies	guest	guests_attach	401:unauthorized	-
@@ -2202,6 +2233,7 @@ get_ticket#no_replies	oauth_user_role	base	ok	can_reopen,category_id,created_at,
 get_ticket#no_replies	oauth_user_role	cc_guest_only	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	oauth_user_role	cc_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	oauth_user_role	cc_scope_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
+get_ticket#no_replies	oauth_user_role	cc_uploads_off	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	oauth_user_role	connections_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	oauth_user_role	follow_audit_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	oauth_user_role	guests_attach	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
@@ -2223,6 +2255,7 @@ get_ticket#no_replies	req	base	ok	can_reopen,category_id,created_at,custom_field
 get_ticket#no_replies	req	cc_guest_only	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	req	cc_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	req	cc_scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
+get_ticket#no_replies	req	cc_uploads_off	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	req	connections_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	req	follow_audit_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	req	guests_attach	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
@@ -2244,6 +2277,7 @@ get_ticket#no_replies	req@other	base	refused:not_found	-
 get_ticket#no_replies	req@other	cc_guest_only	refused:not_found	-
 get_ticket#no_replies	req@other	cc_on	refused:not_found	-
 get_ticket#no_replies	req@other	cc_scope_on	refused:not_found	-
+get_ticket#no_replies	req@other	cc_uploads_off	refused:not_found	-
 get_ticket#no_replies	req@other	connections_on	refused:not_found	-
 get_ticket#no_replies	req@other	follow_audit_on	refused:not_found	-
 get_ticket#no_replies	req@other	guests_attach	refused:not_found	-
@@ -2281,6 +2315,7 @@ get_ticket#no_replies	staff@cc	base	ok	can_reopen,category_id,created_at,descrip
 get_ticket#no_replies	staff@cc	cc_guest_only	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 get_ticket#no_replies	staff@cc	cc_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 get_ticket#no_replies	staff@cc	cc_scope_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number
+get_ticket#no_replies	staff@cc	cc_uploads_off	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 get_ticket#no_replies	staff@cc	mcp_off	404:not_found	-
 get_ticket#no_replies	staff@out	base	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 get_ticket#no_replies	staff@out	cc_scope_on	refused:not_found	-
@@ -2363,6 +2398,7 @@ list_attachments	anon	base	401:unauthorized	-
 list_attachments	anon	cc_guest_only	401:unauthorized	-
 list_attachments	anon	cc_on	401:unauthorized	-
 list_attachments	anon	cc_scope_on	401:unauthorized	-
+list_attachments	anon	cc_uploads_off	401:unauthorized	-
 list_attachments	anon	connections_on	401:unauthorized	-
 list_attachments	anon	follow_audit_on	401:unauthorized	-
 list_attachments	anon	guests_attach	401:unauthorized	-
@@ -2381,6 +2417,7 @@ list_attachments	cc	base	refused:not_found	-
 list_attachments	cc	cc_guest_only	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	cc	cc_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	cc	cc_scope_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
+list_attachments	cc	cc_uploads_off	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	cc	mcp_off	404:not_found	-
 list_attachments	cc_link	base	401:unauthorized	-
 list_attachments	cc_link	mcp_off	404:not_found	-
@@ -2401,6 +2438,7 @@ list_attachments	guest	base	401:unauthorized	-
 list_attachments	guest	cc_guest_only	401:unauthorized	-
 list_attachments	guest	cc_on	401:unauthorized	-
 list_attachments	guest	cc_scope_on	401:unauthorized	-
+list_attachments	guest	cc_uploads_off	401:unauthorized	-
 list_attachments	guest	connections_on	401:unauthorized	-
 list_attachments	guest	follow_audit_on	401:unauthorized	-
 list_attachments	guest	guests_attach	401:unauthorized	-
@@ -2428,6 +2466,7 @@ list_attachments	oauth_user_role	base	ok	[].created_at,[].detected_mime,[].filen
 list_attachments	oauth_user_role	cc_guest_only	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	oauth_user_role	cc_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	oauth_user_role	cc_scope_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
+list_attachments	oauth_user_role	cc_uploads_off	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	oauth_user_role	connections_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	oauth_user_role	follow_audit_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	oauth_user_role	guests_attach	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
@@ -2449,6 +2488,7 @@ list_attachments	req	base	ok	[].created_at,[].detected_mime,[].filename~,[].id,[
 list_attachments	req	cc_guest_only	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	req	cc_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	req	cc_scope_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
+list_attachments	req	cc_uploads_off	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	req	connections_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	req	follow_audit_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	req	guests_attach	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
@@ -2470,6 +2510,7 @@ list_attachments	req@other	base	refused:not_found	-
 list_attachments	req@other	cc_guest_only	refused:not_found	-
 list_attachments	req@other	cc_on	refused:not_found	-
 list_attachments	req@other	cc_scope_on	refused:not_found	-
+list_attachments	req@other	cc_uploads_off	refused:not_found	-
 list_attachments	req@other	connections_on	refused:not_found	-
 list_attachments	req@other	follow_audit_on	refused:not_found	-
 list_attachments	req@other	guests_attach	refused:not_found	-
@@ -2507,6 +2548,7 @@ list_attachments	staff@cc	base	ok	[].created_at,[].detected_mime,[].filename~,[]
 list_attachments	staff@cc	cc_guest_only	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation,[].reputation_url,[].sha256,[].size_bytes,[].ticket_id,[].virus_name
 list_attachments	staff@cc	cc_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation,[].reputation_url,[].sha256,[].size_bytes,[].ticket_id,[].virus_name
 list_attachments	staff@cc	cc_scope_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
+list_attachments	staff@cc	cc_uploads_off	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation,[].reputation_url,[].sha256,[].size_bytes,[].ticket_id,[].virus_name
 list_attachments	staff@cc	mcp_off	404:not_found	-
 list_attachments	staff@out	base	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation,[].reputation_url,[].sha256,[].size_bytes,[].ticket_id,[].virus_name
 list_attachments	staff@out	cc_scope_on	refused:not_found	-
@@ -2589,6 +2631,7 @@ list_categories	anon	base	401:unauthorized	-
 list_categories	anon	cc_guest_only	401:unauthorized	-
 list_categories	anon	cc_on	401:unauthorized	-
 list_categories	anon	cc_scope_on	401:unauthorized	-
+list_categories	anon	cc_uploads_off	401:unauthorized	-
 list_categories	anon	connections_on	401:unauthorized	-
 list_categories	anon	follow_audit_on	401:unauthorized	-
 list_categories	anon	guests_attach	401:unauthorized	-
@@ -2624,6 +2667,7 @@ list_categories	guest	base	401:unauthorized	-
 list_categories	guest	cc_guest_only	401:unauthorized	-
 list_categories	guest	cc_on	401:unauthorized	-
 list_categories	guest	cc_scope_on	401:unauthorized	-
+list_categories	guest	cc_uploads_off	401:unauthorized	-
 list_categories	guest	connections_on	401:unauthorized	-
 list_categories	guest	follow_audit_on	401:unauthorized	-
 list_categories	guest	guests_attach	401:unauthorized	-
@@ -2651,6 +2695,7 @@ list_categories	oauth_user_role	base	ok	[].active,[].description~,[].id,[].name~
 list_categories	oauth_user_role	cc_guest_only	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories	oauth_user_role	cc_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories	oauth_user_role	cc_scope_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
+list_categories	oauth_user_role	cc_uploads_off	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories	oauth_user_role	connections_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories	oauth_user_role	follow_audit_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories	oauth_user_role	guests_attach	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
@@ -2672,6 +2717,7 @@ list_categories	req	base	ok	[].active,[].description~,[].id,[].name~,[].sort_ord
 list_categories	req	cc_guest_only	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories	req	cc_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories	req	cc_scope_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
+list_categories	req	cc_uploads_off	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories	req	connections_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories	req	follow_audit_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories	req	guests_attach	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
@@ -2788,6 +2834,7 @@ list_categories#include_inactive	anon	base	401:unauthorized	-
 list_categories#include_inactive	anon	cc_guest_only	401:unauthorized	-
 list_categories#include_inactive	anon	cc_on	401:unauthorized	-
 list_categories#include_inactive	anon	cc_scope_on	401:unauthorized	-
+list_categories#include_inactive	anon	cc_uploads_off	401:unauthorized	-
 list_categories#include_inactive	anon	connections_on	401:unauthorized	-
 list_categories#include_inactive	anon	follow_audit_on	401:unauthorized	-
 list_categories#include_inactive	anon	guests_attach	401:unauthorized	-
@@ -2821,6 +2868,7 @@ list_categories#include_inactive	guest	base	401:unauthorized	-
 list_categories#include_inactive	guest	cc_guest_only	401:unauthorized	-
 list_categories#include_inactive	guest	cc_on	401:unauthorized	-
 list_categories#include_inactive	guest	cc_scope_on	401:unauthorized	-
+list_categories#include_inactive	guest	cc_uploads_off	401:unauthorized	-
 list_categories#include_inactive	guest	connections_on	401:unauthorized	-
 list_categories#include_inactive	guest	follow_audit_on	401:unauthorized	-
 list_categories#include_inactive	guest	guests_attach	401:unauthorized	-
@@ -2846,6 +2894,7 @@ list_categories#include_inactive	oauth_user_role	base	ok	[].active,[].descriptio
 list_categories#include_inactive	oauth_user_role	cc_guest_only	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories#include_inactive	oauth_user_role	cc_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories#include_inactive	oauth_user_role	cc_scope_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
+list_categories#include_inactive	oauth_user_role	cc_uploads_off	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories#include_inactive	oauth_user_role	connections_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories#include_inactive	oauth_user_role	follow_audit_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories#include_inactive	oauth_user_role	guests_attach	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
@@ -2867,6 +2916,7 @@ list_categories#include_inactive	req	base	ok	[].active,[].description~,[].id,[].
 list_categories#include_inactive	req	cc_guest_only	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories#include_inactive	req	cc_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories#include_inactive	req	cc_scope_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
+list_categories#include_inactive	req	cc_uploads_off	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories#include_inactive	req	connections_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories#include_inactive	req	follow_audit_on	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
 list_categories#include_inactive	req	guests_attach	ok	[].active,[].description~,[].id,[].name~,[].sort_order,[].types,[].types[].active,[].types[].category_id,[].types[].description~,[].types[].id,[].types[].items,[].types[].name~,[].types[].sort_order
@@ -2977,6 +3027,7 @@ list_statuses	anon	base	401:unauthorized	-
 list_statuses	anon	cc_guest_only	401:unauthorized	-
 list_statuses	anon	cc_on	401:unauthorized	-
 list_statuses	anon	cc_scope_on	401:unauthorized	-
+list_statuses	anon	cc_uploads_off	401:unauthorized	-
 list_statuses	anon	connections_on	401:unauthorized	-
 list_statuses	anon	follow_audit_on	401:unauthorized	-
 list_statuses	anon	guests_attach	401:unauthorized	-
@@ -3012,6 +3063,7 @@ list_statuses	guest	base	401:unauthorized	-
 list_statuses	guest	cc_guest_only	401:unauthorized	-
 list_statuses	guest	cc_on	401:unauthorized	-
 list_statuses	guest	cc_scope_on	401:unauthorized	-
+list_statuses	guest	cc_uploads_off	401:unauthorized	-
 list_statuses	guest	connections_on	401:unauthorized	-
 list_statuses	guest	follow_audit_on	401:unauthorized	-
 list_statuses	guest	guests_attach	401:unauthorized	-
@@ -3039,6 +3091,7 @@ list_statuses	oauth_user_role	base	ok	[].active,[].color,[].id,[].kind,[].name~,
 list_statuses	oauth_user_role	cc_guest_only	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
 list_statuses	oauth_user_role	cc_on	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
 list_statuses	oauth_user_role	cc_scope_on	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
+list_statuses	oauth_user_role	cc_uploads_off	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
 list_statuses	oauth_user_role	connections_on	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
 list_statuses	oauth_user_role	follow_audit_on	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
 list_statuses	oauth_user_role	guests_attach	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
@@ -3060,6 +3113,7 @@ list_statuses	req	base	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_orde
 list_statuses	req	cc_guest_only	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
 list_statuses	req	cc_on	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
 list_statuses	req	cc_scope_on	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
+list_statuses	req	cc_uploads_off	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
 list_statuses	req	connections_on	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
 list_statuses	req	follow_audit_on	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
 list_statuses	req	guests_attach	ok	[].active,[].color,[].id,[].kind,[].name~,[].sort_order,[].ticket_count
@@ -3178,6 +3232,7 @@ list_ticket_fields	anon	base	401:unauthorized	-
 list_ticket_fields	anon	cc_guest_only	401:unauthorized	-
 list_ticket_fields	anon	cc_on	401:unauthorized	-
 list_ticket_fields	anon	cc_scope_on	401:unauthorized	-
+list_ticket_fields	anon	cc_uploads_off	401:unauthorized	-
 list_ticket_fields	anon	connections_on	401:unauthorized	-
 list_ticket_fields	anon	follow_audit_on	401:unauthorized	-
 list_ticket_fields	anon	guests_attach	401:unauthorized	-
@@ -3213,6 +3268,7 @@ list_ticket_fields	guest	base	401:unauthorized	-
 list_ticket_fields	guest	cc_guest_only	401:unauthorized	-
 list_ticket_fields	guest	cc_on	401:unauthorized	-
 list_ticket_fields	guest	cc_scope_on	401:unauthorized	-
+list_ticket_fields	guest	cc_uploads_off	401:unauthorized	-
 list_ticket_fields	guest	connections_on	401:unauthorized	-
 list_ticket_fields	guest	follow_audit_on	401:unauthorized	-
 list_ticket_fields	guest	guests_attach	401:unauthorized	-
@@ -3240,6 +3296,7 @@ list_ticket_fields	oauth_user_role	base	ok	[].field_type,[].id,[].level,[].max_l
 list_ticket_fields	oauth_user_role	cc_guest_only	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
 list_ticket_fields	oauth_user_role	cc_on	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
 list_ticket_fields	oauth_user_role	cc_scope_on	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
+list_ticket_fields	oauth_user_role	cc_uploads_off	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
 list_ticket_fields	oauth_user_role	connections_on	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
 list_ticket_fields	oauth_user_role	follow_audit_on	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
 list_ticket_fields	oauth_user_role	guests_attach	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
@@ -3261,6 +3318,7 @@ list_ticket_fields	req	base	ok	[].field_type,[].id,[].level,[].max_length,[].nam
 list_ticket_fields	req	cc_guest_only	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
 list_ticket_fields	req	cc_on	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
 list_ticket_fields	req	cc_scope_on	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
+list_ticket_fields	req	cc_uploads_off	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
 list_ticket_fields	req	connections_on	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
 list_ticket_fields	req	follow_audit_on	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
 list_ticket_fields	req	guests_attach	ok	[].field_type,[].id,[].level,[].max_length,[].name~,[].required
@@ -3380,6 +3438,7 @@ list_tickets	anon	base	401:unauthorized	-
 list_tickets	anon	cc_guest_only	401:unauthorized	-
 list_tickets	anon	cc_on	401:unauthorized	-
 list_tickets	anon	cc_scope_on	401:unauthorized	-
+list_tickets	anon	cc_uploads_off	401:unauthorized	-
 list_tickets	anon	connections_on	401:unauthorized	-
 list_tickets	anon	follow_audit_on	401:unauthorized	-
 list_tickets	anon	guests_attach	401:unauthorized	-
@@ -3416,6 +3475,7 @@ list_tickets	guest	base	401:unauthorized	-
 list_tickets	guest	cc_guest_only	401:unauthorized	-
 list_tickets	guest	cc_on	401:unauthorized	-
 list_tickets	guest	cc_scope_on	401:unauthorized	-
+list_tickets	guest	cc_uploads_off	401:unauthorized	-
 list_tickets	guest	connections_on	401:unauthorized	-
 list_tickets	guest	follow_audit_on	401:unauthorized	-
 list_tickets	guest	guests_attach	401:unauthorized	-
@@ -3444,6 +3504,7 @@ list_tickets	oauth_user_role	base	ok	[].category_id,[].created_at,[].description
 list_tickets	oauth_user_role	cc_guest_only	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets	oauth_user_role	cc_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets	oauth_user_role	cc_scope_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
+list_tickets	oauth_user_role	cc_uploads_off	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets	oauth_user_role	connections_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets	oauth_user_role	follow_audit_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets	oauth_user_role	guests_attach	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
@@ -3465,6 +3526,7 @@ list_tickets	req	base	ok	[].category_id,[].created_at,[].description_format,[].i
 list_tickets	req	cc_guest_only	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets	req	cc_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets	req	cc_scope_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
+list_tickets	req	cc_uploads_off	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets	req	connections_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets	req	follow_audit_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets	req	guests_attach	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
@@ -3587,6 +3649,7 @@ list_tickets#include_description	anon	base	401:unauthorized	-
 list_tickets#include_description	anon	cc_guest_only	401:unauthorized	-
 list_tickets#include_description	anon	cc_on	401:unauthorized	-
 list_tickets#include_description	anon	cc_scope_on	401:unauthorized	-
+list_tickets#include_description	anon	cc_uploads_off	401:unauthorized	-
 list_tickets#include_description	anon	connections_on	401:unauthorized	-
 list_tickets#include_description	anon	follow_audit_on	401:unauthorized	-
 list_tickets#include_description	anon	guests_attach	401:unauthorized	-
@@ -3622,6 +3685,7 @@ list_tickets#include_description	guest	base	401:unauthorized	-
 list_tickets#include_description	guest	cc_guest_only	401:unauthorized	-
 list_tickets#include_description	guest	cc_on	401:unauthorized	-
 list_tickets#include_description	guest	cc_scope_on	401:unauthorized	-
+list_tickets#include_description	guest	cc_uploads_off	401:unauthorized	-
 list_tickets#include_description	guest	connections_on	401:unauthorized	-
 list_tickets#include_description	guest	follow_audit_on	401:unauthorized	-
 list_tickets#include_description	guest	guests_attach	401:unauthorized	-
@@ -3649,6 +3713,7 @@ list_tickets#include_description	oauth_user_role	base	ok	[].category_id,[].creat
 list_tickets#include_description	oauth_user_role	cc_guest_only	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#include_description	oauth_user_role	cc_on	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#include_description	oauth_user_role	cc_scope_on	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
+list_tickets#include_description	oauth_user_role	cc_uploads_off	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#include_description	oauth_user_role	connections_on	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#include_description	oauth_user_role	follow_audit_on	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#include_description	oauth_user_role	guests_attach	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
@@ -3670,6 +3735,7 @@ list_tickets#include_description	req	base	ok	[].category_id,[].created_at,[].des
 list_tickets#include_description	req	cc_guest_only	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#include_description	req	cc_on	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#include_description	req	cc_scope_on	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
+list_tickets#include_description	req	cc_uploads_off	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#include_description	req	connections_on	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#include_description	req	follow_audit_on	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#include_description	req	guests_attach	ok	[].category_id,[].created_at,[].description_format,[].description~,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
@@ -3788,6 +3854,7 @@ list_tickets#limit_1000	anon	base	401:unauthorized	-
 list_tickets#limit_1000	anon	cc_guest_only	401:unauthorized	-
 list_tickets#limit_1000	anon	cc_on	401:unauthorized	-
 list_tickets#limit_1000	anon	cc_scope_on	401:unauthorized	-
+list_tickets#limit_1000	anon	cc_uploads_off	401:unauthorized	-
 list_tickets#limit_1000	anon	connections_on	401:unauthorized	-
 list_tickets#limit_1000	anon	follow_audit_on	401:unauthorized	-
 list_tickets#limit_1000	anon	guests_attach	401:unauthorized	-
@@ -3823,6 +3890,7 @@ list_tickets#limit_1000	guest	base	401:unauthorized	-
 list_tickets#limit_1000	guest	cc_guest_only	401:unauthorized	-
 list_tickets#limit_1000	guest	cc_on	401:unauthorized	-
 list_tickets#limit_1000	guest	cc_scope_on	401:unauthorized	-
+list_tickets#limit_1000	guest	cc_uploads_off	401:unauthorized	-
 list_tickets#limit_1000	guest	connections_on	401:unauthorized	-
 list_tickets#limit_1000	guest	follow_audit_on	401:unauthorized	-
 list_tickets#limit_1000	guest	guests_attach	401:unauthorized	-
@@ -3850,6 +3918,7 @@ list_tickets#limit_1000	oauth_user_role	base	ok	[].category_id,[].created_at,[].
 list_tickets#limit_1000	oauth_user_role	cc_guest_only	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#limit_1000	oauth_user_role	cc_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#limit_1000	oauth_user_role	cc_scope_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
+list_tickets#limit_1000	oauth_user_role	cc_uploads_off	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#limit_1000	oauth_user_role	connections_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#limit_1000	oauth_user_role	follow_audit_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#limit_1000	oauth_user_role	guests_attach	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
@@ -3871,6 +3940,7 @@ list_tickets#limit_1000	req	base	ok	[].category_id,[].created_at,[].description_
 list_tickets#limit_1000	req	cc_guest_only	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#limit_1000	req	cc_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#limit_1000	req	cc_scope_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
+list_tickets#limit_1000	req	cc_uploads_off	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#limit_1000	req	connections_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#limit_1000	req	follow_audit_on	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
 list_tickets#limit_1000	req	guests_attach	ok	[].category_id,[].created_at,[].description_format,[].id,[].priority,[].status_id,[].subject~,[].tracking_number,[].type_id
@@ -3989,6 +4059,7 @@ list_tickets#limit_zero	anon	base	401:unauthorized	-
 list_tickets#limit_zero	anon	cc_guest_only	401:unauthorized	-
 list_tickets#limit_zero	anon	cc_on	401:unauthorized	-
 list_tickets#limit_zero	anon	cc_scope_on	401:unauthorized	-
+list_tickets#limit_zero	anon	cc_uploads_off	401:unauthorized	-
 list_tickets#limit_zero	anon	connections_on	401:unauthorized	-
 list_tickets#limit_zero	anon	follow_audit_on	401:unauthorized	-
 list_tickets#limit_zero	anon	guests_attach	401:unauthorized	-
@@ -4024,6 +4095,7 @@ list_tickets#limit_zero	guest	base	401:unauthorized	-
 list_tickets#limit_zero	guest	cc_guest_only	401:unauthorized	-
 list_tickets#limit_zero	guest	cc_on	401:unauthorized	-
 list_tickets#limit_zero	guest	cc_scope_on	401:unauthorized	-
+list_tickets#limit_zero	guest	cc_uploads_off	401:unauthorized	-
 list_tickets#limit_zero	guest	connections_on	401:unauthorized	-
 list_tickets#limit_zero	guest	follow_audit_on	401:unauthorized	-
 list_tickets#limit_zero	guest	guests_attach	401:unauthorized	-
@@ -4051,6 +4123,7 @@ list_tickets#limit_zero	oauth_user_role	base	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	cc_guest_only	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	cc_on	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	cc_scope_on	refused:invalid_argument	-
+list_tickets#limit_zero	oauth_user_role	cc_uploads_off	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	connections_on	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	follow_audit_on	refused:invalid_argument	-
 list_tickets#limit_zero	oauth_user_role	guests_attach	refused:invalid_argument	-
@@ -4072,6 +4145,7 @@ list_tickets#limit_zero	req	base	refused:invalid_argument	-
 list_tickets#limit_zero	req	cc_guest_only	refused:invalid_argument	-
 list_tickets#limit_zero	req	cc_on	refused:invalid_argument	-
 list_tickets#limit_zero	req	cc_scope_on	refused:invalid_argument	-
+list_tickets#limit_zero	req	cc_uploads_off	refused:invalid_argument	-
 list_tickets#limit_zero	req	connections_on	refused:invalid_argument	-
 list_tickets#limit_zero	req	follow_audit_on	refused:invalid_argument	-
 list_tickets#limit_zero	req	guests_attach	refused:invalid_argument	-
@@ -4190,6 +4264,7 @@ list_tickets#reply_search	anon	base	401:unauthorized	-
 list_tickets#reply_search	anon	cc_guest_only	401:unauthorized	-
 list_tickets#reply_search	anon	cc_on	401:unauthorized	-
 list_tickets#reply_search	anon	cc_scope_on	401:unauthorized	-
+list_tickets#reply_search	anon	cc_uploads_off	401:unauthorized	-
 list_tickets#reply_search	anon	connections_on	401:unauthorized	-
 list_tickets#reply_search	anon	follow_audit_on	401:unauthorized	-
 list_tickets#reply_search	anon	guests_attach	401:unauthorized	-
@@ -4225,6 +4300,7 @@ list_tickets#reply_search	guest	base	401:unauthorized	-
 list_tickets#reply_search	guest	cc_guest_only	401:unauthorized	-
 list_tickets#reply_search	guest	cc_on	401:unauthorized	-
 list_tickets#reply_search	guest	cc_scope_on	401:unauthorized	-
+list_tickets#reply_search	guest	cc_uploads_off	401:unauthorized	-
 list_tickets#reply_search	guest	connections_on	401:unauthorized	-
 list_tickets#reply_search	guest	follow_audit_on	401:unauthorized	-
 list_tickets#reply_search	guest	guests_attach	401:unauthorized	-
@@ -4252,6 +4328,7 @@ list_tickets#reply_search	oauth_user_role	base	ok	[]
 list_tickets#reply_search	oauth_user_role	cc_guest_only	ok	[]
 list_tickets#reply_search	oauth_user_role	cc_on	ok	[]
 list_tickets#reply_search	oauth_user_role	cc_scope_on	ok	[]
+list_tickets#reply_search	oauth_user_role	cc_uploads_off	ok	[]
 list_tickets#reply_search	oauth_user_role	connections_on	ok	[]
 list_tickets#reply_search	oauth_user_role	follow_audit_on	ok	[]
 list_tickets#reply_search	oauth_user_role	guests_attach	ok	[]
@@ -4273,6 +4350,7 @@ list_tickets#reply_search	req	base	ok	[]
 list_tickets#reply_search	req	cc_guest_only	ok	[]
 list_tickets#reply_search	req	cc_on	ok	[]
 list_tickets#reply_search	req	cc_scope_on	ok	[]
+list_tickets#reply_search	req	cc_uploads_off	ok	[]
 list_tickets#reply_search	req	connections_on	ok	[]
 list_tickets#reply_search	req	follow_audit_on	ok	[]
 list_tickets#reply_search	req	guests_attach	ok	[]
@@ -4392,6 +4470,7 @@ list_tickets#scope_all	anon	base	401:unauthorized	-
 list_tickets#scope_all	anon	cc_guest_only	401:unauthorized	-
 list_tickets#scope_all	anon	cc_on	401:unauthorized	-
 list_tickets#scope_all	anon	cc_scope_on	401:unauthorized	-
+list_tickets#scope_all	anon	cc_uploads_off	401:unauthorized	-
 list_tickets#scope_all	anon	connections_on	401:unauthorized	-
 list_tickets#scope_all	anon	follow_audit_on	401:unauthorized	-
 list_tickets#scope_all	anon	guests_attach	401:unauthorized	-
@@ -4428,6 +4507,7 @@ list_tickets#scope_all	guest	base	401:unauthorized	-
 list_tickets#scope_all	guest	cc_guest_only	401:unauthorized	-
 list_tickets#scope_all	guest	cc_on	401:unauthorized	-
 list_tickets#scope_all	guest	cc_scope_on	401:unauthorized	-
+list_tickets#scope_all	guest	cc_uploads_off	401:unauthorized	-
 list_tickets#scope_all	guest	connections_on	401:unauthorized	-
 list_tickets#scope_all	guest	follow_audit_on	401:unauthorized	-
 list_tickets#scope_all	guest	guests_attach	401:unauthorized	-
@@ -4456,6 +4536,7 @@ list_tickets#scope_all	oauth_user_role	base	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	cc_guest_only	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	cc_on	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	cc_scope_on	refused:forbidden	-
+list_tickets#scope_all	oauth_user_role	cc_uploads_off	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	connections_on	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	follow_audit_on	refused:forbidden	-
 list_tickets#scope_all	oauth_user_role	guests_attach	refused:forbidden	-
@@ -4477,6 +4558,7 @@ list_tickets#scope_all	req	base	refused:forbidden	-
 list_tickets#scope_all	req	cc_guest_only	refused:forbidden	-
 list_tickets#scope_all	req	cc_on	refused:forbidden	-
 list_tickets#scope_all	req	cc_scope_on	refused:forbidden	-
+list_tickets#scope_all	req	cc_uploads_off	refused:forbidden	-
 list_tickets#scope_all	req	connections_on	refused:forbidden	-
 list_tickets#scope_all	req	follow_audit_on	refused:forbidden	-
 list_tickets#scope_all	req	guests_attach	refused:forbidden	-
@@ -4600,6 +4682,7 @@ list_tickets#scope_unassigned	anon	base	401:unauthorized	-
 list_tickets#scope_unassigned	anon	cc_guest_only	401:unauthorized	-
 list_tickets#scope_unassigned	anon	cc_on	401:unauthorized	-
 list_tickets#scope_unassigned	anon	cc_scope_on	401:unauthorized	-
+list_tickets#scope_unassigned	anon	cc_uploads_off	401:unauthorized	-
 list_tickets#scope_unassigned	anon	connections_on	401:unauthorized	-
 list_tickets#scope_unassigned	anon	follow_audit_on	401:unauthorized	-
 list_tickets#scope_unassigned	anon	guests_attach	401:unauthorized	-
@@ -4636,6 +4719,7 @@ list_tickets#scope_unassigned	guest	base	401:unauthorized	-
 list_tickets#scope_unassigned	guest	cc_guest_only	401:unauthorized	-
 list_tickets#scope_unassigned	guest	cc_on	401:unauthorized	-
 list_tickets#scope_unassigned	guest	cc_scope_on	401:unauthorized	-
+list_tickets#scope_unassigned	guest	cc_uploads_off	401:unauthorized	-
 list_tickets#scope_unassigned	guest	connections_on	401:unauthorized	-
 list_tickets#scope_unassigned	guest	follow_audit_on	401:unauthorized	-
 list_tickets#scope_unassigned	guest	guests_attach	401:unauthorized	-
@@ -4664,6 +4748,7 @@ list_tickets#scope_unassigned	oauth_user_role	base	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	cc_guest_only	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	cc_on	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	cc_scope_on	refused:forbidden	-
+list_tickets#scope_unassigned	oauth_user_role	cc_uploads_off	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	connections_on	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	follow_audit_on	refused:forbidden	-
 list_tickets#scope_unassigned	oauth_user_role	guests_attach	refused:forbidden	-
@@ -4685,6 +4770,7 @@ list_tickets#scope_unassigned	req	base	refused:forbidden	-
 list_tickets#scope_unassigned	req	cc_guest_only	refused:forbidden	-
 list_tickets#scope_unassigned	req	cc_on	refused:forbidden	-
 list_tickets#scope_unassigned	req	cc_scope_on	refused:forbidden	-
+list_tickets#scope_unassigned	req	cc_uploads_off	refused:forbidden	-
 list_tickets#scope_unassigned	req	connections_on	refused:forbidden	-
 list_tickets#scope_unassigned	req	follow_audit_on	refused:forbidden	-
 list_tickets#scope_unassigned	req	guests_attach	refused:forbidden	-
@@ -4915,6 +5001,7 @@ update_ticket_status#closed	cc	base	refused:forbidden	-
 update_ticket_status#closed	cc	cc_guest_only	refused:forbidden	-
 update_ticket_status#closed	cc	cc_on	refused:forbidden	-
 update_ticket_status#closed	cc	cc_scope_on	refused:forbidden	-
+update_ticket_status#closed	cc	cc_uploads_off	refused:forbidden	-
 update_ticket_status#closed	cc	mcp_off	404:not_found	-
 update_ticket_status#closed	cc_link	base	401:unauthorized	-
 update_ticket_status#closed	cc_link	mcp_off	404:not_found	-
@@ -4943,6 +5030,7 @@ update_ticket_status#closed	req@other	base	refused:forbidden	-
 update_ticket_status#closed	req@other	cc_guest_only	refused:forbidden	-
 update_ticket_status#closed	req@other	cc_on	refused:forbidden	-
 update_ticket_status#closed	req@other	cc_scope_on	refused:forbidden	-
+update_ticket_status#closed	req@other	cc_uploads_off	refused:forbidden	-
 update_ticket_status#closed	req@other	connections_on	refused:forbidden	-
 update_ticket_status#closed	req@other	follow_audit_on	refused:forbidden	-
 update_ticket_status#closed	req@other	guests_attach	refused:forbidden	-
@@ -4978,6 +5066,7 @@ update_ticket_status#closed	staff@cc	base	refused:forbidden	-
 update_ticket_status#closed	staff@cc	cc_guest_only	refused:forbidden	-
 update_ticket_status#closed	staff@cc	cc_on	refused:forbidden	-
 update_ticket_status#closed	staff@cc	cc_scope_on	refused:forbidden	-
+update_ticket_status#closed	staff@cc	cc_uploads_off	refused:forbidden	-
 update_ticket_status#closed	staff@cc	mcp_off	404:not_found	-
 update_ticket_status#closed	staff@out	base	refused:forbidden	-
 update_ticket_status#closed	staff@out	mcp_off	404:not_found	-
@@ -5053,6 +5142,7 @@ update_ticket_status#reopen	cc	base	refused:forbidden	-
 update_ticket_status#reopen	cc	cc_guest_only	refused:forbidden	-
 update_ticket_status#reopen	cc	cc_on	refused:forbidden	-
 update_ticket_status#reopen	cc	cc_scope_on	refused:forbidden	-
+update_ticket_status#reopen	cc	cc_uploads_off	refused:forbidden	-
 update_ticket_status#reopen	cc	mcp_off	404:not_found	-
 update_ticket_status#reopen	cc_link	base	401:unauthorized	-
 update_ticket_status#reopen	cc_link	mcp_off	404:not_found	-
@@ -5085,6 +5175,7 @@ update_ticket_status#reopen	req@other	base	refused:forbidden	-
 update_ticket_status#reopen	req@other	cc_guest_only	refused:forbidden	-
 update_ticket_status#reopen	req@other	cc_on	refused:forbidden	-
 update_ticket_status#reopen	req@other	cc_scope_on	refused:forbidden	-
+update_ticket_status#reopen	req@other	cc_uploads_off	refused:forbidden	-
 update_ticket_status#reopen	req@other	connections_on	refused:forbidden	-
 update_ticket_status#reopen	req@other	follow_audit_on	refused:forbidden	-
 update_ticket_status#reopen	req@other	guests_attach	refused:forbidden	-
@@ -5122,6 +5213,7 @@ update_ticket_status#reopen	staff@cc	base	refused:state	-
 update_ticket_status#reopen	staff@cc	cc_guest_only	refused:state	-
 update_ticket_status#reopen	staff@cc	cc_on	refused:state	-
 update_ticket_status#reopen	staff@cc	cc_scope_on	refused:forbidden	-
+update_ticket_status#reopen	staff@cc	cc_uploads_off	refused:state	-
 update_ticket_status#reopen	staff@cc	mcp_off	404:not_found	-
 update_ticket_status#reopen	staff@out	base	refused:state	-
 update_ticket_status#reopen	staff@out	mcp_off	404:not_found	-
@@ -5201,6 +5293,7 @@ update_ticket_status#status	cc	base	refused:forbidden	-
 update_ticket_status#status	cc	cc_guest_only	refused:forbidden	-
 update_ticket_status#status	cc	cc_on	refused:forbidden	-
 update_ticket_status#status	cc	cc_scope_on	refused:forbidden	-
+update_ticket_status#status	cc	cc_uploads_off	refused:forbidden	-
 update_ticket_status#status	cc	mcp_off	404:not_found	-
 update_ticket_status#status	cc_link	base	401:unauthorized	-
 update_ticket_status#status	cc_link	mcp_off	404:not_found	-
@@ -5229,6 +5322,7 @@ update_ticket_status#status	req@other	base	refused:forbidden	-
 update_ticket_status#status	req@other	cc_guest_only	refused:forbidden	-
 update_ticket_status#status	req@other	cc_on	refused:forbidden	-
 update_ticket_status#status	req@other	cc_scope_on	refused:forbidden	-
+update_ticket_status#status	req@other	cc_uploads_off	refused:forbidden	-
 update_ticket_status#status	req@other	connections_on	refused:forbidden	-
 update_ticket_status#status	req@other	follow_audit_on	refused:forbidden	-
 update_ticket_status#status	req@other	guests_attach	refused:forbidden	-
@@ -5264,6 +5358,7 @@ update_ticket_status#status	staff@cc	base	ok	category_id,created_at,description_
 update_ticket_status#status	staff@cc	cc_guest_only	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 update_ticket_status#status	staff@cc	cc_on	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 update_ticket_status#status	staff@cc	cc_scope_on	refused:forbidden	-
+update_ticket_status#status	staff@cc	cc_uploads_off	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 update_ticket_status#status	staff@cc	mcp_off	404:not_found	-
 update_ticket_status#status	staff@out	base	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 update_ticket_status#status	staff@out	mcp_off	404:not_found	-
