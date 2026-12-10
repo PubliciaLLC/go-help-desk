@@ -803,7 +803,11 @@ func (s *Server) PrepareGuestLink(ctx context.Context, ev notification.Event) (n
 		}
 		// The guest's own link is sent in guest submission only: copy recipients
 		// only sends nothing for a guest's ticket, whatever the address matched.
-		if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+		if err != nil {
+			return ev, false, fmt.Errorf("reading the guest switches for a resend: %w", err)
+		}
+		if !sw.Submission {
 			return ev, false, nil
 		}
 		// A second budget, keyed on the ticket rather than the caller, and far
@@ -848,7 +852,14 @@ func (s *Server) prepareCCResend(ctx context.Context, ev notification.Event) (no
 	if err != nil {
 		return ev, false, err
 	}
-	if !ok || !ccLinkMayReach(s.adminSvc.TicketCCEnabled(ctx), s.adminSvc.GuestPosition(ctx), guest) {
+	if !ok {
+		return ev, false, nil
+	}
+	sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+	if err != nil {
+		return ev, false, fmt.Errorf("reading the copy switches for a resend: %w", err)
+	}
+	if !ccLinkMayReach(sw.TicketCC, sw.Position(), guest) {
 		return ev, false, nil
 	}
 	allowed, err := allowOncePerRow(ctx, s.guestResendLimiter, tid.String()+":"+ccID.String())

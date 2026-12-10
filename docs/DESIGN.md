@@ -1294,7 +1294,8 @@ they attempt answers `403` (owner default, R0 Q1).
   address sends that CC a link of their own (budget
   `guest-resend:<ticket id>:<cc id>`, so a CC cannot spend the guest's), under
   the same eligibility checks as any CC mail; the request side is unchanged (no
-  lookup, `202`). Resend for a CC works while `ticket_cc_enabled` is on,
+  lookup, `202`). A switch read at send time that fails is retried by the
+  outbox, not settled as "nobody to send to". Resend for a CC works while `ticket_cc_enabled` is on,
   **whether or not guest submission is on** (the route answers while either
   is on; with guest submission off only CC addresses match). A CC's link works
   while `ticket_cc_enabled` is on and, on a guest's ticket, while
@@ -1363,7 +1364,9 @@ they attempt answers `403` (owner default, R0 Q1).
 - **Setting.** `ticket_cc_enabled` (**Admin → System → General → Tickets →
   Copy recipients (CC)**, beside the limits), session-only like the guest
   settings because it widens what holders of a link can do. **An absent value
-  reads as off**, so an upgraded install starts with copies off; setup writes
+  reads as off**, so an upgraded install starts with copies off. A copy switch
+  that cannot be read is a fault, never "off": a route answers `500`, and a
+  copy's mail or link resend is retried by the outbox, not settled; setup writes
   it on for a fresh install when email is configured. Migration 000079 writes
   no settings row for it (no data step), and a stored value is always kept. The post-upgrade wizard (1.3.0) gains a step for it. **The guest position (owner, O6, D3).** Guests have three positions:
 "Guest submission" (`guest_submission_enabled`), "Copy recipients only" and

@@ -381,6 +381,42 @@ func (s *Service) TicketCCAttachmentsEnabled(ctx context.Context) bool {
 	return v
 }
 
+// GuestSwitches are the five switches that decide what a guest link, a copy and a
+// copy's mail may do, read together.
+type GuestSwitches struct {
+	Submission   bool // guest_submission_enabled
+	GuestCC      bool // guest_cc_enabled
+	TicketCC     bool // ticket_cc_enabled
+	CCUploads    bool // ticket_cc_attachments_enabled
+	GuestUploads bool // guest_attachments_enabled, the switch alone
+}
+
+// Position is the guest position the two guest switches give. See PositionOf.
+func (g GuestSwitches) Position() GuestPosition { return PositionOf(g.Submission, g.GuestCC) }
+
+// guestSwitchKeys are the keys ReadGuestSwitches reads, in one statement.
+var guestSwitchKeys = []string{
+	KeyGuestSubmissionEnabled, KeyGuestCCEnabled, KeyTicketCCEnabled,
+	KeyTicketCCAttachmentsEnabled, KeyGuestAttachmentsEnabled,
+}
+
+// ReadGuestSwitches reads the five guest switches together. A key with no row, or
+// a value that is not a boolean, is off, as on every other path. A read that
+// fails is an error, never "off": a decision that reads it must answer the fault.
+func (s *Service) ReadGuestSwitches(ctx context.Context) (GuestSwitches, error) {
+	snap, err := s.Snapshot(ctx, guestSwitchKeys...)
+	if err != nil {
+		return GuestSwitches{}, fmt.Errorf("reading the guest switches: %w", err)
+	}
+	return GuestSwitches{
+		Submission:   snap.bool(ctx, KeyGuestSubmissionEnabled),
+		GuestCC:      snap.bool(ctx, KeyGuestCCEnabled),
+		TicketCC:     snap.bool(ctx, KeyTicketCCEnabled),
+		CCUploads:    snap.bool(ctx, KeyTicketCCAttachmentsEnabled),
+		GuestUploads: snap.bool(ctx, KeyGuestAttachmentsEnabled),
+	}, nil
+}
+
 // GuestPosition is what a guest may do on the help desk, derived from the two
 // guest switches in one place. See PositionOf.
 func (s *Service) GuestPosition(ctx context.Context) GuestPosition {
