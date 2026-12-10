@@ -1362,6 +1362,8 @@ A delivery that fails with a connection error, DNS or TLS failure, timeout, 5xx 
 
 Every delivery now carries two headers: `X-GHD-Delivery`, a UUID that stays the same across the retries of one delivery (use it to drop a repeat), and `X-GHD-Event`, the event name. The signature headers are unchanged.
 
+(Beta only.) A hook is no longer sent an event again because another hook's delivery could not be queued, or because the worker restarted after queueing: the rows are queued and the fan-out row taken in one transaction. A delivery sent but not recorded before a restart can still arrive twice, so keep dropping repeats by `X-GHD-Delivery`.
+
 ### Writes That Used to Announce Nothing (#630)
 
 Five writes changed a ticket and told nobody: removing a link, uploading an attachment, following, unfollowing, and the bulk unassignments when a user or a group is deleted. Each now raises its event in the same database transaction as the change, as every other ticket event does. No migration.

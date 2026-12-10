@@ -11258,11 +11258,12 @@ on the existing webhook feature instead of as plugins.
   (#389). Delivery is at least once: a
   worker that dies between sending and settling sends again after the lease.
   **Webhooks are retried per hook** ([#448](https://github.com/PubliciaLLC/go-help-desk/issues/448)).
-  The `webhook` row an event queues is a fan-out: the worker turns it into one
-  row per subscribed hook and settles it. The row ids derive from the fan-out
-  row, so a repeat after a crash reuses the same delivery ids: a row still
-  waiting is not queued twice, and one already sent and deleted is queued again
-  with the same `X-GHD-Delivery`, which a receiver can drop. A row holds no
+  The `webhook` row an event queues is a fan-out: the worker queues one row per
+  subscribed hook and deletes the fan-out row in one transaction, as the email
+  split does (#513). A fan-out that fails part way queues nothing and is tried
+  again whole; one that committed is not run again, so no hook is sent an event
+  twice because another hook's row failed or the worker restarted. The row ids
+  derive from the fan-out row. A row holds no
   address; a raw hook's holds ids only, and a chat hook's keeps the text its
   message is built from until it is sent. When a chat hook's delivery finally
   fails (the eighth attempt) the worker keeps the failed row for the usual
@@ -11475,8 +11476,9 @@ What happens to a change, step by step:
      for each staff member (see Staff email). Rows that carry no `Kinds` are
      sent as they are.
    - `WebhookDispatcher` (`notify/webhook.go`) turns the change's webhook row
-     into one row for each hook that matches (the per-hook rows of #448). A row
-     that names a hook is one delivery.
+     into one row for each hook that matches (the per-hook rows of #448), in one
+     transaction, as `ChangeSplitter` does. A row that names a hook is one
+     delivery.
    - `StaffMailDispatcher` reads the staff member's address and runs
      `StillEntitled` at send time. `GuestLinkDispatcher` issues the guest token
      at send time.
