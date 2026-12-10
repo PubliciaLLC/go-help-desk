@@ -14,6 +14,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
@@ -158,6 +159,36 @@ func TestMCP_StaffCCCannotAssignOrSetStatusOrPostNote(t *testing.T) {
 			require.False(t, isErr, "a copy may list the attachments, as a requester may")
 		})
 	}
+}
+
+// TestMCP_ACopyIsToldAFollowUpIsNotFound: a copy recipient asking for a follow-up
+// on a closed ticket it is copied on is refused as "not found", as REST refuses
+// it. Over MCP that answer used to be a fault ("create follow-up failed", logged
+// at ERROR), because the tool had no arm for a not-found door error.
+func TestMCP_ACopyIsToldAFollowUpIsNotFound(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	tk := copiedStaffTicket(t, h)
+	id := tk.ID.String()
+	require.NoError(t, h.ticketSvc.Close(ctx, tk.ID, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
+
+	for _, tr := range mcpTransports {
+		t.Run(tr.name, func(t *testing.T) {
+			c := tr.open(t, h, h.apiKey)
+			require.Equal(t, "not found: ticket "+id,
+				mcpRefused(t, c, "create_follow_up", map[string]any{"ticket_id": id}))
+		})
+	}
+
+	res := h.doSession(t, h.session(t, asStaff), http.MethodPost, "/api/v1/tickets/"+id+"/follow-up", nil)
+	body := readBody(t, res)
+	require.Equal(t, http.StatusNotFound, res.StatusCode, body)
+	require.Equal(t, "not_found", errCode(t, []byte(body)))
+
+	links, err := h.ticketSvc.ListLinks(ctx, tk.ID)
+	require.NoError(t, err)
+	require.Empty(t, links, "nothing was created")
 }
 
 // TestMCP_StaffCopyGetsTheCopyView: over both MCP transports, get_ticket answers
