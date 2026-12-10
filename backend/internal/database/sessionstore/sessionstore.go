@@ -200,13 +200,16 @@ func (s *Store) New(r *http.Request, name string) (*sessions.Session, error) {
 // taken beforehand is equally dead.
 func (s *Store) Save(r *http.Request, w http.ResponseWriter, session *sessions.Session) error {
 	if session.Options != nil && session.Options.MaxAge < 0 {
+		// The browser forgets the id whatever happened to the row: the row's fault
+		// is the caller's to report, and it is reported after the cookie is gone.
+		var err error
 		if session.ID != "" {
-			if _, err := s.q.DeleteSession(r.Context(), session.ID); err != nil {
-				return fmt.Errorf("deleting session: %w", err)
+			if _, derr := s.q.DeleteSession(r.Context(), session.ID); derr != nil {
+				err = fmt.Errorf("deleting session: %w", derr)
 			}
 		}
 		http.SetCookie(w, s.cookie(session.Name(), "", -1))
-		return nil
+		return err
 	}
 
 	if session.ID == "" {

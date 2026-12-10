@@ -300,10 +300,21 @@ func passwordResetRequiredMessage(resetByEmail, queued bool) string {
 }
 
 // POST /api/v1/auth/local/logout
+//
+// The cookie is cleared whatever happens to the row. A row that cannot be read or
+// deleted is said so: 500 internal_error, logged, not a 204 that tells the person
+// the session ended while the server still holds it.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	session, _ := s.sessions.Get(r, auth.SessionName)
+	session, err := s.sessions.Get(r, auth.SessionName)
 	session.Options = &sessions.Options{MaxAge: -1}
-	_ = session.Save(r, w)
+	if serr := session.Save(r, w); err == nil {
+		err = serr
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "ending a session at logout failed", "error", err)
+		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

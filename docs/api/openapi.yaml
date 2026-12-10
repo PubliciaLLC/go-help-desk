@@ -830,13 +830,19 @@ paths:
       description: >-
         Deletes the server-side session row the cookie points at and tells the
         browser to drop the cookie. Needs no credential, and answers 204 whether or
-        not a session existed.
+        not a session existed. The cookie is dropped either way; if the session row
+        cannot be read or deleted the answer is 500 internal_error.
       tags: ['Authentication']
       x-ghd-handler: handleLogout
       security: []
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
+        '500':
+          description: The session row could not be read or deleted. The cookie is still cleared.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/auth/local/mfa/verify:
     post:
       operationId: mfaVerify
